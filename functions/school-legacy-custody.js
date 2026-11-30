@@ -98,11 +98,18 @@ function validCustody(grant,{schoolId,assessmentId,offeringId,teacherUid,task,se
       grant.selfApprovedBySchoolAdmin===true&&
       grant.ownershipProof==="verified_original_roster_grades"&&
       Number.isInteger(grant.rosterCount)&&grant.rosterCount>=1&&grant.rosterCount<=350&&
-      Number.isInteger(grant.selfApprovalGradePersonCount)&&
-      grant.selfApprovalGradePersonCount>=(grant.rosterCount===1?1:
-        Math.max(2,Math.ceil(grant.rosterCount/3)))&&
       Number.isInteger(grant.verifiedPersonCount)&&
-      grant.verifiedPersonCount>=grant.selfApprovalGradePersonCount
+      (grant.selfApprovalSourceProof==="original_submissions_or_grades"?
+        Number.isInteger(grant.selfApprovalSourcePersonCount)&&
+        grant.selfApprovalSourcePersonCount>=(grant.rosterCount===1?1:
+          Math.max(2,Math.ceil(grant.rosterCount/3)))&&
+        grant.verifiedPersonCount>=grant.selfApprovalSourcePersonCount:
+        // Existing audited grants created before submission-backed recovery
+        // remain valid only under their original numeric-grade requirement.
+        Number.isInteger(grant.selfApprovalGradePersonCount)&&
+        grant.selfApprovalGradePersonCount>=(grant.rosterCount===1?1:
+          Math.max(2,Math.ceil(grant.rosterCount/3)))&&
+        grant.verifiedPersonCount>=grant.selfApprovalGradePersonCount)
     ))||
     !task||originalOwnerUid(task)===null||
     !(historicalCustodianRecord(task)||
