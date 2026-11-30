@@ -68,7 +68,7 @@ function transition(task,input){
  const next={...task,revision:task.revision+1};
  if(action==="handoff"){
    if(input.sanitized!==true)deny("invalid-argument","Confirm the task contains only approved public or sanitized development context.");
-   next.status="handed_off";next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output}:null;next.output=null;next.decision=null;
+   next.status="handed_off";next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output||task.handoffContext?.previousOutput||null,returnStatus:task.status}:null;next.output=null;next.decision=null;
  }else if(action==="import"){
    if(input.handoffRevision!==task.handoffRevision)deny("failed-precondition","Result belongs to a different handoff.");
    if(input.sanitized!==true)deny("invalid-argument","Confirm the result contains no private records or secrets.");
@@ -81,7 +81,7 @@ function transition(task,input){
    if(input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");
    if(!["quota","provider_unavailable","authorization","other"].includes(input.reason))deny("invalid-argument","Select a blocker.");
    next.status="blocked";next.blocker={reason:input.reason,note:clean(input.note??"","Blocker note",1000,0)};
- }else if(action==="unblock"){next.status=task.handoffContext?.previousOutput?"revision_requested":"queued";next.blocker=null;next.decision=task.handoffContext?.note?{note:task.handoffContext.note}:null;
+ }else if(action==="unblock"){next.status=task.handoffContext?.returnStatus||"queued";next.blocker=null;next.decision=task.handoffContext?.note?{note:task.handoffContext.note}:null;next.output=task.handoffContext?.previousOutput||null;
  }else if(action==="defer"){next.resumeStatus=task.status;next.status="deferred";}
  else if(action==="resume"){next.status=task.resumeStatus;next.resumeStatus=null;}
  else if(action==="delegate"){next.role=role(input.role);}

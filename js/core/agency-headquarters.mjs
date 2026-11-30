@@ -21,7 +21,7 @@ async function load(more=false){
  if(!state.tasks.some(t=>t.id===state.selected))state.selected=null;
  state.ready=true;$("ah-workspace").hidden=false;
  $("ah-policy").textContent="PHP 0 additional AI · "+result.openHandoffs+"/"+result.policy.maxOpenHandoffs+" open handoffs · Provider capacity unknown";
- $("ah-pause").textContent=state.paused?"Resume handoffs":"Pause handoffs";$("ah-pause").setAttribute("aria-pressed",String(state.paused));
+ $("ah-pause").textContent=state.paused?"Resume handoffs":"Pause handoffs";$("ah-pause").setAttribute("aria-pressed",String(state.paused));$("ah-pause").title="Pause new handoff preparation only; does not stop external sessions."
  render();status("Saved queue refreshed.");
  }catch(e){if(epoch===state.epoch){status(errorText(e)+(state.ready?" Existing view may be stale; refresh before acting.":""));state.ready=false;$("ah-workspace").hidden=true;}}
  finally{if(epoch===state.epoch){state.busy=false;$("ah-refresh").disabled=false;$("ah-more").disabled=false;}}
@@ -89,7 +89,7 @@ function openForm(action,t){
  n.required=!["note","evidenceUrl"].includes(name);l.append(n);fields.append(l);return n;};
  const sanitized=()=>{const l=el("label",undefined,"ah-check"),n=el("input");n.type="checkbox";n.name="sanitized";n.required=true;l.append(n,el("span","Only public or sanitized development context; no private school records, secrets or credentials."));fields.append(l);};
  if(action==="create"){state.createId=crypto.randomUUID();field("title","Title");field("brief","Brief","textarea",3000);field("role","Role","select",0,state.roles.map(r=>[r.id,r.name]));field("priority","Priority","select",0,[["normal","Normal"],["high","High"],["critical","Critical"]]);const scope=field("fileScopes","Repository paths (one per line; blank reserves the whole repository)","textarea",2200);scope.required=false;const dep=field("dependencies","Prerequisites (up to eight loaded tasks)","select",0,state.tasks.filter(t=>!["rejected","cancelled"].includes(t.status)).map(t=>[t.id,t.title+" · "+human(t.status)]));dep.multiple=true;dep.size=4;dep.required=false;sanitized();}
- if(action==="handoff"){field("provider","Provider · manual handoff","select",0,state.providers.map(p=>[p.id,p.label]));sanitized();fields.append(el("p","No provider will be called. Copy the prepared task and submit it yourself."));}
+ if(action==="handoff"){const p=field("provider","Provider · manual handoff","select",0,state.providers.map(p=>[p.id,p.label]));sanitized();fields.append(el("p","No provider will be called. Copy the prepared task and submit it yourself. Do not purchase credits or enable paid overages."));const guide=el("p");const update=()=>{const option=state.providers.find(x=>x.id===p.value);guide.replaceChildren();if(option)guide.append(link(option.guide,"Provider usage and limits"));};p.onchange=update;update();fields.append(guide);}
  if(action==="import"){field("summary","Result summary","textarea",6000);field("checks","Actual checks and limitations","textarea",2000);field("evidenceUrl","GitHub PR or full commit URL (optional)","url",300);sanitized();}
  if(action==="delegate")field("role","New role","select",0,state.roles.map(r=>[r.id,r.name]));
  if(["approve","reject","revise","recheck"].includes(action)){const n=field("note",["revise","recheck"].includes(action)?"Required changes / checks":"Note (optional)","textarea",1000);n.required=["revise","recheck"].includes(action);}

@@ -1,0 +1,52 @@
+// Actual Firestore transaction tests. Never use production credentials or hosts.
+import test,{before,after,beforeEach} from "node:test";
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {initializeApp,deleteApp} from "firebase-admin/app";
+import {getFirestore,FieldValue} from "firebase-admin/firestore";
+import {initializeTestEnvironment} from "@firebase/rules-unit-testing";
+import {readFileSync} from "node:fs";
+import agency from "../functions/platform-agency.js";
+let app,db,env,service;
+const auth={uid:"agency-platform",token:{email_verified:true,email:"platform@example.test"}};
+const call=data=>service({auth,data});
+before(async()=>{
+ assert.match(process.env.FIRESTORE_EMULATOR_HOST||"",/^(?:127\.0\.0\.1|localhost):\d+$/);
+ const projectId="demo-adminerva-security";
+ env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync("firestore.rules","utf8")}});
+ app=initializeApp({projectId},"agency-test");db=getFirestore(app);service=agency.createPlatformAgency({db,FieldValue});
+});
+after(async()=>{await env?.cleanup();if(app)await deleteApp(app);});
+beforeEach(async()=>{await env.clearFirestore();await db.doc("platform_admins/"+auth.uid).set({role:"platform_admin",status:"active"});});
+const create=async(fileScopes,dependencies=[])=>{const id=randomUUID();await call({action:"create",id,title:"Isolated task",brief:"Public source changes",role:"engineer",priority:"normal",sanitized:true,fileScopes,dependencies});return id;};
+const handoff=(id,expectedRevision=1)=>call({action:"handoff",id,expectedRevision,provider:"codex",sanitized:true});
+const record=(id,expectedRevision=2)=>call({action:"import",id,expectedRevision,handoffRevision:expectedRevision,sanitized:true,summary:"Public branch draft",checks:"Not run"});
+const taskRef=id=>db.doc("platform_agency/headquarters/tasks/"+id);
+test("real transaction blocks overlapping concurrent handoffs, allows distinct scopes and caps open reservations",async()=>{
+ const [a,b,c,d]=await Promise.all([create(["functions"]),create(["functions/index.js"]),create(["css"]),create(["docs"])]);
+ const race=await Promise.allSettled([handoff(a),handoff(b)]);assert.equal(race.filter(x=>x.status==="fulfilled").length,1);
+ assert.equal(race.find(x=>x.status==="rejected").reason.code,"failed-precondition");
+ await handoff(c);await assert.rejects(handoff(d),{code:"resource-exhausted"});
+ assert.equal((await call({action:"list"})).openHandoffs,2);
+ const held=race[0].status==="fulfilled"?a:b;
+ await assert.rejects(call({action:"cancel",id:held,expectedRevision:2}),{code:"invalid-argument"});
+ await call({action:"block",id:held,expectedRevision:2,reason:"quota",externalStopped:true});
+ await handoff(d);assert.equal((await call({action:"list"})).openHandoffs,2);
+ assert.equal((await taskRef(held).get()).data().status,"blocked");
+});
+test("dependency approval, pause and stale decisions are enforced and history is preserved",async()=>{
+ const parent=await create(["functions"]),child=await create(["css"],[parent]);
+ await assert.rejects(handoff(child),{code:"failed-precondition"});
+ await handoff(parent);await record(parent);
+ await assert.rejects(handoff(child),{code:"failed-precondition"});
+ await assert.rejects(call({action:"approve",id:parent,expectedRevision:2}),{code:"failed-precondition"});
+ await call({action:"approve",id:parent,expectedRevision:3});
+ await call({action:"set_pause",paused:true,expectedRevision:0});
+ await assert.rejects(handoff(child),{code:"failed-precondition"});
+ await assert.rejects(call({action:"set_pause",paused:false,expectedRevision:0}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:false,expectedRevision:1});await handoff(child);
+ const history=await call({action:"history",id:parent});assert.deepEqual(history.revisions.map(x=>x.revision),[4,3,2,1]);
+ assert.equal(history.revisions[0].decision.outputRevision,3);
+ assert.equal((await db.collection("platform_audit").get()).size,8);
+ await db.doc("platform_admins/"+auth.uid).update({status:"retired"});await assert.rejects(call({action:"list"}),{code:"permission-denied"});
+});

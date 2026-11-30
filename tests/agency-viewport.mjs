@@ -1,0 +1,47 @@
+// Browser fixture using actual Agency HTML/CSS/module; fake auth and callable
+// responses are test-only and cannot reach Firebase or AI providers.
+import assert from "node:assert/strict";
+import {createServer} from "node:http";
+import {readFile} from "node:fs/promises";
+import {resolve,extname,sep} from "node:path";
+import {chromium} from "playwright";
+import agency from "../functions/platform-agency.js";
+const root=resolve(".");
+const source=(await readFile("agency-headquarters.html","utf8")).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"").replace('class="hidden"','').replace("</body>",'<script type="module" src="/js/core/agency-headquarters.mjs"></script></body>');
+const roles=agency.ROLES,policy=agency.policy;
+const providers=[{id:"codex",label:"ChatGPT / Codex",url:"https://chatgpt.com/codex",guide:"https://help.openai.com/"},{id:"gemini",label:"Gemini",url:"https://gemini.google.com/",guide:"https://ai.google.dev/"},{id:"antigravity",label:"Google Antigravity",url:"https://antigravity.google/",guide:"https://antigravity.google/docs/plans"}];
+const task={id:"c1234567-1234-4123-8123-123456789abc",title:"Fixture: review isolated change",brief:"Fixture only, not a real task.",role:"engineer",priority:"high",revision:3,status:"review",fileScopes:["functions/platform-agency.js"],dependencies:[],output:{summary:"Fixture deliverable",checks:"Fixture only",evidenceUrl:"",provenance:"operator_reported"}};
+const response={roles,providers,policy,paused:false,controlRevision:0,openHandoffs:0,tasks:[task],nextCursor:null};
+const fixture="export const app={}; export const auth={currentUser:{uid:'fixture',emailVerified:true}};";
+const callable="export const getFunctions=()=>({});let snapshot="+JSON.stringify(response)+";export const httpsCallable=()=>async data=>{if(data.action==='list')return {data:snapshot};if(data.action==='set_pause'){snapshot={...snapshot,paused:data.paused,controlRevision:snapshot.controlRevision+1};return {data:{}};}if(data.action==='approve'){snapshot.tasks=[{...snapshot.tasks[0],status:'approved',revision:4}];return {data:{id:data.id}};}throw Error('Unexpected fixture action');};";
+const server=createServer(async(req,res)=>{
+ const path=new URL(req.url,"http://localhost").pathname;
+ if(path==="/"){res.writeHead(200,{"Content-Type":"text/html"});res.end(source);return;}
+ if(path==="/js/core/firebase-core.js"){res.writeHead(200,{"Content-Type":"text/javascript"});res.end(fixture);return;}
+ const file=resolve(root,path.replace(/^\/+/,""));if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
+ try{res.writeHead(200,{"Content-Type":({".js":"text/javascript",".mjs":"text/javascript",".css":"text/css"}[extname(file)]||"application/octet-stream")});res.end(await readFile(file));}catch{res.writeHead(404);res.end();}
+});
+await new Promise(done=>server.listen(0,"127.0.0.1",done));
+const browser=await chromium.launch({headless:true,args:["--disable-dev-shm-usage"]});
+const origin="http://127.0.0.1:"+server.address().port;
+try{
+ for(const [width,height] of [[1600,900],[1024,768],[768,1024],[430,900],[320,740],[740,360]]){
+  const page=await browser.newPage({viewport:{width,height},reducedMotion:"reduce"});
+  await page.route("https://www.gstatic.com/firebasejs/**",route=>route.fulfill({contentType:"text/javascript",headers:{"Access-Control-Allow-Origin":"*"},body:route.request().url().includes("firebase-auth")?"export const onAuthStateChanged=(auth,cb)=>queueMicrotask(()=>cb(auth.currentUser));":callable}));
+  await page.goto(origin+"/");await page.locator(".ah-station").first().waitFor();
+  assert.equal(await page.locator(".ah-station").count(),6);
+  const assertWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),"Horizontal overflow at "+width);
+  await assertWidth();
+  if(width>900){const ratio=await page.locator(".ah-office-panel").evaluate(n=>n.getBoundingClientRect().width/n.parentElement.getBoundingClientRect().width);assert.ok(ratio>.60&&ratio<.67,"Office ratio "+ratio);}
+  await page.getByRole("button",{name:"Compact view"}).click();assert.equal(await page.locator(".ah-office.compact").count(),1);
+  await page.getByRole("button",{name:"Pixel office"}).click();
+  await page.getByRole("button",{name:"Pause handoffs"}).click();await page.getByRole("button",{name:"Resume handoffs"}).waitFor();
+  await page.getByRole("button",{name:"Resume handoffs"}).click();await page.getByRole("button",{name:"Pause handoffs"}).waitFor();
+  await page.getByRole("button",{name:/Software Engineer/}).click();await page.getByRole("button",{name:/Fixture: review isolated change/}).click();
+  await assertWidth();await page.getByRole("button",{name:"Approve output"}).click();await page.getByText("Approve only this recorded output revision.",{exact:false}).waitFor();await assertWidth();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();await page.getByText("approved · revision 4",{exact:false}).waitFor();await assertWidth();
+  await page.getByRole("button",{name:"New task"}).click();await page.getByText("Repository paths (one per line",{exact:false}).waitFor();await assertWidth();await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  if(width===320||width===1600)await page.screenshot({path:"/tmp/adminerva-agency-"+width+".png",fullPage:true});
+  console.log("Agency fixture viewport passed",width,height);await page.close();
+ }
+}finally{await browser.close();await new Promise(done=>server.close(done));}
