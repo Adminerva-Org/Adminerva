@@ -27,7 +27,7 @@
       <a href="index.html" class="downloads-button downloads-button-primary">Open Adminerva on the web <span aria-hidden="true">↗</span></a>
       <a href="#platforms" class="downloads-button downloads-button-ghost">Choose your device</a>
     </div>
-    <p class="downloads-hero-note"><span class="downloads-status-dot" aria-hidden="true"></span> Web access is live. Developer preview installers are available for Windows, macOS and Android; official apps are not released.</p>
+    <p class="downloads-hero-note"><span class="downloads-status-dot" aria-hidden="true"></span> Web access is live. Official native downloads and separate developer test builds are listed below.</p>
   </div>
   <div class="downloads-hero-art" aria-hidden="true">
     <div class="downloads-art-orbit"></div>
@@ -44,30 +44,31 @@
   </div>
   <div class="downloads-platform-grid">
     <article class="downloads-platform" id="windows" data-platform="windows" aria-labelledby="windows-title">
-      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">W</span><span class="downloads-availability">Desktop app in development</span></div>
+      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">W</span><span class="downloads-availability">Desktop app</span></div>
       <h3 id="windows-title">Windows</h3>
-      <p>Try the desktop window and public guest tools. School sign-in and Studio exams are not enabled.</p>
-      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View Windows development preview installer artifacts on GitHub Actions">Get Windows test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><p>Official Windows installer: <strong>Not available yet</strong></p></div>
+      <p>Windows desktop application and separate public-only test builds.</p>
+      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View Windows development preview installer artifacts on GitHub Actions">Get Windows test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><div data-official-release="windows"><p>Official Windows installer: <strong>Not available yet</strong></p></div></div>
     </article>
     <article class="downloads-platform" id="macos" data-platform="macos" aria-labelledby="macos-title">
-      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">Mac</span><span class="downloads-availability">Desktop app in development</span></div>
+      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">Mac</span><span class="downloads-availability">Desktop app</span></div>
       <h3 id="macos-title">macOS</h3>
-      <p>Try the public Mac window and navigation. School sign-in and native device access are not enabled.</p>
-      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View macOS development preview installer artifacts on GitHub Actions">Get macOS test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><p>Official macOS installer: <strong>Not available yet</strong></p></div>
+      <p>Mac desktop application and separate public-only test builds.</p>
+      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View macOS development preview installer artifacts on GitHub Actions">Get macOS test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><div data-official-release="macos"><p>Official macOS installer: <strong>Not available yet</strong></p></div></div>
     </article>
     <article class="downloads-platform" id="android" data-platform="android" aria-labelledby="android-title">
-      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">A</span><span class="downloads-availability">Mobile app in development</span></div>
+      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">A</span><span class="downloads-availability">Mobile app</span></div>
       <h3 id="android-title">Android</h3>
-      <p>Try a public-only Android preview on your own test device. School sign-in and assessments are not enabled.</p>
-      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View Android development preview installer artifacts on GitHub Actions">Get Android test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><p>Google Play / APK release: <strong>Not available yet</strong></p></div>
+      <p>Android application and separate public-only test builds.</p>
+      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View Android development preview installer artifacts on GitHub Actions">Get Android test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><div data-official-release="android"><p>Google Play / APK release: <strong>Not available yet</strong></p></div></div>
     </article>
     <article class="downloads-platform" id="ios" data-platform="ios" aria-labelledby="ios-title">
-      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">iOS</span><span class="downloads-availability">Mobile app in development</span></div>
+      <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">iOS</span><span class="downloads-availability">Mobile app</span></div>
       <h3 id="ios-title">iPhone &amp; iPad</h3>
       <p>A mobile Adminerva experience designed for iOS and iPadOS classroom and school services.</p>
       <div class="downloads-platform-bottom"><p>iOS test installation requires Apple signing / TestFlight.</p><p>App Store release: <strong>Not available yet</strong></p><a href="#web-install">Use the web version <span aria-hidden="true">↗</span></a></div>
     </article>
   </div>
+  <p id="nativeReleaseStatus" class="downloads-install-status" role="status" aria-live="polite">Checking official native downloads…</p>
   <div class="downloads-preview-guide" role="note"><strong>Installing a test build?</strong> Open the GitHub Actions build, select a successful run, then download the Windows, macOS or Android ZIP under <strong>Artifacts</strong>. Extract the installer. GitHub sign-in may be required. These builds expire after seven days and are not approved for real student work.</div>
 </section>
 
@@ -106,14 +107,14 @@
 <section class="downloads-faq" aria-labelledby="downloads-faq-title">
   <h2 id="downloads-faq-title">Good to know</h2>
   <details><summary>Do I need an account to visit this page?</summary><p>No. This page is public. School records, assessments and staff tools still require the appropriate verified Adminerva account.</p></details>
-  <details><summary>Can I download a Windows, Mac, Android or iOS app today?</summary><p>Not yet. Official native builds and store listings will be linked here only after they are published and verified. The web version remains available now.</p></details>
+  <details><summary>Can I download a Windows, Mac, Android or iOS app today?</summary><p>Check the platform cards above for official native availability. Developer previews are not school applications. The web version remains available.</p></details>
   <details><summary>Will installing the website enable examination monitoring?</summary><p>No. Web installation alone does not provide desktop application inspection. Any future exam-monitoring feature requires a separately enabled school policy, the relevant permissions and a visible notice.</p></details>
-  <details><summary>Will the native app update itself?</summary><p>Not yet. The unsigned developer previews can check the official version listing but cannot install updates automatically. Windows and macOS production apps will use verified, signed in-app updates; Android and iPhone/iPad releases will update through their approved stores. No update may interrupt an active examination or unconfirmed Studio cloud save. Do not uninstall Android previews simply to switch builds, because signing keys can differ and local data could be lost.</p></details>
+  <details><summary>Will the native app update itself?</summary><p>The unsigned developer previews can check the preview version listing but cannot install updates automatically. Windows and macOS production apps will use verified, signed in-app updates; Android and iPhone/iPad releases will update through their approved stores. No update may interrupt an active examination or unconfirmed Studio cloud save. Do not uninstall Android previews simply to switch builds, because signing keys can differ and local data could be lost.</p></details>
   <details><summary>Will my saved work move between devices?</summary><p>Use your verified school account and Adminerva's supported cloud-save workflows. Device-only drafts or unsynchronized work do not automatically appear on other devices.</p></details>
 </section>
 </main>
 <script type="module" src="js/core/public-shell.mjs?v=b04b2f540c7f"></script>
-<script type="module" src="js/core/downloads-page.mjs?v=20261123-1"></script>
+<script type="module" src="js/core/downloads-page.mjs?v=20261130-release-index-1"></script>
 <script src="js/core/adminerva-loader.js?v=b04b2f540c7f"></script>
 <script defer src="js/core/release-footer.js?v=b04b2f540c7f"></script>
 </body>

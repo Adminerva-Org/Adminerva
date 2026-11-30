@@ -310,7 +310,8 @@ function recoveryStatus(row){
     original_section_review_required:"Confirm the original section",maximum_reconciliation_required:"Original maximum score needs review",
     identity_reconciliation_required:"Student identities do not sufficiently match",original_submission_or_grade_not_found:"No matching original submissions or grades",
     historical_issuance_not_verified:"Saved grades do not verify enough students",
-    self_approval_grade_evidence_required:"Cannot approve: insufficient verified original grades",
+    self_approval_grade_evidence_required:"Original student grades need verification",
+    self_approval_source_evidence_required:"Not enough original submissions or grades match these students",
     verification_required:row.message||"Verification required",ready_for_school_admin_approval:"Ready to recover",
     active:"Recovered",failed:row.message||"Approval failed"})[row.status]||row.status||"Review required";
 }
@@ -498,13 +499,21 @@ custodyForm.addEventListener("submit",event=>void (async()=>{
     const result=await scoped("preview_legacy_custody",custodyFields());
     verifiedCustody=result;custodyApproval.hidden=false;
     el("cro-legacy-approve").hidden=!result.eligible||result.approvalAllowed===false;
+    const evidenceSummary=(result.verifiedOriginalSourceStudentCount??0)+" unique student(s) with original submissions or grades; "+
+      (result.verifiedOriginalGradeStudentCount??0)+" with saved numeric grades (minimum "+result.requiredStudentCount+"). ";
+    const blockedBy=({
+      maximum_reconciliation_required:"Original maximum score is missing or inconsistent.",
+      identity_reconciliation_required:"Not enough official learners match the selected original section.",
+      original_submission_or_grade_not_found:"No original submitted evidence or saved grades match this class.",
+      historical_issuance_not_verified:"Original numeric grades need verification for delegated access.",
+      self_approval_source_evidence_required:"Not enough issued-assessment submissions or grades match this class."
+    })[result.status]||"Review the selected original section and student identities.";
     custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+
-      (result.originalSection||"No original section — matched by assessment student IDs")+" · "+result.verifiedStudentCount+" / "+result.rosterCount+
-      " student identities verified (minimum "+result.requiredStudentCount+"). "+
-      result.originalSourceRecordCount+" original submitted-evidence or grade record(s) matched. "+
-      (result.originalMaxScore!=null?"Maximum "+result.originalMaxScore+(result.maximumProof==="consistent_original_grade_maxima"?" (verified from saved grades). ":" (original assessment). "):"Maximum score unresolved. ")+
-      (result.eligible?"Ready for your School Administrator approval.":
-        result.status==="maximum_reconciliation_required"?"Not eligible: reconcile original maximum scores.":"Not eligible: reconcile the class identities and confirm the original assessment has real submissions or grades.");
+      (result.originalSection||"Original section resolved from student IDs")+" · "+
+      result.verifiedStudentCount+" / "+result.rosterCount+" student identities matched. "+
+      evidenceSummary+
+      (result.originalMaxScore!=null?"Maximum "+result.originalMaxScore+". ":"Maximum unresolved. ")+
+      (result.eligible?"Verified. You can approve access for this class.":blockedBy);
     el("cro-legacy-approve").disabled=!result.eligible||result.approvalAllowed===false;
   }catch(error){custodyStatus.textContent=error?.message||"Historical source could not be verified.";}
   finally{setCustodyBusy(false);if(verifiedCustody&&!verifiedCustody.eligible)

@@ -331,11 +331,55 @@ test("self-approval is school-admin verified, audited and never bypasses graded 
  const client=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
  assert.doesNotMatch(admin,/A different active School Administrator must approve custody/);
  assert.match(admin,/const selfApproval=teacherUid===ctx\.uid/);
- assert.match(admin,/selfApprovalGradeReady=ownershipProof==="verified_original_roster_grades"/);
+ assert.match(admin,/selfApprovalSourceReady=ownershipProof==="verified_original_roster_grades"/);
  assert.match(admin,/selfApproval&&currentIssuerPeople\.size!==issuedGradePeople\.size/);
+ assert.match(admin,/freshProof\.size!==sourceProof\.size/);
  assert.match(admin,/selfApprovedBySchoolAdmin:selfApproval/);
  assert.match(admin,/approvalMode:preview\.approvalMode/);
  assert.match(admin,/approver\.data\(\)\.roles\?\.includes\("school_admin"\)/);
  assert.match(client,/ready for your School Administrator approval/);
  assert.doesNotMatch(client,/Another School Administrator must approve custody/);
+});
+
+test("audited original submissions may support own-class historical access without inventing a numeric grade",()=>{
+ const {validCustody,custodySourceDigest}=require("../functions/school-legacy-custody.js");
+ const task={title:"Q3 Mini PETA 1 — Mobile App UI Prototype",
+   ownerUID:"historic-teacher",subject:"Computer Programming",maxScore:20,
+   targetSections:["St. Isidore of Seville"]};
+ const scope={schoolId:"mcs-manila",assessmentId:"original-mini-one",
+   offeringId:"current-comprog",teacherUid:"dual-role-school-admin",task};
+ const grant={status:"active",schoolId:scope.schoolId,assessmentId:scope.assessmentId,
+   offeringId:scope.offeringId,teacherUid:scope.teacherUid,
+   reviewedBySchoolAdminUid:scope.teacherUid,selfApprovedBySchoolAdmin:true,
+   ownershipProof:"verified_original_roster_grades",rosterCount:45,
+   verifiedPersonCount:34,selfApprovalGradePersonCount:0,
+   selfApprovalSourceProof:"original_submissions_or_grades",selfApprovalSourcePersonCount:34,
+   originalOwnerUid:"historic-teacher",originalTitle:task.title,originalSubject:task.subject,
+   originalSection:"St. Isidore of Seville",originalMaxScore:20,
+   sourceDigest:custodySourceDigest(task),
+   verifiedLegacyStudentIds:["original-student-1","original-student-2"]};
+ assert.equal(validCustody(grant,scope),true,"34 verified original submissions can prove an issued assessment");
+ assert.equal(validCustody({...grant,selfApprovalSourcePersonCount:14},scope),false,
+   "fewer than 15 of 45 learners cannot establish issuance");
+ assert.equal(validCustody({...grant,selfApprovalSourceProof:null},scope),false,
+   "zero numeric grades cannot use the older grade-only proof path");
+ assert.equal(validCustody({...grant,verifiedPersonCount:3},scope),false);
+ assert.equal(validCustody({...grant,originalOwnerUid:"unrelated"},scope),false);
+ assert.equal(validCustody({...grant,selfApprovedBySchoolAdmin:false},scope),false);
+ assert.equal(validCustody({...grant,schoolId:"another-school"},scope),false);
+ assert.equal(validCustody({...grant,status:"revoked"},scope),false);
+});
+test("submission-backed custody retains transaction checks and reports source/grade counts separately",()=>{
+ const {readFileSync}=require("node:fs");
+ const admin=readFileSync("functions/school-class-record-admin.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ assert.match(admin,/issuedSourcePeople\.size>=required/);
+ assert.match(admin,/tx\.get\(db\.collection\("assessment_evidence"\)/);
+ assert.match(admin,/tx\.get\(db\.collection\("student_submissions"\)/);
+ assert.match(admin,/tx\.get\(db\.collection\("activity_grades"\)/);
+ assert.match(admin,/freshSourcePeople\.size<required/);
+ assert.match(admin,/verifiedOriginalGradeStudentCount:issuedGradePeople\.size/);
+ assert.match(admin,/verifiedOriginalSourceStudentCount:issuedSourcePeople\.size/);
+ assert.match(ui,/unique student\(s\) with original submissions or grades/);
+ assert.match(ui,/self_approval_source_evidence_required/);
 });

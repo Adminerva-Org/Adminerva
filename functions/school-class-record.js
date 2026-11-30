@@ -49,7 +49,7 @@ function exactAssessmentSearchId(query){
   return id;
 }
 async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,rosterSize}){
-  if(!validOrigin(task,schoolId)||!historicalCustodianRecord(task)||!rosterSize||
+  if(!validOrigin(task,schoolId)||originalOwnerUid(task)===null||!rosterSize||
      !identities.size||identities.size>350)return null;
   const sections=historicalSections(task);
   const identityOnly=sections.length===0;
@@ -89,7 +89,13 @@ async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,r
   }
   for(const doc of earlierReceipts.docs){const row=originalReceipt(doc,assessmentId);if(row)proof.add(row.studentId);}
   for(const doc of activities.docs){const row=originalActivityGrade(doc,assessmentId);if(row)proof.add(row.studentId);}
-  const verified=proven.filter(section=>[...sectionStudents.get(normalized(section))].some(id=>proof.has(id)));
+  // A teacher-owned, pre-V4 original must have actual issued evidence from
+  // enough distinct verified learners. Section labels alone never disclose
+  // another teacher's unpublished preparation or grant grade access.
+  const neededProof=historicalCustodianRecord(task)?1:required;
+  const verified=proven.filter(section=>new Set(
+    [...sectionStudents.get(normalized(section))].filter(id=>proof.has(id))
+      .map(id=>identities.get(id))).size>=neededProof);
   if(identityOnly){
     if(new Set(ids.filter(id=>proof.has(id)).map(id=>identities.get(id))).size<required)return null;
   }else if(!verified.length)return null;
@@ -1261,7 +1267,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
             custody=await authorizedTeacherCustody({db,schoolId:ctx.schoolId,teacherUid:ctx.uid,
               assessmentId:exactId,offeringId,task:data});
             allowed=!!custody;
-            if(!allowed&&historicalCustodianRecord(data)){
+            if(!allowed){
               const roster=await classRoster();
               const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
               const candidate=await exactCustodyCandidate({db,schoolId:ctx.schoolId,assessmentId:exactId,
