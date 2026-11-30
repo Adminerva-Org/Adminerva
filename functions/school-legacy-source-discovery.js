@@ -29,7 +29,7 @@ function validHistoricalScore(data){
  }
  return true;
 }
-async function findGradeBackedOriginalSources({db,schoolId,titleQuery,identities,rosterSize,currentTeacherUid=""}){
+async function findGradeBackedOriginalSources({db,schoolId,titleQuery,identities,rosterSize,currentTeacherUid="",allowVerifiedTeacherOwned=false}){
  if(schoolId!==SCHOOL_ID)deny("permission-denied","This original assessment archive belongs to its verified originating school.");
  const term=String(titleQuery||"").trim();
  if(term.length<2||term.length>140||!words(term).length)
@@ -73,7 +73,9 @@ async function findGradeBackedOriginalSources({db,schoolId,titleQuery,identities
    // A previously issued/graded teacher-owned original is discoverable too;
    // the caller still cannot read or edit any score without an audited grant.
    if(!validOrigin(task,schoolId)||originalOwnerUid(task)===null||
-      originalOwnerUid(task)===currentTeacherUid||!matchesOriginalTitle(term,task.title)||
+      originalOwnerUid(task)===currentTeacherUid||
+      (!allowVerifiedTeacherOwned&&!historicalCustodianRecord(task))||
+      !matchesOriginalTitle(term,task.title)||
       task.schemaVersion===3||task.submissionSource==="studio"||task.assessmentFormat==="studio_code")continue;
    candidates.push({assessmentId,title:String(task.title||"").trim().slice(0,160),
      subject:String(task.subject||"").slice(0,120),originalSections:originalSections(task).slice(0,40),
