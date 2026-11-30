@@ -221,3 +221,13 @@ test("failed wave receipt immediately suspends the session and clears only unsta
  assert.equal((await workerCall({action:"complete",credential,receipt})).replayed,true);
  await assert.rejects(poll(),{code:"permission-denied"});
 });
+
+test("private VM pairing uses the same bounded runner authority and rejects mismatched runtime commands",async()=>{
+ await assert.rejects(call({action:"runner_pair",planOnly:true,runtimeKind:"hosted_service"}),{code:"invalid-argument"});
+ const pair=await call({action:"runner_pair",planOnly:true,runtimeKind:"private_vm"});
+ assert.equal(pair.runtimeKind,"private_vm");
+ await assert.rejects(workerCall({action:"runner_poll",credential:pair.credential}),{code:"permission-denied"});
+ assert.equal((await workerCall({action:"runner_poll",credential:pair.credential,runtimeKind:"private_vm"})).state,"idle");
+ const list=await call({action:"list"});assert.equal(list.runner.runtimeKind,"private_vm");assert.equal(list.runner.connected,true);
+ assert.equal((await workerCall({action:"runner_disconnect",credential:pair.credential,runtimeKind:"private_vm"})).state,"stopped");
+});

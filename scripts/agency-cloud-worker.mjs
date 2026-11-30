@@ -2,7 +2,7 @@
 // Private owner-controlled Linux VM only. NOT a hosted multi-user OAuth service.
 // No cloud provisioning, billing changes, API keys, token upload or public ingress.
 import {randomUUID} from "node:crypto";
-import {mkdirSync,lstatSync,openSync,closeSync,readFileSync,writeFileSync,renameSync,rmSync,constants} from "node:fs";
+import {mkdirSync,lstatSync,fstatSync,openSync,closeSync,readFileSync,writeFileSync,renameSync,rmSync,constants} from "node:fs";
 import {homedir} from "node:os";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -17,13 +17,13 @@ function checkPrivate(stat,kind){
  if(stat.isSymbolicLink()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||(kind==="directory"?!stat.isDirectory():!stat.isFile()||stat.nlink!==1||stat.size>LIMIT))fail();
 }
 export function privateDirectory(dir){
- if(process.platform==="win32"||typeof process.getuid!=="function")throw Error("VM mode requires a private POSIX user account.");
+ if(process.platform==="win32"||typeof process.getuid!=="function"||process.getuid()===0)throw Error("VM mode requires a private POSIX user account.");
  mkdirSync(dir,{recursive:true,mode:0o700});checkPrivate(lstatSync(dir),"directory");return dir;
 }
 export function readPrivate(path){
  let fd;try{
    fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-   const stat=lstatSync(path);checkPrivate(stat,"file");const raw=readFileSync(fd,"utf8");if(Buffer.byteLength(raw)>LIMIT)fail();return JSON.parse(raw);
+   const stat=fstatSync(fd);checkPrivate(stat,"file");const raw=readFileSync(fd,"utf8");if(Buffer.byteLength(raw)>LIMIT)fail();return JSON.parse(raw);
  }catch(e){if(e.code==="ENOENT")return null;throw e;}
  finally{if(fd!==undefined)closeSync(fd);}
 }
@@ -107,7 +107,7 @@ async function vm(mode){
    console.log("Private VM ready. Connect worker in Headquarters and paste its session credential here. Only approved read-only tasks and waves; no paid fallback. Session expires after at most eight hours.");
    const credential=await hiddenPrompt();if(!CAP.test(credential))fail();
    const cancel=new AbortController(),stop=()=>cancel.abort();process.once("SIGINT",stop);process.once("SIGTERM",stop);
-   try{await runConnectedSession(current,models,{credential,refresh,signal:cancel.signal,onSession:value=>{current=value;}});}
+   try{await runConnectedSession(current,models,{credential,refresh,runtimeKind:"private_vm",signal:cancel.signal,onSession:value=>{current=value;}});}
    finally{process.removeListener("SIGINT",stop);process.removeListener("SIGTERM",stop);}
    console.log("VM worker stopped. Plan credentials remain on the private VM until explicit sign-out. Check Headquarters before reconnecting.");
  }finally{closeSync(fd);rmSync(lock,{force:true});}

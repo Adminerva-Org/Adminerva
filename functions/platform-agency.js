@@ -144,7 +144,7 @@ async function readPublicContext(fetchImpl=fetch){
  const open=prs.slice(0,15).filter(row=>Number.isSafeInteger(row?.number)&&row.number>0&&typeof row.title==="string").map(row=>"#"+row.number+(row.draft?" [draft]":"")+" "+cleanText(row.title).replace(/\s+/g," ").slice(0,105));
  return {mainSha:sha,planUrl:"https://github.com/Adminerva-Org/Adminerva/blob/"+sha+"/docs/adminerva-school-os-master-plan.md",excerpt:cleanText(priorities.join("\n")+"\n\nImmediate actions (bounded excerpts; not full plan):\n"+immediate).slice(0,3200),openPRs:open,limitations:"Up to 15 recently updated open PRs, selected plan headings and immediate actions only. Not source inspection, live logs, ownership verification or complete audit evidence."};
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true,missionWave:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true,missionWave:true,privateVmRuntime:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -226,18 +226,19 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    }
    if(["runner_pair","runner_stop"].includes(action)){
      if(action==="runner_pair"&&input.planOnly!==true)deny("invalid-argument","Confirm plan-only usage.");
+     const runtimeKind=input.runtimeKind??"local";if(action==="runner_pair"&&!["local","private_vm"].includes(runtimeKind))deny("invalid-argument","Choose a supported worker runtime.");
      const sessionId=randomUUID(),credential=makeCredential(sessionId);
      return db.runTransaction(async tx=>{
        const rs=await tx.get(runner),row=rs.data(),time=now();
        if(action==="runner_pair"){
          if(row&&row.stopped!==true&&time<row.expiresAt)deny("failed-precondition","Stop the existing runner session first.");
-         tx.set(runner,{sessionId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,expiresAt:time+RUNNER_MS,lastSeen:null,stopped:false,taskId:null,pending:[],waveObjectiveId:null,waveOutcome:null});
+         tx.set(runner,{sessionId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,runtimeKind,expiresAt:time+RUNNER_MS,lastSeen:null,stopped:false,taskId:null,pending:[],waveObjectiveId:null,waveOutcome:null});
        }else{
          if(!row||row.actorUid!==authority.uid)deny("permission-denied","Only the issuing administrator may stop this session.");
          tx.update(runner,{stopped:true,pending:[],waveOutcome:"stopped"});
        }
        tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,createdAt:FieldValue.serverTimestamp()});
-       return action==="runner_pair"?{credential:credential.token,kind:"runner",expiresAt:time+RUNNER_MS}:{state:"stopped"};
+       return action==="runner_pair"?{credential:credential.token,kind:"runner",runtimeKind,expiresAt:time+RUNNER_MS}:{state:"stopped"};
      });
    }
    if(action==="runner_wave_stop"){

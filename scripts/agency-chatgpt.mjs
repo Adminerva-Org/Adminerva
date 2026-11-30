@@ -178,7 +178,8 @@ export async function executePairedReview(session,models,{credential,call=callWo
  if(ack.state!=="completed")throw Error("Receipt not acknowledged. Refresh Headquarters; do not rerun inference.");
  return receipt;
 }
-export async function runConnectedSession(session,models,{credential,call=callWorker,run=executePairedReview,refresh=refreshPlanSession,signal,sleep=ms=>new Promise(done=>setTimeout(done,ms)),now=Date.now,onSession=()=>{},log=console.log}={}){
+export async function runConnectedSession(session,models,{credential,call=callWorker,run=executePairedReview,refresh=refreshPlanSession,signal,runtimeKind="local",sleep=ms=>new Promise(done=>setTimeout(done,ms)),now=Date.now,onSession=()=>{},log=console.log}={}){
+ if(!["local","private_vm"].includes(runtimeKind))fail();
  let current=session,expires=now()+Math.min(session.tokens.expires_in*1000,3600000),end=now()+8*3600000;
  try{
    while(!signal?.aborted&&now()<end){
@@ -186,7 +187,7 @@ export async function runConnectedSession(session,models,{credential,call=callWo
        current=await refresh(current);onSession(current);expires=now()+Math.min(current.tokens.expires_in*1000,3600000);
        if(expires-now()<150000)throw Error("Renewed session too short.");
      }
-     const reply=await call({action:"runner_poll",credential});
+     const reply=await call({action:"runner_poll",credential,runtimeKind});
      if(Number.isSafeInteger(reply.expiresAt))end=Math.min(end,reply.expiresAt);
      if(reply.state==="assignment"){
        if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(reply.credential||"")||signal?.aborted)break;
@@ -196,7 +197,7 @@ export async function runConnectedSession(session,models,{credential,call=callWo
      }else if(!["idle","busy","paused"].includes(reply.state))break;
      await sleep(15000);
    }
- }finally{try{await call({action:"runner_disconnect",credential});}catch{}}
+ }finally{try{await call({action:"runner_disconnect",credential,runtimeKind});}catch{}}
  return current;
 }
 async function main(){

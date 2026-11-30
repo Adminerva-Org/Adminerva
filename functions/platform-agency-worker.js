@@ -9,7 +9,7 @@ const REVIEW_PHASES=["request_initiated","response_open","output_received"];
 const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000;
 const runnerMatches=(row,credential,time)=>row?.sessionId===credential.taskId&&matches(row,credential)&&row.stopped!==true&&time<row.expiresAt;
 const runnerConnected=(row,time)=>row?.stopped!==true&&time<row?.expiresAt&&typeof row.lastSeen==="number"&&time-row.lastSeen<RUNNER_FRESH_MS;
-function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null,pendingTaskIds:(row.pending||[]).map(entry=>entry.id),waveObjectiveId:row.waveObjectiveId||null,waveOutcome:row.waveOutcome||null};}
+function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null,runtimeKind:row.runtimeKind||"local",pendingTaskIds:(row.pending||[]).map(entry=>entry.id),waveObjectiveId:row.waveObjectiveId||null,waveOutcome:row.waveOutcome||null};}
 const WORKER_KINDS=["git_preflight","workspace_prepare","plan_review"];
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -84,7 +84,7 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        const [rs,ctl,admin]=await Promise.all([tx.get(runner),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid))]);
        if(authority.authoritySource==="platform_admin_grant"&&(!admin.exists||admin.data().status!=="active"||admin.data().role!=="platform_admin"))deny("permission-denied","Runner authority unavailable.");
        const row=rs.data(),time=now();
-       if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid)deny("permission-denied","Runner session ended.");
+       if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid||(row.runtimeKind||"local")!==(input.runtimeKind||"local"))deny("permission-denied","Runner session ended.");
        if(action==="runner_disconnect"){
          tx.update(runner,{stopped:true,lastSeen:time,pending:[],waveOutcome:row.pending?.length?"stopped":row.waveOutcome||null});
          tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_disconnect",createdAt:FieldValue.serverTimestamp()});
