@@ -212,7 +212,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
      const [page,ctl,rs,vs]=await Promise.all([q.get(),control.get(),runner.get(),vm.get()]);
-     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,runner:runnerView(rs.data(),now(),authority.uid),privateVm:vmView(vs.data(),now(),authority.uid),observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,runner:runnerView(rs.data(),now(),authority.uid),privateVm:vmView(vs.data(),now(),authority.uid,rs.data()),observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
    }
    if(action==="set_pause"){
      if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");

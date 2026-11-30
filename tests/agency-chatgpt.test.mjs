@@ -179,6 +179,6 @@ test("private VM session files are owner-only, atomic and reject links or permis
 
 test("private VM service uses no provider on standby and stops on failed receipt without retry",async()=>{
  const cap="12345678-1234-4234-8234-123456789abc.12345678-1234-4234-8234-123456789abc."+"a".repeat(43);let polls=0,refreshes=0,models=0,runs=0,stops=0;
- await runPrivateVmService({credential:cap,session:{},sleep:async()=>{},log:()=>{},call:async x=>{assert.equal(x.runtimeKind,"private_vm_service");if(x.action==="runner_disconnect"){stops++;return {state:"standby"};}return ++polls===1?{state:"standby"}:{state:"assignment",credential:cap};},refresh:async s=>{refreshes++;return s;},catalog:async()=>{models++;return [];},run:async()=>{runs++;return {outcome:"quota_or_rate_limit"};}});
+ await runPrivateVmService({credential:cap,session:{},sleep:async()=>{},log:()=>{},call:async x=>{assert.equal(x.runtimeKind,"private_vm_service");if(x.action==="runner_disconnect"){stops++;return {state:"standby"};}return ++polls===1?{state:"standby"}:{state:"assignment",credential:cap,sessionId:"fixture-session"};},refresh:async s=>{refreshes++;return s;},catalog:async()=>{models++;return [];},run:async()=>{runs++;return {outcome:"quota_or_rate_limit"};}});
  assert.deepEqual([polls,refreshes,models,runs,stops],[2,1,1,1,1]);
 });

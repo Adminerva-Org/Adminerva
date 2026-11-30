@@ -255,3 +255,12 @@ test("private VM can activate a new execution window after expiry without transf
  await call({action:"vm_activate",planOnly:true});assert.equal((await poll()).state,"idle");
  assert.equal((await call({action:"list"})).runner.runtimeKind,"private_vm_service");
 });
+
+test("stale private VM disconnect cannot stop a later activated execution window",async()=>{
+ const enrolled=await call({action:"vm_enroll",planOnly:true}),request=(action,extra={})=>workerCall({action,credential:enrolled.credential,runtimeKind:"private_vm_service",...extra});
+ await request("runner_poll");await call({action:"vm_activate",planOnly:true});const first=await request("runner_poll");assert.ok(first.sessionId);
+ await call({action:"runner_stop"});await request("runner_poll");await call({action:"vm_activate",planOnly:true});const second=await request("runner_poll");assert.notEqual(first.sessionId,second.sessionId);
+ assert.equal((await request("runner_disconnect",{expectedSessionId:first.sessionId})).state,"standby");
+ assert.equal((await call({action:"list"})).runner.stopped,false);
+ await request("runner_disconnect",{expectedSessionId:second.sessionId});assert.equal((await call({action:"list"})).runner.stopped,true);
+});

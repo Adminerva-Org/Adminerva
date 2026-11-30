@@ -79,11 +79,12 @@ async function transfer(label,alias){
 // window and reviewed prompt are required in Headquarters before dispatch.
 export async function runPrivateVmService({credential,session,refresh,call=callWorker,catalog=modelCatalog,run=executePairedReview,signal,sleep=ms=>new Promise(done=>setTimeout(done,ms)),log=console.log}){
  if(!CAP.test(credential))fail();
- let current=session;
- const command=action=>call({action,credential,runtimeKind:"private_vm_service"});
+ let current=session,activeSessionId=null;
+ const command=action=>call({action,credential,runtimeKind:"private_vm_service",...(action==="runner_disconnect"?{expectedSessionId:activeSessionId}:{})});
  try{
    while(!signal?.aborted){
      const reply=await command("runner_poll");
+     activeSessionId=reply.sessionId||null;
      if(signal?.aborted)break;
      if(reply.state==="assignment"){
        if(!CAP.test(reply.credential||""))fail();
@@ -96,7 +97,7 @@ export async function runPrivateVmService({credential,session,refresh,call=callW
      else if(!["standby","idle","busy","paused"].includes(reply.state))throw Error("Unexpected VM state.");
      await sleep(reply.state==="standby"?45000:15000);
    }
- }finally{try{await command("runner_disconnect");}catch{}}
+ }finally{if(activeSessionId)try{await command("runner_disconnect");}catch{}}
 }
 async function vm(mode){
  const dir=privateDirectory(join(homedir(),".adminerva-agency-vm")),lock=join(dir,"runtime.lock"),fd=openSync(lock,"wx",0o600),hostPath=join(dir,"host.json"),tokenPath=join(dir,"session.json"),enrollPath=join(dir,"enrollment.json");
