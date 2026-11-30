@@ -114,3 +114,27 @@ test("receipt-less historical rows offer manual scoring even if evidence is disc
  const backend=readFileSync("functions/school-class-record-historical.js","utf8");
  assert.match(backend,/const pairs=\[\.\.\.students\.entries\(\)\]\.filter\(\(\[id\]\)=>!grantedIds\|\|grantedIds\.has\(id\)\)/);
 });
+
+test("manual score saves update the current queue without loading the inbox again",()=>{
+ const js=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ const form=js.slice(js.indexOf("function openManualScore("),js.indexOf("async function loadAllAssessmentQueue("));
+ assert.match(form,/const saved=await scoped\(classRecordApi,"save_historical_manual_score"/);
+ assert.match(form,/onSaved\(saved,form\)/);
+ assert.doesNotMatch(form,/loadInbox\(|loadTasks\(|location\.reload/);
+ assert.match(js,/Object.assign\(manualOption,\{score:saved.score,revision:saved.revision,maxPoints:saved.maxPoints\}\)/);
+ assert.match(js,/item.gradeStatus="published";item.applyManual\(saved\)/);
+ assert.match(js,/filterQueue\(\);\s*if\(!anchor.hidden\)window.scrollBy/);
+ assert.match(js,/focus\(\{preventScroll:true\}\)/);
+});
+test("manual Class Record release uses the existing exact-column visibility workflow",()=>{
+ const js=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ const record=readFileSync("js/class-record/class-record.mjs","utf8");
+ const backend=readFileSync("functions/school-class-record.js","utf8");
+ assert.match(js,/Manage student visibility/);
+ assert.match(js,/source:"legacy_historical",visibility:"1"/);
+ assert.match(js,/manual scores saved/);
+ assert.match(record,/manageVisibility:initialParams.get\("visibility"\)==="1"/);
+ assert.match(record,/if\(requested.manageVisibility\)\{[\s\S]*?openVisibility\(\)/);
+ assert.match(record,/input.dataset.visibilityColumn===linked.columnId/);
+ assert.match(backend,/available:true,rows,columnId,studentVisibility:cleanStudentVisibility\(column.studentVisibility\)/);
+});
