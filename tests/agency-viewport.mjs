@@ -37,7 +37,7 @@ try{
   await page.getByRole("button",{name:"Pixel office"}).click();
   await page.getByRole("button",{name:"Pause handoffs"}).click();await page.getByRole("button",{name:"Resume handoffs"}).waitFor();
   await page.getByRole("button",{name:"Resume handoffs"}).click();await page.getByRole("button",{name:"Pause handoffs"}).waitFor();
-  await page.getByRole("button",{name:/Software Engineer/}).click();await page.getByRole("button",{name:/Fixture: review isolated change/}).click();
+  await page.locator(".ah-office").getByRole("button",{name:/Software Engineer/}).click();await page.getByRole("button",{name:/Fixture: review isolated change/}).click();
   await assertWidth();await page.getByRole("button",{name:"Approve output"}).click();await page.getByText("Approve only this recorded output revision.",{exact:false}).waitFor();await assertWidth();
   await page.getByRole("button",{name:"Confirm",exact:true}).click();await page.getByText("approved · revision 4",{exact:false}).waitFor();await assertWidth();
   await page.getByRole("button",{name:"New task"}).click();await page.getByText("Repository paths (one per line",{exact:false}).waitFor();await assertWidth();await page.getByRole("button",{name:"Cancel",exact:true}).click();
