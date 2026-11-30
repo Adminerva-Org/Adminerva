@@ -37,6 +37,14 @@ for(const [name,page] of [['student',student],['guest',guest]]){
   }
   assert.match(page,/aria-hidden="true" tabindex="-1"/);
   assert.match(page,/data-task-jump="instructions"/);
+  const primary=page.slice(page.indexOf('id="studioPrimaryActions"'),page.indexOf('id="studioMobileBackdrop"'));
+  for(const id of ['saveProjectBtn','runBtn','studioPrimaryStop','autoSaveIndicator']){
+    assert.equal((page.match(new RegExp('id="'+id+'"','g'))||[]).length,1,name+' has one '+id);
+    assert.ok(primary.includes('id="'+id+'"'),name+' persistent command group includes '+id);
+  }
+  assert.ok(!page.includes('id="studioMobileRun"'),'no duplicate mobile Run control');
+  assert.match(page,/id="studioProjectMenu"/);
+  assert.match(page,/id="studioXmlLabLink"/);
   // Exact cache IDs change for exam and evidence releases.
 }
 assert.match(student,/id="studioTaskOverview"/);
@@ -54,7 +62,7 @@ assert.ok(!guest.includes('id="studioTaskSubmitShortcut"'),
 assert.match(style,/\.studio-tabs\.studio-tabs-expanded/);
 assert.match(style,/\.studio-assignment-dock\.studio-assignment-open/);
 assert.match(style,/#studioPersonalizedTaskPrompt/);
-assert.match(main,/const taskAvailable=\(\)=>taskLink/);
+assert.match(main,/const taskAvailable=\(\)=>\{[\s\S]*?projectStudio\?\.getActiveProject/);
 assert.match(main,/taskDesktopOpen\?\.addEventListener\('click'/);
 assert.match(main,/side!=='task'/);
 assert.match(main,/activeDrawer!=='task'/);
@@ -85,3 +93,9 @@ assert.match(submit,/if\(dueField\)dueField\.textContent=(?:due|deadline)/);
 assert.ok(!/window\.addEventListener\("adminerva:studio-ready",\(\)=>\{\s*button\.click\(\)/.test(submit),
   'opening an assignment should not automatically open its submission dialog');
 console.log('Mobile Studio header, task drawer and assessment submission UX contracts passed.');
+
+assert.match(style,/\.studio-primary-actions/);
+assert.match(style,/\[data-exam-restricted\]/);
+assert.match(main,/syncPrimaryPlacement/);
+assert.match(main,/defs\.some\(item=>item.id===id\)/);
+assert.match(main,/\.filter\(def=>def.nodes.some\(Boolean\)\)/);
