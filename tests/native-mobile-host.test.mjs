@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync,mkdtempSync,rmSync,readdirSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {createMobileHost} from "../apps/mobile/pilot/mobile-host.mjs";
+const native={isNativePlatform:()=>true,getPlatform:()=>"android",isPluginAvailable:name=>name==="AdminervaPilotHost"};
+test("real native bridge is required and diagnostic host never grants school access",async()=>{
+ const calls=[];
+ const host={capabilities:async()=>({platform:"android",protocol:1,profileSupported:true,privateSessionReady:true}),openAuthorization:async args=>{calls.push(args);return {completed:false};},openBrowserTest:async()=>({completed:true})};
+ const app={addListener:async()=>({remove:async()=>{}})};
+ assert.throws(()=>createMobileHost({capacitor:{...native,isNativePlatform:()=>false},app,host}));
+ const adapter=createMobileHost({capacitor:native,app,host});
+ assert.deepEqual(await adapter.capabilities(),{kind:"android",profileSupported:true,privateSessionReady:false});
+ await adapter.openBrowserTest();
+ await assert.rejects(adapter.openAuthorization("https://evil.example"));
+ assert.equal(calls.length,0);
+ await assert.rejects(adapter.openAuthorization("https://adminerva-org.github.io/Adminerva/native-connect.html?flow="+"A".repeat(43)));
+ assert.equal(calls.length,1);
+});
+test("engineering build stages only local diagnostic assets under a separate app identity",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-host-"));
+ try{
+  const output=join(temp,"pilot");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobilepilot");assert.equal(cfg.server,undefined);
+  assert.deepEqual(readdirSync(join(output,"www")).sort(),["adminerva-emblem.png","index.html","mobile-host.mjs","pilot-entry.mjs"].sort());
+  const packageJson=JSON.parse(readFileSync(join(output,"package.json"),"utf8"));
+  assert.equal(packageJson.private,true);
+  assert.equal(packageJson.dependencies["@capacitor/app"],"8.1.0");
+  for(const file of ["index.html","pilot-entry.mjs"]){
+   assert.doesNotMatch(readFileSync(join(output,"www",file),"utf8"),/firebase|nativeClientHandoff|customToken|mobile-signin-controller/);
+  }
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+test("native diagnostic bridge has only fixed public browser test, feature probe and a rejected authorization method",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewFeature\.MULTI_PROFILE/);
+ assert.match(java,/Intent\.ACTION_VIEW/);
+ assert.match(swift,/#available\(iOS 17\.0, \*\)/);
+ assert.match(swift,/UIApplication\.shared\.open/);
+ for(const code of [java,swift]){
+  assert.match(code,/Private session host is not enabled/);
+  assert.match(code,/downloads\.html/);
+  assert.doesNotMatch(code,/customToken|signInWithCustomToken|deleteAllData|clearAllData/);
+ }
+});

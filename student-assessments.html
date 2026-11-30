@@ -14,10 +14,12 @@
     <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f" />
     <link rel="stylesheet" href="css/student-assessment-ux.css?v=4.0.0" />
 <style>#legacySubmitPanel[hidden] {display:none !important;}</style>
+<link rel="stylesheet" href="css/student-workspace-experience.css?v=20261130-1">
+<script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 </head>
   <body
     class="av-student-assessments bg-slate-50 font-sans text-slate-800 min-h-screen flex flex-col hidden"
-    id="pageBody"
+    id="pageBody" data-student-workspace="assignments"
   >
     <div id="adminerva-nav" data-module="student" data-page="assessments"></div>
 
@@ -25,13 +27,13 @@
       class="flex-grow max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8"
     >
       <header
-        class="mb-6 border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4"
+        class="mb-6 border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4 av-student-workspace-header"
       >
-        <div>
+        <div class="av-workspace-heading">
           <h1
             class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2"
           >
-            <span class="text-indigo-600">📚</span> Assignments
+            <span aria-hidden="true" class="text-indigo-600">📚</span> Assignments
           </h1>
           <p class="text-sm sm:text-base text-slate-500 mt-1 font-medium">
             Open verified school tasks and your existing programming assignments from one workspace.

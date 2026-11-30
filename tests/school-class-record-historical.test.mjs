@@ -563,3 +563,35 @@ test("teacher-owned original ID is recoverable only with sufficient issued evide
    "one submitted learner cannot disclose another teacher's unpublished preparation");
  assert.equal(await exactCustodyCandidate({...input,schoolId:"another-school"}),null);
 });
+
+test("exact historical source found by ID can be offered directly to the same Class Record layout",()=>{
+ const {readFileSync}=require("node:fs");
+ const service=readFileSync("functions/school-class-record.js","utf8");
+ const ui=readFileSync("js/class-record/class-record.mjs","utf8");
+ const page=readFileSync("class-record.html","utf8");
+ // Both finding and saving the column must resolve the live source through
+ // one canonical, scoped owned/custody query. The direct result is only a UI
+ // option: a separate client-supplied source cannot authorize the save.
+ assert.match(service,/async function ownedHistoricalAssessments\(offering,labels,requestedIds=\[\]\)/);
+ assert.match(service,/const requested=\[\.\.\.new Set\(requestedIds\.map/);
+ assert.match(service,/db\.doc\("assessments\/"\+taskId\)\.get\(\)/);
+ assert.match(service,/!doc\.exists\|\|!validOrigin\(doc\.data\(\),ctx\.schoolId\)/);
+ assert.match(service,/const delegation=owned\?null:await authorizedTeacherCustody/);
+ assert.match(service,/if\(owned\|\|delegation\)\s+candidates\.set/);
+ assert.match(service,/ownedHistoricalAssessments\(selectedOffering,labels,\[exactId\]\)/);
+ assert.match(service,/classSource=\{/);
+ assert.match(service,/alreadyLinked=existing\.some/);
+ assert.match(service,/availableAssessments\(offering,labels,requestedHistoricalIds\)/);
+ assert.match(service,/const priorColumnIds=new Set\(priorColumns\.map/);
+ assert.match(service,/cleanColumns\(input\.columns,assessmentMap,previousColumns\)/);
+ assert.match(service,/historicalMapping\(\{task:originalData/);
+ assert.match(service,/validCustody\(granted,/);
+ assert.match(ui,/function selectFoundHistoricalSource\(task\)/);
+ assert.match(ui,/populateAssessmentOptions\(HISTORICAL_SOURCE,task\.taskId\)/);
+ assert.match(ui,/Use in this Class Record/);
+ assert.match(ui,/if\(result\.exactId&&candidates\.length===1\)/);
+ assert.match(ui,/item\.alreadyLinked/);
+ assert.match(page,/id="cr-assessment"/);
+ assert.doesNotMatch(service,/aqcM5nWUUUlsktHz2HSj/);
+ assert.doesNotMatch(ui,/aqcM5nWUUUlsktHz2HSj/);
+});

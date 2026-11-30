@@ -28,7 +28,7 @@ jobs:
       - name: Validate native-client preview security and shared compatibility
         run: node --test tests/cross-platform-client.test.mjs tests/native-app-updates.test.mjs
       - name: Validate disabled native sign-in, credential replay and device quotas
-        run: node --test tests/native-client-handoff.test.mjs tests/native-handoff-rate-limit.test.mjs tests/native-desktop-ipc.test.mjs tests/native-session-admission.test.mjs tests/native-session-partition.test.mjs tests/native-pilot-packaging.test.mjs tests/native-release-index.test.mjs tests/native-mobile-pairing.test.mjs tests/native-mobile-signin.test.mjs tests/download-page.test.mjs
+        run: node --test tests/native-client-handoff.test.mjs tests/native-handoff-rate-limit.test.mjs tests/native-desktop-ipc.test.mjs tests/native-session-admission.test.mjs tests/native-session-partition.test.mjs tests/native-pilot-packaging.test.mjs tests/native-release-index.test.mjs tests/native-mobile-pairing.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-host.test.mjs tests/download-page.test.mjs
 
       - name: Test grading evidence and feedback regressions
         run: |
