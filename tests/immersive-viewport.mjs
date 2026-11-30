@@ -45,7 +45,7 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
 const teacherInternalPages=new Map();
-for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['lesson-planner','lesson-planner.html'],['assessment-studio','assessment-studio.html'],['submissions','submissions.html'],['evidence-review','repofetch.html'],['schedule','schedule.html'],['admin-profile','school-profile.html','school-profile'],['admin-configuration','school-academic-configuration.html','academic-configuration'],['admin-classes','school-classes.html','schedule'],['admin-attendance','school-attendance.html','attendance'],['admin-grading','school-grading-schemes.html','class-record'],['admin-structure','school-academic-structure.html','academic-configuration']]){
+for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['lesson-planner','lesson-planner.html'],['assessment-studio','assessment-studio.html'],['submissions','submissions.html'],['evidence-review','repofetch.html'],['schedule','schedule.html'],['admin-profile','school-profile.html','school-profile'],['admin-configuration','school-academic-configuration.html','academic-configuration'],['admin-classes','school-classes.html','schedule'],['admin-attendance','school-attendance.html','attendance'],['admin-grading','school-grading-schemes.html','class-record'],['admin-structure','school-academic-structure.html','academic-configuration'],['admin-records','school-class-records.html','class-record']]){
   const source=await readFile(resolve(root,file),'utf8');
   const role=kind.startsWith('admin-')?'admin':'teacher';
   assert.ok(source.includes('data-workspace-experience-role="'+role+'"'));
@@ -249,6 +249,7 @@ try{
           const art=await heading.evaluate(n=>{const s=getComputedStyle(n,'::after');return {display:s.display,content:s.content,background:s.backgroundImage};});
           if(width===1280&&expected==='full'){
             assert.equal(art.content,'""');assert.match(art.background,/landmarks\//);
+            if(kind.startsWith('admin-'))assert.equal(await heading.evaluate(n=>getComputedStyle(n,'::after').width),'56px');
           }else assert.ok(art.display==='none'||art.content==='none'||art.content==='normal');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),kind+' header overflow');
         }
