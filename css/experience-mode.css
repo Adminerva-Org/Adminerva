@@ -982,3 +982,42 @@ html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li
 }
 html[data-motion="reduce"] .avx-teaching-workflow .avx-teaching-landmark-image,
 html[data-adminerva-reduce-motion="true"] .avx-teaching-workflow .avx-teaching-landmark-image{transform:none!important;transition:none!important}
+
+
+/* School Operations Landmarks v3: decorative affordances on the real workflow.
+   No image is a status indicator, clickable overlay, or permission decision. */
+.avx-operations-landmark-image{display:none}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(54px,76px);
+  grid-template-rows:auto auto 1fr auto;align-items:start;column-gap:.5rem;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>div{
+  grid-column:1/-1;grid-row:1;min-width:0;flex-wrap:wrap;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>h3{
+  grid-column:1;grid-row:2;min-width:0;overflow-wrap:anywhere;margin-top:.65rem;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>p{
+  grid-column:1;grid-row:3;min-width:0;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>a{
+  grid-column:1/-1;grid-row:4;align-self:end;min-height:44px;align-items:center;
+  margin-top:.3rem;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{
+  display:block;grid-column:2;grid-row:2/4;align-self:start;
+  width:100%;max-width:76px;height:76px;object-fit:contain;
+  margin-top:.35rem;pointer-events:none;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] a[data-operations-landmark="student-records"][data-landmark-state="ready"]{
+  display:inline-flex;align-items:center;gap:.35rem;min-height:44px;max-width:100%;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] a[data-operations-landmark="student-records"][data-landmark-state="ready"]>.avx-operations-landmark-image{
+  display:block;width:35px;height:35px;flex:none;object-fit:contain;pointer-events:none;
+}
+@media(max-width:699px){
+  html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]{
+    grid-template-columns:minmax(0,1fr) 60px;
+  }
+  html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{height:60px}
+}
