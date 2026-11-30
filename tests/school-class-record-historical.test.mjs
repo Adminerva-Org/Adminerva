@@ -513,7 +513,7 @@ test("original grade-backed search is wired into both teacher Class Record and S
  assert.match(admin,/input\.action==="find_legacy_custody_sources"/);
  assert.match(admin,/ctx\.platformOverride/);
  assert.match(admin,/const selfApproval=teacherUid===ctx\.uid/);
- assert.match(admin,/selfApprovalGradeReady=ownershipProof==="verified_original_roster_grades"/);
+ assert.match(admin,/selfApprovalSourceReady=ownershipProof==="verified_original_roster_grades"/);
  assert.doesNotMatch(admin,/anchor\.primaryTeacherUid===ctx\.uid\|\|/);
  assert.match(ui,/find_legacy_custody_sources/);
  assert.match(html,/id="cro-legacy-search-title"/);
@@ -535,4 +535,30 @@ test("exact original ID can be inspected without a Primary Teacher or source-tit
  assert.match(ui,/renderExactOriginal\(result\)/);
  assert.match(markup,/Find original assessment by title or ID/);
  assert.doesNotMatch(markup,/aqcM5nWUUUlsktHz2HSj/,"do not hardcode the pilot teacher's assessment ID");
+});
+
+test("teacher-owned original ID is recoverable only with sufficient issued evidence from the verified class",async()=>{
+ const schoolId="mcs-manila",assessmentId="IssuedPreV4MiniPeta1";
+ const task={title:"Q3 Mini PETA 1 — Mobile App UI Prototype",ownerUID:"prior-teacher-account",
+   maxScore:20,deployments:[{section:"St. Isidore of Seville"}]};
+ const identities=new Map([["s1","p1"],["s2","p2"],["s3","p3"],["s4","p4"]]);
+ const submissions=[
+   {studentId:"s1",assessmentId,submittedAt:1710000000},
+   {studentId:"s2",assessmentId,submittedAt:1710000000},
+   {studentId:"s3",assessmentId,submittedAt:1710000000}
+ ];
+ const db={getAll:async(...ids)=>ids.map(()=>({exists:true,data:()=>({section:"St. Isidore of Seville"})})),
+   collection:name=>({where:()=>({limit:()=>({get:async()=>{
+     const rows=name==="assessment_evidence"?submissions:[];
+     return {size:rows.length,docs:rows.map(data=>({data:()=>data}))};
+   }})})})};
+ const input={db,schoolId,assessmentId,task,identities,rosterSize:6};
+ const found=await exactCustodyCandidate(input);
+ assert.equal(found.assessmentId,assessmentId);
+ assert.deepEqual(found.originalSections,["St. Isidore of Seville"]);
+ assert.equal(found.canGrade,false,"discovery never grants grade access");
+ submissions.splice(1);
+ assert.equal(await exactCustodyCandidate(input),null,
+   "one submitted learner cannot disclose another teacher's unpublished preparation");
+ assert.equal(await exactCustodyCandidate({...input,schoolId:"another-school"}),null);
 });
