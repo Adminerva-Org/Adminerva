@@ -92,9 +92,10 @@ async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,r
   // A teacher-owned, pre-V4 original must have actual issued evidence from
   // enough distinct verified learners. Section labels alone never disclose
   // another teacher's unpublished preparation or grant grade access.
+  const neededProof=historicalCustodianRecord(task)?1:required;
   const verified=proven.filter(section=>new Set(
     [...sectionStudents.get(normalized(section))].filter(id=>proof.has(id))
-      .map(id=>identities.get(id))).size>=required);
+      .map(id=>identities.get(id))).size>=neededProof);
   if(identityOnly){
     if(new Set(ids.filter(id=>proof.has(id)).map(id=>identities.get(id))).size<required)return null;
   }else if(!verified.length)return null;
