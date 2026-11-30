@@ -326,6 +326,7 @@ export function createProjectStudio({
       scheduleCloudSave(activeProject);
     if(!deviceSaved)
       setCloudStatus("Device storage unavailable · cloud save pending · keep this tab open","error",project.id);
+    else if(!cloudEnabled)setCloudStatus("Saved on this device","success",project.id);
     window.dispatchEvent(new CustomEvent("adminerva:studio-project-saved",{detail:{
       projectId:activeProject.id,updatedAt:activeProject.updatedAt
     }}));
@@ -775,7 +776,7 @@ export function createProjectStudio({
       if(destination==="database"&&activeProject.config?.database===true){
         switchStudioView("database");return;
       }
-      if(destination==="design"&&activeProject.config?.design!==false){
+      if(destination==="design"&&projectDesignEnabled(activeProject)){
         const name=button.dataset.evidenceArtifact;
         switchStudioView("design");
         if(name&&[...el("designTypeSelect")?.options||[]].some(option=>option.value===name)){
@@ -1509,6 +1510,7 @@ export function createProjectStudio({
    * Metadata and quota checks run before either case writes imported data.
    */
   function importZipWorkspace(state,bundle=null){
+    if(!canTransferCode())throw Error("Import is unavailable during this examination.");
     const templateByLang={java:"java-blank",python:"python-console",web:"web"};
     const templateId=bundle?.template||templateByLang[state?.lang]||"java-blank";
     const template=CODE_PROJECT_TEMPLATES[templateId]||CODE_PROJECT_TEMPLATES["java-blank"];
@@ -1524,7 +1526,7 @@ export function createProjectStudio({
       localStorage.setItem(undoKey(activeProject.id),
         JSON.stringify(captureState()));
       store(next,true);
-      openProject(activeProject);
+      openProject(activeProject);syncAssessmentCapabilities();
       el("undoRestoreBtn")?.classList.remove("hidden");
       dbSelectedTable="";dbView="browse";renderDatabase();renderEvidence();loadDesignEditor();
       return activeProject;
@@ -1553,19 +1555,19 @@ export function createProjectStudio({
     if(bundle.database&&typeof bundle.database==="object")next.database=clone(bundle.database);
     if(bundle.design&&typeof bundle.design==="object")next.design=clone(bundle.design);
     validateProject(next);
-    activeProject=next;store(activeProject,true);onConfigChange?.(activeProject.config);
+    store(next,true);onConfigChange?.(activeProject.config);syncAssessmentCapabilities();
     dbSelectedTable="";dbView="browse";renderDatabase();renderEvidence();loadDesignEditor();
     return true;
   }
 
   function resetToTemplate(){
     if(!activeProject)return false;
+    if(!canTransferCode())throw Error("Reset is unavailable during this examination.");
+    if(unbackedProjectIds.has(activeProject.id))throw Error("Confirm the current draft backup before resetting.");
     const template=CODE_PROJECT_TEMPLATES[activeProject.template]||CODE_PROJECT_TEMPLATES["java-blank"];
-    activeProject.state=clone(template.workspace);
-    activeProject.database=clone(template.database||{tables:{},history:[]});
-    activeProject.design=clone(template.design||{});
-    activeProject.evidence={events:[],runs:[]};
-    store(activeProject,true);
+    const next={...activeProject,state:clone(template.workspace),database:clone(template.database||{tables:{},history:[]}),
+      design:clone(template.design||{}),evidence:{events:[],runs:[]}};
+    store(next,true);
     openProject(activeProject);
     switchStudioView("code");
     return true;
@@ -1696,9 +1698,11 @@ export function createProjectStudio({
       config.runMode=el("wizardRunMode").value==="desktop"?"desktop":"console";
       config.database=Boolean(el("wizardDatabase").checked);
     }
-    const project=createCodeProject(projectStorage,uid,{title,templateId:template.id,config});
-    try{validateProject(project);}catch(error){deleteCodeProject(projectStorage,uid,project.id);return alert(error.message);}
-    closeWizard();activateProject(project);
+    try{
+      const project=createCodeProject(projectStorage,uid,{title,templateId:template.id,config});
+      try{validateProject(project);}catch(error){deleteCodeProject(projectStorage,uid,project.id);throw error;}
+      activateProject(project);closeWizard();
+    }catch(error){alert("Project could not be opened: "+(error?.message||"Check device storage and retry."));}
   }
 
   function openSettings(){
@@ -1715,6 +1719,7 @@ export function createProjectStudio({
       ?"Execution mode can be changed for testing; the assessment requirements remain unchanged."
       :"";
     el("projectSettingsDatabase").title=assessmentLocked?"Database access is set by this assessment.":"";
+    el("projectSettingsDesign").title=assessmentLocked?"Design access is set by this assessment.":"";
     el("projectSettingsJavaOptions")?.classList.toggle("hidden",activeProject.lang!=="java");
     el("projectSettingsModal")?.classList.remove("hidden");
   }
@@ -1723,7 +1728,7 @@ export function createProjectStudio({
     const title=el("projectSettingsTitle").value.trim();
     if(!title)return alert("Project name cannot be empty.");
     const assessmentLocked=activeProject.assessment?.provisionedBy==="assessment-launch";
-    const next={...activeProject,title:title.slice(0,120),config:{...activeProject.config}};
+    const next={...activeProject,title:title.slice(0,120),state:captureState(),config:{...activeProject.config}};
     if(next.lang==="java"){
       next.config.runMode=el("projectSettingsRunMode").value==="desktop"?"desktop":"console";
     }
