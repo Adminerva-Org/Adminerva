@@ -866,3 +866,60 @@ html[data-adminerva-experience="quick"] main[data-home-experience="student"] .av
   display:block!important;min-height:0!important;
   padding:clamp(1rem,2.5vw,1.8rem)!important;
 }
+
+
+/* Learning Landmarks v1: recognizable functional school objects.
+   Art loading must not affect the existing role-gated links or Quick Mode. */
+.avx-world-landmark-image{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{
+  background:none;display:grid;place-items:center;position:relative;
+  width:min(100%,176px);height:clamp(110px,13vw,164px);overflow:visible;
+  filter:none;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"] .avx-world-landmark-image{
+  display:block;position:absolute;inset:0;width:100%;height:100%;
+  object-fit:contain;pointer-events:none;filter:drop-shadow(0 6px 6px #0313227a);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]:is(:hover,:focus-visible)>span[aria-hidden="true"]{
+  filter:none;transform:translateY(-4px);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-world-preview-caption{position:relative}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"]>.avx-canonical-art::before{opacity:0}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-canonical-guide{opacity:0}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview{
+  inset:0;display:block;pointer-events:none;padding:0;border:0;background:none;box-shadow:none;
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-landmark{
+  position:absolute;display:block;bottom:0;right:7%;width:clamp(145px,25vw,290px);
+  max-height:80%;aspect-ratio:1;
+  background:var(--world-focus-art) center/contain no-repeat;
+  filter:drop-shadow(0 7px 12px #03132280);
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-caption{
+  position:absolute;left:51%;right:39%;bottom:9%;
+  padding:.6rem;background:#071c27eb;border-inline-start:2px solid #a5f2d9;
+  border-radius:.35rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-caption span{display:none}
+@media(min-width:700px){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid{
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));
+  }
+}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{
+    width:min(100%,112px);height:96px;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-canonical-guide{opacity:1}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{
+    width:min(100%,110px);height:80px;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-canonical-guide{opacity:1}
+}
+@media(prefers-reduced-motion:reduce){
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{transform:none!important}
+}
