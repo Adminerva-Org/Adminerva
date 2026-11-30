@@ -80,7 +80,9 @@ body[data-student-workspace="practice"] .games-orb{display:none}
 html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero{
   grid-template-columns:minmax(0,1fr);min-height:0;
 }
-html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] :is(.games-hero-art,.games-hero::before,.games-hero::after){display:none}
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero-art,
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero::before,
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero::after{display:none}
 @media(max-width:479px){
   html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading{
     padding-inline-end:0;
@@ -92,4 +94,10 @@ html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] 
 @media(forced-colors:active){
   html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading::after{display:none}
   body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:Highlight}
+}
+
+html[data-adminerva-experience="full"] body[data-student-workspace="assignments"] .av-student-workspace-header .av-workspace-heading{flex:1 1 260px}
+@media(max-width:767px){
+ body[data-student-workspace="subject"] .av-student-workspace-header #subjectSchoolSwitcher,
+ body[data-student-workspace="subject"] .av-student-workspace-header #subjectOfferingSelect{min-width:0;max-width:100%}
 }
