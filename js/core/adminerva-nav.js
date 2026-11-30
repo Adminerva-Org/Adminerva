@@ -81,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=7c9f9c44b11f");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=998a21d2d890");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -367,7 +367,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261124-account-diagnostics-1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=7c9f9c44b11f")
+  import("./account-context-switcher.mjs?v=998a21d2d890")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };

@@ -1,13 +1,27 @@
 name: Signed iOS school pilot archive verification
 on:
   workflow_dispatch:
+    inputs:
+      upload_internal_testflight:
+        description: "Upload verified build for internal TestFlight testing only"
+        type: boolean
+        required: true
+        default: false
+      build_number:
+        description: "Unique increasing Apple build number"
+        type: string
+        required: true
+        default: "200"
 permissions:
   contents: read
 jobs:
   verify-ios-archive:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    concurrency:
+      group: ios-school-pilot-distribution
+      cancel-in-progress: false
     environment: ios-school-pilot
     steps:
       - uses: actions/checkout@v4
@@ -15,6 +29,8 @@ jobs:
         with:
           node-version: "22"
       - name: Stage separate iOS and iPadOS school candidate
+        env:
+          ADMINERVA_IOS_TESTFLIGHT: ${{ inputs.upload_internal_testflight }}
         run: |
           node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs
           node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios" school-ios
@@ -33,6 +49,8 @@ jobs:
           PROFILE_BASE64: ${{ secrets.IOS_PILOT_PROVISIONING_PROFILE_BASE64 }}
           TEAM_ID: ${{ secrets.IOS_PILOT_TEAM_ID }}
           CERT_SHA256: ${{ secrets.IOS_PILOT_CERT_SHA256 }}
+          UPLOAD_INTERNAL_TESTFLIGHT: ${{ inputs.upload_internal_testflight }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
           umask 077
@@ -40,6 +58,7 @@ jobs:
             if [[ -z "${!name}" ]]; then echo "Apple pilot signing material required: $name"; exit 1; fi
           done
           [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "Invalid Apple build number"; exit 1; }
           expected="$(printf '%s' "$CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
           keydir="$(mktemp -d "$RUNNER_TEMP/adminerva-ios-signing.XXXXXX")"
@@ -54,17 +73,19 @@ jobs:
           printf '%s' "$P12_BASE64" | base64 -D > "$keydir/cert.p12"
           printf '%s' "$PROFILE_BASE64" | base64 -D > "$keydir/profile.mobileprovision"
           security cms -D -i "$keydir/profile.mobileprovision" > "$keydir/profile.plist"
-          python3 - "$keydir/profile.plist" "$TEAM_ID" "$expected" <<'PY'
+          python3 - "$keydir/profile.plist" "$TEAM_ID" "$expected" "$UPLOAD_INTERNAL_TESTFLIGHT" <<'PY'
           import sys, plistlib, hashlib, datetime, re
           with open(sys.argv[1], "rb") as f:
               p = plistlib.load(f)
-          team, digest = sys.argv[2:]
+          team, digest, upload = sys.argv[2:]
           if p.get("TeamIdentifier") != [team] or p.get("Entitlements", {}).get("application-identifier") != team + ".io.adminerva.mobile.schoolpilot":
               raise SystemExit("Provisioning profile is not for the school pilot")
           if p["ExpirationDate"] <= datetime.datetime.utcnow():
               raise SystemExit("Provisioning profile expired")
           if not any(hashlib.sha256(c).hexdigest() == digest for c in p.get("DeveloperCertificates", [])):
               raise SystemExit("Expected publisher is absent from profile")
+          if upload == "true" and (p.get("ProvisionedDevices") or p.get("ProvisionsAllDevices") or p.get("Entitlements", {}).get("get-task-allow") is not False):
+              raise SystemExit("Internal TestFlight requires an App Store distribution provisioning profile")
           if not re.fullmatch(r"[A-Fa-f0-9-]{36}", p.get("UUID", "")):
               raise SystemExit("Invalid profile ID")
           PY
@@ -83,7 +104,7 @@ jobs:
           security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
           cd "$RUNNER_TEMP/adminerva-school-ios"
           version="$(node -p "require('./package.json').version")"
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$keydir/Adminerva.xcarchive" CODE_SIGN_STYLE=Manual "DEVELOPMENT_TEAM=$TEAM_ID" "PROVISIONING_PROFILE_SPECIFIER=$profile_name" "OTHER_CODE_SIGN_FLAGS=--keychain $keychain" "MARKETING_VERSION=$version" CURRENT_PROJECT_VERSION=200 IPHONEOS_DEPLOYMENT_TARGET=17.0 TARGETED_DEVICE_FAMILY="1,2" archive
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$keydir/Adminerva.xcarchive" CODE_SIGN_STYLE=Manual "DEVELOPMENT_TEAM=$TEAM_ID" "PROVISIONING_PROFILE_SPECIFIER=$profile_name" "OTHER_CODE_SIGN_FLAGS=--keychain $keychain" "MARKETING_VERSION=$version" "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" IPHONEOS_DEPLOYMENT_TARGET=17.0 TARGETED_DEVICE_FAMILY="1,2" archive
           app="$keydir/Adminerva.xcarchive/Products/Applications/App.app"
           [[ -d "$app" ]]
           codesign --verify --deep --strict "$app"
@@ -91,5 +112,63 @@ jobs:
           codesign -d --extract-certificates "$keydir/publisher" "$app" 2>/dev/null
           actual="$(shasum -a 256 "$keydir/publisher0" | awk '{print $1}')"
           [[ "$actual" == "$expected" ]] || { echo "Apple pilot publisher mismatch"; exit 1; }
-          echo "Signed school archive verified. Distribution/export is not configured."
-          # Do not upload provisioning profiles or device-linked archives to this public repository.
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" == "$BUILD_NUMBER" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" == "$version" ]]
+          echo "Signed school archive verified."
+          if [[ "$UPLOAD_INTERNAL_TESTFLIGHT" == true ]]; then
+            # Export only a private internal-testing IPA. No repository artifact.
+            python3 - "$keydir/export.plist" "$TEAM_ID" "$profile_name" <<'PY'
+          import plistlib, sys
+          path, team, profile = sys.argv[1:]
+          with open(path, "wb") as f:
+              plistlib.dump({"method":"app-store-connect","destination":"export","signingStyle":"manual","teamID":team,"signingCertificate":"Apple Distribution","provisioningProfiles":{"io.adminerva.mobile.schoolpilot":profile},"manageAppVersionAndBuildNumber":False,"testFlightInternalTestingOnly":True,"uploadSymbols":False}, f)
+          PY
+            xcodebuild -exportArchive -archivePath "$keydir/Adminerva.xcarchive" -exportOptionsPlist "$keydir/export.plist" -exportPath "$keydir/export"
+            shopt -s nullglob
+            ipas=("$keydir/export/"*.ipa)
+            [[ "${#ipas[@]}" == 1 ]]
+            mkdir -p "$keydir/ipa-verify"
+            ditto -x -k "${ipas[0]}" "$keydir/ipa-verify"
+            apps=("$keydir/ipa-verify/Payload/"*.app)
+            [[ "${#apps[@]}" == 1 ]]
+            exported="${apps[0]}"
+            codesign --verify --deep --strict "$exported"
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$exported/Info.plist")" == "io.adminerva.mobile.schoolpilot" ]]
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$exported/Info.plist")" == "$BUILD_NUMBER" ]]
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$exported/Info.plist")" == "$version" ]]
+            codesign -d --extract-certificates "$keydir/export-publisher" "$exported" 2>/dev/null
+            [[ "$(shasum -a 256 "$keydir/export-publisher0" | awk '{print $1}')" == "$expected" ]]
+            # Keep only the verified IPA for the next step on this ephemeral runner.
+            mkdir -p "$RUNNER_TEMP/adminerva-ios-private"
+            # Upload the verified IPA, not a separately re-signed export.
+            cp "${ipas[0]}" "$RUNNER_TEMP/adminerva-ios-private/Adminerva.ipa"
+          fi
+      - name: Upload verified internal-only IPA to Apple
+        if: inputs.upload_internal_testflight
+        env:
+          ASC_KEY_BASE64: ${{ secrets.IOS_PILOT_ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.IOS_PILOT_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_PILOT_ASC_ISSUER_ID }}
+          ASC_APP_ID: ${{ vars.IOS_PILOT_ASC_APP_ID }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ASC_KEY_BASE64:?App Store Connect key required}"
+          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]]
+          [[ "$ASC_ISSUER_ID" =~ ^[a-fA-F0-9-]{36}$ ]]
+          [[ "$ASC_APP_ID" =~ ^[0-9]{5,20}$ ]]
+          keydir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keydir"
+          key="$keydir/AuthKey_$ASC_KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$ASC_KEY_BASE64" | base64 -D > "$key"
+          ipa="$RUNNER_TEMP/adminerva-ios-private/Adminerva.ipa"
+          test -s "$ipa"
+          version="$(node -p "require('$RUNNER_TEMP/adminerva-school-ios/package.json').version")"
+          xcrun altool --upload-package "$ipa" --platform ios --apple-id "$ASC_APP_ID" --bundle-id io.adminerva.mobile.schoolpilot --bundle-version "$BUILD_NUMBER" --bundle-short-version-string "$version" --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID"
+          echo "Upload submitted for Apple processing; tester availability is not verified."
+      - name: Remove private export files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/adminerva-ios-private"
+

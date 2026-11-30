@@ -34,6 +34,21 @@ async function main(){
   }
  });
  notice.textContent="Restricted school pilot. Only approved test accounts may sign in.";
+ if(kind==="ios"&&info.testFlightEnabled===true){
+  const button=document.querySelector("#pilot-update"),status=document.querySelector("#pilot-update-status");
+  button.hidden=false;button.textContent="TestFlight updates";
+  button.addEventListener("click",async()=>{
+   if(!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
+    status.textContent="Finish or cancel sign-in before updating.";return;
+   }
+   button.disabled=true;root.inert=true;
+   try{
+    status.textContent="Use TestFlight to install the newest build available to your invited account. Save work and sign out first.";
+    if((await host.openPilotTestFlight())?.opened!==true)throw Error("Unavailable");
+   }catch{status.textContent="Open TestFlight directly from your device. Use your existing invitation.";}
+   finally{button.disabled=false;root.inert=false;}
+  });
+ }
  if(kind==="android"&&info.pilotUpdateEnabled===true){
   const button=document.querySelector("#pilot-update"),cancel=document.querySelector("#pilot-update-cancel"),status=document.querySelector("#pilot-update-status");
   let running=false,blocked=true;

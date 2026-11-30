@@ -247,3 +247,23 @@ test("Android update is native, school-pilot-only and guarded by an OS installer
  assert.match(entry,/root.inert=blocked\|\|running/);
  assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
 });
+
+test("internal TestFlight upload is explicit, private and bound to the verified exported IPA",()=>{
+ const wf=readFileSync(new URL("../.github/workflows/native-ios-school-pilot.yml",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(wf,/upload_internal_testflight:[\s\S]{0,200}default: false/);
+ assert.match(wf,/testFlightInternalTestingOnly":True/);
+ assert.match(wf,/ProvisionedDevices/);
+ assert.match(wf,/codesign --verify --deep --strict "\$exported"/);
+ assert.match(wf,/--upload-package "\$ipa"/);
+ assert.match(wf,/if: inputs.upload_internal_testflight/);
+ assert.match(wf,/CFBundleVersion/);
+ assert.match(wf,/if: always\(\)/);
+ assert.doesNotMatch(wf,/upload-artifact|gh release|firebase deploy/);
+ assert.match(wire,/school&&process.env.ADMINERVA_IOS_TESTFLIGHT==="true"/);
+ assert.match(plugin,/SchoolPilotBuild.enabled, SchoolPilotBuild.testflight, !self.schoolBusy/);
+ assert.match(entry,/info.testFlightEnabled===true/);
+ assert.match(entry,/Finish or cancel sign-in before updating/);
+});

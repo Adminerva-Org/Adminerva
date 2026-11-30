@@ -15,14 +15,15 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "testIsolation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "testGrantBridge", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "redeemSchoolSession", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "cancelSchoolAdmission", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "cancelSchoolAdmission", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openPilotTestFlight", returnType: CAPPluginReturnPromise)
     ]
 
     @objc public func capabilities(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let supported: Bool
             if #available(iOS 17.0, *) { supported = true } else { supported = false }
-            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported])
+            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight])
         }
     }
 
@@ -101,6 +102,17 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Private session host is not enabled"); return
             }
             owner.cancelAdmission(call)
+        }
+    }
+
+    @objc public func openPilotTestFlight(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard SchoolPilotBuild.enabled, SchoolPilotBuild.testflight, !self.schoolBusy,
+                  self.isolationProbe == nil,
+                  let url = URL(string: "https://apps.apple.com/app/testflight/id899247664") else {
+                call.reject("TestFlight access unavailable during school activity"); return
+            }
+            UIApplication.shared.open(url, options: [:]) { opened in call.resolve(["opened": opened]) }
         }
     }
 

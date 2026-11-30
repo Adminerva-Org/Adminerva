@@ -60,10 +60,13 @@ if(kind==="android"){
  writeFileSync(gradle,gradleSource);
 }else if(kind==="ios"){
  const dir=path.join(root,"ios/App/App");
+ const version=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8")).version;
+ if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,1})\.(0|[1-9]\d{0,1})$/.test(version))throw Error("Invalid iOS pilot version");
+ const testflight=school&&process.env.ADMINERVA_IOS_TESTFLIGHT==="true";
  const delegate=path.join(dir,"AppDelegate.swift"),storyboard=path.join(dir,"Base.lproj/Main.storyboard");
  const source=readFileSync(delegate,"utf8");
  if(!source.includes("import Capacitor")||source.includes("class PilotHostPlugin"))throw Error("Unexpected iOS delegate");
- writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8")+readFileSync(path.join(here,"SchoolSessionOwner.swift"),"utf8")+'\nprivate enum SchoolPilotBuild { static let enabled = '+school+'; static let version = "0.2.0" }\n'+'\nprivate enum MobileBridgeScript {\n static func make(_ config: [String: String]) throws -> String {\n let data = try JSONSerialization.data(withJSONObject: config, options: [])\n guard let json = String(data: data, encoding: .utf8), let raw = Data(base64Encoded: "'+encoded+'"), let source = String(data: raw, encoding: .utf8) else { throw NSError(domain: "AdminervaBridge", code: 1) }\n return source.replacingOccurrences(of: "/*__NATIVE_CONFIG__*/", with: json)\n }\n}\n');
+ writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8")+readFileSync(path.join(here,"SchoolSessionOwner.swift"),"utf8")+'\nprivate enum SchoolPilotBuild { static let enabled = '+school+'; static let version = '+JSON.stringify(version)+'; static let testflight = '+testflight+' }\n'+'\nprivate enum MobileBridgeScript {\n static func make(_ config: [String: String]) throws -> String {\n let data = try JSONSerialization.data(withJSONObject: config, options: [])\n guard let json = String(data: data, encoding: .utf8), let raw = Data(base64Encoded: "'+encoded+'"), let source = String(data: raw, encoding: .utf8) else { throw NSError(domain: "AdminervaBridge", code: 1) }\n return source.replacingOccurrences(of: "/*__NATIVE_CONFIG__*/", with: json)\n }\n}\n');
  const xml=readFileSync(storyboard,"utf8");
  writeFileSync(storyboard,replaceOne(xml,/customClass="CAPBridgeViewController" customModule="Capacitor"/,'customClass="PilotViewController" customModule="App" customModuleProvider="target"'));
 }else throw Error("Unsupported platform");
