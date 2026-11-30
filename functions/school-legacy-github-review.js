@@ -108,7 +108,7 @@ function gradeSummary(grade,rubric,verifiedMaximum=null){
    version:Number(grade.evidenceRevision||0),
    publishedAt:grade.publishedAt?.toMillis?.()||null};
 }
-function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegacyRubric=parseLegacyRubric}){
+function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,parseVerifiedLegacyRubric=parseLegacyRubric}){
  return async function review({ctx,input}){
    const id=input.legacyAssessmentId;
    if(!validAssessmentId(id))deny("invalid-argument","Invalid historical assessment identifier.");
@@ -427,13 +427,54 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          try{legacyDocumentId("grade:"+row.originalGradeId,"Original grade history reference");row.gradeHistoryOnly=true;row.evidenceId="grade:"+row.originalGradeId;}catch{}
        }
      }
+     // Custody verifies authority for original records. It is not the current
+     // class roster. Read the same canonical enrollments as Class Record; a
+     // missing or ambiguous identity must never expand the historical grant.
+     let rosterCoverage=null;
+     if(custody){
+       const {readOfficialClassRoster,resolveHistoricalRoster}=require("./school-class-record-historical.js");
+       const roster=await readOfficialClassRoster({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId});
+       const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
+       const byPerson=new Map();
+       for(const [legacyId,personId] of identities){
+         const ids=byPerson.get(personId)||[];ids.push(legacyId);byPerson.set(personId,ids);
+       }
+       const rosterPeople=new Map(roster.map(person=>[person.personId,person]));
+       const represented=new Set();
+       for(const row of results){
+         const personId=identities.get(row.studentId),person=rosterPeople.get(personId);
+         if(person){
+           represented.add(personId);
+           row.studentName=person.name;row.officialRosterMember=true;
+         }else row.officialRosterMember=false;
+       }
+       let missing=0,unresolved=0,outsideCustody=0;
+       for(const person of rosterPeople.values()){
+         if(represented.has(person.personId))continue;
+         const ids=byPerson.get(person.personId)||[];
+         const linked=ids.some(legacyId=>grantedStudentIds.has(legacyId));
+         const rosterStatus=!ids.length?"identity_unresolved":!linked?"outside_custody":"no_matching_record";
+         if(rosterStatus==="identity_unresolved")unresolved++;
+         if(rosterStatus==="outside_custody")outsideCustody++;
+         missing++;
+         // No grade or submission ID is attached to a roster-only row.
+         results.push({studentUid:"roster:"+person.personId,studentName:person.name,
+           rosterOnly:true,officialRosterMember:true,rosterStatus,
+           section:custody.grant.originalSection||"",status:"roster_only",
+           evidenceId:null,hasSubmission:false,gradeStatus:null,awarded:null});
+       }
+       rosterCoverage={officialCount:rosterPeople.size,matchedCount:represented.size,
+         missingCount:missing,unresolvedCount:unresolved,outsideCustodyCount:outsideCustody,
+         unmatchedHistoricalCount:results.filter(row=>row.officialRosterMember===false).length};
+     }
      return {task:taskInfo,evidence:results,coverage:{
+       ...(rosterCoverage?{roster:rosterCoverage}:{}),
        evidenceCount:rows.length,gradeCount:publishedCount+draftCount,
        originalReceiptCount:[...receiptsByStudent.values()].reduce((sum,list)=>sum+list.length,0),activityGradeCount,
        evidenceExceptions:results.filter(row=>row.evidenceException).length,
        gradeExceptions:results.filter(row=>row.gradeException).length,
        publishedCount,draftCount,gradeOnly,evidenceWithoutGrade:
-         results.filter(row=>!row.gradeStatus&&!row.gradeOnly).length
+         results.filter(row=>!row.rosterOnly&&!row.gradeStatus&&!row.gradeOnly).length
      }};
    }
    const recordId=legacyDocumentId(input.legacyEvidenceId,"Historical submission ID");
