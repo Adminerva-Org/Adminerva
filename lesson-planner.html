@@ -15,8 +15,10 @@
     <link rel="stylesheet" href="css/lesson-print.css?v=1.4.23" />
     <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f" />
     <link rel="stylesheet" href="css/teacher-ux.css?v=20261115-nav1" />
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=20261130-1">
+<script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
-  <body class="av-teacher-refresh bg-gray-100 font-sans min-h-screen flex flex-col">
+  <body data-workspace-experience-role="teacher" class="av-teacher-refresh bg-gray-100 font-sans min-h-screen flex flex-col">
     <div id="adminerva-nav" data-module="lesson" data-page="planner"></div>
     <script defer src="js/core/adminerva-nav.js?v=b04b2f540c7f"></script>
 
@@ -26,9 +28,9 @@
       <!-- TOP SECTION: Configuration Banner -->
       <div class="bg-white p-4 sm:p-5 rounded-xl shadow-sm border border-gray-200">
         <div
-          class="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-4 border-b pb-3 gap-3"
+          class="flex flex-col sm:flex-row justify-between items-start sm:items-end mb-4 border-b pb-3 gap-3 av-workspace-landmark-row"
         >
-          <div>
+          <div data-workspace-landmark="lesson-planner">
             <h2 class="text-2xl font-bold text-gray-800">Curriculum Planner</h2>
             <p class="text-sm text-gray-500 mt-1">
               Configure parameters and generate structured lesson plans.

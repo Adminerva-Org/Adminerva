@@ -2,22 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Classroom Stream · Adminerva</title>
   <title>Classroom · Adminerva</title>
   <meta name="description" content="Shared teacher and student class workspace for communication, classwork, roster, grading and records.">
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f">
   <link rel="stylesheet" href="css/workspace-navigation.css?v=1.3.0">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=20261130-1">
+<script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
-<body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
+<body data-workspace-experience-role="teacher" id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="teacher" data-page="classroom-stream"></div>
 <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-  <header class="rounded-2xl bg-slate-900 text-white p-5 sm:p-7">
+  <header class="rounded-2xl bg-slate-900 text-white p-5 sm:p-7 av-workspace-landmark-dark"><div data-workspace-landmark="classroom">
     <p class="text-xs uppercase tracking-widest font-bold text-cyan-300">Classroom</p>
-    <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Classroom Stream</h1>
     <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Classroom</h1>
-    <p class="text-sm text-slate-200 mt-2 max-w-3xl">Open one assigned class and work in the same space your students use. Teachers control announcements, classwork, feedback and records; students receive the class stream, tasks, feedback and released results.</p>
+    </div>
   </header>
 
   <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4 sm:p-5">

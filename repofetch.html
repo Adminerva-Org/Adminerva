@@ -14,16 +14,18 @@
     <link rel="stylesheet" href="css/teacher-ux.css?v=20261115-nav1">
     <link rel="modulepreload" href="js/repo-review/v2-grading-queue.mjs?v=4.0.1">
     <link rel="modulepreload" href="js/core/auth-guard-v4-pilot.js?v=b04b2f540c7f">
-  </head>
-  <body class="av-teacher-refresh av-teacher-review bg-gray-100 font-sans min-h-screen flex flex-col">
+  <link rel="stylesheet" href="css/workspace-landmarks.css?v=20261130-1">
+<script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
+</head>
+  <body data-workspace-experience-role="teacher" class="av-teacher-refresh av-teacher-review bg-gray-100 font-sans min-h-screen flex flex-col">
     <div id="adminerva-nav" data-module="repo" data-page="repofetch"></div>
     <script defer src="js/core/adminerva-nav.js?v=b04b2f540c7f"></script>
 
     <div class="av-educator-layout"><aside class="av-educator-nav" data-educator-hub-nav data-current="review"></aside><div class="av-educator-content">
     <div class="av-review-shell flex-1">
       <div class="av-review-main">
-        <header class="av-review-heading">
-          <div>
+        <header class="av-review-heading av-workspace-landmark-row">
+          <div data-workspace-landmark="evidence-review">
             <p class="av-teacher-section-title mb-1">Teacher workspace / evidence review</p>
             <h1>Review and grade</h1>
             <p class="text-sm text-slate-600 mt-1">Select a class, assessment, and repository group to inspect each learner's evidence.</p>

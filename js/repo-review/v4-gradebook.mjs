@@ -181,7 +181,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     for(const field of document.querySelectorAll("#gbV4Rubric input,#gbV4Rubric textarea,#gbV4Feedback"))field.disabled=busy||!currentSnapshot||reviewNeedsRefresh||gradeHistoryOnly;
     const reopened=currentRow?.status==="reopened";
     const loaded=Boolean(currentTask&&currentRow&&currentSnapshot&&!reviewNeedsRefresh);
-    const evidenceReady=currentTask?.submissionSource!=="github"||
+    const manualCheckpoint=currentTask?.legacyCompatibility===true&&currentTask?.submissionSource==="github"&&currentSnapshot?.manualCheckpointGradeable===true;
+    const evidenceReady=manualCheckpoint||currentTask?.submissionSource!=="github"||
       (["submitted","approved","reviewed"].includes(currentSnapshot?.status)&&
         currentSnapshot?.hasSubmission!==false&&
         ((currentSnapshot?.selectedCommitShas?.length||0)>0||currentSnapshot?.checkpointOnly===true));
@@ -191,7 +192,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const historicalScalar=historicalGithub&&currentGrade?.gradeSchema==="legacy_scalar_v1";
     const legacyScalar=currentGrade?.gradeSchema==="legacy_scalar_v1"&&!readThrough;
     for(const id of ["gbV4SystemCheck","gbV4ExternalCopy","gbV4ExternalApply"])
-      document.getElementById(id).disabled=busy||!loaded||activityOnly||gradeHistoryOnly||currentTask?.historicalRubricMode==="scalar_manual";
+      document.getElementById(id).disabled=busy||!loaded||activityOnly||gradeHistoryOnly||manualCheckpoint||currentTask?.historicalRubricMode==="scalar_manual";
     const save=document.getElementById("gbV4SaveDraft");
     save.textContent=activityOnly?(published?"Save correction":"Save score"):"Save draft";save.hidden=gradeHistoryOnly;
     save.disabled=activityOnly?busy||!loaded||!dirty:busy||!loaded||!evidenceReady||published||reopened||legacyScalar;
@@ -496,21 +497,21 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           make("p","text-xs text-slate-500 mt-1",
             (row.gradeException?"Original grade requires reconciliation":row.activityOnly?"Original activity grade":row.receiptOnly?"Original submitted checkpoint":row.evidenceException?"Original evidence requires reconciliation":row.gradeOnly?"Original historical grade (no matching submission receipt)":
               "Version "+row.version+" · "+
-              (historicalGithub&&row.hasSubmission===false?"no student submission (teacher discovery only)":row.status)+
+              (historicalGithub&&row.manualCheckpointGradeable?"teacher-reviewed checkpoint · no submission receipt":historicalGithub&&row.hasSubmission===false?"no student submission (teacher discovery only)":row.status)+
               " · "+(row.updatedAt?new Date(row.updatedAt).toLocaleString():"recently")))
         );
         const resultLine=grade?
           (grade.status==="published"?"Published result":"Draft")+" · "+grade.awarded+" / "+grade.total+
             (grade.pending?" · "+grade.pending+" pending":"")+(grade.status==="draft"&&grade.reviewSuggested?" · Review suggested":""):
           (row.gradeException?"Grade conflict · excluded from evaluation":row.receiptOnly?"Submitted checkpoint · inspect original source":row.evidenceException?"Incompatible original evidence · excluded from evaluation":
-          historicalGithub&&row.hasSubmission===false?
+          historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
             "No student submission · excluded from evaluation":"Needs grading");
         details.append(make("p","text-xs font-bold mt-1 "+(grade?.status==="published"?"text-emerald-700":grade?"text-amber-700":"text-slate-600"),resultLine));
         const button=make("button","rounded-lg bg-indigo-700 text-white font-bold px-4 py-2.5 text-sm",
           view==="results"?(grade?"Open result":"Grade response"):
             task.submissionSource==="github"?"Review submitted commits":"Review response");
         button.type="button";
-        if(row.checkpointGradeable)button.textContent="Review checkpoint";
+        if(row.checkpointGradeable||row.manualCheckpointGradeable)button.textContent="Review checkpoint";
         if(row.activityEditable)button.textContent="Edit score";
         if(row.gradeHistoryOnly)button.textContent="View grade history";
         if((row.gradeOnly&&!row.gradeHistoryOnly)||row.gradeException||(!row.activityEditable&&!row.gradeHistoryOnly&&(row.evidenceException||(row.receiptOnly&&!row.checkpointGradeable)||row.activityOnly))){
@@ -630,8 +631,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       host.append(row);
     }
     document.getElementById("gbV4GithubVerifyStatus").textContent=
-      snapshot?.hasSubmission===false?
-      "Historical teacher discovery only: there is no student submission, so no new grade is permitted.":
+      snapshot?.manualCheckpointGradeable?"Teacher-reviewed historical checkpoint. No student submission receipt; manual grading only.":snapshot?.hasSubmission===false?
+      "Historical teacher discovery only: no eligible frozen evidence for grading.":
       "Student-submitted commit evidence is checked automatically against the frozen checkpoint during evaluation. Git metadata alone does not establish authorship.";
 
     githubVerification=null;
@@ -1033,7 +1034,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           const approved=currentSnapshot?.status==="approved";
 
           document.getElementById("gbV4GithubVerifyStatus").textContent=
-            currentSnapshot.checkpointOnly?"Original checkpoint · no individual commit selection.":currentSnapshot.hasSubmission===false?
+            currentSnapshot.checkpointOnly?"Original checkpoint · no individual commit selection.":currentSnapshot.manualCheckpointGradeable?"Review the frozen commits and enter the final score, including any late deduction. No student submission receipt will be created.":currentSnapshot.hasSubmission===false?
               "Teacher-discovered checkpoint only: no student-submitted commits, so no new grade can be created.":
               "Student-submitted commits are gradeable without additional contribution approval. Adminerva checks the frozen checkpoint and code changes during evaluation.";
           document.getElementById("gbV4LegacyGithubAttribution").textContent=
@@ -1048,14 +1049,18 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const revisionDue=document.getElementById("gbV4RevisionDue");
       const revisionDueLabel=document.getElementById("gbV4RevisionDueLabel");
       const originalDeadlinePassed=Number(currentTask.dueAt||0)>0&&Date.now()>Number(currentTask.dueAt);
-      revisionDue.value="";
-      revisionDue.required=originalDeadlinePassed;
-      revisionDueLabel.textContent=originalDeadlinePassed?
-        "Revision extension deadline (required because the original deadline passed)":
-        "Extension deadline (optional before original deadline)";
+      // Historical reviews do not use native revision controls. The label
+      // is a text-only span, so updating it never removes the date input.
+      if(!currentTask.legacyCompatibility&&revisionDue&&revisionDueLabel){
+        revisionDue.value="";
+        revisionDue.required=originalDeadlinePassed;
+        revisionDueLabel.textContent=originalDeadlinePassed?
+          "Revision extension deadline (required because the original deadline passed)":
+          "Extension deadline (optional before original deadline)";
+      }
       const published=currentGrade?.status==="published";
       const reopened=row.status==="reopened";
-      document.getElementById("gbV4ExternalEvaluationPanel").classList.toggle("hidden",currentSnapshot.activityOnly===true||currentSnapshot.gradeHistoryOnly===true||currentTask.historicalRubricMode==="scalar_manual");
+      document.getElementById("gbV4ExternalEvaluationPanel").classList.toggle("hidden",currentSnapshot.activityOnly===true||currentSnapshot.gradeHistoryOnly===true||currentSnapshot.manualCheckpointGradeable===true||currentTask.historicalRubricMode==="scalar_manual");
       document.getElementById("gbV4RevisionPanel").hidden=Boolean(currentTask.legacyCompatibility)||published;
       document.getElementById("gbV4ConversationPanel").hidden=Boolean(currentTask.legacyCompatibility);
       refreshReviewControls();
@@ -1069,6 +1074,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
             "This imported historical grade preserves the original total but has no saved rubric breakdown. Reconstruct the breakdown without changing the score before any correction.":
             "This grade is published. Use the correction workflow for changes."):
         reopened?"A revision is already requested. Wait for the student to resubmit.":
+        currentSnapshot.manualCheckpointGradeable?"Manual grade from teacher-reviewed checkpoint. Enter the final score and save a draft.":
         currentTask.submissionSource==="github"&&
           (currentSnapshot.hasSubmission===false||
             !["submitted","approved","reviewed"].includes(currentSnapshot.status))?
@@ -1231,6 +1237,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           expectedEvidenceRevision:Number(currentSnapshot.evidenceRevision||0),
           expectedCheckpointSha:currentSnapshot.checkpointSha,
           ...(currentSnapshot.checkpointOnly?{expectedReceiptDigest:currentSnapshot.receiptDigest}:{}),
+          ...(currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),
           expectedGradeRevision:currentGrade?.revision||0,
           criteria,
           feedback:document.getElementById("gbV4Feedback").value.trim(),
@@ -1293,6 +1300,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
             expectedEvidenceRevision:Number(currentSnapshot.evidenceRevision||0),
             expectedCheckpointSha:currentSnapshot.checkpointSha,
           ...(currentSnapshot.checkpointOnly?{expectedReceiptDigest:currentSnapshot.receiptDigest}:{}),
+          ...(currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),
             expectedGradeRevision:currentGrade?.revision
           }:{
             legacySubmissionId:currentRow.recordId,
@@ -1385,7 +1393,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         ...historicalIds,expectedGradeRevision:currentGrade.revision,
         expectedEvidenceRevision:Number(currentSnapshot.evidenceRevision||0),
         expectedCheckpointSha:currentSnapshot.checkpointSha,
-          ...(currentSnapshot.checkpointOnly?{expectedReceiptDigest:currentSnapshot.receiptDigest}:{}),criteria,feedback
+          ...(currentSnapshot.checkpointOnly?{expectedReceiptDigest:currentSnapshot.receiptDigest}:{}),
+          ...(currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),criteria,feedback
       }):historicalStudio?await scoped(migrationApi,"legacy_review_correct_published",{
         legacyAssessmentId:currentTask.legacyAssessmentId,legacySubmissionId:currentRow.recordId,
         expectedGradeRevision:currentGrade.revision,expectedSubmissionVersion:currentSnapshot.version,
@@ -1418,7 +1427,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }
     const reason=document.getElementById("gbV4RevisionReason").value.trim();
 
-    const raw=document.getElementById("gbV4RevisionDue").value;
+    const dueField=document.getElementById("gbV4RevisionDue");
+    if(!dueField){document.getElementById("gbV4ReviewStatus").textContent="Reload the page to restore revision controls.";return;}
+    const raw=dueField.value;
     const originalDeadlinePassed=Number(currentTask.dueAt||0)>0&&Date.now()>Number(currentTask.dueAt);
     if(originalDeadlinePassed&&!raw){
       document.getElementById("gbV4ReviewStatus").textContent=
