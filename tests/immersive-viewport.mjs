@@ -219,6 +219,20 @@ try{
         assert.equal(await tools.evaluate(n=>n.parentElement.classList.contains('avx-learning-world')),true);
         assert.equal(await destinations.filter({hasText:'My Grades'}).isVisible(),false,'restricted grades must remain hidden');
         const world=page.locator('.avx-learning-world');
+        assert.equal(await world.locator('.avx-canonical-art').count(),1);
+        assert.match(await world.locator('.avx-canonical-art').evaluate(n=>getComputedStyle(n).backgroundImage),/architecture\/window\.svg/);
+        assert.doesNotMatch(await world.evaluate(n=>getComputedStyle(n).backgroundImage),/world-arrival\.webp/);
+        if(viewport.name==='desktop-wide'){
+          const loaded=await page.evaluate(async()=>{
+            const names=['window','column','bench','planter'];
+            return Promise.all(names.map(async name=>{
+              const img=new Image();
+              img.src='assets/immersive/architecture/'+name+'.svg';
+              try{await img.decode();return img.naturalWidth>0;}catch{return false;}
+            }));
+          });
+          assert.deepEqual(loaded,[true,true,true,true],'All architecture components must decode');
+        }
         const studio=tools.locator('[data-world-destination="studio"]');
         const classroom=tools.locator('[data-world-destination="classroom"]');
         const grades=tools.locator('[data-world-destination="grades"]');
@@ -267,6 +281,7 @@ try{
         assert.equal(await destinations.locator('img.avx-world-landmark-image:visible').count(),0);
         assert.equal(await launcher.locator('.avx-canonical-guide').count(),0);
         assert.equal(await floor.evaluate(n=>getComputedStyle(n).backgroundImage.includes('repeating-linear-gradient')),false,'Quick Mode does not render the modular scene');
+        assert.equal(await world.locator('.avx-canonical-art').isVisible(),false,'Quick Mode must not show campus scenery');
         assert.equal(await launcher.evaluate(n=>n.parentElement.classList.contains('av-experience-copy')),true);
         assert.equal(await launcher.getAttribute('data-qa-launcher-identity'),'original');
         assert.equal(await destinations.filter({hasText:'My Grades'}).isVisible(),false);
