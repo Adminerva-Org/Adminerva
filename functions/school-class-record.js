@@ -883,7 +883,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         reviewRoute:"studio-submissions.html?"+new URLSearchParams({assessment:task.id,section:sectionName}).toString()
       })).filter(task=>Number.isFinite(task.maxPoints)&&task.maxPoints>0);
     }
-    async function ownedHistoricalAssessments(offering,labels){
+    async function ownedHistoricalAssessments(offering,labels,requestedIds=[]){
       // Read only original assessments owned by this verified teacher, and only
       // from the confirmed legacy origin. Never enumerate another tenant.
       const stats={supported:ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&ctx.compatibilityMode!=="v4_only",ownedCount:0,
@@ -914,6 +914,27 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           offeringId,task:original.data()
         });
         if(verified)candidates.set(original.id,{doc:original,custodyGrant:verified.grant});
+      }
+      // The exact-ID finder must not disagree with the Class Record picker.
+      // A targeted original may have a valid direct custody grant even when
+      // the bounded list query does not enumerate it. Resolve the SAME
+      // authenticated source here and again during save_layout, never relying
+      // on the client-provided metadata or copying historical grade rows.
+      const requested=[...new Set(requestedIds.map(id=>
+        checkId(String(id||""),"Historical assessment ID",160)))];
+      if(requested.length>MAX_COLUMNS)
+        deny("resource-exhausted","Too many historical source IDs requested.");
+      for(const taskId of requested){
+        if(candidates.has(taskId))continue;
+        const doc=await db.doc("assessments/"+taskId).get();
+        if(!doc.exists||!validOrigin(doc.data(),ctx.schoolId))continue;
+        const owned=originalOwnerUid(doc.data())===ctx.uid;
+        const delegation=owned?null:await authorizedTeacherCustody({
+          db,schoolId:ctx.schoolId,teacherUid:ctx.uid,assessmentId:taskId,
+          offeringId,task:doc.data()
+        });
+        if(owned||delegation)
+          candidates.set(taskId,{doc,custodyGrant:delegation?.grant||null});
       }
       const items=[];
       for(const {doc,custodyGrant} of candidates.values()){
@@ -949,11 +970,11 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       }
       return {items,stats};
     }
-    async function availableAssessments(offering,labels){
+    async function availableAssessments(offering,labels,requestedHistoricalIds=[]){
       const [school,legacy,historical]=await Promise.all([
         ownedSchoolAssessments(),
         ownedLegacyPersonalizedAssessments(labels.sectionName),
-        ownedHistoricalAssessments(offering,labels)
+        ownedHistoricalAssessments(offering,labels,requestedHistoricalIds)
       ]);
       const historicalIds=new Set(historical.items.map(task=>task.taskId));
       const items=[...school,...legacy.map(task=>historicalIds.has(task.taskId)?{...task,linkable:false}:task),
@@ -1245,9 +1266,9 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
     }
 
     if(input.action==="find_assessment_source"){
-      // Read-only teacher-owned source discovery. Never enumerate another
-      // teacher's work, student submissions, grades, or another school's data.
-      await verifyOffering();
+      // Read-only source discovery; explicit historical sources require the
+      // same verified owner/delegation used for the Class Record layout.
+      const selectedOffering=await verifyOffering();
       if(!teacher&&!ctx.platformOverride)
         deny("permission-denied","Only an assigned teacher can search their assessment sources.");
       const historicalAllowed=ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&ctx.compatibilityMode!=="v4_only";
@@ -1276,12 +1297,45 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
             }
           }
           if(!allowed)continue;
+          let classSource=null,alreadyLinked=false,archivedColumn=false;
+          if(scope==="original_assessment"){
+            const labels=await offeringLabels(selectedOffering);
+            const checked=await ownedHistoricalAssessments(selectedOffering,labels,[exactId]);
+            const available=checked.items.find(task=>task.taskId===exactId);
+            if(available){
+              // Only client-side display hints. A save resolves the original
+              // document and current custody again using this same service.
+              classSource={
+                sourceType:HISTORICAL_SOURCE,taskId:exactId,title:available.title,
+                submissionSource:available.submissionSource,maxPoints:available.maxPoints,
+                categorySuggestion:available.categorySuggestion,published:available.published,
+                linkable:available.linkable,historicalSectionReview:available.historicalSectionReview,
+                historicalSubjectReview:available.historicalSubjectReview,
+                originalSubjectName:available.originalSubjectName,sourceSections:available.sourceSections,
+                historical:true,periodLabel:available.periodLabel,
+                custodyApproved:available.custodyApproved===true
+              };
+            }
+            const sheet=await sheetRef.get();
+            const existing=sheet.exists&&sheet.data().schoolId===ctx.schoolId&&
+              Array.isArray(sheet.data().columns)?sheet.data().columns:[];
+            alreadyLinked=existing.some(column=>column.kind==="assessment"&&
+              (column.assessmentSource||SCHOOL_SOURCE)===HISTORICAL_SOURCE&&
+              column.taskId===exactId&&column.archived!==true);
+            archivedColumn=existing.some(column=>column.kind==="assessment"&&
+              (column.assessmentSource||SCHOOL_SOURCE)===HISTORICAL_SOURCE&&
+              column.taskId===exactId&&column.archived===true);
+          }
           results.push({sourceType:scope,taskId:exactId,title:String(data.title||data.name||"Assessment").slice(0,160),
             subject:String(data.subject||"").slice(0,120),status:String(data.lifecycle||data.status||"").slice(0,60),
             originalAssessmentId:scope==="imported_blueprint"?String(data.legacyImport?.assessmentId||"").slice(0,128):"",
             inSelectedOffering:scope==="school_assessment"&&data.offeringId===offeringId,
-            custodyApproved:!!custody,summary:scope==="original_assessment"?
-              "Exact historical source. Select it in the assessment picker if available.":
+            custodyApproved:!!custody||classSource?.custodyApproved===true,
+            ...(scope==="original_assessment"?{classSource,alreadyLinked,archivedColumn}:{}),
+            summary:scope==="original_assessment"?
+              alreadyLinked?"Already linked to this Class Record.":
+              classSource?"This original is verified for this class. Use it directly below to add a Class Record column.":
+              "The original is visible, but its class mapping or custody is not yet available. Verify the selected class in School Administration.":
               scope==="imported_blueprint"?"School blueprint; not a graded deployment.":"Exact school assessment."});
         }
         return {query:rawQuery,exactId,results,legacyRepositoryCandidates,
@@ -1741,10 +1795,23 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
 
     if(input.action==="save_layout"){
       const offering=await verifyOffering({requirePrimary:true}),labels=await offeringLabels(offering);
+      if(!Array.isArray(input.columns)||input.columns.length>MAX_COLUMNS)
+        deny("invalid-argument","A class record supports up to "+MAX_COLUMNS+" columns.");
+      const beforeSheet=await sheetRef.get();
+      const priorColumns=beforeSheet.exists&&beforeSheet.data().schoolId===ctx.schoolId&&
+        Array.isArray(beforeSheet.data().columns)?beforeSheet.data().columns:[];
+      const priorColumnIds=new Set(priorColumns.map(column=>column.columnId));
+      // An exact historical source may have been found by document ID rather
+      // than by the bounded assessment picker. Include only newly requested
+      // original IDs; authorization is rechecked against the live source and
+      // custody grant before the original save_layout validation/transaction.
+      const requestedHistoricalIds=[...new Set(input.columns.filter(column=>
+        column?.kind==="assessment"&&column.assessmentSource===HISTORICAL_SOURCE&&
+        !priorColumnIds.has(column.columnId)).map(column=>column.taskId))];
       const gradingPolicy=await resolveSchoolGradingPolicy({
         db,prefix,schoolId:ctx.schoolId,offering,periodType:labels.periodType
       });
-      const discovery=await availableAssessments(offering,labels);
+      const discovery=await availableAssessments(offering,labels,requestedHistoricalIds);
       const assessmentMap=new Map(discovery.items.map(task=>[
         assessmentKey(task.sourceType,task.taskId),task
       ]));
@@ -1775,9 +1842,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           available.historicalMapping=mapping;available.linkable=true;
         }
       }
-      const beforeSheet=await sheetRef.get();
-      const previousColumns=beforeSheet.exists&&beforeSheet.data().schoolId===ctx.schoolId&&
-        Array.isArray(beforeSheet.data().columns)?beforeSheet.data().columns:[];
+      const previousColumns=priorColumns;
       const columns=cleanColumns(input.columns,assessmentMap,previousColumns);
       const previousIds=new Set(previousColumns.map(column=>column.columnId));
       const newHistorical=columns.filter(column=>column.assessmentSource===HISTORICAL_SOURCE&&
