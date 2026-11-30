@@ -34,3 +34,9 @@ test("monitoring handlers stay colocated, bounded and independently scoped", () 
   assert.equal(handlers.activityConsentChanged.__endpoint.timeoutSeconds, 120);
   assert.equal(handlers.activityConsentChanged.__endpoint.eventTrigger.eventFilterPathPatterns.document, "activity_preferences/{ownerUid}");
 });
+
+test("Agency capability worker is a bounded callable, not a scheduled trigger",()=>{
+ const handler=handlers.platformAgencyWorker;
+ assert.equal(typeof handler.run,"function");assert.ok(handler.__endpoint.callableTrigger);assert.deepEqual(handler.__endpoint.region,["asia-southeast1"]);assert.equal(handler.__endpoint.maxInstances,1);assert.equal(handler.__endpoint.timeoutSeconds,20);
+ assert.equal(handler.__endpoint.scheduleTrigger,undefined);
+});

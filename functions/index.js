@@ -254,6 +254,11 @@ const {createPlatformUserService}=require("./platform-users.js");
 exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService({db,auth:getAuth()}),{diagnosticsService:"platformUsers"}));
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
+const {createPlatformAgency}=require("./platform-agency.js");
+exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
+const {createPlatformAgencyWorker}=require("./platform-agency-worker.js");
+// Capability-only, bounded one-shot endpoint; no Firebase Admin or provider credentials leave the backend.
+exports.platformAgencyWorker=onCall({...callOptions,maxInstances:1,concurrency:10,timeoutSeconds:20,cors:false},safeCallable(createPlatformAgencyWorker({db,FieldValue,resolveUser:uid=>getAuth().getUser(uid)})));
 exports.platformNotificationDiagnostics=onDocumentCreated({
   document:"notifications/{uid}/items/{notificationId}",region:"asia-southeast1",maxInstances:2,concurrency:10
 },async event=>platformAccountDiagnostics.recordNotificationDelivered(event.params.uid,event.params.notificationId));

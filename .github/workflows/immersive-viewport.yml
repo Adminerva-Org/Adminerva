@@ -10,6 +10,10 @@ on:
       - "teacher-home.html"
       - "school-admin.html"
       - "owner-schools.html"
+      - "agency-headquarters.html"
+      - "css/agency-headquarters.css"
+      - "js/core/agency-headquarters.mjs"
+      - "tests/agency-viewport.mjs"
       - "css/experience-mode.css"
       - "js/core/experience-mode.mjs"
       - "js/core/experience-world.mjs"
@@ -35,6 +39,8 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Exercise 7 viewports and 8 entry contexts
         run: node tests/immersive-viewport.mjs
+      - name: Exercise Agency office, decision queue and manual handoff UI
+        run: node tests/agency-viewport.mjs
       - name: Upload visual evidence
         if: always()
         uses: actions/upload-artifact@v4

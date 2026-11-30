@@ -1,0 +1,145 @@
+// Actual Firestore transaction tests. Never use production credentials or hosts.
+import test,{before,after,beforeEach} from "node:test";
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {initializeApp,deleteApp} from "firebase-admin/app";
+import {getFirestore,FieldValue} from "firebase-admin/firestore";
+import {initializeTestEnvironment} from "@firebase/rules-unit-testing";
+import {readFileSync} from "node:fs";
+import agency from "../functions/platform-agency.js";
+let app,db,env,service,workerService,clock;
+import workerModule from "../functions/platform-agency-worker.js";
+const auth={uid:"agency-platform",token:{email_verified:true,email:"platform@example.test"}};
+const call=data=>service({auth,data});
+before(async()=>{
+ assert.match(process.env.FIRESTORE_EMULATOR_HOST||"",/^(?:127\.0\.0\.1|localhost):\d+$/);
+ const projectId="demo-adminerva-security";
+ env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync("firestore.rules","utf8")}});
+ app=initializeApp({projectId},"agency-test");db=getFirestore(app);service=agency.createPlatformAgency({db,FieldValue,now:()=>clock});workerService=workerModule.createPlatformAgencyWorker({db,FieldValue,now:()=>clock,resolveUser:async uid=>({uid,email:"platform@example.test",emailVerified:true,disabled:false})});
+});
+after(async()=>{await env?.cleanup();if(app)await deleteApp(app);});
+beforeEach(async()=>{clock=Date.now();await env.clearFirestore();await db.doc("platform_admins/"+auth.uid).set({role:"platform_admin",status:"active"});});
+const create=async(fileScopes,dependencies=[])=>{const id=randomUUID();await call({action:"create",id,title:"Isolated task",brief:"Public source changes",role:"engineer",priority:"normal",sanitized:true,fileScopes,dependencies});return id;};
+const handoff=(id,expectedRevision=1)=>call({action:"handoff",id,expectedRevision,provider:"codex",sanitized:true});
+const record=(id,expectedRevision=2)=>call({action:"import",id,expectedRevision,handoffRevision:expectedRevision,sanitized:true,summary:"Public branch draft",checks:"Not run"});
+const taskRef=id=>db.doc("platform_agency/headquarters/tasks/"+id);
+test("real transaction blocks overlapping concurrent handoffs, allows distinct scopes and caps open reservations",async()=>{
+ const [a,b,c,d]=await Promise.all([create(["functions"]),create(["functions/index.js"]),create(["css"]),create(["docs"])]);
+ const race=await Promise.allSettled([handoff(a),handoff(b)]);assert.equal(race.filter(x=>x.status==="fulfilled").length,1);
+ assert.equal(race.find(x=>x.status==="rejected").reason.code,"failed-precondition");
+ await handoff(c);await assert.rejects(handoff(d),{code:"resource-exhausted"});
+ assert.equal((await call({action:"list"})).openHandoffs,2);
+ const held=race[0].status==="fulfilled"?a:b;
+ await assert.rejects(call({action:"cancel",id:held,expectedRevision:2}),{code:"invalid-argument"});
+ await call({action:"block",id:held,expectedRevision:2,reason:"quota",externalStopped:true});
+ await handoff(d);assert.equal((await call({action:"list"})).openHandoffs,2);
+ assert.equal((await taskRef(held).get()).data().status,"blocked");
+});
+test("dependency approval, pause and stale decisions are enforced and history is preserved",async()=>{
+ const parent=await create(["functions"]),child=await create(["css"],[parent]);
+ await assert.rejects(handoff(child),{code:"failed-precondition"});
+ await handoff(parent);await record(parent);
+ await assert.rejects(handoff(child),{code:"failed-precondition"});
+ await assert.rejects(call({action:"approve",id:parent,expectedRevision:2}),{code:"failed-precondition"});
+ await call({action:"approve",id:parent,expectedRevision:3});
+ await call({action:"set_pause",paused:true,expectedRevision:0});
+ await assert.rejects(handoff(child),{code:"failed-precondition"});
+ await assert.rejects(call({action:"set_pause",paused:false,expectedRevision:0}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:false,expectedRevision:1});await handoff(child);
+ const history=await call({action:"history",id:parent});assert.deepEqual(history.revisions.map(x=>x.revision),[4,3,2,1]);
+ assert.equal(history.revisions[0].decision.outputRevision,3);
+ assert.equal((await db.collection("platform_audit").get()).size,8);
+ await db.doc("platform_admins/"+auth.uid).update({status:"retired"});await assert.rejects(call({action:"list"}),{code:"permission-denied"});
+});
+
+const readyReceipt={outcome:"ready",headSha:"a".repeat(40),cachedMainSha:"b".repeat(40),clean:true,onMain:false,elapsedMs:15};
+const workerCall=data=>workerService({data});
+test("worker pairing is task scoped, single claim, idempotent receipt and never approves a task",async()=>{
+ const id=await create(["functions"]);await handoff(id);
+ const pair=await call({action:"worker_pair",id,expectedRevision:2});
+ assert.match(pair.credential,/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/);
+ const grant=(await taskRef(id).collection("worker_grants").doc("current").get()).data();
+ assert.equal(grant.hash.length,64);assert.ok(!JSON.stringify(grant).includes(pair.credential));
+ assert.ok(!JSON.stringify(await call({action:"list"})).includes(pair.credential));assert.ok(!JSON.stringify(await call({action:"history",id})).includes(grant.hash));
+ await assert.rejects(workerCall({action:"claim",credential:pair.credential.slice(0,-1)+(pair.credential.endsWith("a")?"b":"a")}),{code:"permission-denied"});
+ await assert.rejects(call({action:"import",id,expectedRevision:3,handoffRevision:2,sanitized:true,summary:"Draft",checks:"Not run"}),{code:"failed-precondition"});
+ const race=await Promise.allSettled([workerCall({action:"claim",credential:pair.credential}),workerCall({action:"claim",credential:pair.credential})]);assert.equal(race.filter(x=>x.status==="fulfilled").length,1);
+ await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:{...readyReceipt,source:"forbidden"}}),{code:"invalid-argument"});
+ const result=await workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt});assert.equal(result.state,"completed");
+ const replay=await workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt});assert.equal(replay.replayed,true);assert.equal(replay.revision,result.revision);
+ const current=(await taskRef(id).get()).data();assert.equal(current.status,"handed_off");assert.equal(current.output,null);assert.equal(current.worker.receipt.outcome,"ready");
+ assert.equal((await call({action:"history",id})).revisions.filter(x=>x.action==="worker_complete").length,1);
+});
+test("pause, expiry, revocation and issuing-account authority invalidate worker operations",async()=>{
+ const id=await create(["css"]);await handoff(id);let pair=await call({action:"worker_pair",id,expectedRevision:2});
+ await call({action:"set_pause",paused:true,expectedRevision:0});await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:false,expectedRevision:1});
+ clock+=6*60000;await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"permission-denied"});
+ pair=await call({action:"worker_pair",id,expectedRevision:3});await workerCall({action:"claim",credential:pair.credential});
+ await call({action:"worker_revoke",id,expectedRevision:5});await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt}),{code:"permission-denied"});
+ pair=await call({action:"worker_pair",id,expectedRevision:6});await db.doc("platform_admins/"+auth.uid).update({status:"retired"});await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"permission-denied"});
+});
+
+test("workspace grant requires same-handoff ready preflight, pins base and cannot submit arbitrary data",async()=>{
+ const id=await create(["css"]);await handoff(id);
+ await assert.rejects(call({action:"worker_pair",id,expectedRevision:2,kind:"workspace_prepare"}),{code:"failed-precondition"});
+ let pair=await call({action:"worker_pair",id,expectedRevision:2});
+ await workerCall({action:"claim",credential:pair.credential});
+ await workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt});
+ pair=await call({action:"worker_pair",id,expectedRevision:5,kind:"workspace_prepare"});
+ const claim=await workerCall({action:"claim",credential:pair.credential});assert.equal(claim.kind,"workspace_prepare");assert.equal(claim.baseSha,readyReceipt.cachedMainSha);
+ await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:{outcome:"prepared",baseSha:"c".repeat(40),elapsedMs:10}}),{code:"invalid-argument"});
+ const receipt={outcome:"prepared",baseSha:claim.baseSha,elapsedMs:10};
+ await workerCall({action:"complete",credential:pair.credential,receipt});
+ assert.equal((await taskRef(id).get()).data().status,"handed_off");
+});
+
+test("supervised review requires sanitized explicit plan-only prompt, start permission and exact receipt; releases reservation only on completion",async()=>{
+ const id=await create(["css"]);await handoff(id);
+ const base={action:"worker_pair",id,expectedRevision:2,kind:"plan_review",prompt:"Review this public synthetic example.",sanitized:true,planOnly:true};
+ await assert.rejects(call({...base,planOnly:false}),{code:"invalid-argument"});
+ const pair=await call(base);await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"failed-precondition"});const claim=await workerCall({action:"claim",credential:pair.credential,expectedKind:"plan_review"});
+ assert.equal(claim.prompt,base.prompt);assert.equal(claim.kind,"plan_review");
+ const receipt={outcome:"completed",promptHash:claim.promptHash,model:claim.model,responseId:"resp_fixture",summary:"Proposal only",inputTokens:3,outputTokens:4,totalTokens:7,elapsedMs:15};
+ await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:true,expectedRevision:0});
+ await assert.rejects(workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:false,expectedRevision:1});
+ await assert.rejects(workerCall({action:"start_review",credential:pair.credential,promptHash:"a".repeat(64)}),{code:"failed-precondition"});
+ await workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash});
+ await assert.rejects(workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await assert.rejects(call({action:"worker_revoke",id,expectedRevision:5}),{code:"failed-precondition"});
+ await workerCall({action:"complete",credential:pair.credential,receipt});
+ assert.equal((await taskRef(id).get()).data().status,"review");
+ assert.equal((await call({action:"list"})).openHandoffs,0);
+ assert.equal((await workerCall({action:"complete",credential:pair.credential,receipt})).replayed,true);
+ const row=(await taskRef(id).get()).data();assert.equal(row.output.summary,"Proposal only");assert.equal(row.output.totalTokens,7);assert.equal(row.decision,null);
+ await call({action:"approve",id,expectedRevision:row.revision});assert.equal((await taskRef(id).get()).data().status,"approved");
+});
+
+test("a started failed review retains reservation and needs explicit external stop confirmation before replacement",async()=>{
+ const id=await create(["css"]);await handoff(id);
+ const base={action:"worker_pair",id,kind:"plan_review",prompt:"Public review only",sanitized:true,planOnly:true};
+ const pair=await call({...base,expectedRevision:2}),claim=await workerCall({action:"claim",credential:pair.credential,expectedKind:"plan_review"});
+ await workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash});
+ const receipt={outcome:"timeout",promptHash:claim.promptHash,model:claim.model,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:100};
+ await workerCall({action:"complete",credential:pair.credential,receipt});
+ assert.equal((await call({action:"list"})).openHandoffs,1);
+ const task=(await taskRef(id).get()).data();assert.equal(task.status,"handed_off");assert.equal(task.output,null);
+ await assert.rejects(call({...base,expectedRevision:task.revision}),{code:"failed-precondition"});
+ await assert.rejects(call({action:"import",id,expectedRevision:task.revision,handoffRevision:2,sanitized:true,summary:"Manual replacement",checks:"Not run"}),{code:"failed-precondition"});
+ await call({action:"block",id,expectedRevision:task.revision,reason:"other",externalStopped:true});
+ assert.equal((await call({action:"list"})).openHandoffs,0);
+});
+
+test("objective creates six canonical queued tasks atomically, is idempotent and enforces prerequisites",async()=>{
+ const id=randomUUID(),input={action:"create_objective",id,title:"Mission 001",brief:"Public operational audit",priority:"high",sanitized:true};
+ await assert.rejects(service({auth:{uid:"school-only",token:{email_verified:true,email:"school@example.test"}},data:input}),{code:"permission-denied"});
+ const [a,b]=await Promise.all([call(input),call(input)]);assert.deepEqual(a.taskIds,b.taskIds);assert.equal([a,b].filter(x=>x.replayed).length,1);
+ const result=await call({action:"list"});assert.equal(result.tasks.length,6);assert.equal(result.openHandoffs,0);
+ assert.ok(result.tasks.every(t=>t.status==="queued"&&t.objectiveId===id));
+ assert.equal((await db.collection("platform_audit").get()).size,6);
+ await assert.rejects(call({...input,brief:"Different objective"}),{code:"already-exists"});
+ await assert.rejects(handoff(a.taskIds[1]),{code:"failed-precondition"});
+ await handoff(id);await record(id);await call({action:"approve",id,expectedRevision:3});await handoff(a.taskIds[1]);
+});
