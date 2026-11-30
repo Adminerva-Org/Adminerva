@@ -186,7 +186,7 @@ async function checkAccess(user){
   if(v4Cutover&&actualRole==="platformowner"&&currentPath.endsWith("/issues.html")){
     replacePage("owner-schools.html");return;
   }
-  if(currentPath.endsWith("/agency-headquarters.html")&&(!access.platformAdmin||platformSchoolView)){replacePage(roleHome(actualRole));return;}
+  if(currentPath.endsWith("/agency-headquarters.html")&&(!access.platformAdmin||platformSchoolView||!["platformowner","superadmin"].includes(activeRole))){replacePage(roleHome(actualRole));return;}
   if(/\/(owner-schools|system-users|platform-logs)\.html$/.test(currentPath)&&
      !(access.platformAdmin||admittedRole==="admin")){
     replacePage(roleHome(actualRole));return;

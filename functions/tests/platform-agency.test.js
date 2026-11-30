@@ -24,6 +24,12 @@ test("revision and recheck require instruction; delegation does not accept inval
  assert.equal(transition(r,{action:"recheck",expectedRevision:3,note:"Check permissions"}).status,"recheck_requested");
  assert.throws(()=>transition(task,{action:"delegate",expectedRevision:1,role:"student"}),{code:"invalid-argument"});
 });
+test("revision handoff retains previous output and request",()=>{
+ const r={...task,status:"review",revision:3,output:{summary:"Prior result"}};
+ const revised=transition(r,{action:"revise",expectedRevision:3,note:"Fix retry"});
+ const h=transition(revised,{action:"handoff",expectedRevision:4,provider:"codex",sanitized:true});
+ assert.equal(h.handoffContext.note,"Fix retry");assert.equal(h.handoffContext.previousOutput.summary,"Prior result");assert.equal(h.output,null);
+});
 test("non-platform identities cannot access service",async()=>{
  const db={collection:()=>({doc:()=>({collection:()=>({})})}),doc:()=>({get:async()=>({exists:false})})};
  const fn=createPlatformAgency({db,FieldValue:{}});

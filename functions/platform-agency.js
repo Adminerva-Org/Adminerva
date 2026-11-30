@@ -32,11 +32,11 @@ const states={
 function transition(task,input){
  if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==task.revision)deny("failed-precondition","Task changed. Refresh before deciding.");
  const action=input.action;
- if(!states[action]?.includes(task.status))deny("failed-precondition","This action is not available for the current task.");
+ if(typeof action!=="string"||!Object.hasOwn(states,action)||!states[action].includes(task.status))deny("failed-precondition","This action is not available for the current task.");
  const next={...task,revision:task.revision+1};
  if(action==="handoff"){
    if(input.sanitized!==true)deny("invalid-argument","Confirm the task contains only approved public or sanitized development context.");
-   next.status="handed_off";next.provider=provider(input.provider);next.handoffRevision=next.revision;next.output=null;next.decision=null;
+   next.status="handed_off";next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output}:null;next.output=null;next.decision=null;
  }else if(action==="import"){
    if(input.handoffRevision!==task.handoffRevision)deny("failed-precondition","Result belongs to a different handoff.");
    if(input.sanitized!==true)deny("invalid-argument","Confirm the result contains no private records or secrets.");
