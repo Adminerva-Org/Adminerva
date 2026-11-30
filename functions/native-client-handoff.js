@@ -36,7 +36,7 @@ function checkInput(data,action){
   refuse("invalid-argument","Invalid device sign-in request.");
  return validateFlowId(data.flowId);
 }
-function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false}){
+function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,clientKindEnabled=kind=>kind==="desktop"}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
  return async request=>{
   // Keep the callable present but inert until an explicitly reviewed roll-out.
@@ -51,16 +51,17 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   const ref=db.doc("native_client_handoffs/"+flowId),clock=now();
   if(!Number.isSafeInteger(clock)||clock<0)throw Error("Invalid server clock.");
   if(action==="begin"){
-   if(data.clientKind!=="desktop"||!EXCHANGE_RE.test(data.challenge||"")||
+   if(!["desktop","android","ios"].includes(data.clientKind)||!EXCHANGE_RE.test(data.challenge||"")||
       !CODE_RE.test(data.confirmationCode))
     refuse("invalid-argument","Invalid native sign-in challenge.");
+   if(clientKindEnabled(data.clientKind)!==true)refuse("failed-precondition","This application platform is not enabled.");
    // This is an unauthenticated begin: rollout must keep network-level
    // throttling/rate limits active before enabling production issuance.
    await limiter(request,action,clock);
    const expiresAtMs=clock+HANDOFF_TTL_MS;
    try{
     await ref.create({
-     clientKind:"desktop",challenge:data.challenge,
+     clientKind:data.clientKind,challenge:data.challenge,
      confirmationDigest:digest(flowId+"."+data.confirmationCode).toString("hex"),
      status:"waiting",attempts:0,createdAtMs:clock,expiresAtMs,
      expiresAt:Timestamp.fromMillis(expiresAtMs),authorizedUid:null
@@ -83,10 +84,10 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
       clock-signedInAt>5*60*1000)
     refuse("failed-precondition","Sign in again to approve this device.");
    if(!CODE_RE.test(data.confirmationCode))
-    refuse("invalid-argument","Enter the eight-digit code shown in your desktop application.");
+    refuse("invalid-argument","Enter the eight-digit code shown in your Adminerva application.");
    // The pilot gate is separate from normal school membership and applies
    // both before approval and immediately before credential issuance.
-   if(await pilotAccountAllowed(uid)!==true)refuse("permission-denied","This account is not enabled for the desktop pilot.");
+   if(await pilotAccountAllowed(uid)!==true)refuse("permission-denied","This account is not enabled for the native application pilot.");
    const person=await auth.getUser(uid);
    if(person.disabled||person.emailVerified!==true||
       !person.email||person.email.toLowerCase()!==String(token.email).toLowerCase())
@@ -98,6 +99,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     const snapshot=await tx.get(ref);
     if(!snapshot.exists)return "not-found";
     const row=snapshot.data();
+    if(clientKindEnabled(row.clientKind)!==true)return "platform-disabled";
     if(row.expiresAtMs<=clock)return "expired";
     if(row.status==="locked"||row.attempts>=MAX_CODE_ATTEMPTS)return "locked";
     if(row.status!=="waiting")return "not-pending";
@@ -113,9 +115,10 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    });
    if(outcome==="approved")return {state:"approved"};
    const messages={
-    "wrong-code":["permission-denied","That code does not match the desktop application."],
+    "platform-disabled":["failed-precondition","This application platform is not enabled."],
+    "wrong-code":["permission-denied","That code does not match the application."],
     "locked":["resource-exhausted","Too many incorrect codes. Start a new device sign-in."],
-    "expired":["failed-precondition","Device sign-in expired. Start again from your desktop."],
+    "expired":["failed-precondition","Device sign-in expired. Start again from your application."],
     "not-found":["not-found","Device sign-in request was not found."],
     "not-pending":["failed-precondition","This device request has already been processed."]
    };
@@ -147,12 +150,13 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
   const rowSnapshot=await ref.get();
   if(!rowSnapshot.exists)return {state:"waiting"};
   const row=rowSnapshot.data();
+  if(clientKindEnabled(row.clientKind)!==true)return {state:"unavailable"};
   if(row.expiresAtMs<=clock)return {state:"expired"};
   if(row.challenge!==challenge)
    refuse("permission-denied","This device sign-in belongs to another request.");
   if(row.status==="waiting")return {state:"waiting"};
   if(row.status!=="approved")return {state:"unavailable"};
-  if(await pilotAccountAllowed(row.authorizedUid)!==true)refuse("permission-denied","This account is no longer enabled for the desktop pilot.");
+  if(await pilotAccountAllowed(row.authorizedUid)!==true)refuse("permission-denied","This account is no longer enabled for the native application pilot.");
   const person=await auth.getUser(row.authorizedUid);
   if(person.disabled||person.emailVerified!==true||!person.email)
    refuse("permission-denied","The approving account is no longer eligible.");
@@ -165,7 +169,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    const snapshot=await tx.get(ref);
    if(!snapshot.exists)return null;
    const current=snapshot.data();
-   if(current.status!=="approved"||current.expiresAtMs<=now()||
+   if(current.status!=="approved"||clientKindEnabled(current.clientKind)!==true||current.clientKind!==row.clientKind||current.expiresAtMs<=now()||
      current.challenge!==challenge||current.authorizedUid!==person.uid)return null;
    tx.update(ref,{status:"consumed",consumedAtMs:now()});
    return person.uid;

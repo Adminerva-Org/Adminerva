@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0f172a">
-<title>Authorize Adminerva Desktop</title>
+<title>Authorize Adminerva application</title>
 <link rel="icon" type="image/png" href="assets/adminerva-favicon-32.png">
 <link rel="stylesheet" href="css/adminerva-ui.css">
 <link rel="stylesheet" href="css/public-shell.css">
@@ -36,20 +36,20 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <div id="adminerva-public-nav" data-page="login"></div>
 <main class="native-connect">
 <section class="native-card" aria-labelledby="connect-title">
-<header class="native-header"><img src="assets/adminerva-emblem.png" alt="" width="54" height="54"><div><small>ADMINERVA / DESKTOP</small><strong>Secure device sign-in</strong></div></header>
-<h1 id="connect-title">Authorize this desktop.</h1>
-<p>Only continue if <strong>you just initiated sign-in</strong> in your own Adminerva Desktop application. Enter the eight-digit code shown by that application. Never use a code supplied by someone else.</p>
-<p class="native-alert">Native device sign-in is a controlled development feature. It is unavailable until the school's production security review and release are complete.</p>
+<header class="native-header"><img src="assets/adminerva-emblem.png" alt="" width="54" height="54"><div><small>ADMINERVA / DEVICE</small><strong>Secure device sign-in</strong></div></header>
+<h1 id="connect-title">Authorize this device.</h1>
+<p>Only continue if <strong>you just initiated sign-in</strong> in your own Adminerva application. Enter the eight-digit code shown by that application. Never use a code supplied by someone else.</p>
+<p class="native-alert">Device sign-in is restricted to approved pilot accounts and enabled application platforms.</p>
 <p id="native-connect-status" class="native-status" role="status" aria-live="polite">Checking your existing Adminerva account…</p>
 <div id="native-identity" hidden>
 <p id="native-account" class="native-account"></p>
-<label for="native-pair-code">Code displayed on your desktop</label>
+<label for="native-pair-code">Code displayed in your app</label>
 <input id="native-pair-code" inputmode="numeric" autocomplete="off" maxlength="8" pattern="[0-9]{8}" placeholder="00000000" aria-describedby="native-code-hint">
 <p id="native-code-hint">Only authorize the device you control. The code expires in five minutes. A saved website session is not enough; fresh account verification is required.</p>
-<button id="native-approve" type="button" class="native-action">Authorize this desktop</button>
+<button id="native-approve" type="button" class="native-action">Authorize this device</button>
 </div>
 <div id="native-provider-selection" hidden>
-<p>Verify your identity with Google or GitHub before approving a desktop connection. If already signed in, this will require a fresh verification with your linked provider.</p>
+<p>Verify your identity with Google or GitHub before approving a device connection. If already signed in, this will require a fresh verification with your linked provider.</p>
 <p class="native-alert">Using another account? Open this pairing link in a separate browser profile or private window. Do not sign out of an active Adminerva Studio or examination session.</p>
 <button type="button" class="native-provider" id="native-google">Verify with Google</button>
 <button type="button" class="native-provider" id="native-github">Verify with GitHub</button>

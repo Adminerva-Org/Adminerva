@@ -190,3 +190,34 @@ test("native pilot admission defaults to deny and removal prevents token issuanc
  await assert.rejects(pilot(request(p,"redeem",{verifier:p.verifier})),{code:"permission-denied"});
  assert.equal(db.data.get("native_client_handoffs/"+p.flowId).status,"approved");
 });
+
+test("mobile pairing is independently disabled by default, even when desktop is enabled",async()=>{
+ const db=fakeDb(),h=service(db);
+ for(const clientKind of ["android","ios"]){
+  const p=generatePairing();
+  await assert.rejects(h(request(p,"begin",{clientKind,challenge:p.challenge,confirmationCode:p.confirmationCode})),{code:"failed-precondition"});
+ }
+ assert.equal(db.data.size,0);
+});
+test("mobile pilot reuses canonical identity, challenge and one-use exchange, with a platform kill switch",async()=>{
+ now=1700000000000;
+ signed.auth.token.auth_time=Math.floor(now/1000);
+ const db=fakeDb();
+ let allowed=true;
+ const h=createNativeClientHandoffService({db,auth,Timestamp,now:clock,enabled,
+  limiter:async()=>true,pilotAccountAllowed:uid=>uid==="student-uid",
+  clientKindEnabled:kind=>kind==="desktop"||(allowed&&kind==="android")});
+ const p=generatePairing();
+ await h(request(p,"begin",{clientKind:"android",challenge:p.challenge,confirmationCode:p.confirmationCode}));
+ assert.equal(db.data.get("native_client_handoffs/"+p.flowId).clientKind,"android");
+ const approve=request(p,"authorize",{confirmationCode:p.confirmationCode},true);
+ allowed=false;
+ await assert.rejects(h(approve),{code:"failed-precondition"});
+ allowed=true;
+ await h(approve);
+ allowed=false;
+ assert.deepEqual(await h(request(p,"redeem",{verifier:p.verifier})),{state:"unavailable"});
+ allowed=true;
+ assert.deepEqual(await h(request(p,"redeem",{verifier:p.verifier})),{state:"authorized",uid:"student-uid",customToken:"private-custom-token-for-student-uid"});
+ assert.deepEqual(await h(request(p,"redeem",{verifier:p.verifier})),{state:"unavailable"});
+});

@@ -24,7 +24,7 @@ function render(){
  const user=auth.currentUser,valid=validFlowId(flowId);
  if(!valid){
   identity.hidden=true;providerSelection.hidden=true;
-  showStatus("This pairing link is invalid. Begin again inside Adminerva Desktop.");
+  showStatus("This pairing link is invalid. Begin again inside Adminerva application.");
   return;
  }
  if(!user||user.uid!==reauthenticatedUid){reauthenticatedUid=null;proofAtMs=0;}
@@ -32,13 +32,13 @@ function render(){
  identity.hidden=!verified||approved;
  providerSelection.hidden=approved;
  approveButton.disabled=busy||!verified||approved;
- if(approved){showStatus("Desktop approved. Return to the application to finish signing in.");return;}
+ if(approved){showStatus("Device approved. Return to the application to finish signing in.");return;}
  if(user){
   accountLabel.textContent="Verified account: "+(user.email||"your account");
-  showStatus(verified?"Account freshly verified. Check the code shown in your own desktop application.":
+  showStatus(verified?"Account freshly verified. Check the code shown in your own Adminerva application.":
    "Confirm your identity again with Google or GitHub before authorizing this device.");
  }else{
-  showStatus("Sign in with your verified Adminerva account, then enter the desktop code.");
+  showStatus("Sign in with your verified Adminerva account, then enter the device code.");
  }
 }
 onAuthStateChanged(auth,render);
@@ -84,7 +84,7 @@ approveButton.addEventListener("click",async()=>{
  if(busy||approved||!freshProof(user)||!validFlowId(flowId))return;
  const confirmationCode=codeInput.value.trim();
  if(!/^\d{8}$/.test(confirmationCode)){
-  showStatus("Enter the eight-digit code shown by your own desktop application.");
+  showStatus("Enter the eight-digit code shown by your own Adminerva application.");
   return;
  }
  busy=true;approveButton.disabled=true;
@@ -105,12 +105,12 @@ approveButton.addEventListener("click",async()=>{
   showStatus(code.includes("resource-exhausted")?
    "Too many attempts. Start a fresh sign-in later or contact your administrator.":
    code.includes("failed-precondition")?
-   "Desktop pairing expired or native sign-in is not enabled. Restart the pairing after release.":
+   "Device pairing expired or native sign-in is not enabled. Restart the pairing after release.":
    code.includes("unauthenticated")||error.message==="recent-signin-required"?
-   "Verify your account again before authorizing the desktop.":
+   "Verify your account again before authorizing the device.":
    code.includes("permission-denied")?
-   "The code or account was not accepted. Check the desktop code and your account.":
-   "Desktop approval could not finish. Check the code and try again.");
+   "The code or account was not accepted. Check the device code and your account.":
+   "Device approval could not finish. Check the code and try again.");
  }finally{busy=false;approveButton.disabled=approved||!freshProof(auth.currentUser);}
 });
 render();

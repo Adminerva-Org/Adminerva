@@ -159,6 +159,10 @@ exports.nativeClientHandoff=onCall(
  safeCallable(createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:()=>process.env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true",
+  // Per-platform rollout gates never rely on a claimed renderer capability.
+  clientKindEnabled:kind=>kind==="desktop"||
+   (kind==="android"&&process.env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true")||
+   (kind==="ios"&&process.env.ADMINERVA_NATIVE_IOS_PILOT_ENABLED==="true"),
   pilotAccountAllowed:uid=>typeof uid==="string"&&Boolean(uid)&&
    String(process.env.ADMINERVA_NATIVE_PILOT_UIDS||"").split(",").map(value=>value.trim()).filter(Boolean).includes(uid),
   limiter:createNativeHandoffLimiter({
