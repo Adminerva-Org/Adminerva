@@ -353,6 +353,7 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       for(const receipt of receiptPage.docs){
         const evidence=receipt.data();
         if(evidence.assessmentId===assessmentId&&verifiedIds.has(evidence.studentId)&&
+           (!evidence.schoolId||evidence.schoolId===ctx.schoolId)&&
            evidence.submittedAt)sourceProof.add(evidence.studentId);
       }
       for(const row of gradePage.docs){
@@ -361,8 +362,12 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
            originalSavedGradeProof(grade,assessmentId,ctx.schoolId,data.maxScore))
           sourceProof.add(grade.studentId);
       }
-      for(const doc of earlierReceipts.docs){const row=originalReceipt(doc,assessmentId);if(row&&verifiedIds.has(row.studentId)&&(identityOnly||normalized(row.section)===normalized(section)))sourceProof.add(row.studentId);}
-      for(const doc of activityPage.docs){const row=originalActivityGrade(doc,assessmentId);if(row&&verifiedIds.has(row.studentId)&&(identityOnly||normalized(row.section)===normalized(section)))sourceProof.add(row.studentId);}
+      for(const doc of earlierReceipts.docs){const row=originalReceipt(doc,assessmentId);if(row&&
+        (!doc.data().schoolId||doc.data().schoolId===ctx.schoolId)&&
+        verifiedIds.has(row.studentId)&&(identityOnly||normalized(row.section)===normalized(section)))sourceProof.add(row.studentId);}
+      for(const doc of activityPage.docs){const row=originalActivityGrade(doc,assessmentId);if(row&&
+        (!row.schoolId||row.schoolId===ctx.schoolId)&&
+        verifiedIds.has(row.studentId)&&(identityOnly||normalized(row.section)===normalized(section)))sourceProof.add(row.studentId);
       if(identityOnly){
         validStudentIds.splice(0,validStudentIds.length,...validStudentIds.filter(id=>sourceProof.has(id)));
         verifiedPeople=new Set(validStudentIds.map(id=>identities.get(id)));
@@ -464,7 +469,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           const freshProof=new Set();
           for(const doc of freshEvidence.docs){
             const row=doc.data();
-            if(row.assessmentId===assessmentId&&verifiedIds.has(row.studentId)&&row.submittedAt)
+            if(row.assessmentId===assessmentId&&verifiedIds.has(row.studentId)&&
+               (!row.schoolId||row.schoolId===ctx.schoolId)&&row.submittedAt)
               freshProof.add(row.studentId);
           }
           for(const doc of freshGrades.docs){
@@ -475,13 +481,15 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           }
           for(const doc of freshReceipts.docs){
             const row=originalReceipt(doc,assessmentId);
-            if(row&&verifiedIds.has(row.studentId)&&
+            if(row&&(!doc.data().schoolId||doc.data().schoolId===ctx.schoolId)&&
+               verifiedIds.has(row.studentId)&&
                (identityOnly||normalized(row.section)===normalized(section)))
               freshProof.add(row.studentId);
           }
           for(const doc of freshActivities.docs){
             const row=originalActivityGrade(doc,assessmentId);
-            if(row&&verifiedIds.has(row.studentId)&&
+            if(row&&(!row.schoolId||row.schoolId===ctx.schoolId)&&
+               verifiedIds.has(row.studentId)&&
                (identityOnly||normalized(row.section)===normalized(section)))
               freshProof.add(row.studentId);
           }
