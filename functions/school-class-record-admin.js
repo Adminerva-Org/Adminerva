@@ -380,6 +380,7 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         verifiedStudentCount:verifiedPeople.size,requiredStudentCount:required,
         rosterCount:roster.length,originalSourceRecordCount:sourceProof.size,
         eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0&&issuanceVerified,
+        approvalAllowed:teacherUid!==ctx.uid,
         status:!scoreBasis?"maximum_reconciliation_required":verifiedPeople.size<required?"identity_reconciliation_required":
           sourceProof.size===0?"original_submission_or_grade_not_found":!issuanceVerified?
             "historical_issuance_not_verified":"ready_for_school_admin_approval"};
