@@ -1051,3 +1051,64 @@ main[data-home-experience="admin"] [aria-label="School directory and workflow sh
 main[data-home-experience="admin"] .avx-operations-workflow a:focus-visible{
   outline:2px solid #0e7490;outline-offset:3px;border-radius:.25rem;
 }
+
+
+/* V4 guide interaction: one canonical workspace-search button, with the
+   original owl as its Full Experience presentation. No new route or dialog. */
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher{
+  grid-column:2;grid-row:1;align-self:end;justify-self:center;
+  position:relative;z-index:6;display:flex;flex-direction:column;
+  align-items:center;justify-content:flex-end;gap:.25rem;
+  width:clamp(110px,17vw,210px);max-width:calc(100% - 1rem);
+  min-width:0;min-height:44px;margin:0 0 .55rem!important;padding:.25rem .45rem .55rem;
+  border:1px solid transparent;border-radius:.75rem;background:transparent;
+  color:#e5fbff;white-space:normal;text-align:center;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher>.avx-canonical-guide{
+  position:static!important;inset:auto!important;display:block;
+  width:100%;height:clamp(88px,17vw,190px);max-width:100%;max-height:none;
+  object-fit:contain;opacity:1!important;transform:none!important;pointer-events:none;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher .av-experience-launch-label{
+  display:block;max-width:100%;padding:.35rem .55rem;background:#0b2635e8;
+  border:1px solid #8ccac4a0;border-radius:.4rem;font-size:.78rem;line-height:1.25;
+  overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher kbd{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher:is(:hover,:focus-visible){
+  background:#122c3c55;border-color:#a5f2d9;
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher:focus-visible{
+  outline:2px solid #a5f2d9;outline-offset:2px;
+}
+/* Preserve the focused landmark preview and keep the guide available. */
+@media(min-width:700px) and (min-height:621px){
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus]>.avx-guide-launcher{
+    width:auto;max-width:60%;flex-direction:row;align-self:start;justify-self:start;
+    justify-content:flex-start;margin:.6rem 0 0 .3rem!important;padding:.15rem;
+    background:#0b2635d9;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-guide-launcher>.avx-canonical-guide{
+    width:36px;height:44px;flex:none;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-guide-launcher .av-experience-launch-label{
+    font-size:.72rem;padding:.25rem;max-width:11ch;
+  }
+}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{min-height:165px}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-art>.avx-canonical-logo{
+    width:50px;max-width:22%;top:.45rem;right:.55rem;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher{
+    width:100px;max-width:100%;margin:0 .2rem .3rem 0!important;padding:.2rem .2rem .3rem;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher>.avx-canonical-guide{height:76px}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher .av-experience-launch-label{
+    font-size:.7rem;padding:.25rem .3rem;
+  }
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher>.avx-canonical-guide{height:78px}
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher{width:120px;margin-bottom:.2rem!important}
+}
