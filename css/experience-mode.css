@@ -1192,3 +1192,56 @@ html[data-adminerva-experience="full"] .avx-scene-floor>a[data-world-destination
   html[data-adminerva-experience="full"] .avx-scene-room .avx-scene-floor{border:1px solid CanvasText}
   html[data-adminerva-experience="full"] .avx-learning-world .avx-scene-floor>a[data-world-destination]:focus-visible{outline:2px solid Highlight}
 }
+
+
+/* V5 campus architecture. Independent, text-free SVG objects compose the
+   original hero; all workstations and controls remain in the normal grid. */
+html[data-adminerva-experience="full"] main[data-home-experience="student"] .avx-learning-world.avx-campus-shell{
+  background:#142e3a!important;
+}
+html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art{
+  background-color:#294653;
+  background-image:
+    url("../assets/immersive/architecture/planter.svg"),
+    url("../assets/immersive/architecture/bench.svg"),
+    url("../assets/immersive/architecture/column.svg"),
+    url("../assets/immersive/architecture/column.svg"),
+    url("../assets/immersive/architecture/window.svg"),
+    linear-gradient(180deg,transparent 76%,#90a5a44d 76.5%,#182f3a 78%),
+    repeating-linear-gradient(90deg,transparent 0 159px,#a8b9b015 159px 160px),
+    linear-gradient(135deg,#294854,#3d6268 70%,#26434e);
+  background-position:right 3% bottom 11%,left 36% bottom 11%,right 1% top,left 42% top,
+    right 13% top 17%,center,center,center;
+  background-size:clamp(48px,8vw,104px) auto,clamp(110px,18vw,220px) auto,
+    auto 94%,auto 94%,clamp(170px,32vw,420px) auto,100% 100%,100% 100%,100% 100%;
+  background-repeat:no-repeat;
+}
+html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art::before{
+  background:none;opacity:0!important;transition:none;
+}
+html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art::after{
+  background:linear-gradient(90deg,#102630f5 0%,#102630dc 30%,#10263060 51%,#10263018 76%,transparent),
+    linear-gradient(0deg,#142e3a 0%,transparent 22%);
+}
+html[data-adminerva-experience="full"] .avx-campus-shell>.avx-world-destinations.avx-scene-room{
+  --avx-room-wall:#294653;--avx-room-floor:#294653;
+  background:linear-gradient(180deg,#142e3a,transparent 34px),
+    linear-gradient(180deg,var(--avx-room-wall),var(--avx-room-base))!important;
+}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art{
+    background-image:url("../assets/immersive/architecture/planter.svg"),
+      url("../assets/immersive/architecture/column.svg"),
+      url("../assets/immersive/architecture/window.svg"),
+      linear-gradient(180deg,#385761 0 76%,#203c49 76% 100%);
+    background-position:right 2% bottom 10%,right 0 top,right 3% top 25%,center;
+    background-size:42px auto,auto 94%,48% auto,100% 100%;
+  }
+  html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art::after{
+    background:linear-gradient(90deg,#102630 0%,#102630df 35%,#10263070 56%,transparent 84%),
+      linear-gradient(0deg,#142e3a,transparent 24%);
+  }
+}
+@media(forced-colors:active){
+  html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art{background-image:none}
+}
