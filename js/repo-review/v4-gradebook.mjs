@@ -40,12 +40,23 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   const pageParams=new URL(location.href).searchParams;
   const view=pageParams.get("view")||"review";
   const requestedOfferingId=String(pageParams.get("offeringId")||"");
+  const findEarlierLink=document.getElementById("gbV4FindEarlier");
+  const historicalLoadError=document.getElementById("gbV4HistoricalLoadError");
+  function updateEarlierHandoff(task=null){
+    if(!findEarlierLink)return;
+    const offeringId=task?.offeringId||task?.legacyOfferingId||requestedOfferingId;
+    const params=new URLSearchParams({findEarlier:"1"});
+    if(offeringId)params.set("offering",offeringId);
+    findEarlierLink.href="class-record.html?"+params.toString();
+  }
+  updateEarlierHandoff();
   function syncGradebookUrl(task){
     const url=new URL(location.href);url.searchParams.set("view",view);
     if(task?.taskId)url.searchParams.set("task",task.taskId);else url.searchParams.delete("task");
     if(task?.offeringId||task?.legacyOfferingId)url.searchParams.set("offeringId",task.offeringId||task.legacyOfferingId);
     else if(!requestedOfferingId)url.searchParams.delete("offeringId");
     history.replaceState(null,"",url.pathname+"?"+url.searchParams.toString()+url.hash);
+    updateEarlierHandoff(task);
     document.querySelectorAll('nav[aria-label="Assessment workflow views"] a').forEach(link=>{const target=new URL(link.href,location.href);for(const key of ["task","offeringId"]){const value=url.searchParams.get(key);if(value)target.searchParams.set(key,value);else target.searchParams.delete(key);}link.href=target.pathname+target.search;});
   }
   const requestedStudentUid=String(pageParams.get("studentUid")||"");
@@ -252,7 +263,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     status.textContent="Loading your verified school assessments…";
     const [result,legacyResult]=await Promise.all([
       scoped(assessmentApi,"list_teacher"),
-      scoped(migrationApi,"list_legacy_deployments").catch(()=>({items:[]}))
+      scoped(migrationApi,"list_legacy_deployments").catch(error=>({items:[],loadError:error?.message||"Historical assessment lookup unavailable."}))
     ]);
     if(token!==generation)return;
     const v4Items=(result.assessments||[]).filter(item=>
@@ -290,9 +301,16 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     panel.classList.remove("hidden");
     inbox.replaceChildren();
     const legacyCount=legacyItems.length,v4Count=v4Items.length;
-    status.textContent=items.length?
+    status.textContent=legacyResult.loadError?
+      (items.length?v4Count+" V4 assessments loaded · historical list unavailable.":"Historical assessment list unavailable."):
+      items.length?
       (v4Count+" V4 deployment"+(v4Count===1?"":"s")+" · "+legacyCount+" historical deployment"+(legacyCount===1?"":"s")+" available."):
       "No deployed school assessments owned by this teacher in the active school." ;
+    if(historicalLoadError){
+      historicalLoadError.hidden=!legacyResult.loadError;
+      historicalLoadError.textContent=legacyResult.loadError?
+        "Historical sources could not be loaded. Refresh to retry or find an earlier assessment.":"";
+    }
     taskSelect.disabled=busy;
     const requested=previous||pageParams.get("task");
     if(requested&&tasks.has(requested)){
