@@ -296,7 +296,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        tx.delete(ref.collection("worker_grants").doc("current"));
        writeWorkerRevision({tx,db,ref,task:current,next,action:"runner_queue",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
        tx.set(control,{openHandoffs:[...open],updatedAt:FieldValue.serverTimestamp()},{merge:true});
-       tx.update(runner,{taskId});
+       tx.update(runner,{taskId,waveObjectiveId:null,waveOutcome:null});
        return {id:taskId,revision:next.revision,status:next.status};
      });
    }

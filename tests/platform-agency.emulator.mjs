@@ -204,3 +204,20 @@ test("changed wave task stops pending dispatch without a new handoff",async()=>{
  await call({action:"defer",id:objectiveId,expectedRevision:1});assert.equal((await poll()).state,"idle");
  const list=await call({action:"list"});assert.equal(list.runner.waveOutcome,"assignment_changed");assert.equal(list.openHandoffs,0);
 });
+
+test("failed wave receipt immediately suspends the session and clears only unstarted authorizations",async()=>{
+ const objectiveId=randomUUID(),created=await call({action:"create_objective",id:objectiveId,title:"Quota fixture",brief:"Public fixture",priority:"high",sanitized:true});
+ const [chief,sre,debug]=created.taskIds;
+ await handoff(chief);await record(chief);await call({action:"approve",id:chief,expectedRevision:3});
+ const pair=await call({action:"runner_pair",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:pair.credential});
+ await poll();
+ await call({action:"runner_wave",objectiveId,sanitized:true,planOnly:true,entries:[sre,debug].map(id=>({id,revision:1,prompt:"Public fixture",prerequisites:[{id:chief,revision:4}]}))});
+ const grant=await poll(),credential=grant.credential,claim=await workerCall({action:"claim",credential,expectedKind:"plan_review"});
+ await workerCall({action:"start_review",credential,promptHash:claim.promptHash});
+ const receipt={outcome:"quota_or_rate_limit",promptHash:claim.promptHash,model:claim.model,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:10};
+ await workerCall({action:"complete",credential,receipt});
+ const list=await call({action:"list"});assert.equal(list.runner.stopped,true);assert.equal(list.runner.waveOutcome,"attention");assert.deepEqual(list.runner.pendingTaskIds,[]);assert.equal(list.openHandoffs,1);
+ assert.equal((await taskRef(debug).get()).data().status,"queued");assert.equal((await taskRef(sre).get()).data().worker.receipt.outcome,"quota_or_rate_limit");
+ assert.equal((await workerCall({action:"complete",credential,receipt})).replayed,true);
+ await assert.rejects(poll(),{code:"permission-denied"});
+});

@@ -173,6 +173,12 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");
        next={...task,worker:{...w,state:"completed",completedAt:time,receipt:result,provenance:"capability_authenticated_worker_report"},...(w.kind==="git_preflight"?{preflight:{...result,handoffRevision:task.handoffRevision}}:{})};
        if(w.kind==="plan_review"){
+         if(result.outcome!=="completed"&&w.runnerId){
+           const rs=await tx.get(runner),row=rs.data();
+           if(row?.sessionId===w.runnerId&&row.taskId===ref.id&&row.actorUid===authority.uid){
+             tx.update(runner,{stopped:true,pending:[],waveOutcome:row.waveObjectiveId?"attention":null,lastSeen:time});
+           }
+         }
          if(result.outcome==="completed"&&!w.reviewStartedAt)deny("failed-precondition","Review was not authorized to start.");
          if(result.outcome==="completed"){
            next.status="review";next.output={summary:result.summary,checks:"Read-only model analysis of the approved prompt only. No repository access, tools, tests or deployment. Verify all findings independently.",evidenceUrl:"",provenance:"capability_authenticated_worker_report",handoffRevision:task.handoffRevision,model:result.model,responseId:result.responseId,promptHash:result.promptHash,inputTokens:result.inputTokens,outputTokens:result.outputTokens,totalTokens:result.totalTokens};next.decision=null;
