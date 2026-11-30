@@ -89,3 +89,28 @@ test("class deep links focus an authorized deployment without removing other cla
  assert.match(js,/else url\.searchParams\.delete\("offeringId"\)/);
  assert.match(js,/gbV4Refresh"\)\.addEventListener\("click",[\s\S]*?void loadTasks\(\)/);
 });
+
+test("historical roster manual scoring uses the linked Class Record and remains outside evidence navigation",()=>{
+ const source=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ assert.match(source,/historical_manual_score_options/);
+ assert.match(source,/save_historical_manual_score/);
+ assert.match(source,/personId:row\.officialPersonId,score,expectedRevision:option\.revision/);
+ assert.match(source,/reviewable:!button\.disabled&&!useManual/);
+ assert.match(source,/Enter manual score/);
+ const backend=readFileSync("functions/school-class-record.js","utf8");
+ assert.match(backend,/verifyOffering\(\{requirePrimary:writing\}\)/);
+ assert.match(backend,/await requirePrimaryInTransaction\(tx,liveOffering\.data\(\)\)/);
+ assert.match(backend,/action:"historical_manual_score_saved"/);
+ assert.match(backend,/historicalManualGrades/);
+});
+
+test("receipt-less historical rows offer manual scoring even if evidence is discoverable or approved",()=>{
+ const source=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ const predicate=source.match(/const useManual=([^;]+);/)?.[1];
+ assert.ok(predicate);
+ assert.match(predicate,/row\.hasSubmission===false/);
+ assert.doesNotMatch(predicate,/manualCheckpointGradeable|checkpointGradeable/);
+ assert.match(source,/Inspect evidence/);
+ const backend=readFileSync("functions/school-class-record-historical.js","utf8");
+ assert.match(backend,/const pairs=\[\.\.\.students\.entries\(\)\]\.filter\(\(\[id\]\)=>!grantedIds\|\|grantedIds\.has\(id\)\)/);
+});

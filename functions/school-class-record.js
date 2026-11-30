@@ -15,7 +15,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
-const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin}=require("./school-class-record-historical.js");
+const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin,historicalManualScore,historicalManualEligible}=require("./school-class-record-historical.js");
 const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,originalOwnerUid,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
@@ -351,7 +351,8 @@ function finalizationSourceDigest({columns,settings,roster,manualScores,publishe
       sourceType:row.sourceType||SCHOOL_SOURCE,taskId:row.taskId,personId:row.personId,
       awarded:Number(row.awarded),total:Number(row.total),revision:Number(row.revision)||0,
       publishedAt:Number(row.publishedAt)||0,
-      ...(row.legacyAccepted===true?{legacyAccepted:true}:{})
+      ...(row.legacyAccepted===true?{legacyAccepted:true}:{}),
+      ...(row.historicalManual===true?{historicalManual:true}:{})
     })).sort((a,b)=>(a.sourceType+"|"+a.taskId+"|"+a.personId)
       .localeCompare(b.sourceType+"|"+b.taskId+"|"+b.personId));
   const statuses=[...(cellStates||[])].filter(row=>
@@ -1128,7 +1129,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       const [legacyGrades,historicalGrades,olderReadThrough]=await Promise.all([
         legacyPublishedGrades(columns.filter(c=>!olderIds.has(c.columnId)),roster,labels.sectionName,assessments),
         historicalPublishedGrades({db,schoolId:ctx.schoolId,offeringId,offering,columns,roster,resolveUsers,
-          diagnosticRows:historicalGradeDiagnostics,viewerUid:ctx.uid,acceptSavedLegacy}),
+          diagnosticRows:historicalGradeDiagnostics,viewerUid:ctx.uid,acceptSavedLegacy,reportPrivatePresence:true}),
         historicalPublishedGrades({db,schoolId:ctx.schoolId,offeringId,offering,columns:compatibleOlderColumns,roster,resolveUsers,
           diagnosticRows:historicalGradeDiagnostics,viewerUid:ctx.uid,acceptSavedLegacy})
       ]);
@@ -1152,7 +1153,14 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         previousStatus:CELL_STATUSES.has(String(data.previousStatus||""))?String(data.previousStatus):"normal",
         revision:Number(data.revision)||1,updatedAt:millis(data.updatedAt),updatedByUid:data.updatedByUid||null
       }));
-      const classRecordGrades=[...schoolGrades,...legacyGrades,...historicalGrades,...olderProjected];
+      const diagnosticMap=new Map(historicalGradeDiagnostics.map(row=>[row.columnId+"::"+row.personId,row]));
+      const originalMap=new Map(historicalGrades.map(row=>[row.taskId+"::"+row.personId,row]));
+      const columnMap=new Map(columns.map(column=>[column.columnId,column]));
+      const historicalManualGrades=manualSnap.docs.map(doc=>doc.data()).filter(row=>personIds.has(row.personId)).map(record=>
+        historicalManualScore({column:columnMap.get(record.columnId),personId:record.personId,
+          schoolId:ctx.schoolId,offeringId,record,diagnostic:diagnosticMap.get(record.columnId+"::"+record.personId),
+          original:originalMap.get(record.assessmentId+"::"+record.personId)})).filter(Boolean);
+      const classRecordGrades=[...schoolGrades,...legacyGrades,...historicalGrades,...olderProjected,...historicalManualGrades];
       const publishedGrades=classRecordGrades.filter(row=>row.legacyAccepted!==true);
       const legacyAcceptedGrades=classRecordGrades.filter(row=>row.legacyAccepted===true);
       const snapshot=computePeriodSnapshot({columns,settings,roster,manualScores,publishedGrades:classRecordGrades,cellStates});
@@ -1429,6 +1437,92 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         truncated:found.size>30,legacyRepositoryCandidates,
         legacyRepositoryDiagnostic};
     }
+    // A teacher-recorded fallback is attached to the existing historical
+    // column and official person, never to a fabricated legacy submission.
+    if(["historical_manual_score_options","save_historical_manual_score"].includes(input.action)){
+      const writing=input.action==="save_historical_manual_score";
+      if(writing&&ctx.platformOverride)deny("permission-denied","Use the assigned school teacher account to enter a manual historical score.");
+      const offering=await verifyOffering({requirePrimary:writing});
+      const taskId=checkId(String(input.taskId||""),"Historical assessment ID",160);
+      const [sheet,roster]=await Promise.all([sheetRef.get(),classRoster()]);
+      const columns=sheet.exists&&sheet.data().schoolId===ctx.schoolId&&Array.isArray(sheet.data().columns)?
+        sheet.data().columns.filter(c=>c.kind==="assessment"&&c.assessmentSource===HISTORICAL_SOURCE&&c.taskId===taskId&&c.archived!==true):[];
+      if(columns.length!==1)return writing?deny("failed-precondition","Link this exact historical assessment to the Class Record first."):{available:false,rows:[]};
+      const column=columns[0],columnId=column.columnId,maxPoints=Number(column.maxPoints);
+      if(!Number.isFinite(maxPoints)||maxPoints<=0||maxPoints>MAX_SCORE)deny("failed-precondition","The linked assessment maximum is invalid.");
+      const diagnostics=[],originals=await historicalPublishedGrades({db,schoolId:ctx.schoolId,offeringId,offering,
+        columns,roster,resolveUsers,diagnosticRows:diagnostics,viewerUid:ctx.uid,reportPrivatePresence:true,
+        acceptSavedLegacy:ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&ctx.compatibilityMode==="legacy_allowed"});
+      const originalMap=new Map(originals.map(row=>[row.personId,row]));
+      const diagnosticMap=new Map(diagnostics.map(row=>[row.personId,row]));
+      const lead=await classLeadState(offering);
+      const editable=!ctx.platformOverride&&lead.primaryTeacherUid===ctx.uid;
+      const requested=writing?[checkId(String(input.personId||""),"Person ID",128)]:
+        (Array.isArray(input.personIds)?[...new Set(input.personIds.map(value=>checkId(String(value),"Person ID",128)))]:[]);
+      if(requested.length>MAX_CLASS_SIZE)deny("invalid-argument","Too many learner score requests.");
+      const people=new Map(roster.map(row=>[row.personId,row]));
+      const refs=requested.map(personId=>db.doc(prefix+"class_record_scores/"+hash(offeringId,columnId,personId)));
+      const snapshots=await Promise.all(refs.map(ref=>ref.get()));
+      const rows=requested.filter(personId=>people.has(personId)).map(personId=>{
+        const index=requested.indexOf(personId),record=snapshots[index].exists?snapshots[index].data():null;
+        const diagnostic=diagnosticMap.get(personId),original=originalMap.get(personId);
+        const fallback=historicalManualScore({column,personId,schoolId:ctx.schoolId,offeringId,record,diagnostic,original});
+        return {personId,canEnter:editable&&!original&&historicalManualEligible(diagnostic)&&(!record||!!fallback),
+          score:fallback?.awarded??null,revision:fallback?.revision??0,maxPoints,diagnostic:diagnostic?.status||"source_unavailable"};
+      });
+      if(!writing)return {available:true,rows};
+      const personId=requested[0],option=rows[0],score=input.score,expectedRevision=input.expectedRevision;
+      if(!option?.canEnter)deny("failed-precondition","A score already exists or this historical source requires reconciliation.");
+      if(typeof score!=="number"||!Number.isFinite(score)||score<0||score>maxPoints||
+         !Number.isSafeInteger(expectedRevision)||expectedRevision!==option.revision)
+        deny("invalid-argument","Enter a valid score and reload if the saved score changed.");
+      const auditRef=db.collection(prefix+"class_record_audit").doc(),scoreRef=refs[0];
+      const enrollmentRef=db.doc(prefix+"enrollments/"+people.get(personId).enrollmentId);
+      const personRef=db.doc(prefix+"people/"+personId),taskRef=db.doc("assessments/"+taskId);
+      const custodyGrantRef=column.historicalMapping?.custodyGrantId?custodyRef(db,ctx.schoolId,taskId,offeringId):null;
+      await db.runTransaction(async tx=>{
+        const [grant,liveOffering,liveSheet,enrollment,person,membership,school,prior,originalTask,custody]=await Promise.all([
+          tx.get(grantRef),tx.get(offeringRef),tx.get(sheetRef),tx.get(enrollmentRef),tx.get(personRef),
+          tx.get(membershipRef),tx.get(schoolRef),tx.get(scoreRef),tx.get(taskRef),custodyGrantRef?tx.get(custodyGrantRef):null
+        ]);
+        if(!liveOffering.exists||liveOffering.data().schoolId!==ctx.schoolId||
+           !school.exists||!["active","pilot"].includes(school.data().state)||
+           !ctx.platformOverride&&(!grant.exists||grant.data().schoolId!==ctx.schoolId||grant.data().teacherUid!==ctx.uid||
+           grant.data().offeringId!==offeringId||grant.data().status!=="active"||
+           !membership.exists||membership.data().schoolId!==ctx.schoolId||membership.data().status!=="active"||!membership.data().roles?.includes("teacher")))
+          deny("permission-denied","Your active teaching assignment changed.");
+        await requirePrimaryInTransaction(tx,liveOffering.data());
+        if(!enrollment.exists||enrollment.data().schoolId!==ctx.schoolId||enrollment.data().offeringId!==offeringId||
+           enrollment.data().personId!==personId||enrollment.data().status!=="active"||
+           !person.exists||person.data().schoolId!==ctx.schoolId||person.data().kind!=="student"||person.data().status!=="active")
+          deny("permission-denied","This student is no longer an active member of the class.");
+        const liveColumn=liveSheet.exists&&liveSheet.data().schoolId===ctx.schoolId&&Array.isArray(liveSheet.data().columns)?
+          liveSheet.data().columns.find(c=>c.columnId===columnId):null;
+        if(!liveColumn||liveColumn.kind!=="assessment"||liveColumn.assessmentSource!==HISTORICAL_SOURCE||liveColumn.taskId!==taskId||liveColumn.archived===true||Number(liveColumn.maxPoints)!==maxPoints||
+           Number(liveSheet.data().revision||0)!==Number(sheet.data().revision||0)||
+           !mappingMatches(liveColumn.historicalMapping,ctx.schoolId,offeringId,liveOffering.data())||
+           !originalTask.exists||!validOrigin(originalTask.data(),ctx.schoolId))
+          deny("failed-precondition","The linked historical assessment changed. Refresh before saving.");
+        const mapping=liveColumn.historicalMapping;
+        if(custodyGrantRef?(!custody?.exists||!validCustody(custody.data(),{schoolId:ctx.schoolId,assessmentId:taskId,
+          offeringId,teacherUid:mapping.ownerUid,task:originalTask.data(),section:mapping.sectionName})):
+          originalOwnerUid(originalTask.data())!==mapping.ownerUid)
+          deny("failed-precondition","Historical source authorization changed.");
+        const before=prior.exists?prior.data():null;
+        if(before&&(before.scoreBasis!=="historical_manual"||before.schoolId!==ctx.schoolId||before.offeringId!==offeringId||
+           before.personId!==personId||before.columnId!==columnId||before.assessmentId!==taskId)||
+           (before?.revision??0)!==expectedRevision)
+          deny("failed-precondition","The saved score changed. Refresh before saving.");
+        const now=FieldValue.serverTimestamp(),revision=expectedRevision+1;
+        const values={schoolId:ctx.schoolId,offeringId,columnId,personId,assessmentId:taskId,scoreBasis:"historical_manual",
+          score,maxPoints,revision,previousScore:before?.score??null,updatedByUid:ctx.uid,updatedAt:now};
+        if(prior.exists)tx.update(scoreRef,values);else tx.create(scoreRef,{...values,createdAt:now});
+        tx.create(auditRef,{schoolId:ctx.schoolId,offeringId,columnId,personId,assessmentId:taskId,actorUid:ctx.uid,
+          action:"historical_manual_score_saved",before:before?.score??null,after:score,revision,createdAt:now});
+      });
+      return {personId,score,revision:expectedRevision+1,maxPoints};
+    }
+
     if(input.action==="workspace"){
       const data=await buildWorkspaceData();
       return {

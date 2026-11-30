@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const {HISTORICAL_SOURCE,historicalSubjectMatches,historicalSections,historicalMapping,verifiedHistoricalSectionMapping,mappingMatches,projectedGrade,
-  resolveHistoricalRoster,historicalPublishedGrades}=require("../functions/school-class-record-historical.js");
+  resolveHistoricalRoster,historicalPublishedGrades,historicalManualScore,historicalManualEligible}=require("../functions/school-class-record-historical.js");
 const {cleanColumns,matchesAssessmentTitle,canDiscloseAssessmentSource,legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,exactAssessmentSearchId,exactCustodyCandidate}=require("../functions/school-class-record.js");
 const schoolId="mcs-manila",offeringId="offering-q3",ownerUid="teacher1";
 const offering={schoolId,yearId:"year",termId:"q3",sectionId:"section",subjectId:"subject"};
@@ -635,4 +635,34 @@ test("verified account-owned class and club profiles resolve without modifying i
  assert.equal((await resolveHistoricalRoster(args)).size,0);
  records.get("student_access/"+uid).ownerUid=uid;
  assert.equal((await resolveHistoricalRoster({...args,resolveUsers:async()=>[{uid,email,emailVerified:false}]})).size,0);
+});
+
+test("teacher-recorded historical score uses exact school, offering, person and linked column, never supersedes an original",()=>{
+ const record={schoolId,offeringId,columnId:column.columnId,personId:"p1",assessmentId:column.taskId,
+   scoreBasis:"historical_manual",score:14,maxPoints:Number(column.maxPoints),revision:1,updatedAt:123};
+ const args={column,schoolId,offeringId,personId:"p1",record,diagnostic:{status:"identity_unmapped"}};
+ const saved=historicalManualScore(args);
+ assert.equal(saved.awarded,14);assert.equal(saved.historicalManual,true);
+ assert.equal(historicalManualScore({...args,record:{...record,score:0}}).awarded,0);
+ for(const patch of [{schoolId:"other"},{offeringId:"other"},{personId:"p2"},{columnId:"other"},{assessmentId:"other"},{scoreBasis:"manual"},{score:null},{score:"14"},{score:true},{score:-1},{score:21},{maxPoints:40},{revision:0}]){
+   assert.equal(historicalManualScore({...args,record:{...record,...patch}}),null);
+ }
+ for(const status of ["source_unavailable","private_draft","unresolved_points","ambiguous_grade","invalid_grade","maximum_mismatch"]){
+   assert.equal(historicalManualScore({...args,diagnostic:{status}}),null);
+ }
+ assert.equal(historicalManualScore({...args,diagnostic:{status:"outside_custody"}}).awarded,14);
+ assert.equal(historicalManualEligible({status:"outside_custody"}),true);
+ assert.equal(historicalManualScore({...args,diagnostic:{status:"outside_custody"},original:{awarded:19}}),null);
+ assert.equal(historicalManualScore({...args,original:{awarded:19}}),null);
+ assert.equal(historicalManualScore({...args,column:{...column,archived:true}}),null);
+ assert.equal(historicalManualScore({...args,column:{...column,kind:"manual"}}),null);
+});
+test("private original grade presence suppresses the fallback without disclosing the private score",async()=>{
+ const records=new Map([["assessments/legacy-task",task],["student_grades/old_student_legacy-task",{...row,published:false}]]);
+ const db={doc:path=>({get:async()=>({exists:records.has(path),data:()=>records.get(path)})}),getAll:async(...refs)=>Promise.all(refs.map(ref=>ref.get()))};
+ const diagnosticRows=[];
+ const grades=await historicalPublishedGrades({db,schoolId,offeringId,offering,columns:[column],roster:[{personId:"p1",authUid:"u1",legacyStudentIds:["old_student"]}],diagnosticRows,reportPrivatePresence:true});
+ assert.equal(grades.length,0);
+ assert.equal(diagnosticRows[0].status,"private_draft");
+ assert.equal(diagnosticRows[0].awarded,undefined);
 });

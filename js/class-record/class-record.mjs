@@ -776,7 +776,9 @@ function render(){
         const personalized=(column.assessmentSource||SCHOOL_SOURCE)===PERSONALIZED_SOURCE;
         const value=make("span","cr-linked"+(personalized?" personalized":"")+
           (grade&&!state.valid?" invalid":"")+(draft?" draft":""),grade?numberText(grade.awarded)+(state.valid?"":" ⚠"):draft?numberText(diagnostic.awarded)+" · Draft":"—");
-        if(grade?.legacyAccepted&&state.valid){
+        if(grade?.historicalManual&&state.valid){
+          value.title="Teacher-entered historical score. No original submission receipt was created. A recovered original grade takes precedence.";
+        }else if(grade?.legacyAccepted&&state.valid){
           value.title="Accepted saved legacy score: "+numberText(grade.awarded)+" / "+numberText(grade.total)+". Counts in Class Record under legacy compatibility. Original publication status is unchanged.";
         }else if(draft){
           value.title="Saved private grade: "+numberText(diagnostic.awarded)+" / "+numberText(diagnostic.total)+". Publish it in Historical Review & Grade to include it in official computations. Not visible to students.";
