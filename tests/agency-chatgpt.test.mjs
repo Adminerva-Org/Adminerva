@@ -143,3 +143,9 @@ test("connected session refresh rotates only local tokens and sends no provider 
  },run:async(s,m,o)=>{assert.equal(s.tokens.access_token,"new");assert.equal(await o.approve(),true);runs++;controller.abort();return {outcome:"completed"};}});
  assert.deepEqual([runs,polls,disconnects],[1,1,1]);
 });
+
+test("provider progress reports only bounded phases, never raw generated text",async()=>{
+ const phases=[];
+ await runReadOnlyReview(session,catalog,PILOT_PROMPT,{confirm:true,onProgress:phase=>phases.push(phase),fetchImpl:async()=>sse([delta,delta,completed])});
+ assert.deepEqual(phases,["request_initiated","response_open","output_received"]);
+});

@@ -157,3 +157,18 @@ test("connected runner delivers one browser-approved task without exposing sessi
  await call({action:"runner_stop"});await assert.rejects(workerCall({action:"start_review",credential:grant.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
  await assert.rejects(workerCall({action:"runner_poll",credential:pair.credential}),{code:"permission-denied"});
 });
+
+test("review activity is a bounded monotonic lease observation; never accepts arbitrary text or changes completion",async()=>{
+ const id=await create(["docs"]);await handoff(id);
+ const pair=await call({action:"worker_pair",id,expectedRevision:2,kind:"plan_review",prompt:"Public fixture",sanitized:true,planOnly:true});
+ const claim=await workerCall({action:"claim",credential:pair.credential,expectedKind:"plan_review"});
+ const progress={action:"review_progress",credential:pair.credential,promptHash:claim.promptHash,phase:"output_received"};
+ await assert.rejects(workerCall(progress),{code:"failed-precondition"});
+ await workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash});
+ await assert.rejects(workerCall({...progress,body:"private raw stream"}),{code:"invalid-argument"});
+ await assert.rejects(workerCall({...progress,phase:"thinking_about_student"}),{code:"invalid-argument"});
+ const result=await workerCall(progress);
+ assert.equal((await workerCall({...progress,phase:"response_open"})).replayed,true);
+ const row=(await taskRef(id).get()).data();assert.equal(row.worker.phase,"output_received");assert.equal(row.revision,result.revision);assert.equal(row.output,null);assert.equal(row.status,"handed_off");
+ clock+=180001;await assert.rejects(workerCall(progress),{code:"failed-precondition"});
+});

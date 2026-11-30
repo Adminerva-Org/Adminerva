@@ -5,6 +5,7 @@ const {randomBytes,randomUUID,createHash,timingSafeEqual}=require("node:crypto")
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
 const PAIR_MS=5*60*1000,RUN_MS=60*1000,WORKSPACE_MS=120*1000;
 const REVIEW_MS=180000,REVIEW_MODEL="gpt-6.2-sol";
+const REVIEW_PHASES=["request_initiated","response_open","output_received"];
 const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000;
 const runnerMatches=(row,credential,time)=>row?.sessionId===credential.taskId&&matches(row,credential)&&row.stopped!==true&&time<row.expiresAt;
 const runnerConnected=(row,time)=>row?.stopped!==true&&time<row?.expiresAt&&typeof row.lastSeen==="number"&&time-row.lastSeen<RUNNER_FRESH_MS;
@@ -110,7 +111,7 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        return {state:"assignment",credential:grant.token,expiresAt:row.expiresAt};
      });
    }
-   if(!["claim","start_review","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
+   if(!["claim","start_review","review_progress","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
    const credential=parseCredential(input.credential),ref=tasks.doc(credential.taskId),grantRef=ref.collection("worker_grants").doc("current");
    const initial=(await grantRef.get()).data();
    if(!matches(initial,credential)||now()>=initial.expiresAt)deny("permission-denied","Invalid or expired worker credential.");
@@ -141,6 +142,11 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        if(w.runnerId){const rs=await tx.get(runner),row=rs.data();if(row?.sessionId!==w.runnerId||row.actorUid!==authority.uid||row.stopped===true||time>=row.expiresAt)deny("failed-precondition","Connected runner session ended.");}
        if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<115000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
        next={...task,worker:{...w,reviewStartedAt:time}};
+     }else if(action==="review_progress"){
+       if(state!=="claimed"||w.kind!=="plan_review"||!w.reviewStartedAt||input.promptHash!==w.promptHash)deny("failed-precondition","No started review for this grant.");
+       if(Object.keys(input).some(k=>!["action","credential","promptHash","phase"].includes(k))||!REVIEW_PHASES.includes(input.phase))deny("invalid-argument","Invalid review progress.");
+       if(REVIEW_PHASES.indexOf(input.phase)<=REVIEW_PHASES.indexOf(w.phase))return {state:"claimed",revision:task.revision,replayed:true};
+       next={...task,worker:{...w,phase:input.phase,phaseAt:time}};
      }else{
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");
        next={...task,worker:{...w,state:"completed",completedAt:time,receipt:result,provenance:"capability_authenticated_worker_report"},...(w.kind==="git_preflight"?{preflight:{...result,handoffRevision:task.handoffRevision}}:{})};

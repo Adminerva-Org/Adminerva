@@ -165,7 +165,8 @@ export async function executePairedReview(session,models,{credential,call=callWo
      const started=await call({action:"start_review",credential,promptHash:claim.promptHash});
      if(started.started!==true)throw Error("Start authorization unavailable.");
      try{
-       const result=await run(session,models,claim.prompt,{confirm:true,signal});
+       const report=phase=>{if(["request_initiated","response_open","output_received"].includes(phase))void Promise.resolve().then(()=>call({action:"review_progress",credential,promptHash:claim.promptHash,phase})).catch(()=>{});};
+       const result=await run(session,models,claim.prompt,{confirm:true,signal,onProgress:report});
        if(result.text.length>6000)receipt.outcome="output_limit";
        else Object.assign(receipt,{outcome:"completed",responseId:result.responseId,summary:result.text,...result.usage});
      }catch(e){receipt.outcome=allowed.includes(e.code)?e.code:"connection_or_protocol_failure";}
