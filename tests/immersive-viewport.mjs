@@ -55,8 +55,27 @@ for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['l
   assert.ok(end,'Complete heading markup: '+kind);
   teacherInternalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/workspace-landmarks.css"><style>body{margin:0}main{padding:12px}*{box-sizing:border-box}</style></head><body data-workspace-experience-role="${role}"><main>${tail.slice(0,end)}</main><script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
 }
+// Studio presentation fixture uses real markup and styles, not live student data,
+// Monaco, Firebase, exam sessions, or project persistence.
+const studioPages=new Map();
+const studioCss=await readFile(resolve(root,'css/playground-workspace.css'),'utf8');
+const compactMarker='/* Compact Studio library:';
+assert.ok(studioCss.includes(compactMarker));
+const previousStudioCss=studioCss.slice(0,studioCss.indexOf(compactMarker));
+for(const role of ['student','guest']){
+  const source=await readFile(resolve(root,role+'-playground.html'),'utf8');
+  const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
+  const inline=source.match(/<style>[\s\S]*?<\/style>/)?.[0];
+  assert.ok(main&&inline,'Actual Studio main and inline layout required');
+  studioPages.set(role,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/playground-workspace.css">${inline}<style>*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.min-h-0{min-height:0}.hidden,[hidden]{display:none!important}</style></head><body data-playground-access="${role}" data-workspace-experience-role="${role}">${main}<script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
+}
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname.startsWith('/__studio/')){
+    const role=pathname.slice('/__studio/'.length).replace(/\.html$/,'');
+    if(!studioPages.has(role)){res.writeHead(404);res.end();return;}
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(studioPages.get(role));return;
+  }
   if(pathname.startsWith('/__teacher-workspace/')){
     const kind=pathname.slice('/__teacher-workspace/'.length).replace(/\.html$/,'');
     if(!teacherInternalPages.has(kind)){res.writeHead(404);res.end();return;}
@@ -197,6 +216,51 @@ try{
           }else assert.ok(art.display==='none'||art.content==='none'||art.content==='normal');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),kind+' header overflow');
         }
+      }
+    }finally{await context.close();}
+  }
+  // Compare actual Studio presentation before/after the appended CSS.
+  // All active-editor layout boxes must remain identical in these fixtures.
+  for(const [width,height] of [[1280,800],[320,740],[740,360]]){
+    const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
+    try{
+      const page=await context.newPage();
+      for(const role of studioPages.keys()){
+        let baseline=false;
+        const cssRoute=route=>baseline?route.fulfill({contentType:'text/css',body:previousStudioCss}):route.continue();
+        await page.route('**/css/playground-workspace.css',cssRoute);
+        let priorBoxes=null,priorHeight=null;
+        for(const before of [true,false]){
+          baseline=before;
+          await page.goto(origin+'/__studio/'+role+'.html');
+          await page.evaluate(role=>localStorage.setItem('adminerva:experience-mode:'+role,'full'),role);
+          await page.reload();
+          await page.waitForFunction(()=>document.documentElement.dataset.adminervaExperience==='full');
+          await page.evaluate(()=>document.getElementById('projectHome').classList.remove('hidden'));
+          const hero=page.locator('#projectHome .code-project-hero');
+          const heightNow=(await hero.boundingBox()).height;
+          if(before)priorHeight=heightNow;
+          else{
+            assert.ok(heightNow<=priorHeight+1,'Studio header must not grow');
+            assert.equal(await page.locator('#newCodeProjectBtn').isVisible(),true);
+            assert.ok((await page.locator('#newCodeProjectBtn').boundingBox()).height>=44);
+            const art=await hero.locator('div').first().evaluate(n=>getComputedStyle(n,'::after').backgroundImage);
+            if(width>=900&&height>=550)assert.match(art,/landmarks\/studio\.webp/);
+            else assert.equal(art,'none');
+          }
+          await page.evaluate(()=>{document.getElementById('projectHome').classList.add('hidden');document.getElementById('studioShell').classList.remove('hidden');});
+          const boxes=await page.evaluate(()=>['#studioShell','.studio-project-bar','.studio-tabs','#studioPrimaryActions','#editorPane','#editorContainer','#outputPane'].map(selector=>{
+            const node=document.querySelector(selector);if(!node)throw Error('Missing '+selector);
+            const {width,height}=node.getBoundingClientRect();return [Math.round(width),Math.round(height)];
+          }));
+          if(before)priorBoxes=boxes;else assert.deepEqual(boxes,priorBoxes,'Active editor geometry must remain unchanged');
+        }
+        await page.evaluate(role=>localStorage.setItem('adminerva:experience-mode:'+role,'quick'),role);
+        await page.reload();
+        await page.waitForFunction(()=>document.documentElement.dataset.adminervaExperience==='quick');
+        await page.evaluate(()=>document.getElementById('projectHome').classList.remove('hidden'));
+        assert.equal(await page.locator('#projectHome .code-project-hero>div').first().evaluate(n=>getComputedStyle(n,'::after').backgroundImage),'none');
+        await page.unroute('**/css/playground-workspace.css',cssRoute);
       }
     }finally{await context.close();}
   }
