@@ -1441,6 +1441,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
     // column and official person, never to a fabricated legacy submission.
     if(["historical_manual_score_options","save_historical_manual_score"].includes(input.action)){
       const writing=input.action==="save_historical_manual_score";
+      if(writing&&ctx.platformOverride)deny("permission-denied","Use the assigned school teacher account to enter a manual historical score.");
       const offering=await verifyOffering({requirePrimary:writing});
       const taskId=checkId(String(input.taskId||""),"Historical assessment ID",160);
       const [sheet,roster]=await Promise.all([sheetRef.get(),classRoster()]);
@@ -1448,13 +1449,14 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         sheet.data().columns.filter(c=>c.kind==="assessment"&&c.assessmentSource===HISTORICAL_SOURCE&&c.taskId===taskId&&c.archived!==true):[];
       if(columns.length!==1)return writing?deny("failed-precondition","Link this exact historical assessment to the Class Record first."):{available:false,rows:[]};
       const column=columns[0],columnId=column.columnId,maxPoints=Number(column.maxPoints);
+      if(!Number.isFinite(maxPoints)||maxPoints<=0||maxPoints>MAX_SCORE)deny("failed-precondition","The linked assessment maximum is invalid.");
       const diagnostics=[],originals=await historicalPublishedGrades({db,schoolId:ctx.schoolId,offeringId,offering,
         columns,roster,resolveUsers,diagnosticRows:diagnostics,viewerUid:ctx.uid,reportPrivatePresence:true,
         acceptSavedLegacy:ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&ctx.compatibilityMode==="legacy_allowed"});
       const originalMap=new Map(originals.map(row=>[row.personId,row]));
       const diagnosticMap=new Map(diagnostics.map(row=>[row.personId,row]));
       const lead=await classLeadState(offering);
-      const editable=ctx.platformOverride||lead.primaryTeacherUid===ctx.uid;
+      const editable=!ctx.platformOverride&&lead.primaryTeacherUid===ctx.uid;
       const requested=writing?[checkId(String(input.personId||""),"Person ID",128)]:
         (Array.isArray(input.personIds)?[...new Set(input.personIds.map(value=>checkId(String(value),"Person ID",128)))]:[]);
       if(requested.length>MAX_CLASS_SIZE)deny("invalid-argument","Too many learner score requests.");
@@ -1496,7 +1498,8 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           deny("permission-denied","This student is no longer an active member of the class.");
         const liveColumn=liveSheet.exists&&liveSheet.data().schoolId===ctx.schoolId&&Array.isArray(liveSheet.data().columns)?
           liveSheet.data().columns.find(c=>c.columnId===columnId):null;
-        if(!liveColumn||JSON.stringify(liveColumn)!==JSON.stringify(column)||
+        if(!liveColumn||liveColumn.kind!=="assessment"||liveColumn.assessmentSource!==HISTORICAL_SOURCE||liveColumn.taskId!==taskId||liveColumn.archived===true||Number(liveColumn.maxPoints)!==maxPoints||
+           Number(liveSheet.data().revision||0)!==Number(sheet.data().revision||0)||
            !mappingMatches(liveColumn.historicalMapping,ctx.schoolId,offeringId,liveOffering.data())||
            !originalTask.exists||!validOrigin(originalTask.data(),ctx.schoolId))
           deny("failed-precondition","The linked historical assessment changed. Refresh before saving.");
