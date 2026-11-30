@@ -147,6 +147,25 @@ try{
     await motionPage.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
     const campus=motionPage.locator('.avx-campus-shell');
     await campus.locator('.avx-canonical-art').waitFor();
+    const guide=motionPage.locator('.avx-guide-launcher');
+    await guide.waitFor();
+    const original=guide.locator('.avx-canonical-guide');
+    await original.waitFor({state:'visible'});
+    const before=await original.boundingBox();
+    await guide.hover();
+    await motionPage.waitForFunction(()=>document.querySelector('.avx-guide-launcher')?.dataset.guidePose==='welcome');
+    assert.equal(await guide.locator('.avx-guide-pose:visible').count(),1);
+    assert.equal(await original.isVisible(),false);
+    const poseBox=await guide.locator('.avx-guide-pose:visible').boundingBox();
+    assert.ok(Math.abs(before.width-poseBox.width)<=1&&Math.abs(before.height-poseBox.height)<=1,'Pose reuses original guide dimensions');
+    await motionPage.locator('[data-world-destination="classroom"]').hover();
+    await motionPage.waitForFunction(()=>document.querySelector('.avx-guide-launcher')?.dataset.guidePose==='point');
+    await motionPage.evaluate(()=>document.documentElement.dataset.motion='reduce');
+    await motionPage.waitForFunction(()=>!document.querySelector('.avx-guide-launcher')?.dataset.guidePose);
+    assert.equal(await original.isVisible(),true);
+    assert.equal(await guide.locator('.avx-guide-pose:visible').count(),0);
+    await motionPage.evaluate(()=>delete document.documentElement.dataset.motion);
+    await motionPage.mouse.move(1,1);
     const bounds=await campus.boundingBox();
     await motionPage.mouse.move(bounds.x+bounds.width*.72,bounds.y+40);
     await motionPage.waitForFunction(()=>document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px')!=='');
@@ -168,6 +187,20 @@ try{
     await motionPage.mouse.move(bounds.x+bounds.width*.7,bounds.y+42);
     assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
     assert.equal(await campus.locator('[data-world-destination="classroom"]').isVisible(),true);
+    const fallback=await motionContext.newPage();
+    await fallback.route('**/assets/immersive/characters/owl/welcome.webp',route=>route.abort());
+    await fallback.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
+    await fallback.locator('.avx-guide-launcher').waitFor();
+    const failed=fallback.waitForEvent('requestfailed',{predicate:r=>r.url().endsWith('/owl/welcome.webp')});
+    await fallback.locator('.avx-guide-launcher').hover();
+    await failed;
+    assert.equal(await fallback.locator('.avx-guide-launcher>.avx-canonical-guide').isVisible(),true);
+    assert.equal(await fallback.locator('.avx-guide-pose:visible').count(),0);
+    await fallback.locator('.avx-guide-launcher').click();
+    await fallback.locator('.av-experience-dialog').waitFor({state:'visible'});
+    await fallback.keyboard.press('Escape');
+    await fallback.locator('.av-experience-dialog').waitFor({state:'hidden'});
+    await fallback.close();
   }finally{await motionContext.close();}
   // Use the same stored Student Home choice across internal workspaces.
   for(const width of [320,1280]){
