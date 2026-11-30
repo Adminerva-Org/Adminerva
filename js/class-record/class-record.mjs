@@ -13,6 +13,8 @@ const PERSONALIZED_SOURCE="legacy_personalized";
 const HISTORICAL_SOURCE="legacy_historical";
 const initialParams=new URLSearchParams(location.search);
 const deepLinkOfferingId=String(initialParams.get("offering")||"");
+let pendingEarlierSearch=initialParams.has("findEarlier")?
+  String(initialParams.get("findEarlier")||"").slice(0,140):null;
 let pendingAssessmentDeepLink=initialParams.get("assessment")?{
   taskId:String(initialParams.get("assessment")||""),
   source:[SCHOOL_SOURCE,PERSONALIZED_SOURCE,HISTORICAL_SOURCE].includes(initialParams.get("source"))?
@@ -1090,6 +1092,22 @@ function openColumnDialog(column=null,preferredKind="manual"){
   el("cr-column-status").textContent="";
   dialog.showModal();columnForm.elements.label.focus();
 }
+function maybeOpenEarlierSearchDeepLink(){
+  if(pendingEarlierSearch===null||dialog.open||deepLinkOfferingId&&deepLinkOfferingId!==currentOfferingId)return;
+  const term=pendingEarlierSearch;
+  pendingEarlierSearch=null;
+  const url=new URL(location.href);
+  url.searchParams.delete("findEarlier");
+  history.replaceState(null,"",url.pathname+(url.searchParams.size?"?"+url.searchParams.toString():"")+url.hash);
+  if(!canEditClassRecord()){
+    say("Choose a class where you are the Primary Teacher to find earlier assessments.");
+    return;
+  }
+  openColumnDialog(null,"assessment");
+  sourceSearchInput.value=term==="1"?"":term;
+  sourceSearchInput.focus();
+  if(sourceSearchInput.value.trim().length>=2)void findEarlierAssessment();
+}
 function clearAssessmentDeepLink(){
   const url=new URL(location.href);
   url.searchParams.delete("assessment");url.searchParams.delete("source");
@@ -1879,6 +1897,7 @@ async function loadWorkspace(){
     dirtyColumns.clear();render();
     renderArchivedList();
     maybeOpenAssessmentDeepLink();
+    maybeOpenEarlierSearchDeepLink();
     say(finalization?.stale?"Finalized grade needs review after recent changes.":"");
     return true;
   }catch(error){

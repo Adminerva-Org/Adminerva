@@ -43,3 +43,19 @@ test("all-assessment queue uses bounded school-scoped reads and direct learner h
  assert.match(js,/pendingStudentDeepLink=row\.studentUid/);
  assert.match(js,/bulkEvaluator\?\.hasUnsaved\(\)/);
 });
+
+test("missing historical Review & Grade assessments hand off to the existing verified Class Record finder",()=>{
+ const html=readFileSync("school-gradebook.html","utf8");
+ const review=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ const classRecord=readFileSync("js/class-record/class-record.mjs","utf8");
+ assert.match(html,/id="gbV4FindEarlier"/);
+ assert.match(html,/id="gbV4HistoricalLoadError"/);
+ assert.match(review,/updateEarlierHandoff\(task\)/);
+ assert.match(review,/loadError:error\?\.message/);
+ assert.match(review,/historicalLoadError\.hidden=!legacyResult\.loadError/);
+ assert.match(classRecord,/pendingEarlierSearch=initialParams\.has\("findEarlier"\)/);
+ assert.match(classRecord,/maybeOpenEarlierSearchDeepLink\(\)/);
+ assert.match(classRecord,/if\(!canEditClassRecord\(\)\)/);
+ assert.match(classRecord,/openColumnDialog\(null,"assessment"\)/);
+ assert.match(classRecord,/findEarlierAssessment\(\)/);
+});
