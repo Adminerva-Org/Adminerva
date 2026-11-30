@@ -524,10 +524,10 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        if(input.expectedActivityDigest!==stateDigest(before)||input.expectedGradeRevision!==version)
          deny("failed-precondition","Activity score changed. Reload before editing.");
        if(typeof input.score!=="number"||!Number.isFinite(input.score)||input.score<0||input.score>total||
-          typeof input.feedback!=="string"||input.feedback.length>5000)
-         deny("invalid-argument","Enter a valid original activity score and feedback.");
+          (input.feedback!=null&&(typeof input.feedback!=="string"||input.feedback.trim().length>5000)))
+         deny("invalid-argument","Enter a valid original activity score. Optional feedback must not exceed 5000 characters.");
        const now=FieldValue.serverTimestamp(),revision=version+1;
-       const changes={score:input.score,feedback:input.feedback.trim(),gradeVersion:revision,
+       const changes={score:input.score,feedback:clean(input.feedback,5000),gradeVersion:revision,
          reviewedBy:ctx.uid,updatedAt:now,lastCorrectedByUid:ctx.uid,lastCorrectedAt:now};
        const auditState=data=>({studentId:data.studentId,taskId:data.taskId,section:data.section||"",
          score:Number(data.score),maxScore:Number(data.maxScore),published:data.published===true,gradeVersion:data.gradeVersion??0,
@@ -709,8 +709,8 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        // Teacher feedback is distinct from an optional internal note. The
        // grade action itself records the reviewer and frozen evidence provenance.
        const feedback=clean(input.feedback,5000);
-       if(!feedback||String(input.feedback||"").trim().length>5000)
-         deny("invalid-argument","Historical GitHub grading requires feedback within 5000 characters.");
+       if(input.feedback!=null&&(typeof input.feedback!=="string"||input.feedback.trim().length>5000))
+         deny("invalid-argument","Feedback is optional and must not exceed 5000 characters.");
        const scores=validateCriteria(input.criteria,rubric);
        if(correcting&&scores.pending!==0)deny("failed-precondition","Complete all numerical scores before correcting a published grade.");
        const revision=priorVersion+1,now=FieldValue.serverTimestamp();

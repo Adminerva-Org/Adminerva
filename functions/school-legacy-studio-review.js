@@ -321,7 +321,8 @@ function createSchoolLegacyStudioReview({db,parseLegacyRubric}){
          input.expectedSnapshotHash!==raw.head.snapshotHash)
         deny("failed-precondition","Reload the exact historical grade and frozen submission before correcting.");
       const feedback=String(input.feedback||"").trim();
-      if(feedback.length>5000)deny("invalid-argument","Feedback is too long.");
+      if(input.feedback!=null&&(typeof input.feedback!=="string"||feedback.length>5000))
+        deny("invalid-argument","Feedback is optional and must not exceed 5000 characters.");
       const scores=validateCriteria(input.criteria,rubric);
       if(scores.pending!==0)deny("failed-precondition","Complete all numerical scores before correcting a published grade.");
       const grade=gradeRef(id),audit=db.collection("grade_revisions").doc(),
@@ -371,8 +372,8 @@ function createSchoolLegacyStudioReview({db,parseLegacyRubric}){
     }
     if(input.action==="legacy_review_save_draft"){
       const feedback=String(input.feedback||"").trim();
-      if(feedback.length<20||feedback.length>5000)
-        deny("invalid-argument","Provide 20–5,000 characters of feedback.");
+      if(input.feedback!=null&&(typeof input.feedback!=="string"||feedback.length>5000))
+        deny("invalid-argument","Feedback is optional and must not exceed 5000 characters.");
       const scores=validateCriteria(input.criteria,rubric);
       const draftSource=["teacher","internal_ai","external_ai"].includes(String(input.draftSource||""))?
         String(input.draftSource):"teacher";
