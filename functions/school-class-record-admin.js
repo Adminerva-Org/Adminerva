@@ -147,7 +147,7 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
       const found=await findGradeBackedOriginalSources({db,schoolId:ctx.schoolId,
         titleQuery:String(input.query||""),identities,rosterSize:roster.length,
-        currentTeacherUid:teacherUid});
+        currentTeacherUid:teacherUid,allowVerifiedTeacherOwned:true});
       return {candidates:found.candidates.map(({task,...row})=>row),
         missingOriginalCount:found.missingOriginalCount,
         message:found.candidates.length?"Source candidates require original custody verification.":
