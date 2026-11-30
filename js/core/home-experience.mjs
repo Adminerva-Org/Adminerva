@@ -137,7 +137,11 @@ if (home) {
     const launcher = document.createElement('button');
     launcher.className = 'av-experience-launch';
     launcher.type = 'button';
-    launcher.textContent = 'Find a workspace tool';
+    launcher.setAttribute('aria-haspopup', 'dialog');
+    const launchLabel = document.createElement('span');
+    launchLabel.className = 'av-experience-launch-label';
+    launchLabel.textContent = 'Find a workspace tool';
+    launcher.append(launchLabel);
     const shortcut = document.createElement('kbd');
     shortcut.textContent = 'Ctrl K';
     shortcut.setAttribute('aria-hidden', 'true');
@@ -248,6 +252,7 @@ if (home) {
         if (dialog.open) dialog.close(); else open();
       }
     });
+    home.dispatchEvent(new Event('adminerva:workspace-launcher-ready'));
   };
   createLauncher();
 }
