@@ -1,4 +1,4 @@
-import {queueMatches,nextUngradedRow,gradeFormFingerprint} from "./services/review-queue.mjs?v=20261128-review-queue";
+import {queueMatches,nextUngradedRow,gradeFormFingerprint,initialAssessmentTask,assessmentClassLabel} from "./services/review-queue.mjs?v=20261130-cross-section";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -44,7 +44,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   const historicalLoadError=document.getElementById("gbV4HistoricalLoadError");
   function updateEarlierHandoff(task=null){
     if(!findEarlierLink)return;
-    const offeringId=task?.offeringId||task?.legacyOfferingId||requestedOfferingId;
+    const offeringId=task?.offeringId||task?.legacyOfferingId||new URL(location.href).searchParams.get("offeringId");
     const params=new URLSearchParams({findEarlier:"1"});
     if(offeringId)params.set("offering",offeringId);
     findEarlierLink.href="class-record.html?"+params.toString();
@@ -54,7 +54,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const url=new URL(location.href);url.searchParams.set("view",view);
     if(task?.taskId)url.searchParams.set("task",task.taskId);else url.searchParams.delete("task");
     if(task?.offeringId||task?.legacyOfferingId)url.searchParams.set("offeringId",task.offeringId||task.legacyOfferingId);
-    else if(!requestedOfferingId)url.searchParams.delete("offeringId");
+    else url.searchParams.delete("offeringId");
     history.replaceState(null,"",url.pathname+"?"+url.searchParams.toString()+url.hash);
     updateEarlierHandoff(task);
     document.querySelectorAll('nav[aria-label="Assessment workflow views"] a').forEach(link=>{const target=new URL(link.href,location.href);for(const key of ["task","offeringId"]){const value=url.searchParams.get(key);if(value)target.searchParams.set(key,value);else target.searchParams.delete(key);}link.href=target.pathname+target.search;});
@@ -111,7 +111,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(!panel||!copy||!link)return;
     if(!currentTask){panel.hidden=true;return;}
     if(currentTask.legacyCompatibility){
-      const classId=currentTask.legacyOfferingId||requestedOfferingId;
+      const classId=currentTask.legacyOfferingId;
       panel.hidden=!classId;
       if(!classId)return;
       link.href="class-record.html?"+new URLSearchParams({
@@ -268,14 +268,13 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     ]);
     if(token!==generation)return;
     const v4Items=(result.assessments||[]).filter(item=>
-      ["studio","github","text","link"].includes(item.submissionSource)&&item.status==="deployed"&&
-      (!requestedOfferingId||item.offeringId===requestedOfferingId));
-    const legacyItems=(legacyResult.items||[]).filter(item=>
-      !requestedOfferingId||item.legacyOfferingId===requestedOfferingId).map(item=>({
+      ["studio","github","text","link"].includes(item.submissionSource)&&item.status==="deployed");
+    const legacyItems=(legacyResult.items||[]).map(item=>({
       taskId:"legacy:"+item.legacyAssessmentId+
         (item.legacyOfferingId?"@"+item.legacyOfferingId:""),
       legacyAssessmentId:item.legacyAssessmentId,
       legacyOfferingId:item.legacyOfferingId||"",
+      originalSection:item.originalSection||"",
       custodyApproved:item.custodyApproved===true,
       legacyCompatibility:true,
       title:item.title,
@@ -292,10 +291,10 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     taskSelect.replaceChildren();
     const start=new Option(items.length?"Choose an assessment…":"No deployed V4 assessments","");
     start.disabled=true;start.selected=true;taskSelect.add(start);
-    if(items.length)taskSelect.add(new Option("All assessments",ALL_TASKS));
+    if(items.length)taskSelect.add(new Option("All assessments · all my classes",ALL_TASKS));
     for(const task of items){
       const label=(task.legacyCompatibility?"Historical · ":"")+sourceLabel(task.submissionSource)+" · "+task.title+" · "+
-        (task.legacyCompatibility?(task.deploymentCount+" deployment"+(task.deploymentCount===1?"":"s")):(task.sectionId||"class"))+
+        assessmentClassLabel(task)+
         " · "+(task.subject||task.subjectId||"subject");
       taskSelect.add(new Option(label,task.taskId));
     }
@@ -314,13 +313,15 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }
     taskSelect.disabled=busy;
     const requested=previous||pageParams.get("task");
-    if(requested&&tasks.has(requested)){
-      taskSelect.value=requested;
+    const preferred=initialAssessmentTask(items,requested,requestedOfferingId);
+    if(preferred&&requested!==ALL_TASKS){
+      if(requested&&requested!==preferred)pendingStudentDeepLink="";
+      taskSelect.value=preferred;
       await loadInbox();
-    }else if(requestedOfferingId&&items.length===1){
-      taskSelect.value=items[0].taskId;
-      await loadInbox();
-    }else if(items.length){taskSelect.value=ALL_TASKS;await loadAllAssessmentQueue();}
+    }else if(items.length){
+      pendingStudentDeepLink="";
+      taskSelect.value=ALL_TASKS;await loadAllAssessmentQueue();
+    }
   }
   async function loadAllAssessmentQueue(append=false){
     const token=++generation;
@@ -345,7 +346,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       for(const {task,rows,map,error} of results){
         const group=make("section","rounded-lg border border-slate-200 p-2 space-y-1");
         const heading=make("div","flex flex-wrap items-center justify-between gap-2");
-        heading.append(make("h3","font-bold text-sm break-words",(task.legacyCompatibility?"Historical · ":"")+task.title));
+        heading.append(make("h3","font-bold text-sm break-words",(task.legacyCompatibility?"Historical · ":"")+task.title+" · "+assessmentClassLabel(task)));
         const open=make("button","text-xs font-bold text-indigo-700 underline","Open assessment");open.type="button";
         open.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox();});heading.append(open);group.append(heading);
         if(error)group.append(make("p","text-xs text-amber-800",error));
@@ -357,7 +358,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           card.append(make("span","font-semibold break-words",row.studentName||"Learner"),make("span","text-slate-600",gradeStatus==="published"?"Published":gradeStatus==="draft"?"Draft":"Ungraded"));
           if(attention)card.append(make("span","text-amber-800","Review suggested"));
           card.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink=row.studentUid||"";void loadInbox();});
-          group.append(card);queueRows.push({card,row,reviewable:false,gradeStatus,attention,search:[row.studentName,row.section,task.title,task.subject,task.sectionId].join(" ").toLocaleLowerCase()});
+          group.append(card);queueRows.push({card,row,reviewable:false,gradeStatus,attention,search:[row.studentName,row.section,task.title,task.subject,assessmentClassLabel(task)].join(" ").toLocaleLowerCase()});
         }
         inbox.append(group);
       }
@@ -891,7 +892,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     currentRow=row;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentDraftSource="teacher";
     document.getElementById("gbV4ReviewTitle").textContent=row.studentName||"Review student project";
     document.getElementById("gbV4ReviewMeta").textContent=
-      currentTask.title+" · version "+row.version+" · "+row.status;
+      currentTask.title+" · "+assessmentClassLabel(currentTask)+" · version "+row.version+" · "+row.status;
     document.getElementById("gbV4ReviewStatus").textContent="Loading frozen evidence, grade draft and learner conversation…";
     document.getElementById("gbV4ConversationBody").value="";
     document.getElementById("gbV4Conversation").replaceChildren(make("p","text-sm text-slate-500","Loading private messages…"));
@@ -1214,7 +1215,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }finally{setBusy(false);}
   })());
   taskSelect.addEventListener("change",()=>{if(bulkEvaluator?.hasUnsaved()&&!confirm("Leave this assessment? Unsaved AI suggestions or packages will be cleared.")){taskSelect.value=currentTask?.taskId||ALL_TASKS;return;}void loadInbox();});
-  document.getElementById("gbV4Refresh").addEventListener("click",()=>{if(busy||dialog.open)return;if(tasks.size)void loadInbox();else void loadTasks().catch(error=>{taskSelect.disabled=false;status.textContent=error?.message||"Assessment list could not be loaded.";});});
+  document.getElementById("gbV4Refresh").addEventListener("click",()=>{if(busy||dialog.open)return;if(bulkEvaluator?.hasUnsaved()&&!confirm("Refresh assessments? Unsaved AI suggestions or packages will be cleared."))return;void loadTasks().catch(error=>{taskSelect.disabled=false;status.textContent=error?.message||"Assessment list could not be loaded.";});});
   document.getElementById("gbV4SaveDraft").addEventListener("click",()=>void (async()=>{
     if(busy||reviewNeedsRefresh||!currentTask||!currentRow||!currentSnapshot)return;
     let saved=false;
