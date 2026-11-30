@@ -109,17 +109,59 @@ if(publicLike){
       const detail=el('span');
       caption.append(title,detail);preview.append(landmark,caption);art.append(preview);
       let active=null;
+      // Art is decorative and never controls availability or navigation.
+      // The original vector/emoji remains usable if any WebP is missing.
+      const landmarkNames=new Set(['classroom','assignments','studio','practice','grades','projects']);
+      const landmarkImages=new Map();
+      const syncPreviewArt=()=>{
+        const image=landmarkImages.get(active);
+        if(image&&active.dataset.landmarkState==='ready'){
+          hero.dataset.worldLandmarkReady='true';
+          hero.style.setProperty('--world-focus-art',`url("${image.src}")`);
+        }else{
+          delete hero.dataset.worldLandmarkReady;
+          hero.style.removeProperty('--world-focus-art');
+        }
+      };
+      const prepareLandmarks=()=>{
+        for(const anchor of destinations.querySelectorAll('a[data-world-destination]')){
+          const name=anchor.dataset.worldDestination;
+          if(!landmarkNames.has(name)||landmarkImages.has(anchor))continue;
+          const icon=anchor.querySelector(':scope > span[aria-hidden="true"]');
+          if(!icon)continue;
+          const image=new Image(512,512);
+          image.className='avx-world-landmark-image';
+          image.alt='';
+          image.decoding='async';
+          image.setAttribute('aria-hidden','true');
+          landmarkImages.set(anchor,image);
+          anchor.dataset.landmarkState='loading';
+          image.addEventListener('load',()=>{
+            if(!image.naturalWidth)return;
+            anchor.dataset.landmarkState='ready';
+            if(active===anchor)syncPreviewArt();
+          },{once:true});
+          image.addEventListener('error',()=>{
+            anchor.dataset.landmarkState='unavailable';
+            if(active===anchor)syncPreviewArt();
+          },{once:true});
+          icon.append(image);
+          image.src=new URL('assets/immersive/landmarks/'+name+'.webp',document.baseURI).href;
+        }
+      };
       const isAvailable=anchor=>anchor?.isConnected&&anchor.getClientRects().length>0&&
         !anchor.closest('[hidden],.hidden,[aria-hidden="true"]');
       const clearPreview=()=>{
         active=null;
         delete hero.dataset.worldFocus;
+        syncPreviewArt();
         title.textContent='';detail.textContent='';
       };
       const showPreview=anchor=>{
         if(document.documentElement.dataset.adminervaExperience!=='full'||!isAvailable(anchor))return;
         active=anchor;
         hero.dataset.worldFocus=anchor.dataset.worldDestination;
+        syncPreviewArt();
         title.textContent=anchor.querySelector('h3')?.textContent||'';
         detail.textContent=anchor.querySelector('p')?.textContent||'';
       };
@@ -151,6 +193,7 @@ if(publicLike){
         hero.classList.toggle('avx-canonical-home-hero',full);
         clearPreview();
         if(full && destinations.parentElement!==hero)hero.append(destinations);
+        if(full)prepareLandmarks();
         if(!full && destinations.parentElement===hero)origin.after(destinations);
       };
       sync();
