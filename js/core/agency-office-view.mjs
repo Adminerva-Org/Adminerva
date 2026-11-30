@@ -5,7 +5,7 @@ export function leaseState(w,time){
  if(w.state==="paired"&&time>=w.expiresAt||w.state==="claimed"&&time>=w.runDeadline)return "expired";
  return w.state;
 }
-export function taskActivity(task,rows,time,paused=false){
+export function taskActivity(task,rows,time,paused=false,scheduled=[]){
  const w=task.worker,lease=leaseState(w,time);
  const state=(key,label,detail,at=null)=>({key,label,detail,at});
  if(task.status==="review")return state("review","Needs decision","Deliverable ready for executive review",w?.completedAt);
@@ -30,12 +30,13 @@ export function taskActivity(task,rows,time,paused=false){
  const deps=(task.dependencies||[]).map(id=>rows.find(t=>t.id===id));
  if(deps.some(t=>t?.status!=="approved"))return state("waiting","Waiting for prerequisite","An earlier assignment needs approval");
  if(paused)return state("waiting","Paused","New handoffs are paused");
+ if(scheduled.includes(task.id))return state("scheduled","Scheduled","Authorized in the current wave; waiting for the worker");
  return state("queued","Ready","Available to start");
 }
-export function roleActivity(role,rows,time,paused){
+export function roleActivity(role,rows,time,paused,scheduled=[]){
  const assigned=rows.filter(t=>t.role===role),open=assigned.filter(t=>!terminal.has(t.status));
- const order=["active","claimed","preflight","blocked","review","prepared","queued","waiting","done","closed"];
- const choices=(open.length?open:assigned).map(task=>({task,...taskActivity(task,rows,time,paused)})).sort((a,b)=>order.indexOf(a.key)-order.indexOf(b.key));
+ const order=["active","claimed","preflight","blocked","review",prepared","scheduled","queued","waiting","done","closed"];
+ const choices=(open.length?open:assigned).map(task=>({task,...taskActivity(task,rows,time,paused,scheduled)})).sort((a,b)=>order.indexOf(a.key)-order.indexOf(b.key));
  return {...(choices[0]||{key:"idle",label:"Idle",detail:"No recorded assignments",task:null,at:null}),open:open.length,done:assigned.filter(t=>t.status==="approved").length};
 }
 // Safe Markdown subset: never parse HTML, links, images or scripts.

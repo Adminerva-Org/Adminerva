@@ -7,6 +7,7 @@
  */
 const {legacyStudentRecordsForAccount,SCHOOL_ID}=require("./legacy-student-identity.js");
 const HISTORICAL_SOURCE="legacy_historical";
+const {TenantAccessError}=require("./tenant-access.js");
 const {originalActivityGrade}=require("./school-legacy-recovery-sources.js");
 const {custodyId,custodyRef,validCustody,originalSections,originalOwnerUid,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 const canonical=value=>String(value||"").trim().toLocaleLowerCase("en");
@@ -132,6 +133,26 @@ function projectedGrade(data,{taskId,studentId,sectionName,allowDraft=false,orig
   return {awarded,total,revision:Number(data.gradeVersion)||1,
     publishedAt:ms(data.publishedAt)||ms(data.updatedAt)||ms(data.gradedAt)};
 }
+async function readOfficialClassRoster({db,schoolId,offeringId,maxClassSize=100}){
+      const prefix="schools/"+schoolId+"/";
+      const enrollments=await db.collection(prefix+"enrollments")
+        .where("offeringId","==",offeringId).limit(maxClassSize+1).get();
+      if(enrollments.size>maxClassSize)
+        throw new TenantAccessError("resource-exhausted","This class has more than "+maxClassSize+" enrollment records. Pagination is required before Class Record can load it.");
+      const active=enrollments.docs.filter(doc=>doc.data().schoolId===schoolId&&doc.data().status==="active");
+      const people=await Promise.all(active.map(row=>db.doc(prefix+"people/"+row.data().personId).get()));
+      const internal=active.map((row,index)=>{
+        const person=people[index],data=person.exists&&person.data().schoolId===schoolId?person.data():null;
+        return {
+          enrollmentId:row.id,personId:row.data().personId,
+          name:data?String(data.displayName||"Student"):"Unlinked student record",
+          authUid:data&&typeof data.authUid==="string"?data.authUid:"",
+          legacyStudentIds:data&&data.kind==="student"&&data.status==="active"&&Array.isArray(data.legacyStudentIds)?data.legacyStudentIds:[]
+        };
+      }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+      return internal;
+    }
+
 async function resolveHistoricalRoster({db,schoolId,roster,resolveUsers}){
   const mapped=new Map(),conflicts=new Set();
   if(schoolId!==SCHOOL_ID)return mapped;
@@ -148,8 +169,10 @@ async function resolveHistoricalRoster({db,schoolId,roster,resolveUsers}){
     return found?.find(u=>u.uid===uid)||null;
   }:null;
   const resolved=await Promise.all(roster.map(async row=>{
-    if(!row.personId||!row.authUid)return {row,ids:[]};
+    if(!row.personId)return {row,ids:[]};
+    // Explicit server-owned person links are independent of the current login.
     let ids=Array.isArray(row.legacyStudentIds)?[...new Set(row.legacyStudentIds.filter(validId))]:[];
+    if(!ids.length&&!row.authUid)return {row,ids:[]};
     if(!ids.length){
       const user=byUid.get(row.authUid);
       try{
@@ -342,4 +365,4 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
   return output;
 }
 module.exports={HISTORICAL_SOURCE,validOrigin,historicalSubjectMatches,historicalSections,historicalMapping,verifiedHistoricalSectionMapping,mappingMatches,projectedGrade,
-  resolveHistoricalRoster,historicalPublishedGrades,legacySavedScoreEligible};
+  readOfficialClassRoster,resolveHistoricalRoster,historicalPublishedGrades,legacySavedScoreEligible};

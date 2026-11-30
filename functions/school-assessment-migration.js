@@ -74,9 +74,9 @@ function legacySummary(doc,imported=false){
     })):[],alreadyImported:imported
   };
 }
-function createSchoolAssessmentMigrationService({db}){
+function createSchoolAssessmentMigrationService({db,resolveUsers=null}){
  const legacyStudioReview=createSchoolLegacyStudioReview({db,parseLegacyRubric});
- const legacyGithubReview=createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegacyRubric});
+ const legacyGithubReview=createSchoolLegacyGithubReview({db,resolveUsers,parseLegacyRubric,parseVerifiedLegacyRubric});
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["teacher"]});
   if(ctx.compatibilityMode==="v4_only"){

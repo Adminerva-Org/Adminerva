@@ -23,6 +23,7 @@ function install({delegated=false}={}){
    if(name==="./tenant-access.js")return {TenantAccessError};
    if(name==="./school-academics.js")return {rowKey:(...items)=>digest(...items)};
    if(name==="./school-grade-revision-history.js")return require("../functions/school-grade-revision-history.js");
+   if(name==="./school-class-record-historical.js")return {...require("../functions/school-class-record-historical.js"),resolveHistoricalRoster:async ({roster})=>new Map(roster.flatMap(person=>person.legacyStudentIds.map(id=>[id,person.personId])))};
    if(name==="./school-legacy-recovery-sources.js")return require("../functions/school-legacy-recovery-sources.js");
    if(name==="./school-legacy-custody.js")return {
      authorizedTeacherCustody:async ({db,schoolId,teacherUid,assessmentId,offeringId})=>{
@@ -689,4 +690,32 @@ test("approved teacher-reviewed historical checkpoint supports explicit individu
   await assert.rejects(blocked.service(blocked.request("legacy_github_save_draft",{...blocked.gradeArgs,manualCheckpointReview:true})));
   assert.equal(blocked.writes.length,0);
  }
+});
+
+test("delegated historical inbox includes official roster members without evidence and does not invent grades",async()=>{
+ const f=fixture({delegated:true});
+ const prefix="schools/"+ctx.schoolId+"/";
+ const add=(id,name,ids,school=ctx.schoolId,status="active")=>{
+   f.map.set(prefix+"enrollments/"+id,{schoolId:school,offeringId:"official-class",personId:id,status});
+   f.map.set(prefix+"people/"+id,{schoolId:school,displayName:name,kind:"student",status:"active",authUid:id,legacyStudentIds:ids});
+ };
+ add("person1","Canonical learner",[studentId]);
+ add("person2","No original record",["missing"]);
+ add("person3","Unresolved learner",[]);
+ add("person4","Unverified custody",["ungranted"]);
+ add("foreign","Foreign learner",["foreign"],"another-school");
+ add("withdrawn","Withdrawn learner",[] ,ctx.schoolId,"withdrawn");
+ f.map.get(prefix+"legacy_assessment_custody/verified").verifiedLegacyStudentIds.push("missing");
+ const result=await f.service(f.request("legacy_github_inbox"));
+ assert.equal(result.evidence.length,4);
+ assert.equal(result.coverage.roster.officialCount,4);
+ assert.equal(result.coverage.roster.matchedCount,1);
+ assert.equal(result.coverage.roster.missingCount,3);
+ assert.equal(result.coverage.roster.unresolvedCount,1);
+ assert.equal(result.coverage.roster.outsideCustodyCount,1);
+ assert.equal(result.evidence.find(row=>row.studentUid===studentId).studentName,"Canonical learner");
+ for(const row of result.evidence.filter(row=>row.rosterOnly)){
+   assert.equal(row.evidenceId,null);assert.equal(row.gradeStatus,null);assert.equal(row.awarded,null);
+ }
+ assert.equal(f.writes.length,0);
 });
