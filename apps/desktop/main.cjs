@@ -14,6 +14,8 @@ const DEV_SIGNIN=!app.isPackaged&&process.env.ADMINERVA_ENABLE_DESKTOP_SIGNIN_UI
 const PILOT_SIGNIN=app.isPackaged&&require("./package.json").adminervaBuildChannel==="restricted-pilot";
 const AUTH_SIGNIN=DEV_SIGNIN||PILOT_SIGNIN;
 const WINDOWS_PILOT_UPDATES=PILOT_SIGNIN&&process.platform==="win32"&&require("./package.json").adminervaWindowsUpdateEnabled===true;
+const MAC_PILOT_UPDATES=PILOT_SIGNIN&&process.platform==="darwin"&&require("./package.json").adminervaMacUpdateEnabled===true;
+const PILOT_UPDATES=WINDOWS_PILOT_UPDATES||MAC_PILOT_UPDATES;
 const APP_TITLE=PILOT_SIGNIN?"Adminerva — Desktop School Pilot":"Adminerva — Desktop Public Preview";
 // Separate the pilot cache from unsigned public previews on this OS account.
 if(PILOT_SIGNIN){
@@ -47,6 +49,19 @@ async function showUpdateStatus(){
  try{
   if(PILOT_SIGNIN){
    const readiness=desktopUpdateReadiness();
+   if(MAC_PILOT_UPDATES&&readiness==="ready"&&!installRequested){
+    const {parseMacTrust,runMacPilotUpdate}=require("./macos-pilot-update.cjs");
+    const trust=parseMacTrust(require("./pilot-update-trust.json"));
+    const {MacUpdater}=require("electron-updater");
+    const result=await runMacPilotUpdate({currentVersion:app.getVersion(),trust,
+     createUpdater:url=>new MacUpdater({provider:"generic",url}),readiness:desktopUpdateReadiness,
+     markStaging:()=>{installRequested=true;},
+     approveRestart:async version=>!win.isDestroyed()&&(await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:"Version "+version+" is available.",detail:"Download and restart Adminerva? School sign-in will remain paused until restart once download begins.",buttons:["Cancel","Update and restart"],defaultId:0,cancelId:0})).response===1
+    });
+    if(result.state==="install-requested")return;
+    if(!win.isDestroyed()&&["current","blocked","restart-required"].includes(result.state))await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:result.state==="current"?"You are up to date.":result.state==="restart-required"?"Restart Adminerva before signing in again.":"Update deferred until the application is idle.",buttons:["Close"]});
+    return;
+   }
    if(WINDOWS_PILOT_UPDATES&&readiness==="ready"&&!installRequested){
     const {parseTrust,runWindowsPilotUpdate}=require("./windows-pilot-update.cjs");
     const trust=parseTrust(require("./pilot-update-trust.json"));
@@ -60,6 +75,7 @@ async function showUpdateStatus(){
     if(!win.isDestroyed()&&["current","blocked"].includes(result.state))await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:result.state==="current"?"You are up to date.":"Update deferred until the application is idle.",buttons:["Close"]});
     return;
    }
+   if(installRequested){await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:"Restart Adminerva before signing in again.",buttons:["Close"]});return;}
    await dialog.showMessageBox(win,{type:"info",title:"Adminerva — Check for updates",
     message:readiness==="ready"?"School pilot v"+app.getVersion():"Finish the current session before updating",
     detail:readiness==="recovery-window"?"An earlier workspace has not finished closing. Preserve its local work before restarting or replacing this application.":
@@ -86,8 +102,8 @@ async function showUpdateStatus(){
  }catch{
   if(!win.isDestroyed())await dialog.showMessageBox(win,{
    type:"warning",title:"Adminerva — Check for updates",
-   message:WINDOWS_PILOT_UPDATES?"Unable to verify the school-pilot update.":"Unable to check the official preview listing.",
-   detail:"Try again with an internet connection. No unverified installer will be launched.",
+   message:PILOT_UPDATES?"Unable to verify the school-pilot update.":"Unable to check the official preview listing.",
+   detail:installRequested?"Restart Adminerva before signing in again. The update did not finish normally.":"Try again with an internet connection. No unverified installer will be launched.",
    buttons:["Close"]
   }).catch(()=>{});
  }finally{checking=false;}
@@ -179,7 +195,7 @@ function navigation(target){
 }
 async function startDesktopSignIn(){
  if(!AUTH_SIGNIN||!activeWindow||activeWindow.isDestroyed()||pairingBusy)return;
- if(WINDOWS_PILOT_UPDATES&&(checking||installRequested)){
+ if(PILOT_UPDATES&&(checking||installRequested)){
   void dialog.showMessageBox(activeWindow,{type:"info",title:"Adminerva update",message:"Finish the update check before signing in.",detail:installRequested?"Restart the application if the installer did not open.":"Cancel or finish the update dialog.",buttons:["OK"]}).catch(()=>{});
   return;
  }

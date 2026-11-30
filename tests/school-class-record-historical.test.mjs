@@ -595,3 +595,9 @@ test("exact historical source found by ID can be offered directly to the same Cl
  assert.doesNotMatch(service,/aqcM5nWUUUlsktHz2HSj/);
  assert.doesNotMatch(ui,/aqcM5nWUUUlsktHz2HSj/);
 });
+
+test("explicit historical person links do not require a current login",async()=>{
+ const roster=[{personId:"no-login",authUid:"",legacyStudentIds:["old1"]},{personId:"unlinked",authUid:"",legacyStudentIds:[]},{personId:"a",authUid:"",legacyStudentIds:["duplicate"]},{personId:"b",authUid:"uid",legacyStudentIds:["duplicate"]}];
+ const ids=await resolveHistoricalRoster({db:{},schoolId,roster});
+ assert.equal(ids.get("old1"),"no-login");assert.equal(ids.has("duplicate"),false);assert.equal(ids.size,1);
+});

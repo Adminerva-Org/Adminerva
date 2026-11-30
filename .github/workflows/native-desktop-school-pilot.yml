@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: "22"
       - name: Validate separation and authentication contracts
-        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
       - name: Build signed pilot installer
         working-directory: apps/desktop
@@ -76,7 +76,7 @@ jobs:
         with:
           node-version: "22"
       - name: Validate separation and authentication contracts
-        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
       - name: Build signed and notarized pilot installers
         working-directory: apps/desktop
@@ -86,28 +86,49 @@ jobs:
           APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           : "${CSC_LINK:?Signing certificate required}" "${CSC_KEY_PASSWORD:?Signing password required}"
           : "${APPLE_ID:?Apple ID required}" "${APPLE_APP_SPECIFIC_PASSWORD:?Notarization password required}" "${APPLE_TEAM_ID:?Apple team required}"
-          npx --no-install electron-builder --config pilot-builder.json --mac dmg --x64 --arm64 --publish never
-      - name: Verify signed notarized apps and create checksums
+          npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
+          node configure-macos-pilot-update.cjs
+          npx --no-install electron-builder --config pilot-macos-update-builder.json --mac --universal --publish never
+      - name: Verify signed notarized universal update archive and installer
         working-directory: apps/desktop/dist-pilot
+        env:
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          count=0
-          while IFS= read -r -d '' bundle; do
-            codesign --verify --deep --strict "$bundle"
-            xcrun stapler validate "$bundle"
-            count=$((count+1))
-          done < <(find . -type d -name 'Adminerva Desktop School Pilot.app' -prune -print0)
-          test "$count" -eq 2
-          shasum -a 256 ./*.dmg > SHA256SUMS.txt
+          version="$(node -p "require('../package.json').version")"
+          zip="Adminerva-School-Pilot-$version-mac-universal.zip"
+          dmg="Adminerva-School-Pilot-$version-mac-universal.dmg"
+          test -s "$zip" && test -s "$dmg"
+          temp="$(mktemp -d "$RUNNER_TEMP/adminerva-mac-verify.XXXXXX")"
+          trap 'rm -rf "$temp"' EXIT
+          ditto -x -k "$zip" "$temp"
+          bundle="$temp/Adminerva Desktop School Pilot.app"
+          test -d "$bundle"
+          codesign --verify --deep --strict "$bundle"
+          xcrun stapler validate "$bundle"
+          spctl --assess --type execute "$bundle"
+          test "$(codesign -dv --verbose=4 "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$APPLE_TEAM_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" = "io.adminerva.desktop.schoolpilot"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$version"
+          binary="$bundle/Contents/MacOS/Adminerva Desktop School Pilot"
+          lipo -verify_arch x86_64 arm64 "$binary"
+          hdiutil verify "$dmg"
+          xcrun stapler validate "$dmg"
+          # Construct the exact ZIP-only feed; no mixed architecture or DMG update selection.
+          node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const [version,file]=process.argv.slice(1);const sha512=crypto.createHash("sha512").update(fs.readFileSync(file)).digest("base64");fs.writeFileSync("latest-mac.yml",JSON.stringify({version,files:[{url:file,sha512,size:fs.statSync(file).size}],path:file,sha512,releaseDate:new Date().toISOString()},null,2)+"\n")' "$version" "$zip"
+          shasum -a 256 "$zip" "$dmg" latest-mac.yml > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Adminerva-macOS-Signed-School-Pilot
           path: |
             apps/desktop/dist-pilot/*.dmg
+            apps/desktop/dist-pilot/*.zip
+            apps/desktop/dist-pilot/latest-mac.yml
             apps/desktop/dist-pilot/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7

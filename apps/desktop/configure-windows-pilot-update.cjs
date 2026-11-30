@@ -15,7 +15,7 @@ function configure({directory=__dirname,env=process.env}={}){
  if(config.extraMetadata.adminervaBuildChannel!=="restricted-pilot"||config.appId!=="io.adminerva.desktop.schoolpilot")throw Error("Unexpected pilot identity");
  pkg.version=config.extraMetadata.version;
  if(pkg.dependencies?.["electron-updater"]!=="6.8.11")throw Error("Pinned updater dependency required");
- config.files.push("windows-pilot-update.cjs","pilot-update-trust.json");
+ config.files.push("desktop-pilot-update-contract.cjs","windows-pilot-update.cjs","pilot-update-trust.json");
  config.win.signtoolOptions={...config.win.signtoolOptions,publisherName:[publisherName]};
  config.win.verifyUpdateCodeSignature=true;
  config.publish={provider:"generic",url:"https://adminerva-org.github.io/Adminerva/native-pilot-updates/"};

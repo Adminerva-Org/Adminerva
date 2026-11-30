@@ -1352,3 +1352,34 @@ html[data-adminerva-experience="full"] .avx-explore-home #guest-content .av-lear
   html[data-adminerva-experience="full"] .avx-explore-home .avx-explore-brand,
   html[data-adminerva-experience="full"] .avx-explore-home #guest-content .av-learning-card[data-landmark-state="ready"] .avx-explore-landmark{display:none}
 }
+
+/* Guide pose responses reuse exactly the existing image slot. No new row,
+   control, animation, or visible state without a successfully loaded asset. */
+.avx-guide-pose{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-canonical-guide{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){
+  display:block;position:static;inset:auto;width:100%;height:clamp(88px,17vw,190px);
+  max-width:100%;max-height:none;object-fit:contain;pointer-events:none;
+}
+@media(min-width:700px) and (min-height:621px){
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){width:36px;height:44px;flex:none}
+}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){height:76px}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){height:78px}
+}
+
+/* Compact School Operations overview; all operational bindings remain unchanged. */
+main[data-home-experience="admin"] .avx-operations-workflow>ol{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.5rem;margin-top:.65rem;
+}
+main[data-home-experience="admin"] .avx-operations-workflow li{min-width:0;padding:.65rem .75rem;overflow-wrap:anywhere}
+main[data-home-experience="admin"] .avx-operations-workflow li>h3{margin-top:.4rem;font-size:.9rem;line-height:1.3}
+main[data-home-experience="admin"] .avx-operations-workflow li>p{margin-top:.2rem;line-height:1.35}
+main[data-home-experience="admin"] .avx-operations-workflow li>a{margin-top:.15rem;line-height:1.3}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]{grid-template-columns:minmax(0,1fr) 48px}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{width:48px;height:48px;margin-top:.2rem}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid{gap:.5rem}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid>a{min-height:68px;padding:.6rem}

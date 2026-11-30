@@ -179,7 +179,7 @@ exports.schoolStudioExamSessionFanout=onDocumentCreated({
   region:"asia-southeast1",retry:true,maxInstances:3,concurrency:1,timeoutSeconds:300
 },createSchoolStudioExamSessionFanout({db}));
 const {createSchoolAssessmentMigrationService}=require("./school-assessment-migration.js");
-exports.schoolAssessmentMigration=onCall(callOptions,safeCallable(createSchoolAssessmentMigrationService({db})));
+exports.schoolAssessmentMigration=onCall(callOptions,safeCallable(createSchoolAssessmentMigrationService({db,resolveUsers:async uids=>(await getAuth().getUsers(uids.map(uid=>({uid})))).users})));
 const {createSchoolStudentProfileService}=require("./school-student-profile.js");
 exports.schoolStudentProfile=onCall(callOptions,safeCallable(createSchoolStudentProfileService({db})));
 const {createSchoolStudentRecordsService}=require("./school-student-records.js");
