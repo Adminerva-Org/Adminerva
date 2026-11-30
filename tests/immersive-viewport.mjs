@@ -41,8 +41,27 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/adminerva-owl.png" alt=""><span class="games-orb one"></span></div></header></main>':main;
   internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
+const teacherInternalPages=new Map();
+for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['lesson-planner','lesson-planner.html'],['assessment-studio','assessment-studio.html'],['submissions','submissions.html'],['evidence-review','repofetch.html'],['schedule','schedule.html'],['admin-profile','school-profile.html','school-profile'],['admin-configuration','school-academic-configuration.html','academic-configuration'],['admin-classes','school-classes.html','schedule'],['admin-attendance','school-attendance.html','attendance'],['admin-grading','school-grading-schemes.html','class-record'],['admin-structure','school-academic-structure.html','academic-configuration']]){
+  const source=await readFile(resolve(root,file),'utf8');
+  const role=kind.startsWith('admin-')?'admin':'teacher';
+  assert.ok(source.includes('data-workspace-experience-role="'+role+'"'));
+  assert.ok(source.includes('js/core/workspace-experience-preference.mjs'));
+  const start=source.match(new RegExp('<(div|header)\\b[^>]*data-workspace-landmark="'+artKey+'"[^>]*>'));
+  assert.ok(start,'Use actual annotated heading: '+kind);
+  const tag=start[1],tail=source.slice(start.index),tokens=tail.matchAll(new RegExp('</?'+tag+'\\b[^>]*>','g'));
+  let depth=0,end=0;
+  for(const token of tokens){depth+=token[0].startsWith('</')?-1:1;if(depth===0){end=token.index+token[0].length;break;}}
+  assert.ok(end,'Complete heading markup: '+kind);
+  teacherInternalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/workspace-landmarks.css"><style>body{margin:0}main{padding:12px}*{box-sizing:border-box}</style></head><body data-workspace-experience-role="${role}"><main>${tail.slice(0,end)}</main><script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
+}
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname.startsWith('/__teacher-workspace/')){
+    const kind=pathname.slice('/__teacher-workspace/'.length).replace(/\.html$/,'');
+    if(!teacherInternalPages.has(kind)){res.writeHead(404);res.end();return;}
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(teacherInternalPages.get(kind));return;
+  }
   if(pathname.startsWith('/__workspace/')){
     const kind=pathname.slice('/__workspace/'.length).replace(/\.html$/,'');
     if(!internalPages.has(kind)){res.writeHead(404);res.end();return;}
@@ -154,6 +173,29 @@ try{
             if(mode==='full'&&width===1280){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');}
             else assert.ok(decoration.display==='none'||decoration.content==='none'||decoration.content==='normal');
           }
+        }
+      }
+    }finally{await context.close();}
+  }
+  for(const width of [320,1280]){
+    const context=await browser.newContext({viewport:{width,height:800},reducedMotion:'reduce'});
+    try{
+      const page=await context.newPage();
+      await page.goto(origin+'/__teacher-workspace/classroom.html');
+      for(const mode of ['full','quick']){
+        await page.evaluate(mode=>{localStorage.setItem('adminerva:experience-mode:teacher',mode);localStorage.setItem('adminerva:experience-mode:admin',mode==='full'?'quick':'full');localStorage.setItem('adminerva:experience-mode:student',mode==='full'?'quick':'full');},mode);
+        for(const kind of teacherInternalPages.keys()){
+          await page.goto(origin+'/__teacher-workspace/'+kind+'.html');
+          const expected=kind.startsWith('admin-')?(mode==='full'?'quick':'full'):mode;
+          await page.waitForFunction(mode=>document.documentElement.dataset.adminervaExperience===mode,expected);
+          const heading=page.locator('[data-workspace-landmark]');
+          assert.equal(await heading.locator('h1,h2').first().isVisible(),true);
+          assert.equal(await page.locator('.avx-view-trigger').count(),0);
+          const art=await heading.evaluate(n=>{const s=getComputedStyle(n,'::after');return {display:s.display,content:s.content,background:s.backgroundImage};});
+          if(width===1280&&expected==='full'){
+            assert.equal(art.content,'""');assert.match(art.background,/landmarks\//);
+          }else assert.ok(art.display==='none'||art.content==='none'||art.content==='normal');
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),kind+' header overflow');
         }
       }
     }finally{await context.close();}

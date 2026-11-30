@@ -12,7 +12,8 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openAuthorization", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openBrowserTest", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "testIsolation", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "testIsolation", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "testGrantBridge", returnType: CAPPluginReturnPromise)
     ]
 
     @objc public func capabilities(_ call: CAPPluginCall) {
@@ -36,6 +37,23 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             let probe = MobileIsolationProbe { [weak self] state in
+                self?.isolationProbe = nil
+                call.resolve(["state": state])
+            }
+            self.isolationProbe = probe
+            probe.run()
+        }
+    }
+
+    @objc public func testGrantBridge(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard #available(iOS 17.0, *) else {
+                call.resolve(["state": "unsupported"]); return
+            }
+            guard self.isolationProbe == nil else {
+                call.reject("Another diagnostic is running"); return
+            }
+            let probe = MobileGrantProbe { [weak self] state in
                 self?.isolationProbe = nil
                 call.resolve(["state": state])
             }
@@ -160,5 +178,63 @@ private final class MobileIsolationProbe: NSObject, WKNavigationDelegate {
         next = nil
         closeView()
         complete(state)
+    }
+}
+
+
+@available(iOS 17.0, *)
+private final class MobileGrantProbe: NSObject, WKNavigationDelegate {
+    private let origin = URL(string: "https://adminerva-isolation.invalid")!
+    private let url = URL(string: "https://adminerva-isolation.invalid/grant.html")!
+    private let uid = "synthetic-grant-account"
+    private var view: WKWebView?
+    private var grantBridge: MobileGrantBridge?
+    private var done = false
+    private var started = false
+    private var timeout: DispatchWorkItem?
+    private let complete: (String) -> Void
+    init(complete: @escaping (String) -> Void) { self.complete = complete }
+    func run() {
+        let deadline = DispatchWorkItem { [weak self] in self?.finish("failed") }
+        timeout = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: deadline)
+        do {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: try MobileAccountProfile.identifier(uid))
+            let gate = MobileGrantBridge(origin: origin, bootstrap: url, uid: uid, grant: UUID().uuidString, ttl: 15, onClose: {})
+            config.userContentController.addScriptMessageHandler(gate, contentWorld: .page, name: "AdminervaGrantTransport")
+            let webView = WKWebView(frame: .zero, configuration: config)
+            gate.view = webView
+            grantBridge = gate; view = webView
+            webView.navigationDelegate = self
+            let data = Data("<!doctype html><title>Grant transport test</title>".utf8)
+            let response = URLResponse(url: url, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8")
+            webView.loadSimulatedRequest(URLRequest(url: url), response: response, responseData: data)
+        } catch { finish("failed") }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !done, !started, webView === view, webView.url == url else { return }
+        started = true
+        let script = """
+        const send=(action,uid)=>window.webkit.messageHandlers.AdminervaGrantTransport.postMessage({action,uid:uid||''});
+        const d=await send('describe'),early=await send('confirm',d.uid),g=await send('consume'),again=await send('consume'),wrong=await send('confirm','wrong-account'),yes=await send('confirm',d.uid),replay=await send('confirm',d.uid),revoke=await send('revoke'),after=await send('describe');
+        return Boolean(d.uid==='synthetic-grant-account'&&g.uid===d.uid&&typeof g['custom'+'Token']==='string'&&g['custom'+'Token'].length>=32&&!early.accepted&&!again.uid&&!wrong.accepted&&yes.accepted===true&&!replay.accepted&&revoke.accepted===true&&!after.uid);
+        """
+        webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) { [weak self] result in
+            switch result {
+            case .success(let value): self?.finish((value as? Bool) == true ? "passed" : "failed")
+            case .failure: self?.finish("failed")
+            }
+        }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish("failed") }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish("failed") }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish("failed") }
+    private func finish(_ state: String) {
+        guard !done else { return }
+        done = true; timeout?.cancel(); grantBridge?.invalidate()
+        view?.stopLoading(); view?.navigationDelegate = nil
+        view?.configuration.userContentController.removeScriptMessageHandler(forName: "AdminervaGrantTransport", contentWorld: .page)
+        view = nil; grantBridge = nil; complete(state)
     }
 }

@@ -64,6 +64,7 @@ function approvedEvidence(evidence,assessmentId,documentId,{requireSubmitted=fal
    verified:verified.map(x=>x.toLowerCase()),revision,
    checkpointSha:evidence.checkpointSha.toLowerCase(),approved,
    hasSubmission,discoveryOnly:!evidence.submittedAt&&evidence.source==="teacher_discovered",
+   manualCheckpointGradeable:!evidence.submittedAt&&evidence.source==="teacher_discovered"&&approved&&selected.length>0,
    contributionScope:clean(evidence.contributionScope,3000)};
 }
 function validateCriteria(entries,rubric){
@@ -282,7 +283,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
            version:meta.revision||1,updatedAt:data.submittedAt?.toMillis?.()||null,
            selectedCount:meta.selected.length,verifiedCount:meta.verified.length,
            approved:meta.approved,hasSubmission:meta.hasSubmission,
-           discoveryOnly:meta.discoveryOnly});
+           discoveryOnly:meta.discoveryOnly,manualCheckpointGradeable:meta.manualCheckpointGradeable&&(!data.schoolId||data.schoolId===ctx.schoolId)});
        }
        if(page.size<80)break;
        cursor=page.docs[page.docs.length-1].id;
@@ -569,6 +570,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      return {task:taskInfo,
        snapshot:{status:record.data.status||"submitted",version:meta.revision||1,
          hasSubmission:meta.hasSubmission,discoveryOnly:meta.discoveryOnly,
+         manualCheckpointGradeable:meta.manualCheckpointGradeable===true&&(!record.data.schoolId||record.data.schoolId===ctx.schoolId),
          repository:meta.repository,checkpointSha:meta.checkpointSha,
          selectedCommitShas:meta.selected,verifiedContributionCommits:meta.verified,
          contributionScope:meta.contributionScope,
@@ -582,8 +584,12 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      deny("invalid-argument","Unknown historical repository review operation.");
    // The original student-selected SHA receipt is authoritative. A teacher's
    // forced discovery or optional checkpoint approval does not create a grade.
-   if(!checkpointOnly)approvedEvidence(record.data,id,recordId,{requireSubmitted:true});
-   else if(input.expectedReceiptDigest!==meta.receiptDigest)
+   const manualCheckpoint=input.manualCheckpointReview===true&&!checkpointOnly&&meta.manualCheckpointGradeable===true&&
+      input.onlyIfUngraded!==true&&input.expectedDraftRevision===undefined&&
+      !["internal_ai","external_ai"].includes(input.draftSource)&&
+      (!record.data.schoolId||record.data.schoolId===ctx.schoolId);
+    if(!checkpointOnly&&!manualCheckpoint)approvedEvidence(record.data,id,recordId,{requireSubmitted:true});
+   if(checkpointOnly&&input.expectedReceiptDigest!==meta.receiptDigest)
      deny("failed-precondition","Checkpoint grading requires the current original receipt.");
    const expectedRevision=Number(input.expectedEvidenceRevision);
    const expectedSha=String(input.expectedCheckpointSha||"").toLowerCase();
@@ -652,7 +658,9 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      if(!ownerActive&&!approvedCustody)
        deny("permission-denied","Historical assessment ownership or verified school custody changed.");
      const latest=checkpointOnly?checkpointMeta(freshEvidence):approvedEvidence(freshEvidence.exists?freshEvidence.data():null,id,recordId,
-       {requireSubmitted:true});
+       {requireSubmitted:!manualCheckpoint});
+     if(manualCheckpoint&&(!latest.manualCheckpointGradeable||(freshEvidence.data().schoolId&&freshEvidence.data().schoolId!==ctx.schoolId)))
+       deny("failed-precondition","Teacher-reviewed checkpoint changed or is outside the school.");
      if(checkpointOnly&&(modernEvidence.exists||latest.receiptDigest!==meta.receiptDigest||
         newestReceipt(receiptPage,meta.studentId)?.receiptId!==meta.receipt.receiptId))
        deny("failed-precondition","Original checkpoint evidence changed. Reload before grading.");
@@ -715,6 +723,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          ...(correcting?{lastCorrectedAt:now,lastCorrectedByUid:ctx.uid}:{}),
          gradeVersion:revision,gradeSource:draftSource==="teacher"?"teacher_manual":"teacher_ai_reviewed",
          evaluationSource:draftSource,
+          ...(manualCheckpoint?{historicalEvidenceBasis:"teacher_reviewed_checkpoint"}:{}),
          reviewedBy:ctx.uid,reviewedAt:now,gradedAt:now,
          teacherReviewNote:reviewNote||before?.teacherReviewNote||"",gradedSha:latest.checkpointSha,
          evidenceRevision:latest.revision,
@@ -723,7 +732,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          contributionEvidence:{...(before?.contributionEvidence||{}),
            repository:latest.repository.fullName,selectedCommits:latest.selected,
            verifiedContributionCommits:latest.verified,
-           submittedCheckpointSha:latest.checkpointSha,
+           ...(manualCheckpoint?{teacherReviewedCheckpointSha:latest.checkpointSha,submittedCheckpointSha:null}:{submittedCheckpointSha:latest.checkpointSha}),
            approvedCheckpointSha:latest.approved?latest.checkpointSha:null,
            authorshipIndependentlyProven:false}
        };
@@ -734,6 +743,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          before:before?{score:before.score,published:before.published===true,gradeVersion:priorVersion,feedback:before.feedback||"",criteria:before.criteria||[],pending:before.pending||0}:null,
          after:{score:scores.awarded,published:correcting,gradeVersion:revision,feedback,criteria:scores.criteria,pending:scores.pending},
          schoolId:ctx.schoolId,evidenceRevision:latest.revision,
+          ...(manualCheckpoint?{historicalEvidenceBasis:"teacher_reviewed_checkpoint",teacherReviewedCheckpointSha:latest.checkpointSha}:{}),
          ...(checkpointOnly?{checkpointReceiptId:latest.receipt.receiptId,checkpointReceiptDigest:latest.receiptDigest}:{}),createdAt:now});
        outcome={status:correcting?"published":"draft",awarded:scores.awarded,total:scores.total,revision};
        return;
@@ -745,7 +755,9 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
         Number(before.evidenceRevision||0)!==latest.revision||
         before.score==null||before.score===""||!Number.isFinite(Number(before.score))||Number(before.score)<0||Number(before.pending||0)!==0)
        deny("failed-precondition","Save a complete draft bound to the current submitted evidence before publication.");
-     const scores=validateCriteria(before.criteria,rubric);
+     if(manualCheckpoint&&(before.historicalEvidenceBasis!=="teacher_reviewed_checkpoint"||before.contributionEvidence?.teacherReviewedCheckpointSha!==latest.checkpointSha))
+        deny("failed-precondition","Save the individually reviewed checkpoint grade before publishing.");
+      const scores=validateCriteria(before.criteria,rubric);
      if(scores.pending!==0||scores.awarded!==Number(before.score)||scores.total!==Number(before.maxScore))
        deny("failed-precondition","Historical rubric scores no longer reconcile with the grade.");
      if(before.contributionEvidence?.repository?.toLowerCase()!==latest.repository.fullName.toLowerCase()||
@@ -759,6 +771,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        before:{score:before.score,published:false,gradeVersion:priorVersion},
        after:{score:before.score,published:true,gradeVersion:priorVersion},
        schoolId:ctx.schoolId,evidenceRevision:latest.revision,
+          ...(manualCheckpoint?{historicalEvidenceBasis:"teacher_reviewed_checkpoint",teacherReviewedCheckpointSha:latest.checkpointSha}:{}),
        ...(checkpointOnly?{checkpointReceiptId:latest.receipt.receiptId,checkpointReceiptDigest:latest.receiptDigest}:{}),createdAt:now});
      outcome={status:"published",published:true,awarded:scores.awarded,total:scores.total};
    });

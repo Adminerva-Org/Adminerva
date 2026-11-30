@@ -59,3 +59,10 @@ test("missing historical Review & Grade assessments hand off to the existing ver
  assert.match(classRecord,/openColumnDialog\(null,"assessment"\)/);
  assert.match(classRecord,/findEarlierAssessment\(\)/);
 });
+
+test("revision deadline label updates never remove the persistent date input",()=>{
+ const html=readFileSync("school-gradebook.html","utf8");
+ const js=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ assert.match(html,/<span id="gbV4RevisionDueLabel">[^<]*<\/span>\s*<input id="gbV4RevisionDue"/);
+ assert.match(js,/if\(!currentTask\.legacyCompatibility&&revisionDue&&revisionDueLabel\)/);
+});

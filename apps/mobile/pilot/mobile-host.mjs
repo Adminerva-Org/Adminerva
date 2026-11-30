@@ -30,5 +30,11 @@ export function createMobileHost({capacitor,app,host}={}){
   if(!["passed","failed","unsupported"].includes(result?.state))throw Error("Invalid isolation test response");
   return Object.freeze({state:result.state});
  }
- return Object.freeze({kind,app,capabilities,openAuthorization,openBrowserTest,testIsolation});
+ async function testGrantBridge(){
+  if(typeof host.testGrantBridge!=="function")throw Error("Native grant test unavailable");
+  const result=await host.testGrantBridge();
+  if(!["passed","failed","unsupported"].includes(result?.state))throw Error("Invalid grant test response");
+  return Object.freeze({state:result.state});
+ }
+ return Object.freeze({kind,app,capabilities,openAuthorization,openBrowserTest,testIsolation,testGrantBridge});
 }

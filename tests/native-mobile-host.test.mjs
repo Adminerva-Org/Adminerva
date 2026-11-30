@@ -89,3 +89,34 @@ test("UID-bound profile names use native SHA-256 and never the shared default st
  assert.doesNotMatch(swift,/WKWebsiteDataStore.default/);
  for(const source of [java,swift])assert.match(source,/adminerva\/mobile\/profile\/v1/);
 });
+
+test("native grant bridge is scoped to the exact main frame, origin, view and bootstrap",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/MobileGrantBridge.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/MobileGrantBridge.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewCompat.addWebMessageListener/);
+ assert.match(java,/sender != view \|\| !isMainFrame \|\| !trustedOrigin/);
+ assert.match(java,/bootstrap.equals\(view.getUrl\(\)\)/);
+ assert.match(java,/grant = null/);
+ assert.match(java,/SystemClock.elapsedRealtime/);
+ assert.match(swift,/WKScriptMessageHandlerWithReply/);
+ assert.match(swift,/message.webView === view, frame.isMainFrame/);
+ assert.match(swift,/frame.request.url == bootstrap, view.url == bootstrap/);
+ assert.match(swift,/self.grant = nil/);
+ assert.match(swift,/systemUptime/);
+ for(const source of [java,swift]){
+  assert.match(source,/consumed/);assert.match(source,/confirmed/);assert.match(source,/invalidate/);
+  assert.doesNotMatch(source,/addJavascriptInterface|localStorage|sessionStorage|clearAllData|deleteAllData/);
+ }
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/MobileGrantBridge.java/);assert.match(wire,/MobileGrantBridge.swift/);
+});
+test("diagnostic returns only a validated outcome, never a grant or school access",async()=>{
+ const app={addListener:async()=>({remove:async()=>{}})};
+ let state="passed";
+ const host={capabilities:async()=>({platform:"android",protocol:1,profileSupported:true}),openAuthorization:async()=>({completed:false}),testGrantBridge:async()=>({state,grant:"not returned",privateSessionReady:true})};
+ const adapter=createMobileHost({capacitor:native,app,host});
+ assert.deepEqual(await adapter.testGrantBridge(),{state:"passed"});
+ assert.equal((await adapter.capabilities()).privateSessionReady,false);
+ state="unsupported";assert.deepEqual(await adapter.testGrantBridge(),{state:"unsupported"});
+ state="invalid";await assert.rejects(adapter.testGrantBridge());
+});

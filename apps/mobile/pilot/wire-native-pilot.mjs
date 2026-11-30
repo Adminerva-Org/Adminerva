@@ -19,6 +19,7 @@ if(kind==="android"){
  if(!source.includes("extends BridgeActivity"))throw Error("Unexpected Android activity");
  writeFileSync(activity,"package io.adminerva.mobilepilot;\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\npublic class MainActivity extends BridgeActivity {\n @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }\n}\n");
  copyFileSync(path.join(here,"PilotHostPlugin.java"),path.join(dir,"PilotHostPlugin.java"));
+ copyFileSync(path.join(here,"MobileGrantBridge.java"),path.join(dir,"MobileGrantBridge.java"));
  const gradle=path.join(root,"android/app/build.gradle");
  writeFileSync(gradle,replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"'));
 }else if(kind==="ios"){
@@ -26,7 +27,7 @@ if(kind==="android"){
  const delegate=path.join(dir,"AppDelegate.swift"),storyboard=path.join(dir,"Base.lproj/Main.storyboard");
  const source=readFileSync(delegate,"utf8");
  if(!source.includes("import Capacitor")||source.includes("class PilotHostPlugin"))throw Error("Unexpected iOS delegate");
- writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8"));
+ writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8"));
  const xml=readFileSync(storyboard,"utf8");
  writeFileSync(storyboard,replaceOne(xml,/customClass="CAPBridgeViewController" customModule="Capacitor"/,'customClass="PilotViewController" customModule="App" customModuleProvider="target"'));
 }else throw Error("Unsupported platform");

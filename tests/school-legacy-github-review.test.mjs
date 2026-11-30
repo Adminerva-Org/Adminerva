@@ -638,3 +638,30 @@ test("historical custody grade write rejects a changed or ambiguous class lead",
    error=>error.code==="permission-denied");
  assert.equal(revoked.writes.length,0);
 });
+
+test("approved teacher-reviewed historical checkpoint supports explicit individual manual grade, not a fabricated submission",async()=>{
+ const f=fixture({discovery:true,approval:true,delegated:true});
+ const evidence={...f.map.get("assessment_evidence/"+evidenceId)};
+ const opened=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:evidenceId}));
+ assert.equal(opened.snapshot.hasSubmission,false);
+ assert.equal(opened.snapshot.manualCheckpointGradeable,true);
+ const args={...f.gradeArgs,manualCheckpointReview:true};
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...args,onlyIfUngraded:true})));
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...args,draftSource:"internal_ai"})));
+ const saved=await f.service(f.request("legacy_github_save_draft",args));
+ assert.equal(saved.status,"draft");
+ const grade=f.map.get("student_grades/"+evidenceId);
+ assert.equal(grade.historicalEvidenceBasis,"teacher_reviewed_checkpoint");
+ assert.equal(grade.contributionEvidence.submittedCheckpointSha,null);
+ assert.equal(grade.contributionEvidence.teacherReviewedCheckpointSha,checkpoint);
+ const publish={legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,expectedCheckpointSha:checkpoint,expectedGradeRevision:1};
+ await assert.rejects(f.service(f.request("legacy_github_publish",publish)));
+ assert.equal((await f.service(f.request("legacy_github_publish",{...publish,manualCheckpointReview:true}))).published,true);
+ assert.deepEqual(f.map.get("assessment_evidence/"+evidenceId),evidence);
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("assessment_evidence/")||path.startsWith("student_submissions/")).length,0);
+ for(const options of [{zeroCommits:true},{approval:false}]){
+  const blocked=fixture({discovery:true,...options});
+  await assert.rejects(blocked.service(blocked.request("legacy_github_save_draft",{...blocked.gradeArgs,manualCheckpointReview:true})));
+  assert.equal(blocked.writes.length,0);
+ }
+});
