@@ -168,11 +168,55 @@ test("Android private owner only redeems via the fixed HTTPS endpoint and reveal
  assert.doesNotMatch(owner,/clearAllData|deleteAllData|addJavascriptInterface/);
  assert.match(plugin,/SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported/);
  const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
- assert.match(wire,/school&&kind!=="android"/);
+ assert.match(wire,/channel!=="school-"\+kind/);
  assert.match(wire,/SchoolPilotBuild.java/);
  const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
  assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
  assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
  assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/publisher mismatch/);
  assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
+});
+
+test("iOS school candidate stages the same local sign-in interface with platform-specific build marker",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-school-ios-"));
+ try{
+  const output=join(temp,"school");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-ios"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(cfg.server,undefined);
+  assert.equal(JSON.parse(readFileSync(join(output,"adminerva-pilot-build.json"),"utf8")).channel,"school-ios");
+  const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
+  assert.match(entry,/\["android","ios"\].includes\(kind\)/);
+  assert.match(entry,/redeemSchoolSession/);
+  assert.ok(!readdirSync(join(output,"www")).includes("pilot-entry.mjs"));
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+test("iOS native owner hides isolated workspace until exact native confirmation and denies redirects in redemption",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.swift",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(owner,/URLSessionConfiguration.ephemeral/);
+ assert.match(owner,/completionHandler\(nil\)/);
+ assert.match(owner,/nativeClientHandoff/);
+ assert.match(owner,/WKWebsiteDataStore\(forIdentifier: try MobileAccountProfile.identifier\(uid\)\)/);
+ assert.match(owner,/web.isHidden = true/);
+ assert.match(owner,/gate.confirmed, !gate.closed/);
+ assert.match(owner,/self.generation == attempt/);
+ assert.match(owner,/guard !active else/);
+ assert.match(owner,/willResignActiveNotification/);
+ assert.match(owner,/removeScriptMessageHandler/);
+ assert.doesNotMatch(owner,/removeData\(|removeDataStore|signInWithCustomToken/);
+ assert.match(plugin,/SchoolPilotBuild.enabled && supported/);
+ assert.match(plugin,/guard SchoolPilotBuild.enabled/);
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/SchoolSessionOwner.swift/);
+ assert.match(wire,/SchoolPilotBuild/);
+});
+
+test("Apple device archive verification is gated and never publishes provisioning material",()=>{
+ const wf=readFileSync(new URL("../.github/workflows/native-ios-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
+ assert.match(wf,/environment: ios-school-pilot/);assert.match(wf,/codesign --verify --deep --strict/);
+ assert.match(wf,/Apple pilot publisher mismatch/);assert.match(wf,/TARGETED_DEVICE_FAMILY="1,2"/);
+ assert.doesNotMatch(wf,/pull_request:|upload-artifact|gh release|firebase deploy/);
 });

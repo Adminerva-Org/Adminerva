@@ -1,0 +1,236 @@
+
+// The restricted iOS/iPadOS candidate owns redemption and the private WKWebView.
+// This owner is unreachable in engineering builds, and never clears recovery stores.
+private final class SchoolNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+@available(iOS 17.0, *)
+private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private static let origin = URL(string: "https://adminerva-org.github.io")!
+    private static let prefix = "/Adminerva/"
+    private static let bootstrap = URL(string: "https://adminerva-org.github.io/Adminerva/mobile-session.html")!
+    private static let endpoint = URL(string: "https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff")!
+    private weak var host: UIViewController?
+    private let onEnded: () -> Void
+    private var generation: UInt64 = 0
+    private var pending: CAPPluginCall?
+    private var task: URLSessionDataTask?
+    private var session: URLSession?
+    private var gate: MobileGrantBridge?
+    private var privateView: WKWebView?
+    private var overlay: UIView?
+    private var spinner: UIActivityIndicatorView?
+    private var cover: UIView?
+    private var deadline: DispatchWorkItem?
+    private var active = false
+    private var observers: [NSObjectProtocol] = []
+    var isBusy: Bool { pending != nil || privateView != nil }
+
+    init(host: UIViewController, onEnded: @escaping () -> Void) {
+        self.host = host; self.onEnded = onEnded
+        super.init()
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.concealForBackground()
+        })
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.cover?.removeFromSuperview(); self?.cover = nil
+        })
+    }
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        task?.cancel()
+        session?.invalidateAndCancel()
+        deadline?.cancel()
+    }
+    private func concealForBackground() {
+        guard let overlay, cover == nil else { return }
+        let screen = UIView(frame: overlay.bounds)
+        screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.backgroundColor = UIColor(red: 16/255, green: 38/255, blue: 61/255, alpha: 1)
+        overlay.addSubview(screen); cover = screen
+    }
+    private func resolve(_ call: CAPPluginCall, _ state: String, admitted: Bool = false) {
+        if admitted { call.resolve(["state": state, "admitted": true]) }
+        else { call.resolve(["state": state]) }
+    }
+    func redeem(_ call: CAPPluginCall) {
+        guard SchoolPilotBuild.enabled, !isBusy, host?.viewIfLoaded?.window != nil else {
+            resolve(call, "unavailable"); return
+        }
+        guard let flow = call.getString("flowId"), let verifier = call.getString("verifier"),
+              flow.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+              verifier.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+            call.reject("Invalid authorization reference"); return
+        }
+        let data = ["data": ["action": "redeem", "flowId": flow, "verifier": verifier]]
+        guard let body = try? JSONSerialization.data(withJSONObject: data) else { call.reject("Invalid request"); return }
+        generation &+= 1
+        let attempt = generation
+        pending = call
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 12
+        configuration.timeoutIntervalForResource = 20
+        let transport = URLSession(configuration: configuration, delegate: SchoolNoRedirect(), delegateQueue: nil)
+        session = transport
+        var request = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        request.httpBody = body
+        task = transport.dataTask(with: request) { [weak self] bytes, response, error in
+            DispatchQueue.main.async {
+                guard let self, self.generation == attempt, let current = self.pending, current === call else { return }
+                self.task = nil; self.session?.finishTasksAndInvalidate(); self.session = nil
+                guard error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200,
+                      http.url == Self.endpoint, let bytes, bytes.count <= 32768,
+                      let payload = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
+                      payload["error"] == nil, let result = payload["result"] as? [String: Any],
+                      let state = result["state"] as? String else {
+                    self.pending = nil; call.reject("Authorization connection unavailable"); return
+                }
+                if ["waiting", "expired", "unavailable"].contains(state) {
+                    self.pending = nil; self.resolve(call, state); return
+                }
+                guard state == "authorized", let uid = result["uid"] as? String, !uid.isEmpty, uid.utf16.count <= 128,
+                      let token = result["customToken"] as? String, token.count >= 32, token.count <= 16384 else {
+                    self.close(); return
+                }
+                do { try self.open(attempt: attempt, uid: uid, token: token) }
+                catch { self.close() }
+            }
+        }
+        task?.resume()
+    }
+    private func open(attempt: UInt64, uid: String, token: String) throws {
+        guard let host, let container = host.viewIfLoaded, container.window != nil else {
+            throw NSError(domain: "AdminervaSchoolSession", code: 1)
+        }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: try MobileAccountProfile.identifier(uid))
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let bridge = MobileGrantBridge(origin: Self.origin, bootstrap: Self.bootstrap, uid: uid, grant: token, ttl: 60) { [weak self] in
+            guard let self, self.generation == attempt else { return }
+            self.close()
+        }
+        config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "AdminervaGrantTransport")
+        let script = try MobileBridgeScript.make(["kind": "ios", "channel": "restricted-pilot", "version": SchoolPilotBuild.version,
+            "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
+        config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.isInspectable = false
+        web.navigationDelegate = self; web.uiDelegate = self
+        web.isHidden = true
+        web.translatesAutoresizingMaskIntoConstraints = false
+        bridge.view = web
+        gate = bridge; privateView = web
+        let panel = UIView(frame: .zero)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.backgroundColor = UIColor(red: 16/255, green: 38/255, blue: 61/255, alpha: 1)
+        container.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: container.leadingAnchor), panel.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: container.topAnchor), panel.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        panel.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.leadingAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.leadingAnchor), web.trailingAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.trailingAnchor),
+            web.topAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.topAnchor), web.bottomAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.bottomAnchor)
+        ])
+        let loading = UIActivityIndicatorView(style: .large)
+        loading.color = .white; loading.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(loading)
+        NSLayoutConstraint.activate([loading.centerXAnchor.constraint(equalTo: panel.centerXAnchor), loading.centerYAnchor.constraint(equalTo: panel.centerYAnchor)])
+        loading.startAnimating(); spinner = loading; overlay = panel
+        let cancel = UIButton(type: .system)
+        cancel.setTitle("Cancel sign-in", for: .normal); cancel.tintColor = .white
+        cancel.translatesAutoresizingMaskIntoConstraints = false
+        cancel.addTarget(self, action: #selector(cancelHiddenView), for: .touchUpInside)
+        cancel.tag = 7814
+        panel.addSubview(cancel)
+        NSLayoutConstraint.activate([cancel.centerXAnchor.constraint(equalTo: panel.centerXAnchor), cancel.topAnchor.constraint(equalTo: loading.bottomAnchor, constant: 20), cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)])
+        let expiry = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == attempt, !self.active else { return }
+            self.close()
+        }
+        deadline = expiry; DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: expiry)
+        if UIApplication.shared.applicationState != .active { concealForBackground() }
+        web.load(URLRequest(url: Self.bootstrap))
+    }
+    @objc private func cancelHiddenView() { if !active { close() } }
+    private func isLogin(_ url: URL) -> Bool {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return parts.scheme == "https" && parts.host == Self.origin.host && (parts.port == nil || parts.port == 443)
+            && parts.user == nil && parts.password == nil && parts.path == Self.prefix + "login.html"
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard webView === privateView, let address = navigationAction.request.url, let frame = navigationAction.targetFrame else {
+            decisionHandler(.cancel); return
+        }
+        if !frame.isMainFrame { decisionHandler(.allow); return }
+        if isLogin(address) { decisionHandler(.cancel); close(); return }
+        decisionHandler(gate?.allowsNavigation(address) == true ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard webView === privateView else { decisionHandler(.cancel); return }
+        if !navigationResponse.isForMainFrame { decisionHandler(.allow); return }
+        guard let address = navigationResponse.response.url, gate?.allowsNavigation(address) == true,
+              (navigationResponse.response as? HTTPURLResponse).map({ $0.statusCode < 400 }) ?? false,
+              navigationResponse.canShowMIMEType else {
+            decisionHandler(.cancel); if !active { close() }; return
+        }
+        decisionHandler(.allow)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === privateView, let address = webView.url, let gate else { return }
+        if address == Self.bootstrap && !active { return }
+        guard gate.confirmed, !gate.closed, gate.allowsWorkspace(address) else { close(); return }
+        if !active {
+            active = true; deadline?.cancel(); deadline = nil
+            spinner?.removeFromSuperview(); spinner = nil
+            overlay?.viewWithTag(7814)?.removeFromSuperview()
+            webView.isHidden = false
+            if let call = pending { pending = nil; resolve(call, "authorized", admitted: true) }
+        }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === privateView && !active { close() }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === privateView && !active && (error as NSError).code != NSURLErrorCancelled { close() }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === privateView { close() }
+    }
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+    func cancelAdmission(_ call: CAPPluginCall) {
+        guard !active else { call.reject("Sign out of the school workspace first"); return }
+        close(); call.resolve(["closed": true])
+    }
+    private func close() {
+        generation &+= 1
+        task?.cancel(); task = nil; session?.invalidateAndCancel(); session = nil
+        deadline?.cancel(); deadline = nil
+        let wasActive = active; active = false
+        gate?.invalidate(); gate = nil
+        if let web = privateView {
+            web.isHidden = true
+            web.stopLoading(); web.navigationDelegate = nil; web.uiDelegate = nil
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "AdminervaGrantTransport", contentWorld: .page)
+            web.configuration.userContentController.removeAllUserScripts()
+            web.removeFromSuperview()
+        }
+        privateView = nil
+        cover = nil; spinner = nil; overlay?.removeFromSuperview(); overlay = nil
+        if let call = pending { pending = nil; resolve(call, "unavailable") }
+        if wasActive { onEnded() }
+    }
+}

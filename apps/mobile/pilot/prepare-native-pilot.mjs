@@ -8,8 +8,8 @@ import {fileURLToPath} from "node:url";
 const here=path.dirname(fileURLToPath(import.meta.url)),repo=path.resolve(here,"../../..");
 const requested=process.argv[2];
 const channel=process.argv[3]||"engineering";
-if(!["engineering","school-android"].includes(channel))throw Error("Unknown native build channel");
-const school=channel==="school-android";
+if(!["engineering","school-android","school-ios"].includes(channel))throw Error("Unknown native build channel");
+const school=channel!=="engineering";
 if(!requested||!path.isAbsolute(requested)||existsSync(requested))throw Error("Specify an unused absolute pilot build directory");
 const root=path.resolve(requested);
 if(root===repo||root.startsWith(repo+path.sep))throw Error("Build the disposable pilot outside the repository");
@@ -17,6 +17,7 @@ const base=JSON.parse(readFileSync(path.join(here,"../package.json"),"utf8"));
 mkdirSync(path.join(root,"www"),{recursive:true});
 const pkg={name:school?"adminerva-mobile-school-pilot":"adminerva-mobile-engineering-pilot",version:"0.2.0",private:true,type:"module",dependencies:{...base.dependencies,"@capacitor/app":"8.1.0"},devDependencies:base.devDependencies,engines:base.engines};
 writeFileSync(path.join(root,"package.json"),JSON.stringify(pkg,null,2)+"\n");
+writeFileSync(path.join(root,"adminerva-pilot-build.json"),JSON.stringify({channel},null,2)+"\n");
 writeFileSync(path.join(root,"capacitor.config.json"),JSON.stringify({appId:school?"io.adminerva.mobile.schoolpilot":"io.adminerva.mobilepilot",appName:school?"Adminerva School Pilot":"Adminerva Mobile Engineering Pilot",webDir:"www"},null,2)+"\n");
 if(school){
  copyFileSync(path.join(here,"school-index.html"),path.join(root,"www/index.html"));

@@ -6,7 +6,9 @@ const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(process.argv[2]||"."),kind=process.argv[3];
 const cfg=JSON.parse(readFileSync(path.join(root,"capacitor.config.json"),"utf8"));
 const school=cfg.appId==="io.adminerva.mobile.schoolpilot";
-if((!school&&cfg.appId!=="io.adminerva.mobilepilot")||cfg.server?.url||(school&&kind!=="android"))throw Error("Not an isolated supported pilot project");
+const {channel}=JSON.parse(readFileSync(path.join(root,"adminerva-pilot-build.json"),"utf8"));
+if((!school&&cfg.appId!=="io.adminerva.mobilepilot")||cfg.server?.url||
+ (school?channel!=="school-"+kind:channel!=="engineering"))throw Error("Not an isolated supported pilot project");
 function replaceOne(source,pattern,replacement){
  if((source.match(new RegExp(pattern.source,pattern.flags.includes("g")?pattern.flags:pattern.flags+"g"))||[]).length!==1)throw Error("Unexpected native template");
  return source.replace(pattern,replacement);
@@ -44,7 +46,7 @@ if(kind==="android"){
  const delegate=path.join(dir,"AppDelegate.swift"),storyboard=path.join(dir,"Base.lproj/Main.storyboard");
  const source=readFileSync(delegate,"utf8");
  if(!source.includes("import Capacitor")||source.includes("class PilotHostPlugin"))throw Error("Unexpected iOS delegate");
- writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8")+'\nprivate enum MobileBridgeScript {\n static func make(_ config: [String: String]) throws -> String {\n let data = try JSONSerialization.data(withJSONObject: config, options: [])\n guard let json = String(data: data, encoding: .utf8), let raw = Data(base64Encoded: "'+encoded+'"), let source = String(data: raw, encoding: .utf8) else { throw NSError(domain: "AdminervaBridge", code: 1) }\n return source.replacingOccurrences(of: "/*__NATIVE_CONFIG__*/", with: json)\n }\n}\n');
+ writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8")+readFileSync(path.join(here,"SchoolSessionOwner.swift"),"utf8")+'\nprivate enum SchoolPilotBuild { static let enabled = '+school+'; static let version = "0.2.0" }\n'+'\nprivate enum MobileBridgeScript {\n static func make(_ config: [String: String]) throws -> String {\n let data = try JSONSerialization.data(withJSONObject: config, options: [])\n guard let json = String(data: data, encoding: .utf8), let raw = Data(base64Encoded: "'+encoded+'"), let source = String(data: raw, encoding: .utf8) else { throw NSError(domain: "AdminervaBridge", code: 1) }\n return source.replacingOccurrences(of: "/*__NATIVE_CONFIG__*/", with: json)\n }\n}\n');
  const xml=readFileSync(storyboard,"utf8");
  writeFileSync(storyboard,replaceOne(xml,/customClass="CAPBridgeViewController" customModule="Capacitor"/,'customClass="PilotViewController" customModule="App" customModuleProvider="target"'));
 }else throw Error("Unsupported platform");

@@ -84,3 +84,14 @@ jobs:
           path: ${{ runner.temp }}/adminerva-mobile-pilot/Adminerva-Engineering-Host-Simulator.zip
           if-no-files-found: error
           retention-days: 7
+      - name: Compile distinct iOS school candidate without publishing it
+        run: |
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios-compile" school-ios
+          cd "$RUNNER_TEMP/adminerva-school-ios-compile"
+          npm install --no-audit --no-fund
+          npx cap add ios --packagemanager SPM
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios-compile" ios
+          cd "$RUNNER_TEMP/adminerva-school-ios-compile"
+          npx cap sync ios
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build

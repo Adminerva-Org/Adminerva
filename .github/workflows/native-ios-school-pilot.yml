@@ -1,0 +1,95 @@
+name: Signed iOS school pilot archive verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-ios-archive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    environment: ios-school-pilot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Stage separate iOS and iPadOS school candidate
+        run: |
+          node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios" school-ios
+          cd "$RUNNER_TEMP/adminerva-school-ios"
+          npm install --no-audit --no-fund
+          npx cap add ios --packagemanager SPM
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios" ios
+          cd "$RUNNER_TEMP/adminerva-school-ios"
+          npx cap sync ios
+      - name: Verify publisher material and archive signed device application
+        shell: bash
+        env:
+          P12_BASE64: ${{ secrets.IOS_PILOT_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_PILOT_CERTIFICATE_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_PILOT_PROVISIONING_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.IOS_PILOT_TEAM_ID }}
+          CERT_SHA256: ${{ secrets.IOS_PILOT_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in P12_BASE64 P12_PASSWORD PROFILE_BASE64 TEAM_ID CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then echo "Apple pilot signing material required: $name"; exit 1; fi
+          done
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          expected="$(printf '%s' "$CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          keydir="$(mktemp -d "$RUNNER_TEMP/adminerva-ios-signing.XXXXXX")"
+          keychain="$keydir/pilot.keychain-db"
+          profile_path=""
+          cleanup() {
+            if [[ -n "$profile_path" ]]; then rm -f "$profile_path"; fi
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -rf "$keydir"
+          }
+          trap cleanup EXIT
+          printf '%s' "$P12_BASE64" | base64 -D > "$keydir/cert.p12"
+          printf '%s' "$PROFILE_BASE64" | base64 -D > "$keydir/profile.mobileprovision"
+          security cms -D -i "$keydir/profile.mobileprovision" > "$keydir/profile.plist"
+          python3 - "$keydir/profile.plist" "$TEAM_ID" "$expected" <<'PY'
+          import sys, plistlib, hashlib, datetime, re
+          with open(sys.argv[1], "rb") as f:
+              p = plistlib.load(f)
+          team, digest = sys.argv[2:]
+          if p.get("TeamIdentifier") != [team] or p.get("Entitlements", {}).get("application-identifier") != team + ".io.adminerva.mobile.schoolpilot":
+              raise SystemExit("Provisioning profile is not for the school pilot")
+          if p["ExpirationDate"] <= datetime.datetime.utcnow():
+              raise SystemExit("Provisioning profile expired")
+          if not any(hashlib.sha256(c).hexdigest() == digest for c in p.get("DeveloperCertificates", [])):
+              raise SystemExit("Expected publisher is absent from profile")
+          if not re.fullmatch(r"[A-Fa-f0-9-]{36}", p.get("UUID", "")):
+              raise SystemExit("Invalid profile ID")
+          PY
+          profile_id="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$keydir/profile.plist")"
+          profile_name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$keydir/profile.plist")"
+          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          profile_path="$profile_dir/$profile_id.mobileprovision"
+          cp "$keydir/profile.mobileprovision" "$profile_path"
+          keypass="$(openssl rand -hex 24)"
+          security create-keychain -p "$keypass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keypass" "$keychain"
+          security import "$keydir/cert.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keypass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          cd "$RUNNER_TEMP/adminerva-school-ios"
+          version="$(node -p "require('./package.json').version")"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$keydir/Adminerva.xcarchive" CODE_SIGN_STYLE=Manual "DEVELOPMENT_TEAM=$TEAM_ID" "PROVISIONING_PROFILE_SPECIFIER=$profile_name" "OTHER_CODE_SIGN_FLAGS=--keychain $keychain" "MARKETING_VERSION=$version" CURRENT_PROJECT_VERSION=200 IPHONEOS_DEPLOYMENT_TARGET=17.0 TARGETED_DEVICE_FAMILY="1,2" archive
+          app="$keydir/Adminerva.xcarchive/Products/Applications/App.app"
+          [[ -d "$app" ]]
+          codesign --verify --deep --strict "$app"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" == "io.adminerva.mobile.schoolpilot" ]]
+          codesign -d --extract-certificates "$keydir/publisher" "$app" 2>/dev/null
+          actual="$(shasum -a 256 "$keydir/publisher0" | awk '{print $1}')"
+          [[ "$actual" == "$expected" ]] || { echo "Apple pilot publisher mismatch"; exit 1; }
+          echo "Signed school archive verified. Distribution/export is not configured."
+          # Do not upload provisioning profiles or device-linked archives to this public repository.

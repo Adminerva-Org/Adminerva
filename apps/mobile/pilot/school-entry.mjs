@@ -3,12 +3,13 @@ import {mountMobileSignIn} from "./mobile-signin-view.mjs";
 import {exchangeMobilePairing} from "./mobile-pairing.mjs";
 const root=document.querySelector("#school-signin"),notice=document.querySelector("#notice");
 async function main(){
- if(!Capacitor.isNativePlatform()||Capacitor.getPlatform()!=="android"||!Capacitor.isPluginAvailable("AdminervaPilotHost"))throw Error("Native host unavailable");
+ const kind=Capacitor.getPlatform();
+ if(!Capacitor.isNativePlatform()||!["android","ios"].includes(kind)||!Capacitor.isPluginAvailable("AdminervaPilotHost"))throw Error("Native host unavailable");
  const host=registerPlugin("AdminervaPilotHost"),app=registerPlugin("App");
  const info=await host.capabilities();
- if(info?.platform!=="android"||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
+ if(info?.platform!==kind||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
  await mountMobileSignIn(root,{
-  kind:"android",app,
+  kind,app,
   exchange:(action,pairing,options)=>{
    if(action==="redeem")throw Error("Native owner required");
    return exchangeMobilePairing(action,pairing,options);

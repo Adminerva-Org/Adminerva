@@ -13,18 +13,33 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openAuthorization", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openBrowserTest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "testIsolation", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "testGrantBridge", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "testGrantBridge", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "redeemSchoolSession", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelSchoolAdmission", returnType: CAPPluginReturnPromise)
     ]
 
     @objc public func capabilities(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let supported: Bool
             if #available(iOS 17.0, *) { supported = true } else { supported = false }
-            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": false])
+            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported])
         }
     }
 
     private var isolationProbe: AnyObject?
+    private var schoolOwner: AnyObject?
+    @available(iOS 17.0, *)
+    private func schoolSession() -> SchoolSessionOwner? {
+        if let existing = schoolOwner as? SchoolSessionOwner { return existing }
+        guard let host = bridge?.viewController else { return nil }
+        let owner = SchoolSessionOwner(host: host) { [weak self] in self?.notifyListeners("privateSessionEnded", data: [:]) }
+        schoolOwner = owner
+        return owner
+    }
+    private var schoolBusy: Bool {
+        if #available(iOS 17.0, *) { return (schoolOwner as? SchoolSessionOwner)?.isBusy == true }
+        return false
+    }
 
     @objc public func testIsolation(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
@@ -32,7 +47,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["state": "unsupported"])
                 return
             }
-            guard self.isolationProbe == nil else {
+            guard self.isolationProbe == nil, !self.schoolBusy else {
                 call.reject("Isolation test already running")
                 return
             }
@@ -50,7 +65,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
             guard #available(iOS 17.0, *) else {
                 call.resolve(["state": "unsupported"]); return
             }
-            guard self.isolationProbe == nil else {
+            guard self.isolationProbe == nil, !self.schoolBusy else {
                 call.reject("Another diagnostic is running"); return
             }
             let probe = MobileGrantProbe { [weak self] state in
@@ -63,7 +78,30 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc public func openAuthorization(_ call: CAPPluginCall) {
-        call.reject("Private session host is not enabled")
+        DispatchQueue.main.async {
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *) else {
+                call.reject("Private session host is not enabled"); return
+            }
+            guard let raw = call.getString("url"),
+                  raw.range(of: "^https://adminerva-org[.]github[.]io/Adminerva/native-connect[.]html[?]flow=[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+                  let url = URL(string: raw) else { call.reject("Invalid authorization URL"); return }
+            UIApplication.shared.open(url, options: [:]) { completed in call.resolve(["completed": completed]) }
+        }
+    }
+    @objc public func redeemSchoolSession(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), self.isolationProbe == nil,
+                  let owner = self.schoolSession() else { call.reject("Private session host is not enabled"); return }
+            owner.redeem(call)
+        }
+    }
+    @objc public func cancelSchoolAdmission(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), let owner = self.schoolSession() else {
+                call.reject("Private session host is not enabled"); return
+            }
+            owner.cancelAdmission(call)
+        }
     }
 
     @objc public func openBrowserTest(_ call: CAPPluginCall) {
