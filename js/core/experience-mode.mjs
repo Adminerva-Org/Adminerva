@@ -103,7 +103,21 @@ function routeStop(entry){
 function signalRow(kicker,title,summary,href){
   const a=link(href,'','avx-current-row');a.append(el('small',null,kicker),el('strong',null,title),el('span',null,summary),el('b',null,'↗'));return a;
 }
-if(publicLike){
+if(role==='guest'){
+  // The canonical Explore page is the experience. Keep the original guest
+  // access, request and approved-workspace nodes visible in either mode.
+  const destinations=home.querySelector('#guest-content');
+  const assets={'guest-playground.html':'studio.webp','guest-practice.html':'practice.webp','guest-xml-lab.html':'teaching/assessment-studio.webp','opportunities.html':'projects.webp','pulse.html':'teaching/schedule.webp'};
+  const prepare=()=>{
+    if(document.documentElement.dataset.adminervaExperience!=='full')return;
+    for(const anchor of destinations?.querySelectorAll('a.av-learning-card')||[]){
+      const asset=assets[anchor.getAttribute('href')];
+      if(asset&&!anchor.dataset.landmarkState)mountLandmarkImage(anchor,anchor,'assets/immersive/landmarks/'+asset,'avx-explore-landmark');
+    }
+  };
+  prepare();
+  document.addEventListener('adminerva:experience-mode-change',prepare);
+}else if(publicLike){
   const journey=el('div','avx-world-shell avx-world-shell--illustrated');journey.setAttribute('aria-label',role==='public'?'Explore Adminerva':'Explore public Adminerva tools');journey.append(makeBackdrop());
   const threshold=el('div','avx-threshold');const thresholdCopy=el('div','avx-threshold-copy');
   thresholdCopy.innerHTML=role==='public'

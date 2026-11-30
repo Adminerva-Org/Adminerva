@@ -55,8 +55,27 @@ for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['l
   assert.ok(end,'Complete heading markup: '+kind);
   teacherInternalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/workspace-landmarks.css"><style>body{margin:0}main{padding:12px}*{box-sizing:border-box}</style></head><body data-workspace-experience-role="${role}"><main>${tail.slice(0,end)}</main><script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
 }
+// Studio presentation fixture uses real markup and styles, not live student data,
+// Monaco, Firebase, exam sessions, or project persistence.
+const studioPages=new Map();
+const studioCss=await readFile(resolve(root,'css/playground-workspace.css'),'utf8');
+const compactMarker='/* Compact Studio library:';
+assert.ok(studioCss.includes(compactMarker));
+const previousStudioCss=studioCss.slice(0,studioCss.indexOf(compactMarker));
+for(const role of ['student','guest']){
+  const source=await readFile(resolve(root,role+'-playground.html'),'utf8');
+  const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
+  const inline=source.match(/<style>[\s\S]*?<\/style>/)?.[0];
+  assert.ok(main&&inline,'Actual Studio main and inline layout required');
+  studioPages.set(role,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/playground-workspace.css">${inline}<style>*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.min-h-0{min-height:0}.hidden,[hidden]{display:none!important}</style></head><body data-playground-access="${role}" data-workspace-experience-role="${role}">${main}<script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
+}
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname.startsWith('/__studio/')){
+    const role=pathname.slice('/__studio/'.length).replace(/\.html$/,'');
+    if(!studioPages.has(role)){res.writeHead(404);res.end();return;}
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(studioPages.get(role));return;
+  }
   if(pathname.startsWith('/__teacher-workspace/')){
     const kind=pathname.slice('/__teacher-workspace/'.length).replace(/\.html$/,'');
     if(!teacherInternalPages.has(kind)){res.writeHead(404);res.end();return;}
@@ -98,7 +117,7 @@ async function assess(page,label,viewport){
     const rect=n=>{const r=n.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};};
     const headingRects=headings.map(n=>{const style=getComputedStyle(n);return {text:n.textContent,box:rect(n),scrollWidth:n.scrollWidth,clientWidth:n.clientWidth,scrollHeight:n.scrollHeight,clientHeight:n.clientHeight,clippedX:['hidden','clip'].includes(style.overflowX),clippedY:['hidden','clip'].includes(style.overflowY)};});
     const nav=document.querySelector('#adminerva-public-nav .av-public-shell');
-    const stage=document.querySelector('.avx-world-shell,.avx-canonical-home-hero,.avx-editorial-world');
+    const stage=document.querySelector('.avx-world-shell,.avx-explore-home,.avx-canonical-home-hero,.avx-editorial-world');
     const actions=[...main.querySelectorAll('a[href],button')].filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
     const tiny=actions.filter(n=>{const r=n.getBoundingClientRect();return r.width<24||r.height<24;}).slice(0,8).map(n=>({label:n.getAttribute('aria-label')||n.textContent.trim().slice(0,45),box:rect(n)}));
     return {innerWidth,innerHeight,docWidth:document.documentElement.scrollWidth,bodyWidth:document.body.scrollWidth,headings:headingRects,nav:nav?rect(nav):null,stage:stage?rect(stage):null,tiny,mode:document.documentElement.dataset.adminervaExperience};
@@ -200,6 +219,51 @@ try{
       }
     }finally{await context.close();}
   }
+  // Compare actual Studio presentation before/after the appended CSS.
+  // All active-editor layout boxes must remain identical in these fixtures.
+  for(const [width,height] of [[1280,800],[320,740],[740,360]]){
+    const context=await browser.newContext({viewport:{width,height},reducedMotion:'reduce'});
+    try{
+      const page=await context.newPage();
+      for(const role of studioPages.keys()){
+        let baseline=false;
+        const cssRoute=route=>baseline?route.fulfill({contentType:'text/css',body:previousStudioCss}):route.continue();
+        await page.route('**/css/playground-workspace.css',cssRoute);
+        let priorBoxes=null,priorHeight=null;
+        for(const before of [true,false]){
+          baseline=before;
+          await page.goto(origin+'/__studio/'+role+'.html');
+          await page.evaluate(role=>localStorage.setItem('adminerva:experience-mode:'+role,'full'),role);
+          await page.reload();
+          await page.waitForFunction(()=>document.documentElement.dataset.adminervaExperience==='full');
+          await page.evaluate(()=>document.getElementById('projectHome').classList.remove('hidden'));
+          const hero=page.locator('#projectHome .code-project-hero');
+          const heightNow=(await hero.boundingBox()).height;
+          if(before)priorHeight=heightNow;
+          else{
+            assert.ok(heightNow<=priorHeight+1,'Studio header must not grow');
+            assert.equal(await page.locator('#newCodeProjectBtn').isVisible(),true);
+            assert.ok((await page.locator('#newCodeProjectBtn').boundingBox()).height>=44);
+            const art=await hero.locator('div').first().evaluate(n=>getComputedStyle(n,'::after').backgroundImage);
+            if(width>=900&&height>=550)assert.match(art,/landmarks\/studio\.webp/);
+            else assert.equal(art,'none');
+          }
+          await page.evaluate(()=>{document.getElementById('projectHome').classList.add('hidden');document.getElementById('studioShell').classList.remove('hidden');});
+          const boxes=await page.evaluate(()=>['#studioShell','.studio-project-bar','.studio-tabs','#studioPrimaryActions','#editorPane','#editorContainer','#outputPane'].map(selector=>{
+            const node=document.querySelector(selector);if(!node)throw Error('Missing '+selector);
+            const {width,height}=node.getBoundingClientRect();return [Math.round(width),Math.round(height)];
+          }));
+          if(before)priorBoxes=boxes;else assert.deepEqual(boxes,priorBoxes,'Active editor geometry must remain unchanged');
+        }
+        await page.evaluate(role=>localStorage.setItem('adminerva:experience-mode:'+role,'quick'),role);
+        await page.reload();
+        await page.waitForFunction(()=>document.documentElement.dataset.adminervaExperience==='quick');
+        await page.evaluate(()=>document.getElementById('projectHome').classList.remove('hidden'));
+        assert.equal(await page.locator('#projectHome .code-project-hero>div').first().evaluate(n=>getComputedStyle(n,'::after').backgroundImage),'none');
+        await page.unroute('**/css/playground-workspace.css',cssRoute);
+      }
+    }finally{await context.close();}
+  }
   for(const viewport of dimensions){
     const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},isMobile:viewport.isMobile,hasTouch:viewport.hasTouch,reducedMotion:'reduce'});
     await context.addInitScript(()=>{localStorage.setItem('adminerva:experience-mode:public','full');localStorage.setItem('adminerva:experience-mode:guest','full');});
@@ -213,7 +277,7 @@ try{
       await assess(page,name,viewport);
       if(errors.some(e=>/experience|undefined|null|syntaxerror/i.test(e)))failures.push({label:name,viewport:viewport.name,errors});
       if(viewport.name==='mobile-320'||viewport.name==='tablet-landscape'){
-        const stage=page.locator(name==='public'||name==='guest'?'.avx-world-shell':'.avx-editorial-world');
+        const stage=page.locator(name==='public'?'.avx-world-shell':name==='guest'?'.avx-explore-home':'.avx-editorial-world');
         await stage.screenshot({path:`/tmp/adminerva-${name}-${viewport.name}.png`,animations:'disabled'});
       }
       if(name==='public'){
@@ -224,6 +288,34 @@ try{
         await page.locator('.avx-view-trigger').click();
         await page.getByRole('button',{name:'Full Experience'}).click();
         assert.equal(await page.locator('.avx-world-shell').isVisible(),true);
+      }
+      if(name==='guest'){
+        const destinations=page.locator('#guest-content a.av-learning-card');
+        const routes=['guest-playground.html','guest-practice.html','guest-xml-lab.html','opportunities.html','pulse.html'];
+        assert.equal(await page.locator('.avx-world-shell').count(),0,'No second Explore world');
+        assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),routes);
+        await page.waitForFunction(()=>[...document.querySelectorAll('#guest-content a.av-learning-card')].every(n=>n.dataset.landmarkState==='ready'));
+        assert.equal(await page.locator('#guest-status').isVisible(),true);
+        assert.equal(await page.locator('#guest-content img.avx-explore-landmark:visible').count(),5);
+        await page.locator('#guest-approved').evaluate(n=>{n.href='student-home.html';n.hidden=false;});
+        assert.equal(await page.locator('#guest-approved').isVisible(),true,'Existing approved-workspace action is accessible in Full Experience');
+        await page.locator('.avx-view-trigger').click();
+        await page.getByRole('button',{name:'Quick Mode'}).click();
+        assert.equal(await page.locator('#guest-approved').isVisible(),true);
+        assert.equal(await page.locator('#guest-content img.avx-explore-landmark:visible').count(),0);
+        assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),routes);
+        await page.locator('.avx-view-trigger').click();
+        await page.getByRole('button',{name:'Full Experience'}).click();
+        assert.equal(await page.locator('#guest-content img.avx-explore-landmark:visible').count(),5);
+        assert.equal(await page.locator('#guest-content img.avx-explore-landmark').count(),5);
+        if(viewport.name==='mobile-320'){
+          const fallback=await context.newPage();
+          await fallback.route('**/assets/immersive/landmarks/studio.webp',route=>route.abort());
+          await fallback.goto(origin+'/guest-home.html',{waitUntil:'domcontentloaded'});
+          await fallback.waitForFunction(()=>document.querySelector('#guest-content a[href="guest-playground.html"]')?.dataset.landmarkState==='unavailable');
+          assert.equal(await fallback.locator('#guest-content a[href="guest-playground.html"]').isVisible(),true);
+          await fallback.close();
+        }
       }
       if(name==='opportunities'){
         await page.locator('#opportunity-tools summary').click();
@@ -345,6 +437,7 @@ try{
           await editorialPage.locator('.avx-canonical-home-hero').waitFor();
           await editorialPage.evaluate(async()=>{await import('/js/core/home-content.mjs');});
           const status=editorialPage.locator('.av-home-editorial-empty');
+          await editorialPage.waitForFunction(expected=>document.querySelector('.av-home-editorial-empty')?.dataset.avState===expected,scenario);
           assert.equal(await status.getAttribute('data-av-state'),scenario);
           assert.equal(await status.isVisible(),scenario!=='ready');
           if(scenario!=='ready'){
