@@ -2626,3 +2626,22 @@ body[data-playground-access] .studio-primary-actions .studio-exam-indicator{
     position:fixed;top:auto;left:8px;right:8px;width:auto;max-width:none;z-index:320;
   }
 }
+
+body[data-playground-access] .studio-primary-actions>[hidden],
+body[data-playground-access] .studio-primary-actions>.hidden,
+body[data-playground-access] .studio-ribbon-tabs>button[hidden]{display:none!important}
+body[data-playground-access] .studio-primary-actions #studioPrimaryStop{
+  border-color:#fecaca;color:#b91c1c;background:#fff5f5;
+}
+body[data-playground-access] .studio-primary-actions #studioSubmitAssessment{
+  color:#fff;background:#0f766e;border-color:#0f766e;
+}
+@media(max-width:767px){
+  body[data-playground-access] .studio-mobile-toolbar .studio-primary-actions{flex-wrap:wrap}
+  body[data-playground-access] .studio-mobile-toolbar .studio-primary-actions #autoSaveIndicator{
+    order:10;flex:1 1 100px;min-width:0;
+  }
+  body[data-playground-access] .studio-mobile-toolbar .studio-primary-actions .studio-exam-indicator{
+    max-width:100%;
+  }
+}
