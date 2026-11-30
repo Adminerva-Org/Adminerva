@@ -2080,10 +2080,7 @@ async function findEarlierAssessment(){
         const link=make("a","inline-flex mt-2 text-sm font-bold text-indigo-700 underline",
           "Open School Admin custody review");
         link.href="school-class-records.html?"+new URLSearchParams({
-          offeringId:currentOfferingId,assessmentId:item.assessmentId,
-          // Never arbitrarily choose the first historical section when the
-          // original assessment was deployed to several sections.
-          ...(item.originalSections?.length===1?{originalSection:item.originalSections[0]}:{})
+          offeringId:currentOfferingId,assessmentId:item.assessmentId
         }).toString();
         link.title="Requires an active School Administrator; access is not granted by this link.";
         card.append(link);
