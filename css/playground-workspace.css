@@ -2562,3 +2562,67 @@ body[data-playground-access] #refreshEarlierProjectsBtn{
 body[data-playground-access] #refreshEarlierProjectsBtn:focus-visible{
   outline:3px solid #0e7490;outline-offset:2px;
 }
+
+
+/* Contextual workspace: one live command/status group, moved between the
+   existing desktop views row and mobile editor toolbar without cloning IDs. */
+body[data-playground-access] #activeProjectStorageBadge[hidden],
+body[data-playground-access] [data-exam-restricted],
+body[data-playground-access] [data-context-unavailable],
+body[data-playground-access] .studio-ribbon-panel .hidden,
+body[data-playground-access] #studioToolsPanel>.hidden{display:none!important}
+body[data-playground-access] .studio-primary-actions{
+  display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;
+}
+body[data-playground-access] .studio-primary-actions>button{
+  flex:none;min-height:30px;padding:5px 10px;border:1px solid #bcd4df;
+  border-radius:7px;background:#fff;color:#23485d;font-weight:800;font-size:11px;
+  white-space:nowrap;touch-action:manipulation;
+}
+body[data-playground-access] .studio-primary-actions #runBtn{
+  background:#008f79;border-color:#008f79;color:white;
+}
+body[data-playground-access] .studio-primary-actions>button:disabled{
+  opacity:.55;cursor:not-allowed;
+}
+body[data-playground-access] .studio-primary-actions>button:focus-visible{
+  outline:3px solid #0e7490;outline-offset:2px;
+}
+body[data-playground-access] .studio-primary-actions #autoSaveIndicator{
+  flex:1 1 auto;min-width:0;color:#405e74;font-size:11px;line-height:1.25;
+  white-space:normal;overflow-wrap:anywhere;
+}
+body[data-playground-access] .studio-primary-actions #autoSaveIndicator[data-tone="error"]{color:#b91c1c;font-weight:750}
+body[data-playground-access] .studio-primary-actions #autoSaveIndicator[data-tone="success"]{color:#047857}
+body[data-playground-access] .studio-primary-actions .studio-exam-indicator{
+  flex:none;min-width:0;
+}
+@media(min-width:768px){
+  body[data-playground-access] .studio-tabs>.studio-primary-actions{margin-left:auto;justify-content:flex-end}
+  body[data-playground-access] .studio-tabs>.studio-primary-actions #autoSaveIndicator{
+    flex:0 1 auto;max-width:36vw;min-width:70px;
+  }
+  body[data-playground-access] .studio-tabs:has(>.studio-primary-actions){
+    height:auto!important;min-height:34px!important;max-height:none!important;
+  }
+  body[data-playground-access] .studio-mobile-toolbar[data-primary-fallback="true"]{
+    display:flex;align-items:center;flex:none;padding:3px 8px;border-bottom:1px solid #c5dce6;
+  }
+  body[data-playground-access] .studio-mobile-toolbar #studioMobileFiles,
+  body[data-playground-access] .studio-mobile-toolbar .studio-mobile-pane-switch{display:none}
+}
+@media(max-width:767px){
+  body[data-playground-access] .studio-mobile-toolbar{
+    display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 6px;min-height:0;
+  }
+  body[data-playground-access] .studio-mobile-toolbar .studio-mobile-pane-switch{flex:1 1 auto}
+  body[data-playground-access] .studio-mobile-toolbar .studio-primary-actions{flex:1 1 100%;gap:6px}
+  body[data-playground-access] .studio-mobile-toolbar .studio-primary-actions>button{min-height:36px;padding:5px 10px;font-size:11px}
+  body[data-playground-access] .studio-mobile-toolbar .studio-primary-actions #autoSaveIndicator{font-size:11px}
+  body[data-playground-access] .studio-mobile-toolbar[data-code-view="false"] #studioMobileFiles,
+  body[data-playground-access] .studio-mobile-toolbar[data-code-view="false"] .studio-mobile-pane-switch{display:none}
+  body[data-playground-access] .studio-primary-actions #studioExamIndicator{position:relative}
+  body[data-playground-access] .studio-primary-actions #studioExamIndicatorTooltip{
+    position:fixed;top:auto;left:8px;right:8px;width:auto;max-width:none;z-index:320;
+  }
+}
