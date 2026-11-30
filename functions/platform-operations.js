@@ -37,18 +37,20 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       if(!cluster)fail("failed-precondition","Pattern is no longer in the bounded sample. Refresh before creating an incident.");
       evidence={fingerprint:cluster.key,module:cluster.module,action:cluster.action,errorCode:cluster.errorCode,severity:cluster.severity,observedAccounts:cluster.observedAccounts,observedEvents:cluster.observedEvents,firstAt:cluster.firstAt,lastAt:cluster.lastAt,windowHours:sample.windowHours,truncated:sample.truncated,eventsSampled:sample.eventsSampled};
     }
-    const ref=db.collection(INCIDENTS).doc(),at=now();
+    const ref=evidence?db.doc(INCIDENTS+"/pattern_"+evidence.fingerprint):db.collection(INCIDENTS).doc(),at=now();
     const row={title,description,severity,serviceId,schoolId,source:"manual",
       status:"open",revision:1,createdAt:at,updatedAt:at,createdByUid:uid,...(evidence?{diagnosticEvidence:evidence}:{})};
-    const batch=db.batch();
-    batch.create(ref,row);
-    batch.create(db.collection(INCIDENTS+"/"+ref.id+"/history").doc(),{
-      transition:"created",from:"",to:"open",note:"Manual incident recorded.",at,actorUid:uid
+    await db.runTransaction(async tx=>{
+      const previous=await tx.get(ref);
+      if(previous.exists)fail("failed-precondition","An incident for this diagnostic signature already exists; open or reopen that incident.");
+      tx.create(ref,row);
+      tx.create(db.collection(INCIDENTS+"/"+ref.id+"/history").doc(),{
+        transition:"created",from:"",to:"open",note:"Manual incident recorded.",at,actorUid:uid
+      });
+      tx.create(db.collection("platform_operations_audit").doc(),audit({
+        action:"incident_created",uid,schoolId,resourceId:ref.id,reason:"Manual incident entry"
+      }));
     });
-    batch.create(db.collection("platform_operations_audit").doc(),audit({
-      action:"incident_created",uid,schoolId,resourceId:ref.id,reason:"Manual incident entry"
-    }));
-    await batch.commit();
     return {incident:incidentSummary({id:ref.id,data:()=>row})};
   }
   async function changeIncident(uid,input){
@@ -104,10 +106,10 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      tx.create(db.collection("platform_operations_audit").doc(),audit({action:"service_probes_requested",uid,reason:purpose}));
    });
    const services=await probeServices({db,auth,fetcher,now});
-   const result={at:now(),services};
+   const result={at:now(),startedAt:at,services};
    await db.runTransaction(async tx=>{
      const latest=db.doc("platform_operations/latest_probe"),old=await tx.get(latest);
-     if(Number(old.data()?.at||0)<=result.at)tx.set(latest,result);
+     if(Number(old.data()?.startedAt||0)<=at)tx.set(latest,result);
    });
    return result;
  }
