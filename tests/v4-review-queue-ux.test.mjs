@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {queueMatches,nextUngradedRow,gradeFormFingerprint} from "../js/repo-review/services/review-queue.mjs";
+import {queueMatches,nextUngradedRow,gradeFormFingerprint,initialAssessmentTask,assessmentClassLabel} from "../js/repo-review/services/review-queue.mjs";
 const queue=[
  {row:{studentUid:"a"},search:"alice section a",gradeStatus:"draft",attention:true},
  {row:{studentUid:"b"},search:"bob section a",gradeStatus:"ungraded",attention:false},
@@ -65,4 +65,27 @@ test("revision deadline label updates never remove the persistent date input",()
  const js=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
  assert.match(html,/<span id="gbV4RevisionDueLabel">[^<]*<\/span>\s*<input id="gbV4RevisionDue"/);
  assert.match(js,/if\(!currentTask\.legacyCompatibility&&revisionDue&&revisionDueLabel\)/);
+});
+
+test("class deep links focus an authorized deployment without removing other classes",()=>{
+ const items=[
+  {taskId:"legacy:peta@philip",legacyCompatibility:true,legacyOfferingId:"philip",originalSection:"St. Philip"},
+  {taskId:"legacy:peta@carlo",legacyCompatibility:true,legacyOfferingId:"carlo",originalSection:"St. Carlo"},
+  {taskId:"native",offeringId:"carlo",sectionId:"carlo"}
+ ];
+ assert.equal(initialAssessmentTask(items,"legacy:peta@carlo","philip"),"legacy:peta@carlo");
+ assert.equal(initialAssessmentTask(items,"","philip"),"legacy:peta@philip");
+ assert.equal(initialAssessmentTask(items,"","carlo"),"");
+ assert.equal(initialAssessmentTask(items,"foreign","foreign"),"");
+ assert.equal(assessmentClassLabel(items[0]),"St. Philip");
+ assert.equal(assessmentClassLabel(items[1]),"St. Carlo");
+ assert.equal(assessmentClassLabel({legacyCompatibility:true,legacyOfferingId:"year__term__subject__section-b"}),"section-b");
+ assert.equal(assessmentClassLabel({legacyCompatibility:true,deploymentCount:2}),"Original deployments (2)");
+ assert.equal(items.length,3);
+ const js=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ assert.doesNotMatch(js,/item\.(?:legacyOfferingId|offeringId)===requestedOfferingId/);
+ assert.match(js,/All assessments · all my classes/);
+ assert.match(js,/const classId=currentTask\.legacyOfferingId;/);
+ assert.match(js,/else url\.searchParams\.delete\("offeringId"\)/);
+ assert.match(js,/gbV4Refresh"\)\.addEventListener\("click",[\s\S]*?void loadTasks\(\)/);
 });
