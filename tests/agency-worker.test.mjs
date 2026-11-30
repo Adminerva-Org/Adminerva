@@ -4,7 +4,7 @@ import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
-import {inspectCheckout,callWorker} from "../scripts/agency-worker.mjs";
+import {inspectCheckout,callWorker,prepareWorkspace} from "../scripts/agency-worker.mjs";
 test("real local checkout observation is read-only and reports only allowlisted data",()=>{
  const dir=mkdtempSync(join(tmpdir(),"adminerva-preflight-"));
  const git=(...args)=>execFileSync("git",args,{cwd:dir,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
@@ -25,4 +25,17 @@ test("transport uses fixed destination and does not forward provider or Firebase
   return {ok:true,json:async()=>({result:{state:"claimed"}})};
  }});assert.equal(output.state,"claimed");
  await assert.rejects(callWorker({action:"claim"},{fetchImpl:async()=>({ok:false,json:async()=>({error:{message:"private"}})})}),/rejected or unavailable/);
+});
+
+test("isolated checkout uses pinned cached main, no remote or shared object store, and leaves source untouched",()=>{
+ const root=mkdtempSync(join(tmpdir(),"agency-isolation-")),source=join(root,"source");
+ const git=(cwd,...args)=>execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+ try{
+  git(root,"init","-b","main",source);git(source,"config","user.email","test@example.test");git(source,"config","user.name","Fixture");
+  writeFileSync(join(source,"sample.txt"),"fixture");git(source,"add","sample.txt");git(source,"commit","-m","Fixture");git(source,"remote","add","origin","https://github.com/Adminerva-Org/Adminerva.git");
+  const sha=git(source,"rev-parse","HEAD");git(source,"update-ref","refs/remotes/origin/main",sha);
+  assert.equal(prepareWorkspace(source,"a".repeat(40),{tempRoot:root}).receipt.outcome,"base_mismatch");
+  const result=prepareWorkspace(source,sha,{tempRoot:root});assert.equal(result.receipt.outcome,"prepared");assert.equal(git(result.workspace,"rev-parse","HEAD"),sha);assert.equal(git(result.workspace,"remote"),"");assert.equal(git(result.workspace,"rev-parse","--git-common-dir"),".git");
+  writeFileSync(join(result.workspace,"sample.txt"),"changed");assert.equal(git(source,"status","--porcelain"),"");assert.equal(git(source,"rev-parse","HEAD"),sha);
+ }finally{rmSync(root,{recursive:true,force:true});}
 });

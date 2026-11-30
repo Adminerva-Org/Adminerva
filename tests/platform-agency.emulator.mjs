@@ -79,3 +79,17 @@ test("pause, expiry, revocation and issuing-account authority invalidate worker 
  await call({action:"worker_revoke",id,expectedRevision:5});await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt}),{code:"permission-denied"});
  pair=await call({action:"worker_pair",id,expectedRevision:6});await db.doc("platform_admins/"+auth.uid).update({status:"retired"});await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"permission-denied"});
 });
+
+test("workspace grant requires same-handoff ready preflight, pins base and cannot submit arbitrary data",async()=>{
+ const id=await create(["css"]);await handoff(id);
+ await assert.rejects(call({action:"worker_pair",id,expectedRevision:2,kind:"workspace_prepare"}),{code:"failed-precondition"});
+ let pair=await call({action:"worker_pair",id,expectedRevision:2});
+ await workerCall({action:"claim",credential:pair.credential});
+ await workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt});
+ pair=await call({action:"worker_pair",id,expectedRevision:5,kind:"workspace_prepare"});
+ const claim=await workerCall({action:"claim",credential:pair.credential});assert.equal(claim.kind,"workspace_prepare");assert.equal(claim.baseSha,readyReceipt.cachedMainSha);
+ await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:{outcome:"prepared",baseSha:"c".repeat(40),elapsedMs:10}}),{code:"invalid-argument"});
+ const receipt={outcome:"prepared",baseSha:claim.baseSha,elapsedMs:10};
+ await workerCall({action:"complete",credential:pair.credential,receipt});
+ assert.equal((await taskRef(id).get()).data().status,"handed_off");
+});

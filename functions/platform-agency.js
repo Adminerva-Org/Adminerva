@@ -1,6 +1,6 @@
 "use strict";
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const {PAIR_MS,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const {PAIR_MS,WORKER_KINDS,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -70,7 +70,7 @@ function checkPrerequisites(rows){
 function checkConflicts(task,rows){
  if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false,workerPreflight:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false,workerPreflight:true,workspacePreparation:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -93,7 +93,7 @@ function transition(task,input,verifiedEvidence=null){
  const next={...task,revision:task.revision+1};
  if(action==="handoff"){
    if(input.sanitized!==true)deny("invalid-argument","Confirm the task contains only approved public or sanitized development context.");
-   next.status="handed_off";next.worker=null;next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output||task.handoffContext?.previousOutput||null,returnStatus:task.status}:null;next.output=null;next.decision=null;
+   next.status="handed_off";next.worker=null;next.preflight=null;next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output||task.handoffContext?.previousOutput||null,returnStatus:task.status}:null;next.output=null;next.decision=null;
  }else if(action==="import"){
    if(input.handoffRevision!==task.handoffRevision)deny("failed-precondition","Result belongs to a different handoff.");
    if(input.sanitized!==true)deny("invalid-argument","Confirm the result contains no private records or secrets.");
@@ -154,8 +154,11 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        if(action==="worker_pair"){
          if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
          if(["paired","claimed"].includes(state))deny("failed-precondition","Revoke the existing worker credential first.");
-         next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind:"git_preflight",pairedAt:time,expiresAt:time+PAIR_MS}};
-         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,expiresAt:next.worker.expiresAt});
+         const kind=input.kind??"git_preflight";if(!WORKER_KINDS.includes(kind))deny("invalid-argument","Unsupported worker mode.");
+         const baseSha=kind==="workspace_prepare"?task.preflight?.cachedMainSha:null;
+         if(kind==="workspace_prepare"&&(!task.preflight||task.preflight.handoffRevision!==task.handoffRevision||task.preflight.outcome!=="ready"||! /^[a-f0-9]{40}$/.test(baseSha||"")))deny("failed-precondition","A successful preflight for this handoff is required.");
+         next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind,baseSha,pairedAt:time,expiresAt:time+PAIR_MS}};
+         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind,baseSha,expiresAt:next.worker.expiresAt});
        }else{
          if(!["paired","claimed","expired"].includes(state))deny("failed-precondition","No outstanding worker grant.");
          next={...task,worker:{...task.worker,state:"revoked",revokedAt:time}};tx.delete(ref.collection("worker_grants").doc("current"));

@@ -3,7 +3,8 @@
 // Credentials are scoped to one task and one handoff, stored only as hashes.
 const {randomBytes,randomUUID,createHash,timingSafeEqual}=require("node:crypto");
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const PAIR_MS=5*60*1000,RUN_MS=60*1000;
+const PAIR_MS=5*60*1000,RUN_MS=60*1000,WORKSPACE_MS=120*1000;
+const WORKER_KINDS=["git_preflight","workspace_prepare"];
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/;
@@ -26,7 +27,11 @@ function workerState(w,now){
  if(w.state==="claimed"&&now>=w.runDeadline)return "expired";
  return w.state;
 }
-function receipt(input){
+function receipt(input,kind="git_preflight",baseSha=null){
+ if(kind==="workspace_prepare"){
+   if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["outcome","baseSha","elapsedMs"].includes(k))||!["prepared","preflight_required","base_mismatch","workspace_failed"].includes(input.outcome)||input.baseSha!==baseSha||!SHA.test(baseSha||"")||!Number.isSafeInteger(input.elapsedMs)||input.elapsedMs<0||input.elapsedMs>90000)deny("invalid-argument","Invalid workspace receipt.");
+   return {outcome:input.outcome,baseSha:input.baseSha,elapsedMs:input.elapsedMs};
+ }
  const allowed=["outcome","headSha","cachedMainSha","clean","onMain","elapsedMs"];
  if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)))deny("invalid-argument","Invalid preflight receipt.");
  const outcomes=["ready","dirty_checkout","wrong_repository","no_cached_main","unsupported_git_config","git_failed"];
@@ -57,7 +62,7 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
    if(!user||user.uid!==initial.actorUid||user.disabled||!user.emailVerified)deny("permission-denied","Worker authorization is no longer available.");
    const authority=await platformAuthority({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
    if(!authority.platformAdmin)deny("permission-denied","Worker authorization is no longer available.");
-   const result=action==="complete"?receipt(input.receipt):null;
+   const result=action==="complete"?receipt(input.receipt,initial.kind,initial.baseSha):null;
    return db.runTransaction(async tx=>{
      const [snapshot,grantSnapshot,ctl,admin]=await Promise.all([tx.get(ref),tx.get(grantRef),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid))]);
      if(authority.authoritySource==="platform_admin_grant"&&(!admin.exists||admin.data().status!=="active"||admin.data().role!=="platform_admin"))deny("permission-denied","Worker authorization is no longer available.");
@@ -69,15 +74,16 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
      let next;
      if(action==="claim"){
        if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
-       if(state!=="paired"||w.expiresAt-time<RUN_MS)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
-       next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+RUN_MS)}};
+       const duration=w.kind==="workspace_prepare"?WORKSPACE_MS:RUN_MS;
+       if(state!=="paired"||w.expiresAt-time<duration)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
+       next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+duration)}};
      }else{
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");
-       next={...task,worker:{...w,state:"completed",completedAt:time,receipt:result,provenance:"capability_authenticated_worker_report"}};
+       next={...task,worker:{...w,state:"completed",completedAt:time,receipt:result,provenance:"capability_authenticated_worker_report"},...(w.kind==="git_preflight"?{preflight:{...result,handoffRevision:task.handoffRevision}}:{})};
      }
      writeWorkerRevision({tx,db,ref,task,next,action:"worker_"+action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
-     return {state:next.worker.state,revision:next.revision,...(action==="claim"?{runDeadline:next.worker.runDeadline,kind:"git_preflight",additionalAiBudgetPhp:0}:{})};
+     return {state:next.worker.state,revision:next.revision,...(action==="claim"?{runDeadline:next.worker.runDeadline,kind:next.worker.kind,...(next.worker.kind==="workspace_prepare"?{baseSha:next.worker.baseSha}:{}),additionalAiBudgetPhp:0}:{})};
    });
  };
 }
-module.exports={PAIR_MS,RUN_MS,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
+module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,WORKER_KINDS,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
