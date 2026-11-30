@@ -241,6 +241,7 @@ async function load(){
     showCustodyOfferings();
     if(deepLinkAssessment&&!el("cro-legacy-id").value){
       el("cro-legacy-id").value=deepLinkAssessment;
+      originalSearch.value=deepLinkAssessment;
       el("cro-legacy-section").value=deepLinkSection;
       if(records.some(row=>row.offeringId===deepLinkOfferingId))
         custodyOffering.value=deepLinkOfferingId;
@@ -351,6 +352,39 @@ function renderRecoveryClasses(result){
   }
   syncMultiApproval();
 }
+function renderExactOriginal(result){
+  originalSearchResults.replaceChildren();
+  el("cro-legacy-id").value=result.assessmentId;
+  const card=node("article","rounded-lg border border-indigo-200 bg-white p-3");
+  card.append(node("strong","text-sm",result.title||"Original assessment"),
+    node("p","text-xs text-slate-600 mt-1","Original ID: "+result.assessmentId),
+    node("p","text-xs text-slate-600",
+      "Original owner UID: "+(result.originalOwnerUid||"Not recorded")+
+      " · source field: "+result.ownerField),
+    node("p","text-xs text-slate-600",
+      "Saved grades: "+result.gradeCount+" ("+result.publishedCount+
+      " published, "+result.unpublishedCount+" unpublished) · evidence: "+result.evidenceCount+
+      (result.countsTruncated?" · partial counts":"")));
+  if(result.ownerMatchesSignedInAdmin)
+    card.append(node("p","text-xs text-indigo-800 mt-1",
+      "The original owner UID matches this login. You may use the original-owner historical assessment import; no custody reassignment is required."));
+  if(result.originalOwnerNeedsReconciliation)
+    card.append(node("p","text-xs text-amber-800 mt-1",
+      "This issued historical source has a different recorded owner. A school-verified class/roster and independent approval are required to link its grades."));
+  const verify=node("button","cro-btn mt-2","Match to official classes");
+  verify.type="button";
+  verify.addEventListener("click",()=>{
+    if(custodyBusy)return;
+    if(!custodyOffering.value){
+      originalSearchStatus.textContent="Select a destination class to verify student identities; the original source has already been found.";
+      custodyOffering.focus();return;
+    }
+    el("cro-legacy-section").value=result.originalSections?.length===1?result.originalSections[0]:"";
+    el("cro-legacy-find-classes").click();
+  });
+  card.append(verify);
+  originalSearchResults.append(card);
+}
 function renderOriginalSources(result){
   originalSearchResults.replaceChildren();
   for(const source of result.candidates||[]){
@@ -377,20 +411,31 @@ function renderOriginalSources(result){
 }
 originalSearchButton.addEventListener("click",()=>void(async()=>{
   if(custodyBusy)return;
-  if(!custodyOffering.value){
-    originalSearchStatus.textContent="Choose the destination class first.";custodyOffering.focus();return;
-  }
   const query=originalSearch.value.trim();
   if(query.length<2){
-    originalSearchStatus.textContent="Enter at least two characters of the original assessment title.";originalSearch.focus();return;
+    originalSearchStatus.textContent="Enter the assessment title or exact Firestore ID.";originalSearch.focus();return;
+  }
+  const exactId=/^id:\\s*([A-Za-z0-9_-]{1,128})$/i.exec(query)?.[1]||
+    (/^[A-Za-z0-9]{20}$/.test(query)?query:"");
+  if(!exactId&&!custodyOffering.value){
+    originalSearchStatus.textContent="Select a destination class for title search, or enter the exact assessment ID to inspect without a class.";
+    custodyOffering.focus();return;
   }
   resetCustody();const generation=custodyGeneration;setCustodyBusy(true);
   originalSearchResults.replaceChildren();originalSearchStatus.textContent="Matching original grade evidence…";
   try{
-    const result=await scoped("find_legacy_custody_sources",{offeringId:custodyOffering.value,query});
-    if(generation!==custodyGeneration)return;
-    renderOriginalSources(result);
-    originalSearchStatus.textContent=(result.candidates||[]).length+" verified source candidate(s). Select one to verify against the official classes.";
+    if(exactId){
+      const result=await scoped("inspect_legacy_custody_source",{assessmentId:exactId});
+      if(generation!==custodyGeneration)return;
+      renderExactOriginal(result);
+      originalSearchStatus.textContent="Original assessment verified by exact ID. Student grades and evidence remain in their original records.";
+    }else{
+      const result=await scoped("find_legacy_custody_sources",{offeringId:custodyOffering.value,query});
+      if(generation!==custodyGeneration)return;
+      renderOriginalSources(result);
+      originalSearchStatus.textContent=(result.candidates||[]).length+
+        " original source candidate(s). Linking still requires verified class identity and custody.";
+    }
   }catch(error){
     if(generation===custodyGeneration)originalSearchStatus.textContent=error?.message||"Original grade-backed source search unavailable.";
   }finally{setCustodyBusy(false);}

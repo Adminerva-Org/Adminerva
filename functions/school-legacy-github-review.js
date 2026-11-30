@@ -11,7 +11,7 @@
 const {createHash}=require("node:crypto");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
-const {authorizedTeacherCustody,validCustody,custodySectionMatches,custodyMaximum,verifiedOriginalMaximum}=require("./school-legacy-custody.js");
+const {authorizedTeacherCustody,validCustody,originalOwnerUid,custodySectionMatches,custodyMaximum,verifiedOriginalMaximum}=require("./school-legacy-custody.js");
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const hash=(...items)=>createHash("sha256").update(JSON.stringify(items)).digest("hex");
@@ -115,7 +115,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
    if(!task.exists)deny("not-found","Original historical assessment not found.");
    const taskData=task.data();
    if(taskData.schoolId&&taskData.schoolId!==ctx.schoolId)deny("permission-denied","Original assessment is outside the selected school.");
-   const isOwner=taskData.ownerUid===ctx.uid;
+   const isOwner=originalOwnerUid(taskData)===ctx.uid;
    const legacyOfferingId=String(input.legacyOfferingId||"");
    const custody=!isOwner&&legacyOfferingId?await authorizedTeacherCustody({
      db,schoolId:ctx.schoolId,teacherUid:ctx.uid,assessmentId:id,
@@ -479,7 +479,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        const sourceUnchanged=freshTask.exists&&(!freshTask.data().schoolId||freshTask.data().schoolId===ctx.schoolId)&&
          freshTask.data().evalCriteria===taskData.evalCriteria&&
          (custody?custodyMaximum(freshTask.data(),freshCustody?.data()):Number(freshTask.data().maxScore||20))===total;
-       const ownerActive=sourceUnchanged&&isOwner&&freshTask.data().ownerUid===ctx.uid&&freshImport.exists&&
+       const ownerActive=sourceUnchanged&&isOwner&&originalOwnerUid(freshTask.data())===ctx.uid&&freshImport.exists&&
          freshImport.data().schoolId===ctx.schoolId&&freshImport.data().ownerUid===ctx.uid&&freshImport.data().legacyImport?.assessmentId===id;
        const approved=sourceUnchanged&&!!custody&&validCustody(freshCustody?.exists?freshCustody.data():null,{
          schoolId:ctx.schoolId,assessmentId:id,offeringId:legacyOfferingId,teacherUid:ctx.uid,task:freshTask.data(),section:original.section
@@ -620,7 +620,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      const sourceUnchanged=freshTask.exists&&
        freshTask.data().evalCriteria===taskData.evalCriteria&&
        (custody?custodyMaximum(freshTask.data(),freshCustody?.data()):Number(freshTask.data().maxScore||20))===total;
-     const ownerActive=sourceUnchanged&&isOwner&&freshTask.data().ownerUid===ctx.uid&&
+     const ownerActive=sourceUnchanged&&isOwner&&originalOwnerUid(freshTask.data())===ctx.uid&&
        freshImport.exists&&freshImport.data().schoolId===ctx.schoolId&&
        freshImport.data().ownerUid===ctx.uid&&freshImport.data().legacyImport?.assessmentId===id;
      const approvedCustody=sourceUnchanged&&!!custody&&

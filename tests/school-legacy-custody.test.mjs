@@ -205,3 +205,31 @@ test("multi-class recovery with overlapping canonical people blocks both classes
  assert.equal(result[3].status,"maximum_reconciliation_required");
  assert.ok(result.every(row=>!("matchedPersonIds" in row)));
 });
+
+test("issued teacher-owned pre-V4 source needs independent verified grade/roster custody proof",()=>{
+ const {originalOwnerUid,historicalCustodianRecord,validCustody,custodySourceDigest}=
+   require("../functions/school-legacy-custody.js");
+ const source={title:"Q3 Mini PETA 1 — Mobile App UI Prototype",ownerUID:"original-legacy-owner",
+   subject:"Computer Programming",maxScore:20,targetSections:["Original Class"]};
+ assert.equal(originalOwnerUid(source),"original-legacy-owner");
+ assert.equal(historicalCustodianRecord(source),false);
+ assert.equal(originalOwnerUid({...source,ownerUid:"other-owner"}),null,
+   "conflicting original owner fields must fail closed");
+ const scope={schoolId:"mcs-manila",assessmentId:"original-mp1",offeringId:"q3-offering",teacherUid:"current-teacher",task:source};
+ const grant={
+   status:"active",schoolId:scope.schoolId,assessmentId:scope.assessmentId,offeringId:scope.offeringId,
+   teacherUid:scope.teacherUid,reviewedBySchoolAdminUid:"independent-admin",
+   originalOwnerUid:"original-legacy-owner",originalTitle:source.title,originalSubject:source.subject,
+   originalSection:"Original Class",sectionProof:"original_deployed_section",
+   originalMaxScore:20,sourceDigest:custodySourceDigest(source),
+   verifiedLegacyStudentIds:["legacy-s1","legacy-s2"],verifiedPersonCount:2,
+   ownershipProof:"verified_original_roster_grades"
+ };
+ assert.equal(validCustody(grant,scope),true);
+ assert.equal(validCustody({...grant,ownershipProof:undefined},scope),false,
+   "a teacher-owned original cannot receive ordinary legacy-custodian delegation");
+ assert.equal(validCustody({...grant,verifiedPersonCount:1},scope),false);
+ assert.equal(validCustody({...grant,reviewedBySchoolAdminUid:scope.teacherUid},scope),false);
+ assert.equal(validCustody(grant,{...scope,task:{...source,ownerUID:"another-owner"}}),false);
+ assert.equal(validCustody(grant,{...scope,schoolId:"another-school"}),false);
+});
