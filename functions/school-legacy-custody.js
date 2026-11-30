@@ -34,12 +34,19 @@ function custodySourceDigest(task){
    String(task?.submissionSource||""),String(task?.ownershipBasis||"")
  ])).digest("hex");
 }
+function originalOwnerUid(task){
+  if(!task)return null;
+  const canonical=typeof task.ownerUid==="string"?task.ownerUid.trim():"";
+  const old=typeof task.ownerUID==="string"?task.ownerUID.trim():"";
+  if(canonical&&old&&canonical!==old)return null;
+  return canonical||old;
+}
 function historicalCustodianRecord(task){
   // Delegate only unattributed early sources or records explicitly marked
   // as administrator-held custody. Ordinary teacher-private preparations
   // must never be reassigned through this administrative recovery route.
-  return !!task&&(task.ownerUid===undefined||task.ownerUid===null||task.ownerUid===""||
-    String(task.ownershipBasis||"").startsWith("legacy-administrator-custody"));
+  if(!task||originalOwnerUid(task)===null)return false;
+  return !originalOwnerUid(task)||String(task.ownershipBasis||"").startsWith("legacy-administrator-custody");
 }
 // Never infer a maximum from the highest awarded mark or a default of 20.
 function missingOriginalMaximum(task){
@@ -85,8 +92,12 @@ function validCustody(grant,{schoolId,assessmentId,offeringId,teacherUid,task,se
     grant.assessmentId!==assessmentId||grant.offeringId!==offeringId||
     grant.teacherUid!==teacherUid||!validId(teacherUid)||
     !grant.reviewedBySchoolAdminUid||grant.reviewedBySchoolAdminUid===teacherUid||
-    !task||!historicalCustodianRecord(task)||(task.schoolId&&task.schoolId!==schoolId)||
-    grant.originalOwnerUid!==String(task.ownerUid||"")||
+    !task||originalOwnerUid(task)===null||
+    !(historicalCustodianRecord(task)||
+      grant.ownershipProof==="verified_original_roster_grades"&&
+      Number.isInteger(grant.verifiedPersonCount)&&grant.verifiedPersonCount>=2)||
+    (task.schoolId&&task.schoolId!==schoolId)||
+    grant.originalOwnerUid!==String(originalOwnerUid(task)||"")||
     grant.originalTitle!==String(task.title||"")||
     !validMaximum(grant.originalMaxScore)||
     Number(grant.originalMaxScore)!==custodyMaximum(task,grant)||
@@ -122,4 +133,4 @@ async function authorizedTeacherCustody({db,schoolId,teacherUid,assessmentId,off
    return null;
  return {ref:doc.ref,grant};
 }
-module.exports={custodyId,custodyRef,validCustody,authorizedTeacherCustody,originalSections,normalized,historicalCustodianRecord,custodySourceDigest,identityOnlyCustody,custodySectionMatches,verifiedOriginalMaximum,custodyMaximum};
+module.exports={custodyId,custodyRef,validCustody,authorizedTeacherCustody,originalSections,normalized,originalOwnerUid,historicalCustodianRecord,custodySourceDigest,identityOnlyCustody,custodySectionMatches,verifiedOriginalMaximum,custodyMaximum};
