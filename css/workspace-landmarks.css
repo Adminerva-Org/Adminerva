@@ -56,3 +56,21 @@ html[data-adminerva-experience="full"] .av-workspace-landmark-dark{
 @media(max-width:1023px){
   .av-workspace-landmark-row>[data-workspace-landmark]{flex-basis:auto;width:100%}
 }
+
+/* Administrative productivity headers: presentation only, independent of mode. */
+body[data-workspace-experience-role="admin"] main>header.av-workspace-landmark-dark{padding:clamp(.75rem,1.3vw,1rem);border-radius:1rem}
+body[data-workspace-experience-role="admin"] [data-workspace-landmark] h1{font-size:clamp(1.25rem,2vw,1.6rem);line-height:1.25;margin-top:.2rem}
+body[data-workspace-experience-role="admin"] [data-workspace-landmark]>p{margin-block-start:.3rem}
+body[data-workspace-experience-role="admin"] .av-workspace-landmark-row{gap:.65rem}
+@media(min-width:480px){
+  html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]{padding-inline-end:64px}
+  html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]::after{width:56px;max-height:64px;inset-block-start:0;inset-block-end:auto;height:100%}
+}
+@media(max-height:480px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]{padding-inline-end:0}
+  html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]::after{display:none}
+}
+@media print, (forced-colors:active){
+  html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]{padding-inline-end:0!important}
+  html[data-adminerva-experience="full"] body[data-workspace-experience-role="admin"] [data-workspace-landmark]::after{display:none!important}
+}
