@@ -1255,7 +1255,7 @@ html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state
 html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{
   content:"";display:block;flex:0 0 32px;width:32px;height:32px;
   background:var(--av-state-art,none) center/contain no-repeat;
-  pointer-events:none;
+  pointer-events:none;transition:none!important;animation:none!important;
 }
 [data-av-state="loading"]{--av-state-art:url("../assets/immersive/states/loading.svg")}
 [data-av-state="empty"]{--av-state-art:url("../assets/immersive/states/empty.svg")}

@@ -437,7 +437,12 @@ try{
           await statusLine.evaluate(async(node,{state,message})=>{const {setApplicationState}=await import('/js/core/application-state.mjs');setApplicationState(node,state,message);},{state,message});
           assert.equal(await statusLine.textContent(),message);
           assert.equal(await statusLine.getAttribute('data-av-state'),state);
-          assert.match(await statusLine.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+state+'\\.svg'));
+          if(viewport.width<480||viewport.height<=480){
+            assert.equal(await statusLine.evaluate(n=>getComputedStyle(n,'::before').display),'none');
+          }else{
+            await page.waitForFunction(expected=>{const n=document.getElementById('adminOverviewStatus');return n?.dataset.avState===expected&&getComputedStyle(n,'::before').backgroundImage.includes('/states/'+expected+'.svg');},state);
+            assert.match(await statusLine.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+state+'\\.svg'));
+          }
         }
         assert.ok(await statusLine.isVisible());
         const links=page.locator('a[data-operations-landmark]');
