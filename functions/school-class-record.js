@@ -16,7 +16,7 @@ const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,validOrigin}=require("./school-class-record-historical.js");
-const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
+const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,originalOwnerUid,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
 const {findGradeBackedOriginalSources}=require("./school-legacy-source-discovery.js");
@@ -49,7 +49,7 @@ function exactAssessmentSearchId(query){
   return id;
 }
 async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,rosterSize}){
-  if(!validOrigin(task,schoolId)||!historicalCustodianRecord(task)||!rosterSize||
+  if(!validOrigin(task,schoolId)||originalOwnerUid(task)===null||!rosterSize||
      !identities.size||identities.size>350)return null;
   const sections=historicalSections(task);
   const identityOnly=sections.length===0;
@@ -95,7 +95,7 @@ async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,r
   }else if(!verified.length)return null;
   return {assessmentId,sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",title:String(task.title||"Historical assessment").slice(0,160),
     subject:String(task.subject||"").slice(0,120),originalSections:verified.slice(0,12),
-    originalOwnerStatus:task.ownerUid?"different_account":"owner_not_recorded",
+    originalOwnerStatus:originalOwnerUid(task)?"different_account":"owner_not_recorded",
     maximum:Number.isFinite(Number(task.maxScore))&&Number(task.maxScore)>0?Number(task.maxScore):null,
     status:"ownership_review_required",canLink:false,canGrade:false};
 }
@@ -107,7 +107,7 @@ function canDiscloseAssessmentSource(scope,data,schoolId,uid){
   if(scope==="imported_blueprint")
     return data.schoolId===schoolId&&data.ownerUid===uid;
   if(scope==="original_assessment")
-    return data.ownerUid===uid&&validOrigin(data,schoolId);
+    return originalOwnerUid(data)===uid&&validOrigin(data,schoolId);
   return false;
 }
 
@@ -845,10 +845,14 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
     }
     async function ownedLegacyPersonalizedAssessments(sectionName){
       if(!sectionName||!(await legacyBridgeAllowed()))return [];
-      const snap=await db.collection("assessments").where("ownerUid","==",ctx.uid).limit(201).get();
-      if(snap.size===201)
+      const [modern,early]=await Promise.all([
+        db.collection("assessments").where("ownerUid","==",ctx.uid).limit(201).get(),
+        db.collection("assessments").where("ownerUID","==",ctx.uid).limit(201).get()
+      ]);
+      if(modern.size===201||early.size===201)
         deny("resource-exhausted","Your legacy assessment library requires pagination before all Personalized assessments can be shown.");
-      return snap.docs.map(doc=>({id:doc.id,...doc.data()})).filter(task=>{
+      const owned=[...new Map([...modern.docs,...early.docs].map(doc=>[doc.id,doc])).values()];
+      return owned.map(doc=>({id:doc.id,...doc.data()})).filter(task=>{
         const assigned=new Set([
           ...(Array.isArray(task.sectionIds)?task.sectionIds:[]),
           ...(Array.isArray(task.deployments)?task.deployments.map(item=>item?.section):[])
@@ -880,11 +884,16 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         availableCount:0,sectionReviewCount:0,subjectReviewCount:0,subjectMismatchCount:0,
         noSectionCount:0,invalidScoreCount:0,originMismatchCount:0};
       if(!stats.supported)return {items:[],stats};
-      const snap=await db.collection("assessments").where("ownerUid","==",ctx.uid).limit(501).get();
-      if(snap.size===501)
+      const [modern,early]=await Promise.all([
+        db.collection("assessments").where("ownerUid","==",ctx.uid).limit(501).get(),
+        db.collection("assessments").where("ownerUID","==",ctx.uid).limit(501).get()
+      ]);
+      if(modern.size===501||early.size===501)
         deny("resource-exhausted","Historical assessment library exceeds the bounded picker capacity.");
-      stats.ownedCount=snap.size;
-      const candidates=new Map(snap.docs.map(doc=>[doc.id,{doc,custodyGrant:null}]));
+      const owned=[...new Map([...modern.docs,...early.docs].map(doc=>[doc.id,doc])).values()];
+      stats.ownedCount=owned.length;
+      const candidates=new Map(owned.filter(doc=>originalOwnerUid(doc.data())===ctx.uid)
+        .map(doc=>[doc.id,{doc,custodyGrant:null}]));
       const delegations=await db.collection(prefix+"legacy_assessment_custody")
         .where("teacherUid","==",ctx.uid).limit(51).get();
       if(delegations.size>=51)deny("resource-exhausted","Legacy custody approvals need pagination.");
@@ -1282,8 +1291,10 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         db.collection(prefix+"assessments").where("ownerUid","==",ctx.uid).limit(max).get(),
         db.collection(prefix+"assessments").where("reviewerUid","==",ctx.uid).limit(max).get(),
         db.collection(prefix+"assessment_blueprints").where("ownerUid","==",ctx.uid).limit(max).get(),
-        ...(historicalAllowed?
-          [db.collection("assessments").where("ownerUid","==",ctx.uid).limit(max).get()]:[])
+        ...(historicalAllowed?[
+          db.collection("assessments").where("ownerUid","==",ctx.uid).limit(max).get(),
+          db.collection("assessments").where("ownerUID","==",ctx.uid).limit(max).get()
+        ]:[])
       ];
       const sources=await Promise.all(queries);
       if(sources.some(snapshot=>snapshot.size>=max))
@@ -1326,7 +1337,9 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         add("imported_blueprint",doc,data);
       }
       if(historicalAllowed){
-        for(const doc of sources[3].docs){
+        const originals=new Map(sources.slice(3).flatMap(page=>page.docs)
+          .map(doc=>[doc.id,doc]));
+        for(const doc of originals.values()){
           const data=doc.data();
           if(!canDiscloseAssessmentSource("original_assessment",data,ctx.schoolId,ctx.uid))continue;
           counts.originalAssessments++;
