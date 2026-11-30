@@ -6,7 +6,7 @@
  */
 const {SCHOOL_ID}=require("./legacy-student-identity.js");
 const {validOrigin}=require("./school-class-record-historical.js");
-const {historicalCustodianRecord,originalSections}=require("./school-legacy-custody.js");
+const {historicalCustodianRecord,originalOwnerUid,originalSections}=require("./school-legacy-custody.js");
 const {TenantAccessError}=require("./tenant-access.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const validId=value=>typeof value==="string"&&value.length>0&&value.length<=220&&
@@ -70,13 +70,15 @@ async function findGradeBackedOriginalSources({db,schoolId,titleQuery,identities
    const doc=await db.doc("assessments/"+assessmentId).get();
    if(!doc.exists){missingOriginalCount++;continue;}
    const task=doc.data();
-   if(!validOrigin(task,schoolId)||!historicalCustodianRecord(task)||
-      task.ownerUid===currentTeacherUid||!matchesOriginalTitle(term,task.title)||
+   // A previously issued/graded teacher-owned original is discoverable too;
+   // the caller still cannot read or edit any score without an audited grant.
+   if(!validOrigin(task,schoolId)||originalOwnerUid(task)===null||
+      originalOwnerUid(task)===currentTeacherUid||!matchesOriginalTitle(term,task.title)||
       task.schemaVersion===3||task.submissionSource==="studio"||task.assessmentFormat==="studio_code")continue;
    candidates.push({assessmentId,title:String(task.title||"").trim().slice(0,160),
      subject:String(task.subject||"").slice(0,120),originalSections:originalSections(task).slice(0,40),
      verifiedPeople:members.size,requiredPeople:required,
-     originalOwnerStatus:task.ownerUid?"administrator_custody":"owner_not_recorded",task});
+     originalOwnerStatus:originalOwnerUid(task)?historicalCustodianRecord(task)?"administrator_custody":"issued_teacher_owned_original":"owner_not_recorded",task});
  }
  return {candidates:candidates.slice(0,20),missingOriginalCount,checkedGradeRows};
 }
