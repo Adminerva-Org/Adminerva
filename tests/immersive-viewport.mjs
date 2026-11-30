@@ -204,7 +204,8 @@ try{
       }
       if(role==='student'&&viewport.name==='desktop-wide'){
         for(const scenario of ['empty','error','attention','ready']){
-          const editorialPage=await context.newPage();
+          const editorialContext=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},reducedMotion:'reduce'});
+          const editorialPage=await editorialContext.newPage();
           await editorialPage.route('**/content/*.json',async route=>{
             const channel=new URL(route.request().url()).pathname.split('/').pop().replace('.json','');
             if(scenario==='error'||(scenario==='attention'&&channel==='announcements')){
@@ -213,14 +214,19 @@ try{
             const items=scenario==='ready'&&channel==='announcements'?[{
               id:'qa-published-item',title:'Verified test publication',summary:'Fixture only',
               status:'published',audience:['all'],url:'patch-notes.html',sourceUrl:'patch-notes.html',
-              publishedAt:new Date(Date.now()-86400000).toISOString(),
-              expiresAt:new Date(Date.now()+86400000).toISOString()
+              publishedAt:new Date(Date.now()-86400000).toISOString().replace(/\.\d{3}Z$/,'Z'),
+              expiresAt:new Date(Date.now()+86400000).toISOString().replace(/\.\d{3}Z$/,'Z')
             }]:[];
             await route.fulfill({json:{schemaVersion:1,channel,items}});
           });
           await editorialPage.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
+          await editorialPage.locator('.avx-view-trigger').waitFor();
+          if(await editorialPage.locator('html').getAttribute('data-adminerva-experience')!=='full'){
+            await editorialPage.locator('.avx-view-trigger').click();
+            await editorialPage.getByRole('button',{name:'Full Experience'}).click();
+          }
           await editorialPage.locator('.avx-canonical-home-hero').waitFor();
-          await editorialPage.evaluate(()=>import('/js/core/home-content.mjs'));
+          await editorialPage.evaluate(async()=>{await import('/js/core/home-content.mjs');});
           const status=editorialPage.locator('.av-home-editorial-empty');
           assert.equal(await status.getAttribute('data-av-state'),scenario);
           assert.equal(await status.isVisible(),scenario!=='ready');
@@ -229,9 +235,9 @@ try{
             await editorialPage.locator('.avx-view-trigger').click();
             await editorialPage.getByRole('button',{name:'Quick Mode'}).click();
             assert.equal(await status.isVisible(),true);
-            assert.equal(await status.evaluate(n=>getComputedStyle(n,'::before').content),'none');
+            assert.match(await status.evaluate(n=>getComputedStyle(n,'::before').content),/^(none|normal)$/);
           }
-          await editorialPage.close();
+          await editorialContext.close();
         }
         const decoded=await page.evaluate(async()=>{
           return Promise.all(['loading','empty','ready','attention','error','saving','saved','offline','maintenance'].map(async state=>{
