@@ -485,6 +485,13 @@ test("grade-backed search finds an ownerless original Mini PETA #1 despite other
  const identities=new Map([["s1","p1"],["s2","p2"],["s3","p3"]]);
  const found=await findGradeBackedOriginalSources({db,schoolId,titleQuery:"Mini PETA 1",identities,rosterSize:6,currentTeacherUid:"teacher1"});
  assert.deepEqual(found.candidates.map(row=>row.assessmentId),["legacy-mini-one"]);
+ const adminFound=await findGradeBackedOriginalSources({db,schoolId,
+   titleQuery:"Mini PETA 1",identities,rosterSize:6,currentTeacherUid:"teacher1",
+   allowVerifiedTeacherOwned:true});
+ assert.deepEqual(adminFound.candidates.map(row=>row.assessmentId).sort(),["legacy-mini-one","legacy-private"]);
+ assert.equal(adminFound.candidates.find(row=>row.assessmentId==="legacy-private").originalOwnerStatus,
+   "issued_teacher_owned_original");
+
  assert.equal(found.candidates[0].verifiedPeople,3);
  assert.equal(found.candidates[0].originalOwnerStatus,"owner_not_recorded");
  assert.equal(found.missingOriginalCount,1);
@@ -510,4 +517,21 @@ test("original grade-backed search is wired into both teacher Class Record and S
  assert.match(ui,/find_legacy_custody_sources/);
  assert.match(html,/id="cro-legacy-search-title"/);
  assert.match(html,/id="cro-legacy-search-results"/);
+});
+
+test("exact original ID can be inspected without a Primary Teacher or source-title match",()=>{
+ const {readFileSync}=require("node:fs");
+ const backend=readFileSync("functions/school-class-record-admin.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ const markup=readFileSync("school-class-records.html","utf8");
+ assert.match(backend,/input\.action==="inspect_legacy_custody_source"/);
+ assert.match(backend,/db\.doc\("assessments\/"\+assessmentId\)\.get\(\)/);
+ assert.match(backend,/ownerMatchesSignedInAdmin/);
+ assert.match(backend,/!original\.exists\|\|!validOrigin\(original\.data\(\),ctx\.schoolId\)/);
+ assert.match(backend,/input\.action==="find_legacy_custody_sources"/);
+ assert.doesNotMatch(backend,/!offering\.exists\|\|offering\.data\(\)\.schoolId!==ctx\.schoolId\|\|[\s\S]{0,45}primaryTeacherUid\)/);
+ assert.match(ui,/inspect_legacy_custody_source/);
+ assert.match(ui,/renderExactOriginal\(result\)/);
+ assert.match(markup,/Find original assessment by title or ID/);
+ assert.doesNotMatch(markup,/aqcM5nWUUUlsktHz2HSj/,"do not hardcode the pilot teacher's assessment ID");
 });
