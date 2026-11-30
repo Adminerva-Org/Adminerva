@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {generateKeyPairSync,sign,createHash} from "node:crypto";
+import {makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
+const hostId="urn:uuid:12345678-1234-4234-8234-123456789abc",clientId="oaiapp_fixture",now=1700000000000;
+const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+const jwk={...publicKey.export({format:"jwk"}),kid:"fixture",alg:"RS256",use:"sig"};
+function jwt(attempt,changes={}){
+ const enc=x=>Buffer.from(JSON.stringify(x)).toString("base64url");
+ const payload={iss:"https://auth.openai.com",aud:clientId,sub:"account-fixture",exp:now/1000+120,iat:now/1000,nonce:attempt.nonce,...changes};
+ const text=enc({alg:"RS256",kid:"fixture"})+"."+enc(payload);
+ return text+"."+sign("RSA-SHA256",Buffer.from(text),privateKey).toString("base64url");
+}
+const ok=x=>({ok:true,status:200,text:async()=>JSON.stringify(x)});
+test("fresh state/nonce/PKCE and exact callback/issued-client binding",()=>{
+ const a=makeAttempt({hostId,port:1455}),b=makeAttempt({hostId,port:1455}),url=new URL(a.url);
+ assert.notEqual(a.state,b.state);assert.notEqual(a.nonce,b.nonce);
+ assert.equal(url.searchParams.get("code_challenge"),createHash("sha256").update(a.verifier).digest("base64url"));
+ assert.equal(url.searchParams.get("client_id"),"dynamic_agent_client");
+ assert.equal(parseCallback("/auth/callback?code=abc&state="+a.state+"&client_id="+clientId,a).clientId,clientId);
+ for(const path of ["/auth/callback?code=abc&state=wrong&client_id="+clientId,"/auth/callback?code=abc&state="+a.state,"/auth/callback?error=access_denied&state="+a.state])assert.throws(()=>parseCallback(path,a));
+ const registration={clientId,subjectHash:"x"};const returning=makeAttempt({hostId,port:1456,registration});assert.equal(new URL(returning.url).searchParams.get("client_id"),clientId);
+ assert.throws(()=>parseCallback("/auth/callback?code=abc&state="+returning.state+"&client_id=oaiapp_other",returning));
+});
+test("identity signature, audience, nonce, expiry and returning account are enforced",()=>{
+ const a=makeAttempt({hostId,port:1455}),opts={keys:[jwk],clientId,nonce:a.nonce,now};
+ const identity=verifyIdentity(jwt(a),opts);assert.equal(identity.clientId,clientId);
+ for(const changes of [{aud:"other"},{nonce:"other"},{exp:now/1000-1},{iss:"https://evil.test"},{sub:"other"}]){
+  assert.throws(()=>verifyIdentity(jwt(a,changes),{...opts,registration:identity}));
+ }
+ const token=jwt(a);const parts=token.split(".");parts[2]=(parts[2][0]==="a"?"b":"a")+parts[2].slice(1);assert.throws(()=>verifyIdentity(parts.join("."),opts));
+});
+test("exchange and catalog are fixed endpoints, plan permission required, no inference and revocation constrained",async()=>{
+ const a=makeAttempt({hostId,port:1455}),calls=[];
+ const fetchImpl=async(url,opts)=>{
+  calls.push(url);assert.equal(opts.redirect,"error");
+  if(url.endsWith("/oauth/token")){assert.equal(opts.body.get("client_id"),clientId);assert.equal(opts.body.get("redirect_uri"),a.redirectUri);return ok({id_token:jwt(a),access_token:"fixture-access",refresh_token:"fixture-refresh",token_type:"Bearer",expires_in:3600,scope:"openid resource.invoke chatgpt.tokens.use.direct"});}
+  if(url.endsWith("/jwks.json"))return ok({keys:[jwk]});
+  if(url==="https://api.openai.com/v1/models"){assert.equal(opts.headers.Authorization,"Bearer fixture-access");return ok({models:[{slug:"fixture",display_name:"Fixture",visibility:"list"},{slug:"hidden",display_name:"Hidden",visibility:"hidden"}]});}
+  if(url.endsWith("openid-configuration"))return ok({revocation_endpoint:"https://auth.openai.com/api/accounts/oauth/revoke"});
+  if(url.endsWith("/revoke")){assert.equal(opts.body.get("token"),"fixture-refresh");return {status:200};}
+  throw Error("Unexpected network call");
+ };
+ const session=await exchange(a,{clientId,code:"fixture"},{fetchImpl,now});
+ assert.equal(session.planScope,true);assert.deepEqual(await modelCatalog(session,{fetchImpl}),[{slug:"fixture",displayName:"Fixture"}]);
+ assert.equal(await revoke(session.tokens,clientId,fetchImpl),true);
+ await assert.rejects(modelCatalog({...session,planScope:false},{fetchImpl}));
+ assert.equal(await revoke(session.tokens,clientId,async()=>ok({revocation_endpoint:"https://evil.test/revoke"})),false);
+ assert.ok(!calls.some(x=>x.endsWith("/responses")));
+ assert.ok(codexPlanArgs().includes('model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"'));
+ assert.ok(codexPlanArgs().every(x=>!x.includes("fixture-access")));
+});

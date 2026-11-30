@@ -91,7 +91,7 @@ function checkPrerequisites(rows){
 function checkConflicts(task,rows){
  if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false,workerPreflight:true,workspacePreparation:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],

@@ -1269,3 +1269,45 @@ html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state
 @media(forced-colors:active){
   html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{display:none}
 }
+
+
+/* Environmental response is finite and purely visual. No delayed links,
+   simulated loading, automatic scrolling, or perpetual idle animation. */
+@media(prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine){
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-campus-shell>.avx-canonical-art{
+    background-position:
+      right calc(3% + var(--avx-px,0)*5px) bottom 11%,
+      left calc(36% + var(--avx-px,0)*4px) bottom 11%,
+      right 1% top,left 42% top,
+      right calc(13% + var(--avx-px,0)*2px) top 17%,center,center,center;
+  }
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-learning-world .avx-guide-launcher>.avx-canonical-guide{
+    transition:filter .16s ease;
+  }
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-learning-world .avx-guide-launcher:is(:hover,:focus-visible)>.avx-canonical-guide{
+    filter:drop-shadow(0 4px 8px #a5f2d955);
+  }
+}
+@media(prefers-reduced-motion:no-preference){
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-scene-floor>a[data-world-destination]::after{
+    transition:background-color .16s ease,opacity .16s ease,transform .16s ease;
+  }
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-scene-floor>a[data-world-destination]:is(:hover,:focus-visible)::after{
+    transform:scaleX(1.6);
+  }
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-world-preview-landmark{
+    transition:filter .16s ease;
+  }
+  html[data-adminerva-experience="full"]:not([data-motion="reduce"]):not([data-adminerva-reduce-motion="true"]) .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-landmark{
+    filter:drop-shadow(0 7px 12px #03132280) drop-shadow(0 0 8px #a5f2d92b);
+  }
+}
+html[data-motion="reduce"] .avx-scene-floor>a::after,
+html[data-adminerva-reduce-motion="true"] .avx-scene-floor>a::after,
+html[data-adminerva-experience="quick"] .avx-scene-floor>a::after{
+  transition:none!important;transform:none!important;
+}
+@media(prefers-reduced-motion:reduce){
+  .avx-scene-floor>a::after{transition:none!important;transform:none!important}
+  .avx-learning-world .av-home-task>span[aria-hidden="true"]{transition:none!important}
+}

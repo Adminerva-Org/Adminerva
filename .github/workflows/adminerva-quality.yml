@@ -21,7 +21,7 @@ jobs:
       - name: Install backend dependencies for contract tests
         run: npm ci --prefix functions --no-audit --no-fund
       - name: Check Agency task authorization and revision lifecycle
-        run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs
+        run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs

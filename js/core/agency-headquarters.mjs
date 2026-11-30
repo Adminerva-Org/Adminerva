@@ -17,7 +17,7 @@ async function load(more=false){
  state.busy=true;$("ah-refresh").disabled=true;$("ah-more").disabled=true;status("Loading saved tasks…");
  const epoch=state.epoch;
  try{const result=await request({action:"list",...(more?{cursor:state.next}:{})});
- state.observedAt=result.observedAt||Date.now();state.workerPreflight=result.policy.workerPreflight===true;state.roles=result.roles;state.providers=result.providers||[];state.paused=result.paused===true;state.controlRevision=result.controlRevision||0;state.tasks=more?[...new Map([...state.tasks,...result.tasks].map(t=>[t.id,t])).values()]:result.tasks;state.next=result.nextCursor;
+ state.observedAt=result.observedAt||Date.now();state.workerPreflight=result.policy.workerPreflight===true;$("ah-provider-setup").hidden=result.policy.chatgptAuthorizationProbe!==true;state.roles=result.roles;state.providers=result.providers||[];state.paused=result.paused===true;state.controlRevision=result.controlRevision||0;state.tasks=more?[...new Map([...state.tasks,...result.tasks].map(t=>[t.id,t])).values()]:result.tasks;state.next=result.nextCursor;
  if(!state.tasks.some(t=>t.id===state.selected))state.selected=null;
  state.ready=true;$("ah-workspace").hidden=false;
  $("ah-policy").textContent="PHP 0 additional AI · "+result.openHandoffs+"/"+result.policy.maxOpenHandoffs+" open handoffs · Provider capacity unknown";
