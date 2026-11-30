@@ -21,7 +21,7 @@ async function load(more=false){
  if(!state.tasks.some(t=>t.id===state.selected))state.selected=null;
  state.ready=true;$("ah-workspace").hidden=false;
  $("ah-policy").textContent="PHP 0 additional AI · "+result.openHandoffs+"/"+result.policy.maxOpenHandoffs+" open handoffs · Provider capacity unknown";
- $("ah-pause").textContent=state.paused?"Resume handoffs":"Pause handoffs";$("ah-pause").setAttribute("aria-pressed",String(state.paused));$("ah-pause").title="Pause new handoff preparation only; does not stop external sessions."
+ $("ah-pause").textContent=state.paused?"Resume handoffs":"Pause handoffs";$("ah-pause").setAttribute("aria-pressed",String(state.paused));$("ah-pause").title="Pause new handoffs, pairing and review starts; does not stop external sessions."
  render();status("Saved queue refreshed.");
  }catch(e){if(epoch===state.epoch){status(errorText(e)+(state.ready?" Existing view may be stale; refresh before acting.":""));state.ready=false;$("ah-workspace").hidden=true;}}
  finally{if(epoch===state.epoch){state.busy=false;$("ah-refresh").disabled=false;$("ah-more").disabled=false;}}
@@ -42,9 +42,9 @@ function render(){
  const b=button("",()=>{state.role=state.role===r.id?null:r.id;state.selected=null;render();view("work");});b.className="ah-station";b.setAttribute("aria-pressed",String(state.role===r.id));
  b.dataset.work=assigned.some(t=>t.status==="review")?"review":assigned.some(t=>t.status==="handed_off"&&workerState(t)==="claimed")?"preflight":assigned.some(t=>t.status==="handed_off")?"prepared":assigned.some(t=>t.status==="blocked")?"blocked":assigned.length?"queued":"idle";
  const claimed=assigned.filter(t=>t.status==="handed_off"&&workerState(t)==="claimed").length;
- b.append(sprite(state.roles.indexOf(r)),el("strong",r.name),el("small",assigned.length+" open · "+assigned.filter(t=>t.status==="handed_off").length+" prepared"+(claimed?" · "+claimed+" preflight claimed":"")));stations.append(b);
+ b.append(sprite(state.roles.indexOf(r)),el("strong",r.name),el("small",assigned.length+" open · "+assigned.filter(t=>t.status==="handed_off").length+" prepared"+(claimed?" · "+claimed+" worker claimed":"")));stations.append(b);
  }room.append(stations);office.append(room);}
- const hall=el("div",undefined,"ah-hall");hall.append(el("strong","ADMINERVA · CENTRAL ATRIUM"),el("small",state.paused?"Handoff preparation paused":"Manual handoff coordination"));office.append(hall);
+ const hall=el("div",undefined,"ah-hall");hall.append(el("strong","ADMINERVA · CENTRAL ATRIUM"),el("small",state.paused?"New handoffs and reviews paused":"Supervised handoff coordination"));office.append(hall);
  const queue=$("ah-tasks");queue.replaceChildren();const filter=$("ah-filter").value;
  const rows=state.tasks.filter(t=>(!state.role||t.role===state.role)&&(filter==="all"||filter===t.status)).sort((a,b)=>({critical:0,high:1,normal:2}[a.priority]-{critical:0,high:1,normal:2}[b.priority]));
  if(!rows.length)queue.append(el("p","No matching tasks in the loaded queue."));
@@ -53,12 +53,13 @@ function render(){
 }
 function link(url,label){const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;}
 function workerState(t){const w=t.worker,time=state.observedAt||Date.now();if(!w)return "none";if(w.state==="paired"&&time>=w.expiresAt||w.state==="claimed"&&time>=w.runDeadline)return "expired";return w.state;}
+function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function renderDetail(){
  const d=$("ah-detail"),t=task();d.replaceChildren();if(!t){d.append(el("p","Select a task or create one."));return;}
  d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)),el("p",t.brief));
  if(t.dependencies?.length){d.append(el("h4","Prerequisites"));for(const dep of t.dependencies){const row=state.tasks.find(x=>x.id===dep);d.append(el("p",row?row.title+" · "+human(row.status):"Task "+dep+" · not in loaded queue"));}}
  d.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
- if(t.worker){const w=t.worker;d.append(el("h4","Local worker · "+(w.kind==="plan_review"?"ChatGPT read-only review":w.kind==="workspace_prepare"?"Isolated checkout":"Git preflight")),el("p",human(workerState(t))+" · as of last refresh"));if(w.receipt){const rr=w.receipt;d.append(el("p",human(rr.outcome)+(rr.baseSha?" · pinned base "+rr.baseSha:"")+(rr.headSha?" · HEAD "+rr.headSha:"")+(rr.cachedMainSha?" · cached main "+rr.cachedMainSha:"")+(typeof rr.clean!=="boolean"?"":rr.clean?" · clean checkout":" · dirty checkout")),el("p",w.kind==="plan_review"?"Capability-authenticated worker report; not independently attested by the provider.":"Capability-authenticated report, not independently verified; no AI task was executed."));}}
+ if(t.worker){const w=t.worker;if(w.kind==="plan_review"&&w.reviewStartedAt&&workerState(t)==="claimed")d.append(el("p","Review start authorized · provider activity not independently observed."));if(reviewNeedsStop(w)&&!["claimed","paired"].includes(workerState(t)))d.append(el("p","Prior review may have consumed plan usage. Confirm it stopped before replacing or importing a result."));d.append(el("h4","Local worker · "+(w.kind==="plan_review"?"ChatGPT read-only review":w.kind==="workspace_prepare"?"Isolated checkout":"Git preflight")),el("p",human(workerState(t))+" · as of last refresh"));if(w.receipt){const rr=w.receipt;d.append(el("p",human(rr.outcome)+(rr.baseSha?" · pinned base "+rr.baseSha:"")+(rr.headSha?" · HEAD "+rr.headSha:"")+(rr.cachedMainSha?" · cached main "+rr.cachedMainSha:"")+(typeof rr.clean!=="boolean"?"":rr.clean?" · clean checkout":" · dirty checkout")),el("p",w.kind==="plan_review"?"Capability-authenticated worker report; not independently attested by the provider.":"Capability-authenticated report, not independently verified; no AI task was executed."));}}
  if(t.blocker)d.append(el("h4","Operator-reported blocker"),el("p",human(t.blocker.reason)+(t.blocker.note?" · "+t.blocker.note:"")));
  if(t.output){d.append(el("h4",t.output.provenance==="capability_authenticated_worker_report"?"Worker-reported AI review (not independently attested)":"Operator-reported output (not independently verified)"),el("p",t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
  if(t.output?.model){const o=t.output;d.append(el("p",o.model+" · "+(o.totalTokens??"unknown")+" reported total tokens"),el("p","Read-only analysis; no code changes or tests executed."));}
@@ -70,7 +71,7 @@ function renderDetail(){
  if(["queued","revision_requested","recheck_requested"].includes(t.status)){if(!state.paused)add("Prepare handoff","handoff");add("Delegate","delegate");}
  if(t.status==="handed_off"){
  if(state.workerPreflight){const ws=workerState(t);if(["paired","claimed"].includes(ws))add("Revoke worker credential","worker_revoke");else if(!state.paused){add("Pair local preflight","worker_pair");if(t.preflight?.outcome==="ready"&&t.preflight.handoffRevision===t.handoffRevision)add("Prepare isolated checkout","worker_workspace");if(state.planReview&&t.provider==="codex")add("Run ChatGPT review","worker_review");}}
- const p=state.providers.find(x=>x.id===t.provider);actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));if(!["paired","claimed"].includes(workerState(t))){add("Import result","import");add("Report blocker / release","block");}
+ const p=state.providers.find(x=>x.id===t.provider);if(!["paired","claimed"].includes(workerState(t))){if(!reviewNeedsStop(t.worker)){actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));}add("Import result","import");add("Report blocker / release","block");}
  }
  if(t.status==="review"){if(t.output?.evidenceUrl)add("Verify GitHub reference","verify_evidence");if(t.output?.githubObservation?.kind==="pull"&&t.output.githubObservation.baseSha)add("Check changed files","verify_scope");const g=t.output?.githubObservation,s=t.output?.scopeObservation,needsScope=t.fileScopes?.length&&g?.kind==="pull"&&(!s||s.headSha!==g.headSha||s.baseSha!==g.baseSha||s.status!=="within_declared_scope");if(!needsScope&&!["outside_scope","incomplete"].includes(s?.status))add("Approve output","approve");else if(needsScope&&!s)d.append(el("p","Check changed files before approving this verified pull request."));add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
  if(["queued","review","revision_requested","recheck_requested"].includes(t.status))add("Defer","defer");
@@ -85,7 +86,7 @@ async function copyHandoff(t){
  try{await navigator.clipboard.writeText(payload);status("Handoff copied. Submit it manually using your provider.");}catch{openText(payload);}
 }
 function openText(payload){const d=$("ah-detail"),label=el("label","Copy manually: "),area=el("textarea");area.readOnly=true;area.rows=9;area.value=payload;label.append(area);d.append(label);area.focus();area.select();}
-async function history(t,d){try{const result=await request({action:"history",id:t.id});if(task()?.id!==t.id)return;d.querySelector(".ah-history")?.remove();const list=el("ol",undefined,"ah-history");for(const r of result.revisions){const item=el("li","Revision "+r.revision+" · "+human(r.action)+" · "+human(r.status));if(r.output)item.append(el("pre",r.output.summary+"\n"+r.output.checks));if(r.decision?.note)item.append(el("p",r.decision.note));if(r.worker?.receipt)item.append(el("p","Preflight: "+human(r.worker.receipt.outcome)+(r.worker.receipt.headSha?" · "+r.worker.receipt.headSha:"")));list.append(item);}d.append(list);}catch(e){status(errorText(e));}}
+async function history(t,d){try{const result=await request({action:"history",id:t.id});if(task()?.id!==t.id)return;d.querySelector(".ah-history")?.remove();const list=el("ol",undefined,"ah-history");for(const r of result.revisions){const item=el("li","Revision "+r.revision+" · "+human(r.action)+" · "+human(r.status));if(r.output)item.append(el("pre",r.output.summary+"\n"+r.output.checks));if(r.decision?.note)item.append(el("p",r.decision.note));if(r.worker?.receipt)item.append(el("p","Worker receipt: "+human(r.worker.receipt.outcome)+(r.worker.receipt.headSha?" · "+r.worker.receipt.headSha:"")));list.append(item);}d.append(list);}catch(e){status(errorText(e));}}
 const form=$("ah-form"),dialog=$("ah-dialog");
 function openForm(action,t){
  if(!state.ready)return;
@@ -101,7 +102,7 @@ function openForm(action,t){
  if(action==="delegate")field("role","New role","select",0,state.roles.map(r=>[r.id,r.name]));
  if(["approve","reject","revise","recheck"].includes(action)){const n=field("note",["revise","recheck"].includes(action)?"Required changes / checks":"Note (optional)","textarea",1000);n.required=["revise","recheck"].includes(action);}
  if(action==="block"){field("reason","Blocker","select",0,[["quota","Quota exhausted"],["provider_unavailable","Provider unavailable"],["authorization","Authorization"],["other","Other"]]);field("note","Note (optional)","textarea",1000);}
- if(action==="block"||(action==="cancel"&&t.status==="handed_off")||(["worker_revoke","worker_review","worker_pair","worker_workspace"].includes(action)&&t.worker?.kind==="plan_review"&&t.worker.reviewStartedAt&&t.worker.state!=="completed")){const l=el("label",undefined,"ah-check"),n=el("input");n.type="checkbox";n.name="externalStopped";n.required=true;l.append(n,el("span","External session never started or has been stopped. Release its reservation."));fields.append(l);}
+ if(action==="block"||(action==="cancel"&&t.status==="handed_off")||(["worker_revoke","worker_review","worker_pair","worker_workspace","import"].includes(action)&&reviewNeedsStop(t.worker))){const l=el("label",undefined,"ah-check"),n=el("input");n.type="checkbox";n.name="externalStopped";n.required=true;l.append(n,el("span","External session never started or has been stopped. Release its reservation."));fields.append(l);}
  if(action==="worker_review"){
    const role=state.roles.find(r=>r.id===t.role);
    const prompt=field("prompt","Exact prompt to ChatGPT (edit to remove private data)","textarea",6000);
@@ -110,7 +111,7 @@ function openForm(action,t){
  }
  if(action==="worker_workspace")fields.append(el("p","Prepare a separate local Git checkout from the cached main commit recorded by this handoff’s successful preflight. No remote, AI call or production credentials. The checkout is kept locally for inspection."));
  if(action==="worker_pair")fields.append(el("p","Pair a local Node.js worker for a read-only repository preflight. The single-use credential expires in five minutes; no AI or deployment runs."));
- if(action==="worker_revoke")fields.append(el("p","Revoke the outstanding preflight credential. This prevents future claims or receipts; it does not stop an external AI session."));
+ if(action==="worker_revoke")fields.append(el("p","Revoke the outstanding worker credential. This prevents future claims or receipts; it does not stop an external AI session."));
  if(action==="verify_scope")fields.append(el("p","Compare the observed base and head commits against reserved paths, including renamed files. This is a bounded GitHub metadata check, not a runtime sandbox."));
  if(action==="verify_evidence")fields.append(el("p","Read public GitHub metadata for this exact reference. This does not verify code correctness, tests or deployment."));
  if(action==="approve")fields.append(el("p","Approve only this recorded output revision. This does not merge, deploy, publish or change school records."));

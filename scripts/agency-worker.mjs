@@ -61,7 +61,7 @@ export function prepareWorkspace(directory,baseSha,{tempRoot=tmpdir(),now=Date.n
 export async function callWorker(data,{fetchImpl=fetch}={}){
  const res=await fetchImpl(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data}),redirect:"error",signal:AbortSignal.timeout(8000)});
  const json=await res.json().catch(()=>null);
- if(!res.ok||json?.error||!json?.result)throw Error("Worker request rejected or unavailable. Refresh Headquarters; no additional work was started.");
+ if(!res.ok||json?.error||!json?.result)throw Error("Worker request rejected or unavailable. Refresh Headquarters before retrying; never rerun a model request on a lost acknowledgment.");
  return json.result;
 }
 export function hiddenPrompt(){

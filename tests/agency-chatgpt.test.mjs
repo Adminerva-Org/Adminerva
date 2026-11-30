@@ -111,7 +111,7 @@ test("task review submits the exact previewed prompt once, never retries provide
  const prompt="Public context only.",promptHash=createHash("sha256").update(prompt).digest("hex");
  let starts=0,runs=0,receipts=0;
  const call=async input=>{
-  if(input.action==="claim")return {state:"claimed",kind:"plan_review",model:PILOT_MODEL,additionalAiBudgetPhp:0,prompt,promptHash,runDeadline:Date.now()+180000};
+  if(input.action==="claim"){assert.equal(input.expectedKind,"plan_review");return {state:"claimed",kind:"plan_review",model:PILOT_MODEL,additionalAiBudgetPhp:0,prompt,promptHash,runDeadline:Date.now()+180000};}
   if(input.action==="start_review"){starts++;assert.equal(input.promptHash,promptHash);return {started:true};}
   receipts++;assert.equal(input.receipt.summary,"Proposal only");if(receipts===1)throw Error("Lost ack");return {state:"completed"};
  };

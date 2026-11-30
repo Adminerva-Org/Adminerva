@@ -1,6 +1,6 @@
 "use strict";
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const {PAIR_MS,WORKER_KINDS,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const {PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -187,7 +187,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
          if(["paired","claimed"].includes(state))deny("failed-precondition","Revoke the existing worker credential first.");
          const kind=input.kind??"git_preflight";if(!WORKER_KINDS.includes(kind))deny("invalid-argument","Unsupported worker mode.");
          if(kind==="plan_review"&&(task.provider!=="codex"||input.sanitized!==true||input.planOnly!==true))deny("invalid-argument","Select ChatGPT and confirm sanitized prompt and plan-only usage.");
-         if(task.worker?.kind==="plan_review"&&task.worker.reviewStartedAt&&task.worker.state!=="completed"&&input.externalStopped!==true)deny("failed-precondition","Confirm prior external review stopped before pairing again.");
+         if(reviewNeedsStop(task.worker)&&input.externalStopped!==true)deny("failed-precondition","Confirm prior external review stopped before pairing again.");
          const approvedPrompt=kind==="plan_review"?reviewPrompt(input.prompt):null,hash=approvedPrompt?promptHash(approvedPrompt):null;
          const baseSha=kind==="workspace_prepare"?task.preflight?.cachedMainSha:null;
          if(kind==="workspace_prepare"&&(!task.preflight||task.preflight.handoffRevision!==task.handoffRevision||task.preflight.outcome!=="ready"||! /^[a-f0-9]{40}$/.test(baseSha||"")))deny("failed-precondition","A successful preflight for this handoff is required.");
@@ -195,8 +195,8 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
          tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind,baseSha,promptHash:hash,expiresAt:next.worker.expiresAt});
        }else{
          if(!["paired","claimed","expired"].includes(state))deny("failed-precondition","No outstanding worker grant.");
-         if(task.worker?.kind==="plan_review"&&task.worker.reviewStartedAt&&input.externalStopped!==true)deny("failed-precondition","Confirm the local review stopped before revoking its grant.");
-         next={...task,worker:{...task.worker,state:"revoked",revokedAt:time}};tx.delete(ref.collection("worker_grants").doc("current"));
+         if(reviewNeedsStop(task.worker)&&input.externalStopped!==true)deny("failed-precondition","Confirm the local review stopped before revoking its grant.");
+         next={...task,worker:{...task.worker,state:"revoked",revokedAt:time,...(input.externalStopped===true?{externalStopConfirmedAt:time}:{})}};tx.delete(ref.collection("worker_grants").doc("current"));
        }
        writeWorkerRevision({tx,db,ref,task,next,action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
        return {id:taskId,revision:next.revision,...(credential?{credential:credential.token,kind:next.worker.kind,expiresAt:next.worker.expiresAt}:{})};
@@ -224,6 +224,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        if(!snap.exists)deny("not-found","Task no longer exists.");
        const current=snap.data();
        if(["import","cancel","block"].includes(action)&&["paired","claimed"].includes(workerState(current.worker,now())))deny("failed-precondition","Revoke the outstanding preflight credential or wait for its expiry before releasing the handoff.");
+       if(action==="import"&&reviewNeedsStop(current.worker)&&input.externalStopped!==true)deny("failed-precondition","Confirm the prior external review stopped before importing a replacement result.");
        next=transition(current,input,observed);
        if(action==="handoff"){
          if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoff preparation is paused.");

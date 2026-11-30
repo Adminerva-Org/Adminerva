@@ -28,6 +28,7 @@ function workerState(w,now){
  if(w.state==="claimed"&&now>=w.runDeadline)return "expired";
  return w.state;
 }
+function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function reviewPrompt(value){
  if(typeof value!=="string"||!value.trim()||value.length>6000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value))deny("invalid-argument","Provide a sanitized review prompt (up to 6000 characters).");
  return value.trim();
@@ -90,11 +91,12 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
      let next;
      if(action==="claim"){
        if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
+       if(w.kind==="plan_review"&&input.expectedKind!=="plan_review"||input.expectedKind!==undefined&&input.expectedKind!==w.kind)deny("failed-precondition","Use the command for this worker mode.");
        const duration=w.kind==="plan_review"?REVIEW_MS:w.kind==="workspace_prepare"?WORKSPACE_MS:RUN_MS;
        if(state!=="paired"||w.expiresAt-time<duration)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
        next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+duration)}};
      }else if(action==="start_review"){
-       if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<105000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
+       if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<115000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
        next={...task,worker:{...w,reviewStartedAt:time}};
      }else{
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");
@@ -112,4 +114,4 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
    });
  };
 }
-module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
+module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};

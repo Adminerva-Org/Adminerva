@@ -98,7 +98,7 @@ test("supervised review requires sanitized explicit plan-only prompt, start perm
  const id=await create(["css"]);await handoff(id);
  const base={action:"worker_pair",id,expectedRevision:2,kind:"plan_review",prompt:"Review this public synthetic example.",sanitized:true,planOnly:true};
  await assert.rejects(call({...base,planOnly:false}),{code:"invalid-argument"});
- const pair=await call(base),claim=await workerCall({action:"claim",credential:pair.credential});
+ const pair=await call(base);await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"failed-precondition"});const claim=await workerCall({action:"claim",credential:pair.credential,expectedKind:"plan_review"});
  assert.equal(claim.prompt,base.prompt);assert.equal(claim.kind,"plan_review");
  const receipt={outcome:"completed",promptHash:claim.promptHash,model:claim.model,responseId:"resp_fixture",summary:"Proposal only",inputTokens:3,outputTokens:4,totalTokens:7,elapsedMs:15};
  await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt}),{code:"failed-precondition"});
@@ -115,4 +115,19 @@ test("supervised review requires sanitized explicit plan-only prompt, start perm
  assert.equal((await workerCall({action:"complete",credential:pair.credential,receipt})).replayed,true);
  const row=(await taskRef(id).get()).data();assert.equal(row.output.summary,"Proposal only");assert.equal(row.output.totalTokens,7);assert.equal(row.decision,null);
  await call({action:"approve",id,expectedRevision:row.revision});assert.equal((await taskRef(id).get()).data().status,"approved");
+});
+
+test("a started failed review retains reservation and needs explicit external stop confirmation before replacement",async()=>{
+ const id=await create(["css"]);await handoff(id);
+ const base={action:"worker_pair",id,kind:"plan_review",prompt:"Public review only",sanitized:true,planOnly:true};
+ const pair=await call({...base,expectedRevision:2}),claim=await workerCall({action:"claim",credential:pair.credential,expectedKind:"plan_review"});
+ await workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash});
+ const receipt={outcome:"timeout",promptHash:claim.promptHash,model:claim.model,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:100};
+ await workerCall({action:"complete",credential:pair.credential,receipt});
+ assert.equal((await call({action:"list"})).openHandoffs,1);
+ const task=(await taskRef(id).get()).data();assert.equal(task.status,"handed_off");assert.equal(task.output,null);
+ await assert.rejects(call({...base,expectedRevision:task.revision}),{code:"failed-precondition"});
+ await assert.rejects(call({action:"import",id,expectedRevision:task.revision,handoffRevision:2,sanitized:true,summary:"Manual replacement",checks:"Not run"}),{code:"failed-precondition"});
+ await call({action:"block",id,expectedRevision:task.revision,reason:"other",externalStopped:true});
+ assert.equal((await call({action:"list"})).openHandoffs,0);
 });
