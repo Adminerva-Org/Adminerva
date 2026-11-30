@@ -1,0 +1,58 @@
+/* Compact role-workspace landmarks. The existing operational layout remains
+   authoritative; decoration never enters forms, tables or dialogs. */
+[data-workspace-landmark]{min-width:0;overflow-wrap:anywhere}
+[data-workspace-landmark] h1,[data-workspace-landmark] h2{overflow-wrap:anywhere}
+html[data-adminerva-experience="full"] [data-workspace-landmark]{
+  --av-workspace-object:none;
+  position:relative;
+  padding-inline-end:clamp(70px,8vw,96px);
+}
+html[data-adminerva-experience="full"] [data-workspace-landmark]::after{
+  content:"";position:absolute;inset-inline-end:0;inset-block:0;
+  width:clamp(60px,7vw,88px);pointer-events:none;
+  background:var(--av-workspace-object) center/contain no-repeat;
+}
+[data-workspace-landmark="classroom"]{--av-workspace-object:url("../assets/immersive/landmarks/classroom.webp")!important}
+[data-workspace-landmark="lesson-planner"]{--av-workspace-object:url("../assets/immersive/landmarks/teaching/lesson-planner.webp")!important}
+[data-workspace-landmark="assessment-studio"]{--av-workspace-object:url("../assets/immersive/landmarks/teaching/assessment-studio.webp")!important}
+[data-workspace-landmark="submissions"]{--av-workspace-object:url("../assets/immersive/landmarks/teaching/submissions.webp")!important}
+[data-workspace-landmark="evidence-review"]{--av-workspace-object:url("../assets/immersive/landmarks/teaching/evidence-review.webp")!important}
+[data-workspace-landmark="schedule"]{--av-workspace-object:url("../assets/immersive/landmarks/teaching/schedule.webp")!important}
+[data-workspace-landmark="class-record"]{--av-workspace-object:url("../assets/immersive/landmarks/teaching/class-record.webp")!important}
+html[data-adminerva-experience="full"] .av-workspace-landmark-band{
+  border-inline-start:3px solid #377d7b;
+}
+html[data-adminerva-experience="full"] .av-workspace-landmark-dark{
+  background:linear-gradient(105deg,#102630,#244957 74%,#385761);
+}
+.av-workspace-landmark-row{flex-wrap:wrap;min-width:0}
+.av-workspace-landmark-row>*{min-width:0;max-width:100%}
+.av-workspace-landmark-row>[data-workspace-landmark]{flex:1 1 220px}
+.av-workspace-landmark-row :is(button,a,select){min-height:44px}
+.av-workspace-landmark-row a{display:inline-flex;align-items:center}
+#teacherClassroomRefresh,#v2RefreshQueue{min-height:44px}
+@media(max-width:479px){
+  html[data-adminerva-experience="full"] [data-workspace-landmark]{padding-inline-end:0}
+  html[data-adminerva-experience="full"] [data-workspace-landmark]::after{display:none}
+}
+@media print{
+  [data-workspace-landmark]{padding-inline-end:0!important}
+  [data-workspace-landmark]::after{display:none!important}
+  .av-workspace-landmark-band{border-inline-start:0!important}
+  .av-workspace-landmark-dark{background:transparent!important;color:#000!important}
+}
+@media(forced-colors:active){
+  [data-workspace-landmark]{padding-inline-end:0!important}
+  [data-workspace-landmark]::after{display:none!important}
+}
+
+/* School administration uses the same assets and preference as its Home. */
+[data-workspace-landmark="school-profile"]{--av-workspace-object:url("../assets/immersive/landmarks/operations/school-profile.webp")!important}
+[data-workspace-landmark="academic-configuration"]{--av-workspace-object:url("../assets/immersive/landmarks/operations/academic-configuration.webp")!important}
+[data-workspace-landmark="attendance"]{--av-workspace-object:url("../assets/immersive/landmarks/operations/attendance.webp")!important}
+[data-workspace-landmark="people-access"]{--av-workspace-object:url("../assets/immersive/landmarks/operations/people-access.webp")!important}
+[data-workspace-landmark="enrollment"]{--av-workspace-object:url("../assets/immersive/landmarks/operations/enrollment.webp")!important}
+[data-workspace-landmark="student-records"]{--av-workspace-object:url("../assets/immersive/landmarks/operations/student-records.webp")!important}
+@media(max-width:1023px){
+  .av-workspace-landmark-row>[data-workspace-landmark]{flex-basis:auto;width:100%}
+}

@@ -9,13 +9,15 @@
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f">
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=20261121-admin-flow1">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=20261130-2">
+<script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
-<body id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900">
+<body data-workspace-experience-role="admin" id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="attendance-oversight"></div>
 <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-  <header class="rounded-2xl bg-slate-900 text-white p-5 sm:p-7">
-    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-      <div>
+  <header class="rounded-2xl bg-slate-900 text-white p-5 sm:p-7 av-workspace-landmark-dark">
+    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 av-workspace-landmark-row">
+      <div data-workspace-landmark="attendance">
         <p class="text-xs uppercase tracking-widest font-extrabold text-amber-300">School Administration · Academic Operations</p>
         <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Attendance Oversight</h1>
         <p class="text-sm text-slate-200 mt-2 max-w-3xl">Monitor school-authoritative advisory attendance by date. Advisers remain responsible for routine marking; this view shows completion, absences, late arrivals and the exact saved daily roster.</p>
