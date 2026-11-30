@@ -35,7 +35,7 @@ export function taskActivity(task,rows,time,paused=false,scheduled=[]){
 }
 export function roleActivity(role,rows,time,paused,scheduled=[]){
  const assigned=rows.filter(t=>t.role===role),open=assigned.filter(t=>!terminal.has(t.status));
- const order=["active","claimed","preflight","blocked","review",prepared","scheduled","queued","waiting","done","closed"];
+ const order=["active","claimed","preflight","blocked","review","prepared","scheduled","queued","waiting","done","closed"];
  const choices=(open.length?open:assigned).map(task=>({task,...taskActivity(task,rows,time,paused,scheduled)})).sort((a,b)=>order.indexOf(a.key)-order.indexOf(b.key));
  return {...(choices[0]||{key:"idle",label:"Idle",detail:"No recorded assignments",task:null,at:null}),open:open.length,done:assigned.filter(t=>t.status==="approved").length};
 }
