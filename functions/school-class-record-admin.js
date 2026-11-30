@@ -6,7 +6,7 @@
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {checkId,rowKey}=require("./school-academics.js");
 const {resolveHistoricalRoster,validOrigin}=require("./school-class-record-historical.js");
-const {custodyRef,originalSections,normalized,historicalCustodianRecord,originalOwnerUid,custodySourceDigest,verifiedOriginalMaximum,validCustody}=require("./school-legacy-custody.js");
+const {custodyRef,originalSections,normalized,historicalCustodianRecord,originalOwnerUid,custodySourceDigest,verifiedOriginalMaximum,validCustody,historicalTeacherLead}=require("./school-legacy-custody.js");
 const {FieldValue}=require("firebase-admin/firestore");
 const {schemeMatchesOffering,schemeSpecificity}=require("./school-class-record.js");
 
@@ -166,13 +166,19 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         db.doc(prefix+"course_offerings/"+anchorId).get()
       ]);
       if(!original.exists||!validOrigin(original.data(),ctx.schoolId)||originalOwnerUid(original.data())===null||
-         !anchorDoc.exists||!sameRecoveryCohort(anchorDoc.data(),anchorDoc.data(),ctx.schoolId))
+         !anchorDoc.exists||anchorDoc.data().schoolId!==ctx.schoolId||
+         !anchorDoc.data().yearId||!anchorDoc.data().termId||!anchorDoc.data().subjectId||
+         anchorDoc.data().status==="archived")
         deny("not-found","Original assessment or destination class is unavailable for historical recovery.");
       const anchor=anchorDoc.data(),data=original.data();
-      if(originalOwnerUid(data)===anchor.primaryTeacherUid)
-        deny("failed-precondition","The selected class Primary Teacher owns this original source. Use their original assessment import instead of custody.");
+      const lead=await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:anchorId,offering:anchor});
+      const teacherUid=lead.primaryTeacherUid;
+      if(!teacherUid)
+        deny("failed-precondition","This class has no uniquely verified Primary Teacher. Resolve its active teacher appointments in Classes & Scheduling.");
+      if(originalOwnerUid(data)===teacherUid)
+        deny("failed-precondition","The current class teacher already owns this assessment. Import the original source into My Assessments instead of requesting delegated custody.");
       const [offeringPage,receiptPage,gradePage,grants,earlierReceipts,activityPage]=await Promise.all([
-        db.collection(prefix+"course_offerings").where("primaryTeacherUid","==",anchor.primaryTeacherUid).limit(101).get(),
+        db.collection(prefix+"course_offerings").where("primaryTeacherUid","==",teacherUid).limit(101).get(),
         db.collection("assessment_evidence").where("assessmentId","==",assessmentId).limit(501).get(),
         db.collection("student_grades").where("taskId","==",assessmentId).limit(501).get(),
         db.collection(prefix+"legacy_assessment_custody").where("assessmentId","==",assessmentId).limit(101).get(),
@@ -181,7 +187,12 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       ]);
       if(offeringPage.size>=101||receiptPage.size>=501||gradePage.size>=501||grants.size>=101||earlierReceipts.size>=501||activityPage.size>=501)
         deny("resource-exhausted","Historical recovery requires pagination for this source or teacher.");
-      const offerings=offeringPage.docs.filter(doc=>sameRecoveryCohort(anchor,doc.data(),ctx.schoolId));
+      // Older offerings have a sole active teacher but no explicit lead field.
+      // Include the already selected anchor without rewriting its staffing data.
+      const selectedSnapshot={id:anchorId,data:()=>({...anchor,primaryTeacherUid:teacherUid})};
+      const candidates=new Map([...offeringPage.docs,selectedSnapshot].map(doc=>[doc.id,doc]));
+      const verifiedAnchor={...anchor,primaryTeacherUid:teacherUid};
+      const offerings=[...candidates.values()].filter(doc=>sameRecoveryCohort(verifiedAnchor,doc.data(),ctx.schoolId));
       if(offerings.length>12)deny("resource-exhausted","More than 12 matching classes. Verify individual classes instead.");
       const sections=originalSections(data);
       const sectionNames=await docsById(db,prefix,"sections",offerings.map(doc=>doc.data().sectionId));
@@ -265,9 +276,10 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       if(originalOwnerUid(original.data())===null)
         deny("failed-precondition","Conflicting original owner fields require an explicit provenance review.");
       const data=original.data(),classData=offering.data(),
-        teacherUid=String(classData.primaryTeacherUid||"");
+        lead=await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId,offering:classData}),
+        teacherUid=lead.primaryTeacherUid;
       if(!teacherUid)
-        deny("failed-precondition","The class needs an explicit Primary Teacher assignment in Classes & Scheduling before grades can be linked. Original source inspection does not require one.");
+        deny("failed-precondition","This class has no uniquely verified Primary Teacher. Check its active teacher appointments in Classes & Scheduling.");
       if(originalOwnerUid(data)===teacherUid)
         deny("failed-precondition","The class Primary Teacher already owns this original assessment. Use the original-owner import workflow.");
       if(input.action==="approve_legacy_custody"&&teacherUid===ctx.uid)
@@ -362,7 +374,7 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         .map(grade=>identities.get(grade.studentId)).filter(Boolean));
       const issuanceVerified=ownershipProof==="legacy_custodian"||issuedGradePeople.size>=required;
       const preview={assessmentId,offeringId,originalTitle:String(data.title||""),ownershipProof,
-        originalSubject:String(data.subject||""),originalSection:section,
+        originalSubject:String(data.subject||""),originalSection:section,teacherAssignmentSource:lead.primarySource,
         sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",
         originalMaxScore:maximum,maximumProof:scoreBasis?.proof||"unresolved",teacherUid,originalOwnerUid:String(originalOwnerUid(data)||""),
         verifiedStudentCount:verifiedPeople.size,requiredStudentCount:required,
@@ -417,6 +429,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           if(currentIssuerPeople.size<required)
             deny("failed-precondition","The original issued assessment grade evidence changed. Verify again.");
         }
+        const verifiedLead=classRecord.exists?
+          await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId,offering:classRecord.data(),tx}):null;
         if(!task.exists||originalOwnerUid(task.data())===null||
            task.data().schoolId&&task.data().schoolId!==ctx.schoolId||
            String(task.data().title||"")!==preview.originalTitle||
@@ -427,13 +441,13 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
            (identityOnly?originalSections(task.data()).length!==0:
              !originalSections(task.data()).some(x=>normalized(x)===normalized(section)))||
            !classRecord.exists||classRecord.data().schoolId!==ctx.schoolId||
-           classRecord.data().primaryTeacherUid!==teacherUid||
+           !verifiedLead||verifiedLead.primaryTeacherUid!==teacherUid||
            !appointment.exists||appointment.data().status!=="active"||
            appointment.data().teacherUid!==teacherUid||appointment.data().offeringId!==offeringId||
            !member.exists||member.data().status!=="active"||
            !member.data().roles?.includes("teacher"))
           deny("failed-precondition","Original assessment or official teacher assignment changed during custody review.");
-        tx.set(grantRef,{schoolId:ctx.schoolId,assessmentId,offeringId,teacherUid,ownershipProof,
+        tx.set(grantRef,{schoolId:ctx.schoolId,assessmentId,offeringId,teacherUid,ownershipProof,teacherAssignmentSource:verifiedLead.primarySource,
           originalOwnerUid:preview.originalOwnerUid,originalTitle:preview.originalTitle,
           originalSubject:preview.originalSubject,originalSection:section,sectionProof:preview.sectionProof,
           originalMaxScore:maximum,maximumProof:scoreBasis.proof,sourceDigest:custodySourceDigest(data),
