@@ -113,7 +113,8 @@ function incidentSummary(doc){
     source:row.source==="automated"?"automated":"manual",
     revision:Number.isInteger(row.revision)?row.revision:1,
     createdAt:timestamp(row.createdAt),updatedAt:timestamp(row.updatedAt),
-    acknowledgedAt:timestamp(row.acknowledgedAt),resolvedAt:timestamp(row.resolvedAt)};
+    acknowledgedAt:timestamp(row.acknowledgedAt),resolvedAt:timestamp(row.resolvedAt),
+    diagnosticEvidence:row.diagnosticEvidence&&/^[a-f0-9]{20}$/.test(row.diagnosticEvidence.fingerprint||"")?{...row.diagnosticEvidence}:null};
 }
 function alertSummary(doc){
   const row=doc.data()||{};
