@@ -36,6 +36,8 @@ function custodySourceDigest(task){
 }
 function originalOwnerUid(task){
   if(!task)return null;
+  if(task.ownerUid!=null&&task.ownerUid!==""&&typeof task.ownerUid!=="string")return null;
+  if(task.ownerUID!=null&&task.ownerUID!==""&&typeof task.ownerUID!=="string")return null;
   const canonical=typeof task.ownerUid==="string"?task.ownerUid.trim():"";
   const old=typeof task.ownerUID==="string"?task.ownerUID.trim():"";
   if(canonical&&old&&canonical!==old)return null;
