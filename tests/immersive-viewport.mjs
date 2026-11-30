@@ -202,6 +202,46 @@ try{
           await fallback.close();
         }
       }
+      if(role==='student'&&viewport.name==='desktop-wide'){
+        for(const scenario of ['empty','error','attention','ready']){
+          const editorialPage=await context.newPage();
+          await editorialPage.route('**/content/*.json',async route=>{
+            const channel=new URL(route.request().url()).pathname.split('/').pop().replace('.json','');
+            if(scenario==='error'||(scenario==='attention'&&channel==='announcements')){
+              await route.fulfill({status:503,body:'Unavailable'});return;
+            }
+            const items=scenario==='ready'&&channel==='announcements'?[{
+              id:'qa-published-item',title:'Verified test publication',summary:'Fixture only',
+              status:'published',audience:['all'],url:'patch-notes.html',sourceUrl:'patch-notes.html',
+              publishedAt:new Date(Date.now()-86400000).toISOString(),
+              expiresAt:new Date(Date.now()+86400000).toISOString()
+            }]:[];
+            await route.fulfill({json:{schemaVersion:1,channel,items}});
+          });
+          await editorialPage.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
+          await editorialPage.locator('.avx-canonical-home-hero').waitFor();
+          await editorialPage.evaluate(()=>import('/js/core/home-content.mjs'));
+          const status=editorialPage.locator('.av-home-editorial-empty');
+          assert.equal(await status.getAttribute('data-av-state'),scenario);
+          assert.equal(await status.isVisible(),scenario!=='ready');
+          if(scenario!=='ready'){
+            assert.match(await status.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+scenario+'\\.svg'));
+            await editorialPage.locator('.avx-view-trigger').click();
+            await editorialPage.getByRole('button',{name:'Quick Mode'}).click();
+            assert.equal(await status.isVisible(),true);
+            assert.equal(await status.evaluate(n=>getComputedStyle(n,'::before').content),'none');
+          }
+          await editorialPage.close();
+        }
+        const decoded=await page.evaluate(async()=>{
+          return Promise.all(['loading','empty','ready','attention','error','saving','saved','offline','maintenance'].map(async state=>{
+            const image=new Image();image.src='assets/immersive/states/'+state+'.svg';
+            try{await image.decode();return image.naturalWidth>0;}catch{return false;}
+          }));
+        });
+        assert.equal(decoded.length,9);
+        assert.ok(decoded.every(Boolean),'All nine state illustrations decode');
+      }
       if(role==='student'){
         const tools=page.locator('.avx-world-destinations');
         const destinations=tools.locator('[data-world-destination]');
