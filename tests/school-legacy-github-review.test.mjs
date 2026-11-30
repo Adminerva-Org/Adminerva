@@ -327,8 +327,10 @@ test("alternate original grade IDs cannot silently produce duplicate grades",asy
  const f=fixture();
  f.map.set("student_grades/old-grade-key",{studentId,taskId,section:"Grade 12 ICT",score:32,maxScore:40,published:false});
  const result=await f.service(f.request("legacy_github_inbox"));
- assert.equal(result.evidence[0].gradeException,true);
+ assert.equal(result.evidence[0].gradeHistoryOnly,true);
+ assert.equal(result.evidence[0].awarded,32);
  assert.equal(result.evidence[0].hasSubmission,false);
+ assert.equal((await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:"grade:old-grade-key"}))).grade.awarded,32);
  await assert.rejects(f.service(f.request("legacy_github_save_draft",f.gradeArgs)),error=>error.code==="failed-precondition");
  assert.equal(f.writes.length,0);
 });
@@ -549,4 +551,12 @@ test("grade-only history uses exact original grade ID and refuses duplicates or 
  f.map.delete("student_grades/alternate");f.map.set("student_grades/"+gradeId,{...f.map.get("student_grades/"+gradeId),schoolId:"foreign"});
  await assert.rejects(f.service(f.request("legacy_github_history",{legacyEvidenceId:"grade:"+gradeId})),error=>error.code==="permission-denied");
  assert.equal(f.writes.length,0);
+});
+
+test("conflicting original grades remain excluded even if one has a canonical key",async()=>{
+ const f=fixture();const grade={studentId,taskId,section:"Grade 12 ICT",score:32,maxScore:40,published:true};
+ f.map.set("student_grades/"+evidenceId,grade);f.map.set("student_grades/alternate", {...grade,score:20});
+ const result=await f.service(f.request("legacy_github_inbox"));
+ assert.equal(result.evidence[0].gradeException,true);assert.equal(result.evidence[0].awarded,null);
+ assert.notEqual(result.evidence[0].gradeHistoryOnly,true);assert.equal(f.writes.length,0);
 });

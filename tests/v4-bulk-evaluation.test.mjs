@@ -542,3 +542,9 @@ test("checkpoint-only and selected-commit students can share a batch without inv
  assert.throws(()=>readBulkExternalResponse({format:BULK_RESPONSE_FORMAT,batchId:"mixed",results:[{ref:"receipt",response:suggestion}]},input),/checkpoint receipt/);
  assert.throws(()=>assertBulkEvidence("github",{...checkpointData.evidence,commits:[{sha}]}),/checkpoint source/);
 });
+
+test("an existing draft is not proof that its re-evaluation exchange is complete",()=>{
+ const referenceMap=new Map([["ref",{key:"one",expectedDraftRevision:2}]]),rows=[{submissionId:"one",gradeStatus:"draft"}];
+ assert.equal(canClearCompletedBulkExchange({referenceMap,staged:new Map(),rows,savedIds:new Set()}),false);
+ assert.equal(canClearCompletedBulkExchange({referenceMap,staged:new Map(),rows,savedIds:new Set(["one"])}),true);
+});

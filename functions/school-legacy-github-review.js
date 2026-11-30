@@ -84,7 +84,7 @@ function validateCriteria(entries,rubric){
 function gradeSummary(grade,rubric,verifiedMaximum=null){
  if(!grade)return null;
  const awarded=Number(grade.score),total=Number(grade.maxScore??verifiedMaximum);
- if(grade.score===null||grade.score===undefined||grade.score==="")
+ if(grade.score===null||grade.score===undefined||typeof grade.score==="boolean"||typeof grade.score==="string"&&!grade.score.trim())
    deny("failed-precondition","Historical grade has no recorded score.");
  if(!Number.isFinite(awarded)||!Number.isFinite(total)||total<=0||awarded<0||awarded>total)
    deny("failed-precondition","Historical grade has invalid score bounds.");
@@ -165,13 +165,13 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      if(!snapshot.exists)deny("not-found","The original GitHub submission could not be found.");
      const data=snapshot.data();
      const meta=approvedEvidence(data,id,safe);
-     if(!inScope(meta.studentId,data.section))
+     if(!inScope(meta.studentId,data.section)||(data.schoolId&&data.schoolId!==ctx.schoolId))
        deny("permission-denied","This student evidence is outside the verified historical class.");
      return {ref,snapshot,data,meta};
    }
    function checkpointMeta(snapshot){
      const receipt=originalReceipt(snapshot,id);
-     if(!receipt)deny("failed-precondition","Original checkpoint receipt is invalid.");
+     if(!receipt||(snapshot.data().schoolId&&snapshot.data().schoolId!==ctx.schoolId))deny("failed-precondition","Original checkpoint receipt is invalid or outside this school.");
      return {studentId:receipt.studentId,repository:repoInfo(receipt.repository),
        checkpointSha:receipt.checkpointSha,revision:0,selected:[],verified:[],approved:false,
        hasSubmission:true,discoveryOnly:false,contributionScope:"",
@@ -267,7 +267,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          let studentId;
          try{studentId=legacyDocumentId(data?.studentId,"Historical student",220);}
          catch{continue;}
-         if(data.assessmentId!==id||doc.id!==studentId+"_"+id||!inScope(studentId,data.section))continue;
+         if(data.assessmentId!==id||doc.id!==studentId+"_"+id||!inScope(studentId,data.section)||(data.schoolId&&data.schoolId!==ctx.schoolId))continue;
          let meta;
          try{meta=approvedEvidence(data,id,doc.id);}
          catch(error){
@@ -280,7 +280,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          rows.push({evidenceId:doc.id,studentId:meta.studentId,studentUid:meta.studentId,
            section:clean(data.section,160),status:data.status||"submitted",
            version:meta.revision||1,updatedAt:data.submittedAt?.toMillis?.()||null,
-           selectedCount:meta.selected.length,verifiedCount:meta.verified.length,
+           repository:meta.repository.fullName,selectedCount:meta.selected.length,verifiedCount:meta.verified.length,
            approved:meta.approved,hasSubmission:meta.hasSubmission,
            discoveryOnly:meta.discoveryOnly});
        }
@@ -330,6 +330,8 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      if([gradePage,earlierReceipts,activityPage].some(page=>page.size>=1001))
        deny("resource-exhausted","The original submission or grade ledger requires pagination.");
      const seen=new Set(results.map(row=>row.studentId));
+     const originalCounts=new Map();
+     for(const doc of gradePage.docs){const data=doc.data();if(data.taskId===id&&typeof data.studentId==="string")originalCounts.set(data.studentId,(originalCounts.get(data.studentId)||0)+1); }
      let gradeOnly=0,publishedCount=0,draftCount=0;
      const byStudent=new Map(results.map(row=>[row.studentId,row]));
      for(const doc of gradePage.docs){
@@ -338,13 +340,21 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
           !inScope(grade.studentId,grade.section)||(grade.schoolId&&grade.schoolId!==ctx.schoolId))continue;
        try{legacyDocumentId(grade.studentId,"Historical student",220);}catch{continue;}
        const existing=byStudent.get(grade.studentId);
-       if(existing&&doc.id!==existing.evidenceId){
-         // Do not create a parallel grade when the original used another key.
-         existing.gradeException=true;existing.hasSubmission=false;
-         existing.gradeStatus=null;existing.awarded=null;
+       if(originalCounts.get(grade.studentId)>1){
+         if(existing){existing.gradeException=true;existing.hasSubmission=false;existing.gradeStatus=null;existing.awarded=null;existing.checkpointGradeable=false;}
+         else{const row=await ensureRow(grade.studentId,grade.section);row.gradeException=true;row.status="historical_grade_conflict";}
          continue;
        }
-       if(grade.score===null||grade.score===undefined||grade.score==="")continue;
+       if(existing&&doc.id!==existing.evidenceId){
+         // A unique alternate original grade is inspectable, but never editable
+         // through a canonical submission key.
+         try{const summary=gradeSummary(grade,rubric,custody?total:null);
+           Object.assign(existing,{gradeOnly:true,hasSubmission:false,originalGradeId:doc.id,gradeStatus:summary.status,awarded:summary.awarded,maxScore:summary.total,pending:summary.pending,gradeRevision:summary.revision});
+           gradeOnly++;if(summary.status==="published")publishedCount++;else draftCount++;
+         }catch(error){if(!(error instanceof TenantAccessError))throw error;existing.gradeException=true;existing.hasSubmission=false;existing.gradeStatus=null;existing.awarded=null;}
+         continue;
+       }
+       if(grade.score===null||grade.score===undefined||typeof grade.score==="boolean"||typeof grade.score==="string"&&!grade.score.trim())continue;
        const awarded=Number(grade.score),maximum=Number(grade.maxScore||total);
        if(!Number.isFinite(awarded)||!Number.isFinite(maximum)||awarded<0||
           awarded>maximum||maximum<=0)continue;
@@ -375,7 +385,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      const receiptsByStudent=new Map();
      for(const doc of earlierReceipts.docs){
        const receipt=originalReceipt(doc,id);
-       if(!receipt||!inScope(receipt.studentId,receipt.section))continue;
+       if(!receipt||!inScope(receipt.studentId,receipt.section)||(doc.data().schoolId&&doc.data().schoolId!==ctx.schoolId))continue;
        const list=receiptsByStudent.get(receipt.studentId)||[];
        list.push(receipt);receiptsByStudent.set(receipt.studentId,list);
      }
@@ -386,6 +396,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        row.originalReceiptCount=list.length;
        if(!row.hasSubmission){
          row.receiptOnly=true;row.status="historical_checkpoint_receipt";
+         if(!row.repository)row.repository=list[0].repository;
          const canonicalId=studentId+"_"+id;
          if(!modernIds.has(studentId)&&!row.evidenceId&&!row.gradeException&&
             (list.length===1||list[0].submittedAt!==list[1].submittedAt)&&
@@ -637,6 +648,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        freshCustody.data().verifiedLegacyStudentIds.includes(meta.studentId);
      if(!ownerActive&&!approvedCustody)
        deny("permission-denied","Historical assessment ownership or verified school custody changed.");
+     if(freshEvidence.data()?.schoolId&&freshEvidence.data().schoolId!==ctx.schoolId)deny("permission-denied","Original evidence is outside the selected school.");
      const latest=checkpointOnly?checkpointMeta(freshEvidence):approvedEvidence(freshEvidence.exists?freshEvidence.data():null,id,recordId,
        {requireSubmitted:true});
      if(checkpointOnly&&(modernEvidence.exists||latest.receiptDigest!==meta.receiptDigest||

@@ -126,7 +126,8 @@ function projectedGrade(data,{taskId,studentId,sectionName,allowDraft=false,orig
   if(!data||(!allowDraft&&data.published!==true)||data.taskId!==taskId||data.studentId!==studentId||
      (!identityOnly&&canonical(data.section||verifiedReceiptSection)!==canonical(sectionName)))return null;
   const maximum=data.maxScore??originalMaximum;
-  if(data.score===null||data.score===undefined||data.score===""||maximum===null||maximum===undefined||maximum==="")return null;
+  const numeric=value=>typeof value==="number"||typeof value==="string"&&value.trim()!=="";
+  if(!numeric(data.score)||!numeric(maximum))return null;
   const awarded=Number(data.score),total=Number(maximum);
   if(!Number.isFinite(awarded)||!Number.isFinite(total)||total<=0||awarded<0||awarded>total)return null;
   return {awarded,total,revision:Number(data.gradeVersion)||1,
@@ -285,16 +286,20 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
         else missing.push([studentId,personId]);
       }
     }
-    if(missing.length&&typeof db.collection==="function"){
+    if(typeof db.collection==="function"){
       const fallback=await db.collection("student_grades").where("taskId","==",column.taskId).limit(1001).get();
       if(fallback.size>=1001){
-        for(const [,personId] of missing)if(!matches.has(personId))states.get(personId).status="lookup_limit";
+        for(const [,personId] of pairs){states.get(personId).status="lookup_limit";matches.delete(personId);}
       }else{
-        const missingIds=new Map(missing);
+        const missingIds=new Map(missing),counts=new Map();
         for(const doc of fallback.docs){
-          const data=doc.data(),personId=missingIds.get(data.studentId);
-          if(personId){primaryPeople.add(personId);await assess(data,data.studentId,personId);}
+          const data=doc.data(),personId=data?.taskId===column.taskId&&students.get(data.studentId);
+          if(!personId)continue;
+          counts.set(personId,(counts.get(personId)||0)+1);
+          if(missingIds.has(data.studentId)){primaryPeople.add(personId);await assess(data,data.studentId,personId);}
+          else if(doc.id&&doc.id!==data.studentId+"_"+column.taskId)ambiguous.add(personId);
         }
+        for(const [personId,count] of counts)if(count>1){ambiguous.add(personId);primaryPeople.add(personId);states.get(personId).status="ambiguous_grade";}
       }
     }
     // Exact-ID activity rows are a fallback, never a second grade. A primary

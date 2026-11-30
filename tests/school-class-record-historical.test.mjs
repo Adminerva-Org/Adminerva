@@ -437,3 +437,12 @@ test("sectionless custody can discover exact earlier student receipt and activit
  receipt.revisionSha="invalid";
  assert.equal(await exactCustodyCandidate(input),null);
 });
+
+test("canonical historical grades cannot hide an alternate duplicate from Class Record",async()=>{
+ const canonical={...row,published:true};
+ const records=new Map([["assessments/legacy-task",task],["student_grades/old_student_legacy-task",canonical]]);
+ const db={doc:path=>({path,get:async()=>({exists:records.has(path),data:()=>records.get(path)})}),getAll:async(...refs)=>Promise.all(refs.map(ref=>ref.get())),collection:()=>({where:()=>({limit:()=>({get:async()=>({size:2,docs:[{id:"old_student_legacy-task",data:()=>canonical},{id:"alternate",data:()=>({...canonical,score:18})}]})})})})};
+ const diagnostics=[];
+ assert.deepEqual(await historicalPublishedGrades({db,schoolId,offeringId,offering,columns:[column],roster:[{personId:"p1",authUid:"u1",legacyStudentIds:["old_student"]}],diagnosticRows:diagnostics,viewerUid:ownerUid}),[]);
+ assert.equal(diagnostics[0].status,"ambiguous_grade");
+});
