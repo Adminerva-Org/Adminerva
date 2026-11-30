@@ -320,7 +320,7 @@ export function canClearCompletedBulkExchange({referenceMap,staged,rows,savedIds
   return ![...referenceMap.values()].some(original=>{
     const current=(rows||[]).find(row=>
       String(row?.submissionId||row?.evidenceId||row?.recordId||"")===original.key);
-    return !current||(!savedIds.has(original.key)&&(!current.gradeStatus||original.expectedDraftRevision!=null));
+    return !current||(!original.savedInExchange&&!savedIds.has(original.key)&&(!current.gradeStatus||original.expectedDraftRevision!=null));
   });
 }
 
@@ -908,6 +908,7 @@ export function createV4BulkEvaluationController({
         // Do not throw away a partial external response or an unsaved staged
         // evaluation. Only retire the package after every export reference has
         // been saved (or already appears graded in the current inbox).
+        for(const [ref,entry] of referenceMap)if(savedIds.has(entry.key))referenceMap.set(ref,{...entry,savedInExchange:true});
         const clearedExchange=canClearCompletedBulkExchange({
           referenceMap,staged,rows,savedIds
         });

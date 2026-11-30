@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {queueMatches,nextUngradedRow,gradeFormFingerprint} from "../js/repo-review/services/review-queue.mjs";
+import {queueMatches,nextUngradedRow,gradeFormFingerprint,repositoryQueueGroups} from "../js/repo-review/services/review-queue.mjs";
 const queue=[
  {row:{studentUid:"a"},search:"alice section a",gradeStatus:"draft",attention:true},
  {row:{studentUid:"b"},search:"bob section a",gradeStatus:"ungraded",attention:false},
@@ -42,4 +42,9 @@ test("all-assessment queue uses bounded school-scoped reads and direct learner h
  assert.match(js,/token!==generation\|\|taskSelect\.value!==ALL_TASKS/);
  assert.match(js,/pendingStudentDeepLink=row\.studentUid/);
  assert.match(js,/bulkEvaluator\?\.hasUnsaved\(\)/);
+});
+
+test("repository grouping preserves separate learners and sections",()=>{
+ const items=[{row:{studentUid:"a",repository:"owner/project",section:"A"}},{row:{studentUid:"b",repository:"https://github.com/OWNER/Project.git",section:"A"}},{row:{studentUid:"c",repository:"owner/project",section:"B"}},{row:{studentUid:"d",repository:"https://example.org/project"}}];
+ const groups=repositoryQueueGroups(items);assert.deepEqual(groups.map(group=>group.items.map(item=>item.row.studentUid)),[["a","b"],["c"],["d"]]);assert.equal(groups[2].label,"No verified repository");
 });

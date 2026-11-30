@@ -648,6 +648,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        freshCustody.data().verifiedLegacyStudentIds.includes(meta.studentId);
      if(!ownerActive&&!approvedCustody)
        deny("permission-denied","Historical assessment ownership or verified school custody changed.");
+     if(freshEvidence.data()?.schoolId&&freshEvidence.data().schoolId!==ctx.schoolId)deny("permission-denied","Original evidence is outside the selected school.");
      const latest=checkpointOnly?checkpointMeta(freshEvidence):approvedEvidence(freshEvidence.exists?freshEvidence.data():null,id,recordId,
        {requireSubmitted:true});
      if(checkpointOnly&&(modernEvidence.exists||latest.receiptDigest!==meta.receiptDigest||
