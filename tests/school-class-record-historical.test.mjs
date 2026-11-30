@@ -547,7 +547,8 @@ test("teacher-owned original ID is recoverable only with sufficient issued evide
    {studentId:"s2",assessmentId,submittedAt:1710000000},
    {studentId:"s3",assessmentId,submittedAt:1710000000}
  ];
- const db={getAll:async(...ids)=>ids.map(()=>({exists:true,data:()=>({section:"St. Isidore of Seville"})})),
+ const db={doc:path=>({path}),
+   getAll:async(...ids)=>ids.map(()=>({exists:true,data:()=>({section:"St. Isidore of Seville"})})),
    collection:name=>({where:()=>({limit:()=>({get:async()=>{
      const rows=name==="assessment_evidence"?submissions:[];
      return {size:rows.length,docs:rows.map(data=>({data:()=>data}))};
