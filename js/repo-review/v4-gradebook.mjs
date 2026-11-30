@@ -566,9 +566,17 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           button.classList.add("opacity-60","cursor-not-allowed");
         }
         const manualOption=manualOptions.get(row.officialPersonId);
-        const useManual=manualOption?.canEnter&&(row.rosterOnly||!row.gradeStatus&&!row.hasSubmission&&!row.manualCheckpointGradeable&&!row.checkpointGradeable&&!row.activityEditable&&!row.gradeException&&!row.evidenceException);
-        if(row.rosterOnly&&!useManual){button.disabled=true;button.textContent="No reviewable record";button.title="No original work or eligible manual score path. Verify the linked Class Record.";button.classList.add("opacity-60","cursor-not-allowed");}
-        if(useManual){button.disabled=false;button.textContent=manualOption.score===null?"Enter manual score":"Edit manual score";}
+        // Receipt-less evidence can be inspected, but its original grade
+        // writer may reject saving. The independent Class Record score is
+        // available regardless of checkpoint approval when server-eligible.
+        const useManual=manualOption?.canEnter&&(row.rosterOnly||!row.gradeStatus&&row.hasSubmission===false&&!row.receiptOnly&&!row.activityEditable&&!row.gradeException&&!row.evidenceException);
+        if(row.rosterOnly&&!useManual){button.disabled=true;button.textContent="Manual score unavailable";button.title=manualOption?.diagnostic?"Class Record: "+manualOption.diagnostic:"Manual score availability could not be verified. Refresh the linked Class Record.";button.classList.add("opacity-60","cursor-not-allowed");}
+        if(useManual&&!grade)details.append(make("p","text-xs font-bold text-indigo-700 mt-1","Manual score available"));
+        if(useManual){button.disabled=false;button.textContent=manualOption.score===null?"Enter manual score":"Edit manual score";button.classList.remove("opacity-60","cursor-not-allowed");button.title="";}
+        if(useManual&&!row.rosterOnly&&row.evidenceId){
+          const inspect=make("button","text-xs font-bold text-indigo-700 underline","Inspect evidence");inspect.type="button";
+          inspect.addEventListener("click",()=>void openReview({...row,recordId:row.evidenceId}));details.append(inspect);
+        }
         const normalized=task.submissionSource==="github"?
           {...row,recordId:row.evidenceId}:{...row,recordId:row.submissionId};
         if(!button.disabled&&!useManual&&pendingStudentDeepLink&&row.studentUid===pendingStudentDeepLink)deepLinkRow=normalized;
