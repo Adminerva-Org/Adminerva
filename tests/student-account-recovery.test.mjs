@@ -4,7 +4,7 @@ import {createRequire} from "node:module";
 import {readFile} from "node:fs/promises";
 const require=createRequire(import.meta.url);
 const {studentAccountUids,studentRecordUidAllowed}=require("../functions/student-account-history.js");
-const {legacyStudentRecordsForAccount}=require("../functions/legacy-student-identity.js");
+const {legacyStudentRecordsForAccount,validLegacyStudentId}=require("../functions/legacy-student-identity.js");
 
 test("student account history keeps current login first and deduplicates prior logins",()=>{
   const person={previousAuthUids:["old-a","old-b","old-a","current"]};
@@ -328,4 +328,32 @@ test("recovered students retain GitHub evidence ownership and can relink the exa
   assert.match(workflow,/"js\/student\/dashboard\.js"/);
   assert.match(workflow,/"js\/student\/assessment-evidence\.mjs"/);
   assert.match(workflow,/"js\/student\/submission-receipts\.mjs"/);
+});
+
+test("legacy email-section document IDs resolve exactly without weakening canonical person validation",async()=>{
+  const legacyId="learner@example.edu_SectionA";
+  const foreignId="learner@example.edu_SectionB";
+  for(const value of [legacyId,"legacy-student_1","learner+club@example.edu_Section A"])assert.equal(validLegacyStudentId(value),true,value);
+  for(const value of [""," ",".","..","__reserved__","../student","a/b","a\\b","a\u0000b",42,"a".repeat(221)])assert.equal(validLegacyStudentId(value),false,String(value));
+  const records={
+    "schools/mcs-manila/memberships/uid":{schoolId:"mcs-manila",status:"active",roles:["student"],personId:"person"},
+    "schools/mcs-manila/people/person":{schoolId:"mcs-manila",kind:"student",status:"active",authUid:"uid",legacyStudentIds:[legacyId,foreignId,"../bad"]},
+    ["students/"+legacyId]:{email:"learner@example.edu",section:"Section A",status:"active"},
+    ["students/"+foreignId]:{schoolId:"foreign-school",email:"learner@example.edu",section:"Section B",status:"active"},
+    "students/unrelated":{email:"replacement@example.edu",status:"active"}
+  };
+  const direct=await legacyStudentRecordsForAccount({db:legacyIdentityDb(records),uid:"uid",email:"replacement@example.edu"});
+  assert.equal(direct.source,"canonical_person");
+  assert.deepEqual(direct.records.map(row=>row.id),[legacyId]);
+  records["schools/mcs-manila/people/person"].legacyStudentIds=[];
+  records["schools/mcs-manila/people/person"].previousAuthUids=["old"];
+  records["student_access/old"]={ownerUid:"old",studentIds:[legacyId]};
+  const recovered=await legacyStudentRecordsForAccount({db:legacyIdentityDb(records),uid:"uid",email:"replacement@example.edu"});
+  assert.equal(recovered.source,"canonical_previous_access");
+  assert.deepEqual(recovered.records.map(row=>row.id),[legacyId]);
+  const service=await readFile(new URL("../functions/people-directory.js",import.meta.url),"utf8");
+  assert.match(service,/const personId=id\(input.personId\),legacyStudentId=input.legacyStudentId/);
+  assert.match(service,/if\(!validLegacyStudentId\(legacyStudentId\)\)invalid/);
+  assert.match(service,/await requireCurrentAdmin\(tx\)/);
+  assert.match(service,/legacyData.schoolId&&legacyData.schoolId!==ctx.schoolId/);
 });
