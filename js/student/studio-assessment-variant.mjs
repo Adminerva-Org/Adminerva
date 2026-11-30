@@ -1,9 +1,9 @@
 /** Loads the server-issued personalized task bound to a Studio assessment attempt. */
 import {app,auth,db} from "../core/firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
-import {doc,getDoc} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {doc,getDocFromServer} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {getV4StudioPersonalizedTask,listV4StudioAssignments} from "./v4-studio-service.mjs?v=20261123-cloud-recovery-1";
+import {getV4StudioPersonalizedTask,listV4StudioAssignments,currentV4StudioSchool} from "./v4-studio-service.mjs?v=20261123-cloud-recovery-1";
 
 const assessmentId=new URL(location.href).searchParams.get("assessment");
 const panel=document.getElementById("studioPersonalizedTask");
@@ -29,7 +29,7 @@ function showOverview(data,{school=false}={}){
   }).join("\n"):"";
   const criteria=schoolRubric||String(data.evalCriteria||"").trim();
   overview.classList.remove("hidden");
-  overview.dataset.taskKind=data.practicalExam===true?"Practical exam":
+  overview.dataset.taskKind=data.practicalExam===true||data.manualOpenRequired===true?"Practical exam":
     data.personalizedTask?.enabled===true?"Personalized task":"Studio assignment";
   loadingNote?.classList.add("hidden");
   if(overviewTitle)overviewTitle.textContent=String(data.title||"Assigned Studio assessment").slice(0,180);
@@ -87,14 +87,16 @@ async function load(user){
     return;
   }
   let canonicalError=null;
-  let matchedSchoolAssessment=false;
+  let matchedSchoolAssessment=false,school=null;
   try{
-    const tasks=await listV4StudioAssignments();
+    school=await currentV4StudioSchool();
+    const tasks=school?await listV4StudioAssignments():[];
+    if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable.");
     if(stamp!==generation||auth.currentUser?.uid!==user.uid)return;
-    const task=Array.isArray(tasks)?tasks.find(item=>
-      item.taskId===assessmentId&&item.submissionSource==="studio"):null;
+    const task=tasks.find(item=>item.taskId===assessmentId);
     if(task){
       matchedSchoolAssessment=true;
+      if(task.submissionSource!=="studio")throw Error("This assignment is not configured for Studio.");
       if(task.manualOpenRequired===true&&task.manualAccessState!=="open"){
         reportContext({status:"waiting_for_teacher",personalized:false,readOnly:true});
         if(loadingNote)loadingNote.textContent=["closed","closing","held"].includes(task.manualAccessState)
@@ -119,7 +121,7 @@ async function load(user){
   }catch(error){canonicalError=error;}
   // A failed canonical task must never silently become a legacy attempt.
   const v4Only=document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true";
-  if(matchedSchoolAssessment||v4Only){
+  if(canonicalError||matchedSchoolAssessment||v4Only||school?.compatibilityMode==="v4_only"){
     reportContext({status:"unavailable",personalized:matchedSchoolAssessment,readOnly:false});
     if(loadingNote)loadingNote.textContent="The school assignment could not be loaded. Return to My Assignments or retry after verifying your school.";
     if(matchedSchoolAssessment){
@@ -129,7 +131,7 @@ async function load(user){
     return;
   }
   try{
-    const task=await getDoc(doc(db,"assessments",assessmentId));
+    const task=await getDocFromServer(doc(db,"assessments",assessmentId));
     if(stamp!==generation||auth.currentUser?.uid!==user.uid)return;
     if(!task.exists()){
       if(canonicalError)throw canonicalError;
@@ -137,8 +139,9 @@ async function load(user){
       if(loadingNote)loadingNote.textContent="The assignment is unavailable or unpublished. Return to My Assessments.";
       return;
     }
-    if(task.data().schemaVersion!==3||task.data().submissionSource!=="studio"||task.data().published===false||
-       task.data().personalizedTask?.enabled!==true){
+    if(task.data().schemaVersion!==3||task.data().submissionSource!=="studio"||task.data().published===false)
+      throw Error("This historical assignment is unavailable or unpublished.");
+    if(task.data().personalizedTask?.enabled!==true){
       showOverview(task.data());
       reportContext({status:task.data().personalizedTask?.enabled===true?"unavailable":"not-personalized",
         personalized:task.data().personalizedTask?.enabled===true,readOnly:false});
