@@ -1453,7 +1453,7 @@ function renderLegacyIdentityCandidates(result){
   for(const candidate of candidates){
     const row=document.createElement("label");row.className="pa-row";
     row.style.cssText="display:flex;gap:.7rem;align-items:flex-start;cursor:pointer";
-    const radio=document.createElement("input");radio.type="radio";radio.name="legacyStudentCandidate";
+    const radio=document.createElement("input");radio.type="checkbox";radio.name="legacyStudentCandidate";
     radio.value=candidate.legacyStudentId;
     const conflicts=(candidate.linkedPersonIds||[]).filter(id=>id!==result.person.personId);
     radio.disabled=Boolean(conflicts.length)||candidate.alreadyLinkedHere;
@@ -1476,9 +1476,10 @@ function renderLegacyIdentityCandidates(result){
       evidence.textContent=matches.length?"Evidence: "+matches.join(", ")+".":"Review carefully: no strong automatic identity match.";
     }
     radio.addEventListener("change",()=>{
-      if(!radio.checked)return;
-      legacyIdentityCandidate=candidate;
-      get("pa-legacy-identity-link").disabled=false;
+      const selected=new Map((legacyIdentityCandidate||[]).map(item=>[item.legacyStudentId,item]));
+      if(radio.checked)selected.set(candidate.legacyStudentId,candidate);else selected.delete(candidate.legacyStudentId);
+      legacyIdentityCandidate=[...selected.values()];
+      get("pa-legacy-identity-link").disabled=!legacyIdentityCandidate.length;
     });
     body.append(title,meta,evidence);row.append(radio,body);host.append(row);
   }
@@ -1506,19 +1507,19 @@ get("pa-legacy-identity-find")?.addEventListener("click",()=>{
 });
 get("pa-legacy-identity-form")?.addEventListener("submit",event=>{
   event.preventDefault();
-  if(pendingWrite||!legacyIdentityCandidate||!event.currentTarget.reportValidity())return;
+  if(pendingWrite||!legacyIdentityCandidate?.length||!event.currentTarget.reportValidity())return;
   const form=event.currentTarget,d=new FormData(form),
     personId=String(d.get("personId")||""),
     expectedRevision=Number(d.get("expectedRevision")),
     reason=String(d.get("reason")||"").trim(),
-    candidate=legacyIdentityCandidate,button=get("pa-legacy-identity-link");
-  if(!confirm("Link legacy student record "+candidate.legacyStudentId+" to "+(currentDetailPerson?.displayName||"this student")+"? This only establishes identity continuity; it does not rewrite enrollment, grades, submissions or Studio work."))return;
+    candidates=legacyIdentityCandidate,button=get("pa-legacy-identity-link");
+  if(!confirm("Link reviewed legacy student record(s) "+candidates.map(candidate=>candidate.legacyStudentId).join(", ")+" to "+(currentDetailPerson?.displayName||"this student")+"? This only establishes identity continuity; it does not rewrite enrollment, grades, submissions or Studio work."))return;
   pendingWrite=true;button.disabled=true;
   get("pa-legacy-identity-current").textContent="Linking the reviewed historical identity and rebuilding compatibility access…";
   void perform("link_legacy_student_identity",{
-    personId,legacyStudentId:candidate.legacyStudentId,expectedRevision,reason
+    personId,legacyStudentIds:candidates.map(candidate=>candidate.legacyStudentId),expectedRevision,reason
   }).then(async result=>{
-    say("Legacy identity "+result.legacyStudentId+" linked to the canonical student. Compatibility access was rebuilt.");
+    say((result.legacyStudentIds||[result.legacyStudentId]).length+" historical identities linked. Existing compatibility access was preserved.");
     legacyIdentityCandidate=null;
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     if(get("pa-person-detail-dialog").open&&currentDetailPerson)
