@@ -36,7 +36,7 @@ function checkInput(data,action){
   refuse("invalid-argument","Invalid device sign-in request.");
  return validateFlowId(data.flowId);
 }
-function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter}){
+function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
  return async request=>{
   // Keep the callable present but inert until an explicitly reviewed roll-out.
@@ -84,6 +84,9 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     refuse("failed-precondition","Sign in again to approve this device.");
    if(!CODE_RE.test(data.confirmationCode))
     refuse("invalid-argument","Enter the eight-digit code shown in your desktop application.");
+   // The pilot gate is separate from normal school membership and applies
+   // both before approval and immediately before credential issuance.
+   if(await pilotAccountAllowed(uid)!==true)refuse("permission-denied","This account is not enabled for the desktop pilot.");
    const person=await auth.getUser(uid);
    if(person.disabled||person.emailVerified!==true||
       !person.email||person.email.toLowerCase()!==String(token.email).toLowerCase())
@@ -149,6 +152,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    refuse("permission-denied","This device sign-in belongs to another request.");
   if(row.status==="waiting")return {state:"waiting"};
   if(row.status!=="approved")return {state:"unavailable"};
+  if(await pilotAccountAllowed(row.authorizedUid)!==true)refuse("permission-denied","This account is no longer enabled for the desktop pilot.");
   const person=await auth.getUser(row.authorizedUid);
   if(person.disabled||person.emailVerified!==true||!person.email)
    refuse("permission-denied","The approving account is no longer eligible.");

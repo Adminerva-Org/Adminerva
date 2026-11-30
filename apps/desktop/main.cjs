@@ -2,18 +2,23 @@
 /**
  * Adminerva Desktop development preview.
  * The existing public-only renderer remains the default.
- * Opt-in development sign-in is gated on BOTH native and backend rollout flags.
- * No signed release or Companion permissions are part of this workstream.
+ * Sign-in requires a dedicated pilot package or an unpackaged development flag,
+ * plus an independently enabled backend. No Companion permissions are included.
  */
 const {app,BrowserWindow,shell,Menu,dialog,ipcMain}=require("electron");
 const path=require("node:path");
 const {APP_ORIGIN,APP_PREFIX,START_URL,classifyNavigation}=require("./navigation-policy.cjs");
-const APP_TITLE="Adminerva — Desktop Public Preview";
-// Public installer packages NEVER activate development authentication.
+// Only the dedicated pilot package has this build-time metadata. Environment
+// variables cannot turn a packaged public preview into an authenticated client.
 const DEV_SIGNIN=!app.isPackaged&&process.env.ADMINERVA_ENABLE_DESKTOP_SIGNIN_UI==="true";
-const generatePairing=DEV_SIGNIN?require("./native-auth-protocol.cjs").generatePairing:null;
-const sendHandoff=DEV_SIGNIN?require("./native-handoff-client.cjs").sendHandoff:null;
-const {PUBLIC_PARTITION,schoolUserPartition}=DEV_SIGNIN?
+const PILOT_SIGNIN=app.isPackaged&&require("./package.json").adminervaBuildChannel==="restricted-pilot";
+const AUTH_SIGNIN=DEV_SIGNIN||PILOT_SIGNIN;
+const APP_TITLE=PILOT_SIGNIN?"Adminerva — Desktop School Pilot":"Adminerva — Desktop Public Preview";
+// Separate the pilot cache from unsigned public previews on this OS account.
+if(PILOT_SIGNIN)app.setPath("userData",path.join(app.getPath("appData"),"Adminerva Desktop School Pilot"));
+const generatePairing=AUTH_SIGNIN?require("./native-auth-protocol.cjs").generatePairing:null;
+const sendHandoff=AUTH_SIGNIN?require("./native-handoff-client.cjs").sendHandoff:null;
+const {PUBLIC_PARTITION,schoolUserPartition}=AUTH_SIGNIN?
  require("./session-partition.cjs"):
  {PUBLIC_PARTITION:"persist:adminerva-public-preview",schoolUserPartition:null};
 const LOGIN_BOOTSTRAP=APP_ORIGIN+APP_PREFIX+"desktop-session.html";
@@ -26,6 +31,10 @@ async function showUpdateStatus(){
  if(!win||win.isDestroyed())return;
  checking=true;
  try{
+  if(PILOT_SIGNIN){
+   await dialog.showMessageBox(win,{type:"info",title:"Adminerva — Check for updates",message:"School pilot v"+app.getVersion(),detail:"The pilot has no automatic update channel yet. Only install the next signed package provided by your pilot administrator. Finish all school work and sign out before updating.",buttons:["Close"]});
+   return;
+  }
   const platform=process.platform==="win32"?"windows":
    process.platform==="darwin"?"macos":"unsupported";
   const currentVersion=app.getVersion();
@@ -70,7 +79,7 @@ function currentWindow(sender){
  return activeWindow&&!activeWindow.isDestroyed()&&sender===activeWindow.webContents;
 }
 function officialRenderer(event){
- if(!DEV_SIGNIN||!currentWindow(event.sender)||
+ if(!AUTH_SIGNIN||!currentWindow(event.sender)||
     event.senderFrame!==event.sender.mainFrame)return false;
  try{
   const address=new URL(event.sender.getURL());
@@ -81,7 +90,7 @@ function currentBootstrap(sender){
  return currentWindow(sender)&&activeWindow.webContents.getURL()===LOGIN_BOOTSTRAP;
 }
 ipcMain.handle("adminerva:consume-signin-token",event=>{
- if(!DEV_SIGNIN||!currentBootstrap(event.sender)||
+ if(!AUTH_SIGNIN||!currentBootstrap(event.sender)||
     event.senderFrame!==event.sender.mainFrame||tokenConsumedForBootstrap)return null;
  const token=pendingToken;
  pendingToken=null;
@@ -89,7 +98,7 @@ ipcMain.handle("adminerva:consume-signin-token",event=>{
  return typeof token==="string"?token:null;
 });
 ipcMain.handle("adminerva:confirm-signin",event=>{
- if(!DEV_SIGNIN||!currentBootstrap(event.sender)||
+ if(!AUTH_SIGNIN||!currentBootstrap(event.sender)||
     event.senderFrame!==event.sender.mainFrame||!tokenConsumedForBootstrap)return false;
  tokenConsumedForBootstrap=false;
  allowPrivate=true;
@@ -124,10 +133,10 @@ function launchExternalIfAllowed(target){
  return decision;
 }
 function navigation(target){
- return classifyNavigation(target,{allowPrivate,allowBootstrap:DEV_SIGNIN&&pendingToken!==null});
+ return classifyNavigation(target,{allowPrivate,allowBootstrap:AUTH_SIGNIN&&pendingToken!==null});
 }
 async function startDesktopSignIn(){
- if(!DEV_SIGNIN||!activeWindow||activeWindow.isDestroyed())return;
+ if(!AUTH_SIGNIN||!activeWindow||activeWindow.isDestroyed())return;
  if(allowPrivate){
   // Do not switch school accounts while Studio might contain unsynced code
   // or an active teacher-controlled assessment; use the canonical safe
@@ -189,14 +198,14 @@ async function startDesktopSignIn(){
   if(sequence===pairingSequence&&activeWindow&&!activeWindow.isDestroyed())
    void dialog.showMessageBox(activeWindow,{
    type:"warning",title:"Adminerva sign-in unavailable",
-   message:"Native desktop account sign-in is not released yet.",
-   detail:"Use Adminerva in your regular browser. This preview does not have access to private school records.",
+   message:"Desktop school sign-in is unavailable.",
+   detail:"Check your connection or use Adminerva in your regular browser. The school pilot requires an enabled backend and verified account.",
    buttons:["OK"]
   }).catch(()=>{});
  }
 }
 function setupMenu(){
- if(!DEV_SIGNIN)return;
+ if(!AUTH_SIGNIN)return;
  Menu.setApplicationMenu(Menu.buildFromTemplate([
   {label:"Adminerva",submenu:[
    {label:"Connect school account…",click:()=>void startDesktopSignIn()},
@@ -208,16 +217,16 @@ function setupMenu(){
    {label:"Check for updates…",click:()=>void showUpdateStatus()},
    {type:"separator"},{role:"quit"}
   ]},
-  {label:"View",submenu:[{role:"reload"},{role:"toggleDevTools"}]}
+  {label:"View",submenu:DEV_SIGNIN?[{role:"reload"},{role:"toggleDevTools"}]:[{role:"reload"}]}
  ]));
 }
 function createWindow({accountUid=null,initialUrl=START_URL}={}){
- const partition=DEV_SIGNIN&&accountUid?
+ const partition=AUTH_SIGNIN&&accountUid?
   schoolUserPartition(accountUid):PUBLIC_PARTITION;
  const win=new BrowserWindow({
   title:APP_TITLE,width:1160,height:790,minWidth:320,minHeight:480,
   show:false,webPreferences:{
-   preload:path.join(__dirname,DEV_SIGNIN?"preload-auth-dev.cjs":"preload.cjs"),
+   preload:path.join(__dirname,AUTH_SIGNIN?"preload-auth-dev.cjs":"preload.cjs"),
    partition,
    sandbox:true,contextIsolation:true,nodeIntegration:false,
    webSecurity:true,allowRunningInsecureContent:false,webviewTag:false
@@ -265,7 +274,7 @@ app.on("web-contents-created",(_event,contents)=>{
 });
 app.whenReady().then(()=>{
  createWindow();
- if(DEV_SIGNIN)setupMenu();else installAppMenu();
+ if(AUTH_SIGNIN)setupMenu();else installAppMenu();
  app.on("activate",()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
 });
 app.on("window-all-closed",()=>{if(process.platform!=="darwin")app.quit();});

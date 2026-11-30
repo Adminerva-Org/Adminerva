@@ -9,7 +9,7 @@ const source=readFileSync(path,"utf8");
 const require=createRequire(path);
 const BOOT="https://adminerva-org.github.io/Adminerva/desktop-session.html";
 const LOGIN="https://adminerva-org.github.io/Adminerva/login.html?switch=1";
-async function bootDesktop({successfulUid=null}={}){
+async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
  const ipc=new Map(),events=new Map(),dialogs=[],browserUrls=[],windows=[];
  let openCount=0,menu=null;
  class FakeWebContents {
@@ -37,14 +37,14 @@ async function bootDesktop({successfulUid=null}={}){
   static getAllWindows(){return windows;}
  }
  const mock={
-  app:{isPackaged:false,enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
+  app:{isPackaged:packaged,getPath:()=>"/test-app-data",setPath(){},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
   BrowserWindow:FakeWindow,
   shell:{async openExternal(url){browserUrls.push(url);}},
   Menu:{buildFromTemplate:items=>items,setApplicationMenu:items=>{menu=items;}},
   dialog:{async showMessageBox(_window,options){dialogs.push(options);return {response:0};}},
   ipcMain:{handle:(name,callback)=>ipc.set(name,callback)}
  };
- const localRequire=id=>id==="electron"?mock:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
+ const localRequire=id=>id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
   id==="./native-handoff-client.cjs"?{sendHandoff:async(action)=>{
    openCount++;
    if(!successfulUid)throw Error("not enabled");
@@ -173,7 +173,7 @@ test("unsigned packaged application cannot enable the developer credential bridg
  const s=readFileSync(new URL("../apps/desktop/main.cjs",import.meta.url),"utf8");
  const bundle=JSON.parse(readFileSync(new URL("../apps/desktop/package.json",import.meta.url),"utf8"));
  assert.match(s,/const DEV_SIGNIN=!app\.isPackaged/);
- assert.match(s,/DEV_SIGNIN\?"preload-auth-dev\.cjs":"preload\.cjs"/);
+ assert.match(s,/AUTH_SIGNIN\?"preload-auth-dev\.cjs":"preload\.cjs"/);
  assert.match(s,/schoolUserPartition\(accountUid\)/);
  assert.equal(bundle.build.files.includes("preload-auth-dev.cjs"),false);
  assert.equal(bundle.build.files.includes("native-handoff-client.cjs"),false);
@@ -219,4 +219,32 @@ test("verified native pairing switches to the correct UID partition, then secure
  assert.equal(authed._hidden,true);
  assert.equal(authed.isDestroyed(),true);
  assert.equal(guest.webContents.url,"https://adminerva-org.github.io/Adminerva/guest-home.html");
+});
+
+test("public preview cannot activate authentication via developer environment flag",async()=>{
+ const h=await bootDesktop({packaged:true});
+ assert.equal(h.read("AUTH_SIGNIN"),false);
+ assert.equal(h.win.options.webPreferences.preload.endsWith("preload.cjs"),true);
+ assert.equal(h.ipc.get("adminerva:consume-signin-token")(h.top),null);
+ await vm.runInContext("startDesktopSignIn()",h.ctx);
+ assert.equal(h.openCount,0);
+});
+test("dedicated packaged pilot can pair, but never bypasses the server or grants native permissions",async()=>{
+ const denied=await bootDesktop({packaged:true,channel:"restricted-pilot"});
+ assert.equal(denied.read("AUTH_SIGNIN"),true);
+ assert.equal(denied.read("DEV_SIGNIN"),false);
+ await vm.runInContext("startDesktopSignIn()",denied.ctx);
+ assert.equal(denied.read("allowPrivate"),false);
+ assert.equal(denied.windows.length,1);
+ assert.equal(denied.win.webContents.checkPermission(),false);
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"pilot-teacher"});
+ await vm.runInContext("startDesktopSignIn()",h.ctx);
+ const win=h.windows.at(-1);
+ const frame={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+ assert.match(win.options.webPreferences.partition,/^persist:adminerva-school-/);
+ assert.equal(h.read("allowPrivate"),false);
+ assert.equal(h.ipc.get("adminerva:consume-signin-token")(frame),"valid-fake-token-for-pilot-teacher-only");
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(frame),true);
+ assert.equal(await h.ipc.get("adminerva:session-ended")(frame),true);
+ assert.equal(h.read("allowPrivate"),false);
 });

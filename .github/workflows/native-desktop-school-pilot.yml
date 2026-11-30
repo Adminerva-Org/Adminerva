@@ -1,0 +1,95 @@
+name: Restricted signed desktop school pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: restricted-desktop-pilot
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    environment: desktop-pilot-windows
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate separation and authentication contracts
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs
+      - run: npm install --prefix apps/desktop --no-audit --no-fund
+      - name: Build signed pilot installer
+        working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ secrets.DESKTOP_WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if (-not $env:CSC_LINK -or -not $env:CSC_KEY_PASSWORD) { throw "Windows signing credentials are required" }
+          npx --no-install electron-builder --config pilot-builder.json --win nsis --x64 --publish never
+      - name: Verify Authenticode and create checksums
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem apps/desktop/dist-pilot -Filter *.exe)
+          if ($files.Count -ne 1) { throw "Expected exactly one pilot installer" }
+          foreach ($file in $files) {
+            if ((Get-AuthenticodeSignature $file.FullName).Status -ne 'Valid') { throw "Installer signature is invalid" }
+          }
+          $lines = $files | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $_.Name }
+          $lines | Out-File -Encoding ascii apps/desktop/dist-pilot/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-Windows-Signed-School-Pilot
+          path: |
+            apps/desktop/dist-pilot/*.exe
+            apps/desktop/dist-pilot/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+  macos:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: desktop-pilot-macos
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate separation and authentication contracts
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs
+      - run: npm install --prefix apps/desktop --no-audit --no-fund
+      - name: Build signed and notarized pilot installers
+        working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ secrets.DESKTOP_MACOS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_MACOS_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${CSC_LINK:?Signing certificate required}" "${CSC_KEY_PASSWORD:?Signing password required}"
+          : "${APPLE_ID:?Apple ID required}" "${APPLE_APP_SPECIFIC_PASSWORD:?Notarization password required}" "${APPLE_TEAM_ID:?Apple team required}"
+          npx --no-install electron-builder --config pilot-builder.json --mac dmg --x64 --arm64 --publish never
+      - name: Verify signed notarized apps and create checksums
+        working-directory: apps/desktop/dist-pilot
+        run: |
+          set -euo pipefail
+          count=0
+          while IFS= read -r -d '' bundle; do
+            codesign --verify --deep --strict "$bundle"
+            xcrun stapler validate "$bundle"
+            count=$((count+1))
+          done < <(find . -type d -name 'Adminerva Desktop School Pilot.app' -prune -print0)
+          test "$count" -eq 2
+          shasum -a 256 ./*.dmg > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-macOS-Signed-School-Pilot
+          path: |
+            apps/desktop/dist-pilot/*.dmg
+            apps/desktop/dist-pilot/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

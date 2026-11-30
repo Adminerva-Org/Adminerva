@@ -282,8 +282,10 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         deny("failed-precondition","This class has no uniquely verified Primary Teacher. Check its active teacher appointments in Classes & Scheduling.");
       if(originalOwnerUid(data)===teacherUid)
         deny("failed-precondition","The class Primary Teacher already owns this original assessment. Use the original-owner import workflow.");
-      if(input.action==="approve_legacy_custody"&&teacherUid===ctx.uid)
-        deny("permission-denied","A different active School Administrator must approve custody. You may verify this source but cannot approve your own class.");
+      // School Admin authority is independent of being the class teacher.
+      // When the only School Admin also teaches, verified original graded
+      // evidence can justify a scoped, audited self-approved historical grant.
+      // No assertion of original ownership is made and no grades are copied.
       const sections=originalSections(data),identityOnly=sections.length===0;
       const section=identityOnly?"":String(input.originalSection||"").trim();
       if(!identityOnly&&!sections.some(value=>normalized(value)===normalized(section)))
@@ -373,17 +375,23 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           Number.isFinite(Number(grade.score)))
         .map(grade=>identities.get(grade.studentId)).filter(Boolean));
       const issuanceVerified=ownershipProof==="legacy_custodian"||issuedGradePeople.size>=required;
+      const selfApproval=teacherUid===ctx.uid;
+      const selfApprovalGradeReady=ownershipProof==="verified_original_roster_grades"&&
+        issuedGradePeople.size>=required;
       const preview={assessmentId,offeringId,originalTitle:String(data.title||""),ownershipProof,
         originalSubject:String(data.subject||""),originalSection:section,teacherAssignmentSource:lead.primarySource,
         sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",
         originalMaxScore:maximum,maximumProof:scoreBasis?.proof||"unresolved",teacherUid,originalOwnerUid:String(originalOwnerUid(data)||""),
         verifiedStudentCount:verifiedPeople.size,requiredStudentCount:required,
         rosterCount:roster.length,originalSourceRecordCount:sourceProof.size,
-        eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0&&issuanceVerified,
-        approvalAllowed:teacherUid!==ctx.uid,
+        eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0&&issuanceVerified&&
+          (!selfApproval||selfApprovalGradeReady),
+        approvalAllowed:!selfApproval||selfApprovalGradeReady,
+        approvalMode:selfApproval?"school_admin_verified_own_class":"school_admin_verified_class",
         status:!scoreBasis?"maximum_reconciliation_required":verifiedPeople.size<required?"identity_reconciliation_required":
           sourceProof.size===0?"original_submission_or_grade_not_found":!issuanceVerified?
-            "historical_issuance_not_verified":"ready_for_school_admin_approval"};
+            "historical_issuance_not_verified":selfApproval&&!selfApprovalGradeReady?
+            "self_approval_grade_evidence_required":"ready_for_school_admin_approval"};
       if(input.action==="preview_legacy_custody")return cached?{...preview,matchedPersonIds:[...verifiedPeople],matchedLegacyIds:validStudentIds}:preview;
       if(!preview.eligible)
         deny("failed-precondition",!scoreBasis?"Original score maximum is missing, inconsistent or invalid. Verify it from original records before approving.":"Verify original roster identities AND at least one assessment-specific student submission or saved original grade before approving custody.");
@@ -430,7 +438,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
               grade.score!==undefined&&grade.score!==null&&grade.score!==""&&
               Number.isFinite(Number(grade.score)))
             .map(grade=>identities.get(grade.studentId)).filter(Boolean));
-          if(currentIssuerPeople.size<required)
+          if(currentIssuerPeople.size<required||
+             selfApproval&&currentIssuerPeople.size!==issuedGradePeople.size)
             deny("failed-precondition","The original issued assessment grade evidence changed. Verify again.");
         }
         const verifiedLead=classRecord.exists?
@@ -452,6 +461,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
            !member.data().roles?.includes("teacher"))
           deny("failed-precondition","Original assessment or official teacher assignment changed during custody review.");
         tx.set(grantRef,{schoolId:ctx.schoolId,assessmentId,offeringId,teacherUid,ownershipProof,teacherAssignmentSource:verifiedLead.primarySource,
+          selfApprovedBySchoolAdmin:selfApproval,
+          selfApprovalGradePersonCount:selfApproval?issuedGradePeople.size:null,
           originalOwnerUid:preview.originalOwnerUid,originalTitle:preview.originalTitle,
           originalSubject:preview.originalSubject,originalSection:section,sectionProof:preview.sectionProof,
           originalMaxScore:maximum,maximumProof:scoreBasis.proof,sourceDigest:custodySourceDigest(data),
@@ -463,6 +474,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         tx.create(db.collection(prefix+"class_record_audit").doc(),{
           schoolId:ctx.schoolId,offeringId,assessmentId,actorUid:ctx.uid,
           action:"legacy_assessment_custody_approved",teacherUid,
+          approvalMode:preview.approvalMode,selfApprovedBySchoolAdmin:selfApproval,
+          selfApprovalGradePersonCount:selfApproval?issuedGradePeople.size:null,
           originalSection:section,sectionProof:preview.sectionProof,originalMaxScore:maximum,maximumProof:scoreBasis.proof,verifiedPersonCount:verifiedPeople.size,reason,
           createdAt:FieldValue.serverTimestamp()
         });

@@ -14,7 +14,8 @@ export function describeAppClient(value){
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value.shellVersion)
   ?value.shellVersion:null;
  const channel=value.channel==="public-preview"?"public-preview":
-  value.channel==="release"?"release":"unknown";
+  value.channel==="release"?"release":
+  value.channel==="restricted-pilot"?"restricted-pilot":"unknown";
  const capabilities=Array.isArray(value.capabilities)?
   [...new Set(value.capabilities.filter(x=>typeof x==="string"&&supportedCapabilities.has(x)))].sort():[];
  return {kind:value.kind,channel,protocol,shellVersion,capabilities};

@@ -33,7 +33,7 @@ test("desktop window is sandboxed, denies native permissions and has no privileg
   assert.match(source,assertion);
  assert.doesNotMatch(source,/desktopCapturer|globalShortcut|autoUpdater/);
  assert.match(source,/const DEV_SIGNIN=!app\.isPackaged/);
- assert.match(source,/DEV_SIGNIN\?"preload-auth-dev\.cjs":"preload\.cjs"/);
+ assert.match(source,/AUTH_SIGNIN\?"preload-auth-dev\.cjs":"preload\.cjs"/);
  assert.match(preload,/capabilities:Object\.freeze\(\[\]\)/);
  assert.doesNotMatch(preload,/ipcRenderer|desktopCapturer|shell\.openExternal/);
  const developerBridge=readFileSync(new URL("../apps/desktop/preload-auth-dev.cjs",import.meta.url),"utf8");

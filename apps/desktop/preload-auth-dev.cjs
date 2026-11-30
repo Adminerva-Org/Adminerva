@@ -3,7 +3,7 @@
 const {contextBridge,ipcRenderer}=require("electron");
 const descriptor=Object.freeze({
  kind:"desktop",
- channel:"public-preview",
+ channel:"restricted-pilot",
  protocol:1,
  shellVersion:"0.1.1",
  capabilities:Object.freeze([]),

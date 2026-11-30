@@ -41,7 +41,7 @@ let now=1700000000000;
 const clock=()=>now;
 const enabled=()=>true;
 const signed={auth:{uid:"student-uid",token:{email_verified:true,email:"student@example.edu",auth_time:Math.floor(now/1000)}}};
-function service(db,flag=enabled){return createNativeClientHandoffService({db,auth,Timestamp,now:clock,enabled:flag,limiter:async()=>true});}
+function service(db,flag=enabled,pilotAccountAllowed=uid=>uid==="student-uid"){return createNativeClientHandoffService({db,auth,Timestamp,now:clock,enabled:flag,limiter:async()=>true,pilotAccountAllowed});}
 function request(pairing,action,extra={},signedIn=false){
  return {data:{action,flowId:pairing.flowId,...extra},...(signedIn?signed:{})};
 }
@@ -172,4 +172,21 @@ test("browser approval requires explicit recent OAuth reauthentication",()=>{
  assert.doesNotMatch(js,/signOut\(auth\)/);
  assert.match(html,/separate browser profile or private window/);
  assert.doesNotMatch(js,/localStorage\.setItem|sessionStorage\.setItem|signInWithCustomToken/);
+});
+
+test("native pilot admission defaults to deny and removal prevents token issuance",async()=>{
+ now=1700000000000;
+ signed.auth.token.auth_time=Math.floor(now/1000);
+ const db=fakeDb(),p=generatePairing();
+ const closed=createNativeClientHandoffService({db,auth,Timestamp,now:clock,enabled,limiter:async()=>true});
+ const begin=request(p,"begin",{clientKind:"desktop",challenge:p.challenge,confirmationCode:p.confirmationCode});
+ await closed(begin);
+ const approve=request(p,"authorize",{confirmationCode:p.confirmationCode},true);
+ await assert.rejects(closed(approve),{code:"permission-denied"});
+ let allowed=true;
+ const pilot=service(db,enabled,uid=>allowed&&uid==="student-uid");
+ await pilot(approve);
+ allowed=false;
+ await assert.rejects(pilot(request(p,"redeem",{verifier:p.verifier})),{code:"permission-denied"});
+ assert.equal(db.data.get("native_client_handoffs/"+p.flowId).status,"approved");
 });

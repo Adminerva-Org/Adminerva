@@ -159,6 +159,8 @@ exports.nativeClientHandoff=onCall(
  safeCallable(createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:()=>process.env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true",
+  pilotAccountAllowed:uid=>typeof uid==="string"&&Boolean(uid)&&
+   String(process.env.ADMINERVA_NATIVE_PILOT_UIDS||"").split(",").map(value=>value.trim()).filter(Boolean).includes(uid),
   limiter:createNativeHandoffLimiter({
    db,Timestamp,secret:process.env.ADMINERVA_NATIVE_HANDOFF_RATE_SECRET
   })

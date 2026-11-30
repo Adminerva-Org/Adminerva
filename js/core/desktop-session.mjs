@@ -20,8 +20,7 @@ async function bootstrap(){
  try{
   const token=await native.consumeSignInToken();
   if(typeof token!=="string"||!token){
-   update("No pending desktop authorization. Start device sign-in from the desktop application.");
-   return;
+   throw Error("No pending desktop authorization.");
   }
   // Token is transient and is held only in this call stack until Firebase
   // establishes its standard session persistence in the isolated app partition.
@@ -45,6 +44,9 @@ async function bootstrap(){
    try{await signOut(auth);}catch{}
   }
   update("Desktop sign-in could not finish. No school record was changed. Start a new device sign-in from the app.");
+  // Even failures before Firebase authentication must return the native shell
+  // to its isolated guest partition instead of stranding a bootstrap window.
+  try{await native.reportSignedOut?.();}catch{}
  }
 }
 void bootstrap();
