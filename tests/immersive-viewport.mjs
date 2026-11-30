@@ -192,7 +192,7 @@ try{
         await classroom.focus();
         assert.equal(await world.getAttribute('data-world-focus'),'classroom');
         assert.equal(await grades.isVisible(),false);
-        await page.locator('.avx-experience-launch').focus();
+        await page.locator('.av-experience-launch').focus();
         assert.equal(await world.getAttribute('data-world-focus'),null);
         const original=await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
         await tools.evaluate(n=>{n.dataset.qaIdentity='original';});
