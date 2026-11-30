@@ -601,3 +601,38 @@ test("explicit historical person links do not require a current login",async()=>
  const ids=await resolveHistoricalRoster({db:{},schoolId,roster});
  assert.equal(ids.get("old1"),"no-login");assert.equal(ids.has("duplicate"),false);assert.equal(ids.size,1);
 });
+
+test("verified account-owned class and club profiles resolve without modifying identity or access",async()=>{
+ const email="learner@example.edu",uid="uid",personId="p1",root="schools/"+schoolId+"/";
+ const classId=email+"_SectionA",clubId=email+"_Club";
+ const records=new Map([
+  [root+"memberships/"+uid,{schoolId,personId,status:"active",roles:["student"]}],
+  [root+"people/"+personId,{schoolId,kind:"student",status:"active",authUid:uid}],
+  ["students/"+classId,{email,section:"Section A",status:"active"}],
+  ["students/"+clubId,{email,section:"Club",status:"active"}],
+  ["student_access/"+uid,{ownerUid:uid,email,studentIds:[classId,clubId],profiles:[
+    {id:classId,accountUid:uid,section:"Section A"},{id:clubId,accountUid:uid,section:"Club"}]}]
+ ]);
+ const snap=(path,data)=>({id:path.split("/").at(-1),exists:data!==undefined,data:()=>data});
+ const db={doc:path=>({get:async()=>snap(path,records.get(path))}),
+   collection:path=>({where:(field,op,value)=>({limit:n=>({get:async()=>{
+    const docs=[...records].filter(([key,data])=>key.startsWith(path+"/")&&
+     (op==="array-contains"?Array.isArray(data[field])&&data[field].includes(value):data[field]===value))
+     .slice(0,n).map(([key,data])=>snap(key,data));
+    return {docs,size:docs.length};
+   }})})})};
+ const roster=[{personId,authUid:uid,legacyStudentIds:[]}];
+ const resolveUsers=async()=>[{uid,email,emailVerified:true}];
+ const args={db,schoolId,roster,resolveUsers};
+ assert.deepEqual([...await resolveHistoricalRoster(args)],[[classId,personId],[clubId,personId]]);
+ records.set(root+"people/conflict",{schoolId,legacyStudentIds:[clubId]});
+ assert.deepEqual([...await resolveHistoricalRoster(args)],[[classId,personId]]);
+ records.delete(root+"people/conflict");
+ records.set("students/duplicate",{email,section:"Section A",status:"active"});
+ assert.deepEqual([...await resolveHistoricalRoster(args)],[[clubId,personId]]);
+ records.delete("students/duplicate");
+ records.get("student_access/"+uid).ownerUid="wrong";
+ assert.equal((await resolveHistoricalRoster(args)).size,0);
+ records.get("student_access/"+uid).ownerUid=uid;
+ assert.equal((await resolveHistoricalRoster({...args,resolveUsers:async()=>[{uid,email,emailVerified:false}]})).size,0);
+});
