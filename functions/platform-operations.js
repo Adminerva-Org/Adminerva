@@ -1,0 +1,185 @@
+"use strict";
+/** Recovered Operations Center incident lifecycle, using the canonical diagnostic reader.
+ * No telemetry emitter, academic data or additional event store. */
+const {platformAuthority,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
+const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentSummary}=require("./platform-operations-model.js");
+const INCIDENTS="platform_operations_incidents";
+const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
+function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now}){
+ const audit=({action,uid,schoolId="",resourceId="",reason=""})=>({action,actorUid:uid,schoolId,resourceId,reason,createdAt:FieldValue.serverTimestamp()});
+ const assertRevision=(expected,actual)=>{if(!Number.isInteger(expected)||expected!==actual)fail("failed-precondition","Incident changed; refresh before saving.");};
+ async function assertSchool(id){const doc=await db.doc("platform_schools/"+checkedSchoolId(id)).get();if(!doc.exists)fail("not-found","School is not registered.");return doc;}
+ async function overview(request,input,uid){
+   const purpose=required(input.reason,"Investigation reason",12,300);
+   const windowHours=input.windowHours??24;
+   const [impact,trends,incidents,health]=await Promise.all([
+     diagnostics.service({...request,data:{action:"global_impact",reason:purpose,windowHours}}),
+     diagnostics.service({...request,data:{action:"global_trends",reason:purpose,windowHours}}),
+     db.collection(INCIDENTS).orderBy("updatedAt","desc").limit(51).get(),
+     db.doc("platform_operations/latest_probe").get()
+   ]);
+   return {impact,trends,incidents:incidents.docs.slice(0,50).map(incidentSummary),incidentsTruncated:incidents.size>50,health:health.exists?health.data():null,generatedAt:now()};
+ }
+  async function createIncident(uid,input){
+    const title=required(input.title,"Incident title",6,150);
+    const description=required(input.description,"Incident description",12,750);
+    const severity=enumValue(input.severity,SEVERITIES,"severity");
+    const serviceId=optional(input.serviceId,50);
+    if(serviceId&&!SERVICE_CATALOG.some(s=>s.id===serviceId))
+      fail("invalid-argument","Select a registered service.");
+    const schoolId=input.schoolId?checkedSchoolId(input.schoolId):"";
+    if(schoolId)await assertSchool(schoolId);
+    const ref=db.collection(INCIDENTS).doc(),at=now();
+    const row={title,description,severity,serviceId,schoolId,source:"manual",
+      status:"open",revision:1,createdAt:at,updatedAt:at,createdByUid:uid};
+    const batch=db.batch();
+    batch.create(ref,row);
+    batch.create(db.collection(INCIDENTS+"/"+ref.id+"/history").doc(),{
+      transition:"created",from:"",to:"open",note:"Manual incident recorded.",at,actorUid:uid
+    });
+    batch.create(db.collection("platform_operations_audit").doc(),audit({
+      action:"incident_created",uid,schoolId,resourceId:ref.id,reason:"Manual incident entry"
+    }));
+    await batch.commit();
+    return {incident:incidentSummary({id:ref.id,data:()=>row})};
+  }
+  async function changeIncident(uid,input){
+    const id=docId(input.incidentId),transition=String(input.transition||"");
+    if(!Object.hasOwn(ACTIONS,transition))fail("invalid-argument","Unknown incident transition.");
+    const ref=db.doc(INCIDENTS+"/"+id),at=now(),note=required(input.note,"Change note",12,500);
+    let changed;
+    await db.runTransaction(async tx=>{
+      const record=await tx.get(ref);
+      if(!record.exists)fail("not-found","The incident no longer exists.");
+      const before=record.data(),to=ACTIONS[transition];
+      if(!INCIDENT_STATES.has(before.status))fail("failed-precondition","Incident state requires administrator review.");
+      assertRevision(input.revision,before.revision||1);
+      if(before.status===to || (before.status==="resolved"&&to!=="open")||
+         (before.status!=="resolved"&&to==="open"))
+        fail("failed-precondition","This transition is not valid for the current incident status.");
+      const patch={status:to,revision:(before.revision||1)+1,updatedAt:at,
+        ...(to==="acknowledged"?{acknowledgedAt:at}:{}),
+        ...(to==="resolved"?{resolvedAt:at}:{}),
+        ...(to==="open"?{resolvedAt:null}:{}),
+        lastNote:note};
+      tx.update(ref,patch);
+      tx.create(db.collection(INCIDENTS+"/"+id+"/history").doc(),{
+        transition,from:before.status,to,note,at,actorUid:uid
+      });
+      tx.create(db.collection("platform_operations_audit").doc(),audit({
+        action:"incident_"+transition,uid,schoolId:before.schoolId||"",resourceId:id,reason:note
+      }));
+      changed={id,...before,...patch};
+    });
+    return {incident:incidentSummary({id,data:()=>changed})};
+  }
+  async function incidentHistory(input){
+    const id=docId(input.incidentId),incident=await db.doc(INCIDENTS+"/"+id).get();
+    if(!incident.exists)fail("not-found","The incident no longer exists.");
+    const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(30).get();
+    return {incidentId:id,history:snapshot.docs.map(event=>{
+      const row=event.data()||{};
+      return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
+        to:clean(row.to,24),note:clean(row.note,500),at:timestamp(row.at)};
+    })};
+  }
+
+ async function runProbes(uid,input){
+   const purpose=required(input.reason,"Investigation reason",12,300);
+   const lease=db.doc("platform_operations/probe_lease"),at=now();
+   await db.runTransaction(async tx=>{
+     const old=await tx.get(lease);
+     if(Number(old.data()?.nextAt||0)>at)fail("resource-exhausted","Wait one minute between platform probes.");
+     tx.set(lease,{nextAt:at+60000});
+     tx.create(db.collection("platform_operations_audit").doc(),audit({action:"service_probes_requested",uid,reason:purpose}));
+   });
+   const services=await probeServices({db,auth,fetcher,now});
+   const result={at:now(),services};
+   await db.runTransaction(async tx=>{
+     const latest=db.doc("platform_operations/latest_probe"),old=await tx.get(latest);
+     if(Number(old.data()?.at||0)<=result.at)tx.set(latest,result);
+   });
+   return result;
+ }
+ return async request=>{
+   const authority=await platformAuthority({db,request});
+   if(!authority.platformAdmin)throw new TenantAccessError("permission-denied","Verified System Administrator access is required.");
+   const input=request.data||{},uid=authority.uid;
+   switch(input.action||"overview"){
+     case "overview":return overview(request,input,uid);
+     case "create_incident":return createIncident(uid,input);
+     case "change_incident":return changeIncident(uid,input);
+     case "incident_history":return incidentHistory(input);
+     case "run_probes":return runProbes(uid,input);
+     default:fail("invalid-argument","Unknown Operations Center action.");
+   }
+ };
+}
+const ENDPOINTS=Object.freeze({
+  github_status:"https://www.githubstatus.com/api/v2/status.json",
+  google_cloud_status:"https://status.cloud.google.com/incidents.json",
+  cloudflare_status:"https://www.cloudflarestatus.com/api/v2/status.json"
+});
+const MAX_PROBE_DURATION=4000;
+function timeoutSignal(ms){return typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"?AbortSignal.timeout(ms):undefined;}
+function stateFromIndicator(value){
+  if(value==="none")return "healthy";
+  if(value==="minor"||value==="maintenance")return "degraded";
+  if(value==="major"||value==="critical")return "unavailable";
+  return "degraded";
+}
+async function vendorProbe(id,fetcher,now){
+  const start=now();
+  try{
+    const response=await fetcher(ENDPOINTS[id],{
+      headers:{accept:"application/json"},signal:timeoutSignal(MAX_PROBE_DURATION)
+    });
+    if(!response.ok)return {id,state:"unavailable",latencyMs:now()-start,source:"public_status",note:"Public status endpoint did not respond successfully."};
+    const body=await response.json();
+    if(id==="google_cloud_status"){
+      if(!Array.isArray(body))throw Error("Invalid status feed");
+      const incidents=body;
+      const active=incidents.filter(item=>{
+        const end=Date.parse(item?.end||"");
+        return !item?.end||!Number.isFinite(end)||end>now();
+      });
+      const unavailable=active.some(item=>item?.status_impact==="SERVICE_OUTAGE"||item?.severity==="high");
+      return {id,state:active.length?(unavailable?"unavailable":"degraded"):"healthy",
+        latencyMs:now()-start,source:"public_status",
+        note:active.length?
+          active.length+" active Google Cloud public incident"+(active.length===1?"":"s")+"; this does not verify the school Gemini key.":
+          "No active incident in the Google Cloud public incident feed; school Gemini credentials are checked separately."};
+    }
+    const indicator=body?.status?.indicator;
+    if(!["none","minor","maintenance","major","critical"].includes(indicator))throw Error("Invalid status feed");
+    return {id,state:stateFromIndicator(indicator),latencyMs:now()-start,
+      source:"public_status",note:"Vendor-wide status only; individual Adminerva credentials are not checked."};
+  }catch{
+    return {id,state:"unavailable",latencyMs:now()-start,source:"public_status",
+      note:"Public status probe failed; this does not prove the Adminerva integration is down."};
+  }
+}
+async function probeServices({db,auth,fetcher=fetch,now=Date.now}){
+  const probes=await Promise.all([
+    (async()=>{
+      const start=now();
+      try{await db.doc("platform_operations/control").get();
+        return {id:"firestore",state:"healthy",latencyMs:now()-start,source:"internal_read",note:"A single platform Firestore read succeeded."};
+      }catch{return {id:"firestore",state:"unavailable",latencyMs:now()-start,source:"internal_read",note:"Platform Firestore read failed."};}
+    })(),
+    (async()=>{
+      const start=now();
+      try{await auth.listUsers(1);
+        return {id:"firebase_auth",state:"healthy",latencyMs:now()-start,source:"admin_sdk",
+          note:"Admin SDK identity list request succeeded; browser login is not probed."};
+      }catch{return {id:"firebase_auth",state:"unavailable",latencyMs:now()-start,source:"admin_sdk",
+        note:"Identity service request failed or lacks permission."};}
+    })(),
+    ...Object.keys(ENDPOINTS).map(id=>vendorProbe(id,fetcher,now))
+  ]);
+  for(const service of SERVICE_CATALOG.filter(s=>s.category==="unmonitored"))
+    probes.push({id:service.id,state:"not_monitored",latencyMs:null,source:"not_configured",note:service.source});
+  return probes;
+}
+
+module.exports={createPlatformOperationsService,probeServices,vendorProbe};
