@@ -6,7 +6,7 @@
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {checkId,rowKey}=require("./school-academics.js");
 const {resolveHistoricalRoster,validOrigin}=require("./school-class-record-historical.js");
-const {custodyRef,originalSections,normalized,historicalCustodianRecord,originalOwnerUid,custodySourceDigest,verifiedOriginalMaximum,validCustody,historicalTeacherLead}=require("./school-legacy-custody.js");
+const {custodyRef,originalSections,normalized,historicalCustodianRecord,originalOwnerUid,custodySourceDigest,verifiedOriginalMaximum,validCustody,verifiedSelfApprovalSource,historicalTeacherLead}=require("./school-legacy-custody.js");
 const {FieldValue}=require("firebase-admin/firestore");
 const {schemeMatchesOffering,schemeSpecificity}=require("./school-class-record.js");
 
@@ -390,11 +390,13 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         .map(grade=>identities.get(grade.studentId)).filter(Boolean));
       const issuanceVerified=ownershipProof==="legacy_custodian"||issuedGradePeople.size>=required;
       const selfApproval=teacherUid===ctx.uid;
-      // Original submitted checkpoints also establish that a historic task
-      // was issued, even where some students have not received numeric marks.
+      // Original submitted checkpoints establish issuance for both older
+      // administrator-held and teacher-owned originals. Reuse the custody
+      // validator's threshold so 26 verified learners out of 35 (minimum 12)
+      // cannot be rejected by an unrelated ownership-classification test.
       const issuedSourcePeople=new Set([...sourceProof].map(id=>identities.get(id)).filter(Boolean));
-      const selfApprovalSourceReady=ownershipProof==="verified_original_roster_grades"&&
-        issuedSourcePeople.size>=required;
+      const selfApprovalSourceReady=verifiedSelfApprovalSource(ownershipProof,
+        issuedSourcePeople.size,roster.length);
       const preview={assessmentId,offeringId,originalTitle:String(data.title||""),ownershipProof,
         originalSubject:String(data.subject||""),originalSection:section,teacherAssignmentSource:lead.primarySource,
         sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",
@@ -496,7 +498,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
               freshProof.add(row.studentId);
           }
           const freshSourcePeople=new Set([...freshProof].map(id=>identities.get(id)).filter(Boolean));
-          if(freshSourcePeople.size<required||freshProof.size!==sourceProof.size||
+          if(!verifiedSelfApprovalSource(ownershipProof,freshSourcePeople.size,roster.length)||
+             freshProof.size!==sourceProof.size||
              [...sourceProof].some(id=>!freshProof.has(id)))
             deny("failed-precondition","The original student submission/grade evidence changed. Verify this class again.");
         }
