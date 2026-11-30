@@ -7,11 +7,13 @@
 <title>Submission Inbox | Adminerva</title><link rel="preconnect" href="https://www.gstatic.com" crossorigin>
 <script src="https://cdn.tailwindcss.com"></script>
 <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f" /><link rel="stylesheet" href="css/teacher-ux.css?v=20261115-nav1">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=20261130-1">
+<script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
-<body class="av-teacher-refresh bg-slate-50 min-h-screen">
+<body data-workspace-experience-role="teacher" class="av-teacher-refresh bg-slate-50 min-h-screen">
 <div id="adminerva-nav" data-module="educator" data-page="submissions"></div>
 <div class="av-educator-layout"><aside class="av-educator-nav" data-educator-hub-nav data-current="submissions"></aside><main id="pageBody" class="av-educator-content max-w-7xl w-full px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
-  <header class="mb-6">
+  <header class="mb-6" data-workspace-landmark="submissions">
     <h1 class="font-extrabold text-2xl sm:text-3xl text-slate-900">Submission Inbox</h1>
     <p class="text-sm text-slate-600 mt-2">Legacy submission receipts and new V2 student-selected commit evidence. An ordinary push alone does not create a submission receipt.</p>
   </header>
