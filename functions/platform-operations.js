@@ -20,7 +20,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    ]);
    return {impact,trends,incidents:incidents.docs.slice(0,50).map(incidentSummary),incidentsTruncated:incidents.size>50,health:health.exists?health.data():null,generatedAt:now()};
  }
-  async function createIncident(uid,input){
+  async function createIncident(uid,input,request){
     const title=required(input.title,"Incident title",6,150);
     const description=required(input.description,"Incident description",12,750);
     const severity=enumValue(input.severity,SEVERITIES,"severity");
@@ -29,9 +29,17 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
       fail("invalid-argument","Select a registered service.");
     const schoolId=input.schoolId?checkedSchoolId(input.schoolId):"";
     if(schoolId)await assertSchool(schoolId);
+    let evidence=null;
+    if(input.fingerprint){
+      if(typeof input.fingerprint!=="string"||!/^[a-f0-9]{20}$/.test(input.fingerprint))fail("invalid-argument","Invalid diagnostic signature.");
+      const sample=await diagnostics.service({...request,data:{action:"global_impact",reason:required(input.reason,"Investigation reason",12,300),windowHours:input.windowHours??24}});
+      const cluster=sample.clusters.find(item=>item.key===input.fingerprint);
+      if(!cluster)fail("failed-precondition","Pattern is no longer in the bounded sample. Refresh before creating an incident.");
+      evidence={fingerprint:cluster.key,module:cluster.module,action:cluster.action,errorCode:cluster.errorCode,severity:cluster.severity,observedAccounts:cluster.observedAccounts,observedEvents:cluster.observedEvents,firstAt:cluster.firstAt,lastAt:cluster.lastAt,windowHours:sample.windowHours,truncated:sample.truncated,eventsSampled:sample.eventsSampled};
+    }
     const ref=db.collection(INCIDENTS).doc(),at=now();
     const row={title,description,severity,serviceId,schoolId,source:"manual",
-      status:"open",revision:1,createdAt:at,updatedAt:at,createdByUid:uid};
+      status:"open",revision:1,createdAt:at,updatedAt:at,createdByUid:uid,...(evidence?{diagnosticEvidence:evidence}:{})};
     const batch=db.batch();
     batch.create(ref,row);
     batch.create(db.collection(INCIDENTS+"/"+ref.id+"/history").doc(),{
@@ -73,10 +81,12 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     });
     return {incident:incidentSummary({id,data:()=>changed})};
   }
-  async function incidentHistory(input){
+  async function incidentHistory(uid,input){
+    const purpose=required(input.reason,"Investigation reason",12,300);
     const id=docId(input.incidentId),incident=await db.doc(INCIDENTS+"/"+id).get();
     if(!incident.exists)fail("not-found","The incident no longer exists.");
     const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(30).get();
+    await db.collection("platform_operations_audit").add(audit({action:"incident_history_viewed",uid,resourceId:id,reason:purpose}));
     return {incidentId:id,history:snapshot.docs.map(event=>{
       const row=event.data()||{};
       return {id:event.id,transition:clean(row.transition,32),from:clean(row.from,24),
@@ -107,9 +117,9 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
    const input=request.data||{},uid=authority.uid;
    switch(input.action||"overview"){
      case "overview":return overview(request,input,uid);
-     case "create_incident":return createIncident(uid,input);
+     case "create_incident":return createIncident(uid,input,request);
      case "change_incident":return changeIncident(uid,input);
-     case "incident_history":return incidentHistory(input);
+     case "incident_history":return incidentHistory(uid,input);
      case "run_probes":return runProbes(uid,input);
      default:fail("invalid-argument","Unknown Operations Center action.");
    }
