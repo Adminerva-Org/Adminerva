@@ -51,13 +51,40 @@ export function mountExperienceMode({key='public',firstEntry=false,defaultMode='
 }
 export function bindDepth(root){
   if(!root)return;
-  root.addEventListener('pointermove',event=>{
-    if(motionReduced()||event.pointerType==='touch'||window.matchMedia('(pointer:coarse)').matches)return;
+  const fine=window.matchMedia('(hover:hover) and (pointer:fine)');
+  const preference=window.matchMedia('(prefers-reduced-motion: reduce)');
+  let frame=0,point=null;
+  const enabled=()=>html.dataset.adminervaExperience==='full'&&fine.matches&&!motionReduced()&&!document.hidden;
+  const reset=()=>{
+    if(frame)cancelAnimationFrame(frame);
+    frame=0;point=null;
+    root.style.removeProperty('--avx-px');
+    root.style.removeProperty('--avx-py');
+  };
+  const paint=()=>{
+    frame=0;
+    if(!enabled()||!point){reset();return;}
     const rect=root.getBoundingClientRect();
-    root.style.setProperty('--avx-px',(((event.clientX-rect.left)/Math.max(rect.width,1))-.5).toFixed(3));
-    root.style.setProperty('--avx-py',(((event.clientY-rect.top)/Math.max(rect.height,1))-.5).toFixed(3));
+    const axis=(value,offset,size)=>Math.max(-.5,Math.min(.5,(value-offset)/Math.max(size,1)-.5)).toFixed(3);
+    root.style.setProperty('--avx-px',axis(point.x,rect.left,rect.width));
+    root.style.setProperty('--avx-py',axis(point.y,rect.top,rect.height));
+  };
+  root.addEventListener('pointermove',event=>{
+    if(!enabled()||event.pointerType!=='mouse')return;
+    point={x:event.clientX,y:event.clientY};
+    if(!frame)frame=requestAnimationFrame(paint);
   },{passive:true});
-  root.addEventListener('pointerleave',()=>{root.style.setProperty('--avx-px','0');root.style.setProperty('--avx-py','0');},{passive:true});
+  root.addEventListener('pointerleave',reset,{passive:true});
+  root.addEventListener('pointercancel',reset,{passive:true});
+  document.addEventListener('adminerva:experience-mode-change',reset);
+  document.addEventListener('visibilitychange',reset);
+  window.addEventListener('pagehide',reset);
+  window.addEventListener('pageshow',reset);
+  preference.addEventListener?.('change',reset);
+  fine.addEventListener?.('change',reset);
+  new MutationObserver(()=>{if(!enabled())reset();}).observe(html,{
+    attributes:true,attributeFilter:['data-motion','data-adminerva-reduce-motion','data-adminerva-experience']
+  });
 }
 export function scrollToElement(target){
   target?.scrollIntoView({behavior:motionReduced()?'auto':'smooth',block:'start',inline:'nearest'});
