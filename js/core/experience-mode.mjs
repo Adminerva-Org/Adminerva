@@ -156,6 +156,34 @@ if(publicLike){
       const origin=document.createComment('canonical student tool location');
       destinations.before(origin);
       hero.classList.add('avx-learning-world');
+      // The same existing search button becomes the guide in Full Experience.
+      // It must remain outside the aria-hidden decorative artwork.
+      let guideLauncher=null,guideOrigin=null;
+      const syncGuideLauncher=()=>{
+        const full=document.documentElement.dataset.adminervaExperience==='full';
+        if(!guideLauncher){
+          guideLauncher=hero.querySelector('.av-experience-launch');
+          if(!guideLauncher)return;
+          guideOrigin=document.createComment('canonical workspace launcher location');
+          guideLauncher.before(guideOrigin);
+        }
+        const useGuide=full&&guide.complete&&guide.naturalWidth>0;
+        const already=guideLauncher.classList.contains('avx-guide-launcher');
+        if(useGuide===already)return;
+        const focused=document.activeElement===guideLauncher;
+        guideLauncher.classList.toggle('avx-guide-launcher',useGuide);
+        if(useGuide){
+          guideLauncher.prepend(guide);
+          hero.append(guideLauncher);
+        }else{
+          art.append(guide);
+          guideOrigin.after(guideLauncher);
+        }
+        if(focused)guideLauncher.focus({preventScroll:true});
+      };
+      guide.addEventListener('load',syncGuideLauncher);
+      guide.addEventListener('error',syncGuideLauncher);
+      home.addEventListener('adminerva:workspace-launcher-ready',syncGuideLauncher);
       // Visual feedback follows the actual link, never a second navigation step.
       const preview=el('div','avx-world-preview');
       const landmark=el('i','avx-world-preview-landmark');
@@ -236,6 +264,7 @@ if(publicLike){
         if(full && destinations.parentElement!==hero)hero.append(destinations);
         if(full)prepareLandmarks();
         if(!full && destinations.parentElement===hero)origin.after(destinations);
+        syncGuideLauncher();
       };
       sync();
       document.addEventListener('adminerva:experience-mode-change',sync);
