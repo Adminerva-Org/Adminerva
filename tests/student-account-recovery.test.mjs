@@ -269,14 +269,14 @@ test("People & Access provides explicit reviewed legacy identity reconciliation"
   ]);
   assert.match(service,/input\.action==="search_legacy_student_candidates"/);
   assert.match(service,/input\.action==="link_legacy_student_identity"/);
-  assert.match(service,/legacyStudentIds:FieldValue\.arrayUnion\(legacyStudentId\)/);
+  assert.match(service,/legacyStudentIds:FieldValue\.arrayUnion\(\.\.\.selected\)/);
   assert.match(service,/legacy_student_identity_linked/);
   assert.match(service,/admin_reconciled_legacy_id/);
   assert.match(service,/already linked to another school person/);
   assert.match(html,/id="pa-legacy-identity-card"/);
   assert.match(html,/Adminerva will never auto-link a candidate by name alone/);
   assert.match(ui,/legacyIdentityCandidate=null/);
-  assert.match(ui,/radio\.type="radio"/);
+  assert.match(ui,/radio\.type="checkbox"/);
   assert.match(ui,/link_legacy_student_identity/);
   assert.match(ui,/does not rewrite enrollment, grades, submissions or Studio work/);
 });
@@ -353,7 +353,10 @@ test("legacy email-section document IDs resolve exactly without weakening canoni
   assert.deepEqual(recovered.records.map(row=>row.id),[legacyId]);
   const service=await readFile(new URL("../functions/people-directory.js",import.meta.url),"utf8");
   assert.match(service,/const personId=id\(input.personId\),legacyStudentId=input.legacyStudentId/);
-  assert.match(service,/if\(!validLegacyStudentId\(legacyStudentId\)\)invalid/);
+  assert.match(service,/selected\.some\(key=>!validLegacyStudentId\(key\)\)/);
   assert.match(service,/await requireCurrentAdmin\(tx\)/);
   assert.match(service,/legacyData.schoolId&&legacyData.schoolId!==ctx.schoolId/);
+  assert.match(service,/priorAccess.studentIds.some\(key=>!allIds.includes\(key\)\)/);
+  assert.match(service,/tx.set\(accessRef/);
+  assert.match(service,/githubUsername:String\(legacyData.githubUsername\|\|priorProfile/);
 });
