@@ -376,22 +376,27 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         .map(grade=>identities.get(grade.studentId)).filter(Boolean));
       const issuanceVerified=ownershipProof==="legacy_custodian"||issuedGradePeople.size>=required;
       const selfApproval=teacherUid===ctx.uid;
-      const selfApprovalGradeReady=ownershipProof==="verified_original_roster_grades"&&
-        issuedGradePeople.size>=required;
+      // Original submitted checkpoints also establish that a historic task
+      // was issued, even where some students have not received numeric marks.
+      const issuedSourcePeople=new Set([...sourceProof].map(id=>identities.get(id)).filter(Boolean));
+      const selfApprovalSourceReady=ownershipProof==="verified_original_roster_grades"&&
+        issuedSourcePeople.size>=required;
       const preview={assessmentId,offeringId,originalTitle:String(data.title||""),ownershipProof,
         originalSubject:String(data.subject||""),originalSection:section,teacherAssignmentSource:lead.primarySource,
         sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",
         originalMaxScore:maximum,maximumProof:scoreBasis?.proof||"unresolved",teacherUid,originalOwnerUid:String(originalOwnerUid(data)||""),
         verifiedStudentCount:verifiedPeople.size,requiredStudentCount:required,
         rosterCount:roster.length,originalSourceRecordCount:sourceProof.size,
-        eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0&&issuanceVerified&&
-          (!selfApproval||selfApprovalGradeReady),
-        approvalAllowed:!selfApproval||selfApprovalGradeReady,
+        verifiedOriginalGradeStudentCount:issuedGradePeople.size,
+        verifiedOriginalSourceStudentCount:issuedSourcePeople.size,
+        eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0&&
+          (selfApproval?selfApprovalSourceReady:issuanceVerified),
+        approvalAllowed:!selfApproval||selfApprovalSourceReady,
         approvalMode:selfApproval?"school_admin_verified_own_class":"school_admin_verified_class",
         status:!scoreBasis?"maximum_reconciliation_required":verifiedPeople.size<required?"identity_reconciliation_required":
-          sourceProof.size===0?"original_submission_or_grade_not_found":!issuanceVerified?
-            "historical_issuance_not_verified":selfApproval&&!selfApprovalGradeReady?
-            "self_approval_grade_evidence_required":"ready_for_school_admin_approval"};
+          sourceProof.size===0?"original_submission_or_grade_not_found":
+          selfApproval&&!selfApprovalSourceReady?"self_approval_source_evidence_required":
+          !issuanceVerified&&!selfApproval?"historical_issuance_not_verified":"ready_for_school_admin_approval"};
       if(input.action==="preview_legacy_custody")return cached?{...preview,matchedPersonIds:[...verifiedPeople],matchedLegacyIds:validStudentIds}:preview;
       if(!preview.eligible)
         deny("failed-precondition",!scoreBasis?"Original score maximum is missing, inconsistent or invalid. Verify it from original records before approving.":"Verify original roster identities AND at least one assessment-specific student submission or saved original grade before approving custody.");
@@ -404,13 +409,17 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         "; "+verifiedPeople.size+" of "+roster.length+" learners matched"+
         "; "+sourceProof.size+" matching source records; original grades unchanged.";
       await db.runTransaction(async tx=>{
-        const [current,task,classRecord,appointment,member,approver,priorCustody,freshGrades]=await Promise.all([
+        const [current,task,classRecord,appointment,member,approver,priorCustody,freshGrades,
+          freshEvidence,freshReceipts,freshActivities]=await Promise.all([
           tx.get(grantRef),tx.get(originalRef),tx.get(offeringRef),
           tx.get(db.doc(prefix+"staff_assignments/"+rowKey(teacherUid,offeringId))),
           tx.get(db.doc(prefix+"memberships/"+teacherUid)),
           tx.get(db.doc(prefix+"memberships/"+ctx.uid)),
           tx.get(db.collection(prefix+"legacy_assessment_custody").where("assessmentId","==",assessmentId).limit(101)),
-          tx.get(db.collection("student_grades").where("taskId","==",assessmentId).limit(501))
+          tx.get(db.collection("student_grades").where("taskId","==",assessmentId).limit(501)),
+          tx.get(db.collection("assessment_evidence").where("assessmentId","==",assessmentId).limit(501)),
+          tx.get(db.collection("student_submissions").where("assessmentId","==",assessmentId).limit(501)),
+          tx.get(db.collection("activity_grades").where("taskId","==",assessmentId).limit(501))
         ]);
         if(!approver.exists||approver.data().schoolId!==ctx.schoolId||
            approver.data().status!=="active"||
@@ -431,6 +440,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           verifiedOriginalMaximum(task.data(),freshGrades.docs.map(row=>row.data()),assessmentId,validStudentIds):null;
         if(!freshBasis||freshBasis.maximum!==maximum||freshBasis.proof!==scoreBasis.proof)
           deny("failed-precondition","The verified original score maximum changed. Preview again.");
+        if([freshEvidence,freshReceipts,freshActivities].some(page=>page.size>=501))
+          deny("resource-exhausted","Historical submission evidence needs paginated verification.");
         if(ownershipProof==="verified_original_roster_grades"){
           const currentIssuerPeople=new Set(freshGrades.docs.map(doc=>doc.data())
             .filter(grade=>grade.taskId===assessmentId&&verifiedIds.has(grade.studentId)&&
@@ -441,6 +452,39 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           if(currentIssuerPeople.size<required||
              selfApproval&&currentIssuerPeople.size!==issuedGradePeople.size)
             deny("failed-precondition","The original issued assessment grade evidence changed. Verify again.");
+        }
+        if(selfApproval){
+          // Recheck the exact verified source identities in the grant
+          // transaction; submission evidence never creates a grade.
+          const freshProof=new Set();
+          for(const doc of freshEvidence.docs){
+            const row=doc.data();
+            if(row.assessmentId===assessmentId&&verifiedIds.has(row.studentId)&&row.submittedAt)
+              freshProof.add(row.studentId);
+          }
+          for(const doc of freshGrades.docs){
+            const row=doc.data();
+            if(row.taskId===assessmentId&&verifiedIds.has(row.studentId)&&
+               row.score!==undefined&&row.score!==null&&row.score!==""&&
+               Number.isFinite(Number(row.score))&&Number(row.score)>=0&&Number(row.score)<=maximum)
+              freshProof.add(row.studentId);
+          }
+          for(const doc of freshReceipts.docs){
+            const row=originalReceipt(doc,assessmentId);
+            if(row&&verifiedIds.has(row.studentId)&&
+               (identityOnly||normalized(row.section)===normalized(section)))
+              freshProof.add(row.studentId);
+          }
+          for(const doc of freshActivities.docs){
+            const row=originalActivityGrade(doc,assessmentId);
+            if(row&&verifiedIds.has(row.studentId)&&
+               (identityOnly||normalized(row.section)===normalized(section)))
+              freshProof.add(row.studentId);
+          }
+          const freshSourcePeople=new Set([...freshProof].map(id=>identities.get(id)).filter(Boolean));
+          if(freshSourcePeople.size<required||freshProof.size!==sourceProof.size||
+             [...sourceProof].some(id=>!freshProof.has(id)))
+            deny("failed-precondition","The original student submission/grade evidence changed. Verify this class again.");
         }
         const verifiedLead=classRecord.exists?
           await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId,offering:classRecord.data(),tx}):null;
@@ -463,6 +507,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         tx.set(grantRef,{schoolId:ctx.schoolId,assessmentId,offeringId,teacherUid,ownershipProof,teacherAssignmentSource:verifiedLead.primarySource,
           selfApprovedBySchoolAdmin:selfApproval,
           selfApprovalGradePersonCount:selfApproval?issuedGradePeople.size:null,
+          selfApprovalSourcePersonCount:selfApproval?issuedSourcePeople.size:null,
+          selfApprovalSourceProof:selfApproval?"original_submissions_or_grades":null,
           originalOwnerUid:preview.originalOwnerUid,originalTitle:preview.originalTitle,
           originalSubject:preview.originalSubject,originalSection:section,sectionProof:preview.sectionProof,
           originalMaxScore:maximum,maximumProof:scoreBasis.proof,sourceDigest:custodySourceDigest(data),
