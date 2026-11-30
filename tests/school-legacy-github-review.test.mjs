@@ -201,6 +201,31 @@ test("V4 grade save and publish update ONLY original grade and audit records",as
  assert.equal(f.writes.filter(([,path])=>path.startsWith("schools/")).length,0);
  assert.equal(f.writes.filter(([,path])=>path.startsWith("grade_revisions/")).length,2);
 });
+test("historical numerical drafts and published corrections accept optional feedback",async()=>{
+ for(const feedback of ["","   ",undefined]){
+   const f=fixture();
+   const saved=await f.service(f.request("legacy_github_save_draft",{...f.gradeArgs,feedback}));
+   assert.equal(saved.awarded,35);
+   assert.equal(f.map.get("student_grades/"+evidenceId).feedback,"");
+   await f.service(f.request("legacy_github_publish",{
+     legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,
+     expectedCheckpointSha:checkpoint,expectedGradeRevision:1
+   }));
+   const corrected=await f.service(f.request("legacy_github_correct_published",{
+     ...f.gradeArgs,feedback,expectedGradeRevision:f.map.get("student_grades/"+evidenceId).gradeVersion,
+     criteria:[{awardedPoints:19,pendingPoints:0},{awardedPoints:17,pendingPoints:0}]
+   }));
+   assert.equal(corrected.awarded,36);
+   assert.equal(f.map.get("student_grades/"+evidenceId).feedback,"");
+ }
+});
+test("historical feedback remains type and length validated without writing grades",async()=>{
+ for(const feedback of ["x".repeat(5001),123,{comment:"invalid"}]){
+   const f=fixture();
+   await assert.rejects(f.service(f.request("legacy_github_save_draft",{...f.gradeArgs,feedback})),error=>error.code==="invalid-argument");
+   assert.equal(f.writes.length,0);
+ }
+});
 test("student-submitted historical commits can be graded without a teacher contribution approval",async()=>{
  const f=fixture({approval:false});
  const result=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:evidenceId}));
@@ -551,10 +576,10 @@ test("exact original activity scores can be corrected in place with their canoni
  assert.equal(list.evidence[0].activityEditable,true);assert.equal(list.evidence[0].evidenceId,recordId);
  const view=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:recordId}));
  assert.equal(view.snapshot.activityOnly,true);assert.equal(view.grade.awarded,20);
- const args={legacyEvidenceId:recordId,expectedActivityDigest:view.snapshot.activityDigest,expectedGradeRevision:3,score:0,feedback:"Corrected"};
+ const args={legacyEvidenceId:recordId,expectedActivityDigest:view.snapshot.activityDigest,expectedGradeRevision:3,score:0,feedback:""};
  const edited=await f.service(f.request("legacy_github_activity_edit",args));
  assert.equal(edited.revision,4);assert.equal(edited.status,"published");assert.equal(f.map.get(path).score,0);
- assert.equal(f.map.get(path).published,true);assert.equal(f.map.get(path).privateExtra,"preserved");
+ assert.equal(f.map.get(path).published,true);assert.equal(f.map.get(path).feedback,"");assert.equal(f.map.get(path).privateExtra,"preserved");
  assert.equal(f.map.has("student_grades/"+evidenceId),false);
  const revision=f.map.get(path+"/versions/4");assert.equal(revision.before.score,20);assert.equal(revision.after.score,0);
  const history=await f.service(f.request("legacy_github_history",{legacyEvidenceId:recordId}));
