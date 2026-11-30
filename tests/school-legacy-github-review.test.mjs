@@ -21,6 +21,7 @@ function install({delegated=false}={}){
      FieldPath:{documentId:()=>"__name__"}
    };
    if(name==="./tenant-access.js")return {TenantAccessError};
+   if(name==="./school-academics.js")return {rowKey:(...items)=>digest(...items)};
    if(name==="./school-grade-revision-history.js")return require("../functions/school-grade-revision-history.js");
    if(name==="./school-legacy-recovery-sources.js")return require("../functions/school-legacy-recovery-sources.js");
    if(name==="./school-legacy-custody.js")return {
