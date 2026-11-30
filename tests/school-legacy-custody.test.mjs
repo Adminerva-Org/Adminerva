@@ -272,3 +272,28 @@ test("historical custody preview and approval use the canonical Class Record lea
  assert.match(ui,/row\.eligible&&row\.approvalAllowed!==false/);
  assert.match(ui,/if\(resolvedOriginal&&generation===custodyGeneration&&custodyOffering\.value\)/);
 });
+
+test("verified historical custody uses evidence-based one-click approval and preserves independent authorization",()=>{
+ const {readFileSync}=require("node:fs");
+ const backend=readFileSync("functions/school-class-record-admin.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ const page=readFileSync("school-class-records.html","utf8");
+ assert.match(backend,/const reason="Verified historical source "/);
+ assert.match(backend,/verifiedPeople\.size\+" of "\+roster\.length/);
+ assert.match(backend,/teacherUid===ctx\.uid/);
+ assert.match(backend,/tx\.get\(db\.doc\(prefix\+"memberships\/"\+ctx\.uid\)\)/);
+ assert.match(backend,/custodySourceDigest\(task\.data\(\)\)/);
+ assert.match(backend,/action:"legacy_assessment_custody_approved"/);
+ assert.doesNotMatch(backend,/input\.confirmTitle/);
+ assert.doesNotMatch(backend,/Document the original teacher and section custody proof/);
+ assert.doesNotMatch(page,/id="cro-legacy-title"/);
+ assert.doesNotMatch(page,/id="cro-legacy-approve-many"/);
+ assert.match(page,/Approve verified class access/);
+ assert.match(page,/id="cro-legacy-revoke-details"/);
+ assert.match(ui,/approveMatchedClass\(row,result\)/);
+ assert.match(ui,/row\.approvalAllowed===false/);
+ assert.match(ui,/await scoped\("approve_legacy_custody",custodyFields\(\)\)/);
+ assert.doesNotMatch(ui,/confirmTitle/);
+ assert.doesNotMatch(ui,/selectedRecoveryClasses/);
+ assert.match(ui,/await scoped\("revoke_legacy_custody",\{\.\.\.custodyFields\(\),reason\}\)/);
+});

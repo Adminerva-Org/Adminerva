@@ -65,6 +65,30 @@ function prepareTeachingLandmarks(){
     mountLandmarkImage(anchor,anchor,'assets/immersive/landmarks/'+teachingLandmarks[key],'avx-teaching-landmark-image');
   }
 }
+const operationsLandmarks=Object.freeze({
+  'school-profile':'operations/school-profile.webp',
+  'academic-configuration':'operations/academic-configuration.webp',
+  'people-access':'operations/people-access.webp',
+  classes:'teaching/schedule.webp',
+  enrollment:'operations/enrollment.webp',
+  'grading-policies':'teaching/class-record.webp',
+  attendance:'operations/attendance.webp',
+  'class-record-oversight':'teaching/class-record.webp',
+  'student-records':'operations/student-records.webp'
+});
+function prepareOperationsLandmarks(){
+  for(const anchor of home.querySelectorAll('a[data-operations-landmark]')){
+    const key=anchor.dataset.operationsLandmark;
+    if(!Object.hasOwn(operationsLandmarks,key)||anchor.dataset.landmarkState)continue;
+    // Enrollment's href and label are rewritten by the school-scoped dashboard.
+    // Keep workflow art outside the link so those authoritative updates survive.
+    const card=anchor.closest('.avx-operations-workflow li');
+    mountLandmarkImage(anchor,card||anchor,'assets/immersive/landmarks/'+operationsLandmarks[key],
+      'avx-operations-landmark-image',()=>{
+        if(card)card.dataset.operationsLandmarkState=anchor.dataset.landmarkState;
+      });
+  }
+}
 function toolMotifs(){
   const group=el('div','avx-tool-motifs');group.setAttribute('aria-hidden','true');
   for(const name of ['portal','beacons','path','shards'])group.append(el('i','avx-tool-sprite avx-tool-'+name));
@@ -220,6 +244,7 @@ if(publicLike){
         const full=document.documentElement.dataset.adminervaExperience==='full';
         hero.classList.toggle('avx-canonical-home-hero',full);
         if(full&&role==='teacher')prepareTeachingLandmarks();
+        if(full&&role==='admin')prepareOperationsLandmarks();
       };
       sync();
       document.addEventListener('adminerva:experience-mode-change',sync);

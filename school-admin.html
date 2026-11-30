@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="css/home-experience.css?v=1.0.0"><link rel="stylesheet" href="css/home-activity.css?v=20261121-2"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=20261121-admin-flow1">
-<link rel="stylesheet" href="css/experience-mode.css?v=20261130-recording1"></head>
+<link rel="stylesheet" href="css/experience-mode.css?v=20261130-operations2"></head>
 <body id="pageBody" class="hidden bg-slate-50 text-slate-900 min-h-screen">
 <div id="adminerva-nav" data-module="admin" data-page="overview"></div>
 <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-5 sm:py-6 space-y-4" data-home-experience="admin">
@@ -60,7 +60,7 @@
     </div>
   </section>
 
-  <section class="av-panel p-4 sm:p-5" aria-labelledby="adminWorkflowHeading">
+  <section class="av-panel p-4 sm:p-5 avx-operations-workflow" aria-labelledby="adminWorkflowHeading">
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
       <div>
         <h2 id="adminWorkflowHeading" class="font-extrabold">Administrator workflow</h2>
@@ -73,49 +73,49 @@
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">1</span><span id="adminWorkflowProfile" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 class="font-extrabold mt-3">School profile &amp; campuses</h3>
         <p class="text-xs text-slate-600 mt-1">Save the official institution name, contact details, timezone, mailing address and campus records.</p>
-        <a href="school-profile.html" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage school profile →</a>
+        <a href="school-profile.html" data-operations-landmark="school-profile" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage school profile →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">2</span><span id="adminWorkflowAcademics" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 class="font-extrabold mt-3">Academic configuration</h3>
         <p class="text-xs text-slate-600 mt-1">Create the school year, division, periods, subjects, sections and course offerings.</p>
-        <a href="school-academic-configuration.html" class="inline-flex mt-3 text-sm font-bold text-blue-700">Configure academics →</a>
+        <a href="school-academic-configuration.html" data-operations-landmark="academic-configuration" class="inline-flex mt-3 text-sm font-bold text-blue-700">Configure academics →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">3</span><span id="adminWorkflowPeople" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 class="font-extrabold mt-3">People &amp; access</h3>
         <p class="text-xs text-slate-600 mt-1">Verify staff identities, school membership, roles and account access.</p>
-        <a href="people-access.html#people" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage people →</a>
+        <a href="people-access.html#people" data-operations-landmark="people-access" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage people →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">4</span><span id="adminWorkflowTeaching" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 class="font-extrabold mt-3">Classes, staffing &amp; schedule</h3>
         <p class="text-xs text-slate-600 mt-1">Staff each active class, assign advisers where needed, and maintain the official meeting times. Teacher load is derived automatically.</p>
-        <a href="school-classes.html" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open Classes &amp; Scheduling →</a>
+        <a href="school-classes.html" data-operations-landmark="classes" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open Classes &amp; Scheduling →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">5</span><span id="adminWorkflowEnrollment" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 id="adminWorkflowEnrollmentTitle" class="font-extrabold mt-3">Student enrollment</h3>
         <p id="adminWorkflowEnrollmentHelp" class="text-xs text-slate-600 mt-1">Manage official student-to-class relationships using the enrollment workflow available to this school.</p>
-        <a id="adminWorkflowEnrollmentLink" href="people-access.html#classes" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage enrollment →</a>
+        <a id="adminWorkflowEnrollmentLink" href="people-access.html#classes" data-operations-landmark="enrollment" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage enrollment →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">6</span><span id="adminWorkflowGrading" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 class="font-extrabold mt-3">Grading policies</h3>
         <p class="text-xs text-slate-600 mt-1">Define school-controlled grading weights, transmutation and applicability before teachers finalize records.</p>
-        <a href="school-grading-schemes.html" class="inline-flex mt-3 text-sm font-bold text-blue-700">Review grading policies →</a>
+        <a href="school-grading-schemes.html" data-operations-landmark="grading-policies" class="inline-flex mt-3 text-sm font-bold text-blue-700">Review grading policies →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">7</span><span class="rounded-full bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-900">Daily operation</span></div>
         <h3 class="font-extrabold mt-3">Attendance oversight</h3>
         <p class="text-xs text-slate-600 mt-1">Monitor adviser submissions, missing sections, absences and late arrivals without replacing the adviser's daily workflow.</p>
-        <a href="school-attendance.html" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open attendance oversight →</a>
+        <a href="school-attendance.html" data-operations-landmark="attendance" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open attendance oversight →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">8</span><span id="adminWorkflowRecords" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
         <h3 class="font-extrabold mt-3">Class Record oversight</h3>
         <p class="text-xs text-slate-600 mt-1">Monitor finalization, release state and audit history without taking over teacher scoring.</p>
-        <a href="school-class-records.html" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open oversight →</a>
+        <a href="school-class-records.html" data-operations-landmark="class-record-oversight" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open oversight →</a>
       </li>
     </ol>
   </section>
@@ -128,7 +128,7 @@
       <a href="people-access.html#invites" class="rounded-xl border p-3 hover:bg-slate-50"><strong id="adminInvitationCount" class="block text-2xl">—</strong><span class="text-sm font-bold">Invitation records</span><span class="block text-xs text-blue-700 mt-1">Review invitations →</span></a>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-2 mt-4 text-sm font-bold text-blue-700">
-      <a href="school-profile.html">School profile &amp; campuses</a><a href="people-access.html#access">Account access</a><a href="school-classes.html">Classes, workload &amp; schedule</a><a href="school-attendance.html">Attendance oversight</a><a href="school-enrollment.html">Enrollment &amp; Registration</a><a href="school-student-records.html">Student Records / 201 files</a><a href="school-academic-structure.html">Academic structure</a><a href="school-academic-structure.html#academic-calendar">Academic calendar</a><a href="people-access.html#people">People directory</a>
+      <a href="school-profile.html">School profile &amp; campuses</a><a href="people-access.html#access">Account access</a><a href="school-classes.html">Classes, workload &amp; schedule</a><a href="school-attendance.html">Attendance oversight</a><a href="school-enrollment.html">Enrollment &amp; Registration</a><a href="school-student-records.html" data-operations-landmark="student-records">Student Records / 201 files</a><a href="school-academic-structure.html">Academic structure</a><a href="school-academic-structure.html#academic-calendar">Academic calendar</a><a href="people-access.html#people">People directory</a>
     </div>
   </section>
   <section class="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,.65fr)] gap-4">
@@ -204,5 +204,5 @@
 <script type="module" src="js/core/home-motion.mjs?v=1.0.0"></script>
 <script type="module" src="js/core/home-experience.mjs?v=1.0.0"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
-<script type="module" src="js/core/home-content.mjs?v=20261130-recording1"></script><script type="module" src="js/core/experience-mode.mjs?v=20261130-recording1"></script></body>
+<script type="module" src="js/core/home-content.mjs?v=20261130-recording1"></script><script type="module" src="js/core/experience-mode.mjs?v=20261130-operations3"></script></body>
 </html>
