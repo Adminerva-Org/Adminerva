@@ -181,6 +181,40 @@ async function resolveHistoricalRoster({db,schoolId,roster,resolveUsers}){
         if(["canonical_person","canonical_previous_access","canonical_account_history"].includes(result.source)||
            (result.source==="canonical_email_fallback"&&result.records.length===1))
           ids=result.records.map(record=>record.id).filter(validId);
+        // A verified account can have separate historical records for a
+        // curricular section and a club. Use existing account-owned profiles,
+        // not a name match or an unrestricted multi-email lookup.
+        if(!ids.length&&result.source==="canonical_email_fallback"&&result.records.length>1&&
+           user?.emailVerified===true&&canonical(user.email)){
+          const [membership,person,access]=await Promise.all([
+            db.doc("schools/"+schoolId+"/memberships/"+row.authUid).get(),
+            db.doc("schools/"+schoolId+"/people/"+row.personId).get(),
+            db.doc("student_access/"+row.authUid).get()
+          ]);
+          const m=membership.exists?membership.data():null,p=person.exists?person.data():null,
+            a=access.exists?access.data():null;
+          if(m?.schoolId===schoolId&&m.personId===row.personId&&m.status==="active"&&m.roles?.includes("student")&&
+             p?.schoolId===schoolId&&p.kind==="student"&&p.status==="active"&&p.authUid===row.authUid&&
+             !(p.previousAuthUids||[]).length&&a?.ownerUid===row.authUid&&
+             (!a.schoolId||a.schoolId===schoolId)&&canonical(a.email)===canonical(user.email)&&
+             Array.isArray(a.studentIds)&&Array.isArray(a.profiles)){
+            const candidates=result.records.filter(record=>validId(record.id)&&
+              canonical(record.data?.email)===canonical(user.email)&&
+              (!record.data?.schoolId||record.data.schoolId===schoolId)&&a.studentIds.includes(record.id)&&
+              canonical(record.data?.section)&&a.profiles.some(profile=>
+                profile.id===record.id&&profile.accountUid===row.authUid&&
+                canonical(profile.section)===canonical(record.data.section)));
+            for(const record of candidates){
+              // A competing identity or duplicate section is never resolved
+              // automatically, even if the account email matches.
+              if(result.records.filter(other=>canonical(other.data?.section)===canonical(record.data.section)).length!==1)continue;
+              const linked=await db.collection("schools/"+schoolId+"/people")
+                .where("legacyStudentIds","array-contains",record.id).limit(4).get();
+              if(linked.size>=4||linked.docs.some(doc=>doc.id!==row.personId))continue;
+              ids.push(record.id);
+            }
+          }
+        }
         // The existing server-owned access projection may retain legacy IDs
         // whose document names are not accepted by the older login resolver.
         // Require the exact active canonical membership and owner binding;
