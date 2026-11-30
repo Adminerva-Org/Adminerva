@@ -906,7 +906,7 @@ function openNamedProject(project){
   const langSelect=document.getElementById("languageSelect");
   if(langSelect){langSelect.value=project.lang;langSelect.disabled=true;langSelect.classList.add('hidden');langSelect.title="Language is set by this project.";}
   workspaceDirty=false;localSaveFailed=false;
-  showSaveStatus("Checking save status…");
+  // Named project persistence status is owned by the project controller.
 }
 
 function importLegacyDraftAsProject(){
@@ -1550,6 +1550,7 @@ window.adminervaFlushStudioSubmission=async expectedProjectId=>{
   const confirmed=await projectStudio.flushCloudSaves({projectId:expectedProjectId});
   if(!confirmed)
     throw Error("Your latest project was not confirmed in school cloud storage. Submission was stopped to protect your code. Reconnect and try Save before submitting.");
+  if(projectStudio.getActiveProject()?.id!==expectedProjectId)throw Error('The active project changed. Submission cancelled.');
   return {project:projectStudio.getActiveProject(),state:currentState()};
 };
 window.adminervaImportLegacyPlayground = function () {
@@ -2041,6 +2042,10 @@ function clearConsoleInput(){
 
 async function executeCode(options={}) {
   if(examSessionClosing||examMonitorPaused||examPolicyPending)return;
+  if(document.getElementById('studioPanelCode')?.classList.contains('hidden')){
+    projectStudio?.switchStudioView?.('code');
+    if(document.getElementById('studioPanelCode')?.classList.contains('hidden'))return;
+  }
   if(javaEngine==='cheerpj'&&currentLang==='java'&&!isJavaDesktopMode()){
     const access=currentBrowserJavaAccess();
     if(!access.enabled){
@@ -2417,6 +2422,8 @@ function initializeMobileStudio(){
   const terminalButton=document.getElementById('studioMobileTerminal');
   const primaryActions=document.getElementById('studioPrimaryActions');
   const primaryRun=document.getElementById('runBtn');
+  const primaryStop=document.getElementById('studioPrimaryStop');
+  let syncAssessmentRibbon=()=>{};
   const toolbar=document.querySelector('.studio-mobile-toolbar');
   const projectBar=document.querySelector('.studio-project-bar');
   const toolsBar=document.querySelector('.studio-tabs');
@@ -2484,7 +2491,8 @@ function initializeMobileStudio(){
 
     const focusRibbon=()=>window.matchMedia('(min-width:768px) and (max-height:900px)').matches;
     const selectTab=(id,{toggle=false,open=true}={})=>{
-      const chosen=defs.some(item=>item.id===id)?id:'home';
+      const requested=tabs.querySelector('[data-studio-ribbon-tab="'+id+'"]');
+      const chosen=defs.some(item=>item.id===id)&&requested&&!requested.hidden?id:'home';
       const wasSelected=tabs.querySelector('[data-studio-ribbon-tab][aria-selected="true"]')?.dataset.studioRibbonTab===chosen;
       for(const button of tabs.querySelectorAll('[data-studio-ribbon-tab]')){
         const active=button.dataset.studioRibbonTab===chosen;
@@ -2582,7 +2590,7 @@ function initializeMobileStudio(){
 
     tabs.addEventListener('keydown',event=>{
       if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-      const buttons=[...tabs.querySelectorAll('[data-studio-ribbon-tab]')];
+      const buttons=[...tabs.querySelectorAll('[data-studio-ribbon-tab]:not([hidden])')];
       const current=Math.max(0,buttons.indexOf(document.activeElement));
       let next=current;
       if(event.key==='ArrowRight')next=(current+1)%buttons.length;
@@ -2602,6 +2610,27 @@ function initializeMobileStudio(){
       if(saved)initial=saved;
     }catch{}
     selectTab(initial,{open:!focusRibbon()});
+    syncAssessmentRibbon=({linked=false,eligible=false,personal=false}={})=>{
+      const submit=document.getElementById('studioSubmitAssessment');
+      const tab=tabs.querySelector('[data-studio-ribbon-tab="assessment"]');
+      const target=linked?primaryActions:panels.querySelector('[data-studio-ribbon-panel="assessment"]');
+      if(submit&&target&&submit.parentElement!==target)target.appendChild(submit);
+      if(submit)submit.toggleAttribute('data-context-unavailable',linked?!eligible:!personal);
+      if(tab){tab.hidden=!personal;
+        if(tab.hidden&&tab.getAttribute('aria-selected')==='true')selectTab('home',{open:false});
+      }
+    };
+    const runTab=tabs.querySelector('[data-studio-ribbon-tab="run"]');
+    const refreshRunTab=()=>{
+      if(!runTab)return;
+      runTab.hidden=['javaRunMode','javaEngineSelect'].every(id=>document.getElementById(id)?.classList.contains('hidden'));
+      if(runTab.hidden&&runTab.getAttribute('aria-selected')==='true')selectTab('home',{open:false});
+    };
+    for(const id of ['javaRunMode','javaEngineSelect']){
+      const node=document.getElementById(id);
+      if(node)new MutationObserver(refreshRunTab).observe(node,{attributes:true,attributeFilter:['class']});
+    }
+    refreshRunTab();
     const ribbonMedia=window.matchMedia('(min-width:768px) and (max-height:900px)');
     ribbonMedia.addEventListener?.('change',()=>{
       selectTab(
@@ -2639,11 +2668,11 @@ function initializeMobileStudio(){
     const submit=document.getElementById('studioSubmitAssessment');
     const project=projectStudio?.getActiveProject?.();
     const linked=Boolean(project?.assessment?.assessmentId);
-    if(submit){
-      // Personal projects retain an explicit secondary submission route.
-      submit.textContent=linked?'Submit':'Submit to assessment…';
-      submit.toggleAttribute('data-context-unavailable',!project||guestMode||practiceMode||examPolicyPending);
-    }
+    const context=linked&&activeAssessmentId()===taskAssessmentId?window.adminervaStudioAssessmentContext:null;
+    const eligible=Boolean(linked&&available&&!examPolicyPending&&!context?.readOnly&&
+      ['ready','not-personalized'].includes(context?.status));
+    if(submit)submit.textContent=linked?'Submit':'Submit to assessment…';
+    syncAssessmentRibbon({linked,eligible,personal:Boolean(project&&!linked&&!guestMode&&!practiceMode)});
     taskButton?.classList.toggle('hidden',!available);
     taskBar?.classList.toggle('hidden',!available);
     if(!available&&activeDrawer==='task')closeDrawer();
@@ -2651,7 +2680,6 @@ function initializeMobileStudio(){
     const overviewReady=taskOverview&&!taskOverview.classList.contains('hidden');
     const assignedReady=taskAssigned&&!taskAssigned.classList.contains('hidden');
     const individualReady=taskPersonalized&&!taskPersonalized.classList.contains('hidden');
-    const context=linked&&activeAssessmentId()===taskAssessmentId?window.adminervaStudioAssessmentContext:null;
     const kind=overviewReady
       ?(taskOverview.dataset.taskKind||'Studio assignment')
       :(assignedReady?'Assigned project':'Studio assignment');
@@ -2661,6 +2689,7 @@ function initializeMobileStudio(){
     const status=submittedLocally&&submittedLocally.assessmentId===taskAssessmentId
       ?'Revision '+submittedLocally.revision+' submitted'
       :context?.status==='unavailable'?'Task unavailable'
+      :context?.status==='waiting_for_teacher'?'Waiting for teacher'
       :context?.status==='loading'?'Loading assignment'
       :context?.status==='ready'&&context.readOnly===true?'Submitted · reference'
       :context?.status==='ready'?'Individual version ready'
@@ -2674,8 +2703,7 @@ function initializeMobileStudio(){
     taskButton?.setAttribute('aria-label','Open task instructions: '+(title||'Assigned Studio task')+'. '+status);
     const taskSubmitShortcut=document.getElementById('studioTaskSubmitShortcut');
     if(taskSubmitShortcut){
-      const disabled=!linked||examPolicyPending||context?.readOnly===true||
-        !['ready','not-personalized'].includes(context?.status);
+      const disabled=!eligible;
       taskSubmitShortcut.disabled=disabled;
       taskSubmitShortcut.title=context?.readOnly===true
         ?'This personalized attempt has already been submitted.'
@@ -2809,8 +2837,27 @@ function initializeMobileStudio(){
   terminalButton?.addEventListener('click',()=>setPane('terminal'));
   primaryRun?.addEventListener('click',()=>{
     if(panel.classList.contains('hidden'))projectStudio?.switchStudioView?.('code');
-    if(compact()&&studioPreferences.autoTerminal)setPane('terminal');
+    if(compact()&&studioPreferences.autoTerminal&&!panel.classList.contains('hidden'))setPane('terminal');
   },true);
+  // Forward Stop to the existing runtime-specific action, never a second
+  // cancellation implementation. Its state follows the canonical controls.
+  const stopTarget=()=>{
+    if(executionController)return document.getElementById('cancelRunBtn');
+    for(const id of ['stopCheerpjBtn','stopDesktopBtn']){
+      const node=document.getElementById(id);if(node&&!node.classList.contains('hidden'))return node;
+    }
+    const banner=document.getElementById('studioQueueBanner');
+    return banner&&!banner.classList.contains('hidden')?document.getElementById('studioCancelQueueBtn'):null;
+  };
+  const refreshStop=()=>{
+    if(!primaryStop)return;
+    const target=stopTarget();primaryStop.hidden=!target;primaryStop.disabled=Boolean(target?.disabled);
+  };
+  primaryStop?.addEventListener('click',()=>{const target=stopTarget();if(target&&!target.disabled)target.click();refreshStop();});
+  for(const id of ['runBtn','executionOverlay','studioQueueBanner','studioCancelQueueBtn','stopCheerpjBtn','stopDesktopBtn']){
+    const node=document.getElementById(id);if(node)new MutationObserver(refreshStop).observe(node,{attributes:true,attributeFilter:['class','disabled']});
+  }
+  refreshStop();
   for(const id of ['studioEvidenceMenuBtn','studioRunHistoryMenuBtn']){
     document.getElementById(id)?.addEventListener('click',()=>closeDrawer());
   }
@@ -2874,6 +2921,7 @@ function initializeMobileStudio(){
   new MutationObserver(syncCodeToolbar).observe(panel,{attributes:true,attributeFilter:['class']});
   syncCodeToolbar();
   window.addEventListener('resize',resize);
+  if(toolsBar)new MutationObserver(syncPrimaryPlacement).observe(toolsBar,{attributes:true,attributeFilter:['class']});
 
   // Use the visible browser viewport while the on-screen keyboard is open.
   // 100dvh alone is inconsistent across mobile keyboard/URL-bar combinations:
@@ -3095,7 +3143,7 @@ function bindUIEvents() {
         throw Error("The current draft could not be backed up. Export it first.");
     }catch(error){alert('Import failed: '+error.message);}
   });
-  document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void saveProjectToCloud();}if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void executeCode();}});
+  document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void saveProjectToCloud();}if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();document.getElementById('runBtn')?.click();}});
   // Optional controls can be omitted in the guest interface.
   document
     .getElementById("languageSelect")
