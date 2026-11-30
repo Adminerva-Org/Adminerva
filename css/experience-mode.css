@@ -1352,3 +1352,21 @@ html[data-adminerva-experience="full"] .avx-explore-home #guest-content .av-lear
   html[data-adminerva-experience="full"] .avx-explore-home .avx-explore-brand,
   html[data-adminerva-experience="full"] .avx-explore-home #guest-content .av-learning-card[data-landmark-state="ready"] .avx-explore-landmark{display:none}
 }
+
+/* Guide pose responses reuse exactly the existing image slot. No new row,
+   control, animation, or visible state without a successfully loaded asset. */
+.avx-guide-pose{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-canonical-guide{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){
+  display:block;position:static;inset:auto;width:100%;height:clamp(88px,17vw,190px);
+  max-width:100%;max-height:none;object-fit:contain;flex:none;pointer-events:none;
+}
+@media(min-width:700px) and (min-height:621px){
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){width:36px;height:44px}
+}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){height:76px}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher[data-guide-pose]>.avx-guide-pose:not([hidden]){height:78px}
+}
