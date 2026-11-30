@@ -5,6 +5,10 @@ const {randomBytes,randomUUID,createHash,timingSafeEqual}=require("node:crypto")
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
 const PAIR_MS=5*60*1000,RUN_MS=60*1000,WORKSPACE_MS=120*1000;
 const REVIEW_MS=180000,REVIEW_MODEL="gpt-6.2-sol";
+const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000;
+const runnerMatches=(row,credential,time)=>row?.sessionId===credential.taskId&&matches(row,credential)&&row.stopped!==true&&time<row.expiresAt;
+const runnerConnected=(row,time)=>row?.stopped!==true&&time<row?.expiresAt&&typeof row.lastSeen==="number"&&time-row.lastSeen<RUNNER_FRESH_MS;
+function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null};}
 const WORKER_KINDS=["git_preflight","workspace_prepare","plan_review"];
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -65,9 +69,47 @@ function writeWorkerRevision({tx,db,ref,task,next,action,actorUid,authoritySourc
  tx.create(db.collection("platform_audit").doc(),{actorUid,authoritySource,action:"agency_"+action,taskId:ref.id,revision:next.revision,createdAt:FieldValue.serverTimestamp()});
 }
 function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
- const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control");
+ const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner");
  return async request=>{
    const input=request.data||{},action=input.action;
+   if(["runner_poll","runner_disconnect"].includes(action)){
+     const credential=parseCredential(input.credential),initial=(await runner.get()).data();
+     if(!runnerMatches(initial,credential,now()))deny("permission-denied","Runner session ended. Connect again.");
+     let user;try{user=await resolveUser(initial.actorUid);}catch{deny("permission-denied","Runner authority unavailable.");}
+     if(!user||user.uid!==initial.actorUid||user.disabled||!user.emailVerified)deny("permission-denied","Runner authority unavailable.");
+     const authority=await platformAuthority({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
+     if(!authority.platformAdmin)deny("permission-denied","Runner authority unavailable.");
+     return db.runTransaction(async tx=>{
+       const [rs,ctl,admin]=await Promise.all([tx.get(runner),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid))]);
+       if(authority.authoritySource==="platform_admin_grant"&&(!admin.exists||admin.data().status!=="active"||admin.data().role!=="platform_admin"))deny("permission-denied","Runner authority unavailable.");
+       const row=rs.data(),time=now();
+       if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid)deny("permission-denied","Runner session ended.");
+       if(action==="runner_disconnect"){
+         tx.update(runner,{stopped:true,lastSeen:time});
+         tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_disconnect",createdAt:FieldValue.serverTimestamp()});
+         return {state:"stopped"};
+       }
+       const ref=row.taskId?tasks.doc(row.taskId):null,snap=ref?await tx.get(ref):null,task=snap?.data(),w=task?.worker;
+       const same=task?.status==="handed_off"&&w?.runnerId===row.sessionId;
+       if(row.taskId&&same&&reviewNeedsStop(w)&&workerState(w,time)!=="claimed"){
+         tx.update(runner,{lastSeen:time,stopped:true});return {state:"attention"};
+       }
+       if(!same||!["paired","claimed"].includes(workerState(w,time))){
+         tx.update(runner,{lastSeen:time,taskId:null});return {state:ctl.data()?.paused===true?"paused":"idle",expiresAt:row.expiresAt};
+       }
+       if(ctl.data()?.paused===true||w.delivery!=="runner_waiting"){
+         tx.update(runner,{lastSeen:time});return {state:ctl.data()?.paused===true?"paused":"busy",expiresAt:row.expiresAt};
+       }
+       if(row.expiresAt-time<PAIR_MS||w.expiresAt-time<REVIEW_MS){
+         tx.update(runner,{lastSeen:time,taskId:null});return {state:"attention"};
+       }
+       const grant=makeCredential(ref.id),next={...task,worker:{...w,leaseId:grant.leaseId,delivery:"runner_delivered",expiresAt:Math.min(row.expiresAt,time+PAIR_MS)}};
+       tx.set(ref.collection("worker_grants").doc("current"),{leaseId:grant.leaseId,hash:grant.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind:"plan_review",baseSha:null,promptHash:w.promptHash,expiresAt:next.worker.expiresAt,runnerId:row.sessionId});
+       writeWorkerRevision({tx,db,ref,task,next,action:"runner_deliver",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+       tx.update(runner,{lastSeen:time});
+       return {state:"assignment",credential:grant.token,expiresAt:row.expiresAt};
+     });
+   }
    if(!["claim","start_review","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
    const credential=parseCredential(input.credential),ref=tasks.doc(credential.taskId),grantRef=ref.collection("worker_grants").doc("current");
    const initial=(await grantRef.get()).data();
@@ -96,6 +138,7 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        if(state!=="paired"||w.expiresAt-time<duration)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
        next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+duration)}};
      }else if(action==="start_review"){
+       if(w.runnerId){const rs=await tx.get(runner),row=rs.data();if(row?.sessionId!==w.runnerId||row.actorUid!==authority.uid||row.stopped===true||time>=row.expiresAt)deny("failed-precondition","Connected runner session ended.");}
        if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<115000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
        next={...task,worker:{...w,reviewStartedAt:time}};
      }else{
@@ -114,4 +157,4 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
    });
  };
 }
-module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
+module.exports={RUNNER_MS,RUNNER_FRESH_MS,runnerConnected,runnerView,PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};

@@ -143,3 +143,17 @@ test("objective creates six canonical queued tasks atomically, is idempotent and
  await assert.rejects(handoff(a.taskIds[1]),{code:"failed-precondition"});
  await handoff(id);await record(id);await call({action:"approve",id,expectedRevision:3});await handoff(a.taskIds[1]);
 });
+
+test("connected runner delivers one browser-approved task without exposing session secrets or reusing grants",async()=>{
+ const id=await create(["css"]),pair=await call({action:"runner_pair",planOnly:true});
+ assert.equal(pair.kind,"runner");assert.ok(!JSON.stringify(await call({action:"list"})).includes(pair.credential));
+ await assert.rejects(call({action:"runner_queue",id,expectedRevision:1,prompt:"Public fixture",sanitized:true,planOnly:true}),{code:"failed-precondition"});
+ assert.equal((await workerCall({action:"runner_poll",credential:pair.credential})).state,"idle");
+ await call({action:"runner_queue",id,expectedRevision:1,prompt:"Public fixture",sanitized:true,planOnly:true});
+ const race=await Promise.all([workerCall({action:"runner_poll",credential:pair.credential}),workerCall({action:"runner_poll",credential:pair.credential})]);
+ assert.equal(race.filter(x=>x.state==="assignment").length,1);
+ const grant=race.find(x=>x.state==="assignment"),claim=await workerCall({action:"claim",credential:grant.credential,expectedKind:"plan_review"});
+ assert.equal(claim.prompt,"Public fixture");
+ await call({action:"runner_stop"});await assert.rejects(workerCall({action:"start_review",credential:grant.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await assert.rejects(workerCall({action:"runner_poll",credential:pair.credential}),{code:"permission-denied"});
+});

@@ -1,7 +1,7 @@
 "use strict";
-const {createHash}=require("node:crypto");
+const {createHash,randomUUID}=require("node:crypto");
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const {PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const {RUNNER_MS,runnerConnected,runnerView,PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -121,7 +121,7 @@ function objectiveTasks(input,root){
      role,priority:importance,fileScopes:[],dependencies:deps.map(d=>objectiveTaskId(root,d))}
  }));
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -179,7 +179,7 @@ function transition(task,input,verifiedEvidence=null){
 }
 function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
  const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks");
- const control=db.doc("platform_agency/control");
+ const control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner");
  return async request=>{
    const authority=await platformAuthority({db,request});
    if(!authority.platformAdmin)deny("permission-denied","System Administrator access is required.");
@@ -187,8 +187,8 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    if(action==="list"){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
-     const [page,ctl]=await Promise.all([q.get(),control.get()]);
-     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+     const [page,ctl,rs]=await Promise.all([q.get(),control.get(),runner.get()]);
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,runner:runnerView(rs.data(),now(),authority.uid),observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
    }
    if(action==="set_pause"){
      if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");
@@ -200,7 +200,46 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        return {paused:input.paused,revision:revision+1};
      });
    }
+   if(["runner_pair","runner_stop"].includes(action)){
+     if(action==="runner_pair"&&input.planOnly!==true)deny("invalid-argument","Confirm plan-only usage.");
+     const sessionId=randomUUID(),credential=makeCredential(sessionId);
+     return db.runTransaction(async tx=>{
+       const rs=await tx.get(runner),row=rs.data(),time=now();
+       if(action==="runner_pair"){
+         if(row&&row.stopped!==true&&time<row.expiresAt)deny("failed-precondition","Stop the existing runner session first.");
+         tx.set(runner,{sessionId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,expiresAt:time+RUNNER_MS,lastSeen:null,stopped:false,taskId:null});
+       }else{
+         if(!row||row.actorUid!==authority.uid)deny("permission-denied","Only the issuing administrator may stop this session.");
+         tx.update(runner,{stopped:true});
+       }
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,createdAt:FieldValue.serverTimestamp()});
+       return action==="runner_pair"?{credential:credential.token,kind:"runner",expiresAt:time+RUNNER_MS}:{state:"stopped"};
+     });
+   }
    const taskId=id(input.id),ref=tasks.doc(taskId);
+   if(action==="runner_queue"){
+     if(input.planOnly!==true||input.sanitized!==true)deny("invalid-argument","Confirm the exact sanitized prompt and plan-only usage.");
+     const approvedPrompt=reviewPrompt(input.prompt),hash=promptHash(approvedPrompt);
+     return db.runTransaction(async tx=>{
+       const [snap,ctl,rs]=await Promise.all([tx.get(ref),tx.get(control),tx.get(runner)]),current=snap.data(),row=rs.data(),time=now();
+       if(!snap.exists||current.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh.");
+       if(ctl.data()?.paused===true||!runnerConnected(row,time)||row.actorUid!==authority.uid||row.expiresAt-time<PAIR_MS)deny("failed-precondition","Connect an active local runner and resume handoffs first.");
+       if(row.taskId)deny("failed-precondition","Runner has an outstanding assignment; refresh when it finishes.");
+       if(!["queued","revision_requested","recheck_requested"].includes(current.status))deny("failed-precondition","This task is not ready to start.");
+       const next=transition(current,{action:"handoff",expectedRevision:current.revision,provider:"codex",sanitized:true});
+       const prereqs=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));checkPrerequisites(prereqs);
+       const open=new Set(ctl.data()?.openHandoffs||[]);
+       if(open.size>=policy.maxOpenHandoffs)deny("resource-exhausted","Two handoffs already open.");
+       const held=await Promise.all([...open].map(v=>tx.get(tasks.doc(v))));checkConflicts(next,held);
+       next.worker={leaseId:randomUUID(),state:"paired",kind:"plan_review",baseSha:null,approvedPrompt,promptHash:hash,runnerId:row.sessionId,delivery:"runner_waiting",pairedAt:time,expiresAt:time+PAIR_MS};
+       next.preparedAt=FieldValue.serverTimestamp();open.add(taskId);
+       tx.delete(ref.collection("worker_grants").doc("current"));
+       writeWorkerRevision({tx,db,ref,task:current,next,action:"runner_queue",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+       tx.set(control,{openHandoffs:[...open],updatedAt:FieldValue.serverTimestamp()},{merge:true});
+       tx.update(runner,{taskId});
+       return {id:taskId,revision:next.revision,status:next.status};
+     });
+   }
    if(action==="create_objective"){
      const packageRows=objectiveTasks(input,taskId),refs=packageRows.map(row=>tasks.doc(row.id));
      return db.runTransaction(async tx=>{

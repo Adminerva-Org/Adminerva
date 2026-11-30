@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,sign,createHash} from "node:crypto";
 import {runReadOnlyPilot,runReadOnlyReview,PILOT_MODEL,PILOT_PROMPT} from "../scripts/agency-inference.mjs";
-import {executePairedReview,makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
+import {runConnectedSession,refreshPlanSession,executePairedReview,makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
 const hostId="urn:uuid:12345678-1234-4234-8234-123456789abc",clientId="oaiapp_fixture",now=1700000000000;
 const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
 const jwk={...publicKey.export({format:"jwk"}),kid:"fixture",alg:"RS256",use:"sig"};
@@ -128,4 +128,18 @@ test("task review decline or rejected start cannot invoke inference",async()=>{
   },run:async()=>assert.fail("No inference permitted")});
   assert.equal(result.outcome,consent?"start_not_confirmed":"declined");
  }
+});
+
+test("connected session refresh rotates only local tokens and sends no provider token to Firebase",async()=>{
+ const session={planScope:true,identity:{clientId:"oaiapp_fixture"},tokens:{access_token:"old",refresh_token:"refresh-old",expires_in:3600}};
+ const next=await refreshPlanSession(session,{fetchImpl:async(url,options)=>{
+  assert.equal(url,"https://auth.openai.com/api/accounts/oauth/token");assert.equal(options.body.get("grant_type"),"refresh_token");assert.equal(options.body.get("refresh_token"),"refresh-old");assert.equal(options.body.get("client_id"),"oaiapp_fixture");assert.equal(options.body.has("scope"),false);
+  return ok({access_token:"new",refresh_token:"refresh-new",expires_in:3600,token_type:"Bearer",scope:"resource.invoke chatgpt.tokens.use.direct"});
+ }});
+ assert.equal(next.tokens.refresh_token,"refresh-new");assert.equal(next.identity,session.identity);
+ const credential="a1234567-1234-4123-8123-123456789abc.b1234567-1234-4123-8123-123456789abc."+"a".repeat(43),controller=new AbortController();let runs=0,disconnects=0,polls=0;
+ await runConnectedSession(next,[{slug:PILOT_MODEL}],{credential:"session-fixture",signal:controller.signal,sleep:async()=>{},log:()=>{},call:async x=>{
+  assert.ok(!JSON.stringify(x).includes("refresh-new"));if(x.action==="runner_disconnect"){disconnects++;return {state:"stopped"};}polls++;return {state:"assignment",credential};
+ },run:async(s,m,o)=>{assert.equal(s.tokens.access_token,"new");assert.equal(await o.approve(),true);runs++;controller.abort();return {outcome:"completed"};}});
+ assert.deepEqual([runs,polls,disconnects],[1,1,1]);
 });
