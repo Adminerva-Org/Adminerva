@@ -15,3 +15,5 @@
 .ah-hall strong{letter-spacing:.08em}.ah-office.compact .ah-hall{grid-area:auto}.ah-station[data-work=review]{border-bottom:5px solid #a66a14}.ah-station[data-work=prepared]{border-bottom:5px solid #2a718c}.ah-station[data-work=blocked]{border-bottom:5px solid #994646}.ah-station[data-work=queued]{border-bottom:5px solid #5e7a69}
 .ah-shell button{min-height:44px}.ah-shell select[multiple]{width:100%;max-width:100%}
 @media(max-width:450px){.ah-office:not(.compact){gap:5px;padding:5px;border-width:4px}.ah-hall{padding:5px 6px}.ah-hall strong{letter-spacing:0}.ah-station strong{overflow-wrap:anywhere}}
+
+.ah-station[data-work=preflight]{border-bottom:5px solid #6258a3}.ah-shell dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:#edf2f6;border-radius:4px}.ah-shell dialog input{width:100%;min-width:0}.ah-shell dialog input[type=checkbox]{width:auto}

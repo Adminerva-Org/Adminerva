@@ -40,8 +40,9 @@ function render(){
  for(const r of state.roles.filter(x=>x.department===department)){
  const assigned=state.tasks.filter(t=>t.role===r.id&&!["approved","rejected","cancelled"].includes(t.status));
  const b=button("",()=>{state.role=state.role===r.id?null:r.id;state.selected=null;render();view("work");});b.className="ah-station";b.setAttribute("aria-pressed",String(state.role===r.id));
- b.dataset.work=assigned.some(t=>t.status==="review")?"review":assigned.some(t=>t.status==="handed_off")?"prepared":assigned.some(t=>t.status==="blocked")?"blocked":assigned.length?"queued":"idle";
- b.append(sprite(state.roles.indexOf(r)),el("strong",r.name),el("small",assigned.length+" open · "+assigned.filter(t=>t.status==="handed_off").length+" prepared"));stations.append(b);
+ b.dataset.work=assigned.some(t=>t.status==="review")?"review":assigned.some(t=>t.status==="handed_off"&&workerState(t)==="claimed")?"preflight":assigned.some(t=>t.status==="handed_off")?"prepared":assigned.some(t=>t.status==="blocked")?"blocked":assigned.length?"queued":"idle";
+ const claimed=assigned.filter(t=>t.status==="handed_off"&&workerState(t)==="claimed").length;
+ b.append(sprite(state.roles.indexOf(r)),el("strong",r.name),el("small",assigned.length+" open · "+assigned.filter(t=>t.status==="handed_off").length+" prepared"+(claimed?" · "+claimed+" preflight claimed":"")));stations.append(b);
  }room.append(stations);office.append(room);}
  const hall=el("div",undefined,"ah-hall");hall.append(el("strong","ADMINERVA · CENTRAL ATRIUM"),el("small",state.paused?"Handoff preparation paused":"Manual handoff coordination"));office.append(hall);
  const queue=$("ah-tasks");queue.replaceChildren();const filter=$("ah-filter").value;
@@ -67,13 +68,13 @@ function renderDetail(){
  if(["queued","revision_requested","recheck_requested"].includes(t.status)){if(!state.paused)add("Prepare handoff","handoff");add("Delegate","delegate");}
  if(t.status==="handed_off"){
  if(state.workerPreflight){const ws=workerState(t);if(["paired","claimed"].includes(ws))add("Revoke worker credential","worker_revoke");else if(!state.paused)add("Pair local preflight","worker_pair");}
- const p=state.providers.find(x=>x.id===t.provider);actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));add("Import result","import");add("Report blocker / release","block");
+ const p=state.providers.find(x=>x.id===t.provider);actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));if(!["paired","claimed"].includes(workerState(t))){add("Import result","import");add("Report blocker / release","block");}
  }
  if(t.status==="review"){if(t.output?.evidenceUrl)add("Verify GitHub reference","verify_evidence");add("Approve output","approve");add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
  if(["queued","review","revision_requested","recheck_requested"].includes(t.status))add("Defer","defer");
  if(t.status==="deferred"){add("Resume","resume");add("Delegate","delegate");}
  if(t.status==="blocked")add("Return to queue","unblock");
- if(!["approved","rejected","cancelled"].includes(t.status))add("Cancel task","cancel");
+ if(!["approved","rejected","cancelled"].includes(t.status)&&!(t.status==="handed_off"&&["paired","claimed"].includes(workerState(t))))add("Cancel task","cancel");
  actions.append(button("Revision history",()=>history(t,d)));d.append(actions);
 }
 async function copyHandoff(t){
@@ -82,7 +83,7 @@ async function copyHandoff(t){
  try{await navigator.clipboard.writeText(payload);status("Handoff copied. Submit it manually using your provider.");}catch{openText(payload);}
 }
 function openText(payload){const d=$("ah-detail"),label=el("label","Copy manually: "),area=el("textarea");area.readOnly=true;area.rows=9;area.value=payload;label.append(area);d.append(label);area.focus();area.select();}
-async function history(t,d){try{const result=await request({action:"history",id:t.id});if(task()?.id!==t.id)return;d.querySelector(".ah-history")?.remove();const list=el("ol",undefined,"ah-history");for(const r of result.revisions){const item=el("li","Revision "+r.revision+" · "+human(r.action)+" · "+human(r.status));if(r.output)item.append(el("pre",r.output.summary+"\n"+r.output.checks));if(r.decision?.note)item.append(el("p",r.decision.note));list.append(item);}d.append(list);}catch(e){status(errorText(e));}}
+async function history(t,d){try{const result=await request({action:"history",id:t.id});if(task()?.id!==t.id)return;d.querySelector(".ah-history")?.remove();const list=el("ol",undefined,"ah-history");for(const r of result.revisions){const item=el("li","Revision "+r.revision+" · "+human(r.action)+" · "+human(r.status));if(r.output)item.append(el("pre",r.output.summary+"\n"+r.output.checks));if(r.decision?.note)item.append(el("p",r.decision.note));if(r.worker?.receipt)item.append(el("p","Preflight: "+human(r.worker.receipt.outcome)+(r.worker.receipt.headSha?" · "+r.worker.receipt.headSha:"")));list.append(item);}d.append(list);}catch(e){status(errorText(e));}}
 const form=$("ah-form"),dialog=$("ah-dialog");
 function openForm(action,t){
  if(!state.ready)return;

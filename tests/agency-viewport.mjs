@@ -11,9 +11,10 @@ const source=(await readFile("agency-headquarters.html","utf8")).replace(/<scrip
 const roles=agency.ROLES,policy=agency.policy;
 const providers=[{id:"codex",label:"ChatGPT / Codex",url:"https://chatgpt.com/codex",guide:"https://help.openai.com/"},{id:"gemini",label:"Gemini",url:"https://gemini.google.com/",guide:"https://ai.google.dev/"},{id:"antigravity",label:"Google Antigravity",url:"https://antigravity.google/",guide:"https://antigravity.google/docs/plans"}];
 const task={id:"c1234567-1234-4123-8123-123456789abc",title:"Fixture: review isolated change",brief:"Fixture only, not a real task.",role:"engineer",priority:"high",revision:3,status:"review",fileScopes:["functions/platform-agency.js"],dependencies:[],output:{summary:"Fixture deliverable",checks:"Fixture only",evidenceUrl:"",provenance:"operator_reported"}};
-const response={roles,providers,policy,paused:false,controlRevision:0,openHandoffs:0,tasks:[task],nextCursor:null};
+const prepared={id:"a1234567-1234-4123-8123-123456789abc",title:"Fixture: prepared preflight",brief:"Fixture only, not real work.",role:"engineer",priority:"normal",revision:2,handoffRevision:2,status:"handed_off",provider:"codex",fileScopes:["css"],dependencies:[]};
+const response={roles,providers,policy,paused:false,controlRevision:0,openHandoffs:1,tasks:[task,prepared],nextCursor:null};
 const fixture="export const app={}; export const auth={currentUser:{uid:'fixture',emailVerified:true}};";
-const callable="export const getFunctions=()=>({});let snapshot="+JSON.stringify(response)+";export const httpsCallable=()=>async data=>{if(data.action==='list')return {data:snapshot};if(data.action==='set_pause'){snapshot={...snapshot,paused:data.paused,controlRevision:snapshot.controlRevision+1};return {data:{}};}if(data.action==='approve'){snapshot.tasks=[{...snapshot.tasks[0],status:'approved',revision:4}];return {data:{id:data.id}};}throw Error('Unexpected fixture action');};";
+const callable="export const getFunctions=()=>({});let snapshot="+JSON.stringify(response)+";export const httpsCallable=()=>async data=>{if(data.action==='list')return {data:snapshot};if(data.action==='set_pause'){snapshot={...snapshot,paused:data.paused,controlRevision:snapshot.controlRevision+1};return {data:{}};}if(data.action==='approve'){snapshot.tasks=snapshot.tasks.map(t=>t.id===data.id?{...t,status:'approved',revision:4}:t);return {data:{id:data.id}};}if(data.action==='worker_pair'){snapshot.tasks=snapshot.tasks.map(t=>t.id===data.id?{...t,revision:3,worker:{state:'paired',kind:'git_preflight',expiresAt:Date.now()+300000}}:t);return {data:{id:data.id,credential:'test-fixture-not-a-real-credential',expiresAt:Date.now()+300000}};}if(data.action==='worker_revoke'){snapshot.tasks=snapshot.tasks.map(t=>t.id===data.id?{...t,revision:4,worker:{state:'revoked',kind:'git_preflight'}}:t);return {data:{id:data.id}};}throw Error('Unexpected fixture action');};";
 const server=createServer(async(req,res)=>{
  const path=new URL(req.url,"http://localhost").pathname;
  if(path==="/"){res.writeHead(200,{"Content-Type":"text/html"});res.end(source);return;}
@@ -41,6 +42,11 @@ try{
   await assertWidth();await page.getByRole("button",{name:"Approve output"}).click();await page.getByText("Approve only this recorded output revision.",{exact:false}).waitFor();await assertWidth();
   await page.getByRole("button",{name:"Confirm",exact:true}).click();await page.getByText("approved · revision 4",{exact:false}).waitFor();await assertWidth();
   await page.getByRole("button",{name:"New task"}).click();await page.getByText("Repository paths (one per line",{exact:false}).waitFor();await assertWidth();await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:/Fixture: prepared preflight/}).click();
+  await page.getByRole("button",{name:"Pair local preflight"}).click();await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.locator("#ah-worker-dialog").waitFor();assert.equal(await page.locator("#ah-worker-credential").inputValue(),"test-fixture-not-a-real-credential");await assertWidth();
+  await page.locator("#ah-worker-close").click();await page.waitForFunction(()=>document.getElementById("ah-worker-credential").value==="");
+  await page.getByRole("button",{name:"Revoke worker credential"}).click();await page.getByRole("button",{name:"Confirm",exact:true}).click();await page.getByRole("button",{name:"Pair local preflight"}).waitFor();await assertWidth();
   if(width===320||width===1600)await page.screenshot({path:"/tmp/adminerva-agency-"+width+".png",fullPage:true});
   console.log("Agency fixture viewport passed",width,height);await page.close();
  }

@@ -63,7 +63,7 @@ async function main(){
  if(process.argv.length!==2)throw Error("Run node scripts/agency-worker.mjs from the trusted Adminerva repository root. No arguments or credential files are accepted.");
  console.log("Adminerva local worker · Git preflight only · no AI invocation");
  const credential=await hiddenPrompt();
- if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/.test(credential))throw Error("Invalid worker credential.");
+ if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(credential))throw Error("Invalid worker credential.");
  const claim=await callWorker({action:"claim",credential});
  if(claim.state!=="claimed"||claim.kind!=="git_preflight"||claim.additionalAiBudgetPhp!==0)throw Error("Unexpected worker scope. Stopped.");
  const receipt=inspectCheckout();

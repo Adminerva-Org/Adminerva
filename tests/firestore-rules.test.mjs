@@ -1161,7 +1161,7 @@ test('grading alert updates cannot move a known alert into a teacher section',as
 
 
 test("Agency tasks, revisions and control are server-only for every browser identity",async()=>{
- const paths=[["platform_agency","control"],["platform_agency","headquarters","tasks","task-a"],["platform_agency","headquarters","tasks","task-a","revisions","1"]];
+ const paths=[["platform_agency","control"],["platform_agency","headquarters","tasks","task-a"],["platform_agency","headquarters","tasks","task-a","revisions","1"],["platform_agency","headquarters","tasks","task-a","worker_grants","current"]];
  await env.withSecurityRulesDisabled(async c=>{for(const p of paths)await setDoc(doc(c.firestore(),...p),{revision:1});});
  for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const p of paths){const ref=doc(db,...p);await assertFails(getDoc(ref));await assertFails(setDoc(ref,{revision:2}));await assertFails(deleteDoc(ref));}
 });
