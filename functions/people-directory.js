@@ -3,7 +3,7 @@ const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid}=require("
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
-const {legacyStudentRecordsForAccount}=require("./legacy-student-identity.js");
+const {legacyStudentRecordsForAccount,validLegacyStudentId}=require("./legacy-student-identity.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
@@ -960,7 +960,7 @@ function createPeopleDirectoryService({db}) {
         const exact=fields.some(item=>item===raw);
         return {doc,data,name,email,section,studentNumber,exact,
           matched:fields.some(item=>item.includes(raw))};
-      }).filter(row=>row.matched)
+      }).filter(row=>row.matched&&validLegacyStudentId(row.doc.id)&&(!row.data.schoolId||row.data.schoolId===ctx.schoolId))
         .sort((a,b)=>Number(b.exact)-Number(a.exact)||a.name.localeCompare(b.name))
         .slice(0,20);
       const candidates=await Promise.all(matches.map(async row=>{
@@ -996,9 +996,10 @@ function createPeopleDirectoryService({db}) {
       if(ctx.schoolId!=="mcs-manila")
         throw new TenantAccessError("failed-precondition",
           "Legacy identity reconciliation is available only while the MCS compatibility layer is active.");
-      const personId=id(input.personId),legacyStudentId=id(input.legacyStudentId),
+      const personId=id(input.personId),legacyStudentId=input.legacyStudentId,
         expectedRevision=Number(input.expectedRevision),
         reason=field(input.reason,500,"Identity reconciliation reason");
+      if(!validLegacyStudentId(legacyStudentId))invalid("Invalid historical student record identifier.");
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         invalid("Refresh the canonical student before linking a legacy identity.");
       if(reason.length<20)
@@ -1022,6 +1023,8 @@ function createPeopleDirectoryService({db}) {
         if(!legacy.exists)
           throw new TenantAccessError("not-found","The selected legacy student record no longer exists.");
         const legacyData=legacy.data()||{},legacyStatus=String(legacyData.status||"active").toLowerCase();
+        if(legacyData.schoolId&&legacyData.schoolId!==ctx.schoolId)
+          throw new TenantAccessError("permission-denied","The selected historical record belongs to another school.");
         if(legacyData.active===false||
            ["disabled","archived","suspended","inactive","deleted","ended"].includes(legacyStatus))
           throw new TenantAccessError("failed-precondition",
