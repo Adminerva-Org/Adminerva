@@ -1,7 +1,7 @@
 /** Internal workspaces inherit their existing role Home device preference.
  * Presentation only; never used for authorization or role detection.
  */
-const allowed=new Set(['student','teacher','admin','platform']);
+const allowed=new Set(['student','teacher','admin','platform','guest']);
 export function mountWorkspaceExperiencePreference(role){
   if(!allowed.has(role))return;
   const key='adminerva:experience-mode:'+role;
