@@ -111,7 +111,7 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
      where(field,op,value){assert.equal(op,"==");
        const page=(limit,last="")=>{
          const records=[...map].filter(([key,data])=>
-           key.startsWith(path+"/")&&key.split("/").length===2&&
+           key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&
            data[field]===value&&key.slice(path.length+1)>last)
            .slice(0,limit).map(([key,data])=>({
              id:key.split("/").at(-1),data:()=>data
