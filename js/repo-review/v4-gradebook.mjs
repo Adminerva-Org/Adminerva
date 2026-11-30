@@ -600,7 +600,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         button.addEventListener("click",()=>useManual?openManualScore(row,manualOption,currentTask,button,card,(saved,form)=>{
           const visible=queueRows.filter(item=>!item.card.hidden),index=visible.findIndex(item=>item.card===card);
           const next=visible.slice(index+1).find(item=>item.row.officialPersonId!==row.officialPersonId);
-          const anchor=next?.card||card,top=anchor.getBoundingClientRect().top;
+          const previous=visible.slice(0,index).reverse().find(item=>item.row.officialPersonId!==row.officialPersonId);
+          const anchor=next?.card||previous?.card||card,top=anchor.getBoundingClientRect().top;
           Object.assign(manualOption,{score:saved.score,revision:saved.revision,maxPoints:saved.maxPoints});
           manualVisibility=saved.studentVisibility||manualVisibility;renderManualVisibility();
           form.remove();
@@ -612,7 +613,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           bulkEvaluator?.onInbox({task:currentTask,rows,gradeMap,schoolId:picker.scope.current?.schoolId||picker.scope.lease().schoolId});
           filterQueue();
           if(!anchor.hidden)window.scrollBy(0,anchor.getBoundingClientRect().top-top);
-          const focusTarget=card.hidden?next?.card.querySelector("button:not(:disabled)"):button;
+          const focusTarget=card.hidden?(next||previous)?.card.querySelector("button:not(:disabled)"):button;
           focusTarget?.focus({preventScroll:true});
         }):void openReview(normalized));
         if(row.originalReceipts?.length){
