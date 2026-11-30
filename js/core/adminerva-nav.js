@@ -458,6 +458,10 @@ document.addEventListener("DOMContentLoaded", () => {
         // Electron clears private navigation; never leave this learner's
         // account visible or open an external login page after sign-out.
         window.location.replace("guest-home.html");
+      }else if(["android","ios"].includes(desktopBridge?.kind)&&desktopBridge.protocol===1&&typeof desktopBridge.reportSignedOut==="function"){
+        // Host must close the UID-specific view without deleting local drafts.
+        // A failed native close must not open another account in this store.
+        await desktopBridge.reportSignedOut();
       }else window.location.href = "login.html";
     } catch (error) {
       console.warn("Sign out failed; preserving the current school session.", error);

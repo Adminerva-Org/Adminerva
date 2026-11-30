@@ -10,6 +10,7 @@ import android.webkit.WebChromeClient;
 import androidx.webkit.WebViewCompat;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import org.json.JSONObject;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.JSObject;
@@ -54,7 +55,37 @@ public class PilotHostPlugin extends Plugin {
         });
     }
 
-    /** Fixed synthetic profile names; no UID, credential, remote page or school data. */
+    /** Derive a stable local profile from the exact verified Firebase UID.
+     * This helper does not authorize a UID. Only an admitted native exchange may
+     * supply a real UID in a future private host; diagnostics use fixed fixtures.
+     */
+    static String accountProfileName(String uid) throws Exception {
+        if (uid == null || uid.isEmpty() || uid.length() > 128)
+            throw new IllegalArgumentException("Invalid account identity");
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+            .digest(("adminerva/mobile/profile/v1" + (char) 0 + uid).getBytes(StandardCharsets.UTF_8));
+        return "adminerva_account_v1_" + android.util.Base64.encodeToString(digest,
+            android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+    }
+
+    static WebView newAccountView(android.content.Context context, String uid) throws Exception {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            throw new IllegalStateException("Isolated profile unavailable");
+        WebView view = new WebView(context);
+        try {
+            WebViewCompat.setProfile(view, accountProfileName(uid));
+            view.getSettings().setJavaScriptEnabled(true);
+            view.getSettings().setDomStorageEnabled(true);
+            view.getSettings().setAllowFileAccess(false);
+            view.getSettings().setAllowContentAccess(false);
+            return view;
+        } catch (Exception error) {
+            view.destroy();
+            throw error;
+        }
+    }
+
+    /** Synthetic account fixtures exercise the same deterministic profile factory. */
     private final class IsolationProbe {
         final PluginCall call;
         final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -82,23 +113,17 @@ public class PilotHostPlugin extends Plugin {
         }
         void run() {
             handler.postDelayed(() -> finish("failed"), 15000);
-            step("adminerva_probe_a_v1", "localStorage.setItem("+JSONObject.quote(PROBE_KEY)+","+JSONObject.quote(markerA)+"); return true;", "true",
-                () -> step("adminerva_probe_b_v1", "return localStorage.getItem("+JSONObject.quote(PROBE_KEY)+") !== "+JSONObject.quote(markerA)+" && (localStorage.setItem("+JSONObject.quote(PROBE_KEY)+","+JSONObject.quote(markerB)+"), true);", "true",
-                    () -> step("adminerva_probe_a_v1", "return localStorage.getItem("+JSONObject.quote(PROBE_KEY)+") === "+JSONObject.quote(markerA), "true",
-                        () -> step("adminerva_probe_b_v1", "return localStorage.getItem("+JSONObject.quote(PROBE_KEY)+") === "+JSONObject.quote(markerB), "true", () -> finish("passed")))));
+            step("synthetic-mobile-account-A", "localStorage.setItem("+JSONObject.quote(PROBE_KEY)+","+JSONObject.quote(markerA)+"); return true;", "true",
+                () -> step("synthetic-mobile-account-B", "return localStorage.getItem("+JSONObject.quote(PROBE_KEY)+") !== "+JSONObject.quote(markerA)+" && (localStorage.setItem("+JSONObject.quote(PROBE_KEY)+","+JSONObject.quote(markerB)+"), true);", "true",
+                    () -> step("synthetic-mobile-account-A", "return localStorage.getItem("+JSONObject.quote(PROBE_KEY)+") === "+JSONObject.quote(markerA), "true",
+                        () -> step("synthetic-mobile-account-B", "return localStorage.getItem("+JSONObject.quote(PROBE_KEY)+") === "+JSONObject.quote(markerB), "true", () -> finish("passed")))));
         }
         void step(String profile, String script, String expected, Runnable next) {
             if (done) return;
             try {
                 closeView();
-                WebView view = new WebView(getContext());
+                WebView view = newAccountView(getContext(), profile);
                 current = view;
-                // Bind the profile before touching settings or loading any document.
-                WebViewCompat.setProfile(view, profile);
-                view.getSettings().setJavaScriptEnabled(true);
-                view.getSettings().setDomStorageEnabled(true);
-                view.getSettings().setAllowFileAccess(false);
-                view.getSettings().setAllowContentAccess(false);
                 view.setWebChromeClient(new WebChromeClient());
                 view.setWebViewClient(new WebViewClient() {
                     boolean evaluated;

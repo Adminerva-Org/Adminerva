@@ -1,7 +1,8 @@
 /** Shared Firebase application, authentication and Firestore initialization. */
 // js/core/firebase-core.js
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import { mobilePrivateBridge } from "./mobile-session-admission.mjs";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -21,10 +22,12 @@ const firebaseConfig = {
 const desktopBridge=window.adminervaClient;
 const desktopSession=desktopBridge?.kind==="desktop"&&
   desktopBridge?.protocol===1&&typeof desktopBridge?.reportSignedOut==="function";
+const mobileBridge=mobilePrivateBridge(window.adminervaClient);
+const mobileSession=Boolean(mobileBridge);
 // Initialize Firebase exactly once
 const app = initializeApp(firebaseConfig);
 const auth = initializeAuth(app, {
-  persistence: desktopSession?[browserSessionPersistence]:
+  persistence: desktopSession?[browserSessionPersistence]:mobileSession?[browserSessionPersistence]:
     [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
   popupRedirectResolver: browserPopupRedirectResolver,
 });
@@ -39,6 +42,20 @@ if(desktopSession){
     if(!observedUid)return; // A signed-out bootstrap must not cancel pairing.
     observedUid=null;
     try{void desktopBridge.reportSignedOut().catch(()=>{});}catch{}
+  });
+}
+
+// Private mobile views are created for one exact account and never reuse
+// a browser-persistent auth session. Bootstrap owns its own rollback.
+if(mobileSession&&!location.pathname.endsWith("/mobile-session.html")){
+  let revoked=false;
+  onAuthStateChanged(auth,user=>{
+    if(revoked||user?.uid===mobileBridge.accountUid)return;
+    revoked=true;
+    void (async()=>{
+      if(user)try{await signOut(auth);}catch{}
+      try{await mobileBridge.reportSignedOut();}catch{}
+    })();
   });
 }
 

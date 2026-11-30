@@ -11,7 +11,7 @@
 const {createHash}=require("node:crypto");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
-const {authorizedTeacherCustody,validCustody,originalOwnerUid,custodySectionMatches,custodyMaximum,verifiedOriginalMaximum}=require("./school-legacy-custody.js");
+const {authorizedTeacherCustody,historicalTeacherLead,validCustody,originalOwnerUid,custodySectionMatches,custodyMaximum,verifiedOriginalMaximum}=require("./school-legacy-custody.js");
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const hash=(...items)=>createHash("sha256").update(JSON.stringify(items)).digest("hex");
@@ -479,11 +479,18 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
        const sourceUnchanged=freshTask.exists&&(!freshTask.data().schoolId||freshTask.data().schoolId===ctx.schoolId)&&
          freshTask.data().evalCriteria===taskData.evalCriteria&&
          (custody?custodyMaximum(freshTask.data(),freshCustody?.data()):Number(freshTask.data().maxScore||20))===total;
+       // The canonical read-only custody resolver already recognizes a sole
+       // active teacher without an explicit legacy primaryTeacherUid.
+       // Recheck that exact class lead inside each original grade write.
+       const verifiedLead=custody&&freshOffering?.exists&&
+         freshOffering.data().schoolId===ctx.schoolId?
+         await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId,
+           offering:freshOffering.data(),tx}):null;
        const ownerActive=sourceUnchanged&&isOwner&&originalOwnerUid(freshTask.data())===ctx.uid&&freshImport.exists&&
          freshImport.data().schoolId===ctx.schoolId&&freshImport.data().ownerUid===ctx.uid&&freshImport.data().legacyImport?.assessmentId===id;
        const approved=sourceUnchanged&&!!custody&&validCustody(freshCustody?.exists?freshCustody.data():null,{
          schoolId:ctx.schoolId,assessmentId:id,offeringId:legacyOfferingId,teacherUid:ctx.uid,task:freshTask.data(),section:original.section
-       })&&freshOffering?.exists&&freshOffering.data().schoolId===ctx.schoolId&&freshOffering.data().primaryTeacherUid===ctx.uid&&
+       })&&freshOffering?.exists&&freshOffering.data().schoolId===ctx.schoolId&&verifiedLead?.primaryTeacherUid===ctx.uid&&
          freshAssignment?.exists&&freshAssignment.data().schoolId===ctx.schoolId&&freshAssignment.data().status==="active"&&
          freshAssignment.data().teacherUid===ctx.uid&&freshAssignment.data().offeringId===legacyOfferingId&&
          freshMembership?.exists&&freshMembership.data().schoolId===ctx.schoolId&&freshMembership.data().status==="active"&&
@@ -620,6 +627,13 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
      const sourceUnchanged=freshTask.exists&&
        freshTask.data().evalCriteria===taskData.evalCriteria&&
        (custody?custodyMaximum(freshTask.data(),freshCustody?.data()):Number(freshTask.data().maxScore||20))===total;
+     // The canonical read-only custody resolver already recognizes a sole
+     // active teacher without an explicit legacy primaryTeacherUid.
+     // Recheck that exact class lead inside each original grade write.
+     const verifiedLead=custody&&freshOffering?.exists&&
+       freshOffering.data().schoolId===ctx.schoolId?
+       await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId,
+         offering:freshOffering.data(),tx}):null;
      const ownerActive=sourceUnchanged&&isOwner&&originalOwnerUid(freshTask.data())===ctx.uid&&
        freshImport.exists&&freshImport.data().schoolId===ctx.schoolId&&
        freshImport.data().ownerUid===ctx.uid&&freshImport.data().legacyImport?.assessmentId===id;
@@ -628,7 +642,7 @@ function createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegac
          schoolId:ctx.schoolId,assessmentId:id,offeringId:legacyOfferingId,
          teacherUid:ctx.uid,task:freshTask.data(),section:freshEvidence.data()?.section
        })&&freshOffering?.exists&&freshOffering.data().schoolId===ctx.schoolId&&
-       freshOffering.data().primaryTeacherUid===ctx.uid&&
+       verifiedLead?.primaryTeacherUid===ctx.uid&&
        freshAssignment?.exists&&freshAssignment.data().schoolId===ctx.schoolId&&freshAssignment.data().status==="active"&&
        freshAssignment.data().teacherUid===ctx.uid&&
        freshAssignment.data().offeringId===legacyOfferingId&&

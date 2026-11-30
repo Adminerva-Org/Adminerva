@@ -64,10 +64,10 @@ test("diagnostic isolation outcome is strictly validated and never enables priva
 test("native isolation probes bind named stores before loading synthetic content",()=>{
  const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
  const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
- assert.match(java,/WebViewCompat\.setProfile\(view, profile\)/);
- assert.match(java,/adminerva_probe_a_v1/);
- assert.match(java,/adminerva_probe_b_v1/);
- assert.match(swift,/WKWebsiteDataStore\(forIdentifier: profile\)/);
+ assert.match(java,/WebViewCompat\.setProfile\(view, accountProfileName\(uid\)\)/);
+ assert.match(java,/synthetic-mobile-account-A/);
+ assert.match(java,/synthetic-mobile-account-B/);
+ assert.match(swift,/WKWebsiteDataStore\(forIdentifier: try identifier\(uid\)\)/);
  for(const source of [java,swift]){
   assert.match(source,/adminerva-isolation\.invalid/);
   assert.match(source,/localStorage\.setItem/);
@@ -77,4 +77,15 @@ test("native isolation probes bind named stores before loading synthetic content
   assert.match(source,/finish\("passed"\)/);
   assert.match(source,/finish\("failed"\)/);
  }
+});
+
+test("UID-bound profile names use native SHA-256 and never the shared default store",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/MessageDigest.getInstance\("SHA-256"\)/);
+ assert.match(java,/newAccountView\(getContext\(\), profile\)/);
+ assert.match(swift,/SHA256.hash/);
+ assert.match(swift,/MobileAccountProfile.makeView\(profile\)/);
+ assert.doesNotMatch(swift,/WKWebsiteDataStore.default/);
+ for(const source of [java,swift])assert.match(source,/adminerva\/mobile\/profile\/v1/);
 });

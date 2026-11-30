@@ -1,6 +1,7 @@
 
 
 import WebKit
+import CryptoKit
 
 // Adminerva diagnostic bridge. Synthetic profile test only; no live credentials.
 @objc(PilotHostPlugin)
@@ -68,13 +69,34 @@ class PilotViewController: CAPBridgeViewController {
 }
 
 
+// Shared UID-bound profile factory; the identifier is not an authorization credential.
+@available(iOS 17.0, *)
+private enum MobileAccountProfile {
+    static func identifier(_ uid: String) throws -> UUID {
+        guard !uid.isEmpty, uid.utf16.count <= 128 else {
+            throw NSError(domain: "AdminervaProfile", code: 1)
+        }
+        var bytes = Array(SHA256.hash(data: Data(("adminerva/mobile/profile/v1\u{0000}" + uid).utf8)).prefix(16))
+        // Stable RFC-compatible UUID with 122 bits of hash-derived identity.
+        bytes[6] = (bytes[6] & 0x0f) | 0x80
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+    static func makeView(_ uid: String) throws -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: try identifier(uid))
+        return WKWebView(frame: .zero, configuration: config)
+    }
+}
+
 // The test creates two fixed synthetic stores and loads only a local HTML document.
 // No school identity, session, token or remote web page is involved.
 @available(iOS 17.0, *)
 private final class MobileIsolationProbe: NSObject, WKNavigationDelegate {
     private let origin = URL(string: "https://adminerva-isolation.invalid/")!
-    private let profileA = UUID(uuidString: "6D11B1E1-011A-4B70-9C31-0BBA7DAFA001")!
-    private let profileB = UUID(uuidString: "6D11B1E1-011A-4B70-9C31-0BBA7DAFA002")!
+    private let profileA = "synthetic-mobile-account-A"
+    private let profileB = "synthetic-mobile-account-B"
     private let markerA = UUID().uuidString
     private let markerB = UUID().uuidString
     private let complete: (String) -> Void
@@ -106,14 +128,12 @@ private final class MobileIsolationProbe: NSObject, WKNavigationDelegate {
         view?.navigationDelegate = nil
         view = nil
     }
-    private func step(_ profile: UUID, _ script: String, next: @escaping () -> Void) {
+    private func step(_ profile: String, _ script: String, next: @escaping () -> Void) {
         guard !done else { return }
         closeView()
         self.script = script
         self.next = next
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
-        let webView = WKWebView(frame: .zero, configuration: config)
+        guard let webView = try? MobileAccountProfile.makeView(profile) else { finish("failed"); return }
         view = webView
         webView.navigationDelegate = self
         // Local document only; the reserved invalid origin is never fetched.
