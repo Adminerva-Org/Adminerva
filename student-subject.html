@@ -9,14 +9,16 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f">
   <link rel="stylesheet" href="css/workspace-navigation.css?v=1.3.0">
+<link rel="stylesheet" href="css/student-workspace-experience.css?v=20261130-1">
+<script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 </head>
-<body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
+<body id="pageBody" data-student-workspace="subject" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="student" data-page="classroom-subject"></div>
 <main class="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
   <section class="rounded-3xl overflow-hidden shadow-sm border border-slate-200 bg-white">
-    <div class="bg-slate-900 text-white p-5 sm:p-7 lg:p-8">
+    <div class="bg-slate-900 text-white p-5 sm:p-7 lg:p-8 av-student-workspace-header">
       <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5">
-        <div class="min-w-0">
+        <div class="min-w-0 av-workspace-heading">
           <div class="flex flex-wrap items-center gap-2">
             <a href="student-classroom.html?v=20261115-stream3" class="text-xs font-bold text-cyan-200 hover:text-white underline underline-offset-4">← All subjects</a>
             <span class="text-slate-500">/</span>
