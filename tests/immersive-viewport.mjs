@@ -129,6 +129,38 @@ try{
         assert.equal(await workflow.locator('a[href="class-record.html"]').isVisible(),false);
         assert.equal(await page.locator('.av-experience-board').count(),0);
         assert.equal(await workflow.locator('a[href="assessment-studio.html"]').isVisible(),true);
+        const teacherLandmarks=page.locator('a[data-teaching-landmark]');
+        const images=teacherLandmarks.locator('img.avx-teaching-landmark-image');
+        assert.equal(await teacherLandmarks.count(),7);
+        await page.waitForFunction(()=>[...document.querySelectorAll('a[data-teaching-landmark]')].every(a=>['ready','unavailable'].includes(a.dataset.landmarkState)));
+        assert.equal(await teacherLandmarks.locator('img.avx-teaching-landmark-image').count(),7);
+        assert.deepEqual(await teacherLandmarks.evaluateAll(nodes=>nodes.filter(a=>a.dataset.landmarkState!=='ready').map(a=>a.dataset.teachingLandmark)),[],'All teaching art must load');
+        assert.equal(await page.locator('img.avx-teaching-landmark-image:visible').count(),5,'School-only Classroom and Class Record remain hidden');
+        const original=await teacherLandmarks.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
+        if(['desktop-wide','tablet-landscape','mobile-320'].includes(viewport.name)){
+          await workflow.screenshot({path:`/tmp/adminerva-teaching-landmarks-${viewport.name}.png`,animations:'disabled'});
+        }
+        await page.locator('.avx-view-trigger').click();
+        await page.getByRole('button',{name:'Quick Mode'}).click();
+        assert.equal(await page.locator('img.avx-teaching-landmark-image:visible').count(),0);
+        assert.deepEqual(await teacherLandmarks.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),original);
+        assert.equal(await workflow.locator('a[href="class-record.html"]').isVisible(),false);
+        await page.locator('.avx-view-trigger').click();
+        await page.getByRole('button',{name:'Full Experience'}).click();
+        assert.equal(await page.locator('img.avx-teaching-landmark-image:visible').count(),5);
+        assert.equal(await teacherLandmarks.count(),7,'Mode changes must not duplicate anchors or images');
+        assert.equal(await images.count(),7);
+        if(viewport.name==='mobile-320'){
+          const fallback=await context.newPage();
+          await fallback.route('**/assets/immersive/landmarks/teaching/lesson-planner.webp',route=>route.abort());
+          await fallback.goto(origin+'/__role/teacher.html',{waitUntil:'domcontentloaded'});
+          const lesson=fallback.locator('a[data-teaching-landmark="lesson-planner"]');
+          await fallback.waitForFunction(()=>document.querySelector('a[data-teaching-landmark="lesson-planner"]')?.dataset.landmarkState==='unavailable');
+          assert.equal(await lesson.isVisible(),true);
+          assert.equal(await lesson.getAttribute('href'),'lesson-planner.html');
+          assert.equal(await lesson.locator('img').isVisible(),false);
+          await fallback.close();
+        }
       }
       if(role==='admin'){
         assert.equal(await page.locator('#adminRefresh').isVisible(),true);
@@ -160,7 +192,7 @@ try{
         await classroom.focus();
         assert.equal(await world.getAttribute('data-world-focus'),'classroom');
         assert.equal(await grades.isVisible(),false);
-        await page.locator('.avx-experience-launch').focus();
+        await page.locator('.av-experience-launch').focus();
         assert.equal(await world.getAttribute('data-world-focus'),null);
         const original=await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
         await tools.evaluate(n=>{n.dataset.qaIdentity='original';});

@@ -923,3 +923,62 @@ html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-r
 @media(prefers-reduced-motion:reduce){
   html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{transform:none!important}
 }
+
+
+/* Teaching Landmarks v2: actual workstations, not a new menu or simulated state.
+   Keep text links and existing permission classes intact, including on load errors. */
+.avx-teaching-landmark-image{display:none}
+html[data-adminerva-experience="full"] main[data-home-experience="teacher"] a[data-teaching-landmark][data-landmark-state="ready"]>.avx-teaching-landmark-image{
+  display:block;object-fit:contain;pointer-events:none;flex:none;
+  filter:drop-shadow(0 4px 6px #06142155);
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row>a[data-teaching-landmark]{
+  min-width:0;gap:.45rem;white-space:normal;text-align:left;line-height:1.25;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row .avx-teaching-landmark-image{
+  width:48px;height:48px;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps{
+  gap:.65rem;position:relative;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li{
+  background:transparent;border:0;border-bottom:2px solid #638e95;
+  border-radius:.4rem;min-width:0;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{
+  align-items:center;justify-content:flex-end;text-align:center;
+  min-height:176px;gap:.3rem;padding:.65rem .4rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a[data-landmark-state="ready"]::before{
+  position:absolute;top:.45rem;left:.45rem;font-size:.72rem;
+  margin:0;padding:.15rem .25rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{
+  width:min(100%,148px);height:116px;transition:transform .18s ease;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a[data-landmark-state="ready"]:is(:hover,:focus-visible)>.avx-teaching-landmark-image{
+  transform:translateY(-4px);
+}
+@media(min-width:900px){
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps::before{
+    content:"";position:absolute;left:6%;right:6%;top:115px;
+    border-bottom:1px dashed #80b8b770;pointer-events:none;z-index:-1;
+  }
+}
+@media(max-width:699px){
+  html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row .avx-teaching-landmark-image{
+    width:35px;height:35px;
+  }
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{min-height:128px;padding:.45rem .25rem}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{height:82px;width:min(100%,104px)}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row .avx-teaching-landmark-image{width:36px;height:36px}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{min-height:126px}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{height:78px;width:min(100%,106px)}
+}
+@media(prefers-reduced-motion:reduce){
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{transform:none!important;transition:none!important}
+}
+html[data-motion="reduce"] .avx-teaching-workflow .avx-teaching-landmark-image,
+html[data-adminerva-reduce-motion="true"] .avx-teaching-workflow .avx-teaching-landmark-image{transform:none!important;transition:none!important}

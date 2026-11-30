@@ -34,6 +34,37 @@ function officialBrand(cls='avx-official-brand'){
 function guideCharacter(cls='avx-guide-character'){
   const img=document.createElement('img');img.className=cls;img.src='assets/immersive/guide.webp';img.alt='';img.loading='eager';img.decoding='async';return img;
 }
+// Shared decorative landmark lifecycle. Real anchors and role gates stay authoritative.
+function mountLandmarkImage(anchor,container,path,className,onChange=()=>{}){
+  const image=new Image(512,512);
+  image.className=className;
+  image.alt='';
+  image.decoding='async';
+  image.setAttribute('aria-hidden','true');
+  anchor.dataset.landmarkState='loading';
+  const finish=state=>{anchor.dataset.landmarkState=state;onChange();};
+  image.addEventListener('load',()=>finish(image.naturalWidth?'ready':'unavailable'),{once:true});
+  image.addEventListener('error',()=>finish('unavailable'),{once:true});
+  container.prepend(image);
+  image.src=new URL(path,document.baseURI).href;
+  return image;
+}
+const teachingLandmarks=Object.freeze({
+  classroom:'classroom.webp',
+  schedule:'teaching/schedule.webp',
+  'lesson-planner':'teaching/lesson-planner.webp',
+  'assessment-studio':'teaching/assessment-studio.webp',
+  submissions:'teaching/submissions.webp',
+  'evidence-review':'teaching/evidence-review.webp',
+  'class-record':'teaching/class-record.webp'
+});
+function prepareTeachingLandmarks(){
+  for(const anchor of home.querySelectorAll('a[data-teaching-landmark]')){
+    const key=anchor.dataset.teachingLandmark;
+    if(!Object.hasOwn(teachingLandmarks,key)||anchor.dataset.landmarkState)continue;
+    mountLandmarkImage(anchor,anchor,'assets/immersive/landmarks/'+teachingLandmarks[key],'avx-teaching-landmark-image');
+  }
+}
 function toolMotifs(){
   const group=el('div','avx-tool-motifs');group.setAttribute('aria-hidden','true');
   for(const name of ['portal','beacons','path','shards'])group.append(el('i','avx-tool-sprite avx-tool-'+name));
@@ -129,24 +160,10 @@ if(publicLike){
           if(!landmarkNames.has(name)||landmarkImages.has(anchor))continue;
           const icon=anchor.querySelector(':scope > span[aria-hidden="true"]');
           if(!icon)continue;
-          const image=new Image(512,512);
-          image.className='avx-world-landmark-image';
-          image.alt='';
-          image.decoding='async';
-          image.setAttribute('aria-hidden','true');
+          const image=mountLandmarkImage(anchor,icon,'assets/immersive/landmarks/'+name+'.webp','avx-world-landmark-image',()=>{
+            if(active===anchor)syncPreviewArt();
+          });
           landmarkImages.set(anchor,image);
-          anchor.dataset.landmarkState='loading';
-          image.addEventListener('load',()=>{
-            if(!image.naturalWidth)return;
-            anchor.dataset.landmarkState='ready';
-            if(active===anchor)syncPreviewArt();
-          },{once:true});
-          image.addEventListener('error',()=>{
-            anchor.dataset.landmarkState='unavailable';
-            if(active===anchor)syncPreviewArt();
-          },{once:true});
-          icon.append(image);
-          image.src=new URL('assets/immersive/landmarks/'+name+'.webp',document.baseURI).href;
         }
       };
       const isAvailable=anchor=>anchor?.isConnected&&anchor.getClientRects().length>0&&
@@ -199,7 +216,11 @@ if(publicLike){
       sync();
       document.addEventListener('adminerva:experience-mode-change',sync);
     }else{
-      const sync=()=>hero.classList.toggle('avx-canonical-home-hero',document.documentElement.dataset.adminervaExperience==='full');
+      const sync=()=>{
+        const full=document.documentElement.dataset.adminervaExperience==='full';
+        hero.classList.toggle('avx-canonical-home-hero',full);
+        if(full&&role==='teacher')prepareTeachingLandmarks();
+      };
       sync();
       document.addEventListener('adminerva:experience-mode-change',sync);
     }

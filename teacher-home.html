@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="css/teacher-ux.css?v=20261115-nav1">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="modulepreload" href="js/core/auth-guard-v4-pilot.js?v=b04b2f540c7f">
-<link rel="stylesheet" href="css/experience-mode.css?v=20261130-teaching1"></head>
+<link rel="stylesheet" href="css/experience-mode.css?v=20261130-teaching2"></head>
 <body id="pageBody" class="hidden av-teacher-refresh bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="staff-home" data-page="home"></div>
 <main class="av-home av-home-motion" data-home-motion="soft" data-home-experience="teacher">
@@ -24,9 +24,9 @@
     <p class="av-eyebrow">Teacher home</p>
     <h1 id="staffTitle">Teaching workspace</h1>
     <div class="av-button-row mt-5">
-      <a data-school-teacher-only class="hidden av-primary-button" href="teacher-classroom.html">Classroom</a>
-      <a class="av-secondary-link" href="schedule.html">Schedule</a>
-      <a class="av-secondary-link" href="lesson-planner.html">Plan the next lesson</a>
+      <a data-school-teacher-only class="hidden av-primary-button" href="teacher-classroom.html" data-teaching-landmark="classroom">Classroom</a>
+      <a class="av-secondary-link" href="schedule.html" data-teaching-landmark="schedule">Schedule</a>
+      <a class="av-secondary-link" href="lesson-planner.html" data-teaching-landmark="lesson-planner">Plan the next lesson</a>
     </div>
   </header>
   <div data-home-slot="resume"></div>
@@ -36,10 +36,10 @@
       <a href="wiki.html#review" class="text-sm font-semibold text-blue-800 underline">Teaching guide</a>
     </div>
     <ol class="av-setup-steps">
-      <li><a href="assessment-studio.html"><strong>Create assessment</strong><span>Assessment Studio</span></a></li>
-      <li><a href="school-gradebook.html?view=submissions"><strong>Submissions</strong><span>Inspect evidence</span></a></li>
-      <li><a href="school-gradebook.html?view=review"><strong>Review &amp; grade</strong><span>Score and publish</span></a></li>
-      <li data-school-teacher-only class="hidden"><a href="class-record.html"><strong>Class Record</strong><span>Consolidate grades</span></a></li>
+      <li><a href="assessment-studio.html" data-teaching-landmark="assessment-studio"><strong>Create assessment</strong><span>Assessment Studio</span></a></li>
+      <li><a href="school-gradebook.html?view=submissions" data-teaching-landmark="submissions"><strong>Submissions</strong><span>Inspect evidence</span></a></li>
+      <li><a href="school-gradebook.html?view=review" data-teaching-landmark="evidence-review"><strong>Review &amp; grade</strong><span>Score and publish</span></a></li>
+      <li data-school-teacher-only class="hidden"><a href="class-record.html" data-teaching-landmark="class-record"><strong>Class Record</strong><span>Consolidate grades</span></a></li>
     </ol>
   </section>
   <div data-home-slot="progress"></div>
@@ -78,5 +78,5 @@
 <script type="module" src="js/core/home-motion.mjs?v=1.0.0"></script>
 <script type="module" src="js/core/home-experience.mjs?v=20261130-teaching1"></script>
 <script type="module" src="js/core/home-pulse.mjs?v=20261130-teaching1"></script>
-<script type="module" src="js/core/home-content.mjs?v=20261130-teaching1"></script><script type="module" src="js/core/experience-mode.mjs?v=20261130-teaching1"></script></body>
+<script type="module" src="js/core/home-content.mjs?v=20261130-teaching1"></script><script type="module" src="js/core/experience-mode.mjs?v=20261130-teaching2"></script></body>
 </html>
