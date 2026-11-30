@@ -1,0 +1,56 @@
+{
+  "collection": "Adminerva Teaching Landmarks v2",
+  "assets": [
+    {
+      "destination": "lesson-planner",
+      "file": "lesson-planner.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 43640,
+      "sha256": "7e93bc9b6be807d8b2543701d11cdb674c8f4ce830b7f33382b4952763dc560d"
+    },
+    {
+      "destination": "assessment-studio",
+      "file": "assessment-studio.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 37200,
+      "sha256": "3bd1dec6074e490015097afc19421320df8cc9ee09bd494a5877c5367a9937a4"
+    },
+    {
+      "destination": "submissions",
+      "file": "submissions.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 30900,
+      "sha256": "a008985f7d22bdb05999a46da77e671cdda11086a2361a43d38c1a4ef488d528"
+    },
+    {
+      "destination": "evidence-review",
+      "file": "evidence-review.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 42252,
+      "sha256": "c216d0a326a4bcb5ca8f676943516361393f087e2a7427988bc25e97ef57ff30"
+    },
+    {
+      "destination": "class-record",
+      "file": "class-record.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 40292,
+      "sha256": "9d7c623e556802254f42f0331b7188838cab0f8bbd1b6e0b30f0b8301aa83390"
+    },
+    {
+      "destination": "schedule",
+      "file": "schedule.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 40218,
+      "sha256": "6ef29132413a9b8364b6f54fd3f331d0a3f8e7399bac0bc18bddaf681e0dea4e"
+    }
+  ],
+  "shared_assets": {
+    "classroom": "../classroom.webp"
+  }
+}

@@ -7,7 +7,8 @@
  */
 const {legacyStudentRecordsForAccount,SCHOOL_ID}=require("./legacy-student-identity.js");
 const HISTORICAL_SOURCE="legacy_historical";
-const {custodyId,custodyRef,validCustody,originalSections,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
+const {originalActivityGrade}=require("./school-legacy-recovery-sources.js");
+const {custodyId,custodyRef,validCustody,originalSections,originalOwnerUid,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 const canonical=value=>String(value||"").trim().toLocaleLowerCase("en");
 const courseName=value=>canonical(value).replace(/\s+/g," ").trim();
 /**
@@ -40,7 +41,7 @@ function historicalSections(task){
 }
 function historicalMapping({task,taskId,schoolId,ownerUid,offering,offeringId,labels,
   sourceSectionName="",verifiedSection=false,verifiedSubject=false,custodyGrant=null}){
-  const isOwner=task?.ownerUid===ownerUid;
+  const isOwner=originalOwnerUid(task)===ownerUid;
   const delegated=!isOwner&&validCustody(custodyGrant,{
     schoolId,assessmentId:taskId,offeringId,teacherUid:ownerUid,task,
     section:sourceSectionName||custodyGrant?.originalSection||""
@@ -231,21 +232,21 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
       ((mapping.subjectProof==="teacher_confirmed_original_subject_with_roster"&&
         mapping.identityProof==="original_student_section"&&
         Number(mapping.identityVerifiedCount)>0)||delegated);
-    if(!validOrigin(original,schoolId)||(!delegated&&original.ownerUid!==mapping.ownerUid)||
+    if(!validOrigin(original,schoolId)||(!delegated&&originalOwnerUid(original)!==mapping.ownerUid)||
        (mapping.custodyGrantId&&!delegated)||
        (!identityOnly&&!historicalSections(original).some(section=>canonical(section)===canonical(mapping.sectionName)))||
        !(historicalSubjectMatches(original.subject,mapping.subjectName)||verifiedSubjectReview)){
       for(const state of states.values())state.status="source_unavailable";
       finish();continue;
     }
-    const pairs=[...students.entries()],matches=new Map(),ambiguous=new Set(),missing=[];
+    const pairs=[...students.entries()],matches=new Map(),ambiguous=new Set(),missing=[],primaryPeople=new Set();
     const showDraft=Array.isArray(diagnosticRows)&&
-      (viewerUid===original.ownerUid||delegated&&viewerUid===mapping.ownerUid);
+      (viewerUid===originalOwnerUid(original)||delegated&&viewerUid===mapping.ownerUid);
     const assess=async (data,studentId,personId)=>{
       if(delegated&&!delegation.data().verifiedLegacyStudentIds.includes(studentId))return;
       const state=states.get(personId);
       if(!state)return;
-      if(data?.taskId!==column.taskId||data?.studentId!==studentId){
+      if(data?.taskId!==column.taskId||data?.studentId!==studentId||(data.schoolId&&data.schoolId!==schoolId)){
         state.status="invalid_grade";return;
       }
       let verifiedReceiptSection="";
@@ -280,7 +281,7 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
       const snapshots=await db.getAll(...batch.map(([studentId])=>db.doc("student_grades/"+studentId+"_"+column.taskId)));
       for(let index=0;index<batch.length;index++){
         const [studentId,personId]=batch[index],snapshot=snapshots[index];
-        if(snapshot?.exists)await assess(snapshot.data(),studentId,personId);
+        if(snapshot?.exists){primaryPeople.add(personId);await assess(snapshot.data(),studentId,personId);}
         else missing.push([studentId,personId]);
       }
     }
@@ -292,7 +293,33 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
         const missingIds=new Map(missing);
         for(const doc of fallback.docs){
           const data=doc.data(),personId=missingIds.get(data.studentId);
-          if(personId)await assess(data,data.studentId,personId);
+          if(personId){primaryPeople.add(personId);await assess(data,data.studentId,personId);}
+        }
+      }
+    }
+    // Exact-ID activity rows are a fallback, never a second grade. A primary
+    // row (even invalid or unpublished) prevents an older activity from
+    // replacing it. Title-only activity matches are deliberately excluded.
+    if(missing.length&&typeof db.collection==="function"){
+      const eligible=new Map(missing.filter(([,person])=>!primaryPeople.has(person)&&states.get(person)?.status!=="lookup_limit"));
+      if(eligible.size){
+        const activities=await db.collection("activity_grades").where("taskId","==",column.taskId).limit(1001).get();
+        if(activities.size>=1001){
+          for(const person of eligible.values())states.get(person).status="lookup_limit";
+        }else{
+          const candidates=new Map();
+          for(const doc of activities.docs){
+            const raw=doc.data(),personId=raw?.taskId===column.taskId&&eligible.get(raw.studentId);
+            if(!personId)continue;
+            const list=candidates.get(personId)||[];
+            list.push(doc);candidates.set(personId,list);
+          }
+          for(const [personId,list] of candidates){
+            if(list.length!==1){states.get(personId).status="ambiguous_grade";continue;}
+            const data=originalActivityGrade(list[0],column.taskId);
+            if(data)await assess(data,data.studentId,personId);
+            else states.get(personId).status="invalid_grade";
+          }
         }
       }
     }

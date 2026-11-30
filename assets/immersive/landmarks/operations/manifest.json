@@ -1,0 +1,58 @@
+{
+  "collection": "Adminerva School Operations Landmarks v3",
+  "assets": [
+    {
+      "destination": "school-profile",
+      "file": "school-profile.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 40032,
+      "sha256": "dea8933a689047eaa238b312c4849187ce1de53ecdca4abb0bee8899a2553e6c"
+    },
+    {
+      "destination": "academic-configuration",
+      "file": "academic-configuration.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 41804,
+      "sha256": "c6601b591d8f9bbd0acf44fece91c316e512413269099799d31b35beb31d240e"
+    },
+    {
+      "destination": "people-access",
+      "file": "people-access.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 47016,
+      "sha256": "a739bac45c3a3102c390efd48c893be83e17f1d54c997d3a6955ebca958162c0"
+    },
+    {
+      "destination": "enrollment",
+      "file": "enrollment.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 42580,
+      "sha256": "987c4ee9ac278f887d249d0ff29801720434500943d80dbadc3770ca4bd29243"
+    },
+    {
+      "destination": "attendance",
+      "file": "attendance.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 50146,
+      "sha256": "592470b9285b529822148ff463700668c040a6a19a7c5008dfd5738bfc8ec247"
+    },
+    {
+      "destination": "student-records",
+      "file": "student-records.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 40420,
+      "sha256": "2916d50230eaa3147a33969b90e99f44219f288a4ed176ae0ab7eb4ed71a6bc4"
+    }
+  ],
+  "shared_assets": {
+    "schedule": "../teaching/schedule.webp",
+    "class-record": "../teaching/class-record.webp",
+    "grading-policies": "../teaching/class-record.webp"
+  }
+}

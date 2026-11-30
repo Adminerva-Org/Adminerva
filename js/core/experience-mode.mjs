@@ -34,6 +34,61 @@ function officialBrand(cls='avx-official-brand'){
 function guideCharacter(cls='avx-guide-character'){
   const img=document.createElement('img');img.className=cls;img.src='assets/immersive/guide.webp';img.alt='';img.loading='eager';img.decoding='async';return img;
 }
+// Shared decorative landmark lifecycle. Real anchors and role gates stay authoritative.
+function mountLandmarkImage(anchor,container,path,className,onChange=()=>{}){
+  const image=new Image(512,512);
+  image.className=className;
+  image.alt='';
+  image.decoding='async';
+  image.setAttribute('aria-hidden','true');
+  anchor.dataset.landmarkState='loading';
+  const finish=state=>{anchor.dataset.landmarkState=state;onChange();};
+  image.addEventListener('load',()=>finish(image.naturalWidth?'ready':'unavailable'),{once:true});
+  image.addEventListener('error',()=>finish('unavailable'),{once:true});
+  container.prepend(image);
+  image.src=new URL(path,document.baseURI).href;
+  return image;
+}
+const teachingLandmarks=Object.freeze({
+  classroom:'classroom.webp',
+  schedule:'teaching/schedule.webp',
+  'lesson-planner':'teaching/lesson-planner.webp',
+  'assessment-studio':'teaching/assessment-studio.webp',
+  submissions:'teaching/submissions.webp',
+  'evidence-review':'teaching/evidence-review.webp',
+  'class-record':'teaching/class-record.webp'
+});
+function prepareTeachingLandmarks(){
+  for(const anchor of home.querySelectorAll('a[data-teaching-landmark]')){
+    const key=anchor.dataset.teachingLandmark;
+    if(!Object.hasOwn(teachingLandmarks,key)||anchor.dataset.landmarkState)continue;
+    mountLandmarkImage(anchor,anchor,'assets/immersive/landmarks/'+teachingLandmarks[key],'avx-teaching-landmark-image');
+  }
+}
+const operationsLandmarks=Object.freeze({
+  'school-profile':'operations/school-profile.webp',
+  'academic-configuration':'operations/academic-configuration.webp',
+  'people-access':'operations/people-access.webp',
+  classes:'teaching/schedule.webp',
+  enrollment:'operations/enrollment.webp',
+  'grading-policies':'teaching/class-record.webp',
+  attendance:'operations/attendance.webp',
+  'class-record-oversight':'teaching/class-record.webp',
+  'student-records':'operations/student-records.webp'
+});
+function prepareOperationsLandmarks(){
+  for(const anchor of home.querySelectorAll('a[data-operations-landmark]')){
+    const key=anchor.dataset.operationsLandmark;
+    if(!Object.hasOwn(operationsLandmarks,key)||anchor.dataset.landmarkState)continue;
+    // Enrollment's href and label are rewritten by the school-scoped dashboard.
+    // Keep workflow art outside the link so those authoritative updates survive.
+    const card=anchor.closest('.avx-operations-workflow li');
+    mountLandmarkImage(anchor,card||anchor,'assets/immersive/landmarks/'+operationsLandmarks[key],
+      'avx-operations-landmark-image',()=>{
+        if(card)card.dataset.operationsLandmarkState=anchor.dataset.landmarkState;
+      });
+  }
+}
 function toolMotifs(){
   const group=el('div','avx-tool-motifs');group.setAttribute('aria-hidden','true');
   for(const name of ['portal','beacons','path','shards'])group.append(el('i','avx-tool-sprite avx-tool-'+name));
@@ -87,14 +142,113 @@ if(publicLike){
   if(hero){
     home.classList.add('avx-canonical-home','avx-canonical-home--'+role);
     home.dataset.avxCanonicalHome='true';
-    hero.classList.add('avx-canonical-home-hero','avx-canonical-home-hero--'+role);
+    hero.classList.add('avx-canonical-home-hero--'+role);
     hero.dataset.avxCanonicalHome='true';
 
     const art=el('div','avx-canonical-art');art.setAttribute('aria-hidden','true');
     const brand=officialBrand('avx-canonical-logo');
     const guide=guideCharacter('avx-canonical-guide');
-    art.append(brand,guide,toolMotifs());
+    if(hero.matches('.avx-operations-header,.avx-teaching-header'))art.append(brand);
+    else art.append(brand,guide,toolMotifs());
     hero.prepend(art);
+    const destinations=role==='student'?home.querySelector('.avx-world-destinations'):null;
+    if(destinations){
+      const origin=document.createComment('canonical student tool location');
+      destinations.before(origin);
+      hero.classList.add('avx-learning-world');
+      // Visual feedback follows the actual link, never a second navigation step.
+      const preview=el('div','avx-world-preview');
+      const landmark=el('i','avx-world-preview-landmark');
+      const caption=el('div','avx-world-preview-caption');
+      const title=el('strong');
+      const detail=el('span');
+      caption.append(title,detail);preview.append(landmark,caption);art.append(preview);
+      let active=null;
+      // Art is decorative and never controls availability or navigation.
+      // The original vector/emoji remains usable if any WebP is missing.
+      const landmarkNames=new Set(['classroom','assignments','studio','practice','grades','projects']);
+      const landmarkImages=new Map();
+      const syncPreviewArt=()=>{
+        const image=landmarkImages.get(active);
+        if(image&&active.dataset.landmarkState==='ready'){
+          hero.dataset.worldLandmarkReady='true';
+          hero.style.setProperty('--world-focus-art',`url("${image.src}")`);
+        }else{
+          delete hero.dataset.worldLandmarkReady;
+          hero.style.removeProperty('--world-focus-art');
+        }
+      };
+      const prepareLandmarks=()=>{
+        for(const anchor of destinations.querySelectorAll('a[data-world-destination]')){
+          const name=anchor.dataset.worldDestination;
+          if(!landmarkNames.has(name)||landmarkImages.has(anchor))continue;
+          const icon=anchor.querySelector(':scope > span[aria-hidden="true"]');
+          if(!icon)continue;
+          const image=mountLandmarkImage(anchor,icon,'assets/immersive/landmarks/'+name+'.webp','avx-world-landmark-image',()=>{
+            if(active===anchor)syncPreviewArt();
+          });
+          landmarkImages.set(anchor,image);
+        }
+      };
+      const isAvailable=anchor=>anchor?.isConnected&&anchor.getClientRects().length>0&&
+        !anchor.closest('[hidden],.hidden,[aria-hidden="true"]');
+      const clearPreview=()=>{
+        active=null;
+        delete hero.dataset.worldFocus;
+        syncPreviewArt();
+        title.textContent='';detail.textContent='';
+      };
+      const showPreview=anchor=>{
+        if(document.documentElement.dataset.adminervaExperience!=='full'||!isAvailable(anchor))return;
+        active=anchor;
+        hero.dataset.worldFocus=anchor.dataset.worldDestination;
+        syncPreviewArt();
+        title.textContent=anchor.querySelector('h3')?.textContent||'';
+        detail.textContent=anchor.querySelector('p')?.textContent||'';
+      };
+      const destinationFor=target=>target?.closest?.('a[data-world-destination]');
+      destinations.addEventListener('pointerover',event=>{
+        if(event.pointerType!=='touch')showPreview(destinationFor(event.target));
+      });
+      destinations.addEventListener('pointerout',event=>{
+        const next=destinationFor(event.relatedTarget);
+        if(next===active)return;
+        const focused=destinationFor(document.activeElement);
+        if(focused&&isAvailable(focused))showPreview(focused);else clearPreview();
+      });
+      destinations.addEventListener('focusin',event=>{
+        const anchor=destinationFor(event.target);
+        if(anchor)showPreview(anchor);else clearPreview();
+      });
+      destinations.addEventListener('focusout',event=>{
+        if(!destinationFor(event.relatedTarget))clearPreview();
+      });
+      destinations.addEventListener('input',clearPreview);
+      new MutationObserver(()=>{
+        if(active&&!isAvailable(active))clearPreview();
+      }).observe(destinations,{subtree:true,attributes:true,attributeFilter:['class','hidden','style','aria-hidden']});
+      // Keep the existing anchors, visibility flags, search listeners and DOM identity.
+      // Full moves the real tools into the scene; Quick restores their original location.
+      const sync=()=>{
+        const full=document.documentElement.dataset.adminervaExperience==='full';
+        hero.classList.toggle('avx-canonical-home-hero',full);
+        clearPreview();
+        if(full && destinations.parentElement!==hero)hero.append(destinations);
+        if(full)prepareLandmarks();
+        if(!full && destinations.parentElement===hero)origin.after(destinations);
+      };
+      sync();
+      document.addEventListener('adminerva:experience-mode-change',sync);
+    }else{
+      const sync=()=>{
+        const full=document.documentElement.dataset.adminervaExperience==='full';
+        hero.classList.toggle('avx-canonical-home-hero',full);
+        if(full&&role==='teacher')prepareTeachingLandmarks();
+        if(full&&role==='admin')prepareOperationsLandmarks();
+      };
+      sync();
+      document.addEventListener('adminerva:experience-mode-change',sync);
+    }
     bindDepth(hero);
   }
 }

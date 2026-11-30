@@ -11,7 +11,7 @@ const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {createSchoolLegacyStudioReview}=require("./school-legacy-studio-review.js");
 const {createSchoolLegacyGithubReview}=require("./school-legacy-github-review.js");
-const {authorizedTeacherCustody,custodyMaximum}=require("./school-legacy-custody.js");
+const {authorizedTeacherCustody,custodyMaximum,originalOwnerUid}=require("./school-legacy-custody.js");
 const {previewLegacyEvidenceMigration}=require("./school-legacy-migration-readiness.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -79,16 +79,24 @@ function createSchoolAssessmentMigrationService({db}){
  const legacyGithubReview=createSchoolLegacyGithubReview({db,parseLegacyRubric,parseVerifiedLegacyRubric});
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["teacher"]});
-  if(/^legacy_review_(?:inbox|inspect|save_draft|publish|bulk_publish)$/.test(String(input.action||"")))
+  if(ctx.compatibilityMode==="v4_only"){
+    if(["list_legacy","list_legacy_deployments"].includes(input.action))return {items:[]};
+    deny("failed-precondition","Historical assessment recovery is not available in V4-only schools.");
+  }
+  if(/^legacy_review_(?:inbox|inspect|history|save_draft|publish|bulk_publish|correct_published)$/.test(String(input.action||"")))
    return legacyStudioReview({ctx,input});
-  if(/^legacy_github_(?:inbox|inspect|save_draft|publish|bulk_publish)$/.test(String(input.action||"")))
+  if(/^legacy_github_(?:inbox|inspect|history|save_draft|publish|bulk_publish|correct_published|activity_edit)$/.test(String(input.action||"")))
    return legacyGithubReview({ctx,input});
   if(input.action==="preview_evidence_migration")
    return previewLegacyEvidenceMigration({db,ctx,legacyAssessmentId:String(input.legacyAssessmentId||"")});
   const prefix="schools/"+ctx.schoolId+"/";
   const blueprints=db.collection(prefix+"assessment_blueprints");
   if(input.action==="list_legacy"){
-    const snap=await db.collection("assessments").where("ownerUid","==",ctx.uid).limit(101).get();
+    const [modern,early]=await Promise.all([
+      db.collection("assessments").where("ownerUid","==",ctx.uid).limit(101).get(),
+      db.collection("assessments").where("ownerUID","==",ctx.uid).limit(101).get()
+    ]);
+    const snap={size:Math.max(modern.size,early.size),docs:[...new Map([...modern.docs,...early.docs].map(doc=>[doc.id,doc])).values()]};
     if(snap.size===101)deny("resource-exhausted","Legacy assessment import requires pagination.");
     const docs=snap.docs.filter(doc=>doc.data()?.title);
     const imported=await Promise.all(docs.map(doc=>blueprints.doc(targetId(ctx.schoolId,ctx.uid,doc.id)).get()));
@@ -100,7 +108,11 @@ function createSchoolAssessmentMigrationService({db}){
     }).sort((a,b)=>a.title.localeCompare(b.title))};
   }
   if(input.action==="list_legacy_deployments"){
-    const snap=await db.collection("assessments").where("ownerUid","==",ctx.uid).limit(101).get();
+    const [modern,early]=await Promise.all([
+      db.collection("assessments").where("ownerUid","==",ctx.uid).limit(101).get(),
+      db.collection("assessments").where("ownerUID","==",ctx.uid).limit(101).get()
+    ]);
+    const snap={size:Math.max(modern.size,early.size),docs:[...new Map([...modern.docs,...early.docs].map(doc=>[doc.id,doc])).values()]};
     if(snap.size===101)deny("resource-exhausted","Legacy deployment list requires pagination.");
     const owned=snap.docs.filter(doc=>Array.isArray(doc.data()?.deployments)&&doc.data().deployments.length>0)
       .map(doc=>legacySummary(doc,true));
@@ -133,7 +145,7 @@ function createSchoolAssessmentMigrationService({db}){
       privateRef=db.doc("assessment_private/"+id),
       auditRef=db.collection(prefix+"resource_audit").doc();
     const [source,privateDoc]=await Promise.all([sourceRef.get(),privateRef.get()]);
-    if(!source.exists||source.data().ownerUid!==ctx.uid)
+    if(!source.exists||originalOwnerUid(source.data())!==ctx.uid)
       deny("permission-denied","Only your own legacy repository assessments can be imported.");
     const legacy=source.data(),title=clean(legacy.title,140),submissionSource=legacySubmissionSource(legacy);
     if(!title)deny("failed-precondition","The legacy assessment has no usable title.");

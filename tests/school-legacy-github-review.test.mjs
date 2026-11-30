@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
 const source=readFileSync(new URL("../functions/school-legacy-github-review.js",import.meta.url),"utf8");
 const digest=(...items)=>createHash("sha256").update(JSON.stringify(items)).digest("hex");
 const ctx={schoolId:"school-one",uid:"teacher-one",roles:["teacher"],platformOverride:false};
@@ -19,8 +21,11 @@ function install(){
      FieldPath:{documentId:()=>"__name__"}
    };
    if(name==="./tenant-access.js")return {TenantAccessError};
+   if(name==="./school-grade-revision-history.js")return require("../functions/school-grade-revision-history.js");
+   if(name==="./school-legacy-recovery-sources.js")return require("../functions/school-legacy-recovery-sources.js");
    if(name==="./school-legacy-custody.js")return {
      authorizedTeacherCustody:async()=>null,validCustody:()=>false,
+     originalOwnerUid:task=>String(task?.ownerUid||task?.ownerUID||""),
      normalized:value=>String(value||"").trim().toLowerCase()
    };
    throw Error("Unrecognized dependency "+name);
@@ -63,6 +68,7 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
  const db={doc,
    collection(path){return {
      doc:id=>doc(path+"/"+(id||"audit-"+(++count))),
+     limit(n){return {get:async()=>{const docs=[...map].filter(([key])=>key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1).slice(0,n).map(([key,data])=>({id:key.split("/").at(-1),data:()=>data}));return {docs,size:docs.length};}};},
      where(field,op,value){assert.equal(op,"==");
        const page=(limit,last="")=>{
          const records=[...map].filter(([key,data])=>
@@ -130,7 +136,11 @@ test("legacy Review & Grade discovers grade-only original rows without inventing
  const row=response.evidence.find(item=>item.studentId===extraStudent);
  assert.equal(row.gradeOnly,true);
  assert.equal(row.hasSubmission,false);
- assert.equal(row.evidenceId,null);
+ assert.equal(row.gradeHistoryOnly,true);
+ assert.equal(row.evidenceId,"grade:"+extraStudent+"_"+taskId);
+ const viewed=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:row.evidenceId}));
+ assert.equal(viewed.snapshot.gradeHistoryOnly,true);assert.equal(viewed.grade.awarded,18);
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...f.gradeArgs,legacyEvidenceId:row.evidenceId})),error=>error.code==="failed-precondition");
  assert.equal(row.awarded,18);
  assert.equal(row.gradeStatus,"published");
  assert.equal(f.writes.length,0,"reconciliation must never copy or mutate a grade");
@@ -236,7 +246,7 @@ test("bulk GitHub save cannot overwrite an existing original grade draft",async(
  assert.equal(f.map.get("student_grades/"+evidenceId).score,33);
  assert.equal(f.writes.length,0);
 });
-test("zero or unresolved points cannot be published, and stale versions cannot publish",async()=>{
+test("legitimate zero scores can be published; stale grade revisions cannot",async()=>{
  const f=fixture();
  await f.service(f.request("legacy_github_save_draft",{
    ...f.gradeArgs,criteria:[
@@ -246,13 +256,14 @@ test("zero or unresolved points cannot be published, and stale versions cannot p
  }));
  await assert.rejects(f.service(f.request("legacy_github_publish",{
    legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,
-   expectedCheckpointSha:checkpoint,expectedGradeRevision:1
- })),error=>error.code==="failed-precondition");
- await assert.rejects(f.service(f.request("legacy_github_publish",{
-   legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,
    expectedCheckpointSha:checkpoint,expectedGradeRevision:0
  })),error=>error.code==="failed-precondition");
- assert.equal(f.map.get("student_grades/"+evidenceId).published,false);
+ const result=await f.service(f.request("legacy_github_publish",{
+   legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,
+   expectedCheckpointSha:checkpoint,expectedGradeRevision:1
+ }));
+ assert.equal(result.published,true);
+ assert.equal(f.map.get("student_grades/"+evidenceId).score,0);
 });
 
 test("historical GitHub bulk publishing uses the same frozen evidence checks and is idempotent",async()=>{
@@ -268,7 +279,7 @@ test("historical GitHub bulk publishing uses the same frozen evidence checks and
  assert.equal(f.writes.filter(([,path])=>path.startsWith("grade_revisions/")).length,2,
    "retry cannot duplicate a completed publication or audit event");
 });
-test("historical GitHub bulk publication excludes zero points and teacher-only discoveries",async()=>{
+test("historical GitHub bulk publication includes legitimate zeros but excludes teacher-only discoveries",async()=>{
  const zero=fixture();
  await zero.service(zero.request("legacy_github_save_draft",{
    ...zero.gradeArgs,
@@ -276,9 +287,9 @@ test("historical GitHub bulk publication excludes zero points and teacher-only d
      {awardedPoints:0,pendingPoints:0,comment:"No qualifying behavior"}]
  }));
  const zeroResult=await zero.service(zero.request("legacy_github_bulk_publish"));
- assert.equal(zeroResult.published,0);
- assert.equal(zeroResult.zeroSkipped,1);
- assert.equal(zero.map.get("student_grades/"+evidenceId).published,false);
+ assert.equal(zeroResult.published,1);
+ assert.equal(zeroResult.zeroSkipped,0);
+ assert.equal(zero.map.get("student_grades/"+evidenceId).published,true);
  const discovered=fixture({discovery:true,approval:true,
    grade:{studentId,taskId,score:35,maxScore:40,gradeVersion:1,pending:0}});
  const noReceipt=await discovered.service(discovered.request("legacy_github_bulk_publish"));
@@ -335,4 +346,208 @@ test("historical assessment without verified rubric supports manual total-score 
  const result=await f.service(f.request("legacy_github_save_draft",input));
  assert.equal(result.awarded,33);assert.equal(result.total,40);
  assert.equal(f.map.get("student_grades/"+evidenceId).score,33);
+});
+
+
+test("historical GitHub draft and publication do not require routine teacher approval notes or advisory review clearance",async()=>{
+ const f=fixture({approval:false});
+ const input={...f.gradeArgs};delete input.reviewNote;
+ const saved=await f.service(f.request("legacy_github_save_draft",input));
+ assert.equal(saved.awarded,35);
+ const grade=f.map.get("student_grades/"+evidenceId);
+ assert.equal(grade.reviewSuggested,true);
+ grade.reviewRequired=true;
+ const result=await f.service(f.request("legacy_github_publish",{
+   legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,expectedCheckpointSha:checkpoint,expectedGradeRevision:1
+ }));
+ assert.equal(result.published,true);
+ assert.equal(f.map.get("student_grades/"+evidenceId).published,true);
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("grade_revisions/")).length,2);
+});
+
+
+test("pending historical scores save as drafts but cannot be published",async()=>{
+ const f=fixture();
+ const criteria=[{awardedPoints:15,pendingPoints:5,comment:"Incomplete"},{awardedPoints:17,pendingPoints:0,comment:"Checked"}];
+ await f.service(f.request("legacy_github_save_draft",{...f.gradeArgs,criteria}));
+ assert.equal(f.map.get("student_grades/"+evidenceId).pending,5);
+ await assert.rejects(f.service(f.request("legacy_github_publish",{legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,expectedCheckpointSha:checkpoint,expectedGradeRevision:1})),error=>error.code==="failed-precondition");
+ assert.equal(f.map.get("student_grades/"+evidenceId).published,false);
+});
+test("explicit published historical correction records before and after and preserves visibility",async()=>{
+ const f=fixture();
+ await f.service(f.request("legacy_github_save_draft",f.gradeArgs));
+ await f.service(f.request("legacy_github_publish",{legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,expectedCheckpointSha:checkpoint,expectedGradeRevision:1}));
+ const corrected=await f.service(f.request("legacy_github_correct_published",{...f.gradeArgs,expectedGradeRevision:1,
+   criteria:[{awardedPoints:19,pendingPoints:0,comment:"Corrected"},{awardedPoints:19,pendingPoints:0,comment:"Checked"}]}));
+ assert.equal(corrected.awarded,38);assert.equal(corrected.revision,2);
+ assert.equal(f.map.get("student_grades/"+evidenceId).published,true);
+ await assert.rejects(f.service(f.request("legacy_github_correct_published",{...f.gradeArgs,expectedGradeRevision:1})),error=>error.code==="failed-precondition");
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("grade_revisions/")).length,3);
+});
+
+
+test("earlier checkpoint receipts and exact activity grades are visible without fabricating selected commits",async()=>{
+ const f=fixture(),earlier="earlier-student",sha="b".repeat(40);
+ const receipt={studentId:earlier,assessmentId:taskId,submittedByUid:"original-uid",repoUrl:"https://github.com/learner/project",revisionSha:sha,section:"Grade 12 ICT",sourcePath:"app/Main.java",submittedAt:{toMillis:()=>1000}};
+ f.map.set("student_submissions/"+earlier+"_"+taskId+"_"+sha,receipt);
+ f.map.set("student_submissions/invalid-key",{...receipt,studentId:"wrong"});
+ f.map.set("activity_grades/old-activity",{taskId,studentId:earlier,section:"Grade 12 ICT",score:0,maxScore:40,published:false});
+ f.map.set("activity_grades/title-only",{activity:"Java OOP",studentId:"title-only",section:"Grade 12 ICT",score:20,maxScore:40});
+ const result=await f.service(f.request("legacy_github_inbox"));
+ const row=result.evidence.find(row=>row.studentId===earlier);
+ assert.equal(row.receiptOnly,true);assert.equal(row.activityOnly,true);
+ assert.equal(row.hasSubmission,false);assert.equal(row.awarded,0);
+ assert.equal(row.originalReceipts[0].checkpointSha,sha);
+ assert.equal(row.originalReceipts[0].sourcePath,"app/Main.java");
+ assert.equal(result.coverage.originalReceiptCount,1);assert.equal(result.coverage.activityGradeCount,1);
+ assert.equal(result.evidence.some(row=>row.studentId==="title-only"||row.studentId==="wrong"),false);
+ assert.equal(f.writes.length,0);
+});
+test("activity ledger protects against duplicate grade writes",async()=>{
+ const f=fixture();
+ f.map.set("activity_grades/older-score",{taskId,studentId,section:"Grade 12 ICT",score:0,maxScore:40});
+ const list=await f.service(f.request("legacy_github_inbox"));
+ assert.equal(list.evidence[0].activityOnly,true);assert.equal(list.evidence[0].awarded,0);
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",f.gradeArgs)),error=>error.code==="failed-precondition"&&/activity grade/i.test(error.message));
+ assert.equal(f.writes.length,0);
+});
+
+
+test("checkpoint-only submissions are manually gradeable without creating selected commits or parallel grades",async()=>{
+ const f=fixture(),sha="b".repeat(40),receiptId=studentId+"_"+taskId+"_"+sha;
+ const record={studentId,assessmentId:taskId,submittedByUid:"original-uid",repoUrl:"https://github.com/learner/project",revisionSha:sha,section:"Grade 12 ICT",sourcePath:"src/Main.java",submittedAt:{toMillis:()=>1000}};
+ f.map.delete("assessment_evidence/"+evidenceId);
+ f.map.set("student_submissions/"+receiptId,record);
+ const list=await f.service(f.request("legacy_github_inbox"));
+ const row=list.evidence.find(row=>row.studentId===studentId);
+ assert.equal(row.checkpointGradeable,true);assert.equal(row.hasSubmission,false);
+ const legacyEvidenceId="receipt:"+receiptId;
+ const view=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId}));
+ assert.equal(view.snapshot.checkpointOnly,true);
+ assert.equal(view.snapshot.selectedCommitShas.length,0);
+ assert.equal(view.snapshot.checkpointSha,sha);
+ assert.equal(view.snapshot.sourcePath,"src/Main.java");
+ const args={...f.gradeArgs,legacyEvidenceId,expectedEvidenceRevision:0,expectedCheckpointSha:sha,expectedReceiptDigest:view.snapshot.receiptDigest};
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...args,expectedReceiptDigest:"stale"})),error=>error.code==="failed-precondition");
+ const saved=await f.service(f.request("legacy_github_save_draft",{...args,draftSource:"external_ai",onlyIfUngraded:true,expectedEvidenceRevisionMode:"canonical"}));
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...args,draftSource:"external_ai",onlyIfUngraded:true})),error=>error.code==="failed-precondition");
+ assert.equal(saved.awarded,35);
+ assert.equal(f.map.get("student_grades/"+evidenceId).evaluationSource,"external_ai");
+ const grade=f.map.get("student_grades/"+evidenceId);
+ assert.equal(grade.checkpointReceiptId,receiptId);
+ assert.equal(grade.gradedSha,sha);
+ assert.equal(grade.contributionEvidence.selectedCommits.length,0);
+ assert.equal(f.map.has("assessment_evidence/"+evidenceId),false);
+ assert.equal(f.map.has("student_grades/"+legacyEvidenceId),false);
+ assert.equal((await f.service(f.request("legacy_github_inbox"))).evidence[0].checkpointGradeable,true);
+ const pub=await f.service(f.request("legacy_github_bulk_publish",{checkpointOnly:true}));
+ assert.equal(pub.published,1);
+ assert.equal((await f.service(f.request("legacy_github_bulk_publish",{checkpointOnly:true}))).published,0);
+ const corrected=await f.service(f.request("legacy_github_correct_published",{...args,expectedGradeRevision:1,criteria:[{awardedPoints:19,pendingPoints:0},{awardedPoints:20,pendingPoints:0}]}));
+ assert.equal(corrected.awarded,39);assert.equal(corrected.revision,2);
+ assert.equal(f.map.get("student_grades/"+evidenceId).published,true);
+ assert.equal(f.map.get("student_submissions/"+receiptId),record);
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("grade_revisions/")).length,3);
+});
+test("checkpoint grading rejects newer submissions and preserves unrelated original grades",async()=>{
+ const f=fixture(),sha="b".repeat(40),receiptId=studentId+"_"+taskId+"_"+sha;
+ const record={studentId,assessmentId:taskId,submittedByUid:"original-uid",repoUrl:"https://github.com/learner/project",revisionSha:sha,section:"Grade 12 ICT",sourcePath:"src/Main.java",submittedAt:{toMillis:()=>1000}};
+ const modern=f.map.get("assessment_evidence/"+evidenceId);
+ f.map.delete("assessment_evidence/"+evidenceId);
+ f.map.set("student_submissions/"+receiptId,record);
+ const legacyEvidenceId="receipt:"+receiptId;
+ const view=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId}));
+ const args={...f.gradeArgs,legacyEvidenceId,expectedEvidenceRevision:0,expectedCheckpointSha:sha,expectedReceiptDigest:view.snapshot.receiptDigest};
+ const next="d".repeat(40),nextId=studentId+"_"+taskId+"_"+next;
+ f.map.set("student_submissions/"+nextId,{...record,revisionSha:next,submittedAt:{toMillis:()=>2000}});
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),error=>error.code==="failed-precondition");
+ f.map.delete("student_submissions/"+nextId);
+ f.map.set("assessment_evidence/"+evidenceId,modern);
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),error=>error.code==="failed-precondition");
+ f.map.delete("assessment_evidence/"+evidenceId);
+ f.map.set("student_grades/"+evidenceId,{studentId,taskId,section:"Grade 12 ICT",score:22,maxScore:40,published:true});
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),error=>error.code==="failed-precondition");
+ assert.equal(f.map.get("student_grades/"+evidenceId).score,22);
+ assert.equal(f.writes.length,0);
+});
+
+test("historical history reads exact identity and preserves zero, missing totals and old feedback",async()=>{
+ const f=fixture();
+ await f.service(f.request("legacy_github_save_draft",f.gradeArgs));
+ const count=f.writes.length;
+ const audit={gradeId:evidenceId,studentId,taskId,editorUid:"prior-teacher",before:{score:0,published:false,feedback:"Prior feedback"},after:{score:18,published:true,feedback:"Updated feedback"},createdAt:{toMillis:()=>1000},reason:"Original audit",privatePrompt:"Do not expose"};
+ f.map.set("grade_revisions/older",audit);
+ for(const field of ["studentId","taskId","schoolId"])f.map.set("grade_revisions/wrong-"+field,{...audit,[field]:"another"});
+ const result=await f.service(f.request("legacy_github_history",{legacyEvidenceId:evidenceId}));
+ assert.equal(result.entries.length,2);
+ const entry=result.entries.find(row=>row.id==="older");
+ assert.equal(entry.before.awarded,0);assert.equal(entry.before.total,null);
+ assert.equal(entry.after.status,"published");assert.equal(entry.after.feedback,"Updated feedback");
+ assert.equal("privatePrompt" in entry,false);assert.equal(f.writes.length,count);
+});
+test("native history projection requires exact school, class, student and person identities",()=>{
+ const {nativeRevisionRows}=require("../functions/school-grade-revision-history.js");
+ const scope={schoolId:"school",taskId:"task",studentUid:"student",personId:"person",offeringId:"offering"};
+ const row={...scope,revision:2,awarded:0,total:20,status:"published",submissionVersion:3,feedback:"Recorded",action:"grade_corrected"};
+ const docs=[{id:"2",data:()=>row},{id:"1",data:()=>({...row,revision:1,awarded:12,status:"draft"})},
+ ...["schoolId","taskId","studentUid","personId","offeringId"].map((field,i)=>({id:String(i+3),data:()=>({...row,revision:i+3,[field]:"foreign"})})),{id:"invalid",data:()=>({...row,revision:9})}];
+ const result=nativeRevisionRows(docs,scope);
+ assert.equal(result.length,2);assert.equal(result[0].after.awarded,0);assert.equal(result[0].before.awarded,12);
+ assert.equal(result[0].evidenceVersion,3);assert.equal(result[1].before,null);
+});
+test("grade history explicitly reports long ledger limit",async()=>{
+ const {readLegacyGradeHistory}=require("../functions/school-grade-revision-history.js");
+ const db={collection:()=>({where:()=>({limit:()=>({get:async()=>({size:201,docs:[]})})})})};
+ const result=await readLegacyGradeHistory({db,schoolId:"school",taskId:"task",studentId:"student",gradeId:"grade"});
+ assert.equal(result.limitReached,true);assert.equal(result.entries.length,0);
+});
+
+test("exact original activity scores can be corrected in place with their canonical version ledger",async()=>{
+ const f=fixture(),path="activity_grades/original-activity",recordId="activity:original-activity";
+ f.map.set(path,{taskId,studentId,section:"Grade 12 ICT",score:20,maxScore:40,published:true,gradeVersion:3,feedback:"Original",privateExtra:"preserved"});
+ const list=await f.service(f.request("legacy_github_inbox"));
+ assert.equal(list.evidence[0].activityEditable,true);assert.equal(list.evidence[0].evidenceId,recordId);
+ const view=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:recordId}));
+ assert.equal(view.snapshot.activityOnly,true);assert.equal(view.grade.awarded,20);
+ const args={legacyEvidenceId:recordId,expectedActivityDigest:view.snapshot.activityDigest,expectedGradeRevision:3,score:0,feedback:"Corrected"};
+ const edited=await f.service(f.request("legacy_github_activity_edit",args));
+ assert.equal(edited.revision,4);assert.equal(edited.status,"published");assert.equal(f.map.get(path).score,0);
+ assert.equal(f.map.get(path).published,true);assert.equal(f.map.get(path).privateExtra,"preserved");
+ assert.equal(f.map.has("student_grades/"+evidenceId),false);
+ const revision=f.map.get(path+"/versions/4");assert.equal(revision.before.score,20);assert.equal(revision.after.score,0);
+ const history=await f.service(f.request("legacy_github_history",{legacyEvidenceId:recordId}));
+ assert.equal(history.entries[0].before.awarded,20);assert.equal(history.entries[0].after.awarded,0);
+ const count=f.writes.length;
+ await assert.rejects(f.service(f.request("legacy_github_activity_edit",args)),error=>error.code==="failed-precondition");
+ f.map.set("activity_grades/duplicate",{...f.map.get(path)});
+ await assert.rejects(f.service(f.request("legacy_github_inspect",{legacyEvidenceId:recordId})),error=>error.code==="failed-precondition");
+ f.map.delete("activity_grades/duplicate");
+ f.map.set("student_grades/"+evidenceId,{studentId,taskId,score:10,maxScore:40});
+ await assert.rejects(f.service(f.request("legacy_github_inspect",{legacyEvidenceId:recordId})),error=>error.code==="failed-precondition");
+ assert.equal(f.writes.length,count);
+});
+test("activity correction rejects a mismatched assessment maximum, blank score and foreign school",async()=>{
+ const f=fixture(),path="activity_grades/old",legacyEvidenceId="activity:old";
+ const base={taskId,studentId,section:"Grade 12 ICT",score:15,maxScore:40,published:false};
+ f.map.set(path,{...base,maxScore:30});
+ await assert.rejects(f.service(f.request("legacy_github_inspect",{legacyEvidenceId})),error=>error.code==="failed-precondition");
+ f.map.set(path,{...base,score:" "});
+ await assert.rejects(f.service(f.request("legacy_github_inspect",{legacyEvidenceId})),error=>error.code==="permission-denied");
+ f.map.set(path,{...base,schoolId:"other"});
+ await assert.rejects(f.service(f.request("legacy_github_inspect",{legacyEvidenceId})),error=>error.code==="permission-denied");
+ assert.equal(f.writes.length,0);
+});
+
+test("grade-only history uses exact original grade ID and refuses duplicates or cross-school rows",async()=>{
+ const f=fixture(),student="grade-only-learner",gradeId=student+"_"+taskId;
+ f.map.set("student_grades/"+gradeId,{studentId:student,taskId,section:"Grade 12 ICT",score:0,maxScore:40,published:true});
+ f.map.set("grade_revisions/one",{gradeId,studentId:student,taskId,schoolId:ctx.schoolId,before:{score:10,published:true},after:{score:0,published:true},createdAt:{toMillis:()=>1000}});
+ const result=await f.service(f.request("legacy_github_history",{legacyEvidenceId:"grade:"+gradeId}));
+ assert.equal(result.entries.length,1);assert.equal(result.entries[0].after.awarded,0);
+ f.map.set("student_grades/alternate",{...f.map.get("student_grades/"+gradeId)});
+ await assert.rejects(f.service(f.request("legacy_github_history",{legacyEvidenceId:"grade:"+gradeId})),error=>error.code==="failed-precondition");
+ f.map.delete("student_grades/alternate");f.map.set("student_grades/"+gradeId,{...f.map.get("student_grades/"+gradeId),schoolId:"foreign"});
+ await assert.rejects(f.service(f.request("legacy_github_history",{legacyEvidenceId:"grade:"+gradeId})),error=>error.code==="permission-denied");
+ assert.equal(f.writes.length,0);
 });

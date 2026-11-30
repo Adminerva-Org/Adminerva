@@ -16,8 +16,10 @@ const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,validOrigin}=require("./school-class-record-historical.js");
-const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
+const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,originalOwnerUid,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 
+const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
+const {findGradeBackedOriginalSources}=require("./school-legacy-source-discovery.js");
 const MAX_COLUMNS=80;
 const MAX_CLASS_SIZE=100;
 const MAX_SCORE=10000;
@@ -69,11 +71,13 @@ async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,r
     return new Set([...ids].map(id=>identities.get(id))).size>=required;
   });
   if(!identityOnly&&!proven.length)return null;
-  const [receipts,grades]=await Promise.all([
+  const [receipts,grades,earlierReceipts,activities]=await Promise.all([
     db.collection("assessment_evidence").where("assessmentId","==",assessmentId).limit(501).get(),
-    db.collection("student_grades").where("taskId","==",assessmentId).limit(501).get()
+    db.collection("student_grades").where("taskId","==",assessmentId).limit(501).get(),
+    db.collection("student_submissions").where("assessmentId","==",assessmentId).limit(501).get(),
+    db.collection("activity_grades").where("taskId","==",assessmentId).limit(501).get()
   ]);
-  if(receipts.size>=501||grades.size>=501)return null;
+  if([receipts,grades,earlierReceipts,activities].some(page=>page.size>=501))return null;
   const proof=new Set();
   for(const doc of receipts.docs){
     const row=doc.data();
@@ -83,13 +87,15 @@ async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,r
     const row=doc.data();
     if(row.taskId===assessmentId&&row.score!==undefined&&row.score!==null&&Number.isFinite(Number(row.score)))proof.add(row.studentId);
   }
+  for(const doc of earlierReceipts.docs){const row=originalReceipt(doc,assessmentId);if(row)proof.add(row.studentId);}
+  for(const doc of activities.docs){const row=originalActivityGrade(doc,assessmentId);if(row)proof.add(row.studentId);}
   const verified=proven.filter(section=>[...sectionStudents.get(normalized(section))].some(id=>proof.has(id)));
   if(identityOnly){
     if(new Set(ids.filter(id=>proof.has(id)).map(id=>identities.get(id))).size<required)return null;
   }else if(!verified.length)return null;
   return {assessmentId,sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",title:String(task.title||"Historical assessment").slice(0,160),
     subject:String(task.subject||"").slice(0,120),originalSections:verified.slice(0,12),
-    originalOwnerStatus:task.ownerUid?"different_account":"owner_not_recorded",
+    originalOwnerStatus:originalOwnerUid(task)?"different_account":"owner_not_recorded",
     maximum:Number.isFinite(Number(task.maxScore))&&Number(task.maxScore)>0?Number(task.maxScore):null,
     status:"ownership_review_required",canLink:false,canGrade:false};
 }
@@ -101,7 +107,7 @@ function canDiscloseAssessmentSource(scope,data,schoolId,uid){
   if(scope==="imported_blueprint")
     return data.schoolId===schoolId&&data.ownerUid===uid;
   if(scope==="original_assessment")
-    return data.ownerUid===uid&&validOrigin(data,schoolId);
+    return originalOwnerUid(data)===uid&&validOrigin(data,schoolId);
   return false;
 }
 
@@ -839,10 +845,14 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
     }
     async function ownedLegacyPersonalizedAssessments(sectionName){
       if(!sectionName||!(await legacyBridgeAllowed()))return [];
-      const snap=await db.collection("assessments").where("ownerUid","==",ctx.uid).limit(201).get();
-      if(snap.size===201)
+      const [modern,early]=await Promise.all([
+        db.collection("assessments").where("ownerUid","==",ctx.uid).limit(201).get(),
+        db.collection("assessments").where("ownerUID","==",ctx.uid).limit(201).get()
+      ]);
+      if(modern.size===201||early.size===201)
         deny("resource-exhausted","Your legacy assessment library requires pagination before all Personalized assessments can be shown.");
-      return snap.docs.map(doc=>({id:doc.id,...doc.data()})).filter(task=>{
+      const owned=[...new Map([...modern.docs,...early.docs].map(doc=>[doc.id,doc])).values()];
+      return owned.map(doc=>({id:doc.id,...doc.data()})).filter(task=>{
         const assigned=new Set([
           ...(Array.isArray(task.sectionIds)?task.sectionIds:[]),
           ...(Array.isArray(task.deployments)?task.deployments.map(item=>item?.section):[])
@@ -870,15 +880,20 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
     async function ownedHistoricalAssessments(offering,labels){
       // Read only original assessments owned by this verified teacher, and only
       // from the confirmed legacy origin. Never enumerate another tenant.
-      const stats={supported:ctx.schoolId===LEGACY_BRIDGE_SCHOOL,ownedCount:0,
+      const stats={supported:ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&ctx.compatibilityMode!=="v4_only",ownedCount:0,
         availableCount:0,sectionReviewCount:0,subjectReviewCount:0,subjectMismatchCount:0,
         noSectionCount:0,invalidScoreCount:0,originMismatchCount:0};
       if(!stats.supported)return {items:[],stats};
-      const snap=await db.collection("assessments").where("ownerUid","==",ctx.uid).limit(501).get();
-      if(snap.size===501)
+      const [modern,early]=await Promise.all([
+        db.collection("assessments").where("ownerUid","==",ctx.uid).limit(501).get(),
+        db.collection("assessments").where("ownerUID","==",ctx.uid).limit(501).get()
+      ]);
+      if(modern.size===501||early.size===501)
         deny("resource-exhausted","Historical assessment library exceeds the bounded picker capacity.");
-      stats.ownedCount=snap.size;
-      const candidates=new Map(snap.docs.map(doc=>[doc.id,{doc,custodyGrant:null}]));
+      const owned=[...new Map([...modern.docs,...early.docs].map(doc=>[doc.id,doc])).values()];
+      stats.ownedCount=owned.length;
+      const candidates=new Map(owned.filter(doc=>originalOwnerUid(doc.data())===ctx.uid)
+        .map(doc=>[doc.id,{doc,custodyGrant:null}]));
       const delegations=await db.collection(prefix+"legacy_assessment_custody")
         .where("teacherUid","==",ctx.uid).limit(51).get();
       if(delegations.size>=51)deny("resource-exhausted","Legacy custody approvals need pagination.");
@@ -1229,11 +1244,12 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       await verifyOffering();
       if(!teacher&&!ctx.platformOverride)
         deny("permission-denied","Only an assigned teacher can search their assessment sources.");
+      const historicalAllowed=ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&ctx.compatibilityMode!=="v4_only";
       const rawQuery=text(input.query,"Assessment search",140);
       const exactId=exactAssessmentSearchId(rawQuery);
       if(exactId){
         const scopes=[["school_assessment",prefix+"assessments/"],["imported_blueprint",prefix+"assessment_blueprints/"],
-          ...(ctx.schoolId===LEGACY_BRIDGE_SCHOOL?[["original_assessment","assessments/"]]:[])];
+          ...(historicalAllowed?[["original_assessment","assessments/"]]:[])];
         const docs=await Promise.all(scopes.map(([,path])=>db.doc(path+exactId).get()));
         const results=[],legacyRepositoryCandidates=[];
         for(let index=0;index<docs.length;index++){
@@ -1263,7 +1279,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
               scope==="imported_blueprint"?"School blueprint; not a graded deployment.":"Exact school assessment."});
         }
         return {query:rawQuery,exactId,results,legacyRepositoryCandidates,
-          canRequestCustody:ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&teacher&&!ctx.platformOverride};
+          canRequestCustody:historicalAllowed&&teacher&&!ctx.platformOverride};
       }
       const query=rawQuery.toLocaleLowerCase("en");
       if(query.length<2)deny("invalid-argument","Use at least two characters to search.");
@@ -1275,8 +1291,10 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         db.collection(prefix+"assessments").where("ownerUid","==",ctx.uid).limit(max).get(),
         db.collection(prefix+"assessments").where("reviewerUid","==",ctx.uid).limit(max).get(),
         db.collection(prefix+"assessment_blueprints").where("ownerUid","==",ctx.uid).limit(max).get(),
-        ...(ctx.schoolId===LEGACY_BRIDGE_SCHOOL?
-          [db.collection("assessments").where("ownerUid","==",ctx.uid).limit(max).get()]:[])
+        ...(historicalAllowed?[
+          db.collection("assessments").where("ownerUid","==",ctx.uid).limit(max).get(),
+          db.collection("assessments").where("ownerUID","==",ctx.uid).limit(max).get()
+        ]:[])
       ];
       const sources=await Promise.all(queries);
       if(sources.some(snapshot=>snapshot.size>=max))
@@ -1318,77 +1336,46 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         counts.importedBlueprints++;
         add("imported_blueprint",doc,data);
       }
-      if(ctx.schoolId===LEGACY_BRIDGE_SCHOOL){
-        for(const doc of sources[3].docs){
+      if(historicalAllowed){
+        const originals=new Map(sources.slice(3).flatMap(page=>page.docs)
+          .map(doc=>[doc.id,doc]));
+        for(const doc of originals.values()){
           const data=doc.data();
           if(!canDiscloseAssessmentSource("original_assessment",data,ctx.schoolId,ctx.uid))continue;
           counts.originalAssessments++;
           add("original_assessment",doc,data);
         }
       }
-      // The old Repository Management route listed all assessments and did
-      // not depend on ownerUid. Never silently grant that legacy-wide scope to
-      // Class Record, but inspect early, already-deployed records for an
-      // owner-reconciliation lead. Only this teacher's active assigned course
-      // may reveal minimal metadata from a verified original student cohort.
+      // Original October assessments can predate ownerUid, subject, deployments
+      // and other V4 fields. Discover exact original task IDs from saved
+      // historical grade rows belonging to this verified class cohort. Do not
+      // stop merely because unrelated teacher-owned assessments were found.
       let legacyRepositoryCandidates=[],legacyRepositoryDiagnostic="";
-      if(ctx.schoolId===LEGACY_BRIDGE_SCHOOL&&
-         ![...found.values()].some(item=>item.sourceType==="original_assessment")){
-        const activeGrant=await grantRef.get();
-        if(activeGrant.exists&&activeGrant.data().schoolId===ctx.schoolId&&
-           activeGrant.data().teacherUid===ctx.uid&&
-           activeGrant.data().offeringId===offeringId&&
-           activeGrant.data().status==="active"){
-          const legacy=await db.collection("assessments").limit(501).get();
-          if(legacy.size>=501){
-            legacyRepositoryDiagnostic="Legacy Repository Management has more than 500 assessment records; a School Administrator must review the historical archive with pagination.";
-          }else{
-            const possible=legacy.docs.filter(doc=>{
-              const data=doc.data();
-              return data.ownerUid!==ctx.uid&&validOrigin(data,ctx.schoolId)&&
-                matchesAssessmentTitle(query,data.title)&&
-                legacyRepositoryDeploymentSections(data).length>0;
+      if(historicalAllowed&&teacher&&!ctx.platformOverride){
+        try{
+          const roster=await classRoster();
+          const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
+          const sources=await findGradeBackedOriginalSources({
+            db,schoolId:ctx.schoolId,titleQuery:query,identities,rosterSize:roster.length,
+            currentTeacherUid:ctx.uid
+          });
+          for(const source of sources.candidates){
+            if([...found.values()].some(item=>item.sourceType==="original_assessment"&&
+               item.taskId===source.assessmentId))continue;
+            const candidate=await exactCustodyCandidate({
+              db,schoolId:ctx.schoolId,assessmentId:source.assessmentId,
+              task:source.task,identities,rosterSize:roster.length
             });
-            if(possible.length){
-              const roster=await classRoster();
-              const identities=await resolveHistoricalRoster({
-                db,schoolId:ctx.schoolId,roster,resolveUsers
-              });
-              const originalSectionPeople=new Map();
-              const originalIds=[...identities.keys()];
-              for(let offset=0;offset<originalIds.length;offset+=100){
-                const ids=originalIds.slice(offset,offset+100);
-                const records=await db.getAll(...ids.map(id=>db.doc("students/"+id)));
-                records.forEach((doc,index)=>{
-                  if(!doc.exists)return;
-                  const data=doc.data(),section=String(data?.section||
-                    data?.sectionName||data?.classSection||"").trim()
-                    .toLocaleLowerCase("en").replace(/\s+/g," ");
-                  if(!section)return;
-                  if(!originalSectionPeople.has(section))
-                    originalSectionPeople.set(section,new Set());
-                  originalSectionPeople.get(section).add(identities.get(ids[index]));
-                });
-              }
-              for(const doc of possible){
-                const metadata=legacyRepositoryMetadataCandidate({
-                  task:doc.data(),schoolId:ctx.schoolId,titleQuery:query,
-                  originalSectionPeople,rosterSize:roster.length,
-                  currentTeacherUid:ctx.uid
-                });
-                if(!metadata)continue;
-                legacyRepositoryCandidates.push({
-                  assessmentId:doc.id,...metadata,
-                  status:"ownership_review_required",
-                  canLink:false,canGrade:false
-                });
-              }
-              legacyRepositoryCandidates.sort((a,b)=>a.title.localeCompare(b.title));
-              legacyRepositoryCandidates=legacyRepositoryCandidates.slice(0,15);
-              if(!legacyRepositoryCandidates.length)
-                legacyRepositoryDiagnostic="No owner-unverified original assessment could be verified against this class's preserved student identities. The assessment may use another original section or an earlier account, or its original record may be missing.";
-            }
+            if(candidate)legacyRepositoryCandidates.push(candidate);
           }
+          if(!legacyRepositoryCandidates.length){
+            legacyRepositoryDiagnostic=sources.missingOriginalCount?
+              "Verified older grade groups exist without their original assessment metadata. School Administration must reconcile original provenance; scores have not been erased.":
+              "No older unowned assessment was verified for this class. Confirm the exact source title, original learner identities and legacy school.";
+          }
+        }catch(error){
+          if(error instanceof TenantAccessError)legacyRepositoryDiagnostic=error.message;
+          else throw error;
         }
       }
       return {query:String(input.query).trim(),checked:counts,

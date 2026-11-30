@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
-const {custodyId,custodyRef,validCustody,authorizedTeacherCustody,originalSections,custodySourceDigest,verifiedOriginalMaximum,custodyMaximum}=
+const {custodyId,custodyRef,validCustody,historicalTeacherLead,authorizedTeacherCustody,originalSections,custodySourceDigest,verifiedOriginalMaximum,custodyMaximum}=
   require("../functions/school-legacy-custody.js");
 const {rowKey}=require("../functions/school-academics.js");
 const {sameRecoveryCohort,markRecoveryOverlaps}=require("../functions/school-class-record-admin.js");
@@ -25,8 +25,20 @@ const docs=new Map([
   [prefix+"course_offerings/"+offeringId,{schoolId,status:"active",primaryTeacherUid:teacherUid}],
   [prefix+"memberships/"+teacherUid,{schoolId,status:"active",roles:["teacher"]}]
 ]);
-const db={doc:path=>({path,get:async()=>({exists:docs.has(path),data:()=>docs.get(path),
-  ref:{path}})})};
+const db={
+  doc:path=>({path,get:async()=>({exists:docs.has(path),data:()=>docs.get(path),ref:{path}})}),
+  collection:path=>({
+    where:(field,op,id)=>{
+      assert.equal(path,prefix+"staff_assignments");assert.equal(field,"offeringId");
+      assert.equal(op,"==");
+      return {limit:n=>({get:async()=>{
+        const records=[...docs.entries()].filter(([key,value])=>key.startsWith(path+"/")&&
+          value?.offeringId===id).slice(0,n);
+        return {size:records.length,docs:records.map(([key,data])=>({id:key.split("/").at(-1),data:()=>data}))};
+      }})};
+    }
+  })
+};
 test("historical custody is deterministic and restricted to the original pilot school",()=>{
   assert.equal(custodyId(assessmentId,offeringId),custodyId(assessmentId,offeringId));
   assert.notEqual(custodyId(assessmentId,offeringId),custodyId(assessmentId,"different-class"));
@@ -63,17 +75,24 @@ test("delegated V4 Review & Grade requires an active school teacher appointment 
   assert.equal(await authorizedTeacherCustody(opts),null);
   docs.set(key,{schoolId,teacherUid,offeringId,status:"active"});
 });
-test("custody review requires the current explicit Primary Teacher even if the former lead is still assigned",async()=>{
+test("historical custody matches Class Record inferred Primary Teacher but fails closed on conflicts",async()=>{
   const opts={db,schoolId,teacherUid,assessmentId,offeringId,task};
   const key=prefix+"course_offerings/"+offeringId;
+  const extra=prefix+"staff_assignments/"+rowKey("another-teacher",offeringId);
   const original=docs.get(key);
   try {
     assert.ok(await authorizedTeacherCustody(opts));
-    docs.set(key,{...original,primaryTeacherUid:"new-primary"});
-    assert.equal(await authorizedTeacherCustody(opts),null);
     docs.set(key,{...original,primaryTeacherUid:""});
-    assert.equal(await authorizedTeacherCustody(opts),null);
-  } finally { docs.set(key,original); }
+    assert.equal((await historicalTeacherLead({db,schoolId,offeringId,offering:docs.get(key)})).primarySource,"inferred");
+    assert.ok(await authorizedTeacherCustody(opts),"sole active teacher is already Primary in Class Record");
+    docs.set(extra,{schoolId,teacherUid:"another-teacher",offeringId,status:"active"});
+    assert.equal(await authorizedTeacherCustody(opts),null,"two teachers with no explicit lead are ambiguous");
+    docs.set(key,{...original,primaryTeacherUid:"another-teacher"});
+    assert.equal(await authorizedTeacherCustody(opts),null,"an explicit active different teacher takes precedence");
+    docs.set(extra,{schoolId,teacherUid:"another-teacher",offeringId,status:"ended"});
+    assert.equal((await historicalTeacherLead({db,schoolId,offeringId,offering:docs.get(key)})).primarySource,"inferred_stale");
+    assert.ok(await authorizedTeacherCustody(opts),"stale explicit teacher has no active appointment");
+  } finally {docs.set(key,original);docs.delete(extra);}
 });
 test("Class Record historical linkage cannot be forged from another original owner",()=>{
   const offering={yearId:"year",termId:"q3",sectionId:"section",subjectId:"course"};
@@ -204,4 +223,77 @@ test("multi-class recovery with overlapping canonical people blocks both classes
  assert.equal(result[2].eligible,true);
  assert.equal(result[3].status,"maximum_reconciliation_required");
  assert.ok(result.every(row=>!("matchedPersonIds" in row)));
+});
+
+test("issued teacher-owned pre-V4 source needs independent verified grade/roster custody proof",()=>{
+ const {originalOwnerUid,historicalCustodianRecord,validCustody,custodySourceDigest}=
+   require("../functions/school-legacy-custody.js");
+ const source={title:"Q3 Mini PETA 1 — Mobile App UI Prototype",ownerUID:"original-legacy-owner",
+   subject:"Computer Programming",maxScore:20,targetSections:["Original Class"]};
+ assert.equal(originalOwnerUid(source),"original-legacy-owner");
+ assert.equal(historicalCustodianRecord(source),false);
+ assert.equal(originalOwnerUid({...source,ownerUid:"other-owner"}),null,
+   "conflicting original owner fields must fail closed");
+ const scope={schoolId:"mcs-manila",assessmentId:"original-mp1",offeringId:"q3-offering",teacherUid:"current-teacher",task:source};
+ const grant={
+   status:"active",schoolId:scope.schoolId,assessmentId:scope.assessmentId,offeringId:scope.offeringId,
+   teacherUid:scope.teacherUid,reviewedBySchoolAdminUid:"independent-admin",
+   originalOwnerUid:"original-legacy-owner",originalTitle:source.title,originalSubject:source.subject,
+   originalSection:"Original Class",sectionProof:"original_deployed_section",
+   originalMaxScore:20,sourceDigest:custodySourceDigest(source),
+   verifiedLegacyStudentIds:["legacy-s1","legacy-s2"],verifiedPersonCount:2,
+   ownershipProof:"verified_original_roster_grades"
+ };
+ assert.equal(validCustody(grant,scope),true);
+ assert.equal(validCustody({...grant,ownershipProof:undefined},scope),false,
+   "a teacher-owned original cannot receive ordinary legacy-custodian delegation");
+ assert.equal(validCustody({...grant,verifiedPersonCount:1},scope),false);
+ assert.equal(validCustody({...grant,reviewedBySchoolAdminUid:scope.teacherUid},scope),false);
+ assert.equal(validCustody(grant,{...scope,task:{...source,ownerUID:"another-owner"}}),false);
+ assert.equal(validCustody(grant,{...scope,schoolId:"another-school"}),false);
+});
+
+test("historical custody preview and approval use the canonical Class Record lead without duplicating a teacher assignment",()=>{
+ const {readFileSync}=require("node:fs");
+ const admin=readFileSync("functions/school-class-record-admin.js","utf8");
+ const custody=readFileSync("functions/school-legacy-custody.js","utf8");
+ const classRecord=readFileSync("functions/school-class-record.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ assert.match(admin,/historicalTeacherLead\(\{db,schoolId:ctx\.schoolId,offeringId,offering:classData\}\)/);
+ assert.match(admin,/historicalTeacherLead\(\{db,schoolId:ctx\.schoolId,offeringId,offering:classRecord\.data\(\),tx\}\)/);
+ assert.match(admin,/selectedSnapshot=\{id:anchorId,data:/);
+ assert.doesNotMatch(admin,/classRecord\.data\(\)\.primaryTeacherUid!==teacherUid/);
+ assert.match(custody,/teachingLead\(offering\.primaryTeacherUid,active\.map/);
+ assert.match(classRecord,/resolveClassLead\(offering,activeTeacherUids\)/);
+ assert.match(ui,/originalSearchStatus\.textContent="Original assessment verified/);
+ assert.match(ui,/el\("cro-legacy-find-classes"\)\.click\(\)/);
+ assert.match(ui,/let resolvedOriginal=null/);
+ assert.match(admin,/approvalAllowed:teacherUid!==ctx\.uid/);
+ assert.match(ui,/row\.eligible&&row\.approvalAllowed!==false/);
+ assert.match(ui,/if\(resolvedOriginal&&generation===custodyGeneration&&custodyOffering\.value\)/);
+});
+
+test("verified historical custody uses evidence-based one-click approval and preserves independent authorization",()=>{
+ const {readFileSync}=require("node:fs");
+ const backend=readFileSync("functions/school-class-record-admin.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ const page=readFileSync("school-class-records.html","utf8");
+ assert.match(backend,/const reason="Verified historical source "/);
+ assert.match(backend,/verifiedPeople\.size\+" of "\+roster\.length/);
+ assert.match(backend,/teacherUid===ctx\.uid/);
+ assert.match(backend,/tx\.get\(db\.doc\(prefix\+"memberships\/"\+ctx\.uid\)\)/);
+ assert.match(backend,/custodySourceDigest\(task\.data\(\)\)/);
+ assert.match(backend,/action:"legacy_assessment_custody_approved"/);
+ assert.doesNotMatch(backend,/input\.confirmTitle/);
+ assert.doesNotMatch(backend,/Document the original teacher and section custody proof/);
+ assert.doesNotMatch(page,/id="cro-legacy-title"/);
+ assert.doesNotMatch(page,/id="cro-legacy-approve-many"/);
+ assert.match(page,/Approve verified class access/);
+ assert.match(page,/id="cro-legacy-revoke-details"/);
+ assert.match(ui,/approveMatchedClass\(row,result\)/);
+ assert.match(ui,/row\.approvalAllowed===false/);
+ assert.match(ui,/await scoped\("approve_legacy_custody",custodyFields\(\)\)/);
+ assert.doesNotMatch(ui,/confirmTitle/);
+ assert.doesNotMatch(ui,/selectedRecoveryClasses/);
+ assert.match(ui,/await scoped\("revoke_legacy_custody",\{\.\.\.custodyFields\(\),reason\}\)/);
 });

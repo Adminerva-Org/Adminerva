@@ -471,3 +471,583 @@ html[data-adminerva-experience="quick"] .avx-canonical-home-hero .text-cyan-800{
   .avx-canonical-home-hero::before,
   .avx-guide-character,.avx-canonical-guide{transform:none!important;transition:none!important}
 }
+
+
+/* Student Learning World — one illustrated environment and a traversable trail.
+   The original role-gated anchors remain direct links. Full Mode is visual only. */
+html[data-adminerva-experience="full"] main[data-home-experience="student"] .avx-learning-world{
+  --world-ink:#f5fcf7;--world-muted:#b7d7d3;--world-accent:#a5f2d9;
+  --world-art:url("../assets/immersive/world-arrival.webp");
+  display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);
+  gap:0;align-items:stretch;min-height:0!important;padding:0!important;
+  border-radius:1.35rem;background:#081d28!important;border:1px solid #284754;
+  box-shadow:0 18px 48px #102c3726!important;overflow:hidden!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world::before,
+html[data-adminerva-experience="full"] .avx-learning-world::after,
+html[data-adminerva-experience="full"] .avx-learning-world .av-motion-ambient{display:none!important}
+html[data-adminerva-experience="full"] .avx-learning-world>.av-experience-copy,
+html[data-adminerva-experience="full"] .avx-learning-world>.max-w-3xl{
+  grid-column:1;grid-row:1;align-self:center;padding:clamp(1.1rem,3.2vw,3rem);
+  max-width:none;min-width:0;z-index:2;
+}
+html[data-adminerva-experience="full"] .avx-learning-world h1{
+  font-size:clamp(2rem,4.1vw,4.25rem);line-height:1.04;letter-spacing:-.055em;
+  max-width:13ch;color:var(--world-ink);overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-experience-copy>p:not(.av-eyebrow){
+  font-size:clamp(.88rem,1.4vw,1.05rem);line-height:1.5;color:var(--world-muted);max-width:30ch;margin-top:.65rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-button-row{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .av-experience-launch{
+  max-width:100%;min-height:44px;white-space:normal;flex-wrap:wrap;
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{
+  position:relative;inset:auto;grid-column:2;grid-row:1;align-self:stretch;
+  min-width:0;min-height:clamp(230px,29vw,365px);z-index:1;overflow:hidden;
+  background:#143746 var(--world-art) 58% center/cover no-repeat;
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art::before{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:0;
+  background:url("../assets/immersive/world-journey.webp") 65% center/cover no-repeat;
+  opacity:0;transition:opacity .35s ease;
+}
+html[data-adminerva-experience="full"] .avx-learning-world:is([data-world-focus="studio"],[data-world-focus="practice"],[data-world-focus="projects"])>.avx-canonical-art::before{opacity:.94}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(90deg,#081d28 0%,transparent 27%),linear-gradient(0deg,#081d28 0%,transparent 28%);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-logo{
+  z-index:3;top:1rem;right:1rem;width:clamp(90px,11vw,155px);max-width:38%;
+  height:auto;opacity:1;transform:none;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-guide{
+  z-index:2;right:8%;bottom:0;width:clamp(100px,19vw,235px);max-height:76%;object-fit:contain;
+  transform:translate3d(calc(var(--avx-px,0)*5px),calc(var(--avx-py,0)*3px),0);opacity:1;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-art .avx-tool-motifs{display:none}
+.avx-world-preview{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{
+  display:grid;grid-template-columns:clamp(44px,6vw,90px) minmax(0,1fr);gap:.65rem;align-items:center;
+  position:absolute;z-index:4;inset:auto 39% 9% 5%;min-width:0;padding:.8rem .85rem;
+  background:#071c27eb;border-inline-start:2px solid var(--world-accent);
+  border-radius:.45rem;box-shadow:0 8px 26px #06131e6b;
+}
+.avx-world-preview-landmark{display:block;width:100%;aspect-ratio:1;background:var(--world-active-landmark) center/contain no-repeat}
+.avx-world-preview-caption{display:grid;gap:.3rem;min-width:0}
+.avx-world-preview-caption strong{color:#f5fcf7;font-size:clamp(.82rem,1.4vw,1.05rem);line-height:1.25;overflow-wrap:anywhere}
+.avx-world-preview-caption span{color:#b7d7d3;font-size:.74rem;line-height:1.4;overflow-wrap:anywhere}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus="classroom"]{--world-active-landmark:url("../assets/immersive/portal.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus="assignments"]{--world-active-landmark:url("../assets/immersive/beacons.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus="studio"]{--world-active-landmark:url("../assets/immersive/shards.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus="practice"]{--world-active-landmark:url("../assets/immersive/path-light.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus="grades"]{--world-active-landmark:url("../assets/immersive/beacons.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus="projects"]{--world-active-landmark:url("../assets/immersive/portal.svg")}
+/* The trail shares the scenery, rather than putting opaque dashboard cards on top. */
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-world-destinations{
+  grid-column:1/-1;grid-row:2;position:relative;z-index:4;margin:0!important;
+  padding:1rem clamp(.85rem,2.8vw,2.6rem) 1.3rem;min-width:0;
+  background:linear-gradient(180deg,#081d28 0%,#081d28d9 32%,#081d28f5 100%),
+    url("../assets/immersive/world-journey.webp") center 72%/cover no-repeat;
+  border-top:1px solid #41615d;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destinations>div:first-child{margin:0 0 .55rem}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destinations>div:first-child p{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world #areasHeading{
+  font-size:.95rem;font-weight:750;letter-spacing:.015em;color:var(--world-muted);margin:0;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid{
+  display:grid;position:relative;isolation:isolate;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:.2rem;
+  border:0;overflow:visible;background:transparent;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid::before{
+  content:"";position:absolute;inset:0 0 auto;height:100px;z-index:-1;pointer-events:none;
+  background:url("../assets/immersive/path-light.svg") center/100% 100% no-repeat;opacity:.46;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;text-align:center;
+  min-width:0;min-height:144px;margin:0;padding:.4rem .3rem .65rem;
+  border:0;border-bottom:2px solid #46716b;border-radius:.35rem;box-shadow:none;
+  background:transparent;color:var(--world-ink);text-decoration:none;gap:.35rem;position:relative;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[style*="display: none"],
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task.hidden,
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[hidden]{display:none!important}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:hover,
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:focus-visible{
+  background:#143b3ce6;border-bottom-color:var(--world-accent);transform:none!important;
+  outline:2px solid var(--world-accent);outline-offset:-2px;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{
+  font-size:0;display:block;width:min(100%,108px);height:74px;margin:0;flex:none;
+  background:var(--avx-landmark) center/contain no-repeat;
+  filter:drop-shadow(0 5px 8px #05212f);transition:transform .18s ease,filter .18s ease;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:is(:hover,:focus-visible)>span[aria-hidden="true"]{
+  transform:translateY(-3px);filter:drop-shadow(0 6px 10px #6edbca66);
+}
+html[data-adminerva-experience="full"] .avx-learning-world [data-world-destination="classroom"]{--avx-landmark:url("../assets/immersive/portal.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world [data-world-destination="assignments"]{--avx-landmark:url("../assets/immersive/beacons.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world [data-world-destination="studio"]{--avx-landmark:url("../assets/immersive/shards.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world [data-world-destination="practice"]{--avx-landmark:url("../assets/immersive/path-light.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world [data-world-destination="grades"]{--avx-landmark:url("../assets/immersive/beacons.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world [data-world-destination="projects"]{--avx-landmark:url("../assets/immersive/portal.svg")}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task h3{
+  color:var(--world-ink);font-size:.95rem;line-height:1.2;font-weight:800;overflow-wrap:anywhere;margin:0;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>div{display:block}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>div>span{
+  display:inline-block;font-size:.6rem;line-height:1.15;margin-top:.2rem;white-space:normal;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>p{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span:last-child{
+  color:var(--world-accent);font-size:.72rem;line-height:1.25;margin:0;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destinations.av-motion-reveal{
+  opacity:1!important;transform:none!important;animation:none!important;
+}
+/* Compact two-column header at 320px; actual links never overlap artwork. */
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] main[data-home-experience="student"] .avx-learning-world{
+    grid-template-columns:minmax(0,1.13fr) minmax(0,.87fr);
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world>.av-experience-copy,
+  html[data-adminerva-experience="full"] .avx-learning-world>.max-w-3xl{padding:.9rem .35rem .9rem .85rem}
+  html[data-adminerva-experience="full"] .avx-learning-world h1{font-size:clamp(1.5rem,6.6vw,2rem);line-height:1.07}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-eyebrow{font-size:.62rem;overflow-wrap:anywhere}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-experience-copy>p:not(.av-eyebrow){font-size:.77rem;line-height:1.35}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-experience-launch{font-size:.7rem;margin-top:.55rem;padding:.45rem .55rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-experience-launch kbd{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{
+    min-height:132px;background-position:66% 55%;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-logo{width:78px;max-width:70%;top:.65rem;right:.5rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-guide{width:96px;max-width:86%;max-height:66%;bottom:0;right:3%}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-world-destinations{padding:.7rem .7rem .9rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem .6rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid::before{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){
+    padding:.3rem .25rem .5rem;min-height:92px;gap:.2rem;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{width:64px;height:46px}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task h3{font-size:.85rem}
+}
+@media(max-height:620px) and (orientation:landscape) and (pointer:coarse){
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{min-height:165px}
+  html[data-adminerva-experience="full"] .avx-learning-world h1{font-size:1.9rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){min-height:108px}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{height:52px}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{display:none}
+}
+html[data-adminerva-experience="quick"] .avx-learning-world>.avx-canonical-art{display:none!important}
+@media(prefers-reduced-motion:reduce){
+  .avx-learning-world .avx-canonical-guide,.avx-learning-world .av-home-task>span[aria-hidden="true"]{transform:none!important}
+  .avx-learning-world>.avx-canonical-art::before{transition:none!important}
+}
+html[data-motion="reduce"] .avx-learning-world *,
+html[data-adminerva-reduce-motion="true"] .avx-learning-world *{transition:none!important;animation:none!important}
+html[data-motion="reduce"] .avx-learning-world .avx-canonical-guide,
+html[data-adminerva-reduce-motion="true"] .avx-learning-world .avx-canonical-guide{transform:none!important}
+[data-student-home-slot]{display:contents}
+/* Search remains next to the actual destinations in both modes. */
+.avx-world-destinations .avx-world-search{margin:0 0 .6rem;padding:0;border:0;background:transparent}
+.avx-world-destinations .avx-world-search label{font-size:.8rem}
+.avx-world-destinations .avx-world-search input{margin:.2rem 0;padding:.5rem;min-height:44px}
+.avx-world-destinations .avx-world-search [role=status]:empty{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search label{color:#d3e9df}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search input{
+  width:min(100%,22rem);border:1px solid #567571;background:#102b34;color:#f3f9f5;border-radius:.55rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search input::placeholder{color:#a9c3c2}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search [role=status]{color:#b6d3cf}
+
+
+/* 2026-11-30: refine the actual released Student and School Administration
+   Home recordings. Preserve the existing navigation and all live record IDs. */
+html[data-adminerva-experience="full"] main[data-home-experience="student"] .avx-learning-world{
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  isolation:isolate;
+  background:#081d28 url("../assets/immersive/world-arrival.webp") center top/cover no-repeat!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{
+  grid-column:1/-1;grid-row:1;background:transparent;
+  min-height:clamp(200px,24vw,320px);
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art::after{
+  background:linear-gradient(90deg,#081d28f5 0%,#081d28c9 30%,#081d2840 64%,transparent 100%),
+    linear-gradient(0deg,#081d28,transparent 40%);
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.av-experience-copy,
+html[data-adminerva-experience="full"] .avx-learning-world>.max-w-3xl{
+  grid-column:1;grid-row:1;padding:clamp(1rem,3vw,2.5rem);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-logo{
+  width:clamp(76px,8vw,118px);right:1.2rem;top:1.1rem;max-width:24%;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-guide{
+  right:14%;bottom:0;width:clamp(94px,16vw,196px);max-height:70%;
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{
+  inset:auto 35% 12% 52%;display:block;padding:.55rem .7rem;
+  background:#071c27e8;border:0;border-inline-start:2px solid #a5f2d9;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-preview-landmark{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-world-destinations{
+  background:linear-gradient(180deg,#081d28,#081d28ad 26%,#081d28e8 100%),
+    url("../assets/immersive/world-journey.webp") center 68%/cover no-repeat;
+  border-top:0;padding-top:.65rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search{
+  display:flex!important;align-items:center;flex-wrap:wrap;gap:.4rem .75rem;
+  width:auto!important;min-height:0!important;margin:0 0 .5rem!important;
+  padding:0!important;border:0!important;border-radius:0!important;
+  background:transparent!important;box-shadow:none!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search label{
+  color:#d5e9e4!important;font-weight:650;flex:0 0 auto;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search input{
+  flex:1 1 10rem;max-width:22rem;min-width:0;margin:0!important;
+  background:#102b34!important;color:#f3f9f5!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search [role=status]{flex-basis:100%}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){
+  min-height:134px;gap:.4rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{
+  width:min(100%,126px);height:82px;
+}
+main[data-home-experience="student"] .av-action-card .av-action-link{
+  color:#fff!important;text-decoration:none;
+}
+main[data-home-experience="student"] .av-action-card .av-action-link:focus-visible{
+  outline:3px solid #0e7490;outline-offset:3px;
+}
+/* School Admin is an operational Home, not a student-style world.
+   Compact environmental masthead; real metrics and controls stay in place. */
+html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero{
+  min-height:0!important;display:block!important;
+  padding:clamp(1rem,2vw,1.6rem) clamp(6.5rem,16vw,13rem) clamp(1rem,2vw,1.6rem) clamp(1rem,2vw,1.6rem)!important;
+}
+html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero::before{
+  background-position:72% 52%;filter:saturate(.65);
+}
+html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero::after{
+  background:linear-gradient(90deg,#07131ff5 0%,#07131fe8 48%,#07131f77 100%);
+}
+html[data-adminerva-experience="full"] .avx-operations-header .avx-canonical-logo{
+  width:clamp(75px,9vw,118px);max-width:16%;right:1rem;top:50%;
+  transform:translateY(-50%);opacity:.9;
+}
+html[data-adminerva-experience="full"] .avx-operations-header #adminSchoolName{
+  color:#e1f5ed!important;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-operations-header #sa-school-picker{min-width:0}
+html[data-adminerva-experience="full"] .avx-operations-header #sa-school-picker select{
+  max-width:100%;color:#0f172a;background:#fff;
+}
+html[data-adminerva-experience="full"] .avx-operations-header #adminOverviewStatus,
+html[data-adminerva-experience="full"] .avx-operations-header #adminLastChecked{color:#c8d9dd!important}
+html[data-adminerva-experience="full"] .avx-operations-summary>.av-panel{
+  border-top:3px solid #187a79;
+}
+[data-admin-home-editorial]:empty{display:none}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{
+    grid-column:1/-1;grid-row:1;min-height:145px;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world>.av-experience-copy,
+  html[data-adminerva-experience="full"] .avx-learning-world>.max-w-3xl{padding:.9rem .3rem .85rem .8rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-logo{width:68px;right:.6rem;top:.55rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-guide{right:7%;width:86px;max-height:61%}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){min-height:94px}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{width:70px;height:48px}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search label{font-size:.75rem}
+}
+@media(max-width:900px){
+  html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero{
+    padding:1rem!important;
+  }
+  html[data-adminerva-experience="full"] .avx-operations-header .avx-canonical-logo{display:none}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{min-height:155px}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){min-height:104px}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{height:52px}
+}
+
+
+/* Teaching desk: actual assessment workflow is the interactive visual surface.
+   No synthetic tasks, duplicate navigation or additional permission decisions. */
+[data-home-slot]:empty{display:none}
+html[data-adminerva-experience="full"] main[data-home-experience="teacher"] .avx-teaching-header{
+  display:block!important;min-height:0!important;
+  padding:clamp(1rem,2.4vw,1.75rem) clamp(7rem,21vw,16rem) clamp(1rem,2.4vw,1.75rem) clamp(1rem,2.4vw,1.75rem)!important;
+  background:#132739!important;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header::before{
+  inset:0;background-position:70% 44%;filter:saturate(.55);
+}
+html[data-adminerva-experience="full"] .avx-teaching-header::after{
+  background:linear-gradient(90deg,#102436fa 0%,#102436de 55%,#10243644 100%);
+}
+html[data-adminerva-experience="full"] .avx-teaching-header h1{
+  font-size:clamp(1.8rem,3.5vw,3rem);max-width:none;margin:.35rem 0 .65rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row{margin-top:.75rem;gap:.5rem}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-experience-launch{
+  margin-top:.65rem;min-height:44px;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .avx-canonical-logo{
+  width:clamp(80px,12vw,150px);max-width:18%;right:1.5rem;top:50%;
+  transform:translateY(-50%);opacity:.94;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="teacher"] .avx-teaching-workflow{
+  position:relative;isolation:isolate;overflow:hidden;
+  margin:1rem 0;padding:clamp(.85rem,2vw,1.4rem);
+  color:#ecf6fa;background:linear-gradient(130deg,#14283b,#203e4a);
+  border:1px solid #40606b;border-radius:1rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow>.av-home-heading{margin:0 0 .75rem;align-items:center}
+html[data-adminerva-experience="full"] .avx-teaching-workflow h2{color:#f1f9fa;font-size:1.1rem}
+html[data-adminerva-experience="full"] .avx-teaching-workflow>.av-home-heading>a{
+  color:#b7ede2;min-height:44px;display:inline-flex;align-items:center;text-align:right;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+  counter-reset:teaching-step;gap:.5rem;margin:0;padding:0;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li{
+  min-width:0;background:#0c1f2b99;border:1px solid #506d78;
+  border-radius:.55rem;padding:0;counter-increment:teaching-step;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li.hidden,
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li[hidden]{display:none!important;counter-increment:none}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{
+  position:relative;display:flex;min-height:112px;height:100%;
+  justify-content:flex-end;gap:.25rem;padding:.65rem .75rem;
+  color:#f4fafb;text-decoration:none;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a::before{
+  content:counter(teaching-step,decimal-leading-zero);font-size:1.5rem;line-height:1;
+  font-weight:850;font-variant-numeric:tabular-nums;color:#83d7d0;margin-bottom:.4rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps strong{
+  color:#f3faf8;font-size:.92rem;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps span{color:#bdced5;font-size:.76rem}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a:is(:hover,:focus-visible){
+  background:#28505c;border-radius:.45rem;outline:2px solid #a3e7dc;outline-offset:-2px;
+}
+html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-heading{margin-top:0}
+html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-quick-grid>a{
+  min-width:0;min-height:64px;padding:.7rem .85rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-quick-grid>a>span{font-size:.76rem;line-height:1.4}
+@media(max-width:900px){
+  html[data-adminerva-experience="full"] main[data-home-experience="teacher"] .avx-teaching-header{padding:1rem!important}
+  html[data-adminerva-experience="full"] .avx-teaching-header .avx-canonical-logo{display:none}
+}
+@media(max-width:699px){
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{min-height:94px;padding:.55rem}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a::before{font-size:1.2rem}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps strong{font-size:.85rem}
+  html[data-adminerva-experience="full"] .avx-teaching-header .av-experience-launch{max-width:100%;white-space:normal}
+}
+
+/* The removed journey board must not leave an empty second column in Quick Mode. */
+html[data-adminerva-experience="quick"] main[data-home-experience="teacher"] .avx-teaching-header,
+html[data-adminerva-experience="quick"] main[data-home-experience="student"] .avx-learning-world{
+  display:block!important;min-height:0!important;
+  padding:clamp(1rem,2.5vw,1.8rem)!important;
+}
+
+
+/* Learning Landmarks v1: recognizable functional school objects.
+   Art loading must not affect the existing role-gated links or Quick Mode. */
+.avx-world-landmark-image{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{
+  background:none;display:grid;place-items:center;position:relative;
+  width:min(100%,176px);height:clamp(110px,13vw,164px);overflow:visible;
+  filter:none;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"] .avx-world-landmark-image{
+  display:block;position:absolute;inset:0;width:100%;height:100%;
+  object-fit:contain;pointer-events:none;filter:drop-shadow(0 6px 6px #0313227a);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]:is(:hover,:focus-visible)>span[aria-hidden="true"]{
+  filter:none;transform:translateY(-4px);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-world-preview-caption{position:relative}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"]>.avx-canonical-art::before{opacity:0}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-canonical-guide{opacity:0}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview{
+  inset:0;display:block;pointer-events:none;padding:0;border:0;background:none;box-shadow:none;
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-landmark{
+  position:absolute;display:block;bottom:0;right:7%;width:clamp(145px,25vw,290px);
+  max-height:80%;aspect-ratio:1;
+  background:var(--world-focus-art) center/contain no-repeat;
+  filter:drop-shadow(0 7px 12px #03132280);
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-caption{
+  position:absolute;left:51%;right:39%;bottom:9%;
+  padding:.6rem;background:#071c27eb;border-inline-start:2px solid #a5f2d9;
+  border-radius:.35rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview-caption span{display:none}
+@media(min-width:700px){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid{
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));
+  }
+}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{
+    width:min(100%,112px);height:96px;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-canonical-guide{opacity:1}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{
+    width:min(100%,110px);height:80px;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-landmark-ready="true"] .avx-canonical-guide{opacity:1}
+}
+@media(prefers-reduced-motion:reduce){
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task[data-landmark-state="ready"]>span[aria-hidden="true"]{transform:none!important}
+}
+
+
+/* Teaching Landmarks v2: actual workstations, not a new menu or simulated state.
+   Keep text links and existing permission classes intact, including on load errors. */
+.avx-teaching-landmark-image{display:none}
+html[data-adminerva-experience="full"] main[data-home-experience="teacher"] a[data-teaching-landmark][data-landmark-state="ready"]>.avx-teaching-landmark-image{
+  display:block;object-fit:contain;pointer-events:none;flex:none;
+  filter:drop-shadow(0 4px 6px #06142155);
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row>a[data-teaching-landmark]{
+  min-width:0;gap:.45rem;white-space:normal;text-align:left;line-height:1.25;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row .avx-teaching-landmark-image{
+  width:48px;height:48px;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps{
+  gap:.65rem;position:relative;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li{
+  background:transparent;border:0;border-bottom:2px solid #638e95;
+  border-radius:.4rem;min-width:0;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{
+  align-items:center;justify-content:flex-end;text-align:center;
+  min-height:176px;gap:.3rem;padding:.65rem .4rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a[data-landmark-state="ready"]::before{
+  position:absolute;top:.45rem;left:.45rem;font-size:.72rem;
+  margin:0;padding:.15rem .25rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{
+  width:min(100%,148px);height:116px;transition:transform .18s ease;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a[data-landmark-state="ready"]:is(:hover,:focus-visible)>.avx-teaching-landmark-image{
+  transform:translateY(-4px);
+}
+@media(min-width:900px){
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps::before{
+    content:"";position:absolute;left:6%;right:6%;top:115px;
+    border-bottom:1px dashed #80b8b770;pointer-events:none;z-index:-1;
+  }
+}
+@media(max-width:699px){
+  html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row .avx-teaching-landmark-image{
+    width:35px;height:35px;
+  }
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{min-height:128px;padding:.45rem .25rem}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{height:82px;width:min(100%,104px)}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row .avx-teaching-landmark-image{width:36px;height:36px}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{min-height:126px}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{height:78px;width:min(100%,106px)}
+}
+@media(prefers-reduced-motion:reduce){
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .avx-teaching-landmark-image{transform:none!important;transition:none!important}
+}
+html[data-motion="reduce"] .avx-teaching-workflow .avx-teaching-landmark-image,
+html[data-adminerva-reduce-motion="true"] .avx-teaching-workflow .avx-teaching-landmark-image{transform:none!important;transition:none!important}
+
+
+/* School Operations Landmarks v3: decorative affordances on the real workflow.
+   No image is a status indicator, clickable overlay, or permission decision. */
+.avx-operations-landmark-image{display:none}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(54px,76px);
+  grid-template-rows:auto auto 1fr auto;align-items:start;column-gap:.5rem;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>div{
+  grid-column:1/-1;grid-row:1;min-width:0;flex-wrap:wrap;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>h3{
+  grid-column:1;grid-row:2;min-width:0;overflow-wrap:anywhere;margin-top:.65rem;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>p{
+  grid-column:1;grid-row:3;min-width:0;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>a{
+  grid-column:1/-1;grid-row:4;align-self:end;min-height:44px;align-items:center;
+  margin-top:.3rem;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{
+  display:block;grid-column:2;grid-row:2/4;align-self:start;
+  width:100%;max-width:76px;height:76px;object-fit:contain;
+  margin-top:.35rem;pointer-events:none;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] a[data-operations-landmark="student-records"][data-landmark-state="ready"]{
+  display:inline-flex;align-items:center;gap:.35rem;min-height:44px;max-width:100%;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] a[data-operations-landmark="student-records"][data-landmark-state="ready"]>.avx-operations-landmark-image{
+  display:block;width:35px;height:35px;flex:none;object-fit:contain;pointer-events:none;
+}
+@media(max-width:699px){
+  html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]{
+    grid-template-columns:minmax(0,1fr) 60px;
+  }
+  html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{height:60px}
+}
+
+
+/* Keep directory and workflow actions usable with or without landmark art.
+   Explicit layouts also keep the operational shortcuts usable if utility CSS is late. */
+main[data-home-experience="admin"] .avx-operations-workflow>ol{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));
+  gap:.75rem;list-style:none;padding:0;margin:1rem 0 0;
+}
+main[data-home-experience="admin"] .avx-operations-workflow li>a{
+  display:inline-flex;align-items:center;min-height:44px;max-width:100%;
+  overflow-wrap:anywhere;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:.75rem;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid>a{
+  display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:76px;
+  padding:.75rem;overflow-wrap:anywhere;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.flex:last-child{
+  display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.flex:last-child>a{
+  display:inline-flex;align-items:center;min-height:44px;max-width:100%;
+  padding:.25rem 0;overflow-wrap:anywhere;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"] a:focus-visible,
+main[data-home-experience="admin"] .avx-operations-workflow a:focus-visible{
+  outline:2px solid #0e7490;outline-offset:3px;border-radius:.25rem;
+}

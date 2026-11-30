@@ -7,7 +7,7 @@
   <title>Class Record oversight · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=7fe6ab08fd82">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=b04b2f540c7f">
   <link rel="stylesheet" href="css/workspace-navigation.css?v=1.3.0">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
@@ -74,9 +74,17 @@
     </div>
     <div id="cro-list" class="grid md:grid-cols-2 gap-3 mt-4"></div>
   </section>
-  <section class="cro-panel" aria-labelledby="cro-legacy-heading">
+  <section class="cro-panel" aria-labelledby="cro-legacy-heading" hidden>
     <h2 id="cro-legacy-heading" class="text-lg font-extrabold">Historical assessment custody</h2>
     <p class="text-sm text-slate-600 mt-1 max-w-3xl">Recover original Repository Management submissions and grades for current classes.</p>
+    <div class="mt-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+      <label class="block text-sm font-bold" for="cro-legacy-search-title">Find original assessment by title or ID
+        <input id="cro-legacy-search-title" class="cro-input mt-1" maxlength="140" autocomplete="off" placeholder="Assessment title or exact Firestore document ID">
+      </label>
+      <button id="cro-legacy-search-button" type="button" class="cro-btn primary mt-2">Find original assessment</button>
+      <p id="cro-legacy-search-status" class="text-sm text-slate-700 mt-2" role="status" aria-live="polite"></p>
+      <div id="cro-legacy-search-results" class="mt-2 grid gap-2" aria-label="Grade-backed original assessment matches"></div>
+    </div>
     <form id="cro-legacy-form" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3 mt-4">
       <label class="block text-sm font-bold">Original assessment ID
         <input id="cro-legacy-id" class="cro-input mt-1" required maxlength="128" autocomplete="off" placeholder="Firestore assessment document ID">
@@ -95,18 +103,15 @@
     <div id="cro-legacy-result" class="text-sm text-slate-700 mt-3" role="status" aria-live="polite"></div>
     <div id="cro-legacy-matches" class="mt-3 grid gap-2" hidden aria-label="Matching historical classes"></div>
     <div id="cro-legacy-approval" class="mt-4 border-t border-slate-200 pt-4 grid gap-3" hidden>
-      <label class="block text-sm font-bold">Confirm exact original assessment title
-        <input id="cro-legacy-title" class="cro-input mt-1" maxlength="160" autocomplete="off" placeholder="Type the complete title exactly">
-      </label>
-      <label class="block text-sm font-bold">School administrator's evidence and reason
-        <textarea id="cro-legacy-reason" class="cro-input mt-1 min-h-[92px]" maxlength="1000" placeholder="Explain the original assessment, school, class, and teacher relationship."></textarea>
-      </label>
-      <p class="text-xs text-amber-800">Approval requires an independent School Administrator. Each selected class receives its own verified student scope. Original grades and submissions stay intact.</p>
-      <div class="flex flex-wrap gap-2">
-        <button id="cro-legacy-approve" class="cro-btn primary" type="button">Approve verified custody</button>
-        <button id="cro-legacy-approve-many" class="cro-btn primary" type="button" hidden>Approve selected classes</button>
-        <button id="cro-legacy-revoke" class="cro-btn" type="button">Revoke existing custody</button>
-      </div>
+      <p class="text-sm text-slate-700">Original assessment, teacher, class and student identities are checked automatically. Approval records the verified evidence and approver in the audit log; original grades and submissions remain unchanged.</p>
+      <button id="cro-legacy-approve" class="cro-btn primary w-fit" type="button">Approve verified class access</button>
+      <details id="cro-legacy-revoke-details" class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <summary class="text-sm font-semibold cursor-pointer">Revoke an existing custody link</summary>
+        <label class="block text-sm font-semibold mt-3">Reason for revocation
+          <textarea id="cro-legacy-reason" class="cro-input mt-1 min-h-[72px]" maxlength="500" placeholder="Describe why this existing access must be revoked."></textarea>
+        </label>
+        <button id="cro-legacy-revoke" class="cro-btn mt-2" type="button">Revoke access</button>
+      </details>
     </div>
   </section>
 </main>
@@ -126,11 +131,11 @@
   </div>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=7fe6ab08fd82"></script>
-<script src="js/core/adminerva-loader.js?v=7fe6ab08fd82"></script>
-<script defer src="js/core/adminerva-nav.js?v=7fe6ab08fd82"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=7fe6ab08fd82"></script>
-<script type="module" src="js/school-admin/class-record-oversight.mjs?v=20261126-historical-multi-class"></script>
+<script defer src="js/core/release-footer.js?v=b04b2f540c7f"></script>
+<script src="js/core/adminerva-loader.js?v=b04b2f540c7f"></script>
+<script defer src="js/core/adminerva-nav.js?v=b04b2f540c7f"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=b04b2f540c7f"></script>
+<script type="module" src="js/school-admin/class-record-oversight.mjs?v=20261130-one-click-custody"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

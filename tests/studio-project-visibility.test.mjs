@@ -17,7 +17,7 @@ test("one Task entry follows Projects, not an overlapping mobile/ribbon duplicat
   assert.doesNotMatch(ui,/studioRibbonTask|ribbonTaskButton/);
   assert.match(css,/#studioMobileTask:not\(\.hidden\)\{\s*display:inline-flex!important/);
   assert.match(css,/#studioMobileTask:focus-visible/);
-  assert.match(ui,/const taskAvailable=\(\)=>taskLink/);
+  assert.match(ui,/const taskAvailable=\(\)=>\{[\s\S]*?projectStudio\?\.getActiveProject/);
   assert.match(ui,/taskButton\?\.addEventListener\('click',\(\)=>showDrawer\('task'\)\)/);
 });
 
@@ -48,8 +48,99 @@ test("recovery never changes the original assessment or promotes a personal copy
 });
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
-  assert.match(html,/css\/playground-workspace\.css\?v=20261123-studio-task-history-1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261126-trace-6/);
-  assert.match(ui,/project-studio\.mjs\?v=20261126-trace-6/);
+  assert.match(html,/css\/playground-workspace\.css\?v=20261130-studio-workspace-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261130-studio-workspace-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261130-studio-workspace-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
+});
+
+
+test("task visibility follows active assignment and never the stale URL alone",()=>{
+  const start=ui.indexOf("  const taskAvailable=()=>{"),end=ui.indexOf("  const refreshTaskButton=",start);
+  assert.ok(start>=0&&end>start);
+  const run=new Function(`
+    let current=null,guestMode=false,practiceMode=false,briefProjectId=null;
+    const taskAssessmentId="assignment-a",projectStudio={getActiveProject:()=>current};
+    const taskAssigned={classList:{contains:()=>false}};
+    ${ui.slice(start,end)}
+    return {visible:taskAvailable,open:p=>current=p,guest:()=>guestMode=true,brief:id=>briefProjectId=id};
+  `)();
+  assert.equal(run.visible(),false);
+  run.open({id:"a",assessment:{assessmentId:"assignment-a"}});assert.equal(run.visible(),true);
+  run.open({id:"b",assessment:{assessmentId:"assignment-b"}});assert.equal(run.visible(),false);
+  run.open({id:"personal"});assert.equal(run.visible(),false);
+  run.brief("personal");assert.equal(run.visible(),true);
+  run.open({id:"other"});assert.equal(run.visible(),false);
+  run.guest();run.open({id:"a",assessment:{assessmentId:"assignment-a"}});assert.equal(run.visible(),false);
+});
+
+test("optional Design view respects explicit settings and preserves access to existing diagrams",()=>{
+  const start=projects.indexOf("  function projectDesignEnabled("),end=projects.indexOf("  function syncAssessmentCapabilities(",start);
+  assert.ok(start>=0&&end>start);
+  const enabled=new Function(projects.slice(start,end)+";return projectDesignEnabled;")();
+  assert.equal(enabled({template:"java-console",config:{}}),false);
+  assert.equal(enabled({template:"java-console",config:{design:true}}),true);
+  assert.equal(enabled({template:"java-console",design:{useCase:"flowchart TD"}}),true);
+  assert.equal(enabled({template:"java-information",config:{}}),true);
+  assert.equal(enabled({template:"java-information",config:{design:false},design:{useCase:"kept"}}),false);
+  assert.match(projects,/if\(chosen==="database"&&activeProject.config\?\.database!==true\)chosen="code"/);
+  assert.match(projects,/if\(chosen==="design"&&!projectDesignEnabled\(activeProject\)\)chosen="code"/);
+});
+
+test("primary command nodes move between desktop and mobile without cloning handlers",()=>{
+  const start=ui.indexOf("  const syncPrimaryPlacement=()=>{"),end=ui.indexOf("  const resize=()=>{",start);
+  assert.ok(start>=0&&end>start);
+  const run=new Function(`
+    let narrow=false,navHidden=false;
+    const primaryActions={parentElement:null},compact=()=>narrow;
+    const toolbar={dataset:{},appendChild:n=>n.parentElement=toolbar};
+    const toolsBar={classList:{contains:()=>navHidden},appendChild:n=>n.parentElement=toolsBar};
+    ${ui.slice(start,end)}
+    return {sync:syncPrimaryPlacement,narrow:v=>narrow=v,hide:v=>navHidden=v,
+      where:()=>primaryActions.parentElement===toolbar?"toolbar":"views",fallback:()=>toolbar.dataset.primaryFallback};
+  `)();
+  run.sync();assert.equal(run.where(),"views");
+  run.narrow(true);run.sync();assert.equal(run.where(),"toolbar");
+  run.narrow(false);run.hide(true);run.sync();assert.equal(run.fallback(),"true");
+  run.hide(false);run.sync();assert.equal(run.where(),"views");
+  for(const page of [html,read("guest-playground.html")]){
+    for(const id of ["saveProjectBtn","runBtn","autoSaveIndicator","studioPrimaryStop"])
+      assert.equal((page.match(new RegExp('id="'+id+'"','g'))||[]).length,1);
+  }
+});
+
+test("persistent Stop resolves the existing execution-specific cancellation action",()=>{
+  const start=ui.indexOf("  const stopTarget=()=>{"),end=ui.indexOf("  const refreshStop=()=>{",start);
+  assert.ok(start>=0&&end>start);
+  const run=new Function(`
+    let executionController=null;
+    const nodes=new Map();
+    const document={getElementById:id=>nodes.get(id)};
+    for(const id of ["cancelRunBtn","stopCheerpjBtn","stopDesktopBtn","studioQueueBanner","studioCancelQueueBtn"])
+      nodes.set(id,{id,hidden:true,classList:{contains:()=>nodes.get(id).hidden}});
+    ${ui.slice(start,end)}
+    return {target:()=>stopTarget()?.id||null,show:(id,show)=>nodes.get(id).hidden=!show,
+      batch:v=>executionController=v?{}:null};
+  `)();
+  assert.equal(run.target(),null);
+  run.show("studioQueueBanner",true);assert.equal(run.target(),"studioCancelQueueBtn");
+  run.show("stopDesktopBtn",true);assert.equal(run.target(),"stopDesktopBtn");
+  run.show("stopCheerpjBtn",true);assert.equal(run.target(),"stopCheerpjBtn");
+  run.batch(true);assert.equal(run.target(),"cancelRunBtn");
+  run.batch(false);run.show("stopCheerpjBtn",false);run.show("stopDesktopBtn",false);
+  run.show("studioQueueBanner",false);assert.equal(run.target(),null);
+});
+
+test("closed manual exam cannot submit through a reopened ordinary revision",()=>{
+  const source=read("js/student/studio-assessment-submit.mjs");
+  const start=source.indexOf("  function v4Allowed("),end=source.indexOf("  async function loadV4(",start);
+  const allowed=new Function(source.slice(start,end)+";return v4Allowed;")();
+  const choice={task:{manualOpenRequired:true,manualAccessState:"closed",windowStatus:"closed"},
+    status:{status:"reopened",revisionDueAt:Date.now()+60000}};
+  assert.equal(allowed(choice),false);
+  assert.equal(allowed({...choice,task:{...choice.task,manualAccessState:"open"}}),true);
+  assert.match(source,/activeBinding\(\)\?\.projectId!==dialogProjectId/);
+  assert.doesNotMatch(source,/adminervaSetStudioExamPolicy\?\./);
+  assert.match(ui,/if\(examRestrictionsActive\(\)\)return alert\('Import is unavailable/);
+  assert.match(projects,/if\(!canTransferCode\(\)\)return alert\("Submitted source restoration is unavailable/);
 });
