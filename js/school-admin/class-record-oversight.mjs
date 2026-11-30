@@ -424,18 +424,14 @@ originalSearchButton.addEventListener("click",()=>void(async()=>{
   }
   resetCustody();const generation=custodyGeneration;setCustodyBusy(true);
   originalSearchResults.replaceChildren();originalSearchStatus.textContent="Matching original grade evidence…";
+  let resolvedOriginal=null;
   try{
     if(exactId){
       const result=await scoped("inspect_legacy_custody_source",{assessmentId:exactId});
       if(generation!==custodyGeneration)return;
       renderExactOriginal(result);
       originalSearchStatus.textContent="Original assessment verified. Its saved grades and evidence remain unchanged.";
-      if(custodyOffering.value){
-        // The class has already been selected: continue into the existing
-        // verification instead of requiring another redundant click.
-        el("cro-legacy-section").value=result.originalSections?.length===1?result.originalSections[0]:"";
-        el("cro-legacy-find-classes").click();
-      }
+      resolvedOriginal=result;
     }else{
       const result=await scoped("find_legacy_custody_sources",{offeringId:custodyOffering.value,query});
       if(generation!==custodyGeneration)return;
@@ -446,6 +442,13 @@ originalSearchButton.addEventListener("click",()=>void(async()=>{
   }catch(error){
     if(generation===custodyGeneration)originalSearchStatus.textContent=error?.message||"Original grade-backed source search unavailable.";
   }finally{setCustodyBusy(false);}
+  if(resolvedOriginal&&generation===custodyGeneration&&custodyOffering.value){
+    // Continue only after re-enabling the matching action; disabled buttons
+    // cannot dispatch a click while the exact-ID lookup is still busy.
+    el("cro-legacy-section").value=resolvedOriginal.originalSections?.length===1?
+      resolvedOriginal.originalSections[0]:"";
+    el("cro-legacy-find-classes").click();
+  }
 })());
 originalSearch.addEventListener("keydown",event=>{
   if(event.key==="Enter"){event.preventDefault();originalSearchButton.click();}
