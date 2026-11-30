@@ -23,10 +23,15 @@ function activeLegacyStudent(data){
       String(data.status||"active").toLowerCase()
     );
 }
+// Legacy student document IDs were often email_section, not canonical IDs.
+// Preserve the exact document key; reject path separators and reserved IDs.
+function validLegacyStudentId(value){
+  return typeof value==="string"&&value.length>0&&value.length<=220&&
+    value.trim().length>0&&Buffer.byteLength(value,"utf8")<=1500&&
+    value!=="."&&value!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(value)&&!/^__.*__$/.test(value);
+}
 function cleanLegacyIds(value,maxRecords){
-  return [...new Set((Array.isArray(value)?value:[])
-    .map(item=>String(item||"").trim())
-    .filter(item=>/^[A-Za-z0-9_-]{1,128}$/.test(item)))].slice(0,maxRecords);
+  return [...new Set((Array.isArray(value)?value:[]).filter(validLegacyStudentId))].slice(0,maxRecords);
 }
 function cleanUids(value,currentUid){
   return [...new Set((Array.isArray(value)?value:[])
@@ -50,14 +55,14 @@ async function canonicalStudentIdentity({db,uid,schoolId}){
     return {invalid:true};
   return {personId,data};
 }
-async function recordsForIds({db,ids,maxRecords}){
+async function recordsForIds({db,ids,maxRecords,schoolId}){
   const clean=cleanLegacyIds(ids,maxRecords);
   if(!clean.length)return [];
   const docs=await db.getAll(...clean.map(id=>db.doc("students/"+id)));
-  return docs.filter(doc=>doc.exists&&activeLegacyStudent(doc.data()))
+  return docs.filter(doc=>doc.exists&&activeLegacyStudent(doc.data())&&(!doc.data().schoolId||doc.data().schoolId===schoolId))
     .map(doc=>({id:doc.id,data:doc.data()}));
 }
-async function recordsForEmails({db,emails,maxRecords}){
+async function recordsForEmails({db,emails,maxRecords,schoolId}){
   const unique=[...new Set(emails.map(normalizeEmail).filter(Boolean))];
   const found=new Map();
   for(const email of unique){
@@ -65,7 +70,7 @@ async function recordsForEmails({db,emails,maxRecords}){
     if(remaining<=0)break;
     const snap=await db.collection("students").where("email","==",email).limit(remaining).get();
     for(const doc of snap.docs){
-      if(activeLegacyStudent(doc.data()))found.set(doc.id,{id:doc.id,data:doc.data()});
+      if(validLegacyStudentId(doc.id)&&activeLegacyStudent(doc.data())&&(!doc.data().schoolId||doc.data().schoolId===schoolId))found.set(doc.id,{id:doc.id,data:doc.data()});
       if(found.size>=maxRecords)break;
     }
   }
@@ -87,19 +92,20 @@ async function historicalEmails({uids,resolveUser}){
   return [...new Set(emails)];
 }
 
-async function recordsForPreviousAccess({db,uids,maxRecords}){
+async function recordsForPreviousAccess({db,uids,maxRecords,schoolId}){
   const ids=[];
   for(const previousUid of uids){
     const access=await db.doc("student_access/"+previousUid).get();
     if(!access.exists)continue;
     const data=access.data()||{};
+    if(data.ownerUid&&data.ownerUid!==previousUid||data.schoolId&&data.schoolId!==schoolId)continue;
     for(const id of cleanLegacyIds(data.studentIds,maxRecords)){
       if(!ids.includes(id))ids.push(id);
       if(ids.length>=maxRecords)break;
     }
     if(ids.length>=maxRecords)break;
   }
-  return recordsForIds({db,ids,maxRecords});
+  return recordsForIds({db,ids,maxRecords,schoolId});
 }
 async function legacyStudentRecordsForAccount({
   db,uid,email,schoolId=SCHOOL_ID,maxRecords=50,resolveUser=null
@@ -111,16 +117,16 @@ async function legacyStudentRecordsForAccount({
 
   if(canonical){
     const direct=await recordsForIds({
-      db,ids:canonical.data.legacyStudentIds,maxRecords:bounded
+      db,ids:canonical.data.legacyStudentIds,maxRecords:bounded,schoolId
     });
     if(direct.length)return {source:"canonical_person",records:direct};
 
     const previousUids=cleanUids(canonical.data.previousAuthUids,uid);
     if(previousUids.length){
-      const projected=await recordsForPreviousAccess({db,uids:previousUids,maxRecords:bounded});
+      const projected=await recordsForPreviousAccess({db,uids:previousUids,maxRecords:bounded,schoolId});
       if(projected.length)return {source:"canonical_previous_access",records:projected};
       const emails=await historicalEmails({uids:previousUids,resolveUser});
-      const historical=await recordsForEmails({db,emails,maxRecords:bounded});
+      const historical=await recordsForEmails({db,emails,maxRecords:bounded,schoolId});
       if(historical.length)return {source:"canonical_account_history",records:historical};
       // Recovered identities fail closed. Do not accidentally bind a replacement
       // account's current email to a different legacy student row.
@@ -130,7 +136,7 @@ async function legacyStudentRecordsForAccount({
 
   const normalized=normalizeEmail(email);
   if(!normalized)return {source:canonical?"canonical_unmapped":"none",records:[]};
-  const records=await recordsForEmails({db,emails:[normalized],maxRecords:bounded});
+  const records=await recordsForEmails({db,emails:[normalized],maxRecords:bounded,schoolId});
   return {
     source:canonical?"canonical_email_fallback":"email_fallback",
     records
@@ -138,5 +144,5 @@ async function legacyStudentRecordsForAccount({
 }
 
 module.exports={
-  SCHOOL_ID,normalizeEmail,activeLegacyStudent,legacyStudentRecordsForAccount
+  SCHOOL_ID,normalizeEmail,activeLegacyStudent,validLegacyStudentId,legacyStudentRecordsForAccount
 };

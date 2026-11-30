@@ -106,19 +106,19 @@ export function codexPlanArgs(){
  const provider="model_providers.openai_chatgpt_plan.";
  return ["app-server","--listen","stdio://","-c",'model_provider="openai_chatgpt_plan"',...Object.entries({name:'"ChatGPT plan"',base_url:'"https://api.openai.com/v1"',env_key:'"ACCESS_TOKEN"',wire_api:'"responses"',requires_openai_auth:"false",supports_websockets:"false"}).flatMap(([k,v])=>["-c",provider+k+"="+v])];
 }
-function metadataDirectory(){
+export function metadataDirectory(){
  const dir=join(homedir(),".adminerva-agency");mkdirSync(dir,{recursive:true,mode:0o700});
  const stat=lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||process.platform!=="win32"&&(stat.mode&0o077)!==0)throw Error("Local registration directory must be private.");
  return dir;
 }
-function readMetadata(path){
+export function readMetadata(path){
  try{const stat=lstatSync(path);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536||process.platform!=="win32"&&(stat.mode&0o077)!==0)fail();return JSON.parse(readFileSync(path,"utf8"));}catch(e){if(e.code==="ENOENT")return null;throw e;}
 }
-function writeMetadata(path,data){
+export function writeMetadata(path,data){
  const temp=path+"."+randomUUID()+".tmp";
  try{writeFileSync(temp,JSON.stringify(data),{flag:"wx",mode:0o600});renameSync(temp,path);}finally{rmSync(temp,{force:true});}
 }
-async function receiveAuthorization(hostId,registration){
+export async function receiveAuthorization(hostId,registration){
  let attempt;
  const server=createServer();server.requestTimeout=10000;server.headersTimeout=10000;
  await new Promise((done,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",done);});
