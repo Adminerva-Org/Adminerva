@@ -273,6 +273,7 @@ service cloud.firestore {
     // Per-user diagnostics are server-owned; neither subjects nor school admins
     // may query or alter other accounts through browser Firestore privileges.
     match /platform_account_diagnostics/{record=**} { allow read, write: if false; }
+    match /platform_agency/{record=**} { allow read, write: if false; }
     match /provisioning_jobs/{record=**} { allow read, write: if false; }
     match /migration_runs/{record=**} { allow read, write: if false; }
     match /system_health/{record=**} { allow read, write: if false; }

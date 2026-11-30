@@ -234,6 +234,8 @@ const {createPlatformUserService}=require("./platform-users.js");
 exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService({db,auth:getAuth()}),{diagnosticsService:"platformUsers"}));
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
+const {createPlatformAgency}=require("./platform-agency.js");
+exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
 exports.platformNotificationDiagnostics=onDocumentCreated({
   document:"notifications/{uid}/items/{notificationId}",region:"asia-southeast1",maxInstances:2,concurrency:10
 },async event=>platformAccountDiagnostics.recordNotificationDelivered(event.params.uid,event.params.notificationId));
