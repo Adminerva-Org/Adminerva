@@ -19,6 +19,7 @@ const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGra
 const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
+const {findGradeBackedOriginalSources}=require("./school-legacy-source-discovery.js");
 const MAX_COLUMNS=80;
 const MAX_CLASS_SIZE=100;
 const MAX_SCORE=10000;
@@ -1332,69 +1333,36 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
           add("original_assessment",doc,data);
         }
       }
-      // The old Repository Management route listed all assessments and did
-      // not depend on ownerUid. Never silently grant that legacy-wide scope to
-      // Class Record, but inspect early, already-deployed records for an
-      // owner-reconciliation lead. Only this teacher's active assigned course
-      // may reveal minimal metadata from a verified original student cohort.
+      // Original October assessments can predate ownerUid, subject, deployments
+      // and other V4 fields. Discover exact original task IDs from saved
+      // historical grade rows belonging to this verified class cohort. Do not
+      // stop merely because unrelated teacher-owned assessments were found.
       let legacyRepositoryCandidates=[],legacyRepositoryDiagnostic="";
-      if(historicalAllowed&&
-         ![...found.values()].some(item=>item.sourceType==="original_assessment")){
-        const activeGrant=await grantRef.get();
-        if(activeGrant.exists&&activeGrant.data().schoolId===ctx.schoolId&&
-           activeGrant.data().teacherUid===ctx.uid&&
-           activeGrant.data().offeringId===offeringId&&
-           activeGrant.data().status==="active"){
-          const legacy=await db.collection("assessments").limit(501).get();
-          if(legacy.size>=501){
-            legacyRepositoryDiagnostic="Legacy Repository Management has more than 500 assessment records; a School Administrator must review the historical archive with pagination.";
-          }else{
-            const possible=legacy.docs.filter(doc=>{
-              const data=doc.data();
-              return data.ownerUid!==ctx.uid&&validOrigin(data,ctx.schoolId)&&
-                matchesAssessmentTitle(query,data.title)&&
-                legacyRepositoryDeploymentSections(data).length>0;
+      if(historicalAllowed&&teacher&&!ctx.platformOverride){
+        try{
+          const roster=await classRoster();
+          const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
+          const sources=await findGradeBackedOriginalSources({
+            db,schoolId:ctx.schoolId,titleQuery:query,identities,rosterSize:roster.length,
+            currentTeacherUid:ctx.uid
+          });
+          for(const source of sources.candidates){
+            if([...found.values()].some(item=>item.sourceType==="original_assessment"&&
+               item.taskId===source.assessmentId))continue;
+            const candidate=await exactCustodyCandidate({
+              db,schoolId:ctx.schoolId,assessmentId:source.assessmentId,
+              task:source.task,identities,rosterSize:roster.length
             });
-            if(possible.length){
-              const roster=await classRoster();
-              const identities=await resolveHistoricalRoster({
-                db,schoolId:ctx.schoolId,roster,resolveUsers
-              });
-              const originalSectionPeople=new Map();
-              const originalIds=[...identities.keys()];
-              for(let offset=0;offset<originalIds.length;offset+=100){
-                const ids=originalIds.slice(offset,offset+100);
-                const records=await db.getAll(...ids.map(id=>db.doc("students/"+id)));
-                records.forEach((doc,index)=>{
-                  if(!doc.exists)return;
-                  const data=doc.data(),section=String(data?.section||
-                    data?.sectionName||data?.classSection||"").trim()
-                    .toLocaleLowerCase("en").replace(/\s+/g," ");
-                  if(!section)return;
-                  if(!originalSectionPeople.has(section))
-                    originalSectionPeople.set(section,new Set());
-                  originalSectionPeople.get(section).add(identities.get(ids[index]));
-                });
-              }
-              for(const doc of possible){
-                const metadata=legacyRepositoryMetadataCandidate({
-                  task:doc.data(),schoolId:ctx.schoolId,titleQuery:query,
-                  originalSectionPeople,rosterSize:roster.length,
-                  currentTeacherUid:ctx.uid
-                });
-                if(!metadata)continue;
-                legacyRepositoryCandidates.push({
-                  assessmentId:doc.id,...metadata,
-                  status:"ownership_review_required",
-                  canLink:false,canGrade:false
-                });
-              }
-              legacyRepositoryCandidates.sort((a,b)=>a.title.localeCompare(b.title));
-              legacyRepositoryCandidates=legacyRepositoryCandidates.slice(0,15);
-              if(!legacyRepositoryCandidates.length)
-                legacyRepositoryDiagnostic="No owner-unverified original assessment could be verified against this class's preserved student identities. The assessment may use another original section or an earlier account, or its original record may be missing.";
-            }
+            if(candidate)legacyRepositoryCandidates.push(candidate);
           }
+          if(!legacyRepositoryCandidates.length){
+            legacyRepositoryDiagnostic=sources.missingOriginalCount?
+              "Verified older grade groups exist without their original assessment metadata. School Administration must reconcile original provenance; scores have not been erased.":
+              "No older unowned assessment was verified for this class. Confirm the exact source title, original learner identities and legacy school.";
+          }
+        }catch(error){
+          if(error instanceof TenantAccessError)legacyRepositoryDiagnostic=error.message;
+          else throw error;
         }
       }
       return {query:String(input.query).trim(),checked:counts,

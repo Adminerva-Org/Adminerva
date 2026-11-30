@@ -437,3 +437,77 @@ test("sectionless custody can discover exact earlier student receipt and activit
  receipt.revisionSha="invalid";
  assert.equal(await exactCustodyCandidate(input),null);
 });
+
+test("grade-backed search finds an ownerless original Mini PETA #1 despite other owned sources",async()=>{
+ const {findGradeBackedOriginalSources,matchesOriginalTitle,validHistoricalScore}=
+   require("../functions/school-legacy-source-discovery.js");
+ assert.equal(matchesOriginalTitle("Q3 Mini Peta 1","Q3 Mini PETA #1 — Mobile UI/XML"),true);
+ assert.equal(matchesOriginalTitle("Q3 Mini Peta 1","Q3 Mini PETA 10 — Another task"),false);
+ assert.equal(validHistoricalScore({score:0,maxScore:20}),true);
+ assert.equal(validHistoricalScore({score:null,maxScore:20}),false);
+ assert.equal(validHistoricalScore({score:true,maxScore:20}),false);
+ assert.equal(validHistoricalScore({score:21,maxScore:20}),false);
+ const originals=new Map([
+  ["legacy-mini-one",{title:"Q3 Mini PETA #1 — Mobile UI/XML",type:"Mini PETA",targetSections:[]}],
+  ["legacy-mini-ten",{title:"Q3 Mini PETA #10 — Another task"}],
+  ["legacy-private",{title:"Q3 Mini PETA #1 — Other teacher preparation",ownerUid:"private-teacher"}],
+  ["legacy-other-school",{title:"Q3 Mini PETA #1 — Foreign school",schoolId:"other-school"}]
+ ]);
+ const grades=[
+  {taskId:"legacy-mini-one",studentId:"s1",score:0,maxScore:20},
+  {taskId:"legacy-mini-one",studentId:"s2",score:18,maxScore:20},
+  {taskId:"legacy-mini-one",studentId:"s3",score:17,maxScore:20},
+  {taskId:"legacy-mini-ten",studentId:"s1",score:10,maxScore:20},
+  {taskId:"legacy-mini-ten",studentId:"s2",score:12,maxScore:20},
+  {taskId:"legacy-private",studentId:"s1",score:19,maxScore:20},
+  {taskId:"legacy-private",studentId:"s2",score:20,maxScore:20},
+  {taskId:"legacy-other-school",studentId:"s1",score:12,maxScore:20},
+  {taskId:"legacy-other-school",studentId:"s2",score:12,maxScore:20},
+  {taskId:"orphan-task",studentId:"s1",score:10,maxScore:20},
+  {taskId:"orphan-task",studentId:"s2",score:10,maxScore:20},
+  {taskId:"legacy-mini-one",studentId:"unverified-other-school-learner",score:20,maxScore:20},
+  {taskId:"legacy-mini-one",studentId:"s3",score:18,maxScore:20,schoolId:"foreign-school"}
+ ];
+ const db={
+   collection:name=>({where:(field,op,ids)=>{
+     assert.equal(name,"student_grades");assert.equal(field,"studentId");assert.equal(op,"in");
+     assert.ok(ids.length<=10);
+     return {limit:limit=>({get:async()=>{
+       const rows=grades.filter(data=>ids.includes(data.studentId)).slice(0,limit);
+       return {size:rows.length,docs:rows.map(data=>({data:()=>data}))};
+     }})};
+   }}),
+   doc:path=>({get:async()=>{
+     const data=originals.get(path.replace(/^assessments\//,""));
+     return {exists:!!data,data:()=>data};
+   }})
+ };
+ const identities=new Map([["s1","p1"],["s2","p2"],["s3","p3"]]);
+ const found=await findGradeBackedOriginalSources({db,schoolId,titleQuery:"Mini PETA 1",identities,rosterSize:6,currentTeacherUid:"teacher1"});
+ assert.deepEqual(found.candidates.map(row=>row.assessmentId),["legacy-mini-one"]);
+ assert.equal(found.candidates[0].verifiedPeople,3);
+ assert.equal(found.candidates[0].originalOwnerStatus,"owner_not_recorded");
+ assert.equal(found.missingOriginalCount,1);
+ assert.equal(found.candidates[0].task.ownerUid,undefined);
+ assert.equal((await findGradeBackedOriginalSources({db,schoolId,titleQuery:"Mini PETA 10",identities,rosterSize:6})).candidates[0].assessmentId,"legacy-mini-ten");
+ await assert.rejects(findGradeBackedOriginalSources({db,schoolId:"other-school",titleQuery:"Mini PETA 1",identities,rosterSize:6}));
+ const weak=await findGradeBackedOriginalSources({db,schoolId,titleQuery:"Mini PETA 1",identities:new Map([["s1","p1"]]),rosterSize:6});
+ assert.equal(weak.candidates.length,0,"one historical student cannot prove a six-learner cohort");
+});
+test("original grade-backed search is wired into both teacher Class Record and School Admin custody tools",()=>{
+ const {readFileSync}=require("node:fs");
+ const teacher=readFileSync("functions/school-class-record.js","utf8");
+ const admin=readFileSync("functions/school-class-record-admin.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ const html=readFileSync("school-class-records.html","utf8");
+ assert.match(teacher,/findGradeBackedOriginalSources\(/);
+ assert.match(teacher,/exactCustodyCandidate\(/);
+ assert.doesNotMatch(teacher,/!\[\.\.\.found\.values\(\)\]\.some\(item=>item\.sourceType==="original_assessment"\)\)/);
+ assert.match(admin,/input\.action==="find_legacy_custody_sources"/);
+ assert.match(admin,/ctx\.platformOverride/);
+ assert.match(admin,/input\.action==="approve_legacy_custody"&&teacherUid===ctx\.uid/);
+ assert.doesNotMatch(admin,/anchor\.primaryTeacherUid===ctx\.uid\|\|/);
+ assert.match(ui,/find_legacy_custody_sources/);
+ assert.match(html,/id="cro-legacy-search-title"/);
+ assert.match(html,/id="cro-legacy-search-results"/);
+});
