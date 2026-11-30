@@ -259,7 +259,7 @@ async function resolveHistoricalRoster({db,schoolId,roster,resolveUsers}){
  * The original grade publication flag is never changed.
  */
 async function historicalPublishedGrades({db,schoolId,offeringId,offering,columns,roster,resolveUsers,
-  diagnosticRows=null,viewerUid="",acceptSavedLegacy=false}){
+  diagnosticRows=null,viewerUid="",acceptSavedLegacy=false,reportPrivatePresence=false}){
   const linked=columns.filter(c=>c.kind==="assessment"&&c.assessmentSource===HISTORICAL_SOURCE);
   if(!linked.length||schoolId!==SCHOOL_ID)return [];
   const students=await resolveHistoricalRoster({db,schoolId,roster,resolveUsers});
@@ -297,11 +297,26 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
       for(const state of states.values())state.status="source_unavailable";
       finish();continue;
     }
-    const pairs=[...students.entries()],matches=new Map(),ambiguous=new Set(),missing=[],primaryPeople=new Set();
+    // Class Record authorization does not depend on recovering original
+    // per-student custody. Read original grades only for granted identities.
+    // A verified class teacher may record an independent school score for
+    // a missing/ungoverned original without accessing that original.
+    const grantedIds=delegated?new Set(delegation.data().verifiedLegacyStudentIds):null;
+    const pairs=[...students.entries()].filter(([id])=>!grantedIds||grantedIds.has(id));
+    if(reportPrivatePresence&&grantedIds){
+      const grantedPeople=new Set(pairs.map(([,personId])=>personId));
+      for(const personId of mappedPeople)if(!grantedPeople.has(personId)&&states.has(personId))
+        states.get(personId).status="outside_custody";
+    }
+    const matches=new Map(),ambiguous=new Set(),missing=[],primaryPeople=new Set();
     const showDraft=Array.isArray(diagnosticRows)&&
       (viewerUid===originalOwnerUid(original)||delegated&&viewerUid===mapping.ownerUid);
     const assess=async (data,studentId,personId)=>{
-      if(delegated&&!delegation.data().verifiedLegacyStudentIds.includes(studentId))return;
+      if(delegated&&!delegation.data().verifiedLegacyStudentIds.includes(studentId)){
+        const state=states.get(personId);
+        if(reportPrivatePresence&&state?.status==="missing_grade")state.status="outside_custody";
+        return;
+      }
       const state=states.get(personId);
       if(!state)return;
       if(data?.taskId!==column.taskId||data?.studentId!==studentId||(data.schoolId&&data.schoolId!==schoolId)){
@@ -390,14 +405,32 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
       }else if(acceptSavedLegacy===true&&savedEligible){
         state.status=Math.abs(grade.total-Number(column.maxPoints))<0.0001?"legacy_accepted":"maximum_mismatch";
         output.push({...grade,legacyAccepted:true});
-      }else if(showDraft){
+      }else if(showDraft||reportPrivatePresence){
         state.status=!savedEligible?"unresolved_points":Math.abs(grade.total-Number(column.maxPoints))<0.0001?"private_draft":"maximum_mismatch";
-        if(state.status==="private_draft"){state.awarded=grade.awarded;state.total=grade.total;}
+        if(showDraft&&state.status==="private_draft"){state.awarded=grade.awarded;state.total=grade.total;}
       }
     }
     finish();
   }
   return output;
 }
-module.exports={HISTORICAL_SOURCE,validOrigin,historicalSubjectMatches,historicalSections,historicalMapping,verifiedHistoricalSectionMapping,mappingMatches,projectedGrade,
+// Manual historical scores are a school-person/assessment-column fallback,
+// never an original receipt or a replacement for a recovered original result.
+function historicalManualEligible(diagnostic){
+  return ["identity_unmapped","missing_grade","outside_custody"].includes(diagnostic?.status);
+}
+function historicalManualScore({column,personId,schoolId,offeringId,record,diagnostic,original}){
+  if(!column||column.archived===true||column.kind!=="assessment"||column.assessmentSource!==HISTORICAL_SOURCE||
+     !historicalManualEligible(diagnostic)||original||
+     !record||record.scoreBasis!=="historical_manual"||record.schoolId!==schoolId||
+     record.offeringId!==offeringId||record.columnId!==column.columnId||
+     record.personId!==personId||record.assessmentId!==column.taskId||
+     typeof record.score!=="number"||!Number.isFinite(record.score)||record.score<0||
+     record.score>Number(column.maxPoints)||record.maxPoints!==Number(column.maxPoints)||
+     !Number.isSafeInteger(record.revision)||record.revision<1)return null;
+  return {sourceType:HISTORICAL_SOURCE,taskId:column.taskId,personId,
+    awarded:record.score,total:record.maxPoints,revision:record.revision,
+    publishedAt:ms(record.updatedAt),historicalManual:true};
+}
+module.exports={historicalManualEligible,historicalManualScore,HISTORICAL_SOURCE,validOrigin,historicalSubjectMatches,historicalSections,historicalMapping,verifiedHistoricalSectionMapping,mappingMatches,projectedGrade,
   readOfficialClassRoster,resolveHistoricalRoster,historicalPublishedGrades,legacySavedScoreEligible};

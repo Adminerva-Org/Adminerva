@@ -6,7 +6,9 @@ const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
 const PAIR_MS=5*60*1000,RUN_MS=60*1000,WORKSPACE_MS=120*1000;
 const REVIEW_MS=180000,REVIEW_MODEL="gpt-6.2-sol";
 const REVIEW_PHASES=["request_initiated","response_open","output_received"];
-const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000;
+const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000,VM_ENROLL_MS=30*24*60*60*1000;
+const vmMatches=(row,credential,time)=>row?.enrollmentId===credential.taskId&&matches(row,credential)&&row.revoked!==true&&time<row.expiresAt;
+function vmView(row,time,uid){return !row||row.actorUid!==uid?null:{enrolled:row.revoked!==true&&time<row.expiresAt,online:row.revoked!==true&&time<row.expiresAt&&Number.isFinite(row.lastSeen)&&time-row.lastSeen<RUNNER_FRESH_MS,expiresAt:row.expiresAt,lastSeen:row.lastSeen||null};}
 const runnerMatches=(row,credential,time)=>row?.sessionId===credential.taskId&&matches(row,credential)&&row.stopped!==true&&time<row.expiresAt;
 const runnerConnected=(row,time)=>row?.stopped!==true&&time<row?.expiresAt&&typeof row.lastSeen==="number"&&time-row.lastSeen<RUNNER_FRESH_MS;
 function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null,runtimeKind:row.runtimeKind||"local",pendingTaskIds:(row.pending||[]).map(entry=>entry.id),waveObjectiveId:row.waveObjectiveId||null,waveOutcome:row.waveOutcome||null};}
@@ -70,21 +72,31 @@ function writeWorkerRevision({tx,db,ref,task,next,action,actorUid,authoritySourc
  tx.create(db.collection("platform_audit").doc(),{actorUid,authoritySource,action:"agency_"+action,taskId:ref.id,revision:next.revision,createdAt:FieldValue.serverTimestamp()});
 }
 function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
- const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner");
+ const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner"),vm=db.doc("platform_agency/private_vm");
  return async request=>{
    const input=request.data||{},action=input.action;
    if(["runner_poll","runner_disconnect"].includes(action)){
-     const credential=parseCredential(input.credential),initial=(await runner.get()).data();
-     if(!runnerMatches(initial,credential,now()))deny("permission-denied","Runner session ended. Connect again.");
+     const credential=parseCredential(input.credential),service=input.runtimeKind==="private_vm_service",initial=(await (service?vm:runner).get()).data();
+     if(!(service?vmMatches(initial,credential,now()):runnerMatches(initial,credential,now())))deny("permission-denied","Runner session ended. Connect again.");
      let user;try{user=await resolveUser(initial.actorUid);}catch{deny("permission-denied","Runner authority unavailable.");}
      if(!user||user.uid!==initial.actorUid||user.disabled||!user.emailVerified)deny("permission-denied","Runner authority unavailable.");
      const authority=await platformAuthority({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
      if(!authority.platformAdmin)deny("permission-denied","Runner authority unavailable.");
      return db.runTransaction(async tx=>{
-       const [rs,ctl,admin]=await Promise.all([tx.get(runner),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid))]);
+       const [rs,ctl,admin,vs]=await Promise.all([tx.get(runner),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid)),...(service?[tx.get(vm)]:[])]);
        if(authority.authoritySource==="platform_admin_grant"&&(!admin.exists||admin.data().status!=="active"||admin.data().role!=="platform_admin"))deny("permission-denied","Runner authority unavailable.");
        const row=rs.data(),time=now();
-       if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid||(row.runtimeKind||"local")!==(input.runtimeKind||"local"))deny("permission-denied","Runner session ended.");
+       if(service){
+         const enrolled=vs.data();
+         if(!vmMatches(enrolled,credential,time)||enrolled.actorUid!==authority.uid)deny("permission-denied","Private VM enrollment ended.");
+         const active=row?.enrollmentId===enrolled.enrollmentId&&row.actorUid===authority.uid&&row.runtimeKind==="private_vm_service"&&row.stopped!==true&&time<row.expiresAt;
+         if(!active){
+           if(action==="runner_poll")tx.update(vm,{lastSeen:time});
+           return {state:"standby"};
+         }
+         // Defer heartbeat write until after reads below, to retain Firestore's
+         // all-reads-before-writes transaction rule. Active liveness uses runner.
+       }else if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid||(row.runtimeKind||"local")!==(input.runtimeKind||"local"))deny("permission-denied","Runner session ended.");
        if(action==="runner_disconnect"){
          tx.update(runner,{stopped:true,lastSeen:time,pending:[],waveOutcome:row.pending?.length?"stopped":row.waveOutcome||null});
          tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_disconnect",createdAt:FieldValue.serverTimestamp()});
@@ -161,7 +173,9 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        if(state!=="paired"||w.expiresAt-time<duration)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
        next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+duration)}};
      }else if(action==="start_review"){
-       if(w.runnerId){const rs=await tx.get(runner),row=rs.data();if(row?.sessionId!==w.runnerId||row.actorUid!==authority.uid||row.stopped===true||time>=row.expiresAt)deny("failed-precondition","Connected runner session ended.");}
+       if(w.runnerId){const rs=await tx.get(runner),row=rs.data();if(row?.sessionId!==w.runnerId||row.actorUid!==authority.uid||row.stopped===true||time>=row.expiresAt)deny("failed-precondition","Connected runner session ended.");
+         if(row.runtimeKind==="private_vm_service"){const vs=await tx.get(vm),enrolled=vs.data();if(enrolled?.enrollmentId!==row.enrollmentId||enrolled.actorUid!==authority.uid||enrolled.revoked===true||time>=enrolled.expiresAt)deny("failed-precondition","Private VM enrollment ended.");}
+       }
        if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<115000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
        next={...task,worker:{...w,reviewStartedAt:time}};
      }else if(action==="review_progress"){
@@ -191,4 +205,4 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
    });
  };
 }
-module.exports={RUNNER_MS,RUNNER_FRESH_MS,runnerConnected,runnerView,PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
+module.exports={VM_ENROLL_MS,vmView,RUNNER_MS,RUNNER_FRESH_MS,runnerConnected,runnerView,PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};

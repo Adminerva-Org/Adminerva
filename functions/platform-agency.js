@@ -1,7 +1,7 @@
 "use strict";
 const {createHash,randomUUID}=require("node:crypto");
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const {RUNNER_MS,runnerConnected,runnerView,PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const {VM_ENROLL_MS,vmView,RUNNER_MS,runnerConnected,runnerView,PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -144,7 +144,7 @@ async function readPublicContext(fetchImpl=fetch){
  const open=prs.slice(0,15).filter(row=>Number.isSafeInteger(row?.number)&&row.number>0&&typeof row.title==="string").map(row=>"#"+row.number+(row.draft?" [draft]":"")+" "+cleanText(row.title).replace(/\s+/g," ").slice(0,105));
  return {mainSha:sha,planUrl:"https://github.com/Adminerva-Org/Adminerva/blob/"+sha+"/docs/adminerva-school-os-master-plan.md",excerpt:cleanText(priorities.join("\n")+"\n\nImmediate actions (bounded excerpts; not full plan):\n"+immediate).slice(0,3200),openPRs:open,limitations:"Up to 15 recently updated open PRs, selected plan headings and immediate actions only. Not source inspection, live logs, ownership verification or complete audit evidence."};
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true,missionWave:true,privateVmRuntime:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true,missionWave:true,privateVmRuntime:true,privateVmService:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -202,7 +202,7 @@ function transition(task,input,verifiedEvidence=null){
 }
 function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
  const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks");
- const control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner");
+ const control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner"),vm=db.doc("platform_agency/private_vm");
  return async request=>{
    const authority=await platformAuthority({db,request});
    if(!authority.platformAdmin)deny("permission-denied","System Administrator access is required.");
@@ -211,8 +211,8 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    if(action==="list"){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
-     const [page,ctl,rs]=await Promise.all([q.get(),control.get(),runner.get()]);
-     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,runner:runnerView(rs.data(),now(),authority.uid),observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+     const [page,ctl,rs,vs]=await Promise.all([q.get(),control.get(),runner.get(),vm.get()]);
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,runner:runnerView(rs.data(),now(),authority.uid),privateVm:vmView(vs.data(),now(),authority.uid),observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
    }
    if(action==="set_pause"){
      if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");
@@ -222,6 +222,31 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        tx.set(control,{paused:input.paused,revision:revision+1,updatedAt:FieldValue.serverTimestamp()},{merge:true});
        tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:input.paused?"agency_pause":"agency_resume",revision:revision+1,createdAt:FieldValue.serverTimestamp()});
        return {paused:input.paused,revision:revision+1};
+     });
+   }
+   if(["vm_enroll","vm_revoke","vm_activate"].includes(action)){
+     if(action!=="vm_revoke"&&input.planOnly!==true)deny("invalid-argument","Confirm plan-only usage.");
+     const enrollmentId=randomUUID(),credential=makeCredential(enrollmentId);
+     return db.runTransaction(async tx=>{
+       const [vs,rs,ctl]=await Promise.all([tx.get(vm),tx.get(runner),tx.get(control)]),enrolled=vs.data(),row=rs.data(),time=now();
+       if(action==="vm_enroll"){
+         if(enrolled&&enrolled.revoked!==true&&time<enrolled.expiresAt)deny("failed-precondition","Revoke the existing private VM enrollment first.");
+         tx.set(vm,{enrollmentId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,expiresAt:time+VM_ENROLL_MS,lastSeen:null,revoked:false});
+       }else{
+         if(!enrolled||enrolled.actorUid!==authority.uid)deny("permission-denied","Only the enrolling administrator may manage this private VM.");
+         if(action==="vm_revoke"){
+           tx.update(vm,{revoked:true});
+           if(row?.enrollmentId===enrolled.enrollmentId)tx.update(runner,{stopped:true,pending:[],waveOutcome:"stopped"});
+         }else{
+           const view=vmView(enrolled,time,authority.uid);
+           if(!view?.online||enrolled.expiresAt-time<RUNNER_MS)deny("failed-precondition","Private VM is offline or enrollment is expiring.");
+           if(ctl.data()?.paused===true||(ctl.data()?.openHandoffs||[]).length)deny("failed-precondition","Resume handoffs and resolve existing reservations first.");
+           if(row&&row.stopped!==true&&time<row.expiresAt)deny("failed-precondition","Stop the existing execution session first.");
+           tx.set(runner,{sessionId:randomUUID(),enrollmentId:enrolled.enrollmentId,actorUid:authority.uid,runtimeKind:"private_vm_service",expiresAt:time+RUNNER_MS,lastSeen:enrolled.lastSeen,stopped:false,taskId:null,pending:[],waveObjectiveId:null,waveOutcome:null});
+         }
+       }
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,createdAt:FieldValue.serverTimestamp()});
+       return action==="vm_enroll"?{credential:credential.token,kind:"vm_enrollment",expiresAt:time+VM_ENROLL_MS}:{state:action==="vm_revoke"?"revoked":"activated"};
      });
    }
    if(["runner_pair","runner_stop"].includes(action)){

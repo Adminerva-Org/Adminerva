@@ -445,7 +445,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
          const personId=identities.get(row.studentId),person=rosterPeople.get(personId);
          if(person){
            represented.add(personId);
-           row.studentName=person.name;row.officialRosterMember=true;
+           row.studentName=person.name;row.officialRosterMember=true;row.officialPersonId=personId;
          }else row.officialRosterMember=false;
        }
        let missing=0,unresolved=0,outsideCustody=0;
@@ -459,7 +459,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
          missing++;
          // No grade or submission ID is attached to a roster-only row.
          results.push({studentUid:"roster:"+person.personId,studentName:person.name,
-           rosterOnly:true,officialRosterMember:true,rosterStatus,
+           rosterOnly:true,officialRosterMember:true,officialPersonId:person.personId,rosterStatus,
            section:custody.grant.originalSection||"",status:"roster_only",
            evidenceId:null,hasSubmission:false,gradeStatus:null,awarded:null});
        }

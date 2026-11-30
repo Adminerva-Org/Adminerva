@@ -7,8 +7,8 @@ import {homedir} from "node:os";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {spawnSync} from "node:child_process";
-import {exchange,receiveAuthorization,metadataDirectory,readMetadata,writeMetadata,refreshPlanSession,modelCatalog,revoke,runConnectedSession} from "./agency-chatgpt.mjs";
-import {hiddenPrompt} from "./agency-worker.mjs";
+import {exchange,receiveAuthorization,metadataDirectory,readMetadata,writeMetadata,refreshPlanSession,modelCatalog,revoke,runConnectedSession,executePairedReview} from "./agency-chatgpt.mjs";
+import {hiddenPrompt,callWorker} from "./agency-worker.mjs";
 const HOST=/^urn:uuid:[a-f0-9-]{36}$/,CLIENT=/^oaiapp_[a-zA-Z0-9_-]{1,160}$/,SUB=/^[a-zA-Z0-9_-]{43}$/,LABEL=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
 const CAP=/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i;
 const LIMIT=65536;
@@ -75,8 +75,31 @@ async function transfer(label,alias){
    closeSync(fd);rmSync(lock,{force:true});
  }
 }
+// Standby polling does not contact the model provider. A new execution
+// window and reviewed prompt are required in Headquarters before dispatch.
+export async function runPrivateVmService({credential,session,refresh,call=callWorker,catalog=modelCatalog,run=executePairedReview,signal,sleep=ms=>new Promise(done=>setTimeout(done,ms)),log=console.log}){
+ if(!CAP.test(credential))fail();
+ let current=session;
+ const command=action=>call({action,credential,runtimeKind:"private_vm_service"});
+ try{
+   while(!signal?.aborted){
+     const reply=await command("runner_poll");
+     if(signal?.aborted)break;
+     if(reply.state==="assignment"){
+       if(!CAP.test(reply.credential||""))fail();
+       // Refresh only when a task was actually granted. No automatic retry.
+       current=await refresh(current);const models=await catalog(current);
+       const receipt=await run(current,models,{credential:reply.credential,call,approve:async()=>true,signal});
+       log("Private VM assignment receipt: "+receipt.outcome);
+       if(receipt.outcome!=="completed")break;
+     }else if(reply.state==="attention")break;
+     else if(!["standby","idle","busy","paused"].includes(reply.state))throw Error("Unexpected VM state.");
+     await sleep(reply.state==="standby"?45000:15000);
+   }
+ }finally{try{await command("runner_disconnect");}catch{}}
+}
 async function vm(mode){
- const dir=privateDirectory(join(homedir(),".adminerva-agency-vm")),lock=join(dir,"runtime.lock"),fd=openSync(lock,"wx",0o600),hostPath=join(dir,"host.json"),tokenPath=join(dir,"session.json");
+ const dir=privateDirectory(join(homedir(),".adminerva-agency-vm")),lock=join(dir,"runtime.lock"),fd=openSync(lock,"wx",0o600),hostPath=join(dir,"host.json"),tokenPath=join(dir,"session.json"),enrollPath=join(dir,"enrollment.json");
  try{
    let host=readPrivate(hostPath);
    if(!host){if(mode!=="--init")fail();host={hostId:"urn:uuid:"+randomUUID()};writePrivate(hostPath,host);}
@@ -86,9 +109,11 @@ async function vm(mode){
      if(readPrivate(tokenPath))throw Error("VM already has a session; sign out before replacing it.");
      const bundle=importBundle(await readBundle(),host.hostId);writePrivate(tokenPath,bundle);console.log("IMPORTED");return;
    }
+   if(mode==="--enroll-service"){if(!readPrivate(tokenPath))throw Error("Complete provider authorization first.");const credential=await hiddenPrompt();if(!CAP.test(credential))fail();writePrivate(enrollPath,{credential});console.log("Private VM enrollment saved. Start the private user service.");return;}
+   if(mode==="--clear-enrollment"){rmSync(enrollPath,{force:true});console.log("Local enrollment removed. Revoke enrollment in Headquarters as well.");return;}
    const stored=readPrivate(tokenPath);
    if(mode==="--signout"){
-     if(!stored){console.log("No VM session saved.");return;}
+     rmSync(enrollPath,{force:true});if(!stored){console.log("No VM session saved.");return;}
      const {session}=importBundle(stored,host.hostId);
      const confirmed=await revoke(session.tokens,session.identity.clientId);rmSync(tokenPath,{force:true});
      console.log(confirmed?"VM session revoked and cleared.":"VM credentials cleared; remote revocation not confirmed. Disconnect the app in ChatGPT Settings.");return;
@@ -102,6 +127,11 @@ async function vm(mode){
      }
      return next;
    };
+   if(mode==="--service"){
+     const enrollment=readPrivate(enrollPath);if(!CAP.test(enrollment?.credential||""))throw Error("Enroll private VM first.");
+     const cancel=new AbortController(),stop=()=>cancel.abort();process.once("SIGINT",stop);process.once("SIGTERM",stop);
+     try{await runPrivateVmService({credential:enrollment.credential,session:current,refresh,signal:cancel.signal});}finally{process.removeListener("SIGINT",stop);process.removeListener("SIGTERM",stop);}return;
+   }
    // Renew once before model catalog; subsequent refreshes persist atomically.
    current=await refresh(current);const models=await modelCatalog(current);
    console.log("Private VM ready. Connect worker in Headquarters and paste its session credential here. Only approved read-only tasks and waves; no paid fallback. Session expires after at most eight hours.");
@@ -115,8 +145,8 @@ async function vm(mode){
 async function main(){
  const args=process.argv.slice(2),mode=args[0];
  if(mode==="--transfer"&&args.length===4&&args[3]==="--confirm-plan-only")return transfer(args[1],args[2]);
- if(["--init","--import","--signout"].includes(mode)&&args.length===1)return vm(mode);
- if(mode==="--run"&&args.length===2&&args[1]==="--confirm-plan-only")return vm(mode);
+ if(["--init","--import","--signout","--enroll-service","--clear-enrollment"].includes(mode)&&args.length===1)return vm(mode);
+ if(["--run","--service"].includes(mode)&&args.length===2&&args[1]==="--confirm-plan-only")return vm(mode);
  throw Error("Use the private VM authorization runbook.");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(()=>{console.error("Private VM operation stopped. No automatic retry. Check the private VM runbook and Headquarters; never share credentials.");process.exitCode=1;});

@@ -4,7 +4,7 @@ import {generateKeyPairSync,sign,createHash} from "node:crypto";
 import {mkdtempSync,rmSync,chmodSync,symlinkSync,lstatSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {privateDirectory,readPrivate,writePrivate,protectedSession,importBundle,sshArgs} from "../scripts/agency-cloud-worker.mjs";
+import {privateDirectory,readPrivate,writePrivate,protectedSession,importBundle,sshArgs,runPrivateVmService} from "../scripts/agency-cloud-worker.mjs";
 import {runReadOnlyPilot,runReadOnlyReview,PILOT_MODEL,PILOT_PROMPT} from "../scripts/agency-inference.mjs";
 import {runConnectedSession,refreshPlanSession,executePairedReview,makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
 const hostId="urn:uuid:12345678-1234-4234-8234-123456789abc",clientId="oaiapp_fixture",now=1700000000000;
@@ -175,4 +175,10 @@ test("private VM session files are owner-only, atomic and reject links or permis
    const link=join(dir,"link.json");symlinkSync(path,link);assert.throws(()=>readPrivate(link));
    chmodSync(dir,0o755);assert.throws(()=>privateDirectory(dir));
  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test("private VM service uses no provider on standby and stops on failed receipt without retry",async()=>{
+ const cap="12345678-1234-4234-8234-123456789abc.12345678-1234-4234-8234-123456789abc."+"a".repeat(43);let polls=0,refreshes=0,models=0,runs=0,stops=0;
+ await runPrivateVmService({credential:cap,session:{},sleep:async()=>{},log:()=>{},call:async x=>{assert.equal(x.runtimeKind,"private_vm_service");if(x.action==="runner_disconnect"){stops++;return {state:"standby"};}return ++polls===1?{state:"standby"}:{state:"assignment",credential:cap};},refresh:async s=>{refreshes++;return s;},catalog:async()=>{models++;return [];},run:async()=>{runs++;return {outcome:"quota_or_rate_limit"};}});
+ assert.deepEqual([polls,refreshes,models,runs,stops],[2,1,1,1,1]);
 });

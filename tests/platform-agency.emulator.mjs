@@ -231,3 +231,27 @@ test("private VM pairing uses the same bounded runner authority and rejects mism
  const list=await call({action:"list"});assert.equal(list.runner.runtimeKind,"private_vm");assert.equal(list.runner.connected,true);
  assert.equal((await workerCall({action:"runner_disconnect",credential:pair.credential,runtimeKind:"private_vm"})).state,"stopped");
 });
+
+test("enrolled private VM is standby until browser activation, no recurring pairing, revocation stops starts",async()=>{
+ const enrolled=await call({action:"vm_enroll",planOnly:true});
+ assert.equal(enrolled.kind,"vm_enrollment");
+ const poll=()=>workerCall({action:"runner_poll",credential:enrolled.credential,runtimeKind:"private_vm_service"});
+ await assert.rejects(call({action:"vm_activate",planOnly:true}),{code:"failed-precondition"});
+ assert.equal((await poll()).state,"standby");
+ let list=await call({action:"list"});assert.equal(list.privateVm.online,true);assert.ok(!JSON.stringify(list).includes(enrolled.credential));
+ await call({action:"vm_activate",planOnly:true});
+ assert.equal((await poll()).state,"idle");
+ const id=await create(["docs"]);await call({action:"runner_queue",id,expectedRevision:1,prompt:"Public fixture",sanitized:true,planOnly:true});
+ const grant=await poll(),claim=await workerCall({action:"claim",credential:grant.credential,expectedKind:"plan_review"});
+ await call({action:"vm_revoke"});
+ await assert.rejects(workerCall({action:"start_review",credential:grant.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await assert.rejects(poll(),{code:"permission-denied"});
+ list=await call({action:"list"});assert.equal(list.privateVm.enrolled,false);assert.equal(list.runner.stopped,true);
+});
+test("private VM can activate a new execution window after expiry without transferring provider credentials again",async()=>{
+ const enrolled=await call({action:"vm_enroll",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:enrolled.credential,runtimeKind:"private_vm_service"});
+ await poll();await call({action:"vm_activate",planOnly:true});await poll();
+ clock+=8*60*60*1000+1;assert.equal((await poll()).state,"standby");
+ await call({action:"vm_activate",planOnly:true});assert.equal((await poll()).state,"idle");
+ assert.equal((await call({action:"list"})).runner.runtimeKind,"private_vm_service");
+});
