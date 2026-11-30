@@ -20,3 +20,10 @@ test('routes grading and student submissions to different pages',()=>{
   assert.equal(previewDestination('grade'),'student-assessments.html');
   assert.equal(previewDestination('issue'),'issues.html');
 });
+
+test('preserves canonical school notification deep links rather than sending every alert to Reports',()=>{
+ for(const page of ["teacher-assessment-library.html","reclaim-inbox.html","people-access.html","student-playground.html","school-gradebook.html","student-subject.html","teacher-classroom.html"]){
+  const target=page+"?schoolId=school_a&classId=class_b";
+  assert.equal(notificationTarget(target),target);
+ }
+});

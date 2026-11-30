@@ -20,7 +20,7 @@ test("school pilot has its own identity, storage, signed package and no public u
  assert.equal(pilot.mac.hardenedRuntime,true);
  assert.equal(pilot.mac.notarize,true);
  assert.equal(pilot.publish,null);
- for(const file of ["native-auth-protocol.cjs","native-handoff-client.cjs","preload-auth-dev.cjs","session-partition.cjs"]){
+ for(const file of ["native-auth-protocol.cjs","native-handoff-client.cjs","preload-auth-dev.cjs","session-partition.cjs","desktop-badge.cjs"]){
   assert.ok(pilot.files.includes(file));
   assert.ok(!preview.build.files.includes(file));
  }

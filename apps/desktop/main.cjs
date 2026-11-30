@@ -5,7 +5,7 @@
  * Sign-in requires a dedicated pilot package or an unpackaged development flag,
  * plus an independently enabled backend. No Companion permissions are included.
  */
-const {app,BrowserWindow,shell,Menu,dialog,ipcMain}=require("electron");
+const {app,BrowserWindow,shell,Menu,dialog,ipcMain,nativeImage}=require("electron");
 const path=require("node:path");
 const {APP_ORIGIN,APP_PREFIX,START_URL,classifyNavigation}=require("./navigation-policy.cjs");
 // Only the dedicated pilot package has this build-time metadata. Environment
@@ -33,6 +33,7 @@ const {PUBLIC_PARTITION,schoolUserPartition}=AUTH_SIGNIN?
  require("./session-partition.cjs"):
  {PUBLIC_PARTITION:"persist:adminerva-public-preview",schoolUserPartition:null};
 const LOGIN_BOOTSTRAP=APP_ORIGIN+APP_PREFIX+"desktop-session.html";
+const badge=PILOT_SIGNIN?require("./desktop-badge.cjs").createDesktopBadge({app,nativeImage,platform:process.platform}):null;
 app.enableSandbox();
 const {checkUpdateStatus,DOWNLOAD_CENTER_URL}=require("./update-check.cjs");
 let checking=false,installRequested=false;
@@ -164,10 +165,16 @@ ipcMain.handle("adminerva:confirm-signin",(event,uid)=>{
  allowPrivate=true;
  return true;
 });
+ipcMain.handle("adminerva:notification-badge",(event,uid,count)=>{
+ // Only the confirmed current account's top-level workspace may project a count.
+ if(!badge||!allowPrivate||!pendingUid||uid!==pendingUid||!officialRenderer(event)||currentBootstrap(event.sender))return false;
+ return badge.set(activeWindow,count);
+});
 ipcMain.handle("adminerva:session-ended",event=>{
  // This is a revoke-only message. The renderer cannot request native login,
  // credentials, role elevation, capture, or access to another school.
  if(!officialRenderer(event))return false;
+ badge?.clear();
  const hadSession=allowPrivate;
  const hadUnfinishedBootstrap=currentBootstrap(event.sender);
  allowPrivate=false;
@@ -286,6 +293,8 @@ function setupMenu(){
   {label:"Adminerva",submenu:[
    {label:"Connect school account…",click:()=>void startDesktopSignIn()},
    {label:"Cancel pending sign-in",click:()=>{
+    if(allowPrivate)return; // never invalidate an admitted account from a cancel-pairing action
+    badge?.clear();
     ++pairingSequence;
     pairingBusy=false;
     if(pendingPairing)void sendHandoff("cancel",pendingPairing).catch(()=>{});
@@ -320,6 +329,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  contents.on("did-start-navigation",details=>{
   if(!currentWindow(contents))return;
   if(details.isMainFrame&&!details.isSameDocument){
+   badge?.clear();
    // A reload after the token was consumed must not restore an abandoned grant.
    if(tokenConsumedForBootstrap){pendingUid=null;pendingToken=null;}
    tokenConsumedForBootstrap=false;
@@ -343,6 +353,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
    if(allowPrivate||accountUid){
     // An auth guard can send a revoked session to login. Do not leave the
     // previous account visible or pair from its persistent recovery partition.
+    badge?.clear();
     allowPrivate=false;tokenConsumedForBootstrap=false;pendingToken=null;pendingUid=null;
     ++pairingSequence;pairingBusy=false;
     returnToGuest();
@@ -360,6 +371,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  contents.once("did-finish-load",()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
  win.on("closed",()=>{
   if(activeWindow!==win)return;
+  badge?.clear();
   ++pairingSequence;pairingBusy=false;
   const abandoned=pendingPairing;
   pendingPairing=null;pendingToken=null;pendingUid=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;
@@ -373,6 +385,8 @@ app.on("web-contents-created",(_event,contents)=>{
 });
 app.whenReady().then(()=>{
  if(!singleInstance)return;
+ badge?.clear();
+ if(PILOT_SIGNIN)app.on("before-quit",()=>badge?.clear());
  createWindow();
  if(AUTH_SIGNIN)setupMenu();else installAppMenu();
  app.on("activate",()=>{if(!installRequested&&(!activeWindow||activeWindow.isDestroyed()))createWindow();});

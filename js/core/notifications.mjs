@@ -2,14 +2,15 @@ import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
 import { auth, db } from "./firebase-core.js?v=1.3.0";
-import {notificationTarget,previewDestination} from "./notification-routing.mjs?v=1.3.8";
+import {notificationTarget,previewDestination} from "./notification-routing.mjs?v=20261201-school-routes";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
 import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=1.3.8";
 import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4.19";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, setDoc, serverTimestamp } from "./teaching-firestore.mjs?v=1.3.2";
 
-let listenEpoch=0,pushEpoch=0;
+let listenEpoch=0,pushEpoch=0,roleReady=false;
+import {publishNativeUnreadBadge} from "./native-notification-badge.mjs";
 const state = { user:null, notifications:[], issues:[], submissions:[], gradingAlerts:[], history:[], unsubscribe:[], read:new Set(), filter:"all", search:"", muted:new Set(), errors:new Set(), open:false, pushState:null };
 const isAdmin = () => staffRole(state.user)==="admin";
 const isTeacher = () => staffRole(state.user)==="teacher";
@@ -77,6 +78,7 @@ function collectionItems(){
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
   const items=collectionItems(),count=unreadNotificationCount(items,state.muted,state.read);
+  publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:roleReady?count:0});
   badge.textContent=count>99?"99+":String(count);
   badge.classList.toggle("hidden",count===0);
   el("av-alert-toggle").setAttribute("aria-label",count+" unread notifications");
@@ -167,6 +169,7 @@ async function markAllRead(){
 }
 async function listen(user){
   const current=++listenEpoch;
+  roleReady=false;
   state.unsubscribe.forEach(stop=>stop());state.unsubscribe=[];
   state.user=user;state.notifications=[];state.issues=[];state.submissions=[];state.gradingAlerts=[];state.releases=[];state.pushState=null;state.history=user?localHistory():[];
   const active=()=>current===listenEpoch&&state.user?.uid===user?.uid;
@@ -180,6 +183,7 @@ async function listen(user){
   if(!user)return;
   await resolveStaffRole(user);
   if(current!==listenEpoch||state.user?.uid!==user.uid)return;
+  roleReady=true;render();
   const settingsLink=el("av-alert-preferences-link");
   if(settingsLink)settingsLink.href=(staffRole(user)?"settings.html":"student-settings.html")+"#notifications";
   void refreshReleases();
@@ -232,7 +236,7 @@ async function refreshPushPrompt(){
   const prompt=el("av-push-prompt"),button=el("av-enable-push-device"),message=el("av-push-prompt-text");
   if(!prompt||!state.user){if(prompt)prompt.classList.add("hidden");return;}
   try{
-    const module=await import("./push-notifications.mjs?v=1.3.7");
+    const module=await import("./push-notifications.mjs?v=20261201-native-push-guard");
     if(!active())return;
     const [device,prefs]=await Promise.all([module.getDevicePushState(),module.getPushPreferences(uid)]);
     if(!active())return;
@@ -291,7 +295,7 @@ export function mountNotificationCenter(){
   pushButton.addEventListener("click",async()=>{
     pushButton.disabled=true;pushButton.textContent="Enabling…";
     try{
-      const module=await import("./push-notifications.mjs?v=1.3.7");
+      const module=await import("./push-notifications.mjs?v=20261201-native-push-guard");
       await module.enableDevicePush({requestPermission:true});
     }catch(error){pushText.textContent=error.message;}
     finally{pushButton.disabled=false;void refreshPushPrompt();}

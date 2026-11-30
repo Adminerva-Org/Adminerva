@@ -7,6 +7,7 @@ const descriptor=Object.freeze({
  protocol:1,
  shellVersion:"0.1.1",
  capabilities:Object.freeze([]),
+ setNotificationBadge:(uid,count)=>ipcRenderer.invoke("adminerva:notification-badge",uid,count),
  consumeSignInToken:()=>ipcRenderer.invoke("adminerva:consume-signin-token"),
  confirmSignIn:uid=>ipcRenderer.invoke("adminerva:confirm-signin",uid),
  reportSignedOut:()=>ipcRenderer.invoke("adminerva:session-ended")

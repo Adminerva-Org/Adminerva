@@ -364,7 +364,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261124-account-diagnostics-1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261201-native-badge-1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=998a21d2d890")
@@ -425,7 +425,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }, true);
   import("./site-updates.mjs?v=1.3.0").then(module => module.mountSiteUpdates())
     .catch(error => console.warn("Site update checks unavailable:", error));
-  import("./push-notifications.mjs?v=1.4.1").then(module => module.startPushSync())
+  import("./push-notifications.mjs?v=20261201-native-push-guard").then(module => module.startPushSync())
     .catch(error => console.warn("Device notification sync unavailable:", error));
 
   root.addEventListener("click", async event => {
@@ -449,7 +449,7 @@ document.addEventListener("DOMContentLoaded", () => {
         import("https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js"),
         import("./connection-cache.mjs?v=1.3.0").then(module => module.clearConnectionPreferences())
       ]);
-      try{const push=await import("./push-notifications.mjs?v=1.4.1");await push.departPushAccount();}catch{}
+      try{const push=await import("./push-notifications.mjs?v=20261201-native-push-guard");await push.departPushAccount();}catch{}
       await signOut(getAuth());
       try { for (const key of ["Adminerva_Role", "Adminerva_Mock_Role", "Adminerva_Impersonate"]) localStorage.removeItem(key); } catch { /* Account is already signed out. */ }
       const desktopBridge=window.adminervaClient;

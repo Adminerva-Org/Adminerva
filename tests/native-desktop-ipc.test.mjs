@@ -31,6 +31,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
   constructor(options){this.options=options;this.webContents=new FakeWebContents();this._closed=false;this._hidden=false;this.handlers=new Map();windows.push(this);}
   on(name,handler){this.handlers.set(name,handler);events.set("window:"+name,handler);}
   async loadURL(url){this.webContents.url=url;}
+  setOverlayIcon(icon,description){this.overlay=icon;this.overlayDescription=description;}
   show(){this._hidden=false;}
   hide(){this._hidden=true;}
   close(){this._closed=true;this.handlers.get("closed")?.();}
@@ -41,6 +42,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
  const mock={
   app:{isPackaged:packaged,getPath:()=>"/test-app-data",getVersion:()=>"0.2.0",setPath(){},requestSingleInstanceLock(){return true;},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
   BrowserWindow:FakeWindow,
+  nativeImage:{createFromBitmap:()=>({synthetic:true})},
   shell:{async openExternal(url){browserUrls.push(url);if(browserFails)throw Error("Browser unavailable");}},
   Menu:{buildFromTemplate:items=>items,setApplicationMenu:items=>{menu=items;}},
   dialog:{async showMessageBox(_window,options){dialogs.push(options);return {response:0};}},
@@ -340,4 +342,29 @@ test("closing a guest during redemption cancels the flow and ignores late creden
  assert.equal(h.windows.length,1);
  assert.equal(h.read("pendingToken"),null);
  assert.equal(h.read("allowPrivate"),false);
+});
+
+test("desktop notification badge is restricted to the confirmed current UID and cleared on sign-out",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"badge-student"});
+ const set=h.ipc.get("adminerva:notification-badge");
+ assert.equal(set(h.top,"badge-student",3),false);
+ await h.read("startDesktopSignIn()");
+ const win=h.windows.at(-1),event={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+ assert.ok(h.ipc.get("adminerva:consume-signin-token")(event));
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(event,"badge-student"),true);
+ assert.equal(set(event,"badge-student",3),false);
+ win.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";
+ assert.equal(set({...event,senderFrame:{}},"badge-student",3),false);
+ assert.equal(set(event,"other-student",3),false);
+ assert.equal(set(event,"badge-student",100),false);
+ assert.equal(set(event,"badge-student",3),true);
+ assert.ok(win.overlay);
+ assert.equal(win.overlayDescription,"Unread Adminerva notifications");
+ assert.equal(set(event,"badge-student",0),true);assert.equal(win.overlay,null);
+ assert.equal(set(event,"badge-student",5),true);
+ await h.ipc.get("adminerva:session-ended")(event);
+ assert.equal(win.overlay,null);
+ assert.equal(set(event,"badge-student",5),false);
+ const preview=await bootDesktop({packaged:true});
+ assert.equal(preview.ipc.get("adminerva:notification-badge")(preview.top,"badge-student",1),false);
 });

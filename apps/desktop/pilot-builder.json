@@ -15,7 +15,8 @@
     "preload-auth-dev.cjs",
     "native-auth-protocol.cjs",
     "native-handoff-client.cjs",
-    "session-partition.cjs"
+    "session-partition.cjs",
+    "desktop-badge.cjs"
   ],
   "win": {
     "target": "nsis",
