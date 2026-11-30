@@ -1021,3 +1021,33 @@ html[data-adminerva-experience="full"] main[data-home-experience="admin"] a[data
   }
   html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{height:60px}
 }
+
+
+/* Keep directory and workflow actions usable with or without landmark art.
+   Explicit layouts also keep the operational shortcuts usable if utility CSS is late. */
+main[data-home-experience="admin"] .avx-operations-workflow>ol{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));
+  gap:.75rem;list-style:none;padding:0;margin:1rem 0 0;
+}
+main[data-home-experience="admin"] .avx-operations-workflow li>a{
+  display:inline-flex;align-items:center;min-height:44px;max-width:100%;
+  overflow-wrap:anywhere;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:.75rem;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid>a{
+  display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:76px;
+  padding:.75rem;overflow-wrap:anywhere;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.flex:last-child{
+  display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .75rem;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.flex:last-child>a{
+  display:inline-flex;align-items:center;min-height:44px;max-width:100%;
+  padding:.25rem 0;overflow-wrap:anywhere;
+}
+main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"] a:focus-visible,
+main[data-home-experience="admin"] .avx-operations-workflow a:focus-visible{
+  outline:2px solid #0e7490;outline-offset:3px;border-radius:.25rem;
+}
