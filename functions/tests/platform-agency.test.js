@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks}=require("../platform-agency.js");
+const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks,readPublicContext}=require("../platform-agency.js");
 const task={revision:1,status:"queued",role:"engineer",brief:"Public repo fix"};
 test("manual handoff requires explicit sanitization, no paid execution",()=>{
  assert.equal(policy.additionalAiBudgetPhp,0);assert.equal(policy.automaticExecution,false);
@@ -100,4 +100,16 @@ test("objective template has six stable distinct tasks, ordered prerequisites an
  assert.ok(rows.every(row=>row.task.fileScopes.length===0&&row.task.brief.length<=3000&&row.task.title.length<=120));
  assert.throws(()=>objectiveTasks({...input,sanitized:false},id),{code:"invalid-argument"});
  assert.throws(()=>objectiveTasks({...input,brief:"private\u0000"},id),{code:"invalid-argument"});
+});
+
+test("review context uses only fixed public endpoints, pins main and returns bounded excerpts",async()=>{
+ const sha="a".repeat(40),calls=[];
+ const data=await readPublicContext(async(url,opts)=>{
+  calls.push(url);assert.equal(opts.redirect,"error");
+  if(url.endsWith("/branches/main"))return new Response(JSON.stringify({commit:{sha}}));
+  if(url.includes("raw.githubusercontent.com")){assert.ok(url.includes(sha));return new Response("# Adminerva School OS — Master Development Plan\n### Priority 1 — SIS\n## 12. Immediate next actions\n- Verify grade integrity\n");}
+  if(url.includes("/pulls?"))return new Response(JSON.stringify([{number:21,title:"Public task",draft:true,body:"DO NOT EXPORT"}]));
+  throw Error("Unexpected endpoint");
+ });
+ assert.equal(calls.length,3);assert.equal(data.mainSha,sha);assert.match(data.excerpt,/grade integrity/);assert.deepEqual(data.openPRs,["#21 [draft] Public task"]);assert.ok(!JSON.stringify(data).includes("DO NOT EXPORT"));
 });

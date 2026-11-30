@@ -31,7 +31,7 @@ async function readDiagnosticBody(body){
 const safeText=s=>s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,"");
 export async function runReadOnlyPilot(session,catalog,options={}){return runReadOnlyReview(session,catalog,PILOT_PROMPT,options);}
 export async function runReadOnlyReview(session,catalog,prompt,{confirm=false,fetchImpl=fetch,signal}={}){
- if(typeof prompt!=="string"||!prompt.trim()||prompt.length>6000)throw error("invalid_prompt");
+ if(typeof prompt!=="string"||!prompt.trim()||prompt.length>12000)throw error("invalid_prompt");
  if(confirm!==true)throw error("operator_confirmation_required");
  if(!session?.planScope||typeof session.tokens?.access_token!=="string"||!session.tokens.access_token)throw error("authorization");
  if(!Array.isArray(catalog)||!catalog.some(m=>m.slug===PILOT_MODEL))throw error("model_unavailable");

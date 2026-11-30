@@ -34,7 +34,7 @@ function workerState(w,now){
 }
 function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function reviewPrompt(value){
- if(typeof value!=="string"||!value.trim()||value.length>6000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value))deny("invalid-argument","Provide a sanitized review prompt (up to 6000 characters).");
+ if(typeof value!=="string"||!value.trim()||value.length>12000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value))deny("invalid-argument","Provide a sanitized review prompt (up to 12000 characters).");
  return value.trim();
 }
 const promptHash=value=>createHash("sha256").update(value,"utf8").digest("hex");

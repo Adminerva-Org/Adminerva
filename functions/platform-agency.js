@@ -121,6 +121,29 @@ function objectiveTasks(input,root){
      role,priority:importance,fileScopes:[],dependencies:deps.map(d=>objectiveTaskId(root,d))}
  }));
 }
+// Fixed public repository context only, with an immutable plan revision.
+// Never fetch user-selected URLs, PR bodies, logs, private files or school data.
+async function readPublicContext(fetchImpl=fetch){
+ const api="https://api.github.com/repos/Adminerva-Org/Adminerva";
+ async function get(url,max){
+   const response=await fetchImpl(url,{headers:{Accept:"application/vnd.github+json"},redirect:"error",signal:AbortSignal.timeout(8000)});
+   if(!response.ok)deny("unavailable","Public repository context unavailable; do not assume current evidence.");
+   const reader=response.body?.getReader();if(!reader)deny("unavailable","Public repository response unavailable.");
+   const decoder=new TextDecoder();let size=0,out="";
+   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)deny("resource-exhausted","Public repository response exceeded context limit.");out+=decoder.decode(value,{stream:true});}return out+decoder.decode();}finally{try{await reader.cancel();}catch{}}
+ }
+ const branch=JSON.parse(await get(api+"/branches/main",65536)),sha=branch.commit?.sha;
+ if(typeof sha!=="string"||!/^[a-f0-9]{40}$/.test(sha))deny("unavailable","Current main revision unavailable.");
+ const [plan,prText]=await Promise.all([get("https://raw.githubusercontent.com/Adminerva-Org/Adminerva/"+sha+"/docs/adminerva-school-os-master-plan.md",524288),get(api+"/pulls?state=open&per_page=15&sort=updated&direction=desc",524288)]);
+ const prs=JSON.parse(prText);if(!Array.isArray(prs)||!plan.startsWith("# Adminerva School OS"))deny("unavailable","Public planning context invalid.");
+ const cleanText=v=>String(v).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,"");
+ const lines=plan.split("\n"),priorities=lines.filter(l=>/^### Priority [0-9]\b/.test(l)).slice(0,10);
+ const next=lines.findIndex(l=>/^## 12\. Immediate next actions/.test(l));
+ if(!priorities.length||next<0)deny("unavailable","Canonical plan headings unavailable.");
+ const immediate=lines.slice(next+1).filter(l=>l.trim()).slice(0,8).map(l=>cleanText(l).slice(0,450)).join("\n");
+ const open=prs.slice(0,15).filter(row=>Number.isSafeInteger(row?.number)&&row.number>0&&typeof row.title==="string").map(row=>"#"+row.number+(row.draft?" [draft]":"")+" "+cleanText(row.title).replace(/\s+/g," ").slice(0,105));
+ return {mainSha:sha,planUrl:"https://github.com/Adminerva-Org/Adminerva/blob/"+sha+"/docs/adminerva-school-os-master-plan.md",excerpt:cleanText(priorities.join("\n")+"\n\nImmediate actions (bounded excerpts; not full plan):\n"+immediate).slice(0,3200),openPRs:open,limitations:"Up to 15 recently updated open PRs, selected plan headings and immediate actions only. Not source inspection, live logs, ownership verification or complete audit evidence."};
+}
 const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
@@ -184,6 +207,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    const authority=await platformAuthority({db,request});
    if(!authority.platformAdmin)deny("permission-denied","System Administrator access is required.");
    const input=request.data||{}, action=input.action;
+   if(action==="review_context")return readPublicContext(fetchImpl);
    if(action==="list"){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
@@ -333,4 +357,4 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    });
  };
 }
-module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks};
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks,readPublicContext};

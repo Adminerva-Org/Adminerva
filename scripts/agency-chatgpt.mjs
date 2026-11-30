@@ -156,7 +156,7 @@ async function confirmPrompt(prompt,deadline){
 export async function executePairedReview(session,models,{credential,call=callWorker,approve=confirmPrompt,run=runReadOnlyReview,signal,now=Date.now}={}){
  if(!session?.planScope||!models.some(m=>m.slug===PILOT_MODEL))throw Error("Plan permission or review model unavailable. No task claimed.");
  const claim=await call({action:"claim",credential,expectedKind:"plan_review"});
- if(claim.state!=="claimed"||claim.kind!=="plan_review"||claim.model!==PILOT_MODEL||claim.additionalAiBudgetPhp!==0||typeof claim.prompt!=="string"||claim.prompt.length>6000||createHash("sha256").update(claim.prompt,"utf8").digest("hex")!==claim.promptHash||!Number.isSafeInteger(claim.runDeadline))throw Error("Unexpected review grant; no inference started. Refresh Headquarters.");
+ if(claim.state!=="claimed"||claim.kind!=="plan_review"||claim.model!==PILOT_MODEL||claim.additionalAiBudgetPhp!==0||typeof claim.prompt!=="string"||claim.prompt.length>12000||createHash("sha256").update(claim.prompt,"utf8").digest("hex")!==claim.promptHash||!Number.isSafeInteger(claim.runDeadline))throw Error("Unexpected review grant; no inference started. Refresh Headquarters.");
  const start=now(),receipt={outcome:"declined",promptHash:claim.promptHash,model:PILOT_MODEL,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:0};
  const allowed=["quota_or_rate_limit","authorization","billing_blocked","provider_unavailable","provider_failed","unsupported_capability","cancelled","timeout","connection_or_protocol_failure","model_unavailable","output_limit","invalid_stream","incomplete","unexpected_tool","stream_limit"];
  if(await approve(claim.prompt,claim.runDeadline)&&!signal?.aborted){
