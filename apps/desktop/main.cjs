@@ -15,7 +15,11 @@ const PILOT_SIGNIN=app.isPackaged&&require("./package.json").adminervaBuildChann
 const AUTH_SIGNIN=DEV_SIGNIN||PILOT_SIGNIN;
 const APP_TITLE=PILOT_SIGNIN?"Adminerva — Desktop School Pilot":"Adminerva — Desktop Public Preview";
 // Separate the pilot cache from unsigned public previews on this OS account.
-if(PILOT_SIGNIN)app.setPath("userData",path.join(app.getPath("appData"),"Adminerva Desktop School Pilot"));
+if(PILOT_SIGNIN){
+ const userData=path.join(app.getPath("appData"),"Adminerva Desktop School Pilot");
+ require("node:fs").mkdirSync(userData,{recursive:true});
+ app.setPath("userData",userData);
+}
 const generatePairing=AUTH_SIGNIN?require("./native-auth-protocol.cjs").generatePairing:null;
 const sendHandoff=AUTH_SIGNIN?require("./native-handoff-client.cjs").sendHandoff:null;
 const {PUBLIC_PARTITION,schoolUserPartition}=AUTH_SIGNIN?
@@ -25,6 +29,11 @@ const LOGIN_BOOTSTRAP=APP_ORIGIN+APP_PREFIX+"desktop-session.html";
 app.enableSandbox();
 const {checkUpdateStatus,DOWNLOAD_CENTER_URL}=require("./update-check.cjs");
 let checking=false;
+function desktopUpdateReadiness(){
+ if(allowPrivate||pendingToken||pendingUid||pairingBusy||pendingPairing||tokenConsumedForBootstrap)return "school-session";
+ if(BrowserWindow.getAllWindows().some(win=>win!==activeWindow&&!win.isDestroyed()))return "recovery-window";
+ return "ready";
+}
 async function showUpdateStatus(){
  if(checking)return;
  const win=BrowserWindow.getFocusedWindow()||BrowserWindow.getAllWindows()[0];
@@ -32,7 +41,12 @@ async function showUpdateStatus(){
  checking=true;
  try{
   if(PILOT_SIGNIN){
-   await dialog.showMessageBox(win,{type:"info",title:"Adminerva — Check for updates",message:"School pilot v"+app.getVersion(),detail:"The pilot has no automatic update channel yet. Only install the next signed package provided by your pilot administrator. Finish all school work and sign out before updating.",buttons:["Close"]});
+   const readiness=desktopUpdateReadiness();
+   await dialog.showMessageBox(win,{type:"info",title:"Adminerva — Check for updates",
+    message:readiness==="ready"?"School pilot v"+app.getVersion():"Finish the current session before updating",
+    detail:readiness==="recovery-window"?"An earlier workspace has not finished closing. Preserve its local work before restarting or replacing this application.":
+     readiness==="school-session"?"Finish all Studio saves and examinations, cancel any pending authorization, and sign out before installing an update.":
+     "The pilot has no automatic update channel yet. Only install the next signed package provided by your pilot administrator.",buttons:["Close"]});
    return;
   }
   const platform=process.platform==="win32"?"windows":
@@ -72,6 +86,7 @@ function installAppMenu(){
 let activeWindow=null;
 let pendingPairing=null;
 let pendingToken=null;
+let pendingUid=null;
 let allowPrivate=false;
 let pairingSequence=0;
 let pairingBusy=false;
@@ -102,15 +117,15 @@ function currentBootstrap(sender){
 }
 ipcMain.handle("adminerva:consume-signin-token",event=>{
  if(!AUTH_SIGNIN||!currentBootstrap(event.sender)||
-    event.senderFrame!==event.sender.mainFrame||tokenConsumedForBootstrap)return null;
+    event.senderFrame!==event.sender.mainFrame||tokenConsumedForBootstrap||!pendingUid)return null;
  const token=pendingToken;
  pendingToken=null;
  if(typeof token==="string")tokenConsumedForBootstrap=true;
  return typeof token==="string"?token:null;
 });
-ipcMain.handle("adminerva:confirm-signin",event=>{
+ipcMain.handle("adminerva:confirm-signin",(event,uid)=>{
  if(!AUTH_SIGNIN||!currentBootstrap(event.sender)||
-    event.senderFrame!==event.sender.mainFrame||!tokenConsumedForBootstrap)return false;
+    event.senderFrame!==event.sender.mainFrame||!tokenConsumedForBootstrap||!pendingUid||uid!==pendingUid)return false;
  tokenConsumedForBootstrap=false;
  allowPrivate=true;
  return true;
@@ -123,7 +138,7 @@ ipcMain.handle("adminerva:session-ended",event=>{
  const hadUnfinishedBootstrap=currentBootstrap(event.sender);
  allowPrivate=false;
  tokenConsumedForBootstrap=false;
- pendingToken=null;
+ pendingToken=null;pendingUid=null;
  ++pairingSequence;
  pairingBusy=false;
  const pairing=pendingPairing;
@@ -147,6 +162,10 @@ function navigation(target){
 async function startDesktopSignIn(){
  if(!AUTH_SIGNIN||!activeWindow||activeWindow.isDestroyed()||pairingBusy)return;
  if(currentBootstrap(activeWindow.webContents))return;
+ if(desktopUpdateReadiness()==="recovery-window"){
+  void dialog.showMessageBox(activeWindow,{type:"warning",title:"Previous workspace is still closing",message:"Finish recovering the previous workspace before signing in again.",buttons:["OK"]}).catch(()=>{});
+  return;
+ }
  if(allowPrivate){
   // Do not switch school accounts while Studio might contain unsynced code
   // or an active teacher-controlled assessment; use the canonical safe
@@ -162,7 +181,7 @@ async function startDesktopSignIn(){
  const sequence=++pairingSequence;
  pairingBusy=true;
  pendingPairing=null;
- pendingToken=null;
+ pendingToken=null;pendingUid=null;
  tokenConsumedForBootstrap=false;
  const pairing=generatePairing();
  try{
@@ -190,6 +209,7 @@ async function startDesktopSignIn(){
     // handoff into a single trusted desktop-session.html main frame.
     if(sequence!==pairingSequence)return;
     pendingToken=response.customToken;
+    pendingUid=response.uid;
     pendingPairing=null;
     // The authenticated account receives its own persistent draft namespace.
     // No other student can inherit that namespace through the guest preview.
@@ -228,7 +248,7 @@ function setupMenu(){
     ++pairingSequence;
     pairingBusy=false;
     if(pendingPairing)void sendHandoff("cancel",pendingPairing).catch(()=>{});
-    pendingPairing=null;pendingToken=null;tokenConsumedForBootstrap=false;
+    pendingPairing=null;pendingToken=null;pendingUid=null;tokenConsumedForBootstrap=false;
     if(activeWindow&&currentBootstrap(activeWindow.webContents))returnToGuest();
    }},
    {label:"Check for updates…",click:()=>void showUpdateStatus()},
@@ -257,8 +277,11 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  // leaves the protected one-shot Firebase bootstrap. A canceled flow cannot
  // later grant private navigation through a stale IPC confirmation.
  contents.on("did-start-navigation",details=>{
-  if(details.isMainFrame&&!details.isSameDocument)
+  if(details.isMainFrame&&!details.isSameDocument){
+   // A reload after the token was consumed must not restore an abandoned grant.
+   if(tokenConsumedForBootstrap){pendingUid=null;pendingToken=null;}
    tokenConsumedForBootstrap=false;
+  }
  });
  // No camera, microphone, desktop capture, notifications or other OS access.
  ses.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
@@ -278,7 +301,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
    if(allowPrivate||accountUid){
     // An auth guard can send a revoked session to login. Do not leave the
     // previous account visible or pair from its persistent recovery partition.
-    allowPrivate=false;tokenConsumedForBootstrap=false;pendingToken=null;
+    allowPrivate=false;tokenConsumedForBootstrap=false;pendingToken=null;pendingUid=null;
     ++pairingSequence;pairingBusy=false;
     returnToGuest();
    }else void startDesktopSignIn();
@@ -293,7 +316,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  contents.on("will-redirect",details=>{if(details.isMainFrame!==false)guardNavigation(details);});
  win.on("page-title-updated",event=>event.preventDefault());
  contents.once("did-finish-load",()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
- win.on("closed",()=>{if(activeWindow===win){++pairingSequence;pairingBusy=false;pendingPairing=null;pendingToken=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;}});
+ win.on("closed",()=>{if(activeWindow===win){++pairingSequence;pairingBusy=false;pendingPairing=null;pendingToken=null;pendingUid=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;}});
  void win.loadURL(initialUrl).catch(()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
  return win;
 }

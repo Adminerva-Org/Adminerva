@@ -8,7 +8,7 @@ const descriptor=Object.freeze({
  shellVersion:"0.1.1",
  capabilities:Object.freeze([]),
  consumeSignInToken:()=>ipcRenderer.invoke("adminerva:consume-signin-token"),
- confirmSignIn:()=>ipcRenderer.invoke("adminerva:confirm-signin"),
+ confirmSignIn:uid=>ipcRenderer.invoke("adminerva:confirm-signin",uid),
  reportSignedOut:()=>ipcRenderer.invoke("adminerva:session-ended")
 });
 contextBridge.exposeInMainWorld("adminervaClient",descriptor);

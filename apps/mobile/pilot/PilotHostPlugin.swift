@@ -187,6 +187,7 @@ private final class MobileGrantProbe: NSObject, WKNavigationDelegate {
     private let origin = URL(string: "https://adminerva-isolation.invalid")!
     private let url = URL(string: "https://adminerva-isolation.invalid/grant.html")!
     private let uid = "synthetic-grant-account"
+    private let workspaceURL = URL(string: "https://adminerva-isolation.invalid/workspace.html")!
     private var view: WKWebView?
     private var grantBridge: MobileGrantBridge?
     private var done = false
@@ -203,6 +204,8 @@ private final class MobileGrantProbe: NSObject, WKNavigationDelegate {
             config.websiteDataStore = WKWebsiteDataStore(forIdentifier: try MobileAccountProfile.identifier(uid))
             let gate = MobileGrantBridge(origin: origin, bootstrap: url, uid: uid, grant: UUID().uuidString, ttl: 15, onClose: {})
             config.userContentController.addScriptMessageHandler(gate, contentWorld: .page, name: "AdminervaGrantTransport")
+            let script = try MobileBridgeScript.make(["kind": "ios", "channel": "engineering-test", "version": "0.2.0", "uid": uid, "origin": origin.absoluteString, "prefix": "/", "bootstrap": url.absoluteString])
+            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             let webView = WKWebView(frame: .zero, configuration: config)
             gate.view = webView
             grantBridge = gate; view = webView
@@ -213,19 +216,36 @@ private final class MobileGrantProbe: NSObject, WKNavigationDelegate {
         } catch { finish("failed") }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard !done, !started, webView === view, webView.url == url else { return }
+        guard !done, webView === view else { return }
+        if webView.url == workspaceURL {
+            Task { @MainActor [weak self] in
+                do {
+                    let value = try await webView.callAsyncJavaScript("const d=window.adminervaClient; return Boolean(d&&d.accountUid===\'synthetic-grant-account\'&&!d.consumeSignInGrant&&!d.confirmSignIn&&await d.reportSignedOut());", arguments: [:], in: nil, contentWorld: .page)
+                    self?.finish((value as? Bool) == true && self?.grantBridge?.closed == true ? "passed" : "failed")
+                } catch { self?.finish("failed") }
+            }
+            return
+        }
+        guard !started, webView.url == url else { return }
         started = true
         let script = """
-        const send=(action,uid)=>window.webkit.messageHandlers.AdminervaGrantTransport.postMessage({action,uid:uid||''});
-        const d=await send('describe'),early=await send('confirm',d.uid),g=await send('consume'),again=await send('consume'),wrong=await send('confirm','wrong-account'),yes=await send('confirm',d.uid),replay=await send('confirm',d.uid),revoke=await send('revoke'),after=await send('describe');
-        return Boolean(d.uid==='synthetic-grant-account'&&g.uid===d.uid&&typeof g['custom'+'Token']==='string'&&g['custom'+'Token'].length>=32&&!early.accepted&&!again.uid&&!wrong.accepted&&yes.accepted===true&&!replay.accepted&&revoke.accepted===true&&!after.uid);
+        const d=window.adminervaClient;
+        const early=await d.confirmSignIn(d.accountUid),g=await d.consumeSignInGrant(),again=await d.consumeSignInGrant(),wrong=await d.confirmSignIn('wrong-account'),yes=await d.confirmSignIn(d.accountUid),replay=await d.confirmSignIn(d.accountUid);
+        return Boolean(d.channel==='engineering-test'&&d.accountUid==='synthetic-grant-account'&&g.uid===d.accountUid&&typeof g['custom'+'Token']==='string'&&g['custom'+'Token'].length>=32&&!early&&!again&&!wrong&&yes&&!replay);
         """
-        webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) { [weak self] result in
-            switch result {
-            case .success(let value): self?.finish((value as? Bool) == true ? "passed" : "failed")
-            case .failure: self?.finish("failed")
-            }
+        Task { @MainActor [weak self] in
+            do {
+                let value = try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
+                guard let self, !self.done, (value as? Bool) == true, let gate = self.grantBridge,
+                      gate.confirmed, gate.allowsNavigation(self.workspaceURL), !gate.allowsNavigation(self.url) else { self?.finish("failed"); return }
+                self.loadWorkspace(webView)
+            } catch { self?.finish("failed") }
         }
+    }
+    private func loadWorkspace(_ webView: WKWebView) {
+        let data = Data("<!doctype html><title>Synthetic workspace</title>".utf8)
+        let response = URLResponse(url: workspaceURL, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8")
+        webView.loadSimulatedRequest(URLRequest(url: workspaceURL), response: response, responseData: data)
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish("failed") }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish("failed") }

@@ -15,7 +15,7 @@ import java.util.Collections;
 final class MobileGrantBridge {
     interface Closed { void close(); }
     private final WebView view;
-    private final String origin, bootstrap, uid;
+    private final String origin, bootstrap, uid, workspacePrefix;
     private final long deadline;
     private final Closed onClose;
     private String grant;
@@ -31,6 +31,7 @@ final class MobileGrantBridge {
         this.view = view;
         this.origin = origin;
         this.bootstrap = bootstrap;
+        this.workspacePrefix = bootstrap.substring(0, bootstrap.lastIndexOf('/') + 1);
         this.uid = uid;
         this.grant = grant;
         this.deadline = SystemClock.elapsedRealtime() + ttlMs;
@@ -44,6 +45,8 @@ final class MobileGrantBridge {
                     if (data == null || data.length() > 2048) throw new IllegalArgumentException();
                     JSONObject request = new JSONObject(data);
                     result = handle(request);
+                    String id = request.optString("id", "");
+                    if (id.matches("[0-9]{1,12}")) result.put("id", id);
                 } catch (Exception ignored) { /* Deny malformed messages, never log grants. */ }
                 reply.postMessage(result.toString());
             });
@@ -58,12 +61,17 @@ final class MobileGrantBridge {
 
     private JSONObject handle(JSONObject request) throws Exception {
         JSONObject result = new JSONObject();
-        if (closed || !bootstrap.equals(view.getUrl())) return result;
+        if (closed) return result;
+        String address = view.getUrl();
+        boolean atBootstrap = bootstrap.equals(address);
+        boolean inWorkspace = confirmed && allowsWorkspace(address);
+        if (!atBootstrap && !inWorkspace) return result;
         if (!confirmed && SystemClock.elapsedRealtime() >= deadline) {
             revoke();
             return result;
         }
         String action = request.optString("action", "");
+        if (!atBootstrap && !"revoke".equals(action)) return result;
         if ("describe".equals(action)) {
             result.put("uid", uid);
         } else if ("consume".equals(action) && !consumed && !confirmed && grant != null) {
@@ -81,6 +89,23 @@ final class MobileGrantBridge {
         return result;
     }
 
+    // Navigation authority is separate from Firebase school authorization.
+    boolean allowsWorkspace(String address) {
+        if (address == null || !address.startsWith(workspacePrefix)) return false;
+        Uri target = Uri.parse(address);
+        if (!trustedOrigin(target)) return false;
+        String path = target.getEncodedPath();
+        String prefix = Uri.parse(workspacePrefix).getEncodedPath();
+        if (path == null || !path.startsWith(prefix)) return false;
+        String route = path.substring(prefix.length());
+        return route.matches("[A-Za-z0-9-]{1,100}[.]html") &&
+            !route.equals("login.html") && !route.equals("native-connect.html") &&
+            !route.equals("desktop-session.html") && !route.equals("mobile-session.html") &&
+            !bootstrap.equals(address);
+    }
+    boolean allowsNavigation(String address) {
+        return !closed && (confirmed ? allowsWorkspace(address) : bootstrap.equals(address));
+    }
     void invalidate() { closed = true; grant = null; }
     private void revoke() {
         invalidate();

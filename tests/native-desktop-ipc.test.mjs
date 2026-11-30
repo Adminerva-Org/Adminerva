@@ -35,17 +35,18 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
   hide(){this._hidden=true;}
   close(){this._closed=true;this.handlers.get("closed")?.();}
   isDestroyed(){return this._closed;}
-  static getAllWindows(){return windows;}
+  static getAllWindows(){return windows.filter(win=>!win.isDestroyed());}
+  static getFocusedWindow(){return windows.filter(win=>!win.isDestroyed()).at(-1);}
  }
  const mock={
-  app:{isPackaged:packaged,getPath:()=>"/test-app-data",setPath(){},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
+  app:{isPackaged:packaged,getPath:()=>"/test-app-data",getVersion:()=>"0.2.0",setPath(){},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
   BrowserWindow:FakeWindow,
   shell:{async openExternal(url){browserUrls.push(url);}},
   Menu:{buildFromTemplate:items=>items,setApplicationMenu:items=>{menu=items;}},
   dialog:{async showMessageBox(_window,options){dialogs.push(options);return {response:0};}},
   ipcMain:{handle:(name,callback)=>ipc.set(name,callback)}
  };
- const localRequire=id=>id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
+ const localRequire=id=>id==="node:fs"?{mkdirSync(){}}:id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
   id==="./native-handoff-client.cjs"?{sendHandoff:async(action)=>{
    openCount++;
    if(!successfulUid)throw Error("not enabled");
@@ -68,7 +69,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
   ipc,events,dialogs,browserUrls,windows,win,top,frame,ctx,
   get menu(){return menu;},
   get openCount(){return openCount;},
-  setToken(value){vm.runInContext("pendingToken="+JSON.stringify(value)+";tokenConsumedForBootstrap=false",ctx);},
+  setToken(value){vm.runInContext("pendingToken="+JSON.stringify(value)+";pendingUid=\"fixture-uid\";tokenConsumedForBootstrap=false",ctx);},
   read(expr){return vm.runInContext(expr,ctx)}
  };
 }
@@ -77,17 +78,18 @@ test("native Electron sign-in IPC only returns one token to its trusted bootstra
  const consume=h.ipc.get("adminerva:consume-signin-token");
  const confirm=h.ipc.get("adminerva:confirm-signin");
  assert.equal(typeof consume,"function");
- assert.equal(confirm(h.top),false);
+ assert.equal(confirm(h.top,"fixture-uid"),false);
  assert.equal(consume(h.top),null);
  h.setToken("test-only-custom-token");
  assert.equal(consume(h.top),null,"cannot consume credentials on a guest page");
  h.win.webContents.url=BOOT;
  assert.equal(consume(h.frame),null,"subframes cannot receive native tokens");
- assert.equal(confirm(h.frame),false);
+ assert.equal(confirm(h.frame,"fixture-uid"),false);
  assert.equal(consume(h.top),"test-only-custom-token");
  assert.equal(consume(h.top),null,"token cannot be redeemed twice");
- assert.equal(confirm(h.top),true);
- assert.equal(confirm(h.top),false,"cannot replay approval");
+ assert.equal(confirm(h.top,"other-uid"),false);
+ assert.equal(confirm(h.top,"fixture-uid"),true);
+ assert.equal(confirm(h.top,"fixture-uid"),false,"cannot replay approval");
  assert.equal(h.read("allowPrivate"),true);
  assert.equal(h.read("pendingToken"),null);
  assert.equal(h.read("tokenConsumedForBootstrap"),false);
@@ -99,7 +101,7 @@ test("canceled or reloaded pairing cannot grant private navigation",async()=>{
  h.win.webContents.url=BOOT;
  assert.equal(consume(h.top),"test-only-custom-token");
  h.menu[0].submenu[1].click();
- assert.equal(confirm(h.top),false);
+ assert.equal(confirm(h.top,"fixture-uid"),false);
  assert.equal(h.read("allowPrivate"),false);
  const guest=h.windows.at(-1);
  assert.notEqual(guest,h.win);
@@ -109,7 +111,7 @@ test("canceled or reloaded pairing cannot grant private navigation",async()=>{
  h.setToken("another-test-token");
  assert.equal(consume(frame),"another-test-token");
  h.events.get("did-start-navigation")({url:BOOT,isMainFrame:true,isSameDocument:false});
- assert.equal(confirm(frame),false);
+ assert.equal(confirm(frame,"fixture-uid"),false);
 });
 test("authenticated Studio workspace blocks native account switching until safe sign-out",async()=>{
  const h=await bootDesktop();
@@ -215,7 +217,7 @@ test("verified native pairing switches to the correct UID partition, then secure
  const consume=h.ipc.get("adminerva:consume-signin-token"),confirm=h.ipc.get("adminerva:confirm-signin");
  assert.equal(consume(frame),"valid-fake-token-for-verified-student-uid-only");
  assert.equal(consume(frame),null);
- assert.equal(confirm(frame),true);
+ assert.equal(confirm(frame,"verified-student-uid"),true);
  assert.equal(confirm(frame),false);
  const end=h.ipc.get("adminerva:session-ended");
  assert.equal(await end(frame),true);
@@ -250,7 +252,7 @@ test("dedicated packaged pilot can pair, but never bypasses the server or grants
  assert.match(win.options.webPreferences.partition,/^persist:adminerva-school-/);
  assert.equal(h.read("allowPrivate"),false);
  assert.equal(h.ipc.get("adminerva:consume-signin-token")(frame),"valid-fake-token-for-pilot-teacher-only");
- assert.equal(h.ipc.get("adminerva:confirm-signin")(frame),true);
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(frame,"pilot-teacher"),true);
  assert.equal(await h.ipc.get("adminerva:session-ended")(frame),true);
  assert.equal(h.read("allowPrivate"),false);
 });
@@ -290,4 +292,22 @@ test("public preview still sends ordinary sign-in to the browser without pairing
  assert.equal(event.blocked,true);
  assert.deepEqual(h.browserUrls,[LOGIN]);
  assert.equal(h.openCount,0);
+});
+
+test("pilot update readiness blocks active authentication and retained recovery windows",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"pilot-teacher"});
+ assert.equal(h.read("desktopUpdateReadiness()"),"ready");
+ await vm.runInContext("startDesktopSignIn()",h.ctx);
+ assert.equal(h.read("desktopUpdateReadiness()"),"school-session");
+ const win=h.windows.at(-1),frame={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+ assert.ok(h.ipc.get("adminerva:consume-signin-token")(frame));
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(frame,"another-user"),false);
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(frame,"pilot-teacher"),true);
+ await vm.runInContext("showUpdateStatus()",h.ctx);
+ assert.match(h.dialogs.at(-1).message,/Finish the current session/);
+ await h.ipc.get("adminerva:session-ended")(frame);
+ assert.equal(h.read("desktopUpdateReadiness()"),"ready");
+ // Simulate a native beforeunload guard retaining an earlier hidden view.
+ win._closed=false;
+ assert.equal(h.read("desktopUpdateReadiness()"),"recovery-window");
 });

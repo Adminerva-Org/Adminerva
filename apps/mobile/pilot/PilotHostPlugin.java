@@ -153,7 +153,8 @@ public class PilotHostPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             if (probeBusy) { call.reject("Another diagnostic is running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
-                !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+                !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 JSObject result = new JSObject(); result.put("state", "unsupported"); call.resolve(result); return;
             }
             probeBusy = true;
@@ -166,6 +167,8 @@ public class PilotHostPlugin extends Plugin {
         final PluginCall call;
         final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
         final String url = PROBE_ORIGIN + "grant.html";
+        final String workspace = PROBE_ORIGIN + "workspace.html";
+        boolean workspaceStage;
         final String uid = "synthetic-grant-account";
         final String secret = java.util.UUID.randomUUID().toString();
         WebView view;
@@ -185,8 +188,13 @@ public class PilotHostPlugin extends Plugin {
             if (done || view == null) return;
             view.evaluateJavascript("window.__grantProbeResult", value -> {
                 if (done) return;
-                if ("true".equals(value)) finish("passed");
-                else if ("false".equals(value)) finish("failed");
+                if ("true".equals(value)) {
+                    if (workspaceStage) { finish(!bridge.isConfirmed() ? "passed" : "failed"); return; }
+                    if (!bridge.isConfirmed() || !bridge.allowsNavigation(workspace) ||
+                        bridge.allowsNavigation(url) || bridge.allowsNavigation("https://example.invalid/")) { finish("failed"); return; }
+                    workspaceStage = true;
+                    view.loadUrl(workspace);
+                } else if ("false".equals(value)) finish("failed");
                 else handler.postDelayed(this::poll, 150);
             });
         }
@@ -195,20 +203,31 @@ public class PilotHostPlugin extends Plugin {
             try {
                 view = newAccountView(getContext(), uid);
                 bridge = new MobileGrantBridge(view, "https://adminerva-isolation.invalid", url, uid, secret, 15000, () -> {});
+                JSONObject config = new JSONObject();
+                config.put("kind", "android"); config.put("channel", "engineering-test"); config.put("version", "0.2.0");
+                config.put("uid", uid); config.put("origin", "https://adminerva-isolation.invalid"); config.put("prefix", "/"); config.put("bootstrap", url);
+                WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config),
+                    java.util.Collections.singleton("https://adminerva-isolation.invalid"));
                 view.setWebViewClient(new WebViewClient() {
-                    boolean started;
-                    @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return true; }
+                    boolean started, workspaceStarted;
+                    @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return !request.isForMainFrame() || !bridge.allowsNavigation(request.getUrl().toString()); }
                     @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
-                        String body = url.equals(request.getUrl().toString()) ? "<!doctype html><title>Grant transport test</title>" : "";
+                        String address = request.getUrl().toString();
+                        String body = url.equals(address) || workspace.equals(address) ? "<!doctype html><title>Grant transport test</title>" : "";
                         return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
                     }
                     @Override public void onPageFinished(WebView v, String loaded) {
-                        if (done || started || !url.equals(loaded)) return;
-                        started = true;
-                        String script = "(async()=>{try{const send=(action,uid)=>new Promise(resolve=>{AdminervaGrantTransport.onmessage=e=>resolve(JSON.parse(e.data));AdminervaGrantTransport.postMessage(JSON.stringify({action,uid}));});"
-                          + "const d=await send('describe');const early=await send('confirm',d.uid);const g=await send('consume');const again=await send('consume');const wrong=await send('confirm','wrong-account');const yes=await send('confirm',d.uid);const replay=await send('confirm',d.uid);const revoke=await send('revoke');const after=await send('describe');"
-                          + "window.__grantProbeResult=Boolean(d.uid===" + JSONObject.quote(uid) + "&&g.uid===d.uid&&typeof g['custom'+'Token']==='string'&&g['custom'+'Token'].length>=32&&!early.accepted&&!again.uid&&!wrong.accepted&&yes.accepted===true&&!replay.accepted&&revoke.accepted===true&&!after.uid);"
-                          + "}catch{window.__grantProbeResult=false;}})()";
+                        if (done) return;
+                        String script;
+                        if (workspaceStage && workspace.equals(loaded) && !workspaceStarted) {
+                            workspaceStarted = true;
+                            script = "(async()=>{try{const d=window.adminervaClient;window.__grantProbeResult=Boolean(d&&d.accountUid==='synthetic-grant-account'&&!d.consumeSignInGrant&&!d.confirmSignIn&&await d.reportSignedOut());}catch{window.__grantProbeResult=false;}})()";
+                        } else if (!workspaceStage && !started && url.equals(loaded)) {
+                            started = true;
+                            script = "(async()=>{try{const d=window.adminervaClient;const early=await d.confirmSignIn(d.accountUid),g=await d.consumeSignInGrant(),again=await d.consumeSignInGrant(),wrong=await d.confirmSignIn('wrong-account'),yes=await d.confirmSignIn(d.accountUid),replay=await d.confirmSignIn(d.accountUid);"
+                              + "window.__grantProbeResult=Boolean(d.channel==='engineering-test'&&d.accountUid==='synthetic-grant-account'&&g.uid===d.accountUid&&typeof g['custom'+'Token']==='string'&&g['custom'+'Token'].length>=32&&!early&&!again&&!wrong&&yes&&!replay);"
+                              + "}catch{window.__grantProbeResult=false;}})()";
+                        } else return;
                         v.evaluateJavascript(script, ignored -> handler.post(GrantProbe.this::poll));
                     }
                 });

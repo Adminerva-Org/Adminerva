@@ -23,7 +23,7 @@ test("failed desktop sign-in clears partial Firebase session before continuing",
  assert.match(code,/signedInUid=credential\.user\.uid/);
  assert.match(code,/auth\.currentUser\?\.uid===signedInUid/);
  assert.match(code,/await signOut\(auth\)/);
- assert.match(code,/native\.confirmSignIn\(\)/);
+ assert.match(code,/native\.confirmSignIn\(credential\.user\.uid\)/);
  assert.doesNotMatch(code,/localStorage\.setItem|sessionStorage\.setItem|createUserWithEmailAndPassword/);
 });
 test("native logout avoids external login and clears rendered account state",()=>{

@@ -95,12 +95,15 @@ test("native grant bridge is scoped to the exact main frame, origin, view and bo
  const swift=readFileSync(new URL("../apps/mobile/pilot/MobileGrantBridge.swift",import.meta.url),"utf8");
  assert.match(java,/WebViewCompat.addWebMessageListener/);
  assert.match(java,/sender != view \|\| !isMainFrame \|\| !trustedOrigin/);
- assert.match(java,/bootstrap.equals\(view.getUrl\(\)\)/);
+ assert.match(java,/boolean atBootstrap = bootstrap.equals\(address\)/);
+ assert.match(java,/!atBootstrap && !"revoke".equals\(action\)/);
  assert.match(java,/grant = null/);
  assert.match(java,/SystemClock.elapsedRealtime/);
  assert.match(swift,/WKScriptMessageHandlerWithReply/);
  assert.match(swift,/message.webView === view, frame.isMainFrame/);
- assert.match(swift,/frame.request.url == bootstrap, view.url == bootstrap/);
+ assert.match(swift,/let address = frame.request.url, address == view.url/);
+ assert.match(swift,/let atBootstrap = address == bootstrap/);
+ assert.match(swift,/atBootstrap \|\| action == "revoke"/);
  assert.match(swift,/self.grant = nil/);
  assert.match(swift,/systemUptime/);
  for(const source of [java,swift]){
@@ -119,4 +122,17 @@ test("diagnostic returns only a validated outcome, never a grant or school acces
  assert.equal((await adapter.capabilities()).privateSessionReady,false);
  state="unsupported";assert.deepEqual(await adapter.testGrantBridge(),{state:"unsupported"});
  state="invalid";await assert.rejects(adapter.testGrantBridge());
+});
+
+test("engineering host uses document-start injection, then a second isolated revoke-only workspace",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewCompat.addDocumentStartJavaScript/);
+ assert.match(swift,/injectionTime: .atDocumentStart, forMainFrameOnly: true/);
+ for(const source of [java,swift]){
+  assert.match(source,/workspace.html/);
+  assert.match(source,/engineering-test/);
+  assert.match(source,/reportSignedOut/);
+  assert.match(source,/allowsNavigation/);
+ }
 });

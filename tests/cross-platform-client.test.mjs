@@ -104,8 +104,8 @@ test("native app stays public until the paired session completes in the trusted 
 
 test("desktop sign-in is one-shot and cannot switch accounts during unfinished Studio work",()=>{
  assert.match(source,/let tokenConsumedForBootstrap=false/);
- assert.match(source,/tokenConsumedForBootstrap\)return null/);
- assert.match(source,/!tokenConsumedForBootstrap\)return false/);
+ assert.match(source,/tokenConsumedForBootstrap\|\|!pendingUid\)return null/);
+ assert.match(source,/!tokenConsumedForBootstrap\|\|!pendingUid\|\|uid!==pendingUid\)return false/);
  assert.match(source,/tokenConsumedForBootstrap=true/);
  assert.match(source,/if\(allowPrivate\)\{/);
  assert.match(source,/Finish saving your Studio work/);

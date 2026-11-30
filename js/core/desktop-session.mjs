@@ -34,7 +34,7 @@ async function bootstrap(){
   if(auth.currentUser?.uid!==credential.user.uid)
    throw Error("Your signed-in account changed.");
   const destination=sessionDestination("",access);
-  const accepted=await native.confirmSignIn();
+  const accepted=await native.confirmSignIn(credential.user.uid);
   if(accepted!==true)throw Error("The desktop application did not confirm this session.");
   update("Opening your Adminerva workspace…");
   location.replace(destination);
