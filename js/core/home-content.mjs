@@ -4,6 +4,7 @@
  * Private classroom/school updates must come from authenticated backend services.
  */
 import {loadPublicChannel} from './public-content.mjs?v=20261121-1';
+import {setApplicationState,editorialAvailability} from './application-state.mjs?v=20261130-1';
 
 const main=document.querySelector('main[data-home-experience]');
 if(main){
@@ -36,7 +37,9 @@ if(main){
   cards.setAttribute('aria-live','off');
   const status=document.createElement('p');
   status.className='av-home-editorial-empty';
-  status.textContent='Finding the latest published discoveries…';
+  status.setAttribute('role','status');
+  status.setAttribute('aria-live','polite');
+  setApplicationState(status,'loading','Finding the latest published discoveries…');
   container.append(head,cards,status);
   const anchor=main.querySelector('.av-activity-stage')||main.querySelector('.av-home-hero,.av-guest-motion-hero,.av-public-hero,header');
   const editorialSlot=main.querySelector('[data-student-home-slot="editorial"], [data-admin-home-editorial], [data-home-slot="editorial"]');
@@ -67,10 +70,17 @@ if(main){
     a.append(label,title,summary);
     cards.append(a);
   }
-  if(entries.length){
+  const state=editorialAvailability(result,entries.length>0);
+  if(state==='ready'){
+    setApplicationState(status,'ready','Published discoveries loaded.');
     status.hidden=true;
   }else{
-    status.textContent='No new public editorial updates right now. Explore verified opportunities and the published release history.';
+    const message=state==='error'?'Published discoveries are unavailable. Try opening Pulse or Opportunities directly.':
+      state==='attention'?'Some discovery channels could not load. Only available published updates are shown.':
+        'No new public editorial updates right now.';
+    setApplicationState(status,state,message);
+  }
+  if(!entries.length){
     const release=document.createElement('a');
     release.href='patch-notes.html';
     release.textContent='See what\'s new in Adminerva ↗';
