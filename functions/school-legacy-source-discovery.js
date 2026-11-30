@@ -73,7 +73,7 @@ async function findGradeBackedOriginalSources({db,schoolId,titleQuery,identities
    // A previously issued/graded teacher-owned original is discoverable too;
    // the caller still cannot read or edit any score without an audited grant.
    if(!validOrigin(task,schoolId)||originalOwnerUid(task)===null||
-      originalOwnerUid(task)===currentTeacherUid||
+      (currentTeacherUid&&originalOwnerUid(task)===currentTeacherUid)||
       (!allowVerifiedTeacherOwned&&!historicalCustodianRecord(task))||
       !matchesOriginalTitle(term,task.title)||
       task.schemaVersion===3||task.submissionSource==="studio"||task.assessmentFormat==="studio_code")continue;
