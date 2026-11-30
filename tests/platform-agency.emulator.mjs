@@ -131,3 +131,15 @@ test("a started failed review retains reservation and needs explicit external st
  await call({action:"block",id,expectedRevision:task.revision,reason:"other",externalStopped:true});
  assert.equal((await call({action:"list"})).openHandoffs,0);
 });
+
+test("objective creates six canonical queued tasks atomically, is idempotent and enforces prerequisites",async()=>{
+ const id=randomUUID(),input={action:"create_objective",id,title:"Mission 001",brief:"Public operational audit",priority:"high",sanitized:true};
+ await assert.rejects(service({auth:{uid:"school-only",token:{email_verified:true,email:"school@example.test"}},data:input}),{code:"permission-denied"});
+ const [a,b]=await Promise.all([call(input),call(input)]);assert.deepEqual(a.taskIds,b.taskIds);assert.equal([a,b].filter(x=>x.replayed).length,1);
+ const result=await call({action:"list"});assert.equal(result.tasks.length,6);assert.equal(result.openHandoffs,0);
+ assert.ok(result.tasks.every(t=>t.status==="queued"&&t.objectiveId===id));
+ assert.equal((await db.collection("platform_audit").get()).size,6);
+ await assert.rejects(call({...input,brief:"Different objective"}),{code:"already-exists"});
+ await assert.rejects(handoff(a.taskIds[1]),{code:"failed-precondition"});
+ await handoff(id);await record(id);await call({action:"approve",id,expectedRevision:3});await handoff(a.taskIds[1]);
+});

@@ -1,4 +1,5 @@
 "use strict";
+const {createHash}=require("node:crypto");
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
 const {PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
@@ -91,7 +92,36 @@ function checkPrerequisites(rows){
 function checkConflicts(task,rows){
  if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true});
+// An objective is a fixed, reviewable six-task package in the existing
+// registry, not an additional mission state machine or an autonomous planner.
+const objectiveSteps=Object.freeze([
+ ["chief","Scope and priorities",[],"Identify dependencies, urgent work, existing owners and decisions; provide a proposed plan."],
+ ["sre","Operational reliability",["chief"],"Identify reliability and resource risks from supplied public/sanitized evidence; propose checks."],
+ ["debug","Defect investigation",["chief"],"Prioritize reproducible defects from supplied evidence; identify missing evidence and propose focused investigation."],
+ ["security","Security and architecture",["chief"],"Assess authority, school isolation, data integrity and architectural risks from supplied context; propose safeguards."],
+ ["engineer","Implementation proposals",["sre","debug","security"],"Synthesize approved findings into bounded implementation proposals. Do not modify code or production records in this objective."],
+ ["qa","Validation and acceptance plan",["engineer"],"Review the proposed implementation, regression risks, acceptance criteria and required human verification. Do not claim tests were run."]
+]);
+function objectiveTaskId(root,role){
+ if(role==="chief")return root;
+ const bytes=createHash("sha256").update("adminerva-agency-objective-v1\0"+root+"\0"+role).digest().subarray(0,16);
+ bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ const h=bytes.toString("hex");return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
+}
+function objectiveTasks(input,root){
+ if(input.sanitized!==true)deny("invalid-argument","Confirm public or sanitized development context.");
+ const title=clean(input.title,"Objective title",80),goal=clean(input.brief,"Objective",1600),importance=priority(input.priority);
+ reviewPrompt(title+"\n"+goal); // Reject control characters in the objective context.
+ const objectiveKey=promptHash(JSON.stringify(["objective-v1",title,goal,importance]));
+ return objectiveSteps.map(([role,label,deps,step])=>({
+   id:objectiveTaskId(root,role),
+   task:{objectiveId:root,objectiveTitle:title,objectiveKey,objectiveStep:role,
+     title:title+" · "+label,
+     brief:"Objective: "+goal+"\n\nAssignment: "+step+"\n\nUse the canonical Adminerva master plan. Do not duplicate active work. Read-only analysis of approved context; distinguish verified evidence from assumptions. No private school records, secrets, production changes, or paid fallback. Include limitations and decisions requiring executive approval.",
+     role,priority:importance,fileScopes:[],dependencies:deps.map(d=>objectiveTaskId(root,d))}
+ }));
+}
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -171,6 +201,23 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
      });
    }
    const taskId=id(input.id),ref=tasks.doc(taskId);
+   if(action==="create_objective"){
+     const packageRows=objectiveTasks(input,taskId),refs=packageRows.map(row=>tasks.doc(row.id));
+     return db.runTransaction(async tx=>{
+       const existing=await Promise.all(refs.map(row=>tx.get(row)));
+       if(existing.some(row=>row.exists)){
+         if(existing.every((row,i)=>row.exists&&row.data().objectiveId===taskId&&row.data().objectiveKey===packageRows[i].task.objectiveKey&&row.data().objectiveStep===packageRows[i].task.objectiveStep))return {id:taskId,taskIds:packageRows.map(row=>row.id),replayed:true};
+         deny("already-exists","Objective identity conflicts with existing tasks. Refresh before creating another objective.");
+       }
+       for(let i=0;i<packageRows.length;i++){
+         const row=packageRows[i],target=refs[i],created={...row.task,status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};
+         tx.create(target,created);
+         tx.create(target.collection("revisions").doc("1"),{...created,action:"create_objective",actorUid:authority.uid,recordedAt:FieldValue.serverTimestamp()});
+         tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_create_objective_task",objectiveId:taskId,taskId:row.id,revision:1,createdAt:FieldValue.serverTimestamp()});
+       }
+       return {id:taskId,taskIds:packageRows.map(row=>row.id)};
+     });
+   }
    if(action==="history"){
      const snap=await ref.collection("revisions").orderBy("revision","desc").limit(50).get();
      return {revisions:snap.docs.map(d=>d.data())};
@@ -247,4 +294,4 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    });
  };
 }
-module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope};
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks};

@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope}=require("../platform-agency.js");
+const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks}=require("../platform-agency.js");
 const task={revision:1,status:"queued",role:"engineer",brief:"Public repo fix"};
 test("manual handoff requires explicit sanitization, no paid execution",()=>{
  assert.equal(policy.additionalAiBudgetPhp,0);assert.equal(policy.automaticExecution,false);
@@ -89,4 +89,15 @@ test("a PR re-verification preserves same-revision findings and requires a new c
  assert.throws(()=>transition(same,{action:"approve",expectedRevision:4}),{code:"failed-precondition"});
  const changed=transition(same,{action:"verify_evidence",expectedRevision:4},{...g,headSha:"c".repeat(40)});assert.equal(changed.output.scopeObservation,null);
  assert.throws(()=>transition(changed,{action:"approve",expectedRevision:5}),{code:"failed-precondition"});
+});
+
+test("objective template has six stable distinct tasks, ordered prerequisites and no execution",()=>{
+ const id="a1234567-1234-4123-8123-123456789abc",input={title:"Initial audit",brief:"Evaluate the School OS",priority:"high",sanitized:true};
+ const rows=objectiveTasks(input,id);assert.equal(rows.length,6);assert.equal(rows[0].id,id);
+ assert.equal(new Set(rows.map(x=>x.id)).size,6);
+ assert.deepEqual(rows,objectiveTasks(input,id));
+ assert.ok(rows.every((row,i)=>row.task.dependencies.every(dep=>rows.slice(0,i).some(x=>x.id===dep))));
+ assert.ok(rows.every(row=>row.task.fileScopes.length===0&&row.task.brief.length<=3000&&row.task.title.length<=120));
+ assert.throws(()=>objectiveTasks({...input,sanitized:false},id),{code:"invalid-argument"});
+ assert.throws(()=>objectiveTasks({...input,brief:"private\u0000"},id),{code:"invalid-argument"});
 });

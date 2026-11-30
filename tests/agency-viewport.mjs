@@ -42,6 +42,7 @@ try{
   await assertWidth();await page.getByRole("button",{name:"Approve output"}).click();await page.getByText("Approve only this recorded output revision.",{exact:false}).waitFor();await assertWidth();
   await page.getByRole("button",{name:"Confirm",exact:true}).click();await page.getByText("approved · revision 4",{exact:false}).waitFor();await assertWidth();
   await page.getByRole("button",{name:"New task"}).click();await page.getByText("Repository paths (one per line",{exact:false}).waitFor();await assertWidth();await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:"New objective"}).click();await page.getByLabel("Objective title",{exact:true}).fill("Fixture objective");await page.getByLabel("Objective",{exact:true}).fill("Review only public fixture context.");await page.getByText("Creates six linked read-only assignments:",{exact:false}).waitFor();await assertWidth();await page.getByRole("button",{name:"Cancel",exact:true}).click();
   await page.getByRole("button",{name:/Fixture: prepared preflight/}).click();
   await page.getByRole("button",{name:"Pair local preflight"}).click();await page.getByRole("button",{name:"Confirm",exact:true}).click();
   await page.locator("#ah-worker-dialog").waitFor();assert.equal(await page.locator("#ah-worker-credential").inputValue(),"test-fixture-not-a-real-credential");await assertWidth();
