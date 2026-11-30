@@ -114,7 +114,7 @@ function incidentSummary(doc){
     revision:Number.isInteger(row.revision)?row.revision:1,
     createdAt:timestamp(row.createdAt),updatedAt:timestamp(row.updatedAt),
     acknowledgedAt:timestamp(row.acknowledgedAt),resolvedAt:timestamp(row.resolvedAt),
-    diagnosticEvidence:row.diagnosticEvidence&&/^[a-f0-9]{20}$/.test(row.diagnosticEvidence.fingerprint||"")?Object.fromEntries(["fingerprint","module","action","errorCode","severity","observedAccounts","observedEvents","firstAt","lastAt","windowHours","truncated","eventsSampled"].filter(key=>row.diagnosticEvidence[key]!==undefined).map(key=>[key,row.diagnosticEvidence[key]])):null};
+    diagnosticEvidence:row.diagnosticEvidence&&/^[a-f0-9]{20}$/.test(row.diagnosticEvidence.fingerprint||"")?Object.fromEntries(["fingerprint","module","action","errorCode","severity","observedAccounts","observedEvents","firstAt","lastAt","windowHours","truncated","eventsSampled","serverFailures","serverFailureAccounts","serverFirstAt","serverLastAt"].filter(key=>row.diagnosticEvidence[key]!==undefined).map(key=>[key,row.diagnosticEvidence[key]])):null};
 }
 function alertSummary(doc){
   const row=doc.data()||{};

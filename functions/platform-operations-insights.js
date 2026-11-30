@@ -28,7 +28,7 @@ function deriveInsights(impact,trends,now){
      releaseLeads.push({release:row.release,events:row.events,failures:row.failures,rate:row.failures/row.events,peerRate:f/n,peerEvents:n});
  }
  return {patterns,anomalies,releaseLeads,releases,coveredBuckets:covered.length,
-  collection:{latestClientAt:trends.latestClientAt||null,latestServerAt:trends.latestServerAt||null,unknownReleaseEvents:trends.unknownReleaseEvents||0,releasesObserved:trends.releasesObserved||0,truncated:!!trends.truncated,quotaState:"not_measured",expectedRelease:"not_verified"},
+  collection:{latestClientAt:trends.latestClientAt||null,latestServerAt:trends.latestServerAt||null,unknownReleaseEvents:trends.unknownReleaseEvents||0,releasesObserved:trends.releasesObserved||0,truncated:!!trends.truncated,quotaState:trends.quotaCoverage?"sampled_counters":"not_measured",quotaCoverage:trends.quotaCoverage||null,expectedRelease:"not_verified"},
   summary:{recurringPatterns:patterns.length,serverCandidates:patterns.filter(x=>x.kind==="server_failure_candidate").length,anomalies:anomalies.length,releaseLeads:releaseLeads.length,generatedAt:now}};
 }
 async function recordJob({db,name,run,now=Date.now}){
@@ -38,7 +38,13 @@ async function recordJob({db,name,run,now=Date.now}){
    try{await db.runTransaction(async tx=>{
       const old=await tx.get(ref);
       if((old.data()?.startedAt||0)>startedAt)return;
-      tx.set(ref,{name,status,startedAt,finishedAt,durationMs:finishedAt===null?null:Math.max(0,finishedAt-startedAt)});
+      const before=old.data()||{};
+      const durationMs=finishedAt===null?null:Math.max(0,finishedAt-startedAt);
+      const history=Array.isArray(before.history)?before.history.slice(0,10):[];
+      const consecutiveFailures=Number.isInteger(before.consecutiveFailures)?before.consecutiveFailures:0;
+      tx.set(ref,{name,status,startedAt,finishedAt,durationMs,
+        consecutiveFailures:status==="failed"?consecutiveFailures+1:status==="returned"?0:consecutiveFailures,
+        history:finishedAt===null?history:[{startedAt,finishedAt,status,durationMs},...history.filter(x=>x.startedAt!==startedAt)].slice(0,10)});
    });}catch{/* telemetry failure must not change the scheduled operation */}
  };
  await receipt("running");
@@ -51,6 +57,7 @@ async function readJobs(db,now){
    const startedAt=Number.isFinite(row.startedAt)?row.startedAt:null;
    const status=["running","returned","failed","skipped"].includes(row.status)?row.status:"not_observed";
    return {name,expectedIntervalMinutes:minutes,status,startedAt,finishedAt:Number.isFinite(row.finishedAt)?row.finishedAt:null,durationMs:Number.isFinite(row.durationMs)?row.durationMs:null,
+     consecutiveFailures:Number.isInteger(row.consecutiveFailures)?row.consecutiveFailures:0,history:Array.isArray(row.history)?row.history.slice(0,10):[],
      stale:startedAt!==null&&now-startedAt>(minutes*2+15)*60000,prolonged:status==="running"&&startedAt!==null&&now-startedAt>10*60000};
  }));
 }

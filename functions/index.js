@@ -8,6 +8,7 @@ const {getStorage}=require("firebase-admin/storage");
 const {onDocumentCreated,onDocumentUpdated,onDocumentWritten}=require("firebase-functions/v2/firestore");
 const {onSchedule}=require("firebase-functions/v2/scheduler");
 const {recordJob}=require("./platform-operations-insights.js");
+const {runMonitoring:runPlatformOperationsMonitoring}=require("./platform-operations-monitor.js");
 const {onCall,HttpsError}=require("firebase-functions/v2/https");
 const {setGlobalOptions}=require("firebase-functions/v2");
 setGlobalOptions({region:"asia-southeast1"});
@@ -457,6 +458,7 @@ exports.practicePlatformLeaderboard=onCall(practiceOptions,async()=>{
   }
 });
 // Dedicated test-only observational data has independent, bounded retention.
+exports.platformOperationsMonitoring=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:180,maxInstances:1,concurrency:1,retryCount:0},async()=>runPlatformOperationsMonitoring({db,FieldValue,diagnostics:platformAccountDiagnostics}));
 exports.platformDiagnosticRetention=onSchedule({
   region:"asia-southeast1",schedule:"20 3 * * *",timeZone:"Etc/UTC",timeoutSeconds:300,maxInstances:1,concurrency:1,retryCount:0
 },async()=>recordJob({db,name:"platformDiagnosticRetention",run:()=>platformAccountDiagnostics.cleanup()}));

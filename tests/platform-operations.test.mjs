@@ -80,3 +80,35 @@ test("job receipts preserve handler return and original exception without privat
  const broken={...db,runTransaction:async()=>{throw Error("telemetry unavailable");}};
  assert.equal(await recordJob({db:broken,name:"platformDiagnosticRetention",run:async()=>42}),42);
 });
+
+const {runMonitoring,updateMonitoring}=require("../functions/platform-operations-monitor.js");
+test("scheduled automation is policy gated, deduplicates and rejects client-only evidence",async()=>{
+ const {docs}=fixture();let t=10*3600000,seq=0,calls=0;
+ const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+ const snap=path=>({exists:docs.has(path),data:()=>docs.get(path)});
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq))}),runTransaction:async fn=>fn({get:async r=>snap(r.path),set:(r,v)=>docs.set(r.path,v),create:(r,v)=>{assert.ok(!docs.has(r.path));docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v})})};
+ const FieldValue={serverTimestamp:()=>t};
+ const c={key:PATTERN,module:"api",action:"api_failed",errorCode:"internal",observedAccounts:3,observedEvents:4,serverFailures:3,serverFailureAccounts:2,serverFirstAt:t-200,serverLastAt:t-100,firstAt:t-200,lastAt:t-100};
+ const diagnostics={operationalSample:async()=>{calls++;return {impact:{clusters:[c,{...c,key:"b".repeat(20),serverFailures:0}],windowHours:24,truncated:true,eventsSampled:10},trends:{eventsSampled:10,truncated:false,series:[],windowEndAt:t}};}};
+ const run=()=>runMonitoring({db,FieldValue,diagnostics,now:()=>t});
+ assert.equal((await run()).skipped,true);assert.equal(calls,0);
+ await updateMonitoring({db,FieldValue,uid:"owner",purpose:REASON,input:{revision:0,automatedChecks:true,automaticIncidents:true,dailyDigest:true}});
+ assert.equal((await run()).created,1);assert.equal((await run()).skipped,true);
+ const id="platform_operations_incidents/pattern_"+PATTERN;
+ assert.equal(docs.get(id).source,"automated");assert.ok(docs.has("platform_operations/latest_digest"));
+ t+=3600000;c.serverLastAt=t-100;assert.equal((await run()).created,0);
+ docs.set(id,{...docs.get(id),status:"resolved",resolvedAt:t});
+ t+=3*3600000;c.serverFirstAt=t-200;c.serverLastAt=t-100;
+ assert.equal((await run()).created,1);assert.equal(docs.get(id).diagnosticEvidence.serverFirstAt,10*3600000-200);
+ assert.equal(docs.get(id).revision,2);
+ await updateMonitoring({db,FieldValue,uid:"owner",purpose:REASON,input:{revision:1,automatedChecks:false,automaticIncidents:false,dailyDigest:false}});
+ t+=3600000;assert.equal((await run()).skipped,true);
+});
+test("monitoring settings reject non-platform callers and conflicting revisions",async()=>{
+ const {api}=fixture();
+ const input={revision:0,automatedChecks:true,automaticIncidents:true,dailyDigest:true};
+ await assert.rejects(api(request("update_monitoring",input,"teacher")),/System Administrator/);
+ await api(request("update_monitoring",input));
+ await assert.rejects(api(request("update_monitoring",input)),/changed/);
+ await assert.rejects(api(request("update_monitoring",{...input,revision:1,automatedChecks:false})),/Enable scheduled checks/);
+});
