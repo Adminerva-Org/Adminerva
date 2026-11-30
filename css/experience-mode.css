@@ -1404,3 +1404,11 @@ html[data-adminerva-experience="quick"] main[data-home-experience="platform"] .a
  html[data-adminerva-experience="full"] .avx-platform-registry-header .avx-canonical-logo{display:none}
 }
 @media print,(forced-colors:active){.avx-platform-registry-header .avx-canonical-art{display:none!important}}
+
+/* Operational status line: reuse the existing message and compact icon slot. */
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] #adminOverviewStatus[data-av-state]:not([hidden])::before{
+  flex-basis:20px;width:20px;height:20px;
+}
+@media(max-width:479px),(max-height:480px){
+  html[data-adminerva-experience="full"] main[data-home-experience="admin"] #adminOverviewStatus[data-av-state]:not([hidden])::before{display:none}
+}

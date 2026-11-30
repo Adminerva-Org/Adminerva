@@ -17,15 +17,16 @@ function requestedSchool(uid){
   }catch{return preferred(uid);}
 }
 function remember(uid,id) {try{if(id)sessionStorage.setItem(preferredKey(uid),id);}catch{}}
-export function createTenantSchoolPicker({host,status,onBeforeChange=async()=>{},onReady=()=>{}}) {
+export function createTenantSchoolPicker({host,status,onStatus=null,onBeforeChange=async()=>{},onReady=()=>{}}) {
   const scope=createVerifiedSchoolScope({
     loadSchools:async preferredSchoolId=>(await callable({preferredSchoolId})).data,
     beforeChange:onBeforeChange,
     onChange:state=>{
-      if(status)status.textContent=state.state==="checking"?"Checking school access…":
+      const message=state.state==="checking"?"Checking school access…":
         state.state==="unavailable"?"School access is unavailable. Retry when connected.":
         state.state==="no_school"?"No verified school membership. Request an invitation.":
         state.state==="choose_school"?"Choose a school to continue.":"School access confirmed.";
+      if(onStatus)onStatus(state.state,message);else if(status)status.textContent=message;
       if(state.context){
         remember(state.context.uid,state.context.schoolId);
         document.documentElement.dataset.adminervaSchoolRoles=(state.context.roles||[]).join(",");

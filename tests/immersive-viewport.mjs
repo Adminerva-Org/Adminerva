@@ -432,6 +432,14 @@ try{
         assert.equal(await page.locator('#adminRefresh').isVisible(),true);
         assert.equal(await page.locator('#sa-school-picker').isVisible(),false);
         assert.equal(await page.locator('.avx-canonical-guide').count(),0);
+        const statusLine=page.locator('#adminOverviewStatus');
+        for(const [state,message] of [['loading','Checking records'],['attention','Some sources unavailable'],['error','All sources unavailable'],['ready','All sources loaded']]){
+          await statusLine.evaluate(async(node,{state,message})=>{const {setApplicationState}=await import('/js/core/application-state.mjs');setApplicationState(node,state,message);},{state,message});
+          assert.equal(await statusLine.textContent(),message);
+          assert.equal(await statusLine.getAttribute('data-av-state'),state);
+          assert.match(await statusLine.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+state+'\\.svg'));
+        }
+        assert.ok(await statusLine.isVisible());
         const links=page.locator('a[data-operations-landmark]');
         assert.equal(await links.count(),9);
         await page.waitForFunction(()=>[...document.querySelectorAll('a[data-operations-landmark]')].every(a=>['ready','unavailable'].includes(a.dataset.landmarkState)));
@@ -451,6 +459,8 @@ try{
         await page.locator('.avx-view-trigger').click();
         await page.getByRole('button',{name:'Quick Mode'}).click();
         assert.equal(await page.locator('img.avx-operations-landmark-image:visible').count(),0);
+        assert.equal(await statusLine.getAttribute('data-av-state'),'ready');
+        assert.match(await statusLine.evaluate(n=>getComputedStyle(n,'::before').content),/^(none|normal)$/);
         assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(a=>a.getAttribute('href'))),routes);
         await page.locator('.avx-view-trigger').click();
         await page.getByRole('button',{name:'Full Experience'}).click();

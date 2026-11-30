@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="css/home-experience.css?v=1.0.0"><link rel="stylesheet" href="css/home-activity.css?v=20261121-2"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=20261121-admin-flow1">
-<link rel="stylesheet" href="css/experience-mode.css?v=20261201-operations-compact1"></head>
+<link rel="stylesheet" href="css/experience-mode.css?v=20261201-state1"></head>
 <body id="pageBody" class="hidden bg-slate-50 text-slate-900 min-h-screen">
 <div id="adminerva-nav" data-module="admin" data-page="overview"></div>
 <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-5 sm:py-6 space-y-4" data-home-experience="admin">
@@ -23,7 +23,7 @@
       </div>
       <div class="flex flex-wrap items-center gap-2"><div id="sa-school-picker" hidden class="w-full sm:w-auto sm:min-w-[230px]"></div><button id="adminRefresh" type="button" class="av-btn">Refresh</button></div>
     </div>
-    <p id="adminOverviewStatus" role="status" aria-live="polite" class="text-sm text-slate-600 mt-2">Loading school operations…</p><p id="adminLastChecked" class="text-xs text-slate-500 mt-1"></p>
+    <p id="adminOverviewStatus" data-av-state="loading" role="status" aria-live="polite" class="text-sm text-slate-600 mt-2">Loading school operations…</p><p id="adminLastChecked" class="text-xs text-slate-500 mt-1"></p>
   </header>
 
   <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 avx-operations-summary" aria-label="School operations summary">
@@ -199,7 +199,7 @@
 <script src="js/core/adminerva-loader.js?v=998a21d2d890"></script>
 <script defer src="js/core/adminerva-nav.js?v=998a21d2d890"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=998a21d2d890"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261121-pr215-merge1"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261201-state1"></script>
 <script type="module" src="js/core/home-motion.mjs?v=20261130-motion1"></script>
 <script type="module" src="js/core/home-experience.mjs?v=1.0.0"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
