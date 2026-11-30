@@ -173,6 +173,47 @@ if(role==='guest'){
       // The same existing search button becomes the guide in Full Experience.
       // It must remain outside the aria-hidden decorative artwork.
       let guideLauncher=null,guideOrigin=null;
+      // Optional decorative responses, bound to the same canonical guide.
+      // Keep the original image intact, even if a new pose fails to decode.
+      const poses=new Map();
+      let desiredPose='',shownPose=null,guideHovered=false,guideFocused=false;
+      const motionPreference=window.matchMedia('(prefers-reduced-motion: reduce)');
+      const clearPose=()=>{
+        if(shownPose)shownPose.hidden=true;
+        shownPose=null;
+        if(guideLauncher)delete guideLauncher.dataset.guidePose;
+      };
+      const canPose=()=>document.documentElement.dataset.adminervaExperience==='full'&&
+        guideLauncher?.classList.contains('avx-guide-launcher')&&
+        !motionPreference.matches&&document.documentElement.dataset.motion!=='reduce'&&
+        document.documentElement.dataset.adminervaReduceMotion!=='true'&&!document.hidden;
+      const showReadyPose=()=>{
+        const pose=poses.get(desiredPose);
+        if(!canPose()||!pose||pose.dataset.poseState!=='ready'){clearPose();return;}
+        if(shownPose===pose)return;
+        clearPose();
+        guideLauncher.prepend(pose);
+        pose.hidden=false;shownPose=pose;
+        guideLauncher.dataset.guidePose=desiredPose;
+      };
+      const updateGuidePose=()=>{
+        desiredPose=canPose()?(guideFocused?'focus':guideHovered?'welcome':hero.dataset.worldFocus?'point':''):'';
+        if(!desiredPose){clearPose();return;}
+        if(!poses.has(desiredPose)){
+          const pose=new Image(384,384);
+          pose.alt='';pose.hidden=true;pose.className='avx-guide-pose';
+          pose.setAttribute('aria-hidden','true');pose.decoding='async';
+          pose.dataset.poseState='loading';
+          const key=desiredPose;poses.set(key,pose);
+          pose.addEventListener('load',()=>{pose.dataset.poseState=pose.naturalWidth?'ready':'unavailable';if(desiredPose===key)showReadyPose();},{once:true});
+          pose.addEventListener('error',()=>{pose.dataset.poseState='unavailable';if(desiredPose===key)clearPose();},{once:true});
+          pose.src=new URL('assets/immersive/characters/owl/'+key+'.webp',document.baseURI).href;
+        }
+        showReadyPose();
+      };
+      motionPreference.addEventListener?.('change',updateGuidePose);
+      document.addEventListener('visibilitychange',updateGuidePose);
+      new MutationObserver(updateGuidePose).observe(document.documentElement,{attributes:true,attributeFilter:['data-motion','data-adminerva-reduce-motion']});
       const syncGuideLauncher=()=>{
         const full=document.documentElement.dataset.adminervaExperience==='full';
         if(!guideLauncher){
@@ -180,20 +221,26 @@ if(role==='guest'){
           if(!guideLauncher)return;
           guideOrigin=document.createComment('canonical workspace launcher location');
           guideLauncher.before(guideOrigin);
+          guideLauncher.addEventListener('pointerenter',event=>{if(event.pointerType==='mouse'){guideHovered=true;updateGuidePose();}});
+          guideLauncher.addEventListener('pointerleave',()=>{guideHovered=false;updateGuidePose();});
+          guideLauncher.addEventListener('focus',()=>{guideFocused=guideLauncher.matches(':focus-visible');updateGuidePose();});
+          guideLauncher.addEventListener('blur',()=>{guideFocused=false;updateGuidePose();});
         }
         const useGuide=full&&guide.complete&&guide.naturalWidth>0;
         const already=guideLauncher.classList.contains('avx-guide-launcher');
-        if(useGuide===already)return;
+        if(useGuide===already){updateGuidePose();return;}
         const focused=document.activeElement===guideLauncher;
         guideLauncher.classList.toggle('avx-guide-launcher',useGuide);
         if(useGuide){
           guideLauncher.prepend(guide);
           hero.append(guideLauncher);
         }else{
+          clearPose();desiredPose='';guideHovered=false;guideFocused=false;
           art.append(guide);
           guideOrigin.after(guideLauncher);
         }
         if(focused)guideLauncher.focus({preventScroll:true});
+        updateGuidePose();
       };
       guide.addEventListener('load',syncGuideLauncher);
       guide.addEventListener('error',syncGuideLauncher);
@@ -239,6 +286,7 @@ if(role==='guest'){
         delete hero.dataset.worldFocus;
         syncPreviewArt();
         title.textContent='';detail.textContent='';
+        updateGuidePose();
       };
       const showPreview=anchor=>{
         if(document.documentElement.dataset.adminervaExperience!=='full'||!isAvailable(anchor))return;
@@ -247,6 +295,7 @@ if(role==='guest'){
         syncPreviewArt();
         title.textContent=anchor.querySelector('h3')?.textContent||'';
         detail.textContent=anchor.querySelector('p')?.textContent||'';
+        updateGuidePose();
       };
       const destinationFor=target=>target?.closest?.('a[data-world-destination]');
       destinations.addEventListener('pointerover',event=>{
