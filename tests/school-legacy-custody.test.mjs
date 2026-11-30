@@ -331,7 +331,7 @@ test("self-approval is school-admin verified, audited and never bypasses graded 
  const client=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
  assert.doesNotMatch(admin,/A different active School Administrator must approve custody/);
  assert.match(admin,/const selfApproval=teacherUid===ctx\.uid/);
- assert.match(admin,/selfApprovalSourceReady=ownershipProof==="verified_original_roster_grades"/);
+ assert.match(admin,/selfApprovalSourceReady=verifiedSelfApprovalSource\(ownershipProof,/);
  assert.match(admin,/selfApproval&&currentIssuerPeople\.size!==issuedGradePeople\.size/);
  assert.match(admin,/freshProof\.size!==sourceProof\.size/);
  assert.match(admin,/selfApprovedBySchoolAdmin:selfApproval/);
@@ -382,4 +382,50 @@ test("submission-backed custody retains transaction checks and reports source/gr
  assert.match(admin,/verifiedOriginalSourceStudentCount:issuedSourcePeople\.size/);
  assert.match(ui,/unique student\(s\) with original submissions or grades/);
  assert.match(ui,/self_approval_source_evidence_required/);
+});
+
+test("legacy administrator-custody original with 26 of 35 verified sources can be approved by the only School Admin",()=>{
+ const {verifiedSelfApprovalSource,validCustody,custodySourceDigest}=
+   require("../functions/school-legacy-custody.js");
+ const historical={title:"Q3 Mini PETA 1 — Mobile App UI Prototype",
+   ownerUid:"original-account",subject:"Computer Programming",maxScore:20,
+   ownershipBasis:"legacy-administrator-custody-not-original-author",
+   deployments:[{section:"St. Carlo Acutis"}]};
+ const args={schoolId:"mcs-manila",assessmentId:"historical-example-id",
+   offeringId:"actual-class",teacherUid:"school-admin-teacher",task:historical};
+ const proof={status:"active",schoolId:args.schoolId,assessmentId:args.assessmentId,
+   offeringId:args.offeringId,teacherUid:args.teacherUid,
+   reviewedBySchoolAdminUid:args.teacherUid,selfApprovedBySchoolAdmin:true,
+   ownershipProof:"legacy_custodian",selfApprovalSourceProof:"original_submissions_or_grades",
+   rosterCount:35,verifiedPersonCount:27,selfApprovalSourcePersonCount:26,
+   selfApprovalGradePersonCount:24,originalOwnerUid:historical.ownerUid,
+   originalTitle:historical.title,originalSubject:historical.subject,
+   originalSection:"St. Carlo Acutis",originalMaxScore:20,
+   sourceDigest:custodySourceDigest(historical),
+   verifiedLegacyStudentIds:["old-student-1","old-student-2"]};
+ assert.equal(verifiedSelfApprovalSource("legacy_custodian",26,35),true);
+ assert.equal(verifiedSelfApprovalSource("verified_original_roster_grades",26,35),true);
+ assert.equal(verifiedSelfApprovalSource("legacy_custodian",11,35),false);
+ assert.equal(verifiedSelfApprovalSource("legacy_custodian",36,35),false);
+ assert.equal(verifiedSelfApprovalSource("unverified",26,35),false);
+ assert.equal(validCustody(proof,args),true,"valid verified original must not be blocked by custody type");
+ assert.equal(validCustody({...proof,selfApprovalSourcePersonCount:11},args),false);
+ assert.equal(validCustody({...proof,verifiedPersonCount:11},args),false);
+ assert.equal(validCustody({...proof,ownershipProof:"verified_original_roster_grades"},args),false,
+   "the grant cannot impersonate a different historical ownership classification");
+ assert.equal(validCustody({...proof,selfApprovalSourceProof:null},args),false,
+   "old grade-only self-approval cannot be forged for a custodian source");
+ assert.equal(validCustody({...proof,originalSection:"St. Isidore of Seville"},args),false);
+ assert.equal(validCustody({...proof,schoolId:"another-school"},args),false);
+ assert.equal(validCustody({...proof,teacherUid:"other-teacher"},args),false);
+ assert.equal(validCustody({...proof,status:"revoked"},args),false);
+ assert.equal(validCustody(proof,{...args,task:{...historical,ownershipBasis:""}}),false);
+});
+test("school-admin preview and transaction share the custody proof policy",()=>{
+ const {readFileSync}=require("node:fs");
+ const source=readFileSync("functions/school-class-record-admin.js","utf8");
+ assert.match(source,/selfApprovalSourceReady=verifiedSelfApprovalSource\(ownershipProof,/);
+ assert.match(source,/!verifiedSelfApprovalSource\(ownershipProof,freshSourcePeople\.size,roster\.length\)/);
+ assert.match(source,/issuanceVerified=ownershipProof==="legacy_custodian"\|\|/);
+ assert.match(source,/approver\.data\(\)\.roles\?\.includes\("school_admin"\)/);
 });
