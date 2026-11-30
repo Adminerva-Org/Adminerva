@@ -3,7 +3,7 @@ import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {playgroundWorkspaceKey,playgroundLanguageKey,playgroundUndoKey,validPlaygroundState,readPlaygroundDraft,PLAYGROUND_LANGUAGES} from "./playground-storage.mjs?v=1.3.10";
 import {readPracticeTransfer,practiceBridgeKey,recordPracticeRun,practiceReturnUrl} from "./practice-playground-bridge.mjs?v=1.3.0";
 import {projectPath,parentFolders,bundleWebProject} from "./playground-project.mjs?v=1.3.0";
-import {createProjectStudio} from "./project-studio.mjs?v=20261129-studio-p0-1";
+import {createProjectStudio} from "./project-studio.mjs?v=20261130-studio-workspace-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261126-rejection-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
@@ -450,6 +450,7 @@ window.addEventListener("adminerva:studio-ready",event=>{
   examPolicyPending=Boolean(taskId&&context?.assessmentId!==taskId);
   examPolicy=taskId&&context?.assessmentId===taskId?{assessmentId:taskId,practicalExam:context.practicalExam===true||context.manualOpenRequired===true}:null;
   refreshExamControls();
+  if(editorInstance)updateOutputView();
   if(taskId){
     if(watchedExamId&&watchedExamId!==taskId)stopStudioExamWatcher();
     void watchStudioExam(taskId);
@@ -903,7 +904,7 @@ function openNamedProject(project){
   createWorkspace(project.lang,project.state?.files,project.state?.fileOrder,project.state?.activeFilename,project.state?.folders,project.state?.projectOrder);
   applyNamedProjectConfig(project.config||{});
   const langSelect=document.getElementById("languageSelect");
-  if(langSelect){langSelect.value=project.lang;langSelect.disabled=true;langSelect.title="Language is set by this project. Create another project to use a different language.";}
+  if(langSelect){langSelect.value=project.lang;langSelect.disabled=true;langSelect.classList.add('hidden');langSelect.title="Language is set by this project.";}
   workspaceDirty=false;localSaveFailed=false;
   showSaveStatus("Checking save status…");
 }
@@ -1528,8 +1529,13 @@ function loadLocalWorkspace(lang) {
 
 // Submission captures a saved, named project and a separate snapshot of
 // the live editor. An unsaved scratch file is never submitted silently.
+window.adminervaStudioActiveBinding=()=>{
+  const project=projectStudio?.getActiveProject?.();
+  return !guestMode&&!practiceMode&&project?{projectId:project.id,assessment:project.assessment||null,policyPending:examPolicyPending}:null;
+};
 window.adminervaStudioSubmissionState=()=>{
   if(guestMode||practiceMode)throw Error("Sign in and open a named project. Practice experiments cannot be submitted.");
+  if(examPolicyPending||examSessionClosing||examMonitorPaused)throw Error('Assessment access is not verified. Reopen from My Assessments.');
   const project=projectStudio?.getActiveProject();
   if(!project)throw Error("Open an Adminerva Studio project before submitting.");
   if(!persistWorkspace())throw Error("Your latest edits could not be saved locally. Export a ZIP and check storage before submitting.");
@@ -1661,6 +1667,7 @@ window.adminervaUndoPlaygroundRestore=function(){
 };
 
 async function shareSnapshot() {
+  if(examRestrictionsActive())return alert('Sharing is unavailable during this examination.');
   const btn = document.getElementById("snapshotBtn");
   if (!btn) return;
   btn.textContent = "Generating...";
@@ -2429,7 +2436,6 @@ function initializeMobileStudio(){
   const taskDesktopOpen=document.getElementById('studioTaskOpenDesktop');
   const taskJumpButtons=taskDock?.querySelectorAll('[data-task-jump]')||[];
   const taskAssessmentId=new URLSearchParams(location.search).get('assessment');
-  const taskLink=Boolean(taskAssessmentId);
   if(!panel||!explorer||!actions||!backdrop||!toolbar)return;
   const compact=()=>window.matchMedia('(max-width:767px)').matches;
   const commandBar=document.querySelector('.studio-command-bar');
@@ -2536,7 +2542,6 @@ function initializeMobileStudio(){
 
     // Task has one permanent entry beside Projects. The ribbon's Assessment
     // tab remains reserved for submission controls.
-    const assessmentPanel=panels.querySelector('[data-studio-ribbon-panel="assessment"]');
 
     const examIndicator=document.createElement('div');
     examIndicator.id='studioExamIndicator';
@@ -2555,7 +2560,7 @@ function initializeMobileStudio(){
     examTooltip.innerHTML='<strong id="studioExamIndicatorTitle">Exam restrictions active</strong><p id="studioExamIndicatorText">Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam.</p><a href="student-assessments.html">Open My Assessments</a>';
     examIndicator.append(examIndicatorButton,examTooltip);
     // Keep the compact exam state with the task entry, not inside a hidden ribbon panel.
-    projectBar?.insertBefore(examIndicator,projectBar.querySelector('.studio-project-identity'));
+    primaryActions?.appendChild(examIndicator);
     examIndicatorButton.addEventListener('click',event=>{
       event.stopPropagation();
       const open=!examIndicator.classList.contains('is-open');
@@ -2637,7 +2642,7 @@ function initializeMobileStudio(){
     if(submit){
       // Personal projects retain an explicit secondary submission route.
       submit.textContent=linked?'Submit':'Submit to assessment…';
-      submit.disabled=!project||guestMode||practiceMode||examPolicyPending;
+      submit.toggleAttribute('data-context-unavailable',!project||guestMode||practiceMode||examPolicyPending);
     }
     taskButton?.classList.toggle('hidden',!available);
     taskBar?.classList.toggle('hidden',!available);
@@ -2646,7 +2651,7 @@ function initializeMobileStudio(){
     const overviewReady=taskOverview&&!taskOverview.classList.contains('hidden');
     const assignedReady=taskAssigned&&!taskAssigned.classList.contains('hidden');
     const individualReady=taskPersonalized&&!taskPersonalized.classList.contains('hidden');
-    const context=window.adminervaStudioAssessmentContext;
+    const context=linked&&activeAssessmentId()===taskAssessmentId?window.adminervaStudioAssessmentContext:null;
     const kind=overviewReady
       ?(taskOverview.dataset.taskKind||'Studio assignment')
       :(assignedReady?'Assigned project':'Studio assignment');
@@ -2781,10 +2786,10 @@ function initializeMobileStudio(){
   }
   window.addEventListener('adminerva:studio-ready',()=>{
     const project=projectStudio?.getActiveProject?.();
-    if(!briefProjectId&&new URLSearchParams(location.search).has('project')&&project)briefProjectId=project.id;
+    if(briefProjectId===null&&new URLSearchParams(location.search).has('project')&&project)briefProjectId=project.id;
     submittedLocally=null;refreshTaskButton();syncPrimaryPlacement();
   });
-  window.addEventListener('adminerva:studio-home',()=>{briefProjectId=null;submittedLocally=null;refreshTaskButton();});
+  window.addEventListener('adminerva:studio-home',()=>{if(briefProjectId)briefProjectId='closed';submittedLocally=null;refreshTaskButton();});
   window.addEventListener('adminerva:studio-assessment-context',refreshTaskButton);
   window.addEventListener('adminerva:studio-task-overview',refreshTaskButton);
   window.addEventListener('adminerva:studio-variant-ready',refreshTaskButton);
@@ -2806,8 +2811,8 @@ function initializeMobileStudio(){
     if(panel.classList.contains('hidden'))projectStudio?.switchStudioView?.('code');
     if(compact()&&studioPreferences.autoTerminal)setPane('terminal');
   },true);
-  for(const [id,view] of [['studioEvidenceMenuBtn','evidence'],['studioRunHistoryMenuBtn','monitor']]){
-    document.getElementById(id)?.addEventListener('click',()=>{closeDrawer();projectStudio?.switchStudioView?.(view);});
+  for(const id of ['studioEvidenceMenuBtn','studioRunHistoryMenuBtn']){
+    document.getElementById(id)?.addEventListener('click',()=>closeDrawer());
   }
   backdrop.addEventListener('click',closeDrawer);
   document.addEventListener('keydown',event=>{
@@ -3083,10 +3088,9 @@ function bindUIEvents() {
       const preferred=bundle?.entry&&Object.hasOwn(files,bundle.entry)?bundle.entry:(Object.hasOwn(files,"Main.java")?"Main.java":order[0]);
       const imported={lang:nextLang,files,folders,fileOrder:order,activeFilename:preferred,projectOrder:[...folders,...order]};
       if(projectStudio){
+        if(examRestrictionsActive()||(projectStudio?.getActiveProject?.()?.id||null)!==importProjectId)throw Error('The active project or exam policy changed. Import cancelled.');
         if(hasProject&&!persistWorkspace())throw Error("Could not save current project. Export a ZIP before importing.");
-        if(examRestrictionsActive()||projectStudio?.getActiveProject?.()?.id!==importProjectId)throw Error('The active project or exam policy changed. Import cancelled.');
         projectStudio.importZipWorkspace(imported,bundle);
-        showSaveStatus("ZIP imported and saved as a Code Studio project");
       }else if(!window.adminervaRestorePlayground({...currentState(),...imported}))
         throw Error("The current draft could not be backed up. Export it first.");
     }catch(error){alert('Import failed: '+error.message);}
@@ -3131,6 +3135,7 @@ function bindUIEvents() {
   document
     .getElementById("loadProjectBtn")
     ?.addEventListener("click", () => {
+      if(examRestrictionsActive())return alert('Older drafts are unavailable during this examination.');
       if(workspaceDirty && !confirm("Discard unsaved editor changes and reload the last saved local draft?"))return;
       loadLocalWorkspace(currentLang);
     });
