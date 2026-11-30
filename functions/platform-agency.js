@@ -8,7 +8,12 @@ const ROLES=Object.freeze([
   {id:"qa",name:"QA Engineer",department:"Assurance",instruction:"Independently check changed workflows, negative cases and regression risks. Report actual test evidence."},
   {id:"security",name:"Security / Architecture",department:"Assurance",instruction:"Review authority, school isolation, integrity, data minimization and architecture. Report findings, not production actions."}
 ]);
-const PROVIDERS=["codex","gemini"];
+const PROVIDER_OPTIONS=Object.freeze([
+ {id:"codex",label:"ChatGPT / Codex",url:"https://chatgpt.com/codex",mode:"manual",capacity:"unknown",guide:"https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan"},
+ {id:"gemini",label:"Gemini",url:"https://gemini.google.com/",mode:"manual",capacity:"unknown",guide:"https://ai.google.dev/gemini-api/docs/pricing"},
+ {id:"antigravity",label:"Google Antigravity",url:"https://antigravity.google/",mode:"manual",capacity:"unknown",guide:"https://antigravity.google/docs/plans"}
+]);
+const PROVIDERS=PROVIDER_OPTIONS.map(p=>p.id);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const clean=(v,label,max,min=1)=>{if(typeof v!=="string"||v.trim().length<min||v.trim().length>max)deny("invalid-argument",label+" must be "+min+"–"+max+" characters.");return v.trim();};
 const id=v=>{if(typeof v!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v))deny("invalid-argument","Invalid task ID.");return v;};
@@ -16,6 +21,31 @@ const role=v=>{if(!ROLES.some(r=>r.id===v))deny("invalid-argument","Select an Ag
 const provider=v=>{if(!PROVIDERS.includes(v))deny("invalid-argument","Select a manual handoff provider.");return v;};
 const priority=v=>{if(!["normal","high","critical"].includes(v))deny("invalid-argument","Invalid priority.");return v;};
 const evidence=v=>{if(v===undefined||v==="")return "";const out=clean(v,"Evidence link",300);if(!/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(out))deny("invalid-argument","Use an Adminerva GitHub PR or full commit link.");return out;};
+// Immutable dependencies point only to pre-existing tasks, preventing cycles.
+// File scopes are conservative reservations for declared work, not a sandbox.
+function dependencies(value,taskId){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>8)deny("invalid-argument","Choose up to eight prerequisite tasks.");
+ const ids=[...new Set(value.map(id))];if(ids.includes(taskId))deny("invalid-argument","A task cannot depend on itself.");return ids;
+}
+function fileScopes(value){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>12)deny("invalid-argument","Specify up to twelve repository files or directories.");
+ return [...new Set(value.map(v=>{
+   const p=clean(v,"Repository path",180).replace(/\/$/,"");
+   if(!/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(p)||p.split("/").some(x=>[".","..",".git"].includes(x.toLowerCase())))deny("invalid-argument","Use relative repository paths without wildcards or traversal.");
+   return p.toLowerCase();
+ }))];
+}
+function overlaps(a=[],b=[]){
+ return !a.length||!b.length||a.some(x=>b.some(y=>x===y||x.startsWith(y+"/")||y.startsWith(x+"/")));
+}
+function checkPrerequisites(rows){
+ if(rows.some(d=>!d.exists||d.data()?.status!=="approved"))deny("failed-precondition","All prerequisite deliverables must be approved before preparing this handoff.");
+}
+function checkConflicts(task,rows){
+ if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
+}
 const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
@@ -27,7 +57,9 @@ const states={
  defer:["queued","review","revision_requested","recheck_requested"],
  resume:["deferred"],
  delegate:["queued","revision_requested","recheck_requested","deferred"],
- cancel:["queued","handed_off","review","revision_requested","recheck_requested","deferred"]
+ block:["handed_off"],
+ unblock:["blocked"],
+ cancel:["queued","handed_off","review","revision_requested","recheck_requested","deferred","blocked"]
 };
 function transition(task,input){
  if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==task.revision)deny("failed-precondition","Task changed. Refresh before deciding.");
@@ -45,10 +77,15 @@ function transition(task,input){
    next.status={approve:"approved",reject:"rejected",revise:"revision_requested",recheck:"recheck_requested"}[action];
    next.decision={action,outputRevision:task.revision,note:clean(input.note??"","Decision note",1000,0)};
    if(["revise","recheck"].includes(action)&&!next.decision.note)deny("invalid-argument","Specify the requested change or check.");
+ }else if(action==="block"){
+   if(input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");
+   if(!["quota","provider_unavailable","authorization","other"].includes(input.reason))deny("invalid-argument","Select a blocker.");
+   next.status="blocked";next.blocker={reason:input.reason,note:clean(input.note??"","Blocker note",1000,0)};
+ }else if(action==="unblock"){next.status=task.handoffContext?.previousOutput?"revision_requested":"queued";next.blocker=null;next.decision=task.handoffContext?.note?{note:task.handoffContext.note}:null;
  }else if(action==="defer"){next.resumeStatus=task.status;next.status="deferred";}
  else if(action==="resume"){next.status=task.resumeStatus;next.resumeStatus=null;}
  else if(action==="delegate"){next.role=role(input.role);}
- else if(action==="cancel"){next.status="cancelled";}
+ else if(action==="cancel"){if(task.status==="handed_off"&&input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");next.status="cancelled";}
  return next;
 }
 function createPlatformAgency({db,FieldValue}){
@@ -62,7 +99,17 @@ function createPlatformAgency({db,FieldValue}){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
      const [page,ctl]=await Promise.all([q.get(),control.get()]);
-     return {roles:ROLES,policy,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+   }
+   if(action==="set_pause"){
+     if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");
+     return db.runTransaction(async tx=>{
+       const ctl=await tx.get(control),revision=ctl.data()?.revision||0;
+       if(revision!==input.expectedRevision)deny("failed-precondition","Agency controls changed. Refresh.");
+       tx.set(control,{paused:input.paused,revision:revision+1,updatedAt:FieldValue.serverTimestamp()},{merge:true});
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:input.paused?"agency_pause":"agency_resume",revision:revision+1,createdAt:FieldValue.serverTimestamp()});
+       return {paused:input.paused,revision:revision+1};
+     });
    }
    const taskId=id(input.id),ref=tasks.doc(taskId);
    if(action==="history"){
@@ -76,23 +123,32 @@ function createPlatformAgency({db,FieldValue}){
      if(action==="create"){
        if(snap.exists)deny("already-exists","Task already exists. Refresh the queue.");
        if(input.sanitized!==true)deny("invalid-argument","Confirm only public or sanitized development context.");
-       next={title:clean(input.title,"Title",120),brief:clean(input.brief,"Task brief",3000),role:role(input.role),priority:priority(input.priority),status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp()};
+       const prereqs=dependencies(input.dependencies,taskId),scopes=fileScopes(input.fileScopes);
+       const prereqDocs=await Promise.all(prereqs.map(v=>tx.get(tasks.doc(v))));
+       if(prereqDocs.some(d=>!d.exists))deny("not-found","A prerequisite task does not exist.");
+       next={dependencies:prereqs,fileScopes:scopes,title:clean(input.title,"Title",120),brief:clean(input.brief,"Task brief",3000),role:role(input.role),priority:priority(input.priority),status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp()};
      }else{
        if(!snap.exists)deny("not-found","Task no longer exists.");
        next=transition(snap.data(),input);
        if(action==="handoff"){
+         if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoff preparation is paused.");
+         const prereqRows=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));
+         checkPrerequisites(prereqRows);
          if(open.size>=policy.maxOpenHandoffs)deny("resource-exhausted","Two handoffs are already open. Import or cancel one first.");
+         const held=await Promise.all([...open].map(v=>tx.get(tasks.doc(v))));
+         checkConflicts(next,held);
          open.add(taskId);
+         next.preparedAt=FieldValue.serverTimestamp();
        }
-       if(["import","cancel"].includes(action))open.delete(taskId);
+       if(["import","cancel","block"].includes(action))open.delete(taskId);
      }
      next.updatedAt=FieldValue.serverTimestamp();
      tx.set(ref,next);
      tx.create(ref.collection("revisions").doc(String(next.revision)),{...next,action,actorUid:authority.uid,recordedAt:FieldValue.serverTimestamp()});
-     if(["handoff","import","cancel"].includes(action))tx.set(control,{openHandoffs:[...open],updatedAt:FieldValue.serverTimestamp()},{merge:true});
+     if(["handoff","import","cancel","block"].includes(action))tx.set(control,{openHandoffs:[...open],updatedAt:FieldValue.serverTimestamp()},{merge:true});
      tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,taskId,revision:next.revision,createdAt:FieldValue.serverTimestamp()});
      return {id:taskId,revision:next.revision,status:next.status};
    });
  };
 }
-module.exports={createPlatformAgency,transition,ROLES,policy};
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts};

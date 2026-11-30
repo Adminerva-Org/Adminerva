@@ -3,3 +3,15 @@
 @media(max-width:900px){.ah-mobile{display:flex;margin-bottom:8px}.ah-grid{grid-template-columns:minmax(0,1fr)}.ah-grid[data-view=office] .ah-work-panel,.ah-grid[data-view=work] .ah-office-panel{display:none}.ah-office{min-height:0}.ah-tasks{max-height:220px}}
 @media(max-width:450px){.ah-office{gap:6px;padding:6px;border-width:3px}.ah-room{padding:8px 4px 4px;border-width:3px}.ah-station svg{height:56px}.ah-title a,.ah-title button{font-size:.78rem}.ah-toolbar button{font-size:.78rem}.ah-office-panel,.ah-work-panel{padding:6px}.ah-shell button,.ah-shell select{min-height:40px}}
 @media(prefers-reduced-motion:reduce){.ah-shell *{animation:none!important;transition:none!important}}
+
+/* A shared atrium links the four rooms. Status colors are based on saved queue
+   states only; no simulated movement or activity. */
+.ah-office:not(.compact){grid-template-areas:"coordination operations" "hall hall" "engineering assurance";grid-template-rows:minmax(0,1fr) auto minmax(0,1fr);background:#536c70;gap:8px;padding:12px;border:7px solid #253c4b;box-shadow:inset 0 0 0 3px #91a8a4}
+.ah-office:not(.compact) [data-department=coordination]{grid-area:coordination;background-color:#b6a07c}
+.ah-office:not(.compact) [data-department=operations]{grid-area:operations}
+.ah-office:not(.compact) [data-department=engineering]{grid-area:engineering}
+.ah-office:not(.compact) [data-department=assurance]{grid-area:assurance}
+.ah-hall{grid-area:hall;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;border:3px solid #2c454b;background:repeating-linear-gradient(90deg,#d9d6c6 0 29px,#b9bbae 29px 31px);font-size:.73rem;color:#243d49}
+.ah-hall strong{letter-spacing:.08em}.ah-office.compact .ah-hall{grid-area:auto}.ah-station[data-work=review]{border-bottom:5px solid #a66a14}.ah-station[data-work=prepared]{border-bottom:5px solid #2a718c}.ah-station[data-work=blocked]{border-bottom:5px solid #994646}.ah-station[data-work=queued]{border-bottom:5px solid #5e7a69}
+.ah-shell button{min-height:44px}.ah-shell select[multiple]{width:100%;max-width:100%}
+@media(max-width:450px){.ah-office:not(.compact){gap:5px;padding:5px;border-width:4px}.ah-hall{padding:5px 6px}.ah-hall strong{letter-spacing:0}.ah-station strong{overflow-wrap:anywhere}}

@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {transition,policy,createPlatformAgency}=require("../platform-agency.js");
+const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts}=require("../platform-agency.js");
 const task={revision:1,status:"queued",role:"engineer",brief:"Public repo fix"};
 test("manual handoff requires explicit sanitization, no paid execution",()=>{
  assert.equal(policy.additionalAiBudgetPhp,0);assert.equal(policy.automaticExecution,false);
@@ -35,4 +35,23 @@ test("non-platform identities cannot access service",async()=>{
  const fn=createPlatformAgency({db,FieldValue:{}});
  await assert.rejects(fn({data:{action:"list"}}),{code:"unauthenticated"});
  await assert.rejects(fn({auth:{uid:"school-admin",token:{email_verified:true,email:"school@example.org"}},data:{action:"list"}}),{code:"permission-denied"});
+});
+
+test("immutable dependency and declared file scope validation",()=>{
+ const id="c1234567-1234-4123-8123-123456789abc";
+ assert.throws(()=>dependencies([id],id),{code:"invalid-argument"});
+ assert.deepEqual(fileScopes(["Functions/index.js","functions/index.js"]),["functions/index.js"]);
+ for(const p of ["../secret","/root",".git/config","functions/*"])assert.throws(()=>fileScopes([p]),{code:"invalid-argument"});
+ assert.equal(overlaps(["functions"],["functions/index.js"]),true);assert.equal(overlaps(["functions"],["functions-old/index.js"]),false);assert.equal(overlaps([],["css"]),true);
+ assert.throws(()=>checkPrerequisites([{exists:true,data:()=>({status:"review"})}]),{code:"failed-precondition"});
+ checkPrerequisites([{exists:true,data:()=>({status:"approved"})}]);
+ assert.throws(()=>checkConflicts({fileScopes:["functions"]},[{exists:true,data:()=>({status:"handed_off",fileScopes:["functions/index.js"]})}]),{code:"failed-precondition"});
+ checkConflicts({fileScopes:["css"]},[{exists:true,data:()=>({status:"handed_off",fileScopes:["functions"]})}]);
+});
+test("cannot release an external handoff without an explicit stop confirmation",()=>{
+ const h=transition(task,{action:"handoff",expectedRevision:1,provider:"antigravity",sanitized:true});
+ assert.throws(()=>transition(h,{action:"cancel",expectedRevision:2}),{code:"invalid-argument"});
+ assert.throws(()=>transition(h,{action:"block",expectedRevision:2,reason:"quota"}),{code:"invalid-argument"});
+ const b=transition(h,{action:"block",expectedRevision:2,reason:"quota",externalStopped:true});
+ assert.equal(b.status,"blocked");assert.equal(transition(b,{action:"unblock",expectedRevision:3}).status,"queued");
 });
