@@ -1,5 +1,6 @@
 "use strict";
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
+const {observeDeployments,correlateDeployments}=require("./platform-operations-deployments.js");
 const {asPolicy,fail}=require("./platform-operations-model.js");
 const POLICY="platform_operations/monitoring_policy",LEASE="platform_operations/monitoring_lease",LATEST="platform_operations/latest_monitoring",DIGEST="platform_operations/latest_digest";
 const ACTOR="system:operations_monitor",HOUR=3600000;
@@ -42,7 +43,7 @@ async function recordCandidate({db,FieldValue,cluster:c,impact,policy,at}){
    return true;
  });
 }
-async function runMonitoring({db,FieldValue,diagnostics,now=Date.now}){
+async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fetch}){
  const startedAt=now(),leaseRef=db.doc(LEASE);
  const policy=await db.runTransaction(async tx=>{
    const policy=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=(await tx.get(leaseRef)).data()||{};
@@ -54,13 +55,15 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now}){
  if(!policy)return {skipped:true};
  try{
    const {impact,trends}=await diagnostics.operationalSample(),at=now(),insights=deriveInsights(impact,trends,at),jobs=await readJobs(db,at);
+   const deployments=await observeDeployments({fetcher,at});
+   const deploymentLeads=correlateDeployments(deployments,trends);
    let created=0;
    if(policy.automaticIncidents){
      for(const cluster of (impact.clusters||[]).filter(c=>eligible(c,policy,at)).slice(0,3))
        if(await recordCandidate({db,FieldValue,cluster,impact,policy,at}))created++;
    }
    const day=new Date(at+8*HOUR).toISOString().slice(0,10);
-   const report={startedAt,finishedAt:at,status:"returned",policyRevision:policy.revision,insights,incidentsCreatedOrReopened:created,
+   const report={startedAt,finishedAt:at,status:"returned",policyRevision:policy.revision,insights,deployments,deploymentLeads,incidentsCreatedOrReopened:created,
      jobs:jobs.map(({name,status,stale,prolonged,consecutiveFailures})=>({name,status,stale,prolonged,consecutiveFailures})),
      coverage:{impactEvents:impact.eventsSampled,trendsEvents:trends.eventsSampled,impactTruncated:impact.truncated,trendsTruncated:trends.truncated}};
    await db.runTransaction(async tx=>{

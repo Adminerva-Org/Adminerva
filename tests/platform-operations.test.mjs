@@ -90,7 +90,7 @@ test("scheduled automation is policy gated, deduplicates and rejects client-only
  const FieldValue={serverTimestamp:()=>t};
  const c={key:PATTERN,module:"api",action:"api_failed",errorCode:"internal",observedAccounts:3,observedEvents:4,serverFailures:3,serverFailureAccounts:2,serverFirstAt:t-200,serverLastAt:t-100,firstAt:t-200,lastAt:t-100};
  const diagnostics={operationalSample:async()=>{calls++;return {impact:{clusters:[c,{...c,key:"b".repeat(20),serverFailures:0}],windowHours:24,truncated:true,eventsSampled:10},trends:{eventsSampled:10,truncated:false,series:[],windowEndAt:t}};}};
- const run=()=>runMonitoring({db,FieldValue,diagnostics,now:()=>t});
+ const run=()=>runMonitoring({db,FieldValue,diagnostics,now:()=>t,fetcher:async()=>({ok:true,json:async()=>({workflow_runs:[]})})});
  assert.equal((await run()).skipped,true);assert.equal(calls,0);
  await updateMonitoring({db,FieldValue,uid:"owner",purpose:REASON,input:{revision:0,automatedChecks:true,automaticIncidents:true,dailyDigest:true}});
  assert.equal((await run()).created,1);assert.equal((await run()).skipped,true);
@@ -111,4 +111,17 @@ test("monitoring settings reject non-platform callers and conflicting revisions"
  await api(request("update_monitoring",input));
  await assert.rejects(api(request("update_monitoring",input)),/changed/);
  await assert.rejects(api(request("update_monitoring",{...input,revision:1,automatedChecks:false})),/Enable scheduled checks/);
+});
+
+const {observeDeployments,correlateDeployments}=require("../functions/platform-operations-deployments.js");
+test("release analysis uses verified workflow completion metadata and excludes clipped or spanning buckets",async()=>{
+ const hour=3600000,at=8*hour,sha="c".repeat(40);
+ const row={path:".github/workflows/firebase-deploy.yml",head_branch:"main",status:"completed",conclusion:"success",head_sha:sha,id:15,updated_at:new Date(4.5*hour).toISOString()};
+ const observed=await observeDeployments({at,fetcher:async()=>({ok:true,json:async()=>({workflow_runs:[row,{...row,id:16,head_branch:"feature"},{...row,id:17,conclusion:"failure"}]})})});
+ assert.equal(observed.runs.length,1);
+ const series=Array.from({length:8},(_,i)=>({at:i*hour,serverReturned:i>=5?20:29,serverFailures:i>=5?10:1,serverWarnings:0,clientObserved:0,clientFailures:0}));
+ const trends={series,bucketHours:1,windowEndAt:at,truncated:false};
+ const lead=correlateDeployments(observed,trends)[0];assert.equal(lead.state,"regression_lead");assert.equal(lead.beforeSample,90);assert.equal(lead.afterSample,90);
+ assert.equal(correlateDeployments(observed,{...trends,truncated:true,oldestSampleAt:4*hour})[0].state,"insufficient_coverage");
+ assert.equal((await observeDeployments({at,fetcher:async()=>{throw Error("offline");}})).state,"unavailable");
 });

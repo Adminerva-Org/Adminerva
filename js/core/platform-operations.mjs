@@ -46,6 +46,7 @@ function renderMonitoring(m){
  const s=report.insights.summary,q=report.insights.collection.quotaCoverage;
  add(title+(report.day?" · "+report.day:""),s.recurringPatterns+" recurring patterns · "+s.anomalies+" anomaly leads · "+s.releaseLeads+" emitter-build leads · "+report.incidentsCreatedOrReopened+" incidents opened/reopened");
  if(q)add("Collection limits · "+q.day+" UTC",q.totalCapReached+" total-limit / "+q.normalCapReached+" normal-limit accounts; "+q.accountsWithCounters+" counters present / "+q.accountsSampled+" sampled / "+q.observedAccounts+" observed accounts.");
+ if(title==="Latest scan"){const deploy=report.deployments;add("Deployment evidence",deploy?.state==="observed"?"Successful mainline GitHub workflow records; completion is an approximate boundary.":"Deployment evidence unavailable.");for(const row of report.deploymentLeads||[]){const el=node("article","","opc-item"),a=node("a",row.kind+" · "+row.sha.slice(0,12));a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+encodeURIComponent(row.runId);a.target="_blank";a.rel="noopener noreferrer";el.append(a,node("p",when(row.completedAt)+" · "+row.state+" · "+row.beforeSample+" before / "+row.afterSample+" after"+(row.beforeRate==null?"":" · "+(row.beforeRate*100).toFixed(1)+"% → "+(row.afterRate*100).toFixed(1)+"%")));host.append(el);}}
  for(const row of report.jobs||[])if(row.status==="failed"||row.stale||row.prolonged)add("Job attention",row.name+" · "+row.status+" · "+row.consecutiveFailures+" consecutive observed failures");
  }
 }

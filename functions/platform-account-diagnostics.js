@@ -531,7 +531,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const bucketMs=bucketHours*3600000,binCount=Math.ceil(windowHours/bucketHours);
     const bins=Array.from({length:binCount},(_,index)=>({
       at:periodStart+index*bucketMs,normal:0,warning:0,failure:0,
-      serverConfirmed:0,clientObserved:0,serverReturned:0,serverFailures:0,serverWarnings:0,backendDurationSample:0,backendDurationP95Ms:null
+      serverConfirmed:0,clientObserved:0,clientFailures:0,serverReturned:0,serverFailures:0,serverWarnings:0,backendDurationSample:0,backendDurationP95Ms:null
     }));
     const affected=new Set(),backendServices=new Map(),browserFailures=new Map();
     const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
@@ -561,6 +561,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
         }
       }else{
         latestClientAt=Math.max(latestClientAt,at);
+        if(level==="failure")bins[index].clientFailures++;
         if(!row.release)unknownReleaseEvents++;
         else{
           if(!releases.has(row.release))releases.set(row.release,{release:row.release,events:0,failures:0,accounts:new Set(),lastAt:at});
