@@ -368,6 +368,7 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       for(const doc of activityPage.docs){const row=originalActivityGrade(doc,assessmentId);if(row&&
         (!row.schoolId||row.schoolId===ctx.schoolId)&&
         verifiedIds.has(row.studentId)&&(identityOnly||normalized(row.section)===normalized(section)))sourceProof.add(row.studentId);
+      }
       if(identityOnly){
         validStudentIds.splice(0,validStudentIds.length,...validStudentIds.filter(id=>sourceProof.has(id)));
         verifiedPeople=new Set(validStudentIds.map(id=>identities.get(id)));
@@ -454,13 +455,11 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           deny("resource-exhausted","Historical submission evidence needs paginated verification.");
         if(ownershipProof==="verified_original_roster_grades"){
           const currentIssuerPeople=new Set(freshGrades.docs.map(doc=>doc.data())
-            .filter(grade=>grade.taskId===assessmentId&&verifiedIds.has(grade.studentId)&&
-              (!grade.schoolId||grade.schoolId===ctx.schoolId)&&
-              grade.score!==undefined&&grade.score!==null&&grade.score!==""&&
-              Number.isFinite(Number(grade.score)))
+            .filter(grade=>verifiedIds.has(grade.studentId)&&
+              originalSavedGradeProof(grade,assessmentId,ctx.schoolId,task.data().maxScore))
             .map(grade=>identities.get(grade.studentId)).filter(Boolean));
-          if(currentIssuerPeople.size<required||
-             selfApproval&&currentIssuerPeople.size!==issuedGradePeople.size)
+          if((!selfApproval&&currentIssuerPeople.size<required)||
+             currentIssuerPeople.size!==issuedGradePeople.size)
             deny("failed-precondition","The original issued assessment grade evidence changed. Verify again.");
         }
         if(selfApproval){
@@ -534,6 +533,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           action:"legacy_assessment_custody_approved",teacherUid,
           approvalMode:preview.approvalMode,selfApprovedBySchoolAdmin:selfApproval,
           selfApprovalGradePersonCount:selfApproval?issuedGradePeople.size:null,
+          selfApprovalSourcePersonCount:selfApproval?issuedSourcePeople.size:null,
+          selfApprovalSourceProof:selfApproval?"original_submissions_or_grades":null,
           originalSection:section,sectionProof:preview.sectionProof,originalMaxScore:maximum,maximumProof:scoreBasis.proof,verifiedPersonCount:verifiedPeople.size,reason,
           createdAt:FieldValue.serverTimestamp()
         });
