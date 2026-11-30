@@ -25,6 +25,7 @@ function install(){
    if(name==="./school-legacy-recovery-sources.js")return require("../functions/school-legacy-recovery-sources.js");
    if(name==="./school-legacy-custody.js")return {
      authorizedTeacherCustody:async()=>null,validCustody:()=>false,
+     originalOwnerUid:task=>String(task?.ownerUid||task?.ownerUID||""),
      normalized:value=>String(value||"").trim().toLowerCase()
    };
    throw Error("Unrecognized dependency "+name);

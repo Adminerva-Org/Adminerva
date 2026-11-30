@@ -1,0 +1,55 @@
+{
+  "collection": "Adminerva Learning Landmarks v1",
+  "status": "prepared for repository integration",
+  "recommended_repository_directory": "assets/immersive/landmarks/",
+  "assets": [
+    {
+      "destination": "classroom",
+      "file": "classroom.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 47768,
+      "sha256": "3ebbaeef66aa3302378947f32369a70c1b43dd1776aff9ee8934ac8edf54b91d"
+    },
+    {
+      "destination": "assignments",
+      "file": "assignments.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 38028,
+      "sha256": "aaf13b1d363b0b0a135765790f8a088022b1d7addaf1cc6d51143b40430341d1"
+    },
+    {
+      "destination": "studio",
+      "file": "studio.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 51146,
+      "sha256": "be93986d5bc81e4318ad9272228a76c91ef4b774e835eb281b3554d6a2ed9fcf"
+    },
+    {
+      "destination": "practice",
+      "file": "practice.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 50276,
+      "sha256": "95b0c6eacde582c20f22432a80d43d06b8e4dffe93a048087586dbd05cfac121"
+    },
+    {
+      "destination": "grades",
+      "file": "grades.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 42028,
+      "sha256": "b74c0cbcea03091552b0c175d6f0f27de03f1ebee33370baeffc4913bf30b9c8"
+    },
+    {
+      "destination": "projects",
+      "file": "projects.webp",
+      "width": 512,
+      "height": 512,
+      "bytes": 45208,
+      "sha256": "3639a367d60c3741f43ca5d9cdbcf5b06edccccfdf61e9a3bef10fea9df881fd"
+    }
+  ]
+}

@@ -158,7 +158,7 @@ function matchesTemplateStarter(project,template){
 
 export function createProjectStudio({
   uid,openProject,captureState,onConfigChange,onRevealEvidence=null,legacyDraftAvailable=false,importLegacyDraft=null,
-  cloudEnabled=true,guest=false,limits={},projectScope="",verifiedSchoolId=""
+  cloudEnabled=true,guest=false,limits={},projectScope="",verifiedSchoolId="",canTransferCode=()=>true
 }){
   const policy={
     maxProjects:guest?3:Infinity,
@@ -222,6 +222,7 @@ export function createProjectStudio({
     updateConfig,
     refreshEvidence:()=>renderEvidence(),
     refreshMonitor:()=>renderMonitor(),
+    switchStudioView,
     openProjectById,
     ensureAssessmentProject,
     activateProject,
@@ -277,7 +278,7 @@ export function createProjectStudio({
     cloudStatus=message;
     const badge=el("activeProjectStorageBadge"),indicator=el("autoSaveIndicator");
     if(badge){badge.textContent=message;badge.title=message;badge.dataset.tone=tone;}
-    if(indicator&&activeProject){indicator.textContent=message;indicator.title=message;
+    if(indicator&&activeProject){indicator.textContent=message;indicator.title=message;indicator.dataset.tone=tone;
       indicator.classList.remove("opacity-0","text-rose-400","text-emerald-400","text-slate-400");
       indicator.classList.add(tone==="error"?"text-rose-400":tone==="success"?"text-emerald-400":"text-slate-400");}
     const storage=el("projectStorageMode");if(storage&&!activeProject)storage.textContent=message;
@@ -325,6 +326,7 @@ export function createProjectStudio({
       scheduleCloudSave(activeProject);
     if(!deviceSaved)
       setCloudStatus("Device storage unavailable · cloud save pending · keep this tab open","error",project.id);
+    else if(!cloudEnabled)setCloudStatus("Saved on this device","success",project.id);
     window.dispatchEvent(new CustomEvent("adminerva:studio-project-saved",{detail:{
       projectId:activeProject.id,updatedAt:activeProject.updatedAt
     }}));
@@ -774,7 +776,7 @@ export function createProjectStudio({
       if(destination==="database"&&activeProject.config?.database===true){
         switchStudioView("database");return;
       }
-      if(destination==="design"&&activeProject.config?.design!==false){
+      if(destination==="design"&&projectDesignEnabled(activeProject)){
         const name=button.dataset.evidenceArtifact;
         switchStudioView("design");
         if(name&&[...el("designTypeSelect")?.options||[]].some(option=>option.value===name)){
@@ -980,6 +982,9 @@ export function createProjectStudio({
           openButton.addEventListener("click",()=>{
             location.assign("student-assessments.html#"+encodeURIComponent(project.assessment.taskId||project.assessment.assessmentId));
           });
+        }else if(project.assessment?.provisionedBy==="assessment-launch"){
+          openButton.textContent="Open assessment";
+          openButton.addEventListener("click",()=>location.assign("student-playground.html?assessment="+encodeURIComponent(project.assessment.taskId||project.assessment.assessmentId)));
         }else openButton.addEventListener("click",()=>openProjectById(project.id));
         card.querySelector("[data-delete]")?.addEventListener("click",async()=>{
           const warning=guest?'Delete "'+project.title+'"? Guest projects exist only on this browser. Export a ZIP first if you need a copy.':'Delete "'+project.title+'"? This removes the project from this device and its project cloud record. Export a ZIP first if you need a copy.';
@@ -1346,11 +1351,13 @@ export function createProjectStudio({
   async function restoreLastSubmittedSource(){
     const button=el("restoreSubmittedSourceBtn"),current=activeProject,
       binding=current?.assessment;
+    if(!canTransferCode())return alert("Submitted source restoration is unavailable during an examination.");
     if(!current||binding?.provisionedBy!=="assessment-launch"||!binding.offeringId)
       return alert("Open an assigned assessment project before restoring a submitted version.");
     button.disabled=true;
     try{
       await verifyAssessmentProjectOpen(current);
+      if(!canTransferCode()||activeProject?.id!==current.id)throw Error("The active project or examination policy changed.");
       const school=await currentV4StudioSchool();
       if(!school)throw Error("Connect to your verified school before restoring submitted work.");
       const live=captureState();
@@ -1382,8 +1389,10 @@ export function createProjectStudio({
       const answer=confirm("Restore your frozen submission version "+frozen.version+
         " into this project? Your current source, database and diagrams will first be preserved as a separate Device recovery copy. The submitted assessment version will not be changed.");
       if(!answer)return;
-      if(activeProject?.id!==current.id)
-        throw Error("The active project changed. No restoration was applied.");
+      if(activeProject?.id!==current.id||!canTransferCode())
+        throw Error("The active project or examination policy changed. No restoration was applied.");
+      await verifyAssessmentProjectOpen(current);
+      if(activeProject?.id!==current.id||!canTransferCode())throw Error("Restoration cancelled; no source was changed.");
       const copyId=recoverCopy({...activeProject,state:captureState()});
       const restored={...activeProject,
         state:clone(frozenProject.state),
@@ -1441,6 +1450,15 @@ export function createProjectStudio({
     const isCurrent=()=>turn===openEpoch&&!deletedProjects.has(id)&&(!cloudEnabled||auth.currentUser?.uid===uid);
     if(!isCurrent())return;
     let project=findCodeProject(projectStorage,uid,id);
+    const redirectAssigned=project=>{
+      const binding=project?.assessment;
+      const taskId=binding?.taskId||binding?.assessmentId;
+      if(!guest&&binding?.provisionedBy==="assessment-launch"&&taskId){
+        location.assign("student-playground.html?assessment="+encodeURIComponent(taskId));return true;
+      }
+      return false;
+    };
+    if(redirectAssigned(project))return;
     try{
       if(project)await verifyAssessmentProjectOpen(project);
     }catch(error){return alert(error?.message||"Exam access unavailable.");}
@@ -1450,6 +1468,7 @@ export function createProjectStudio({
         if(cloudPending.has(id))await flushOne(id);
         if(!isCurrent())return;
         project=await resolveCloudProject(id,{local:findCodeProject(projectStorage,uid,id)||project,shouldApply:isCurrent});
+        if(redirectAssigned(project))return;
         if(project)await verifyAssessmentProjectOpen(project);
       }catch(error){
         if(!isCurrent())return;
@@ -1491,6 +1510,7 @@ export function createProjectStudio({
    * Metadata and quota checks run before either case writes imported data.
    */
   function importZipWorkspace(state,bundle=null){
+    if(!canTransferCode())throw Error("Import is unavailable during this examination.");
     const templateByLang={java:"java-blank",python:"python-console",web:"web"};
     const templateId=bundle?.template||templateByLang[state?.lang]||"java-blank";
     const template=CODE_PROJECT_TEMPLATES[templateId]||CODE_PROJECT_TEMPLATES["java-blank"];
@@ -1506,7 +1526,7 @@ export function createProjectStudio({
       localStorage.setItem(undoKey(activeProject.id),
         JSON.stringify(captureState()));
       store(next,true);
-      openProject(activeProject);
+      openProject(activeProject);syncAssessmentCapabilities();
       el("undoRestoreBtn")?.classList.remove("hidden");
       dbSelectedTable="";dbView="browse";renderDatabase();renderEvidence();loadDesignEditor();
       return activeProject;
@@ -1535,35 +1555,44 @@ export function createProjectStudio({
     if(bundle.database&&typeof bundle.database==="object")next.database=clone(bundle.database);
     if(bundle.design&&typeof bundle.design==="object")next.design=clone(bundle.design);
     validateProject(next);
-    activeProject=next;store(activeProject,true);onConfigChange?.(activeProject.config);
+    store(next,true);onConfigChange?.(activeProject.config);syncAssessmentCapabilities();
     dbSelectedTable="";dbView="browse";renderDatabase();renderEvidence();loadDesignEditor();
     return true;
   }
 
   function resetToTemplate(){
     if(!activeProject)return false;
+    if(!canTransferCode())throw Error("Reset is unavailable during this examination.");
+    if(unbackedProjectIds.has(activeProject.id))throw Error("Confirm the current draft backup before resetting.");
     const template=CODE_PROJECT_TEMPLATES[activeProject.template]||CODE_PROJECT_TEMPLATES["java-blank"];
-    activeProject.state=clone(template.workspace);
-    activeProject.database=clone(template.database||{tables:{},history:[]});
-    activeProject.design=clone(template.design||{});
-    activeProject.evidence={events:[],runs:[]};
-    store(activeProject,true);
+    const next={...activeProject,state:clone(template.workspace),database:clone(template.database||{tables:{},history:[]}),
+      design:clone(template.design||{}),evidence:{events:[],runs:[]}};
+    store(next,true);
     openProject(activeProject);
     switchStudioView("code");
     return true;
   }
 
+  function projectDesignEnabled(project){
+    if(project?.config?.design===false)return false;
+    if(project?.config?.design===true)return true;
+    // Retain existing diagrams and the desktop/information-system defaults.
+    return Boolean(Object.values(project?.design||{}).some(value=>typeof value==="string"&&value.trim())||
+      ["java-desktop","java-information"].includes(project?.template));
+  }
   function syncAssessmentCapabilities(){
     if(!activeProject)return;
     const assessmentProject=activeProject.assessment?.provisionedBy==="assessment-launch";
-    const designAllowed=!assessmentProject||activeProject.config?.design!==false;
-    const databaseAllowed=!assessmentProject||activeProject.config?.database===true;
+    const designAllowed=projectDesignEnabled(activeProject);
+    const databaseAllowed=activeProject.config?.database===true;
     const designButton=document.querySelector('[data-studio-view="design"]');
     const databaseButton=document.querySelector('[data-studio-view="database"]');
     designButton?.classList.toggle("hidden",!designAllowed);
     databaseButton?.classList.toggle("hidden",!databaseAllowed);
     el("studioPanelDesign")?.setAttribute("data-capability-enabled",String(designAllowed));
     el("studioPanelDatabase")?.setAttribute("data-capability-enabled",String(databaseAllowed));
+    if((!designAllowed&&!el("studioPanelDesign")?.classList.contains("hidden"))||
+       (!databaseAllowed&&!el("studioPanelDatabase")?.classList.contains("hidden")))switchStudioView("code");
     const submittedRestore=el("restoreSubmittedSourceBtn");
     if(submittedRestore)submittedRestore.classList.toggle("hidden",
       !assessmentProject||!activeProject.assessment?.offeringId);
@@ -1605,8 +1634,8 @@ export function createProjectStudio({
     if(cloudEnabled){
       const marker=readMarker(activeProject.id);
       if(marker.pending||!marker.kind)scheduleCloudSave(activeProject);
-      else setCloudStatus("Saved to cloud","success",activeProject.id);
-    }
+      else if(!showBlockedSave(activeProject.id))setCloudStatus("Saved to cloud","success",activeProject.id);
+    }else setCloudStatus("Saved on this device","success",activeProject.id);
   }
 
   function updateProjectHeading(){
@@ -1669,9 +1698,11 @@ export function createProjectStudio({
       config.runMode=el("wizardRunMode").value==="desktop"?"desktop":"console";
       config.database=Boolean(el("wizardDatabase").checked);
     }
-    const project=createCodeProject(projectStorage,uid,{title,templateId:template.id,config});
-    try{validateProject(project);}catch(error){deleteCodeProject(projectStorage,uid,project.id);return alert(error.message);}
-    closeWizard();activateProject(project);
+    try{
+      const project=createCodeProject(projectStorage,uid,{title,templateId:template.id,config});
+      try{validateProject(project);}catch(error){deleteCodeProject(projectStorage,uid,project.id);throw error;}
+      activateProject(project);closeWizard();
+    }catch(error){alert("Project could not be opened: "+(error?.message||"Check device storage and retry."));}
   }
 
   function openSettings(){
@@ -1679,13 +1710,16 @@ export function createProjectStudio({
     el("projectSettingsTitle").value=activeProject.title;
     el("projectSettingsRunMode").value=activeProject.config?.runMode||"console";
     el("projectSettingsDatabase").checked=Boolean(activeProject.config?.database);
+    el("projectSettingsDesign").checked=projectDesignEnabled(activeProject);
     const assessmentLocked=activeProject.assessment?.provisionedBy==="assessment-launch";
     el("projectSettingsRunMode").disabled=false;
     el("projectSettingsDatabase").disabled=assessmentLocked;
+    el("projectSettingsDesign").disabled=assessmentLocked;
     el("projectSettingsRunMode").title=assessmentLocked
       ?"Execution mode can be changed for testing; the assessment requirements remain unchanged."
       :"";
     el("projectSettingsDatabase").title=assessmentLocked?"Database access is set by this assessment.":"";
+    el("projectSettingsDesign").title=assessmentLocked?"Design access is set by this assessment.":"";
     el("projectSettingsJavaOptions")?.classList.toggle("hidden",activeProject.lang!=="java");
     el("projectSettingsModal")?.classList.remove("hidden");
   }
@@ -1694,13 +1728,13 @@ export function createProjectStudio({
     const title=el("projectSettingsTitle").value.trim();
     if(!title)return alert("Project name cannot be empty.");
     const assessmentLocked=activeProject.assessment?.provisionedBy==="assessment-launch";
-    const next={...activeProject,title:title.slice(0,120),config:{...activeProject.config}};
+    const next={...activeProject,title:title.slice(0,120),state:captureState(),config:{...activeProject.config}};
     if(next.lang==="java"){
       next.config.runMode=el("projectSettingsRunMode").value==="desktop"?"desktop":"console";
-      if(!assessmentLocked)next.config.database=Boolean(el("projectSettingsDatabase").checked);
     }
+    if(!assessmentLocked){next.config.database=Boolean(el("projectSettingsDatabase").checked);next.config.design=Boolean(el("projectSettingsDesign").checked);}
     try{
-      store(next,true);onConfigChange?.(activeProject.config);
+      store(next,true);onConfigChange?.(activeProject.config);syncAssessmentCapabilities();
       el("projectSettingsModal")?.classList.add("hidden");
       renderDatabase();renderEvidence();
     }catch(error){alert("Project settings could not be saved: "+error.message);}
@@ -1713,7 +1747,7 @@ export function createProjectStudio({
       return;
     }
     const next={...activeProject,config:{...(activeProject.config||{}),...patch}};
-    try{store(next,true);onConfigChange?.(activeProject.config);renderDatabase();}
+    try{store(next,true);onConfigChange?.(activeProject.config);syncAssessmentCapabilities();renderDatabase();}
     catch(error){alert("Project settings could not be saved: "+error.message);}
   }
 
@@ -1731,10 +1765,9 @@ export function createProjectStudio({
       return;
     }
     let chosen=valid.includes(view)?view:"code";
-    if(activeProject.assessment?.provisionedBy==="assessment-launch"){
-      if(chosen==="design"&&activeProject.config?.design===false)chosen="code";
-      if(chosen==="database"&&activeProject.config?.database!==true)chosen="code";
-    }
+    if(chosen==="design"&&!projectDesignEnabled(activeProject))chosen="code";
+    if(chosen==="database"&&activeProject.config?.database!==true)chosen="code";
+    if(chosen!=="design")try{flushDesignDraft();}catch(error){alert("Design could not be saved: "+error.message);return;}
     for(const name of valid){
       el("studioPanel"+name[0].toUpperCase()+name.slice(1))?.classList.toggle("hidden",name!==chosen);
     }

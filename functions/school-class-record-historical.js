@@ -8,7 +8,7 @@
 const {legacyStudentRecordsForAccount,SCHOOL_ID}=require("./legacy-student-identity.js");
 const HISTORICAL_SOURCE="legacy_historical";
 const {originalActivityGrade}=require("./school-legacy-recovery-sources.js");
-const {custodyId,custodyRef,validCustody,originalSections,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
+const {custodyId,custodyRef,validCustody,originalSections,originalOwnerUid,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 const canonical=value=>String(value||"").trim().toLocaleLowerCase("en");
 const courseName=value=>canonical(value).replace(/\s+/g," ").trim();
 /**
@@ -41,7 +41,7 @@ function historicalSections(task){
 }
 function historicalMapping({task,taskId,schoolId,ownerUid,offering,offeringId,labels,
   sourceSectionName="",verifiedSection=false,verifiedSubject=false,custodyGrant=null}){
-  const isOwner=task?.ownerUid===ownerUid;
+  const isOwner=originalOwnerUid(task)===ownerUid;
   const delegated=!isOwner&&validCustody(custodyGrant,{
     schoolId,assessmentId:taskId,offeringId,teacherUid:ownerUid,task,
     section:sourceSectionName||custodyGrant?.originalSection||""
@@ -232,7 +232,7 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
       ((mapping.subjectProof==="teacher_confirmed_original_subject_with_roster"&&
         mapping.identityProof==="original_student_section"&&
         Number(mapping.identityVerifiedCount)>0)||delegated);
-    if(!validOrigin(original,schoolId)||(!delegated&&original.ownerUid!==mapping.ownerUid)||
+    if(!validOrigin(original,schoolId)||(!delegated&&originalOwnerUid(original)!==mapping.ownerUid)||
        (mapping.custodyGrantId&&!delegated)||
        (!identityOnly&&!historicalSections(original).some(section=>canonical(section)===canonical(mapping.sectionName)))||
        !(historicalSubjectMatches(original.subject,mapping.subjectName)||verifiedSubjectReview)){
@@ -241,7 +241,7 @@ async function historicalPublishedGrades({db,schoolId,offeringId,offering,column
     }
     const pairs=[...students.entries()],matches=new Map(),ambiguous=new Set(),missing=[],primaryPeople=new Set();
     const showDraft=Array.isArray(diagnosticRows)&&
-      (viewerUid===original.ownerUid||delegated&&viewerUid===mapping.ownerUid);
+      (viewerUid===originalOwnerUid(original)||delegated&&viewerUid===mapping.ownerUid);
     const assess=async (data,studentId,personId)=>{
       if(delegated&&!delegation.data().verifiedLegacyStudentIds.includes(studentId))return;
       const state=states.get(personId);

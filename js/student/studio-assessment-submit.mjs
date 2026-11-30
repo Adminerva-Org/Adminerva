@@ -19,14 +19,13 @@ if(button){
   const close=()=>{if(!busy&&!loadingChoices)dialog.close();};
   let choices=new Map(),busy=false,loadingChoices=false,openedUser=null,usingV4=false,schoolMode=null,submissionFailed=false,submissionComplete=false;
   const notice=text=>{state.textContent=text;};
-  const assessmentParam=new URL(location.href).searchParams.get("assessment");
-  const linkedAssessmentId=()=>{
-    try{return String(window.adminervaStudioSubmissionState?.()?.project?.assessment?.assessmentId||assessmentParam||"");}
-    catch{return String(assessmentParam||"");}
-  };
+  const activeBinding=()=>window.adminervaStudioActiveBinding?.()||null;
+  const linkedAssessmentId=()=>String(activeBinding()?.assessment?.assessmentId||"");
+  let dialogProjectId=null;
 
   function v4Allowed(choice){
     if(!choice?.task||!choice.status||choice.status.error)return false;
+    if(choice.task.manualOpenRequired===true&&choice.task.manualAccessState!=="open")return false;
     if(choice.status.status==="reopened")return Number(choice.status.revisionDueAt||0)>Date.now();
     if(choice.status.submitted)return false;
     if(choice.task.submissionDeadlinePassed===true||
@@ -37,18 +36,21 @@ if(button){
   async function loadV4(){
     const school=await currentV4StudioSchool();
     schoolMode=school?.compatibilityMode||null;
-    if(!school)return false;
+    if(!school){
+      if(activeBinding()?.assessment?.assessmentOrigin==="school"||document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true")throw Error("Reconnect your verified school before submitting.");
+      return false;
+    }
     const tasks=await listV4StudioAssignments();
-    if(!Array.isArray(tasks))return false;
+    if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable.");
     usingV4=true;
-    let activeBinding=null;
-    try{activeBinding=window.adminervaStudioSubmissionState?.()?.project?.assessment||null;}catch{}
+    const binding=activeBinding()?.assessment||null;
+    if(binding?.assessmentOrigin==="legacy")return true;
     const linked=linkedAssessmentId(),studioTasks=tasks.filter(item=>
       item.submissionSource==="studio"&&(!linked||item.taskId===linked)&&
       (item.manualOpenRequired!==true||(
-        activeBinding?.provisionedBy==="assessment-launch"&&
-        (activeBinding.taskId||activeBinding.assessmentId)===item.taskId&&
-        Number(activeBinding.sessionEpoch||0)===Number(item.manualSessionEpoch||0)
+        binding?.provisionedBy==="assessment-launch"&&
+        (binding.taskId||binding.assessmentId)===item.taskId&&
+        Number(binding.sessionEpoch||0)===Number(item.manualSessionEpoch||0)
       )));
     // Manual practical exams are submitted only from their own active session
     // project. Do not offer a misleading generic-project submission choice.
@@ -75,7 +77,8 @@ if(button){
       if(auth.currentUser?.uid!==openedUser)throw Error("Account changed while loading.");
       for(const taskDoc of tasks.docs){
         const assessment={id:taskDoc.id,...taskDoc.data()};
-        if(assessment.schemaVersion!==3||assessment.submissionSource!=="studio")continue;
+        if(assessment.schemaVersion!==3||assessment.submissionSource!=="studio"||
+          (linkedAssessmentId()&&assessment.id!==linkedAssessmentId()))continue;
         const key="legacy:"+studioEvidenceId(student.id,assessment.id);
         choices.set(key,{mode:"legacy",student,assessment});
         count++;
@@ -96,7 +99,8 @@ if(button){
     // Keep legacy assignments visible until MCS data cutover is completed. This
     // avoids hiding active 3.0 tasks while V4 memberships are being provisioned.
     let legacyCount=0;
-    try{if(schoolMode!=="v4_only"&&(!linkedAssessmentId()||!choices.size))legacyCount=await loadLegacy(user);}
+    const binding=activeBinding()?.assessment;
+    try{if(!v4Error&&schoolMode!=="v4_only"&&binding?.assessmentOrigin!=="school"&&(!linkedAssessmentId()||!choices.size))legacyCount=await loadLegacy(user);}
     catch(error){
       if(!v4Known)throw error;
       console.warn("Legacy Studio assignment discovery unavailable:",error?.message||error);
@@ -139,7 +143,7 @@ if(button){
   };
   function syncExamChoice(){
     const chosen=choices.get(choose.value);
-    if(busy||loadingChoices||auth.currentUser?.uid!==openedUser||submissionFailed||submissionComplete){confirmButton.disabled=true;return;}
+    if(busy||loadingChoices||auth.currentUser?.uid!==openedUser||activeBinding()?.projectId!==dialogProjectId||submissionFailed||submissionComplete){confirmButton.disabled=true;return;}
     if(!chosen){
       confirmButton.disabled=true;
       if(details)details.textContent="Choose an assessment to view its type and submission window.";
@@ -159,7 +163,7 @@ if(button){
       if(typeField)typeField.textContent=type;
       if(classField)classField.textContent=String(task.offeringName||task.sectionName||task.offeringId||"Assigned school class");
       if(dueField)dueField.textContent=deadlineLabel;
-      if(task.personalizedTask?.enabled===true&&assessmentParam!==task.taskId){
+      if(task.personalizedTask?.enabled===true&&linkedAssessmentId()!==task.taskId){
         confirmButton.disabled=true;
         notice("Open this personalized assessment from My Assignments first so Adminerva can issue your unique task.");
         return;
@@ -192,12 +196,12 @@ if(button){
     if(typeField)typeField.textContent=type;
     if(classField)classField.textContent=String(chosen.student.section||"Assigned class");
     if(dueField)dueField.textContent=deadline;
-    if(task?.practicalExam&&assessmentParam!==task.id){
+    if(task?.practicalExam&&linkedAssessmentId()!==task.id){
       confirmButton.disabled=true;
       notice("To start a practical exam, open the assignment in My Assessments, then choose Open Adminerva Studio. Exam restrictions must begin before you work.");
       return;
     }
-    if(task?.personalizedTask?.enabled===true&&assessmentParam!==task.id){
+    if(task?.personalizedTask?.enabled===true&&linkedAssessmentId()!==task.id){
       confirmButton.disabled=true;
       notice("This assessment has a personalized task. Open it from My Assessments so Adminerva can issue your unique version before you submit.");
       return;
@@ -208,7 +212,7 @@ if(button){
       notice("Your personalized task is still loading. Wait for the task panel before submitting.");
       return;
     }
-    if(task)window.adminervaSetStudioExamPolicy?.({assessmentId:task.id,practicalExam:task.practicalExam===true});
+    // Submission choices are not authoritative for the editor exam policy.
     const eligibility=studioSubmissionAllowed(task,chosen.student.section);
     confirmButton.disabled=!eligibility.allowed;
     notice(eligibility.allowed
@@ -218,11 +222,14 @@ if(button){
   choose.addEventListener("change",syncExamChoice);
   button.addEventListener("click",async()=>{
     if(busy||loadingChoices||dialog.open)return;
+    const current=activeBinding();
+    if(!current||current.policyPending)return alert("Open a verified project before submitting.");
+    dialogProjectId=current.projectId;
     if(!window.adminervaStudioSubmissionState)return alert("The project editor is still initializing.");
     loadingChoices=true;button.disabled=true;dialog.showModal();
     confirmButton.disabled=true;
     try{window.adminervaStudioSubmissionState();await load();}
-    catch(error){notice(error.message);}
+    catch(error){submissionFailed=true;choices.clear();choose.replaceChildren();notice(error?.message||"Assignments could not load. Close and retry.");}
     finally{loadingChoices=false;button.disabled=false;syncExamChoice();}
   });
   dialog.querySelector("[data-close-studio]")?.addEventListener("click",close);
@@ -260,9 +267,9 @@ if(button){
     const owner=captured.project?.assessment;
     if(owner?.assessmentId&&owner.assessmentId!==assessment.id)
       throw Error("This Studio project belongs to another assessment. Open the assigned project from My Assessments.");
-    if(assessment.practicalExam&&assessmentParam!==assessment.id)
+    if(assessment.practicalExam&&linkedAssessmentId()!==assessment.id)
       throw Error("Open this practical exam from My Assessments before working on it.");
-    if(assessment.personalizedTask?.enabled===true&&assessmentParam!==assessment.id)
+    if(assessment.personalizedTask?.enabled===true&&linkedAssessmentId()!==assessment.id)
       throw Error("Open this personalized task from My Assessments before submitting.");
     if(assessment.personalizedTask?.enabled===true&&
       window.adminervaStudioAssessmentVariant?.assessmentId!==assessment.id)
@@ -316,10 +323,12 @@ if(button){
   }
   confirmButton.addEventListener("click",async()=>{
     if(busy||loadingChoices||submissionFailed||submissionComplete||auth.currentUser?.uid!==openedUser)return;
+    if(activeBinding()?.projectId!==dialogProjectId||activeBinding()?.policyPending)return notice("The active project changed. Close and reopen submission.");
     const chosen=choices.get(choose.value),uid=auth.currentUser?.uid;
     if(!chosen||!uid)return notice("Choose an available assessment first.");
     let captured;
-    try{captured=window.adminervaStudioSubmissionState();}
+    try{captured=window.adminervaStudioSubmissionState();
+      if(captured.project.id!==dialogProjectId)throw Error("The active project changed. Close and reopen submission.");}
     catch(error){return notice(error.message);}
     if(chosen.mode==="v4"&&!v4Allowed(chosen))return notice("This assessment is not available for submission.");
     busy=true;confirmButton.disabled=true;choose.disabled=true;
@@ -336,7 +345,7 @@ if(button){
     }catch(error){
       submissionFailed=true;
       notice("Submission not confirmed: "+String(error?.message||"Submission failed")+
-        ". Your working project remains saved. Close and reopen this form to verify the current assessment status before retrying.");
+        ". Check the project save status, then close and reopen this form to verify the current assessment status before retrying.");
     }finally{
       busy=false;confirmButton.disabled=false;
       const linkedId=linkedAssessmentId();
