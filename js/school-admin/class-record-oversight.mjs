@@ -306,8 +306,9 @@ function setCustodyBusy(value){
 }
 function recoveryStatus(row){
   return ({already_approved:"Already recovered",existing_custody_review_required:"Existing custody requires review",overlapping_class_rosters:"Overlapping student identities",
-    original_section_review_required:"Choose the original section manually",maximum_reconciliation_required:"Score maximum unresolved",
-    identity_reconciliation_required:"Insufficient verified identities",original_submission_or_grade_not_found:"No original source records",
+    original_section_review_required:"Confirm the original section",maximum_reconciliation_required:"Original maximum score needs review",
+    identity_reconciliation_required:"Student identities do not sufficiently match",original_submission_or_grade_not_found:"No matching original submissions or grades",
+    historical_issuance_not_verified:"Saved grades do not verify enough students",
     verification_required:row.message||"Verification required",ready_for_school_admin_approval:"Ready to recover",
     active:"Recovered",failed:row.message||"Approval failed"})[row.status]||row.status||"Review required";
 }
@@ -428,7 +429,13 @@ originalSearchButton.addEventListener("click",()=>void(async()=>{
       const result=await scoped("inspect_legacy_custody_source",{assessmentId:exactId});
       if(generation!==custodyGeneration)return;
       renderExactOriginal(result);
-      originalSearchStatus.textContent="Original assessment verified by exact ID. Student grades and evidence remain in their original records.";
+      originalSearchStatus.textContent="Original assessment verified. Its saved grades and evidence remain unchanged.";
+      if(custodyOffering.value){
+        // The class has already been selected: continue into the existing
+        // verification instead of requiring another redundant click.
+        el("cro-legacy-section").value=result.originalSections?.length===1?result.originalSections[0]:"";
+        el("cro-legacy-find-classes").click();
+      }
     }else{
       const result=await scoped("find_legacy_custody_sources",{offeringId:custodyOffering.value,query});
       if(generation!==custodyGeneration)return;
@@ -452,7 +459,10 @@ el("cro-legacy-find-classes").addEventListener("click",()=>void(async()=>{
     const result=await scoped("discover_legacy_custody_classes",custodyFields());
     if(generation!==custodyGeneration)return;
     multiRecovery=result;
-    custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+result.candidates.filter(row=>row.eligible).length+" of "+result.candidates.length+" classes ready. Select classes to recover.";
+    const ready=result.candidates.filter(row=>row.eligible).length;
+    custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+
+      (ready?ready+" class(es) verified. Select the relevant class for independent School Admin approval.":
+        "No class ready to link. Check the verification status listed below; no grades have been modified.");
     renderRecoveryClasses(result);
     custodyApproval.hidden=!result.candidates.some(row=>row.eligible);
     el("cro-legacy-approve").hidden=true;el("cro-legacy-revoke").hidden=true;el("cro-legacy-approve-many").hidden=false;
