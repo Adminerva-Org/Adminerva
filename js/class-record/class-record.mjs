@@ -2019,11 +2019,12 @@ async function findEarlierAssessment(){
     const inspected=result.checked||{};
     const checked=(Number(inspected.originalAssessments)||0)+
       (Number(inspected.schoolAssessments)||0)+(Number(inspected.importedBlueprints)||0);
-    sourceSearchResults.append(make("p","cr-help",
-      (result.exactId?"Exact ID lookup · "+result.exactId+" · ":"Checked "+checked+" sources belonging to your verified teacher account. ")+
-      candidates.length+" match"+(candidates.length===1?"":"es")+" found."));
     const legacyCandidates=Array.isArray(result.legacyRepositoryCandidates)?
       result.legacyRepositoryCandidates:[];
+    sourceSearchResults.append(make("p","cr-help",
+      (result.exactId?"Assessment ID "+result.exactId+" · ":"Checked "+checked+" teacher-owned sources. ")+
+      candidates.length+" accessible match(es) · "+legacyCandidates.length+
+      " verified historical recovery candidate(s)."));
     if(!candidates.length&&!legacyCandidates.length&&result.exactId){
       sourceSearchResults.append(make("p","cr-help","No accessible match for this ID. The source may require school custody verification or may not exist."));
       if(result.canRequestCustody){
@@ -2075,12 +2076,14 @@ async function findEarlierAssessment(){
             "This assessment predates teacher ownership fields. Its historical section matches verified student identities, but the original owner must still be reviewed.":
             "This assessment belongs to a different historical login or teacher identity. It cannot be reassigned from this screen."));
         card.append(make("p","",
-          "NOT LINKABLE / NOT GRADABLE YET — School Administration must verify original custody. No scores were copied, published or created."));
+          "Original saved scores are preserved. Link access requires verifying this class and its original student records; no scores will be copied."));
         const link=make("a","inline-flex mt-2 text-sm font-bold text-indigo-700 underline",
           "Open School Admin custody review");
         link.href="school-class-records.html?"+new URLSearchParams({
           offeringId:currentOfferingId,assessmentId:item.assessmentId,
-          originalSection:item.originalSections?.[0]||""
+          // Never arbitrarily choose the first historical section when the
+          // original assessment was deployed to several sections.
+          ...(item.originalSections?.length===1?{originalSection:item.originalSections[0]}:{})
         }).toString();
         link.title="Requires an active School Administrator; access is not granted by this link.";
         card.append(link);
