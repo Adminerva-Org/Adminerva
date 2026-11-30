@@ -15,7 +15,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
-const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,validOrigin}=require("./school-class-record-historical.js");
+const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin}=require("./school-class-record-historical.js");
 const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,originalOwnerUid,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
@@ -984,22 +984,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
       return {items,historicalAvailability:historical.stats};
     }
     async function classRoster(){
-      const enrollments=await db.collection(prefix+"enrollments")
-        .where("offeringId","==",offeringId).limit(MAX_CLASS_SIZE+1).get();
-      if(enrollments.size>MAX_CLASS_SIZE)
-        deny("resource-exhausted","This class has more than "+MAX_CLASS_SIZE+" enrollment records. Pagination is required before Class Record can load it.");
-      const active=enrollments.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status==="active");
-      const people=await Promise.all(active.map(row=>db.doc(prefix+"people/"+row.data().personId).get()));
-      const internal=active.map((row,index)=>{
-        const person=people[index],data=person.exists&&person.data().schoolId===ctx.schoolId?person.data():null;
-        return {
-          enrollmentId:row.id,personId:row.data().personId,
-          name:data?String(data.displayName||"Student"):"Unlinked student record",
-          authUid:data&&typeof data.authUid==="string"?data.authUid:"",
-          legacyStudentIds:data&&data.kind==="student"&&data.status==="active"&&Array.isArray(data.legacyStudentIds)?data.legacyStudentIds:[]
-        };
-      }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
-      return internal;
+      return readOfficialClassRoster({db,schoolId:ctx.schoolId,offeringId,maxClassSize:MAX_CLASS_SIZE});
     }
     async function legacyStudentPersonMap(roster,sectionName){
       const mapping=new Map();
