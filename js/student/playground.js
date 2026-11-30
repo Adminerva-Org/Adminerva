@@ -196,7 +196,8 @@ let desktopRunSequence=0;
 // Browser-only practical exam controls: discourage code transfer without claiming
 // proctoring, identity verification or prevention of all cheating methods.
 const examLinkId=new URLSearchParams(location.search).get("assessment");
-let examPolicyPending=Boolean(examLinkId),examPolicy=null;
+let examPolicyPending=Boolean(examLinkId),examPolicy=null,verifiedLaunchContext=null;
+const activeAssessmentId=()=>String(projectStudio?.getActiveProject?.()?.assessment?.assessmentId||"");
 
 // A teacher closes a school Studio exam session, not just its submission form.
 // Poll the verified school callable because tenant Firestore documents deliberately
@@ -439,10 +440,16 @@ window.addEventListener("adminerva:assessment-project-ready",event=>
   void watchStudioExam(String(event.detail?.assessmentId||"")));
 window.addEventListener("adminerva:studio-home",()=>{
   if(!examSessionClosing)stopStudioExamWatcher();
+  examPolicyPending=false;examPolicy=null;verifiedLaunchContext=null;refreshExamControls();
 });
 window.addEventListener("adminerva:studio-ready",event=>{
   const project=projectStudio?.getActiveProject?.();
   const taskId=String(project?.assessment?.taskId||"");
+  const context=verifiedLaunchContext;
+  // Only the verified launch for this exact bound project can clear a lock.
+  examPolicyPending=Boolean(taskId&&context?.assessmentId!==taskId);
+  examPolicy=taskId&&context?.assessmentId===taskId?{assessmentId:taskId,practicalExam:context.practicalExam===true||context.manualOpenRequired===true}:null;
+  refreshExamControls();
   if(taskId){
     if(watchedExamId&&watchedExamId!==taskId)stopStudioExamWatcher();
     void watchStudioExam(taskId);
@@ -465,7 +472,7 @@ window.addEventListener("online",()=>{
 window.addEventListener("pagehide",()=>stopStudioExamWatcher());
 
 const examRestrictedActions=["importZipBtn","legacyImportBtn","undoRestoreBtn",
-  "cloudLoadProjectBtn","loadProjectBtn","snapshotBtn","aiTutorBtn","resetBtn"];
+  "cloudLoadProjectBtn","loadProjectBtn","snapshotBtn","aiTutorBtn","resetBtn","restoreSubmittedSourceBtn","studioXmlLabLink"];
 function examRestrictionsActive(){return !guestMode&&(examPolicyPending||examPolicy?.practicalExam===true);}
 function refreshExamControls(){
   const active=examRestrictionsActive(),banner=document.getElementById("studioExamBanner");
@@ -507,13 +514,20 @@ function refreshExamControls(){
   }
   for(const id of examRestrictedActions){
     const element=document.getElementById(id);
-    if(element){element.disabled=active;element.title=active?"Unavailable during a practical exam":"";}
+    if(element){
+      // Independent from the capability-specific hidden class; a policy change
+      // must not make a previously unavailable or busy action visible.
+      element.toggleAttribute("data-exam-restricted",active);
+      if(active){if(!element.hasAttribute("aria-disabled"))element.setAttribute("aria-disabled","true");}
+      else element.removeAttribute("aria-disabled");
+    }
   }
   editorInstance?.updateOptions({contextmenu:!active,dragAndDrop:!active});
 }
 window.adminervaSetStudioExamPolicy=({assessmentId,practicalExam=false}={})=>{
-  if(examLinkId&&assessmentId!==examLinkId)return;
-  examPolicy={assessmentId,practicalExam:practicalExam===true};
+  if(!assessmentId||assessmentId!==activeAssessmentId()||verifiedLaunchContext?.assessmentId!==assessmentId)return;
+  // A submission selection must never weaken the verified launch policy.
+  examPolicy={assessmentId,practicalExam:verifiedLaunchContext.practicalExam===true||verifiedLaunchContext.manualOpenRequired===true};
   examPolicyPending=false;refreshExamControls();
   if(editorInstance){
     if(cheerpjClient&&!currentBrowserJavaAccess().enabled)stopLiveBrowserJava(true);
@@ -622,6 +636,7 @@ async function resolveAssessmentProjectContext(assessmentId,studioSchool){
 async function provisionAssessmentProject(assessmentId,studioSchool){
   const context=await resolveAssessmentProjectContext(assessmentId,studioSchool);
   if(!context)return null;
+  verifiedLaunchContext=context;
   const setup=inferAssessmentProjectSetup(context);
   const variant=window.adminervaStudioAssessmentVariant;
   const result=await projectStudio.ensureAssessmentProject({
@@ -638,11 +653,7 @@ async function provisionAssessmentProject(assessmentId,studioSchool){
   });
   window.adminervaAssessmentProjectContext={...context,projectId:result?.projectId||"",created:result?.created===true};
   if(result?.project){
-    showSaveStatus(result.recoveredSubmittedVersion
-      ?"Recovered school submission version "+result.recoveredSubmittedVersion+" · cloud saving"
-      :result.recoveredLegacyRevision
-        ?"Restored previous Studio submission "+result.recoveredLegacyRevision+" · preserving original project"
-        :result.created?"Assessment project created automatically":"Assessment project reopened");
+    // The controller owns persistence status; opening a task is not proof of a save.
     window.dispatchEvent(new CustomEvent("adminerva:assessment-project-ready",{detail:{
       assessmentId:context.assessmentId,projectId:result.projectId,created:result.created===true
     }}));
@@ -826,7 +837,8 @@ async function initializePlayground() {
         cloudEnabled:!guestMode,
         guest:guestMode,
         projectScope:studioSchool?.compatibilityMode==="v4_only"?"school_"+studioSchool.schoolId:"",
-        verifiedSchoolId:studioSchool?.schoolId||""
+        verifiedSchoolId:studioSchool?.schoolId||"",
+        canTransferCode:()=>!examRestrictionsActive()
       });
       const requestedProject=urlParams.get("codeProject");
       const requestedAssessment=urlParams.get("assessment");
@@ -893,7 +905,7 @@ function openNamedProject(project){
   const langSelect=document.getElementById("languageSelect");
   if(langSelect){langSelect.value=project.lang;langSelect.disabled=true;langSelect.title="Language is set by this project. Create another project to use a different language.";}
   workspaceDirty=false;localSaveFailed=false;
-  showSaveStatus("Project loaded · autosave on");
+  showSaveStatus("Checking save status…");
 }
 
 function importLegacyDraftAsProject(){
@@ -1403,8 +1415,10 @@ function showSaveStatus(text,failed=false) {
   const indicator=document.getElementById("autoSaveIndicator");
   if(!indicator)return;
   indicator.textContent=text;
-  indicator.classList.remove("opacity-0","text-rose-400","text-emerald-400");
-  indicator.classList.add(failed?"text-rose-400":"text-emerald-400");
+  indicator.title=text;
+  indicator.dataset.tone=failed?"error":"info";
+  indicator.classList.remove("opacity-0","text-rose-400","text-emerald-400","text-slate-400");
+  indicator.classList.add(failed?"text-rose-400":"text-slate-400");
 }
 function persistWorkspace(){
   clearTimeout(autoSaveTimeout);
@@ -1486,11 +1500,7 @@ function triggerAutoSave(){
   clearTimeout(autoSaveTimeout);
   workspaceDirty=true;
   const indicator=document.getElementById("autoSaveIndicator");
-  if(indicator){
-    indicator.textContent=projectStudio?.getActiveProject()&&!guestMode?"Saving changes…":"Saving locally…";
-    indicator.classList.remove("opacity-0","text-emerald-400");
-    indicator.classList.add("text-rose-400");
-  }
+  if(indicator)showSaveStatus(projectStudio?.getActiveProject()&&!guestMode?"Saving changes…":"Saving locally…");
   autoSaveTimeout=setTimeout(persistWorkspace,1000);
 }
 window.addEventListener("pagehide",()=>{
@@ -1861,8 +1871,8 @@ function currentBrowserJavaAccess(){
     runnerReady:CHEERPJ_STUDIO_ENABLED,
     uid:auth.currentUser?.uid||null,
     guest:guestMode,
-    assessmentId:examLinkId,
-    assessmentContext:window.adminervaStudioAssessmentContext||null,
+    assessmentId:activeAssessmentId(),
+    assessmentContext:activeAssessmentId()===examLinkId?window.adminervaStudioAssessmentContext||null:null,
     examPolicyPending,
     practicalExam:examPolicy?.practicalExam===true
   });
@@ -2023,6 +2033,7 @@ function clearConsoleInput(){
 }
 
 async function executeCode(options={}) {
+  if(examSessionClosing||examMonitorPaused||examPolicyPending)return;
   if(javaEngine==='cheerpj'&&currentLang==='java'&&!isJavaDesktopMode()){
     const access=currentBrowserJavaAccess();
     if(!access.enabled){
@@ -2222,7 +2233,9 @@ function setupWebConsoleHook() {
 // 6. BYOK SOCRATIC AI TUTOR
 // ==========================================
 async function askMinerva() {
+  if(examRestrictionsActive())return alert('AI assistance is unavailable during this examination.');
   await auth.authStateReady();
+  if(examRestrictionsActive())return;
   const ownerUid=auth.currentUser?.uid;
   let apiKey = ownerUid?localStorage.getItem("Adminerva_Gemini_Key_"+ownerUid):null;
   if (!apiKey) {
@@ -2395,7 +2408,8 @@ function initializeMobileStudio(){
   const moreButton=document.getElementById('studioMobileMore');
   const editorButton=document.getElementById('studioMobileEditor');
   const terminalButton=document.getElementById('studioMobileTerminal');
-  const mobileRun=document.getElementById('studioMobileRun');
+  const primaryActions=document.getElementById('studioPrimaryActions');
+  const primaryRun=document.getElementById('runBtn');
   const toolbar=document.querySelector('.studio-mobile-toolbar');
   const projectBar=document.querySelector('.studio-project-bar');
   const toolsBar=document.querySelector('.studio-tabs');
@@ -2436,9 +2450,7 @@ function initializeMobileStudio(){
 
     const defs=[
       {id:'home',label:'Home',nodes:[
-        document.getElementById('saveProjectBtn'),
-        document.getElementById('formatBtn'),
-        document.getElementById('autoSaveIndicator')
+        document.getElementById('formatBtn')
       ]},
       {id:'project',label:'Project',nodes:[
         document.getElementById('languageSelect'),
@@ -2450,18 +2462,19 @@ function initializeMobileStudio(){
         document.getElementById('javaRunModeLabel'),
         document.getElementById('javaRunMode'),
         document.getElementById('javaEngineLabel'),
-        document.getElementById('javaEngineSelect'),
-        document.getElementById('runBtn')
+        document.getElementById('javaEngineSelect')
       ]},
       {id:'assessment',label:'Assessment',nodes:[
         document.getElementById('studioSubmitAssessment')
       ]},
       {id:'tools',label:'Tools',nodes:[
-        document.querySelector('#studioMoreMenu a[href="student-xml-lab.html"]'),
+        document.getElementById('studioXmlLabLink'),
+        document.getElementById('studioEvidenceMenuBtn'),
+        document.getElementById('studioRunHistoryMenuBtn'),
         document.getElementById('aiTutorBtn'),
         document.getElementById('studioPreferencesBtn')
       ]}
-    ];
+    ].filter(def=>def.nodes.some(Boolean));
 
     const focusRibbon=()=>window.matchMedia('(min-width:768px) and (max-height:900px)').matches;
     const selectTab=(id,{toggle=false,open=true}={})=>{
@@ -2541,7 +2554,8 @@ function initializeMobileStudio(){
     examTooltip.setAttribute('role','tooltip');
     examTooltip.innerHTML='<strong id="studioExamIndicatorTitle">Exam restrictions active</strong><p id="studioExamIndicatorText">Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam.</p><a href="student-assessments.html">Open My Assessments</a>';
     examIndicator.append(examIndicatorButton,examTooltip);
-    assessmentPanel?.prepend(examIndicator);
+    // Keep the compact exam state with the task entry, not inside a hidden ribbon panel.
+    projectBar?.insertBefore(examIndicator,projectBar.querySelector('.studio-project-identity'));
     examIndicatorButton.addEventListener('click',event=>{
       event.stopPropagation();
       const open=!examIndicator.classList.contains('is-open');
@@ -2608,12 +2622,23 @@ function initializeMobileStudio(){
   });
   let activeDrawer=null;
   let submittedLocally=null;
-  const taskAvailable=()=>taskLink||
-    (taskAssigned&&!taskAssigned.classList.contains('hidden'))||
-    (taskOverview&&!taskOverview.classList.contains('hidden'))||
-    (taskPersonalized&&!taskPersonalized.classList.contains('hidden'));
+  let briefProjectId=null;
+  const taskAvailable=()=>{
+    const project=projectStudio?.getActiveProject?.();
+    if(!project||guestMode||practiceMode)return false;
+    const linked=String(project.assessment?.assessmentId||'');
+    return Boolean((linked&&linked===taskAssessmentId)||(briefProjectId===project.id&&taskAssigned&&!taskAssigned.classList.contains('hidden')));
+  };
   const refreshTaskButton=()=>{
     const available=Boolean(taskAvailable());
+    const submit=document.getElementById('studioSubmitAssessment');
+    const project=projectStudio?.getActiveProject?.();
+    const linked=Boolean(project?.assessment?.assessmentId);
+    if(submit){
+      // Personal projects retain an explicit secondary submission route.
+      submit.textContent=linked?'Submit':'Submit to assessment…';
+      submit.disabled=!project||guestMode||practiceMode||examPolicyPending;
+    }
     taskButton?.classList.toggle('hidden',!available);
     taskBar?.classList.toggle('hidden',!available);
     if(!available&&activeDrawer==='task')closeDrawer();
@@ -2644,8 +2669,8 @@ function initializeMobileStudio(){
     taskButton?.setAttribute('aria-label','Open task instructions: '+(title||'Assigned Studio task')+'. '+status);
     const taskSubmitShortcut=document.getElementById('studioTaskSubmitShortcut');
     if(taskSubmitShortcut){
-      const disabled=context?.readOnly===true||
-        context?.status==='unavailable'||context?.status==='loading';
+      const disabled=!linked||examPolicyPending||context?.readOnly===true||
+        !['ready','not-personalized'].includes(context?.status);
       taskSubmitShortcut.disabled=disabled;
       taskSubmitShortcut.title=context?.readOnly===true
         ?'This personalized attempt has already been submitted.'
@@ -2754,12 +2779,18 @@ function initializeMobileStudio(){
       attributes:true,attributeFilter:['class']
     });
   }
+  window.addEventListener('adminerva:studio-ready',()=>{
+    const project=projectStudio?.getActiveProject?.();
+    if(!briefProjectId&&new URLSearchParams(location.search).has('project')&&project)briefProjectId=project.id;
+    submittedLocally=null;refreshTaskButton();syncPrimaryPlacement();
+  });
+  window.addEventListener('adminerva:studio-home',()=>{briefProjectId=null;submittedLocally=null;refreshTaskButton();});
   window.addEventListener('adminerva:studio-assessment-context',refreshTaskButton);
   window.addEventListener('adminerva:studio-task-overview',refreshTaskButton);
   window.addEventListener('adminerva:studio-variant-ready',refreshTaskButton);
-  window.addEventListener('adminerva:studio-submitted',event=>{
-    if(event.detail?.assessmentId===taskAssessmentId){
-      submittedLocally={assessmentId:taskAssessmentId,revision:event.detail.revision};
+  document.addEventListener('adminerva:studio-submitted',event=>{
+    if(event.detail?.assessmentId===activeAssessmentId()){
+      submittedLocally={assessmentId:taskAssessmentId,revision:event.detail.revision||event.detail.version};
       refreshTaskButton();
     }
   });
@@ -2771,10 +2802,13 @@ function initializeMobileStudio(){
   });
   editorButton?.addEventListener('click',()=>setPane('editor'));
   terminalButton?.addEventListener('click',()=>setPane('terminal'));
-  mobileRun?.addEventListener('click',()=>{
-    if(studioPreferences.autoTerminal)setPane('terminal');
-    document.getElementById('runBtn')?.click();
-  });
+  primaryRun?.addEventListener('click',()=>{
+    if(panel.classList.contains('hidden'))projectStudio?.switchStudioView?.('code');
+    if(compact()&&studioPreferences.autoTerminal)setPane('terminal');
+  },true);
+  for(const [id,view] of [['studioEvidenceMenuBtn','evidence'],['studioRunHistoryMenuBtn','monitor']]){
+    document.getElementById(id)?.addEventListener('click',()=>{closeDrawer();projectStudio?.switchStudioView?.(view);});
+  }
   backdrop.addEventListener('click',closeDrawer);
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'){
@@ -2806,7 +2840,15 @@ function initializeMobileStudio(){
       setTimeout(()=>{closeDrawer();setPane('editor');},0);
     }
   });
+  const syncPrimaryPlacement=()=>{
+    if(!primaryActions)return;
+    const desktop=!compact()&&toolsBar&&!toolsBar.classList.contains('hidden');
+    const target=desktop?toolsBar:toolbar;
+    if(primaryActions.parentElement!==target)target.appendChild(primaryActions);
+    toolbar.dataset.primaryFallback=String(!desktop);
+  };
   const resize=()=>{
+    syncPrimaryPlacement();
     if(!compact()){
       if(activeDrawer!=='task')closeDrawer();
       setToolsOpen(false);
@@ -2821,7 +2863,7 @@ function initializeMobileStudio(){
   const syncCodeToolbar=()=>{
     // Design, Database, Evidence and Monitor keep their own full work areas.
     // Mobile editing controls belong to Code only.
-    toolbar.style.display=panel.classList.contains('hidden')?'none':'';
+    toolbar.dataset.codeView=String(!panel.classList.contains('hidden'));
     if(panel.classList.contains('hidden'))closeDrawer();
   };
   new MutationObserver(syncCodeToolbar).observe(panel,{attributes:true,attributeFilter:['class']});
@@ -2997,6 +3039,8 @@ function bindUIEvents() {
   document.getElementById('importZipBtn')?.addEventListener('click',()=>document.getElementById('projectZipInput')?.click());
   document.getElementById('projectZipInput')?.addEventListener('change',async event=>{
     const upload=event.target.files[0];event.target.value='';if(!upload)return;
+    if(examRestrictionsActive())return alert('Import is unavailable during this examination.');
+    const importProjectId=projectStudio?.getActiveProject?.()?.id||null;
     try{
       if(upload.size>3000000)throw Error('Import a ZIP smaller than 3 MB.');
       const zip=await JSZip.loadAsync(upload),files={},folders=[];let size=0,bundle=null;
@@ -3040,6 +3084,7 @@ function bindUIEvents() {
       const imported={lang:nextLang,files,folders,fileOrder:order,activeFilename:preferred,projectOrder:[...folders,...order]};
       if(projectStudio){
         if(hasProject&&!persistWorkspace())throw Error("Could not save current project. Export a ZIP before importing.");
+        if(examRestrictionsActive()||projectStudio?.getActiveProject?.()?.id!==importProjectId)throw Error('The active project or exam policy changed. Import cancelled.');
         projectStudio.importZipWorkspace(imported,bundle);
         showSaveStatus("ZIP imported and saved as a Code Studio project");
       }else if(!window.adminervaRestorePlayground({...currentState(),...imported}))
@@ -3060,20 +3105,25 @@ function bindUIEvents() {
       }
       loadLocalWorkspace(nextLang);
     });
-  document.getElementById("runBtn")?.addEventListener("click", executeCode);
+  document.getElementById("runBtn")?.addEventListener("click",()=>void executeCode().catch(error=>{console.warn('Studio run failed',error);updateStudioTerminalStatus('error','Run failed · retry');}));
   document.getElementById("exportZipBtn")?.addEventListener("click",()=>{
     const task=()=>exportZIP();
     if(typeof window.withLoading==="function")void window.withLoading("Preparing project ZIP…",task,{button:document.getElementById("exportZipBtn")});
     else void task();
   });
   async function saveProjectToCloud(){
+    const button=document.getElementById('saveProjectBtn');
+    if(button?.disabled)return;
     if(!persistWorkspace()){alert("Save failed. Please export a ZIP before leaving this page.");return;}
     if(!guestMode&&!practiceMode&&projectStudio?.getActiveProject()){
-      const button=document.getElementById("saveProjectBtn");
+      const projectId=projectStudio.getActiveProject().id;
       if(button)button.disabled=true;
       try{
-        const saved=await projectStudio.flushCloudSaves({projectId:projectStudio.getActiveProject().id});
+        const saved=await projectStudio.flushCloudSaves({projectId});
         if(!saved) return; // The project controller keeps the actual cloud failure detail.
+      }catch(error){
+        console.warn('Studio save could not complete',error);
+        if(projectStudio?.getActiveProject()?.id===projectId)showSaveStatus('Cloud confirmation unavailable · retry Save',true);
       }finally{if(button)button.disabled=false;}
     }
   }
@@ -3093,7 +3143,7 @@ function bindUIEvents() {
       if(typeof window.withLoading==="function")void window.withLoading("Sharing project snapshot…",task);
       else void task();
     });
-  document.getElementById("aiTutorBtn")?.addEventListener("click", askMinerva);
+  document.getElementById("aiTutorBtn")?.addEventListener("click",()=>void askMinerva().catch(error=>{console.warn('Minerva unavailable',error);alert('Minerva could not load. Retry when connected.');}));
 
   const formatButton=document.getElementById("formatBtn");
   if(formatButton){
@@ -3108,6 +3158,7 @@ function bindUIEvents() {
   });
 
   document.getElementById("resetBtn")?.addEventListener("click", () => {
+    if(examRestrictionsActive())return alert('Reset is unavailable during this examination.');
     const named=projectStudio?.getActiveProject();
     const assessment=named?.assessment?.provisionedBy==="assessment-launch";
     const message=assessment
@@ -3117,7 +3168,7 @@ function bindUIEvents() {
         :"Reset this language's files?";
     if (confirm(message)) {
       if(!persistWorkspace())return alert("Current draft could not be saved. Export ZIP first.");
-      if(named&&projectStudio?.resetToTemplate?.()){workspaceDirty=false;showSaveStatus("Project template restored");return;}
+      if(named&&projectStudio?.resetToTemplate?.()){workspaceDirty=false;return;}
       createWorkspace(currentLang);
       triggerAutoSave();
     }
