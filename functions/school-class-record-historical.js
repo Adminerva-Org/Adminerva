@@ -219,7 +219,8 @@ async function resolveHistoricalRoster({db,schoolId,roster,resolveUsers}){
         // whose document names are not accepted by the older login resolver.
         // Require the exact active canonical membership and owner binding;
         // a recovered account cannot fall back to a current-email projection.
-        if(!ids.length&&result.source.startsWith("canonical_")&&result.source!=="canonical_invalid"){
+        if(!ids.length&&result.source.startsWith("canonical_")&&result.source!=="canonical_invalid"&&
+           !(result.source==="canonical_email_fallback"&&result.records.length>1)){
           const [membership,person,access]=await Promise.all([
             db.doc("schools/"+schoolId+"/memberships/"+row.authUid).get(),
             db.doc("schools/"+schoolId+"/people/"+row.personId).get(),
