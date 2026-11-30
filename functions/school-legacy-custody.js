@@ -6,7 +6,7 @@
  */
 const {createHash}=require("node:crypto");
 const {SCHOOL_ID}=require("./legacy-student-identity.js");
-const {rowKey}=require("./school-academics.js");
+const {rowKey,teachingLead}=require("./school-academics.js");
 const {TenantAccessError}=require("./tenant-access.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const normalized=value=>String(value||"").trim().toLocaleLowerCase("en").replace(/\s+/g," ");
@@ -116,6 +116,24 @@ function validCustody(grant,{schoolId,assessmentId,offeringId,teacherUid,task,se
     grant.verifiedLegacyStudentIds.some(id=>!validId(id)))return false;
  return true;
 }
+/**
+ * Use the same authoritative active-assignment lead resolution as Class Record.
+ * A sole active teacher may be inferred when the explicit offering field is
+ * absent; multiple teachers without a valid explicit lead are not inferred.
+ * No staffing, offering, or ownership fields are changed by this lookup.
+ */
+async function historicalTeacherLead({db,schoolId,offeringId,offering,tx=null}){
+ if(!offering||offering.schoolId!==schoolId||offering.status==="archived")
+   return {primaryTeacherUid:"",primarySource:"unavailable",primaryNeedsReview:true};
+ const page=tx?
+   await tx.get(db.collection("schools/"+schoolId+"/staff_assignments").where("offeringId","==",offeringId).limit(21)):
+   await db.collection("schools/"+schoolId+"/staff_assignments").where("offeringId","==",offeringId).limit(21).get();
+ if(page.size>=21)
+   deny("resource-exhausted","This class has too many teacher appointments to verify without pagination.");
+ const active=page.docs.filter(doc=>doc.data().schoolId===schoolId&&
+   doc.data().offeringId===offeringId&&doc.data().status==="active");
+ return teachingLead(offering.primaryTeacherUid,active.map(doc=>doc.data().teacherUid));
+}
 async function authorizedTeacherCustody({db,schoolId,teacherUid,assessmentId,offeringId,task}){
  const [doc,assignment,offering,membership]=await Promise.all([
    custodyRef(db,schoolId,assessmentId,offeringId).get(),
@@ -126,13 +144,14 @@ async function authorizedTeacherCustody({db,schoolId,teacherUid,assessmentId,off
  const grant=doc.exists?doc.data():null;
  if(!validCustody(grant,{schoolId,teacherUid,assessmentId,offeringId,task})||
     !offering.exists||offering.data().schoolId!==schoolId||
-    offering.data().primaryTeacherUid!==teacherUid||
     !assignment.exists||assignment.data().schoolId!==schoolId||
     assignment.data().teacherUid!==teacherUid||assignment.data().offeringId!==offeringId||
     assignment.data().status!=="active"||
     !membership.exists||membership.data().status!=="active"||
     membership.data().schoolId!==schoolId||!membership.data().roles?.includes("teacher"))
    return null;
+ const lead=await historicalTeacherLead({db,schoolId,offeringId,offering:offering.data()});
+ if(lead.primaryTeacherUid!==teacherUid)return null;
  return {ref:doc.ref,grant};
 }
-module.exports={custodyId,custodyRef,validCustody,authorizedTeacherCustody,originalSections,normalized,originalOwnerUid,historicalCustodianRecord,custodySourceDigest,identityOnlyCustody,custodySectionMatches,verifiedOriginalMaximum,custodyMaximum};
+module.exports={custodyId,custodyRef,validCustody,historicalTeacherLead,authorizedTeacherCustody,originalSections,normalized,originalOwnerUid,historicalCustodianRecord,custodySourceDigest,identityOnlyCustody,custodySectionMatches,verifiedOriginalMaximum,custodyMaximum};
