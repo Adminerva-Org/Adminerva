@@ -16,6 +16,7 @@
 <style>#legacySubmitPanel[hidden] {display:none !important;}</style>
 <link rel="stylesheet" href="css/student-workspace-experience.css?v=20261130-1">
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
+<link rel="stylesheet" href="css/application-state.css?v=20261201-workspaces1">
 </head>
   <body
     class="av-student-assessments bg-slate-50 font-sans text-slate-800 min-h-screen flex flex-col hidden"
@@ -54,7 +55,7 @@
       <div><h2 class="text-lg font-extrabold">Current school tasks</h2><p class="text-sm text-slate-600 mt-1">Published grades and revision requests appear with the exact task they belong to.</p></div>
       <div id="v4AssignmentsSchoolSwitcher" hidden class="min-w-[220px]"></div>
     </div>
-    <p id="v4AssignmentsStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school assignments…</p>
+    <p id="v4AssignmentsStatus" data-workspace-state data-av-state="loading" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school assignments…</p>
     <div id="v4AssignmentsList" class="grid gap-3 mt-4"></div>
   </section>
       <section id="legacyAssignmentsSection" class="mt-6">
@@ -377,7 +378,7 @@
     <script defer src="js/core/release-footer.js?v=998a21d2d890"></script>
 <script src="js/core/adminerva-loader.js?v=998a21d2d890"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=998a21d2d890"></script>
-    <script type="module" src="js/student/v4-assessments.mjs?v=20261128-academic-trace"></script>
+    <script type="module" src="js/student/v4-assessments.mjs?v=20261201-workspaces1"></script>
     <script type="module" src="js/student/assessments.js?v=998a21d2d890"></script>
     <script type="module" src="js/student/submission-receipts.mjs?v=998a21d2d890"></script>
     <script type="module" src="js/student/assessment-evidence.mjs?v=998a21d2d890"></script>

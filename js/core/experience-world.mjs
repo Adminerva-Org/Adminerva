@@ -87,5 +87,5 @@ export function bindDepth(root){
   });
 }
 export function scrollToElement(target){
-  target?.scrollIntoView({behavior:motionReduced()?'auto':'smooth',block:'start',inline:'nearest'});
+  target?.scrollIntoView({behavior:motionReduced()||html.dataset.adminervaExperience==='quick'?'instant':'smooth',block:'start',inline:'nearest'});
 }

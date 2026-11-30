@@ -80,17 +80,19 @@ if(home&&nav){
         head.querySelector('p').textContent=school.name||school.schoolId;
         track.hidden=true;
         if(role==='student'){
-          const tasks=result.assignments||[],open=tasks.filter(t=>t.windowStatus==='open'),upcoming=tasks.filter(t=>t.windowStatus==='upcoming');
+          if(!Array.isArray(result?.assignments))throw new Error('Assignment list unavailable');
+          const tasks=result.assignments,open=tasks.filter(t=>t.windowStatus==='open'),upcoming=tasks.filter(t=>t.windowStatus==='upcoming');
           update(0,'Open assignments',String(open.length),'Currently open, including any already submitted.');
           update(1,'Upcoming assignments',String(upcoming.length),'Scheduled to open later.');
           shortcuts([['Assignments','student-assessments.html'],['Classroom','student-classroom.html'],['My Grades','school-student-grades.html']]);
-          setStatus('ready','School assignment windows loaded. Check Assignments for individual submission status and deadlines.');
+          setStatus(tasks.length?'ready':'empty',tasks.length?'School assignment windows loaded. Check Assignments for individual submission status and deadlines.':'No school assignments returned. Check Assignments for updates.');
         }else{
-          const tasks=result.assessments||[],deployed=tasks.filter(t=>t.status==='deployed');
+          if(!Array.isArray(result?.assessments))throw new Error('Assessment list unavailable');
+          const tasks=result.assessments,deployed=tasks.filter(t=>t.status==='deployed');
           update(0,'Deployed assessments',String(deployed.length),'Your school assessments available for review.');
           update(1,'Other assessments',String(tasks.length-deployed.length),'Not currently deployed.');
           shortcuts([['Assessment Studio','assessment-studio.html'],['Review & Grade','school-gradebook.html'],['Class Record','class-record.html']]);
-          setStatus('ready','Verified school assessment inventory loaded. Open Review & Grade for submission and publication status.');
+          setStatus(tasks.length?'ready':'empty',tasks.length?'Verified school assessment inventory loaded. Open Review & Grade for submission and publication status.':'No school assessments returned. Open Assessment Studio to prepare one.');
         }
         return;
       }
@@ -136,7 +138,7 @@ if(home&&nav){
         const reopened=values.filter(data=>String(data.status||'').toLowerCase()==='reopened').length;
         update(0,'Awaiting inspection',String(pending),'Recent submitted or flagged evidence to inspect.');
         update(1,'Approved evidence',String(approved),'Recent approved items may be ready for grading.');
-        setStatus('ready','Recent records only (up to 100 per source). '+reopened+' returned for revision. Open Review & Grade for authoritative status.');
+        setStatus(values.length?'ready':'empty',values.length?'Recent records only (up to 100 per source). '+reopened+' returned for revision. Open Review & Grade for authoritative status.':'No recent evidence returned by these bounded sources. Open Review & Grade for authoritative status.');
       }
     }catch{
       if(auth.currentUser?.uid!==user.uid||token!==generation)return;

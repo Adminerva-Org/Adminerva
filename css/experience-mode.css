@@ -1,3 +1,4 @@
+@import url("application-state.css?v=20261201-workspaces1");
 /* Adminerva immersive world reset — one experiential language, no orbit/radar/particle chrome. */
 :root{--avx-deep:#06101d;--avx-deep2:#0a1726;--avx-ink:#eefaf7;--avx-muted:#9bb4bd;--avx-line:rgba(158,226,211,.24);--avx-line-strong:rgba(180,255,222,.54);--avx-mint:#a8ffd5;--avx-sky:#82dfff;--avx-amber:#ffd28a;--avx-violet:#c0a7ff}
 *{box-sizing:border-box}
@@ -1247,30 +1248,6 @@ html[data-adminerva-experience="full"] .avx-campus-shell>.avx-world-destinations
 }
 
 
-/* Application state illustrations — presentation only, bound to explicit
-   caller states. Text remains the source of meaning in either mode. */
-html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden]){
-  display:flex;align-items:center;gap:.55rem;min-width:0;overflow-wrap:anywhere;
-}
-html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{
-  content:"";display:block;flex:0 0 32px;width:32px;height:32px;
-  background:var(--av-state-art,none) center/contain no-repeat;
-  pointer-events:none;
-}
-[data-av-state="loading"]{--av-state-art:url("../assets/immersive/states/loading.svg")}
-[data-av-state="empty"]{--av-state-art:url("../assets/immersive/states/empty.svg")}
-[data-av-state="ready"]{--av-state-art:url("../assets/immersive/states/ready.svg")}
-[data-av-state="attention"]{--av-state-art:url("../assets/immersive/states/attention.svg")}
-[data-av-state="error"]{--av-state-art:url("../assets/immersive/states/error.svg")}
-[data-av-state="saving"]{--av-state-art:url("../assets/immersive/states/saving.svg")}
-[data-av-state="saved"]{--av-state-art:url("../assets/immersive/states/saved.svg")}
-[data-av-state="offline"]{--av-state-art:url("../assets/immersive/states/offline.svg")}
-[data-av-state="maintenance"]{--av-state-art:url("../assets/immersive/states/maintenance.svg")}
-@media(forced-colors:active){
-  html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{display:none}
-}
-
-
 /* Environmental response is finite and purely visual. No delayed links,
    simulated loading, automatic scrolling, or perpetual idle animation. */
 @media(prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine){
@@ -1383,3 +1360,32 @@ html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-o
 html[data-adminerva-experience="full"] main[data-home-experience="admin"] .avx-operations-workflow li[data-operations-landmark-state="ready"]>.avx-operations-landmark-image{width:48px;height:48px;margin-top:.2rem}
 main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid{gap:.5rem}
 main[data-home-experience="admin"] [aria-label="School directory and workflow shortcuts"]>.grid>a{min-height:68px;padding:.6rem}
+
+/* Registry is a productivity Home, not a promotional landing stage. */
+main[data-home-experience="platform"] .avx-platform-registry-header{
+  border:1px solid #dbe3ef;border-radius:1rem;background:#fff;padding:.85rem 1rem;margin-bottom:.75rem;
+  min-width:0;overflow-wrap:anywhere;
+}
+main[data-home-experience="platform"] .avx-platform-registry-title{font-size:clamp(1.35rem,2.5vw,1.75rem);font-weight:800;line-height:1.25;margin:.15rem 0}
+html[data-adminerva-experience="full"] main[data-home-experience="platform"] .avx-platform-registry-header.avx-canonical-home-hero{
+  min-height:0!important;display:block!important;padding:.85rem clamp(6rem,13vw,9rem) .85rem 1rem!important;
+  box-shadow:0 2px 8px rgba(2,13,24,.12)!important;
+}
+html[data-adminerva-experience="full"] .avx-platform-registry-header .own-muted{color:#e2f3f2!important}
+html[data-adminerva-experience="full"] .avx-platform-registry-header .avx-canonical-logo{width:clamp(65px,8vw,96px);right:1rem;top:50%;transform:translateY(-50%)}
+html[data-adminerva-experience="full"] .avx-platform-registry-header.avx-canonical-home-hero::before{transform:none;filter:saturate(.65)}
+html[data-adminerva-experience="full"] .avx-platform-registry-header.avx-canonical-home-hero::after{background:linear-gradient(90deg,#07131ff5 0%,#07131fe8 65%,#07131f99 100%)}
+html[data-adminerva-experience="quick"] main[data-home-experience="platform"] .avx-platform-registry-header{padding:.85rem 1rem!important}
+@media(max-width:760px),(max-height:480px){
+ html[data-adminerva-experience="full"] main[data-home-experience="platform"] .avx-platform-registry-header.avx-canonical-home-hero{padding:.75rem!important}
+ html[data-adminerva-experience="full"] .avx-platform-registry-header .avx-canonical-logo{display:none}
+}
+@media print,(forced-colors:active){.avx-platform-registry-header .avx-canonical-art{display:none!important}}
+
+/* Operational status line: reuse the existing message and compact icon slot. */
+html[data-adminerva-experience="full"] main[data-home-experience="admin"] #adminOverviewStatus[data-av-state]:not([hidden])::before{
+  flex-basis:20px;width:20px;height:20px;
+}
+@media(max-width:479px),(max-height:480px){
+  html[data-adminerva-experience="full"] main[data-home-experience="admin"] #adminOverviewStatus[data-av-state]:not([hidden])::before{display:none}
+}
