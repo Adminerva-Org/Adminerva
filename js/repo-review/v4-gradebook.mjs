@@ -352,11 +352,11 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         else if(!rows.length)group.append(make("p","text-xs text-slate-500","No recorded submissions"));
         else for(const row of rows){
           const grade=map.get(row.studentUid)||row,gradeStatus=grade.status==="published"||grade.gradeStatus==="published"?"published":grade.status==="draft"||grade.gradeStatus==="draft"?"draft":"ungraded";
-          const attention=!!(row.gradeException||row.evidenceException||row.gradeOnly||grade.reviewSuggested||Number(grade.pending||0));
+          const attention=!!(row.rosterOnly||row.gradeException||row.evidenceException||row.gradeOnly||grade.reviewSuggested||Number(grade.pending||0));
           const card=make("button","w-full rounded border border-slate-200 px-2 py-2 text-left flex flex-wrap justify-between gap-1 text-xs");card.type="button";
           card.append(make("span","font-semibold break-words",row.studentName||"Learner"),make("span","text-slate-600",gradeStatus==="published"?"Published":gradeStatus==="draft"?"Draft":"Ungraded"));
           if(attention)card.append(make("span","text-amber-800","Review suggested"));
-          card.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink=row.studentUid||"";void loadInbox();});
+          card.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink=row.rosterOnly?"":row.studentUid||"";void loadInbox();});
           group.append(card);queueRows.push({card,row,reviewable:false,gradeStatus,attention,search:[row.studentName,row.section,task.title,task.subject,task.sectionId].join(" ").toLocaleLowerCase()});
         }
         inbox.append(group);
@@ -419,7 +419,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const published=[...gradeMap.values()].filter(item=>item.status==="published").length;
       const draftRows=[...gradeMap.values()].filter(item=>item.status==="draft");
       const drafts=draftRows.length;
-      const individualCheckpointIds=new Set(rows.filter(row=>row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable)).map(row=>row.studentUid));
+      const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable)).map(row=>row.studentUid));
       const publishableDrafts=draftRows.filter(item=>!individualCheckpointIds.has(item.studentUid)&&typeof item.awarded==="number"&&Number.isFinite(item.awarded)&&item.awarded>=0&&Number(item.pending||0)===0).length;
       const zeroDrafts=draftRows.filter(item=>Number(item.awarded)===0).length;
       if(bulkPublish){
@@ -436,6 +436,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const c=result.coverage,notice=make("details","rounded-lg border border-violet-200 bg-violet-50 p-2 text-xs text-violet-950");
         notice.append(make("summary","cursor-pointer font-bold","Historical sources · "+c.gradeCount+" grades · "+(c.originalReceiptCount||0)+" earlier receipts"),
           make("p","mt-1",c.evidenceCount+" evidence records · "+(c.activityGradeCount||0)+" activity scores · "+c.gradeOnly+" grade-only · "+(c.evidenceExceptions||0)+" evidence issues · "+(c.gradeExceptions||0)+" grade conflicts"));
+        if(c.roster)notice.append(make("p","mt-1 font-semibold",c.roster.officialCount+" official students · "+c.roster.matchedCount+" matched · "+c.roster.missingCount+" without matched records · "+c.roster.unmatchedHistoricalCount+" historical rows not matched to current roster"),make("p","mt-1",c.roster.unresolvedCount+" unresolved identities · "+c.roster.outsideCustodyCount+" outside verified historical custody"));
         if(currentTask.historicalRubricMode==="scalar_manual")notice.append(make("p","mt-1","Original rubric unavailable — manual total only."));
         inbox.append(notice);
       }
@@ -474,7 +475,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       status.textContent=rows.length?
         (historical?"Historical "+(historicalStudio?"Studio":"GitHub")+" evidence · ":"")+
           (historicalGithub?rows.filter(row=>row.hasSubmission||row.receiptOnly).length+" submitted · "+
-            rows.filter(row=>!row.hasSubmission&&!row.receiptOnly).length+" no receipt · ":
+            rows.filter(row=>!row.rosterOnly&&!row.hasSubmission&&!row.receiptOnly).length+" no receipt · "+(result.coverage?.roster?result.coverage.roster.missingCount+" roster only · ":""):
             rows.length+" submitted · ")+
           published+" published · "+drafts+" draft"+(drafts===1?"":"s")+".":
         "No student evidence yet for this assessment.";
@@ -495,7 +496,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         details.append(
           make("h3","font-extrabold text-slate-900",row.studentName||"Student"),
           make("p","text-xs text-slate-500 mt-1",
-            (row.gradeException?"Original grade requires reconciliation":row.activityOnly?"Original activity grade":row.receiptOnly?"Original submitted checkpoint":row.evidenceException?"Original evidence requires reconciliation":row.gradeOnly?"Original historical grade (no matching submission receipt)":
+            (row.rosterOnly?"Official roster · "+({identity_unresolved:"Historical identity unresolved",outside_custody:"Historical access not verified",no_matching_record:"No matched original record"}[row.rosterStatus]||"Original record unavailable"):row.gradeException?"Original grade requires reconciliation":row.activityOnly?"Original activity grade":row.receiptOnly?"Original submitted checkpoint":row.evidenceException?"Original evidence requires reconciliation":row.gradeOnly?"Original historical grade (no matching submission receipt)":
               "Version "+row.version+" · "+
               (historicalGithub&&row.manualCheckpointGradeable?"teacher-reviewed checkpoint · no submission receipt":historicalGithub&&row.hasSubmission===false?"no student submission (teacher discovery only)":row.status)+
               " · "+(row.updatedAt?new Date(row.updatedAt).toLocaleString():"recently")))
@@ -503,7 +504,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const resultLine=grade?
           (grade.status==="published"?"Published result":"Draft")+" · "+grade.awarded+" / "+grade.total+
             (grade.pending?" · "+grade.pending+" pending":"")+(grade.status==="draft"&&grade.reviewSuggested?" · Review suggested":""):
-          (row.gradeException?"Grade conflict · excluded from evaluation":row.receiptOnly?"Submitted checkpoint · inspect original source":row.evidenceException?"Incompatible original evidence · excluded from evaluation":
+          (row.rosterOnly?"No matched grade · not a zero":row.gradeException?"Grade conflict · excluded from evaluation":row.receiptOnly?"Submitted checkpoint · inspect original source":row.evidenceException?"Incompatible original evidence · excluded from evaluation":
           historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
             "No student submission · excluded from evaluation":"Needs grading");
         details.append(make("p","text-xs font-bold mt-1 "+(grade?.status==="published"?"text-emerald-700":grade?"text-amber-700":"text-slate-600"),resultLine));
@@ -519,6 +520,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           button.disabled=true;button.title="No matching frozen student submission. The saved original score is preserved but cannot be edited through evidence review.";
           button.classList.add("opacity-60","cursor-not-allowed");
         }
+        if(row.rosterOnly){button.disabled=true;button.textContent="No reviewable record";button.title="Official enrollment is verified, but original work or score is not matched. No submission or grade has been created.";button.classList.add("opacity-60","cursor-not-allowed");}
         const normalized=task.submissionSource==="github"?
           {...row,recordId:row.evidenceId}:{...row,recordId:row.submissionId};
         if(!button.disabled&&pendingStudentDeepLink&&row.studentUid===pendingStudentDeepLink)deepLinkRow=normalized;
@@ -537,7 +539,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           details.append(receipts);
         }
         card.append(details,button);inbox.append(card);
-        queueRows.push({card,row:normalized,reviewable:!button.disabled,gradeStatus:grade?.status||"ungraded",attention:!!(row.gradeException||row.evidenceException||row.gradeOnly||row.activityOnly||(row.receiptOnly&&!row.checkpointGradeable)||grade?.reviewSuggested||grade?.pending),search:[row.studentName,row.section,row.studentUid].join(" ").toLocaleLowerCase()});
+        queueRows.push({card,row:normalized,reviewable:!button.disabled,gradeStatus:grade?.status||"ungraded",attention:!!(row.rosterOnly||row.gradeException||row.evidenceException||row.gradeOnly||row.activityOnly||(row.receiptOnly&&!row.checkpointGradeable)||grade?.reviewSuggested||grade?.pending),search:[row.studentName,row.section,row.studentUid].join(" ").toLocaleLowerCase()});
       }
       queueTools.hidden=false;filterQueue();
       if(deepLinkRow&&!dialog.open){
