@@ -519,6 +519,7 @@ function refreshExamControls(){
       // Independent from the capability-specific hidden class; a policy change
       // must not make a previously unavailable or busy action visible.
       element.toggleAttribute("data-exam-restricted",active);
+      element.toggleAttribute("inert",active);
       if(active){if(!element.hasAttribute("aria-disabled"))element.setAttribute("aria-disabled","true");}
       else element.removeAttribute("aria-disabled");
     }
@@ -2491,7 +2492,7 @@ function initializeMobileStudio(){
 
     const focusRibbon=()=>window.matchMedia('(min-width:768px) and (max-height:900px)').matches;
     const selectTab=(id,{toggle=false,open=true}={})=>{
-      const requested=tabs.querySelector('[data-studio-ribbon-tab="'+id+'"]');
+      const requested=[...tabs.querySelectorAll('[data-studio-ribbon-tab]')].find(button=>button.dataset.studioRibbonTab===id);
       const chosen=defs.some(item=>item.id===id)&&requested&&!requested.hidden?id:'home';
       const wasSelected=tabs.querySelector('[data-studio-ribbon-tab][aria-selected="true"]')?.dataset.studioRibbonTab===chosen;
       for(const button of tabs.querySelectorAll('[data-studio-ribbon-tab]')){
@@ -2703,7 +2704,7 @@ function initializeMobileStudio(){
     taskButton?.setAttribute('aria-label','Open task instructions: '+(title||'Assigned Studio task')+'. '+status);
     const taskSubmitShortcut=document.getElementById('studioTaskSubmitShortcut');
     if(taskSubmitShortcut){
-      const disabled=!eligible;
+      const disabled=!eligible||Boolean(submit?.disabled);
       taskSubmitShortcut.disabled=disabled;
       taskSubmitShortcut.title=context?.readOnly===true
         ?'This personalized attempt has already been submitted.'
@@ -2818,6 +2819,8 @@ function initializeMobileStudio(){
     submittedLocally=null;refreshTaskButton();syncPrimaryPlacement();
   });
   window.addEventListener('adminerva:studio-home',()=>{if(briefProjectId)briefProjectId='closed';submittedLocally=null;refreshTaskButton();});
+  const submitControl=document.getElementById('studioSubmitAssessment');
+  if(submitControl)new MutationObserver(refreshTaskButton).observe(submitControl,{attributes:true,attributeFilter:['disabled']});
   window.addEventListener('adminerva:studio-assessment-context',refreshTaskButton);
   window.addEventListener('adminerva:studio-task-overview',refreshTaskButton);
   window.addEventListener('adminerva:studio-variant-ready',refreshTaskButton);
@@ -3221,9 +3224,15 @@ function bindUIEvents() {
         :"Reset this language's files?";
     if (confirm(message)) {
       if(!persistWorkspace())return alert("Current draft could not be saved. Export ZIP first.");
-      if(named&&projectStudio?.resetToTemplate?.()){workspaceDirty=false;return;}
-      createWorkspace(currentLang);
-      triggerAutoSave();
+      try{
+        if(named){
+          if(projectStudio?.hasUnbackedActiveProject?.())throw Error("The current draft has no device backup. Confirm cloud saving or export ZIP before resetting.");
+          if(projectStudio?.resetToTemplate?.()){workspaceDirty=false;return;}
+          throw Error("The named project could not be reset.");
+        }
+        createWorkspace(currentLang);
+        triggerAutoSave();
+      }catch(error){alert("Reset stopped: "+(error?.message||"Try again."));}
     }
   });
 
