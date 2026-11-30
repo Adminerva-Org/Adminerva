@@ -50,3 +50,16 @@ test("exchange and catalog are fixed endpoints, plan permission required, no inf
  assert.ok(codexPlanArgs().includes('model_providers.openai_chatgpt_plan.env_key="ACCESS_TOKEN"'));
  assert.ok(codexPlanArgs().every(x=>!x.includes("fixture-access")));
 });
+
+test("valid identity with omitted plan permission cannot access model catalog",async()=>{
+ const a=makeAttempt({hostId,port:1455});
+ let calls=0;const fetchImpl=async(url)=>{
+  calls++;
+  if(url.endsWith("/oauth/token"))return ok({id_token:jwt(a),access_token:"identity-only",token_type:"Bearer",expires_in:3600,scope:"openid profile email"});
+  if(url.endsWith("/jwks.json"))return ok({keys:[jwk]});
+  throw Error("Unexpected provider call");
+ };
+ const session=await exchange(a,{clientId,code:"fixture"},{fetchImpl,now});
+ assert.equal(session.planScope,false);
+ await assert.rejects(modelCatalog(session,{fetchImpl}));assert.equal(calls,2);
+});

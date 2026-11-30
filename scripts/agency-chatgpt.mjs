@@ -44,8 +44,8 @@ export function verifyIdentity(token,{keys,clientId,nonce,registration=null,now=
  const allowed={RS256:{kty:"RSA",algorithm:"RSA-SHA256"},ES256:{kty:"EC",algorithm:"sha256"}};
  const spec=Object.hasOwn(allowed,header.alg)?allowed[header.alg]:null;
  if(!spec||typeof header.kid!=="string"||header.crit||!Array.isArray(keys))fail();
- const candidates=keys.filter(k=>k.kid===header.kid&&k.kty===spec.kty&&(!k.alg||k.alg===header.alg)&&(!k.use||k.use==="sig"));
- if(candidates.length!==1)fail();
+ const candidates=keys.filter(k=>k&&typeof k==="object"&&k.kid===header.kid&&k.kty===spec.kty&&(!k.alg||k.alg===header.alg)&&(!k.use||k.use==="sig"));
+ if(candidates.length!==1||header.alg==="ES256"&&candidates[0].crv!=="P-256")fail();
  const key=createPublicKey({key:candidates[0],format:"jwk"});
  if(!verify(spec.algorithm,Buffer.from(parts[0]+"."+parts[1]),header.alg==="ES256"?{key,dsaEncoding:"ieee-p1363"}:key,Buffer.from(parts[2],"base64url")))fail();
  const sec=Math.floor(now/1000),aud=Array.isArray(claims.aud)?claims.aud:[claims.aud];
@@ -62,6 +62,7 @@ async function jsonRequest(url,opts={},fetchImpl=fetch){
 }
 export async function exchange(attempt,callback,{fetchImpl=fetch,now=Date.now()}={}){
  const {code,clientId}=callback;
+ if(!CLIENT.test(clientId||"")||attempt.registration&&attempt.registration.clientId!==clientId||typeof code!=="string"||!code||code.length>4096)fail();
  const body=new URLSearchParams({grant_type:"authorization_code",client_id:clientId,code,code_verifier:attempt.verifier,redirect_uri:attempt.redirectUri,resource:RESOURCE});
  const tokens=await jsonRequest(ISSUER+"/api/accounts/oauth/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body},fetchImpl);
  try{

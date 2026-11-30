@@ -89,6 +89,18 @@ function identityOnlyCustody(grant){
 function custodySectionMatches(grant,section){
  return identityOnlyCustody(grant)||normalized(section)===normalized(grant?.originalSection);
 }
+/** Share one proof threshold between the School Admin preview and grant validator.
+ * Historical custodian originals and teacher-owned issued originals both
+ * require actual per-student saved submissions/grades for self-approval.
+ */
+function verifiedSelfApprovalSource(ownershipProof,sourcePersonCount,rosterCount){
+ if(!["legacy_custodian","verified_original_roster_grades"].includes(ownershipProof)||
+    !Number.isInteger(rosterCount)||rosterCount<1||rosterCount>350||
+    !Number.isInteger(sourcePersonCount)||sourcePersonCount<1||
+    sourcePersonCount>rosterCount)return false;
+ const minimum=rosterCount===1?1:Math.max(2,Math.ceil(rosterCount/3));
+ return sourcePersonCount>=minimum;
+}
 function validCustody(grant,{schoolId,assessmentId,offeringId,teacherUid,task,section=""}){
  if(!grant||grant.status!=="active"||grant.schoolId!==schoolId||schoolId!==SCHOOL_ID||
     grant.assessmentId!==assessmentId||grant.offeringId!==offeringId||
@@ -96,19 +108,22 @@ function validCustody(grant,{schoolId,assessmentId,offeringId,teacherUid,task,se
     !grant.reviewedBySchoolAdminUid||
     (grant.reviewedBySchoolAdminUid===teacherUid&&!(
       grant.selfApprovedBySchoolAdmin===true&&
-      grant.ownershipProof==="verified_original_roster_grades"&&
+      // A grant may not claim teacher-owned issuance for an administrator-
+      // custody source (or the reverse). Keep original provenance immutable.
+      grant.ownershipProof===(historicalCustodianRecord(task)?
+        "legacy_custodian":"verified_original_roster_grades")&&
       Number.isInteger(grant.rosterCount)&&grant.rosterCount>=1&&grant.rosterCount<=350&&
       Number.isInteger(grant.verifiedPersonCount)&&
       (grant.selfApprovalSourceProof==="original_submissions_or_grades"?
-        Number.isInteger(grant.selfApprovalSourcePersonCount)&&
-        grant.selfApprovalSourcePersonCount>=(grant.rosterCount===1?1:
-          Math.max(2,Math.ceil(grant.rosterCount/3)))&&
+        verifiedSelfApprovalSource(grant.ownershipProof,grant.selfApprovalSourcePersonCount,
+          grant.rosterCount)&&
         grant.verifiedPersonCount>=grant.selfApprovalSourcePersonCount:
-        // Existing audited grants created before submission-backed recovery
-        // remain valid only under their original numeric-grade requirement.
-        Number.isInteger(grant.selfApprovalGradePersonCount)&&
-        grant.selfApprovalGradePersonCount>=(grant.rosterCount===1?1:
-          Math.max(2,Math.ceil(grant.rosterCount/3)))&&
+        // Preserve existing grade-only grants for verified teacher-owned
+        // historical originals. They cannot substitute for receipt-backed
+        // custodian grants.
+        grant.ownershipProof==="verified_original_roster_grades"&&
+        verifiedSelfApprovalSource(grant.ownershipProof,grant.selfApprovalGradePersonCount,
+          grant.rosterCount)&&
         grant.verifiedPersonCount>=grant.selfApprovalGradePersonCount)
     ))||
     !task||originalOwnerUid(task)===null||
@@ -171,4 +186,4 @@ async function authorizedTeacherCustody({db,schoolId,teacherUid,assessmentId,off
  if(lead.primaryTeacherUid!==teacherUid)return null;
  return {ref:doc.ref,grant};
 }
-module.exports={custodyId,custodyRef,validCustody,historicalTeacherLead,authorizedTeacherCustody,originalSections,normalized,originalOwnerUid,historicalCustodianRecord,custodySourceDigest,identityOnlyCustody,custodySectionMatches,verifiedOriginalMaximum,custodyMaximum};
+module.exports={custodyId,custodyRef,validCustody,verifiedSelfApprovalSource,historicalTeacherLead,authorizedTeacherCustody,originalSections,normalized,originalOwnerUid,historicalCustodianRecord,custodySourceDigest,identityOnlyCustody,custodySectionMatches,verifiedOriginalMaximum,custodyMaximum};

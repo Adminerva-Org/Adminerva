@@ -513,7 +513,7 @@ test("original grade-backed search is wired into both teacher Class Record and S
  assert.match(admin,/input\.action==="find_legacy_custody_sources"/);
  assert.match(admin,/ctx\.platformOverride/);
  assert.match(admin,/const selfApproval=teacherUid===ctx\.uid/);
- assert.match(admin,/selfApprovalSourceReady=ownershipProof==="verified_original_roster_grades"/);
+ assert.match(admin,/selfApprovalSourceReady=verifiedSelfApprovalSource\(ownershipProof,/);
  assert.doesNotMatch(admin,/anchor\.primaryTeacherUid===ctx\.uid\|\|/);
  assert.match(ui,/find_legacy_custody_sources/);
  assert.match(html,/id="cro-legacy-search-title"/);
