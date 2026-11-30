@@ -221,7 +221,7 @@ async function main(){
    for(const m of models)console.log(m.slug+" — "+m.displayName.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,""));
    if(!inference){console.log("No inference request was sent. Check ChatGPT Settings → Usage for app limits before any future model run.");return;}
    if(sessionMode){
-     console.log("Connect worker in Headquarters; paste the session credential once. This session accepts only browser-approved read-only tasks, sequentially, for up to eight hours. Keep the computer awake. Ctrl+C disconnects. No paid fallback.");
+     console.log("Connect worker in Headquarters; paste the session credential once. This session accepts only browser-approved read-only tasks and mission waves, sequentially, for up to eight hours. Keep the computer awake. Ctrl+C disconnects. No paid fallback.");
      const credential=await hiddenPrompt();if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(credential))throw Error("Invalid session credential.");
      const cancel=new AbortController(),interrupt=()=>cancel.abort();process.once("SIGINT",interrupt);
      try{await runConnectedSession(session,models,{credential,signal:cancel.signal,onSession:value=>{session=value;}});}

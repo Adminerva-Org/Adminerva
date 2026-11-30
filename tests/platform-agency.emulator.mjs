@@ -172,3 +172,35 @@ test("review activity is a bounded monotonic lease observation; never accepts ar
  const row=(await taskRef(id).get()).data();assert.equal(row.worker.phase,"output_received");assert.equal(row.revision,result.revision);assert.equal(row.output,null);assert.equal(row.status,"handed_off");
  clock+=180001;await assert.rejects(workerCall(progress),{code:"failed-precondition"});
 });
+
+test("mission wave dispatches approved ready assignments exactly once, sequentially, and preserves prerequisites",async()=>{
+ const objectiveId=randomUUID(),created=await call({action:"create_objective",id:objectiveId,title:"Mission wave",brief:"Public fixture",priority:"high",sanitized:true});
+ const [chief,sre,debug,security,engineering]=created.taskIds;
+ await handoff(chief);await record(chief);await call({action:"approve",id:chief,expectedRevision:3});
+ const pair=await call({action:"runner_pair",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:pair.credential});
+ await poll();
+ const entry=(id,prompt="Public exact prompt")=>({id,revision:1,prompt,prerequisites:[{id:chief,revision:4}]});
+ const base={action:"runner_wave",objectiveId,sanitized:true,planOnly:true,entries:[entry(sre),entry(debug),entry(security)]};
+ await assert.rejects(call({...base,planOnly:false}),{code:"invalid-argument"});
+ await assert.rejects(call({...base,entries:[entry(engineering)]}),{code:"failed-precondition"});
+ await call(base);assert.equal((await call({action:"list"})).runner.pendingTaskIds.length,3);
+ await assert.rejects(call(base),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:true,expectedRevision:0});assert.equal((await poll()).state,"paused");await call({action:"set_pause",paused:false,expectedRevision:1});
+ const race=await Promise.all([poll(),poll()]);assert.equal(race.filter(x=>x.state==="assignment").length,1);
+ const credential=race.find(x=>x.state==="assignment").credential,claim=await workerCall({action:"claim",credential,expectedKind:"plan_review"});
+ assert.equal(claim.prompt,"Public exact prompt");
+ await workerCall({action:"start_review",credential,promptHash:claim.promptHash});
+ await workerCall({action:"complete",credential,receipt:{outcome:"completed",promptHash:claim.promptHash,model:claim.model,responseId:"resp_fixture",summary:"Proposal",inputTokens:1,outputTokens:1,totalTokens:2,elapsedMs:50}});
+ assert.equal((await taskRef(sre).get()).data().status,"review");
+ assert.equal((await taskRef(debug).get()).data().status,"queued");
+ await poll();const second=await poll();assert.equal(second.state,"assignment");assert.ok(second.credential.startsWith(debug+"."));
+ await call({action:"runner_wave_stop"});assert.deepEqual((await call({action:"list"})).runner.pendingTaskIds,[]);
+ assert.equal((await taskRef(security).get()).data().status,"queued");
+});
+test("changed wave task stops pending dispatch without a new handoff",async()=>{
+ const objectiveId=randomUUID(),created=await call({action:"create_objective",id:objectiveId,title:"Change fixture",brief:"Public fixture",priority:"high",sanitized:true});
+ const pair=await call({action:"runner_pair",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:pair.credential});await poll();
+ await call({action:"runner_wave",objectiveId,sanitized:true,planOnly:true,entries:[{id:created.taskIds[0],revision:1,prompt:"Public prompt",prerequisites:[]}]});
+ await call({action:"defer",id:objectiveId,expectedRevision:1});assert.equal((await poll()).state,"idle");
+ const list=await call({action:"list"});assert.equal(list.runner.waveOutcome,"assignment_changed");assert.equal(list.openHandoffs,0);
+});

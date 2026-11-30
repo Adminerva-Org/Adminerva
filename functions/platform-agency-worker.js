@@ -9,7 +9,7 @@ const REVIEW_PHASES=["request_initiated","response_open","output_received"];
 const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000;
 const runnerMatches=(row,credential,time)=>row?.sessionId===credential.taskId&&matches(row,credential)&&row.stopped!==true&&time<row.expiresAt;
 const runnerConnected=(row,time)=>row?.stopped!==true&&time<row?.expiresAt&&typeof row.lastSeen==="number"&&time-row.lastSeen<RUNNER_FRESH_MS;
-function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null};}
+function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null,pendingTaskIds:(row.pending||[]).map(entry=>entry.id),waveObjectiveId:row.waveObjectiveId||null,waveOutcome:row.waveOutcome||null};}
 const WORKER_KINDS=["git_preflight","workspace_prepare","plan_review"];
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -86,23 +86,45 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        const row=rs.data(),time=now();
        if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid)deny("permission-denied","Runner session ended.");
        if(action==="runner_disconnect"){
-         tx.update(runner,{stopped:true,lastSeen:time});
+         tx.update(runner,{stopped:true,lastSeen:time,pending:[],waveOutcome:row.pending?.length?"stopped":row.waveOutcome||null});
          tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_disconnect",createdAt:FieldValue.serverTimestamp()});
          return {state:"stopped"};
        }
+       // Dispatch only a previously approved exact prompt. Pending entries are
+       // execution authorizations, not a second task registry. No provider calls
+       // are made on the server. One transaction issues at most one grant.
+       if(!row.taskId&&row.pending?.length){
+         const stopWave=outcome=>{tx.update(runner,{pending:[],waveOutcome:outcome,lastSeen:time});return {state:"idle",expiresAt:row.expiresAt};};
+         if(ctl.data()?.paused===true){tx.update(runner,{lastSeen:time});return {state:"paused",expiresAt:row.expiresAt};}
+         if(row.expiresAt-time<PAIR_MS)return stopWave("session_expiring");
+         const entry=row.pending[0],ref=tasks.doc(entry.id),snap=await tx.get(ref),task=snap.data();
+         const deps=await Promise.all(entry.prerequisites.map(dep=>tx.get(tasks.doc(dep.id))));
+         if(!task||task.objectiveId!==row.waveObjectiveId||task.status!=="queued"||task.revision!==entry.revision||promptHash(entry.prompt)!==entry.promptHash||task.dependencies?.length!==entry.prerequisites.length||!(task.dependencies||[]).every(dep=>entry.prerequisites.some(p=>p.id===dep))||deps.some((dep,j)=>!dep.exists||dep.data().status!=="approved"||dep.data().revision!==entry.prerequisites[j].revision))return stopWave("assignment_changed");
+         if((ctl.data()?.openHandoffs||[]).length)return stopWave("reservation_conflict");
+         const grant=makeCredential(ref.id),handoffRevision=task.revision+1,expiresAt=Math.min(row.expiresAt,time+PAIR_MS);
+         const next={...task,status:"handed_off",provider:"codex",handoffRevision,handoffContext:null,preflight:null,output:null,decision:null,preparedAt:FieldValue.serverTimestamp(),worker:{leaseId:grant.leaseId,state:"paired",kind:"plan_review",baseSha:null,approvedPrompt:entry.prompt,promptHash:entry.promptHash,runnerId:row.sessionId,delivery:"runner_delivered",pairedAt:time,expiresAt}};
+         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:grant.leaseId,hash:grant.hash,actorUid:authority.uid,handoffRevision,kind:"plan_review",baseSha:null,promptHash:entry.promptHash,expiresAt,runnerId:row.sessionId});
+         writeWorkerRevision({tx,db,ref,task,next,action:"runner_wave_dispatch",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+         tx.set(control,{openHandoffs:[ref.id],updatedAt:FieldValue.serverTimestamp()},{merge:true});
+         tx.update(runner,{taskId:ref.id,pending:row.pending.slice(1),waveOutcome:"running",lastSeen:time});
+         return {state:"assignment",credential:grant.token,expiresAt:row.expiresAt};
+       }
        const ref=row.taskId?tasks.doc(row.taskId):null,snap=ref?await tx.get(ref):null,task=snap?.data(),w=task?.worker;
        const same=task?.status==="handed_off"&&w?.runnerId===row.sessionId;
-       if(row.taskId&&same&&reviewNeedsStop(w)&&workerState(w,time)!=="claimed"){
-         tx.update(runner,{lastSeen:time,stopped:true});return {state:"attention"};
+       if(row.taskId&&same&&workerState(w,time)!=="claimed"&&workerState(w,time)!=="paired"){
+         tx.update(runner,{lastSeen:time,stopped:true,pending:[],waveOutcome:"attention"});return {state:"attention"};
+       }
+       if(row.taskId&&row.waveObjectiveId&&!same&&!["review","approved"].includes(task?.status)){
+         tx.update(runner,{lastSeen:time,taskId:null,pending:[],waveOutcome:"assignment_changed"});return {state:"idle",expiresAt:row.expiresAt};
        }
        if(!same||!["paired","claimed"].includes(workerState(w,time))){
-         tx.update(runner,{lastSeen:time,taskId:null});return {state:ctl.data()?.paused===true?"paused":"idle",expiresAt:row.expiresAt};
+         tx.update(runner,{lastSeen:time,taskId:null,...(row.waveObjectiveId&&!row.pending?.length&&row.waveOutcome==="running"?{waveOutcome:"completed"}:{})});return {state:ctl.data()?.paused===true?"paused":"idle",expiresAt:row.expiresAt};
        }
        if(ctl.data()?.paused===true||w.delivery!=="runner_waiting"){
          tx.update(runner,{lastSeen:time});return {state:ctl.data()?.paused===true?"paused":"busy",expiresAt:row.expiresAt};
        }
        if(row.expiresAt-time<PAIR_MS||w.expiresAt-time<REVIEW_MS){
-         tx.update(runner,{lastSeen:time,taskId:null});return {state:"attention"};
+         tx.update(runner,{lastSeen:time,taskId:null,pending:[],waveOutcome:"attention",stopped:true});return {state:"attention"};
        }
        const grant=makeCredential(ref.id),next={...task,worker:{...w,leaseId:grant.leaseId,delivery:"runner_delivered",expiresAt:Math.min(row.expiresAt,time+PAIR_MS)}};
        tx.set(ref.collection("worker_grants").doc("current"),{leaseId:grant.leaseId,hash:grant.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind:"plan_review",baseSha:null,promptHash:w.promptHash,expiresAt:next.worker.expiresAt,runnerId:row.sessionId});

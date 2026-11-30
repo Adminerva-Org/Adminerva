@@ -144,7 +144,7 @@ async function readPublicContext(fetchImpl=fetch){
  const open=prs.slice(0,15).filter(row=>Number.isSafeInteger(row?.number)&&row.number>0&&typeof row.title==="string").map(row=>"#"+row.number+(row.draft?" [draft]":"")+" "+cleanText(row.title).replace(/\s+/g," ").slice(0,105));
  return {mainSha:sha,planUrl:"https://github.com/Adminerva-Org/Adminerva/blob/"+sha+"/docs/adminerva-school-os-master-plan.md",excerpt:cleanText(priorities.join("\n")+"\n\nImmediate actions (bounded excerpts; not full plan):\n"+immediate).slice(0,3200),openPRs:open,limitations:"Up to 15 recently updated open PRs, selected plan headings and immediate actions only. Not source inspection, live logs, ownership verification or complete audit evidence."};
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true,missionWave:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -231,13 +231,49 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        const rs=await tx.get(runner),row=rs.data(),time=now();
        if(action==="runner_pair"){
          if(row&&row.stopped!==true&&time<row.expiresAt)deny("failed-precondition","Stop the existing runner session first.");
-         tx.set(runner,{sessionId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,expiresAt:time+RUNNER_MS,lastSeen:null,stopped:false,taskId:null});
+         tx.set(runner,{sessionId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,expiresAt:time+RUNNER_MS,lastSeen:null,stopped:false,taskId:null,pending:[],waveObjectiveId:null,waveOutcome:null});
        }else{
          if(!row||row.actorUid!==authority.uid)deny("permission-denied","Only the issuing administrator may stop this session.");
-         tx.update(runner,{stopped:true});
+         tx.update(runner,{stopped:true,pending:[],waveOutcome:"stopped"});
        }
        tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,createdAt:FieldValue.serverTimestamp()});
        return action==="runner_pair"?{credential:credential.token,kind:"runner",expiresAt:time+RUNNER_MS}:{state:"stopped"};
+     });
+   }
+   if(action==="runner_wave_stop"){
+     return db.runTransaction(async tx=>{
+       const rs=await tx.get(runner),row=rs.data();
+       if(!row||row.actorUid!==authority.uid)deny("permission-denied","Only the issuing administrator may stop this wave.");
+       tx.update(runner,{pending:[],waveOutcome:"stopped"});
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_wave_stop",createdAt:FieldValue.serverTimestamp()});
+       return {state:"stopped"};
+     });
+   }
+   if(action==="runner_wave"){
+     if(input.planOnly!==true||input.sanitized!==true)deny("invalid-argument","Confirm exact sanitized prompts and plan-only usage.");
+     const objectiveId=id(input.objectiveId);
+     if(!Array.isArray(input.entries)||input.entries.length<1||input.entries.length>6)deny("invalid-argument","Choose one to six ready mission assignments.");
+     const entries=input.entries.map(entry=>{
+       if(!entry||!Number.isSafeInteger(entry.revision)||!Array.isArray(entry.prerequisites)||entry.prerequisites.length>8)deny("invalid-argument","Invalid assignment snapshot.");
+       const prompt=reviewPrompt(entry.prompt),prerequisites=entry.prerequisites.map(dep=>{if(!dep||!Number.isSafeInteger(dep.revision))deny("invalid-argument","Invalid prerequisite snapshot.");return {id:id(dep.id),revision:dep.revision};});
+       if(new Set(prerequisites.map(dep=>dep.id)).size!==prerequisites.length)deny("invalid-argument","Duplicate prerequisite.");
+       return {id:id(entry.id),revision:entry.revision,prompt,promptHash:promptHash(prompt),prerequisites};
+     });
+     if(new Set(entries.map(entry=>entry.id)).size!==entries.length)deny("invalid-argument","Duplicate assignment.");
+     return db.runTransaction(async tx=>{
+       const [rs,ctl,...snapshots]=await Promise.all([tx.get(runner),tx.get(control),...entries.map(entry=>tx.get(tasks.doc(entry.id)))]);
+       const row=rs.data(),time=now();
+       if(ctl.data()?.paused===true||!runnerConnected(row,time)||row.actorUid!==authority.uid||row.expiresAt-time<PAIR_MS)deny("failed-precondition","Connect an active worker and resume handoffs.");
+       if(row.taskId||row.pending?.length||(ctl.data()?.openHandoffs||[]).length)deny("failed-precondition","Resolve existing handoffs and waves before starting another mission wave.");
+       for(let i=0;i<entries.length;i++){
+         const entry=entries[i],task=snapshots[i].data();
+         if(!task||task.objectiveId!==objectiveId||task.status!=="queued"||task.revision!==entry.revision||task.dependencies?.length!==entry.prerequisites.length||!(task.dependencies||[]).every(dep=>entry.prerequisites.some(p=>p.id===dep)))deny("failed-precondition","Mission assignments changed. Refresh and review the prompts again.");
+         const deps=await Promise.all(entry.prerequisites.map(dep=>tx.get(tasks.doc(dep.id))));
+         if(deps.some((dep,j)=>!dep.exists||dep.data().status!=="approved"||dep.data().revision!==entry.prerequisites[j].revision))deny("failed-precondition","Prerequisite output changed or is not approved.");
+       }
+       tx.update(runner,{pending:entries,waveObjectiveId:objectiveId,waveOutcome:"queued"});
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_wave",objectiveId,entries:entries.map(({id,revision,promptHash})=>({id,revision,promptHash})),createdAt:FieldValue.serverTimestamp()});
+       return {id:objectiveId,count:entries.length};
      });
    }
    const taskId=id(input.id),ref=tasks.doc(taskId);
@@ -248,7 +284,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        const [snap,ctl,rs]=await Promise.all([tx.get(ref),tx.get(control),tx.get(runner)]),current=snap.data(),row=rs.data(),time=now();
        if(!snap.exists||current.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh.");
        if(ctl.data()?.paused===true||!runnerConnected(row,time)||row.actorUid!==authority.uid||row.expiresAt-time<PAIR_MS)deny("failed-precondition","Connect an active local runner and resume handoffs first.");
-       if(row.taskId)deny("failed-precondition","Runner has an outstanding assignment; refresh when it finishes.");
+       if(row.taskId||row.pending?.length)deny("failed-precondition","Runner has an outstanding assignment or wave; refresh when it finishes.");
        if(!["queued","revision_requested","recheck_requested"].includes(current.status))deny("failed-precondition","This task is not ready to start.");
        const next=transition(current,{action:"handoff",expectedRevision:current.revision,provider:"codex",sanitized:true});
        const prereqs=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));checkPrerequisites(prereqs);
