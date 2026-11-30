@@ -1470,7 +1470,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         return {personId,canEnter:editable&&!original&&historicalManualEligible(diagnostic)&&(!record||!!fallback),
           score:fallback?.awarded??null,revision:fallback?.revision??0,maxPoints,diagnostic:diagnostic?.status||"source_unavailable"};
       });
-      if(!writing)return {available:true,rows};
+      if(!writing)return {available:true,rows,columnId,studentVisibility:cleanStudentVisibility(column.studentVisibility)};
       const personId=requested[0],option=rows[0],score=input.score,expectedRevision=input.expectedRevision;
       if(!option?.canEnter)deny("failed-precondition","A score already exists or this historical source requires reconciliation.");
       if(typeof score!=="number"||!Number.isFinite(score)||score<0||score>maxPoints||
@@ -1520,7 +1520,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         tx.create(auditRef,{schoolId:ctx.schoolId,offeringId,columnId,personId,assessmentId:taskId,actorUid:ctx.uid,
           action:"historical_manual_score_saved",before:before?.score??null,after:score,revision,createdAt:now});
       });
-      return {personId,score,revision:expectedRevision+1,maxPoints};
+      return {personId,score,revision:expectedRevision+1,maxPoints,studentVisibility:cleanStudentVisibility(column.studentVisibility)};
     }
 
     if(input.action==="workspace"){
