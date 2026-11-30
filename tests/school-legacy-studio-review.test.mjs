@@ -149,6 +149,25 @@ test("teacher grade and publication use legacy record, not a parallel V4 grade",
  assert.equal(map.get("student_grades/"+submittedId).published,true);
  assert.equal(writes.filter(x=>x[1].startsWith("schools/")).length,0);
 });
+test("historical Studio numerical grades can save and publish with no feedback",async()=>{
+ for(const feedback of ["","   ",undefined,"Short"]){
+  const {service,map}=dbHarness();
+  const saved=await service({ctx,input:{...input("legacy_review_save_draft").input,legacySubmissionId:submittedId,
+   criteria:[{awardedPoints:18,pendingPoints:0},{awardedPoints:19,pendingPoints:0}],feedback}});
+  assert.equal(saved.awarded,37);
+  assert.equal(map.get("student_grades/"+submittedId).feedback,String(feedback??"").trim());
+  const published=await service({ctx,input:{...input("legacy_review_publish").input,legacySubmissionId:submittedId,expectedGradeRevision:1}});
+  assert.equal(published.published,true);
+ }
+});
+test("invalid historical Studio feedback does not write grades",async()=>{
+ for(const feedback of ["x".repeat(5001),123]){
+  const {service,writes}=dbHarness();
+  await assert.rejects(service({ctx,input:{...input("legacy_review_save_draft").input,legacySubmissionId:submittedId,
+   criteria:[{awardedPoints:18,pendingPoints:0},{awardedPoints:19,pendingPoints:0}],feedback}}),error=>error.code==="invalid-argument");
+  assert.equal(writes.length,0);
+ }
+});
 test("complete zero-score Studio drafts can be bulk-published",async()=>{
  const {service,map}=dbHarness();
  await service({ctx,input:{...input("legacy_review_save_draft").input,legacySubmissionId:submittedId,
