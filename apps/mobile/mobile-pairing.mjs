@@ -18,15 +18,21 @@ export async function createMobilePairing(kind,{cryptoImpl=globalThis.crypto}={}
  return Object.freeze({kind,flowId,verifier,challenge,confirmationCode,
   browserUrl:ROOT+"native-connect.html?flow="+flowId});
 }
-export async function exchangeMobilePairing(action,pairing,{fetchImpl=globalThis.fetch,signal=AbortSignal.timeout(12000)}={}){
+export async function exchangeMobilePairing(action,pairing,{fetchImpl=globalThis.fetch,signal,timeoutMs=12000}={}){
  if(!["begin","redeem","cancel"].includes(action)||!pairing||!["android","ios"].includes(pairing.kind))throw Error("Invalid pairing action");
  const data={action,flowId:pairing.flowId};
  if(action==="begin")Object.assign(data,{clientKind:pairing.kind,challenge:pairing.challenge,confirmationCode:pairing.confirmationCode});
  else data.verifier=pairing.verifier;
- const response=await fetchImpl(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data}),redirect:"error",credentials:"omit",signal});
+ const abort=new AbortController();
+ const forwardAbort=()=>abort.abort();
+ if(signal?.aborted)forwardAbort();else signal?.addEventListener("abort",forwardAbort,{once:true});
+ const timer=setTimeout(forwardAbort,timeoutMs);
+ try{
+ const response=await fetchImpl(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data}),redirect:"error",credentials:"omit",signal:abort.signal});
  if(!response.ok)throw Error("Device authorization unavailable");
  const payload=await response.json(),result=payload?.result;
  if(payload?.error||!result||!["waiting","authorized","expired","unavailable","canceled"].includes(result.state))throw Error("Invalid authorization response");
  if(result.state==="authorized"&&(action!=="redeem"||typeof result.uid!=="string"||!result.uid||result.uid.length>128||typeof result.customToken!=="string"||result.customToken.length<32))throw Error("Invalid authorization credential");
  return result;
+ }finally{clearTimeout(timer);signal?.removeEventListener("abort",forwardAbort);}
 }

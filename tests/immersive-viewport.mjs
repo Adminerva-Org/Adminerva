@@ -83,6 +83,36 @@ async function assess(page,label,viewport){
   console.log(JSON.stringify({event:'viewport',label,viewport:viewport.name,docWidth:metrics.docWidth,headings:metrics.headings.map(h=>h.text.slice(0,50)),errors:errs}));
 }
 try{
+  // One desktop interaction case is enough for pointer-depth lifecycle.
+  const motionContext=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference',hasTouch:false});
+  try{
+    await motionContext.addInitScript(()=>localStorage.setItem('adminerva:experience-mode:student','full'));
+    const motionPage=await motionContext.newPage();
+    await motionPage.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
+    const campus=motionPage.locator('.avx-campus-shell');
+    await campus.locator('.avx-canonical-art').waitFor();
+    const bounds=await campus.boundingBox();
+    await motionPage.mouse.move(bounds.x+bounds.width*.72,bounds.y+40);
+    await motionPage.waitForFunction(()=>document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px')!=='');
+    assert.equal(await campus.evaluate(n=>Math.abs(Number(n.style.getPropertyValue('--avx-px')))<=.5),true);
+    await motionPage.evaluate(()=>document.documentElement.dataset.motion='reduce');
+    await motionPage.waitForFunction(()=>!document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px'));
+    await motionPage.mouse.move(bounds.x+bounds.width*.78,bounds.y+44);
+    assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
+    await motionPage.evaluate(()=>delete document.documentElement.dataset.motion);
+    await motionPage.mouse.move(bounds.x+bounds.width*.65,bounds.y+48);
+    await motionPage.waitForFunction(()=>document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px')!=='');
+    await motionPage.locator('.avx-view-trigger').click();
+    await motionPage.getByRole('button',{name:'Quick Mode'}).click();
+    assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
+    assert.equal(await campus.locator('.avx-canonical-art').isVisible(),false);
+    await motionPage.locator('.avx-view-trigger').click();
+    await motionPage.getByRole('button',{name:'Full Experience'}).click();
+    await motionPage.emulateMedia({reducedMotion:'reduce'});
+    await motionPage.mouse.move(bounds.x+bounds.width*.7,bounds.y+42);
+    assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
+    assert.equal(await campus.locator('[data-world-destination="classroom"]').isVisible(),true);
+  }finally{await motionContext.close();}
   for(const viewport of dimensions){
     const context=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},isMobile:viewport.isMobile,hasTouch:viewport.hasTouch,reducedMotion:'reduce'});
     await context.addInitScript(()=>{localStorage.setItem('adminerva:experience-mode:public','full');localStorage.setItem('adminerva:experience-mode:guest','full');});
