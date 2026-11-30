@@ -110,3 +110,6 @@ html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] 
 @media(forced-colors:active){
  html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:Highlight}
 }
+
+/* Refresh lives in the subjects panel, outside the illustrated header. */
+body[data-student-workspace="classroom"] #classroomRefresh{min-height:44px;min-width:44px}
