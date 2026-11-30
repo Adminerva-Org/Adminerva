@@ -29,7 +29,10 @@ function originalSavedGradeProof(row,assessmentId,schoolId,originalMaximum){
      row.schoolId&&row.schoolId!==schoolId||
      row.score===undefined||row.score===null||row.score===""||
      typeof row.score==="boolean")return false;
-  const value=Number(row.score),maximum=Number(row.maxScore??originalMaximum);
+  const rawMaximum=row.maxScore===undefined||row.maxScore===null||row.maxScore===""?
+    originalMaximum:row.maxScore;
+  if(typeof rawMaximum==="boolean")return false;
+  const value=Number(row.score),maximum=Number(rawMaximum);
   return Number.isFinite(value)&&value>=0&&Number.isFinite(maximum)&&maximum>0&&value<=maximum;
 }
 async function docsById(db,prefix,collection,ids){
