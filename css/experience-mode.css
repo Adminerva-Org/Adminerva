@@ -662,3 +662,120 @@ html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search inp
 }
 html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search input::placeholder{color:#a9c3c2}
 html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search [role=status]{color:#b6d3cf}
+
+
+/* 2026-11-30: refine the actual released Student and School Administration
+   Home recordings. Preserve the existing navigation and all live record IDs. */
+html[data-adminerva-experience="full"] main[data-home-experience="student"] .avx-learning-world{
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  isolation:isolate;
+  background:#081d28 url("../assets/immersive/world-arrival.webp") center top/cover no-repeat!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{
+  grid-column:1/-1;grid-row:1;background:transparent;
+  min-height:clamp(200px,24vw,320px);
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art::after{
+  background:linear-gradient(90deg,#081d28f5 0%,#081d28c9 30%,#081d2840 64%,transparent 100%),
+    linear-gradient(0deg,#081d28,transparent 40%);
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.av-experience-copy,
+html[data-adminerva-experience="full"] .avx-learning-world>.max-w-3xl{
+  grid-column:1;grid-row:1;padding:clamp(1rem,3vw,2.5rem);
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-logo{
+  width:clamp(76px,8vw,118px);right:1.2rem;top:1.1rem;max-width:24%;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-guide{
+  right:14%;bottom:0;width:clamp(94px,16vw,196px);max-height:70%;
+}
+html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{
+  inset:auto 35% 12% 52%;display:block;padding:.55rem .7rem;
+  background:#071c27e8;border:0;border-inline-start:2px solid #a5f2d9;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-preview-landmark{display:none}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-world-destinations{
+  background:linear-gradient(180deg,#081d28,#081d28ad 26%,#081d28e8 100%),
+    url("../assets/immersive/world-journey.webp") center 68%/cover no-repeat;
+  border-top:0;padding-top:.65rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search{
+  display:flex!important;align-items:center;flex-wrap:wrap;gap:.4rem .75rem;
+  width:auto!important;min-height:0!important;margin:0 0 .5rem!important;
+  padding:0!important;border:0!important;border-radius:0!important;
+  background:transparent!important;box-shadow:none!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search label{
+  color:#d5e9e4!important;font-weight:650;flex:0 0 auto;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search input{
+  flex:1 1 10rem;max-width:22rem;min-width:0;margin:0!important;
+  background:#102b34!important;color:#f3f9f5!important;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search [role=status]{flex-basis:100%}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){
+  min-height:134px;gap:.4rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{
+  width:min(100%,126px);height:82px;
+}
+main[data-home-experience="student"] .av-action-card .av-action-link{
+  color:#fff!important;text-decoration:none;
+}
+main[data-home-experience="student"] .av-action-card .av-action-link:focus-visible{
+  outline:3px solid #0e7490;outline-offset:3px;
+}
+/* School Admin is an operational Home, not a student-style world.
+   Compact environmental masthead; real metrics and controls stay in place. */
+html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero{
+  min-height:0!important;display:block!important;
+  padding:clamp(1rem,2vw,1.6rem) clamp(6.5rem,16vw,13rem) clamp(1rem,2vw,1.6rem) clamp(1rem,2vw,1.6rem)!important;
+}
+html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero::before{
+  background-position:72% 52%;filter:saturate(.65);
+}
+html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero::after{
+  background:linear-gradient(90deg,#07131ff5 0%,#07131fe8 48%,#07131f77 100%);
+}
+html[data-adminerva-experience="full"] .avx-operations-header .avx-canonical-logo{
+  width:clamp(75px,9vw,118px);max-width:16%;right:1rem;top:50%;
+  transform:translateY(-50%);opacity:.9;
+}
+html[data-adminerva-experience="full"] .avx-operations-header #adminSchoolName{
+  color:#e1f5ed!important;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-operations-header #sa-school-picker{min-width:0}
+html[data-adminerva-experience="full"] .avx-operations-header #sa-school-picker select{
+  max-width:100%;color:#0f172a;background:#fff;
+}
+html[data-adminerva-experience="full"] .avx-operations-header #adminOverviewStatus,
+html[data-adminerva-experience="full"] .avx-operations-header #adminLastChecked{color:#c8d9dd!important}
+html[data-adminerva-experience="full"] .avx-operations-summary>.av-panel{
+  border-top:3px solid #187a79;
+}
+[data-admin-home-editorial]:empty{display:none}
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{
+    grid-column:1/-1;grid-row:1;min-height:145px;
+  }
+  html[data-adminerva-experience="full"] .avx-learning-world>.av-experience-copy,
+  html[data-adminerva-experience="full"] .avx-learning-world>.max-w-3xl{padding:.9rem .3rem .85rem .8rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-logo{width:68px;right:.6rem;top:.55rem}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-canonical-guide{right:7%;width:86px;max-height:61%}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){min-height:94px}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{width:70px;height:48px}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-search label{font-size:.75rem}
+}
+@media(max-width:900px){
+  html[data-adminerva-experience="full"] .avx-operations-header.avx-canonical-home-hero{
+    padding:1rem!important;
+  }
+  html[data-adminerva-experience="full"] .avx-operations-header .avx-canonical-logo{display:none}
+}
+@media(max-height:620px) and (orientation:landscape){
+  html[data-adminerva-experience="full"] .avx-learning-world>.avx-canonical-art{min-height:155px}
+  html[data-adminerva-experience="full"] .avx-learning-world[data-world-focus] .avx-world-preview{display:none}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){min-height:104px}
+  html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{height:52px}
+}
