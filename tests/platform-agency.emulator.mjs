@@ -7,17 +7,18 @@ import {getFirestore,FieldValue} from "firebase-admin/firestore";
 import {initializeTestEnvironment} from "@firebase/rules-unit-testing";
 import {readFileSync} from "node:fs";
 import agency from "../functions/platform-agency.js";
-let app,db,env,service;
+let app,db,env,service,workerService,clock;
+import workerModule from "../functions/platform-agency-worker.js";
 const auth={uid:"agency-platform",token:{email_verified:true,email:"platform@example.test"}};
 const call=data=>service({auth,data});
 before(async()=>{
  assert.match(process.env.FIRESTORE_EMULATOR_HOST||"",/^(?:127\.0\.0\.1|localhost):\d+$/);
  const projectId="demo-adminerva-security";
  env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync("firestore.rules","utf8")}});
- app=initializeApp({projectId},"agency-test");db=getFirestore(app);service=agency.createPlatformAgency({db,FieldValue});
+ app=initializeApp({projectId},"agency-test");db=getFirestore(app);service=agency.createPlatformAgency({db,FieldValue,now:()=>clock});workerService=workerModule.createPlatformAgencyWorker({db,FieldValue,now:()=>clock,resolveUser:async uid=>({uid,email:"platform@example.test",emailVerified:true,disabled:false})});
 });
 after(async()=>{await env?.cleanup();if(app)await deleteApp(app);});
-beforeEach(async()=>{await env.clearFirestore();await db.doc("platform_admins/"+auth.uid).set({role:"platform_admin",status:"active"});});
+beforeEach(async()=>{clock=Date.now();await env.clearFirestore();await db.doc("platform_admins/"+auth.uid).set({role:"platform_admin",status:"active"});});
 const create=async(fileScopes,dependencies=[])=>{const id=randomUUID();await call({action:"create",id,title:"Isolated task",brief:"Public source changes",role:"engineer",priority:"normal",sanitized:true,fileScopes,dependencies});return id;};
 const handoff=(id,expectedRevision=1)=>call({action:"handoff",id,expectedRevision,provider:"codex",sanitized:true});
 const record=(id,expectedRevision=2)=>call({action:"import",id,expectedRevision,handoffRevision:expectedRevision,sanitized:true,summary:"Public branch draft",checks:"Not run"});
@@ -49,4 +50,32 @@ test("dependency approval, pause and stale decisions are enforced and history is
  assert.equal(history.revisions[0].decision.outputRevision,3);
  assert.equal((await db.collection("platform_audit").get()).size,8);
  await db.doc("platform_admins/"+auth.uid).update({status:"retired"});await assert.rejects(call({action:"list"}),{code:"permission-denied"});
+});
+
+const readyReceipt={outcome:"ready",headSha:"a".repeat(40),cachedMainSha:"b".repeat(40),clean:true,onMain:false,elapsedMs:15};
+const workerCall=data=>workerService({data});
+test("worker pairing is task scoped, single claim, idempotent receipt and never approves a task",async()=>{
+ const id=await create(["functions"]);await handoff(id);
+ const pair=await call({action:"worker_pair",id,expectedRevision:2});
+ assert.match(pair.credential,/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/);
+ const grant=(await taskRef(id).collection("worker_grants").doc("current").get()).data();
+ assert.equal(grant.hash.length,64);assert.ok(!JSON.stringify(grant).includes(pair.credential));
+ assert.ok(!JSON.stringify(await call({action:"list"})).includes(pair.credential));assert.ok(!JSON.stringify(await call({action:"history",id})).includes(grant.hash));
+ await assert.rejects(workerCall({action:"claim",credential:pair.credential.slice(0,-1)+(pair.credential.endsWith("a")?"b":"a")}),{code:"permission-denied"});
+ await assert.rejects(call({action:"import",id,expectedRevision:3,handoffRevision:2,sanitized:true,summary:"Draft",checks:"Not run"}),{code:"failed-precondition"});
+ const race=await Promise.allSettled([workerCall({action:"claim",credential:pair.credential}),workerCall({action:"claim",credential:pair.credential})]);assert.equal(race.filter(x=>x.status==="fulfilled").length,1);
+ await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:{...readyReceipt,source:"forbidden"}}),{code:"invalid-argument"});
+ const result=await workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt});assert.equal(result.state,"completed");
+ const replay=await workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt});assert.equal(replay.replayed,true);assert.equal(replay.revision,result.revision);
+ const current=(await taskRef(id).get()).data();assert.equal(current.status,"handed_off");assert.equal(current.output,null);assert.equal(current.worker.receipt.outcome,"ready");
+ assert.equal((await call({action:"history",id})).revisions.filter(x=>x.action==="worker_complete").length,1);
+});
+test("pause, expiry, revocation and issuing-account authority invalidate worker operations",async()=>{
+ const id=await create(["css"]);await handoff(id);let pair=await call({action:"worker_pair",id,expectedRevision:2});
+ await call({action:"set_pause",paused:true,expectedRevision:0});await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:false,expectedRevision:1});
+ clock+=6*60000;await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"permission-denied"});
+ pair=await call({action:"worker_pair",id,expectedRevision:3});await workerCall({action:"claim",credential:pair.credential});
+ await call({action:"worker_revoke",id,expectedRevision:5});await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt:readyReceipt}),{code:"permission-denied"});
+ pair=await call({action:"worker_pair",id,expectedRevision:6});await db.doc("platform_admins/"+auth.uid).update({status:"retired"});await assert.rejects(workerCall({action:"claim",credential:pair.credential}),{code:"permission-denied"});
 });

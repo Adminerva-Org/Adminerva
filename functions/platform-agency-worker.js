@@ -18,7 +18,7 @@ function parseCredential(token){
  return {taskId:parts[0],leaseId:parts[1],hash:secretHash(parts[2])};
 }
 function matches(grant,credential){
- return typeof grant?.hash==="string"&&/^[a-f0-9]{64}$/.test(grant.hash)&&timingSafeEqual(Buffer.from(grant.hash,"hex"),Buffer.from(credential.hash,"hex"));
+ return grant?.leaseId===credential.leaseId&&typeof grant?.hash==="string"&&/^[a-f0-9]{64}$/.test(grant.hash)&&timingSafeEqual(Buffer.from(grant.hash,"hex"),Buffer.from(credential.hash,"hex"));
 }
 function workerState(w,now){
  if(!w)return "none";
@@ -48,7 +48,7 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
  return async request=>{
    const input=request.data||{},action=input.action;
    if(!["claim","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
-   const credential=parseCredential(input.credential),ref=tasks.doc(credential.taskId),grantRef=ref.collection("worker_grants").doc(credential.leaseId);
+   const credential=parseCredential(input.credential),ref=tasks.doc(credential.taskId),grantRef=ref.collection("worker_grants").doc("current");
    const initial=(await grantRef.get()).data();
    if(!matches(initial,credential)||now()>=initial.expiresAt)deny("permission-denied","Invalid or expired worker credential.");
    // Recheck the issuing account, never accept an identity asserted by the worker.
@@ -64,12 +64,12 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
      const grant=grantSnapshot.data(),task=snapshot.data(),time=now(),w=task?.worker;
      if(!matches(grant,credential)||grant.actorUid!==authority.uid||time>=grant.expiresAt||!snapshot.exists||task.status!=="handed_off"||w?.leaseId!==credential.leaseId||grant.handoffRevision!==task.handoffRevision)deny("permission-denied","Invalid or expired worker credential.");
      // A repeated identical completion may acknowledge a lost response; never write a second receipt.
-     if(action==="complete"&&w.state==="completed"&&JSON.stringify(w.receipt)===JSON.stringify(result))return {state:"completed",revision:task.revision,replayed:true};
+     if(action==="complete"&&w.state==="completed"&&Object.keys(result).every(k=>w.receipt?.[k]===result[k]))return {state:"completed",revision:task.revision,replayed:true};
      const state=workerState(w,time);
      let next;
      if(action==="claim"){
        if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
-       if(state!=="paired")deny("failed-precondition","Worker grant is already claimed, revoked or expired.");
+       if(state!=="paired"||w.expiresAt-time<RUN_MS)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
        next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+RUN_MS)}};
      }else{
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");

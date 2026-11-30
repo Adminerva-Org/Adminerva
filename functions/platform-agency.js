@@ -155,10 +155,10 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
          if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
          if(["paired","claimed"].includes(state))deny("failed-precondition","Revoke the existing worker credential first.");
          next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind:"git_preflight",pairedAt:time,expiresAt:time+PAIR_MS}};
-         tx.create(ref.collection("worker_grants").doc(credential.leaseId),{hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,expiresAt:next.worker.expiresAt});
+         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,expiresAt:next.worker.expiresAt});
        }else{
          if(!["paired","claimed","expired"].includes(state))deny("failed-precondition","No outstanding worker grant.");
-         next={...task,worker:{...task.worker,state:"revoked",revokedAt:time}};
+         next={...task,worker:{...task.worker,state:"revoked",revokedAt:time}};tx.delete(ref.collection("worker_grants").doc("current"));
        }
        writeWorkerRevision({tx,db,ref,task,next,action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
        return {id:taskId,revision:next.revision,...(credential?{credential:credential.token,expiresAt:next.worker.expiresAt}:{})};

@@ -106,7 +106,7 @@ function openForm(action,t){
  if(["cancel","defer","resume"].includes(action))fields.append(el("p","Confirm "+human(action)+" for "+t.title+". Cancel does not stop an external provider session."));
  form.onsubmit=async event=>{event.preventDefault();if($("ah-submit").disabled)return;$("ah-submit").disabled=true;$("ah-close").disabled=true;$("ah-form-error").textContent="";
  const fd=new FormData(form),data=Object.fromEntries(fd);if(data.sanitized)data.sanitized=true;if(data.externalStopped)data.externalStopped=true;if(action==="create"){data.dependencies=fd.getAll("dependencies");data.fileScopes=String(data.fileScopes||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);}
- try{const result=await request({action,id:t?.id||state.createId,...(t?{expectedRevision:t.revision}:{}),...(action==="import"?{handoffRevision:t.handoffRevision}:{}),...data});state.selected=result.id;state.role=null;$("ah-filter").value="all";dialog.close();await load();view("work");if(action==="worker_pair"&&result.credential&&state.ready)showWorkerCredential(result);}
+ const submitEpoch=state.epoch;try{const result=await request({action,id:t?.id||state.createId,...(t?{expectedRevision:t.revision}:{}),...(action==="import"?{handoffRevision:t.handoffRevision}:{}),...data});state.selected=result.id;state.role=null;$("ah-filter").value="all";dialog.close();await load();view("work");if(action==="worker_pair"&&result.credential&&state.ready&&state.epoch===submitEpoch)showWorkerCredential(result);}
  catch(e){$("ah-form-error").textContent=errorText(e)+" Close and refresh if the task changed.";}
  finally{$("ah-submit").disabled=false;$("ah-close").disabled=false;}
  };dialog.showModal();
