@@ -859,3 +859,10 @@ html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-quick-grid>a
   html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps strong{font-size:.85rem}
   html[data-adminerva-experience="full"] .avx-teaching-header .av-experience-launch{max-width:100%;white-space:normal}
 }
+
+/* The removed journey board must not leave an empty second column in Quick Mode. */
+html[data-adminerva-experience="quick"] main[data-home-experience="teacher"] .avx-teaching-header,
+html[data-adminerva-experience="quick"] main[data-home-experience="student"] .avx-learning-world{
+  display:block!important;min-height:0!important;
+  padding:clamp(1rem,2.5vw,1.8rem)!important;
+}
