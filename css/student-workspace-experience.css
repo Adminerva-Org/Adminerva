@@ -1,0 +1,115 @@
+/* Internal student workspace continuity. Pure presentation; no layout overlays
+   on submission forms, exam controls, editor surfaces or navigation. */
+body[data-student-workspace] .av-student-workspace-header{
+  min-width:0;overflow-wrap:anywhere;
+}
+body[data-student-workspace] .av-student-workspace-header :is(a,button,select){
+  min-height:44px;
+}
+body[data-student-workspace] .av-student-workspace-header a{
+  display:inline-flex;align-items:center;
+}
+body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{
+  outline:2px solid #0e7490;outline-offset:2px;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header{
+  --workspace-art:url("../assets/immersive/landmarks/classroom.webp");
+  background:linear-gradient(105deg,#102630 0%,#1a3c48 72%,#274d56);
+  color:#f5fcf7;border:1px solid #41616a;border-radius:1rem;
+  box-shadow:0 8px 24px #10263013;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="assignments"] .av-student-workspace-header{
+  --workspace-art:url("../assets/immersive/landmarks/assignments.webp");
+  padding:1rem 1.15rem;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header h1{
+  color:#f5fcf7;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="assignments"] .av-student-workspace-header h1>span[aria-hidden="true"]{
+  display:none;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="assignments"] .av-student-workspace-header p{
+  color:#c5dbdb;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading{
+  position:relative;min-width:0;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading::after{
+  content:"";display:block;position:absolute;pointer-events:none;
+  right:0;top:0;width:clamp(68px,12vw,128px);height:100%;
+  background:var(--workspace-art) center/contain no-repeat;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading{
+  padding-inline-end:clamp(76px,13vw,140px);
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="subject"] .av-student-workspace-header{
+  border-radius:0;border:0;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="subject"] .av-student-workspace-header .av-workspace-heading{
+  flex:1 1 260px;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="classroom"] #classroomSubjects>a[data-subject-id]{
+  border-inline-start:3px solid #377d7b;background:#f5f9f8;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="subject"] #subjectSummary{
+  border-top:2px solid #377d7b;
+}
+/* Games keeps its real hub, progress and mission controls; only its decorative
+   backdrop is brought into the shared campus material language. */
+html[data-adminerva-experience="full"] body[data-student-workspace="practice"] .games-hero{
+  background:linear-gradient(105deg,#102630,#244957 74%,#385761);
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="practice"] .games-hero::before{
+  inset:0;width:auto;height:auto;border:0;border-radius:0;box-shadow:none;
+  background:url("../assets/immersive/architecture/window.svg") right 5% top 15%/min(36%,340px) auto no-repeat;
+  opacity:.26;animation:none;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="practice"] .games-hero::after{
+  content:none;
+}
+html[data-adminerva-experience="full"] body[data-student-workspace="practice"] .games-hero-art{
+  background:url("../assets/immersive/architecture/planter.svg") right 4% bottom 4%/18% auto no-repeat;
+}
+body[data-student-workspace="practice"] .games-hero-art img,
+body[data-student-workspace="practice"] .games-hero::before,
+body[data-student-workspace="practice"] .games-orb,
+body[data-student-workspace="practice"] .games-meter>span::after{
+  animation:none!important;
+}
+body[data-student-workspace="practice"] .games-orb{display:none}
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero{
+  grid-template-columns:minmax(0,1fr);min-height:0;
+}
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero-art,
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero::before,
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero::after{display:none}
+@media(max-width:479px){
+  html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading{
+    padding-inline-end:0;
+  }
+  html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading::after{
+    display:none;
+  }
+}
+@media(forced-colors:active){
+  html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header .av-workspace-heading::after{display:none}
+  body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:Highlight}
+}
+
+html[data-adminerva-experience="full"] body[data-student-workspace="assignments"] .av-student-workspace-header .av-workspace-heading{flex:1 1 260px}
+@media(max-width:767px){
+ body[data-student-workspace="subject"] .av-student-workspace-header #subjectSchoolSwitcher,
+ body[data-student-workspace="subject"] .av-student-workspace-header #subjectOfferingSelect{min-width:0;max-width:100%}
+}
+
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:#a5f2d9}
+body[data-student-workspace="subject"] .av-workspace-header-row{flex-wrap:wrap}
+body[data-student-workspace="subject"] .av-workspace-header-row>*{min-width:0;max-width:100%}
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero-copy *,
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero-copy *::after{transition:none!important;animation:none!important}
+@media(forced-colors:active){
+ html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:Highlight}
+}
+
+/* Refresh lives in the subjects panel, outside the illustrated header. */
+body[data-student-workspace="classroom"] #classroomRefresh{min-height:44px;min-width:44px}
