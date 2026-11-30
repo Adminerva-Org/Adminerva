@@ -143,3 +143,124 @@ test("objective creates six canonical queued tasks atomically, is idempotent and
  await assert.rejects(handoff(a.taskIds[1]),{code:"failed-precondition"});
  await handoff(id);await record(id);await call({action:"approve",id,expectedRevision:3});await handoff(a.taskIds[1]);
 });
+
+test("connected runner delivers one browser-approved task without exposing session secrets or reusing grants",async()=>{
+ const id=await create(["css"]),pair=await call({action:"runner_pair",planOnly:true});
+ assert.equal(pair.kind,"runner");assert.ok(!JSON.stringify(await call({action:"list"})).includes(pair.credential));
+ await assert.rejects(call({action:"runner_queue",id,expectedRevision:1,prompt:"Public fixture",sanitized:true,planOnly:true}),{code:"failed-precondition"});
+ assert.equal((await workerCall({action:"runner_poll",credential:pair.credential})).state,"idle");
+ await call({action:"runner_queue",id,expectedRevision:1,prompt:"Public fixture",sanitized:true,planOnly:true});
+ const race=await Promise.all([workerCall({action:"runner_poll",credential:pair.credential}),workerCall({action:"runner_poll",credential:pair.credential})]);
+ assert.equal(race.filter(x=>x.state==="assignment").length,1);
+ const grant=race.find(x=>x.state==="assignment"),claim=await workerCall({action:"claim",credential:grant.credential,expectedKind:"plan_review"});
+ assert.equal(claim.prompt,"Public fixture");
+ await call({action:"runner_stop"});await assert.rejects(workerCall({action:"start_review",credential:grant.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await assert.rejects(workerCall({action:"runner_poll",credential:pair.credential}),{code:"permission-denied"});
+});
+
+test("review activity is a bounded monotonic lease observation; never accepts arbitrary text or changes completion",async()=>{
+ const id=await create(["docs"]);await handoff(id);
+ const pair=await call({action:"worker_pair",id,expectedRevision:2,kind:"plan_review",prompt:"Public fixture",sanitized:true,planOnly:true});
+ const claim=await workerCall({action:"claim",credential:pair.credential,expectedKind:"plan_review"});
+ const progress={action:"review_progress",credential:pair.credential,promptHash:claim.promptHash,phase:"output_received"};
+ await assert.rejects(workerCall(progress),{code:"failed-precondition"});
+ await workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash});
+ await assert.rejects(workerCall({...progress,body:"private raw stream"}),{code:"invalid-argument"});
+ await assert.rejects(workerCall({...progress,phase:"thinking_about_student"}),{code:"invalid-argument"});
+ const result=await workerCall(progress);
+ assert.equal((await workerCall({...progress,phase:"response_open"})).replayed,true);
+ const row=(await taskRef(id).get()).data();assert.equal(row.worker.phase,"output_received");assert.equal(row.revision,result.revision);assert.equal(row.output,null);assert.equal(row.status,"handed_off");
+ clock+=180001;await assert.rejects(workerCall(progress),{code:"failed-precondition"});
+});
+
+test("mission wave dispatches approved ready assignments exactly once, sequentially, and preserves prerequisites",async()=>{
+ const objectiveId=randomUUID(),created=await call({action:"create_objective",id:objectiveId,title:"Mission wave",brief:"Public fixture",priority:"high",sanitized:true});
+ const [chief,sre,debug,security,engineering]=created.taskIds;
+ await handoff(chief);await record(chief);await call({action:"approve",id:chief,expectedRevision:3});
+ const pair=await call({action:"runner_pair",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:pair.credential});
+ await poll();
+ const entry=(id,prompt="Public exact prompt")=>({id,revision:1,prompt,prerequisites:[{id:chief,revision:4}]});
+ const base={action:"runner_wave",objectiveId,sanitized:true,planOnly:true,entries:[entry(sre),entry(debug),entry(security)]};
+ await assert.rejects(call({...base,planOnly:false}),{code:"invalid-argument"});
+ await assert.rejects(call({...base,entries:[entry(engineering)]}),{code:"failed-precondition"});
+ await call(base);assert.equal((await call({action:"list"})).runner.pendingTaskIds.length,3);
+ await assert.rejects(call(base),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:true,expectedRevision:0});assert.equal((await poll()).state,"paused");await call({action:"set_pause",paused:false,expectedRevision:1});
+ const race=await Promise.all([poll(),poll()]);assert.equal(race.filter(x=>x.state==="assignment").length,1);
+ const credential=race.find(x=>x.state==="assignment").credential,claim=await workerCall({action:"claim",credential,expectedKind:"plan_review"});
+ assert.equal(claim.prompt,"Public exact prompt");
+ await workerCall({action:"start_review",credential,promptHash:claim.promptHash});
+ await workerCall({action:"complete",credential,receipt:{outcome:"completed",promptHash:claim.promptHash,model:claim.model,responseId:"resp_fixture",summary:"Proposal",inputTokens:1,outputTokens:1,totalTokens:2,elapsedMs:50}});
+ assert.equal((await taskRef(sre).get()).data().status,"review");
+ assert.equal((await taskRef(debug).get()).data().status,"queued");
+ await poll();const second=await poll();assert.equal(second.state,"assignment");assert.ok(second.credential.startsWith(debug+"."));
+ await call({action:"runner_wave_stop"});assert.deepEqual((await call({action:"list"})).runner.pendingTaskIds,[]);
+ assert.equal((await taskRef(security).get()).data().status,"queued");
+});
+test("changed wave task stops pending dispatch without a new handoff",async()=>{
+ const objectiveId=randomUUID(),created=await call({action:"create_objective",id:objectiveId,title:"Change fixture",brief:"Public fixture",priority:"high",sanitized:true});
+ const pair=await call({action:"runner_pair",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:pair.credential});await poll();
+ await call({action:"runner_wave",objectiveId,sanitized:true,planOnly:true,entries:[{id:created.taskIds[0],revision:1,prompt:"Public prompt",prerequisites:[]}]});
+ await call({action:"defer",id:objectiveId,expectedRevision:1});assert.equal((await poll()).state,"idle");
+ const list=await call({action:"list"});assert.equal(list.runner.waveOutcome,"assignment_changed");assert.equal(list.openHandoffs,0);
+});
+
+test("failed wave receipt immediately suspends the session and clears only unstarted authorizations",async()=>{
+ const objectiveId=randomUUID(),created=await call({action:"create_objective",id:objectiveId,title:"Quota fixture",brief:"Public fixture",priority:"high",sanitized:true});
+ const [chief,sre,debug]=created.taskIds;
+ await handoff(chief);await record(chief);await call({action:"approve",id:chief,expectedRevision:3});
+ const pair=await call({action:"runner_pair",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:pair.credential});
+ await poll();
+ await call({action:"runner_wave",objectiveId,sanitized:true,planOnly:true,entries:[sre,debug].map(id=>({id,revision:1,prompt:"Public fixture",prerequisites:[{id:chief,revision:4}]}))});
+ const grant=await poll(),credential=grant.credential,claim=await workerCall({action:"claim",credential,expectedKind:"plan_review"});
+ await workerCall({action:"start_review",credential,promptHash:claim.promptHash});
+ const receipt={outcome:"quota_or_rate_limit",promptHash:claim.promptHash,model:claim.model,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:10};
+ await workerCall({action:"complete",credential,receipt});
+ const list=await call({action:"list"});assert.equal(list.runner.stopped,true);assert.equal(list.runner.waveOutcome,"attention");assert.deepEqual(list.runner.pendingTaskIds,[]);assert.equal(list.openHandoffs,1);
+ assert.equal((await taskRef(debug).get()).data().status,"queued");assert.equal((await taskRef(sre).get()).data().worker.receipt.outcome,"quota_or_rate_limit");
+ assert.equal((await workerCall({action:"complete",credential,receipt})).replayed,true);
+ await assert.rejects(poll(),{code:"permission-denied"});
+});
+
+test("private VM pairing uses the same bounded runner authority and rejects mismatched runtime commands",async()=>{
+ await assert.rejects(call({action:"runner_pair",planOnly:true,runtimeKind:"hosted_service"}),{code:"invalid-argument"});
+ const pair=await call({action:"runner_pair",planOnly:true,runtimeKind:"private_vm"});
+ assert.equal(pair.runtimeKind,"private_vm");
+ await assert.rejects(workerCall({action:"runner_poll",credential:pair.credential}),{code:"permission-denied"});
+ assert.equal((await workerCall({action:"runner_poll",credential:pair.credential,runtimeKind:"private_vm"})).state,"idle");
+ const list=await call({action:"list"});assert.equal(list.runner.runtimeKind,"private_vm");assert.equal(list.runner.connected,true);
+ assert.equal((await workerCall({action:"runner_disconnect",credential:pair.credential,runtimeKind:"private_vm"})).state,"stopped");
+});
+
+test("enrolled private VM is standby until browser activation, no recurring pairing, revocation stops starts",async()=>{
+ const enrolled=await call({action:"vm_enroll",planOnly:true});
+ assert.equal(enrolled.kind,"vm_enrollment");
+ const poll=()=>workerCall({action:"runner_poll",credential:enrolled.credential,runtimeKind:"private_vm_service"});
+ await assert.rejects(call({action:"vm_activate",planOnly:true}),{code:"failed-precondition"});
+ assert.equal((await poll()).state,"standby");
+ let list=await call({action:"list"});assert.equal(list.privateVm.online,true);assert.ok(!JSON.stringify(list).includes(enrolled.credential));
+ await call({action:"vm_activate",planOnly:true});
+ assert.equal((await poll()).state,"idle");
+ const id=await create(["docs"]);await call({action:"runner_queue",id,expectedRevision:1,prompt:"Public fixture",sanitized:true,planOnly:true});
+ const grant=await poll(),claim=await workerCall({action:"claim",credential:grant.credential,expectedKind:"plan_review"});
+ await call({action:"vm_revoke"});
+ await assert.rejects(workerCall({action:"start_review",credential:grant.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await assert.rejects(poll(),{code:"permission-denied"});
+ list=await call({action:"list"});assert.equal(list.privateVm.enrolled,false);assert.equal(list.runner.stopped,true);
+});
+test("private VM can activate a new execution window after expiry without transferring provider credentials again",async()=>{
+ const enrolled=await call({action:"vm_enroll",planOnly:true}),poll=()=>workerCall({action:"runner_poll",credential:enrolled.credential,runtimeKind:"private_vm_service"});
+ await poll();await call({action:"vm_activate",planOnly:true});await poll();
+ clock+=8*60*60*1000+1;assert.equal((await poll()).state,"standby");
+ await call({action:"vm_activate",planOnly:true});assert.equal((await poll()).state,"idle");
+ assert.equal((await call({action:"list"})).runner.runtimeKind,"private_vm_service");
+});
+
+test("stale private VM disconnect cannot stop a later activated execution window",async()=>{
+ const enrolled=await call({action:"vm_enroll",planOnly:true}),request=(action,extra={})=>workerCall({action,credential:enrolled.credential,runtimeKind:"private_vm_service",...extra});
+ await request("runner_poll");await call({action:"vm_activate",planOnly:true});const first=await request("runner_poll");assert.ok(first.sessionId);
+ await call({action:"runner_stop"});await request("runner_poll");await call({action:"vm_activate",planOnly:true});const second=await request("runner_poll");assert.notEqual(first.sessionId,second.sessionId);
+ assert.equal((await request("runner_disconnect",{expectedSessionId:first.sessionId})).state,"standby");
+ assert.equal((await call({action:"list"})).runner.stopped,false);
+ await request("runner_disconnect",{expectedSessionId:second.sessionId});assert.equal((await call({action:"list"})).runner.stopped,true);
+});

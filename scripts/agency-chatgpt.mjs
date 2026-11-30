@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Local, owner-operated SIWC authorization/catalog probe and explicit synthetic inference pilot.
-// No API key, provider token import, task data, Firebase request or app-server launch.
+// No API key, provider token import, source upload or app-server launch.
 // OAuth tokens exist only in process memory; attempt revocation before exit.
 import {createHash,randomBytes,randomUUID,createPublicKey,verify} from "node:crypto";
 import {createServer} from "node:http";
@@ -76,6 +76,15 @@ export async function exchange(attempt,callback,{fetchImpl=fetch,now=Date.now()}
    return {identity,planScope,tokens};
  }catch(e){await revoke(tokens,clientId,fetchImpl);throw e;}
 }
+export async function refreshPlanSession(session,{fetchImpl=fetch}={}){
+ if(!session?.planScope||!CLIENT.test(session.identity?.clientId||"")||typeof session.tokens?.refresh_token!=="string"||!session.tokens.refresh_token)fail();
+ const body=new URLSearchParams({grant_type:"refresh_token",client_id:session.identity.clientId,refresh_token:session.tokens.refresh_token,resource:RESOURCE});
+ const tokens=await jsonRequest(ISSUER+"/api/accounts/oauth/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body},fetchImpl);
+ // A rotated token is the only renewable token after this response.
+ const granted=typeof tokens.scope==="string"?tokens.scope.split(/\s+/):[];
+ if(!granted.includes("resource.invoke")||!granted.includes("chatgpt.tokens.use.direct")||typeof tokens.access_token!=="string"||!tokens.access_token||typeof tokens.refresh_token!=="string"||!tokens.refresh_token||String(tokens.token_type).toLowerCase()!=="bearer"||!Number.isFinite(tokens.expires_in)||tokens.expires_in<=0){await revoke(tokens,session.identity.clientId,fetchImpl);fail();}
+ return {...session,tokens};
+}
 export async function modelCatalog(session,{fetchImpl=fetch}={}){
  if(!session.planScope)throw Error("ChatGPT plan permission was not granted.");
  const data=await jsonRequest(RESOURCE+"/models",{headers:{Authorization:"Bearer "+session.tokens.access_token}},fetchImpl);
@@ -97,19 +106,19 @@ export function codexPlanArgs(){
  const provider="model_providers.openai_chatgpt_plan.";
  return ["app-server","--listen","stdio://","-c",'model_provider="openai_chatgpt_plan"',...Object.entries({name:'"ChatGPT plan"',base_url:'"https://api.openai.com/v1"',env_key:'"ACCESS_TOKEN"',wire_api:'"responses"',requires_openai_auth:"false",supports_websockets:"false"}).flatMap(([k,v])=>["-c",provider+k+"="+v])];
 }
-function metadataDirectory(){
+export function metadataDirectory(){
  const dir=join(homedir(),".adminerva-agency");mkdirSync(dir,{recursive:true,mode:0o700});
  const stat=lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||process.platform!=="win32"&&(stat.mode&0o077)!==0)throw Error("Local registration directory must be private.");
  return dir;
 }
-function readMetadata(path){
+export function readMetadata(path){
  try{const stat=lstatSync(path);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536||process.platform!=="win32"&&(stat.mode&0o077)!==0)fail();return JSON.parse(readFileSync(path,"utf8"));}catch(e){if(e.code==="ENOENT")return null;throw e;}
 }
-function writeMetadata(path,data){
+export function writeMetadata(path,data){
  const temp=path+"."+randomUUID()+".tmp";
  try{writeFileSync(temp,JSON.stringify(data),{flag:"wx",mode:0o600});renameSync(temp,path);}finally{rmSync(temp,{force:true});}
 }
-async function receiveAuthorization(hostId,registration){
+export async function receiveAuthorization(hostId,registration){
  let attempt;
  const server=createServer();server.requestTimeout=10000;server.headersTimeout=10000;
  await new Promise((done,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",done);});
@@ -147,7 +156,7 @@ async function confirmPrompt(prompt,deadline){
 export async function executePairedReview(session,models,{credential,call=callWorker,approve=confirmPrompt,run=runReadOnlyReview,signal,now=Date.now}={}){
  if(!session?.planScope||!models.some(m=>m.slug===PILOT_MODEL))throw Error("Plan permission or review model unavailable. No task claimed.");
  const claim=await call({action:"claim",credential,expectedKind:"plan_review"});
- if(claim.state!=="claimed"||claim.kind!=="plan_review"||claim.model!==PILOT_MODEL||claim.additionalAiBudgetPhp!==0||typeof claim.prompt!=="string"||claim.prompt.length>6000||createHash("sha256").update(claim.prompt,"utf8").digest("hex")!==claim.promptHash||!Number.isSafeInteger(claim.runDeadline))throw Error("Unexpected review grant; no inference started. Refresh Headquarters.");
+ if(claim.state!=="claimed"||claim.kind!=="plan_review"||claim.model!==PILOT_MODEL||claim.additionalAiBudgetPhp!==0||typeof claim.prompt!=="string"||claim.prompt.length>12000||createHash("sha256").update(claim.prompt,"utf8").digest("hex")!==claim.promptHash||!Number.isSafeInteger(claim.runDeadline))throw Error("Unexpected review grant; no inference started. Refresh Headquarters.");
  const start=now(),receipt={outcome:"declined",promptHash:claim.promptHash,model:PILOT_MODEL,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:0};
  const allowed=["quota_or_rate_limit","authorization","billing_blocked","provider_unavailable","provider_failed","unsupported_capability","cancelled","timeout","connection_or_protocol_failure","model_unavailable","output_limit","invalid_stream","incomplete","unexpected_tool","stream_limit"];
  if(await approve(claim.prompt,claim.runDeadline)&&!signal?.aborted){
@@ -156,7 +165,8 @@ export async function executePairedReview(session,models,{credential,call=callWo
      const started=await call({action:"start_review",credential,promptHash:claim.promptHash});
      if(started.started!==true)throw Error("Start authorization unavailable.");
      try{
-       const result=await run(session,models,claim.prompt,{confirm:true,signal});
+       const report=phase=>{if(["request_initiated","response_open","output_received"].includes(phase))void Promise.resolve().then(()=>call({action:"review_progress",credential,promptHash:claim.promptHash,phase})).catch(()=>{});};
+       const result=await run(session,models,claim.prompt,{confirm:true,signal,onProgress:report});
        if(result.text.length>6000)receipt.outcome="output_limit";
        else Object.assign(receipt,{outcome:"completed",responseId:result.responseId,summary:result.text,...result.usage});
      }catch(e){receipt.outcome=allowed.includes(e.code)?e.code:"connection_or_protocol_failure";}
@@ -168,10 +178,32 @@ export async function executePairedReview(session,models,{credential,call=callWo
  if(ack.state!=="completed")throw Error("Receipt not acknowledged. Refresh Headquarters; do not rerun inference.");
  return receipt;
 }
+export async function runConnectedSession(session,models,{credential,call=callWorker,run=executePairedReview,refresh=refreshPlanSession,signal,runtimeKind="local",sleep=ms=>new Promise(done=>setTimeout(done,ms)),now=Date.now,onSession=()=>{},log=console.log}={}){
+ if(!["local","private_vm"].includes(runtimeKind))fail();
+ let current=session,expires=now()+Math.min(session.tokens.expires_in*1000,3600000),end=now()+8*3600000;
+ try{
+   while(!signal?.aborted&&now()<end){
+     if(expires-now()<150000){
+       current=await refresh(current);onSession(current);expires=now()+Math.min(current.tokens.expires_in*1000,3600000);
+       if(expires-now()<150000)throw Error("Renewed session too short.");
+     }
+     const reply=await call({action:"runner_poll",credential,runtimeKind});
+     if(Number.isSafeInteger(reply.expiresAt))end=Math.min(end,reply.expiresAt);
+     if(reply.state==="assignment"){
+       if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(reply.credential||"")||signal?.aborted)break;
+       const receipt=await run(current,models,{credential:reply.credential,call,approve:async()=>true,signal});
+       log("Assignment receipt: "+receipt.outcome+". Review in Headquarters.");
+       if(receipt.outcome!=="completed")break;
+     }else if(!["idle","busy","paused"].includes(reply.state))break;
+     await sleep(15000);
+   }
+ }finally{try{await call({action:"runner_disconnect",credential,runtimeKind});}catch{}}
+ return current;
+}
 async function main(){
  const args=process.argv.slice(2);
- const pilot=args[0]==="--pilot",taskMode=args[0]==="--task",inference=pilot||taskMode;
- if(!["--authorize","--pilot","--task"].includes(args[0])||!LABEL.test(args[1]||"")||(!inference&&args.length!==2)||(inference&&(args.length!==3||args[2]!=="--confirm-plan-only")))throw Error("Usage: node scripts/agency-chatgpt.mjs --authorize owner OR --pilot owner --confirm-plan-only");
+ const pilot=args[0]==="--pilot",taskMode=args[0]==="--task",sessionMode=args[0]==="--session",inference=pilot||taskMode||sessionMode;
+ if(!["--authorize","--pilot","--task","--session"].includes(args[0])||!LABEL.test(args[1]||"")||(!inference&&args.length!==2)||(inference&&(args.length!==3||args[2]!=="--confirm-plan-only")))throw Error("Usage: node scripts/agency-chatgpt.mjs --authorize owner OR --pilot owner --confirm-plan-only");
  const label=args[1],dir=metadataDirectory(),path=join(dir,"registration.json"),lock=join(dir,"registration.lock");
  const fd=openSync(lock,"wx",0o600);let session;
  try{
@@ -189,6 +221,13 @@ async function main(){
    const models=await modelCatalog(session);console.log("ChatGPT plan permission granted. Visible models: "+models.length+". Catalog is not proof of inference entitlement or free remaining capacity.");
    for(const m of models)console.log(m.slug+" — "+m.displayName.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,""));
    if(!inference){console.log("No inference request was sent. Check ChatGPT Settings → Usage for app limits before any future model run.");return;}
+   if(sessionMode){
+     console.log("Connect worker in Headquarters; paste the session credential once. This session accepts only browser-approved read-only tasks and mission waves, sequentially, for up to eight hours. Keep the computer awake. Ctrl+C disconnects. No paid fallback.");
+     const credential=await hiddenPrompt();if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(credential))throw Error("Invalid session credential.");
+     const cancel=new AbortController(),interrupt=()=>cancel.abort();process.once("SIGINT",interrupt);
+     try{await runConnectedSession(session,models,{credential,signal:cancel.signal,onSession:value=>{session=value;}});}
+     finally{process.removeListener("SIGINT",interrupt);}return;
+   }
    if(taskMode){
      console.log("Pair the task in Headquarters now, then paste its one-time credential.");const credential=await hiddenPrompt();
      if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(credential))throw Error("Invalid worker credential.");

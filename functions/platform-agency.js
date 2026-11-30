@@ -1,7 +1,7 @@
 "use strict";
-const {createHash}=require("node:crypto");
+const {createHash,randomUUID}=require("node:crypto");
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const {PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const {VM_ENROLL_MS,vmView,RUNNER_MS,runnerConnected,runnerView,PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -121,7 +121,30 @@ function objectiveTasks(input,root){
      role,priority:importance,fileScopes:[],dependencies:deps.map(d=>objectiveTaskId(root,d))}
  }));
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true});
+// Fixed public repository context only, with an immutable plan revision.
+// Never fetch user-selected URLs, PR bodies, logs, private files or school data.
+async function readPublicContext(fetchImpl=fetch){
+ const api="https://api.github.com/repos/Adminerva-Org/Adminerva";
+ async function get(url,max){
+   const response=await fetchImpl(url,{headers:{Accept:"application/vnd.github+json"},redirect:"error",signal:AbortSignal.timeout(8000)});
+   if(!response.ok)deny("unavailable","Public repository context unavailable; do not assume current evidence.");
+   const reader=response.body?.getReader();if(!reader)deny("unavailable","Public repository response unavailable.");
+   const decoder=new TextDecoder();let size=0,out="";
+   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)deny("resource-exhausted","Public repository response exceeded context limit.");out+=decoder.decode(value,{stream:true});}return out+decoder.decode();}finally{try{await reader.cancel();}catch{}}
+ }
+ const branch=JSON.parse(await get(api+"/branches/main",65536)),sha=branch.commit?.sha;
+ if(typeof sha!=="string"||!/^[a-f0-9]{40}$/.test(sha))deny("unavailable","Current main revision unavailable.");
+ const [plan,prText]=await Promise.all([get("https://raw.githubusercontent.com/Adminerva-Org/Adminerva/"+sha+"/docs/adminerva-school-os-master-plan.md",524288),get(api+"/pulls?state=open&per_page=15&sort=updated&direction=desc",524288)]);
+ const prs=JSON.parse(prText);if(!Array.isArray(prs)||!plan.startsWith("# Adminerva School OS"))deny("unavailable","Public planning context invalid.");
+ const cleanText=v=>String(v).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,"");
+ const lines=plan.split("\n"),priorities=lines.filter(l=>/^### Priority [0-9]\b/.test(l)).slice(0,10);
+ const next=lines.findIndex(l=>/^## 12\. Immediate next actions/.test(l));
+ if(!priorities.length||next<0)deny("unavailable","Canonical plan headings unavailable.");
+ const immediate=lines.slice(next+1).filter(l=>l.trim()).slice(0,8).map(l=>cleanText(l).slice(0,450)).join("\n");
+ const open=prs.slice(0,15).filter(row=>Number.isSafeInteger(row?.number)&&row.number>0&&typeof row.title==="string").map(row=>"#"+row.number+(row.draft?" [draft]":"")+" "+cleanText(row.title).replace(/\s+/g," ").slice(0,105));
+ return {mainSha:sha,planUrl:"https://github.com/Adminerva-Org/Adminerva/blob/"+sha+"/docs/adminerva-school-os-master-plan.md",excerpt:cleanText(priorities.join("\n")+"\n\nImmediate actions (bounded excerpts; not full plan):\n"+immediate).slice(0,3200),openPRs:open,limitations:"Up to 15 recently updated open PRs, selected plan headings and immediate actions only. Not source inspection, live logs, ownership verification or complete audit evidence."};
+}
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true,connectedRunner:true,missionWave:true,privateVmRuntime:true,privateVmService:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -179,16 +202,17 @@ function transition(task,input,verifiedEvidence=null){
 }
 function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
  const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks");
- const control=db.doc("platform_agency/control");
+ const control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner"),vm=db.doc("platform_agency/private_vm");
  return async request=>{
    const authority=await platformAuthority({db,request});
    if(!authority.platformAdmin)deny("permission-denied","System Administrator access is required.");
    const input=request.data||{}, action=input.action;
+   if(action==="review_context")return readPublicContext(fetchImpl);
    if(action==="list"){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
-     const [page,ctl]=await Promise.all([q.get(),control.get()]);
-     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+     const [page,ctl,rs,vs]=await Promise.all([q.get(),control.get(),runner.get(),vm.get()]);
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,runner:runnerView(rs.data(),now(),authority.uid),privateVm:vmView(vs.data(),now(),authority.uid,rs.data()),observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
    }
    if(action==="set_pause"){
      if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");
@@ -200,7 +224,108 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
        return {paused:input.paused,revision:revision+1};
      });
    }
+   if(["vm_enroll","vm_revoke","vm_activate"].includes(action)){
+     if(action!=="vm_revoke"&&input.planOnly!==true)deny("invalid-argument","Confirm plan-only usage.");
+     const enrollmentId=randomUUID(),credential=makeCredential(enrollmentId);
+     return db.runTransaction(async tx=>{
+       const [vs,rs,ctl]=await Promise.all([tx.get(vm),tx.get(runner),tx.get(control)]),enrolled=vs.data(),row=rs.data(),time=now();
+       if(action==="vm_enroll"){
+         if(enrolled&&enrolled.revoked!==true&&time<enrolled.expiresAt)deny("failed-precondition","Revoke the existing private VM enrollment first.");
+         tx.set(vm,{enrollmentId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,expiresAt:time+VM_ENROLL_MS,lastSeen:null,revoked:false});
+       }else{
+         if(!enrolled||enrolled.actorUid!==authority.uid)deny("permission-denied","Only the enrolling administrator may manage this private VM.");
+         if(action==="vm_revoke"){
+           tx.update(vm,{revoked:true});
+           if(row?.enrollmentId===enrolled.enrollmentId)tx.update(runner,{stopped:true,pending:[],waveOutcome:"stopped"});
+         }else{
+           const view=vmView(enrolled,time,authority.uid);
+           if(!view?.online||enrolled.expiresAt-time<RUNNER_MS)deny("failed-precondition","Private VM is offline or enrollment is expiring.");
+           if(ctl.data()?.paused===true||(ctl.data()?.openHandoffs||[]).length)deny("failed-precondition","Resume handoffs and resolve existing reservations first.");
+           if(row&&row.stopped!==true&&time<row.expiresAt)deny("failed-precondition","Stop the existing execution session first.");
+           tx.set(runner,{sessionId:randomUUID(),enrollmentId:enrolled.enrollmentId,actorUid:authority.uid,runtimeKind:"private_vm_service",expiresAt:time+RUNNER_MS,lastSeen:enrolled.lastSeen,stopped:false,taskId:null,pending:[],waveObjectiveId:null,waveOutcome:null});
+         }
+       }
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,createdAt:FieldValue.serverTimestamp()});
+       return action==="vm_enroll"?{credential:credential.token,kind:"vm_enrollment",expiresAt:time+VM_ENROLL_MS}:{state:action==="vm_revoke"?"revoked":"activated"};
+     });
+   }
+   if(["runner_pair","runner_stop"].includes(action)){
+     if(action==="runner_pair"&&input.planOnly!==true)deny("invalid-argument","Confirm plan-only usage.");
+     const runtimeKind=input.runtimeKind??"local";if(action==="runner_pair"&&!["local","private_vm"].includes(runtimeKind))deny("invalid-argument","Choose a supported worker runtime.");
+     const sessionId=randomUUID(),credential=makeCredential(sessionId);
+     return db.runTransaction(async tx=>{
+       const rs=await tx.get(runner),row=rs.data(),time=now();
+       if(action==="runner_pair"){
+         if(row&&row.stopped!==true&&time<row.expiresAt)deny("failed-precondition","Stop the existing runner session first.");
+         tx.set(runner,{sessionId,leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,runtimeKind,expiresAt:time+RUNNER_MS,lastSeen:null,stopped:false,taskId:null,pending:[],waveObjectiveId:null,waveOutcome:null});
+       }else{
+         if(!row||row.actorUid!==authority.uid)deny("permission-denied","Only the issuing administrator may stop this session.");
+         tx.update(runner,{stopped:true,pending:[],waveOutcome:"stopped"});
+       }
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,createdAt:FieldValue.serverTimestamp()});
+       return action==="runner_pair"?{credential:credential.token,kind:"runner",runtimeKind,expiresAt:time+RUNNER_MS}:{state:"stopped"};
+     });
+   }
+   if(action==="runner_wave_stop"){
+     return db.runTransaction(async tx=>{
+       const rs=await tx.get(runner),row=rs.data();
+       if(!row||row.actorUid!==authority.uid)deny("permission-denied","Only the issuing administrator may stop this wave.");
+       tx.update(runner,{pending:[],waveOutcome:"stopped"});
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_wave_stop",createdAt:FieldValue.serverTimestamp()});
+       return {state:"stopped"};
+     });
+   }
+   if(action==="runner_wave"){
+     if(input.planOnly!==true||input.sanitized!==true)deny("invalid-argument","Confirm exact sanitized prompts and plan-only usage.");
+     const objectiveId=id(input.objectiveId);
+     if(!Array.isArray(input.entries)||input.entries.length<1||input.entries.length>6)deny("invalid-argument","Choose one to six ready mission assignments.");
+     const entries=input.entries.map(entry=>{
+       if(!entry||!Number.isSafeInteger(entry.revision)||!Array.isArray(entry.prerequisites)||entry.prerequisites.length>8)deny("invalid-argument","Invalid assignment snapshot.");
+       const prompt=reviewPrompt(entry.prompt),prerequisites=entry.prerequisites.map(dep=>{if(!dep||!Number.isSafeInteger(dep.revision))deny("invalid-argument","Invalid prerequisite snapshot.");return {id:id(dep.id),revision:dep.revision};});
+       if(new Set(prerequisites.map(dep=>dep.id)).size!==prerequisites.length)deny("invalid-argument","Duplicate prerequisite.");
+       return {id:id(entry.id),revision:entry.revision,prompt,promptHash:promptHash(prompt),prerequisites};
+     });
+     if(new Set(entries.map(entry=>entry.id)).size!==entries.length)deny("invalid-argument","Duplicate assignment.");
+     return db.runTransaction(async tx=>{
+       const [rs,ctl,...snapshots]=await Promise.all([tx.get(runner),tx.get(control),...entries.map(entry=>tx.get(tasks.doc(entry.id)))]);
+       const row=rs.data(),time=now();
+       if(ctl.data()?.paused===true||!runnerConnected(row,time)||row.actorUid!==authority.uid||row.expiresAt-time<PAIR_MS)deny("failed-precondition","Connect an active worker and resume handoffs.");
+       if(row.taskId||row.pending?.length||(ctl.data()?.openHandoffs||[]).length)deny("failed-precondition","Resolve existing handoffs and waves before starting another mission wave.");
+       for(let i=0;i<entries.length;i++){
+         const entry=entries[i],task=snapshots[i].data();
+         if(!task||task.objectiveId!==objectiveId||task.status!=="queued"||task.revision!==entry.revision||task.dependencies?.length!==entry.prerequisites.length||!(task.dependencies||[]).every(dep=>entry.prerequisites.some(p=>p.id===dep)))deny("failed-precondition","Mission assignments changed. Refresh and review the prompts again.");
+         const deps=await Promise.all(entry.prerequisites.map(dep=>tx.get(tasks.doc(dep.id))));
+         if(deps.some((dep,j)=>!dep.exists||dep.data().status!=="approved"||dep.data().revision!==entry.prerequisites[j].revision))deny("failed-precondition","Prerequisite output changed or is not approved.");
+       }
+       tx.update(runner,{pending:entries,waveObjectiveId:objectiveId,waveOutcome:"queued"});
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_wave",objectiveId,entries:entries.map(({id,revision,promptHash})=>({id,revision,promptHash})),createdAt:FieldValue.serverTimestamp()});
+       return {id:objectiveId,count:entries.length};
+     });
+   }
    const taskId=id(input.id),ref=tasks.doc(taskId);
+   if(action==="runner_queue"){
+     if(input.planOnly!==true||input.sanitized!==true)deny("invalid-argument","Confirm the exact sanitized prompt and plan-only usage.");
+     const approvedPrompt=reviewPrompt(input.prompt),hash=promptHash(approvedPrompt);
+     return db.runTransaction(async tx=>{
+       const [snap,ctl,rs]=await Promise.all([tx.get(ref),tx.get(control),tx.get(runner)]),current=snap.data(),row=rs.data(),time=now();
+       if(!snap.exists||current.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh.");
+       if(ctl.data()?.paused===true||!runnerConnected(row,time)||row.actorUid!==authority.uid||row.expiresAt-time<PAIR_MS)deny("failed-precondition","Connect an active local runner and resume handoffs first.");
+       if(row.taskId||row.pending?.length)deny("failed-precondition","Runner has an outstanding assignment or wave; refresh when it finishes.");
+       if(!["queued","revision_requested","recheck_requested"].includes(current.status))deny("failed-precondition","This task is not ready to start.");
+       const next=transition(current,{action:"handoff",expectedRevision:current.revision,provider:"codex",sanitized:true});
+       const prereqs=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));checkPrerequisites(prereqs);
+       const open=new Set(ctl.data()?.openHandoffs||[]);
+       if(open.size>=policy.maxOpenHandoffs)deny("resource-exhausted","Two handoffs already open.");
+       const held=await Promise.all([...open].map(v=>tx.get(tasks.doc(v))));checkConflicts(next,held);
+       next.worker={leaseId:randomUUID(),state:"paired",kind:"plan_review",baseSha:null,approvedPrompt,promptHash:hash,runnerId:row.sessionId,delivery:"runner_waiting",pairedAt:time,expiresAt:time+PAIR_MS};
+       next.preparedAt=FieldValue.serverTimestamp();open.add(taskId);
+       tx.delete(ref.collection("worker_grants").doc("current"));
+       writeWorkerRevision({tx,db,ref,task:current,next,action:"runner_queue",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+       tx.set(control,{openHandoffs:[...open],updatedAt:FieldValue.serverTimestamp()},{merge:true});
+       tx.update(runner,{taskId,waveObjectiveId:null,waveOutcome:null});
+       return {id:taskId,revision:next.revision,status:next.status};
+     });
+   }
    if(action==="create_objective"){
      const packageRows=objectiveTasks(input,taskId),refs=packageRows.map(row=>tasks.doc(row.id));
      return db.runTransaction(async tx=>{
@@ -294,4 +419,4 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    });
  };
 }
-module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks};
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks,readPublicContext};

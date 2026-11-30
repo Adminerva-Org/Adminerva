@@ -5,6 +5,13 @@ const {randomBytes,randomUUID,createHash,timingSafeEqual}=require("node:crypto")
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
 const PAIR_MS=5*60*1000,RUN_MS=60*1000,WORKSPACE_MS=120*1000;
 const REVIEW_MS=180000,REVIEW_MODEL="gpt-6.2-sol";
+const REVIEW_PHASES=["request_initiated","response_open","output_received"];
+const RUNNER_MS=8*60*60*1000,RUNNER_FRESH_MS=120000,VM_ENROLL_MS=30*24*60*60*1000;
+const vmMatches=(row,credential,time)=>row?.enrollmentId===credential.taskId&&matches(row,credential)&&row.revoked!==true&&time<row.expiresAt;
+function vmView(row,time,uid,runner){if(!row||row.actorUid!==uid)return null;const active=runner?.enrollmentId===row.enrollmentId&&runner.actorUid===uid&&runner.stopped!==true&&time<runner.expiresAt,lastSeen=active?runner.lastSeen:row.lastSeen;return {enrolled:row.revoked!==true&&time<row.expiresAt,online:row.revoked!==true&&time<row.expiresAt&&Number.isFinite(lastSeen)&&time-lastSeen<RUNNER_FRESH_MS,expiresAt:row.expiresAt,lastSeen:lastSeen||null};}
+const runnerMatches=(row,credential,time)=>row?.sessionId===credential.taskId&&matches(row,credential)&&row.stopped!==true&&time<row.expiresAt;
+const runnerConnected=(row,time)=>row?.stopped!==true&&time<row?.expiresAt&&typeof row.lastSeen==="number"&&time-row.lastSeen<RUNNER_FRESH_MS;
+function runnerView(row,time,uid){return !row||row.actorUid!==uid?null:{connected:runnerConnected(row,time),expiresAt:row.expiresAt,stopped:row.stopped===true,lastSeen:row.lastSeen||null,taskId:row.taskId||null,runtimeKind:row.runtimeKind||"local",pendingTaskIds:(row.pending||[]).map(entry=>entry.id),waveObjectiveId:row.waveObjectiveId||null,waveOutcome:row.waveOutcome||null};}
 const WORKER_KINDS=["git_preflight","workspace_prepare","plan_review"];
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -30,7 +37,7 @@ function workerState(w,now){
 }
 function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function reviewPrompt(value){
- if(typeof value!=="string"||!value.trim()||value.length>6000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value))deny("invalid-argument","Provide a sanitized review prompt (up to 6000 characters).");
+ if(typeof value!=="string"||!value.trim()||value.length>12000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value))deny("invalid-argument","Provide a sanitized review prompt (up to 12000 characters).");
  return value.trim();
 }
 const promptHash=value=>createHash("sha256").update(value,"utf8").digest("hex");
@@ -65,10 +72,81 @@ function writeWorkerRevision({tx,db,ref,task,next,action,actorUid,authoritySourc
  tx.create(db.collection("platform_audit").doc(),{actorUid,authoritySource,action:"agency_"+action,taskId:ref.id,revision:next.revision,createdAt:FieldValue.serverTimestamp()});
 }
 function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
- const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control");
+ const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control"),runner=db.doc("platform_agency/runner"),vm=db.doc("platform_agency/private_vm");
  return async request=>{
    const input=request.data||{},action=input.action;
-   if(!["claim","start_review","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
+   if(["runner_poll","runner_disconnect"].includes(action)){
+     const credential=parseCredential(input.credential),service=input.runtimeKind==="private_vm_service",initial=(await (service?vm:runner).get()).data();
+     if(!(service?vmMatches(initial,credential,now()):runnerMatches(initial,credential,now())))deny("permission-denied","Runner session ended. Connect again.");
+     let user;try{user=await resolveUser(initial.actorUid);}catch{deny("permission-denied","Runner authority unavailable.");}
+     if(!user||user.uid!==initial.actorUid||user.disabled||!user.emailVerified)deny("permission-denied","Runner authority unavailable.");
+     const authority=await platformAuthority({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
+     if(!authority.platformAdmin)deny("permission-denied","Runner authority unavailable.");
+     return db.runTransaction(async tx=>{
+       const [rs,ctl,admin,vs]=await Promise.all([tx.get(runner),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid)),...(service?[tx.get(vm)]:[])]);
+       if(authority.authoritySource==="platform_admin_grant"&&(!admin.exists||admin.data().status!=="active"||admin.data().role!=="platform_admin"))deny("permission-denied","Runner authority unavailable.");
+       const row=rs.data(),time=now();
+       if(service){
+         const enrolled=vs.data();
+         if(!vmMatches(enrolled,credential,time)||enrolled.actorUid!==authority.uid)deny("permission-denied","Private VM enrollment ended.");
+         const active=row?.enrollmentId===enrolled.enrollmentId&&row.actorUid===authority.uid&&row.runtimeKind==="private_vm_service"&&row.stopped!==true&&time<row.expiresAt;
+         if(!active){
+           if(action==="runner_poll")tx.update(vm,{lastSeen:time});
+           return {state:"standby"};
+         }
+         // Defer heartbeat write until after reads below, to retain Firestore's
+         // all-reads-before-writes transaction rule. Active liveness uses runner.
+       }else if(!runnerMatches(row,credential,time)||row.actorUid!==authority.uid||(row.runtimeKind||"local")!==(input.runtimeKind||"local"))deny("permission-denied","Runner session ended.");
+       if(action==="runner_disconnect"){
+         if(service&&input.expectedSessionId!==row.sessionId)return {state:"standby"};
+         tx.update(runner,{stopped:true,lastSeen:time,pending:[],waveOutcome:row.pending?.length?"stopped":row.waveOutcome||null});
+         tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_runner_disconnect",createdAt:FieldValue.serverTimestamp()});
+         return {state:"stopped"};
+       }
+       // Dispatch only a previously approved exact prompt. Pending entries are
+       // execution authorizations, not a second task registry. No provider calls
+       // are made on the server. One transaction issues at most one grant.
+       if(!row.taskId&&row.pending?.length){
+         const stopWave=outcome=>{tx.update(runner,{pending:[],waveOutcome:outcome,lastSeen:time});return {state:"idle",expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};};
+         if(ctl.data()?.paused===true){tx.update(runner,{lastSeen:time});return {state:"paused",expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};}
+         if(row.expiresAt-time<PAIR_MS)return stopWave("session_expiring");
+         const entry=row.pending[0],ref=tasks.doc(entry.id),snap=await tx.get(ref),task=snap.data();
+         const deps=await Promise.all(entry.prerequisites.map(dep=>tx.get(tasks.doc(dep.id))));
+         if(!task||task.objectiveId!==row.waveObjectiveId||task.status!=="queued"||task.revision!==entry.revision||promptHash(entry.prompt)!==entry.promptHash||task.dependencies?.length!==entry.prerequisites.length||!(task.dependencies||[]).every(dep=>entry.prerequisites.some(p=>p.id===dep))||deps.some((dep,j)=>!dep.exists||dep.data().status!=="approved"||dep.data().revision!==entry.prerequisites[j].revision))return stopWave("assignment_changed");
+         if((ctl.data()?.openHandoffs||[]).length)return stopWave("reservation_conflict");
+         const grant=makeCredential(ref.id),handoffRevision=task.revision+1,expiresAt=Math.min(row.expiresAt,time+PAIR_MS);
+         const next={...task,status:"handed_off",provider:"codex",handoffRevision,handoffContext:null,preflight:null,output:null,decision:null,preparedAt:FieldValue.serverTimestamp(),worker:{leaseId:grant.leaseId,state:"paired",kind:"plan_review",baseSha:null,approvedPrompt:entry.prompt,promptHash:entry.promptHash,runnerId:row.sessionId,delivery:"runner_delivered",pairedAt:time,expiresAt}};
+         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:grant.leaseId,hash:grant.hash,actorUid:authority.uid,handoffRevision,kind:"plan_review",baseSha:null,promptHash:entry.promptHash,expiresAt,runnerId:row.sessionId});
+         writeWorkerRevision({tx,db,ref,task,next,action:"runner_wave_dispatch",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+         tx.set(control,{openHandoffs:[ref.id],updatedAt:FieldValue.serverTimestamp()},{merge:true});
+         tx.update(runner,{taskId:ref.id,pending:row.pending.slice(1),waveOutcome:"running",lastSeen:time});
+         return {state:"assignment",credential:grant.token,expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};
+       }
+       const ref=row.taskId?tasks.doc(row.taskId):null,snap=ref?await tx.get(ref):null,task=snap?.data(),w=task?.worker;
+       const same=task?.status==="handed_off"&&w?.runnerId===row.sessionId;
+       if(row.taskId&&same&&workerState(w,time)!=="claimed"&&workerState(w,time)!=="paired"){
+         tx.update(runner,{lastSeen:time,stopped:true,pending:[],waveOutcome:"attention"});return {state:"attention",...(service?{sessionId:row.sessionId}:{})};
+       }
+       if(row.taskId&&row.waveObjectiveId&&!same&&!["review","approved"].includes(task?.status)){
+         tx.update(runner,{lastSeen:time,taskId:null,pending:[],waveOutcome:"assignment_changed"});return {state:"idle",expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};
+       }
+       if(!same||!["paired","claimed"].includes(workerState(w,time))){
+         tx.update(runner,{lastSeen:time,taskId:null,...(row.waveObjectiveId&&!row.pending?.length&&row.waveOutcome==="running"?{waveOutcome:"completed"}:{})});return {state:ctl.data()?.paused===true?"paused":"idle",expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};
+       }
+       if(ctl.data()?.paused===true||w.delivery!=="runner_waiting"){
+         tx.update(runner,{lastSeen:time});return {state:ctl.data()?.paused===true?"paused":"busy",expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};
+       }
+       if(row.expiresAt-time<PAIR_MS||w.expiresAt-time<REVIEW_MS){
+         tx.update(runner,{lastSeen:time,taskId:null,pending:[],waveOutcome:"attention",stopped:true});return {state:"attention",...(service?{sessionId:row.sessionId}:{})};
+       }
+       const grant=makeCredential(ref.id),next={...task,worker:{...w,leaseId:grant.leaseId,delivery:"runner_delivered",expiresAt:Math.min(row.expiresAt,time+PAIR_MS)}};
+       tx.set(ref.collection("worker_grants").doc("current"),{leaseId:grant.leaseId,hash:grant.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind:"plan_review",baseSha:null,promptHash:w.promptHash,expiresAt:next.worker.expiresAt,runnerId:row.sessionId});
+       writeWorkerRevision({tx,db,ref,task,next,action:"runner_deliver",actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+       tx.update(runner,{lastSeen:time});
+       return {state:"assignment",credential:grant.token,expiresAt:row.expiresAt,...(service?{sessionId:row.sessionId}:{})};
+     });
+   }
+   if(!["claim","start_review","review_progress","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
    const credential=parseCredential(input.credential),ref=tasks.doc(credential.taskId),grantRef=ref.collection("worker_grants").doc("current");
    const initial=(await grantRef.get()).data();
    if(!matches(initial,credential)||now()>=initial.expiresAt)deny("permission-denied","Invalid or expired worker credential.");
@@ -96,12 +174,26 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
        if(state!=="paired"||w.expiresAt-time<duration)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
        next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+duration)}};
      }else if(action==="start_review"){
+       if(w.runnerId){const rs=await tx.get(runner),row=rs.data();if(row?.sessionId!==w.runnerId||row.actorUid!==authority.uid||row.stopped===true||time>=row.expiresAt)deny("failed-precondition","Connected runner session ended.");
+         if(row.runtimeKind==="private_vm_service"){const vs=await tx.get(vm),enrolled=vs.data();if(enrolled?.enrollmentId!==row.enrollmentId||enrolled.actorUid!==authority.uid||enrolled.revoked===true||time>=enrolled.expiresAt)deny("failed-precondition","Private VM enrollment ended.");}
+       }
        if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<115000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
        next={...task,worker:{...w,reviewStartedAt:time}};
+     }else if(action==="review_progress"){
+       if(state!=="claimed"||w.kind!=="plan_review"||!w.reviewStartedAt||input.promptHash!==w.promptHash)deny("failed-precondition","No started review for this grant.");
+       if(Object.keys(input).some(k=>!["action","credential","promptHash","phase"].includes(k))||!REVIEW_PHASES.includes(input.phase))deny("invalid-argument","Invalid review progress.");
+       if(REVIEW_PHASES.indexOf(input.phase)<=REVIEW_PHASES.indexOf(w.phase))return {state:"claimed",revision:task.revision,replayed:true};
+       next={...task,worker:{...w,phase:input.phase,phaseAt:time}};
      }else{
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");
        next={...task,worker:{...w,state:"completed",completedAt:time,receipt:result,provenance:"capability_authenticated_worker_report"},...(w.kind==="git_preflight"?{preflight:{...result,handoffRevision:task.handoffRevision}}:{})};
        if(w.kind==="plan_review"){
+         if(result.outcome!=="completed"&&w.runnerId){
+           const rs=await tx.get(runner),row=rs.data();
+           if(row?.sessionId===w.runnerId&&row.taskId===ref.id&&row.actorUid===authority.uid){
+             tx.update(runner,{stopped:true,pending:[],waveOutcome:row.waveObjectiveId?"attention":null,lastSeen:time});
+           }
+         }
          if(result.outcome==="completed"&&!w.reviewStartedAt)deny("failed-precondition","Review was not authorized to start.");
          if(result.outcome==="completed"){
            next.status="review";next.output={summary:result.summary,checks:"Read-only model analysis of the approved prompt only. No repository access, tools, tests or deployment. Verify all findings independently.",evidenceUrl:"",provenance:"capability_authenticated_worker_report",handoffRevision:task.handoffRevision,model:result.model,responseId:result.responseId,promptHash:result.promptHash,inputTokens:result.inputTokens,outputTokens:result.outputTokens,totalTokens:result.totalTokens};next.decision=null;
@@ -114,4 +206,4 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
    });
  };
 }
-module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
+module.exports={VM_ENROLL_MS,vmView,RUNNER_MS,RUNNER_FRESH_MS,runnerConnected,runnerView,PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};

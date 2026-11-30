@@ -1,0 +1,16 @@
+[Unit]
+Description=Adminerva private owner-controlled Agency worker
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Adminerva-Agency
+ExecStart=/usr/bin/node %h/Adminerva-Agency/scripts/agency-cloud-worker.mjs --service --confirm-plan-only
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+Restart=no
+TimeoutStopSec=35
+
+[Install]
+WantedBy=default.target

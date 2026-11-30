@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,sign,createHash} from "node:crypto";
+import {mkdtempSync,rmSync,chmodSync,symlinkSync,lstatSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {privateDirectory,readPrivate,writePrivate,protectedSession,importBundle,sshArgs,runPrivateVmService} from "../scripts/agency-cloud-worker.mjs";
 import {runReadOnlyPilot,runReadOnlyReview,PILOT_MODEL,PILOT_PROMPT} from "../scripts/agency-inference.mjs";
-import {executePairedReview,makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
+import {runConnectedSession,refreshPlanSession,executePairedReview,makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
 const hostId="urn:uuid:12345678-1234-4234-8234-123456789abc",clientId="oaiapp_fixture",now=1700000000000;
 const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
 const jwk={...publicKey.export({format:"jwk"}),kid:"fixture",alg:"RS256",use:"sig"};
@@ -128,4 +132,53 @@ test("task review decline or rejected start cannot invoke inference",async()=>{
   },run:async()=>assert.fail("No inference permitted")});
   assert.equal(result.outcome,consent?"start_not_confirmed":"declined");
  }
+});
+
+test("connected session refresh rotates only local tokens and sends no provider token to Firebase",async()=>{
+ const session={planScope:true,identity:{clientId:"oaiapp_fixture"},tokens:{access_token:"old",refresh_token:"refresh-old",expires_in:3600}};
+ const next=await refreshPlanSession(session,{fetchImpl:async(url,options)=>{
+  assert.equal(url,"https://auth.openai.com/api/accounts/oauth/token");assert.equal(options.body.get("grant_type"),"refresh_token");assert.equal(options.body.get("refresh_token"),"refresh-old");assert.equal(options.body.get("client_id"),"oaiapp_fixture");assert.equal(options.body.has("scope"),false);
+  return ok({access_token:"new",refresh_token:"refresh-new",expires_in:3600,token_type:"Bearer",scope:"resource.invoke chatgpt.tokens.use.direct"});
+ }});
+ assert.equal(next.tokens.refresh_token,"refresh-new");assert.equal(next.identity,session.identity);
+ const credential="a1234567-1234-4123-8123-123456789abc.b1234567-1234-4123-8123-123456789abc."+"a".repeat(43),controller=new AbortController();let runs=0,disconnects=0,polls=0;
+ await runConnectedSession(next,[{slug:PILOT_MODEL}],{credential:"session-fixture",signal:controller.signal,sleep:async()=>{},log:()=>{},call:async x=>{
+  assert.ok(!JSON.stringify(x).includes("refresh-new"));if(x.action==="runner_disconnect"){disconnects++;return {state:"stopped"};}polls++;return {state:"assignment",credential};
+ },run:async(s,m,o)=>{assert.equal(s.tokens.access_token,"new");assert.equal(await o.approve(),true);runs++;controller.abort();return {outcome:"completed"};}});
+ assert.deepEqual([runs,polls,disconnects],[1,1,1]);
+});
+
+test("provider progress reports only bounded phases, never raw generated text",async()=>{
+ const phases=[];
+ await runReadOnlyReview(session,catalog,PILOT_PROMPT,{confirm:true,onProgress:phase=>phases.push(phase),fetchImpl:async()=>sse([delta,delta,completed])});
+ assert.deepEqual(phases,["request_initiated","response_open","output_received"]);
+});
+
+test("private VM transfer is host bound, minimal and rejects insecure SSH arguments",()=>{
+ const session={identity:{clientId,subjectHash:"a".repeat(43)},planScope:true,tokens:{access_token:"fixture-access",refresh_token:"fixture-refresh",token_type:"Bearer",scope:"resource.invoke chatgpt.tokens.use.direct",expires_in:3600,id_token:"not-retained"}};
+ const bundle=protectedSession(session,hostId);
+ assert.equal(bundle.session.tokens.refresh_token,"fixture-refresh");assert.equal(bundle.session.tokens.id_token,undefined);
+ assert.deepEqual(importBundle(bundle,hostId),bundle);
+ assert.throws(()=>importBundle(bundle,"urn:uuid:abcdef12-1234-4234-8234-123456789abc"));
+ assert.throws(()=>protectedSession({...session,planScope:false},hostId));
+ assert.throws(()=>protectedSession({...session,tokens:{...session.tokens,scope:"openid"}},hostId));
+ assert.ok(sshArgs("owner@private-vm","--import").includes("StrictHostKeyChecking=yes"));
+ for(const alias of ["-oProxyCommand=bad","host;cat","host name","host\nbad"])assert.throws(()=>sshArgs(alias,"--import"));
+ assert.throws(()=>sshArgs("private-vm","--run"));
+});
+test("private VM session files are owner-only, atomic and reject links or permissive modes",{skip:process.platform==="win32"},()=>{
+ const root=mkdtempSync(join(tmpdir(),"agency-vm-test-")),dir=privateDirectory(join(root,"private")),path=join(dir,"session.json");
+ try{
+   assert.equal(readPrivate(path),null);writePrivate(path,{fixture:"first"});assert.equal(lstatSync(path).mode&0o777,0o600);
+   writePrivate(path,{fixture:"rotated"});assert.deepEqual(readPrivate(path),{fixture:"rotated"});
+   chmodSync(path,0o644);assert.throws(()=>readPrivate(path));chmodSync(path,0o600);
+   const link=join(dir,"link.json");symlinkSync(path,link);assert.throws(()=>readPrivate(link));
+   chmodSync(dir,0o755);assert.throws(()=>privateDirectory(dir));
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test("private VM service uses no provider on standby and stops on failed receipt without retry",async()=>{
+ const cap="12345678-1234-4234-8234-123456789abc.12345678-1234-4234-8234-123456789abc."+"a".repeat(43);let polls=0,refreshes=0,models=0,runs=0,stops=0;
+ await runPrivateVmService({credential:cap,session:{},sleep:async()=>{},log:()=>{},call:async x=>{assert.equal(x.runtimeKind,"private_vm_service");if(x.action==="runner_disconnect"){stops++;return {state:"standby"};}return ++polls===1?{state:"standby"}:{state:"assignment",credential:cap,sessionId:"fixture-session"};},refresh:async s=>{refreshes++;return s;},catalog:async()=>{models++;return [];},run:async()=>{runs++;return {outcome:"quota_or_rate_limit"};}});
+ assert.deepEqual([polls,refreshes,models,runs,stops],[2,1,1,1,1]);
 });
