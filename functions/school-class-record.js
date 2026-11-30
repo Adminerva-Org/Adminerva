@@ -49,7 +49,7 @@ function exactAssessmentSearchId(query){
   return id;
 }
 async function exactCustodyCandidate({db,schoolId,assessmentId,task,identities,rosterSize}){
-  if(!validOrigin(task,schoolId)||originalOwnerUid(task)===null||!rosterSize||
+  if(!validOrigin(task,schoolId)||!historicalCustodianRecord(task)||!rosterSize||
      !identities.size||identities.size>350)return null;
   const sections=historicalSections(task);
   const identityOnly=sections.length===0;
