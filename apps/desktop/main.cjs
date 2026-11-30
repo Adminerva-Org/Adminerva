@@ -74,6 +74,7 @@ let pendingPairing=null;
 let pendingToken=null;
 let allowPrivate=false;
 let pairingSequence=0;
+let pairingBusy=false;
 let tokenConsumedForBootstrap=false;
 function currentWindow(sender){
  return activeWindow&&!activeWindow.isDestroyed()&&sender===activeWindow.webContents;
@@ -85,6 +86,16 @@ function officialRenderer(event){
   const address=new URL(event.sender.getURL());
   return address.origin===APP_ORIGIN&&address.pathname.startsWith(APP_PREFIX);
  }catch{return false;}
+}
+function isSchoolLogin(raw){
+ try{const url=new URL(raw);return url.origin===APP_ORIGIN&&url.pathname===APP_PREFIX+"login.html"&&!url.username&&!url.password;}catch{return false;}
+}
+function returnToGuest(){
+ if(!activeWindow||activeWindow.isDestroyed())return;
+ const old=activeWindow;
+ createWindow();
+ old.hide();
+ old.close();
 }
 function currentBootstrap(sender){
  return currentWindow(sender)&&activeWindow.webContents.getURL()===LOGIN_BOOTSTRAP;
@@ -114,16 +125,14 @@ ipcMain.handle("adminerva:session-ended",event=>{
  tokenConsumedForBootstrap=false;
  pendingToken=null;
  ++pairingSequence;
+ pairingBusy=false;
  const pairing=pendingPairing;
  pendingPairing=null;
  if(pairing)void sendHandoff("cancel",pairing).catch(()=>{});
  if((hadSession||hadUnfinishedBootstrap)&&activeWindow&&!activeWindow.isDestroyed()){
   // Public home opens in an entirely different partition. Keep UID-keyed
   // recovery drafts in the student's own partition for their next sign-in.
-  const oldWindow=activeWindow;
-  createWindow();
-  oldWindow.hide(); // immediately conceal the prior learner's private UI
-  oldWindow.close(); // preserve beforeunload protection for pending drafts
+  returnToGuest(); // conceal old UI and honor its beforeunload guard
  }
  return hadSession;
 });
@@ -136,7 +145,8 @@ function navigation(target){
  return classifyNavigation(target,{allowPrivate,allowBootstrap:AUTH_SIGNIN&&pendingToken!==null});
 }
 async function startDesktopSignIn(){
- if(!AUTH_SIGNIN||!activeWindow||activeWindow.isDestroyed())return;
+ if(!AUTH_SIGNIN||!activeWindow||activeWindow.isDestroyed()||pairingBusy)return;
+ if(currentBootstrap(activeWindow.webContents))return;
  if(allowPrivate){
   // Do not switch school accounts while Studio might contain unsynced code
   // or an active teacher-controlled assessment; use the canonical safe
@@ -150,13 +160,14 @@ async function startDesktopSignIn(){
   return;
  }
  const sequence=++pairingSequence;
+ pairingBusy=true;
  pendingPairing=null;
  pendingToken=null;
  tokenConsumedForBootstrap=false;
  const pairing=generatePairing();
  try{
   await sendHandoff("begin",pairing);
-  if(sequence!==pairingSequence)return;
+  if(sequence!==pairingSequence){void sendHandoff("cancel",pairing).catch(()=>{});return;}
   pendingPairing=pairing;
   await shell.openExternal(pairing.browserUrl);
   if(sequence!==pairingSequence||!activeWindow||activeWindow.isDestroyed())return;
@@ -192,7 +203,11 @@ async function startDesktopSignIn(){
    }
    if(response.state==="expired"||response.state==="unavailable")break;
   }
-  if(sequence===pairingSequence)pendingPairing=null;
+  if(sequence===pairingSequence){
+   pendingPairing=null;
+   void sendHandoff("cancel",pairing).catch(()=>{});
+   if(activeWindow&&!activeWindow.isDestroyed())void dialog.showMessageBox(activeWindow,{type:"info",title:"Adminerva sign-in",message:"Device authorization ended without a school session.",detail:"Select Sign in again to request a new code.",buttons:["OK"]}).catch(()=>{});
+  }
  }catch{
   if(sequence===pairingSequence)pendingPairing=null;
   if(sequence===pairingSequence&&activeWindow&&!activeWindow.isDestroyed())
@@ -202,7 +217,7 @@ async function startDesktopSignIn(){
    detail:"Check your connection or use Adminerva in your regular browser. The school pilot requires an enabled backend and verified account.",
    buttons:["OK"]
   }).catch(()=>{});
- }
+ }finally{if(sequence===pairingSequence)pairingBusy=false;}
 }
 function setupMenu(){
  if(!AUTH_SIGNIN)return;
@@ -211,8 +226,10 @@ function setupMenu(){
    {label:"Connect school account…",click:()=>void startDesktopSignIn()},
    {label:"Cancel pending sign-in",click:()=>{
     ++pairingSequence;
+    pairingBusy=false;
     if(pendingPairing)void sendHandoff("cancel",pendingPairing).catch(()=>{});
     pendingPairing=null;pendingToken=null;tokenConsumedForBootstrap=false;
+    if(activeWindow&&currentBootstrap(activeWindow.webContents))returnToGuest();
    }},
    {label:"Check for updates…",click:()=>void showUpdateStatus()},
    {type:"separator"},{role:"quit"}
@@ -227,6 +244,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   title:APP_TITLE,width:1160,height:790,minWidth:320,minHeight:480,
   show:false,webPreferences:{
    preload:path.join(__dirname,AUTH_SIGNIN?"preload-auth-dev.cjs":"preload.cjs"),
+   devTools:!PILOT_SIGNIN,
    partition,
    sandbox:true,contextIsolation:true,nodeIntegration:false,
    webSecurity:true,allowRunningInsecureContent:false,webviewTag:false
@@ -246,27 +264,37 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  ses.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
  ses.setPermissionCheckHandler(()=>false);
  contents.setWindowOpenHandler(({url})=>{
+  if(!currentWindow(contents))return {action:"deny"};
+  if(AUTH_SIGNIN&&isSchoolLogin(url)){if(!allowPrivate)void startDesktopSignIn();return {action:"deny"};}
   const decision=navigation(url);
   if(decision.action!=="internal")launchExternalIfAllowed(url);
   return {action:"deny"};
  });
- contents.on("will-navigate",details=>{
+ const guardNavigation=details=>{
   const url=details.url;
-  try{
-   const target=new URL(url);
-   if(target.origin===APP_ORIGIN&&target.pathname===APP_PREFIX+"login.html"){
-    allowPrivate=false;tokenConsumedForBootstrap=false;
-   }
-  }catch{}
+  if(!currentWindow(contents)){details.preventDefault();return;}
+  if(AUTH_SIGNIN&&isSchoolLogin(url)){
+   details.preventDefault();
+   if(allowPrivate||accountUid){
+    // An auth guard can send a revoked session to login. Do not leave the
+    // previous account visible or pair from its persistent recovery partition.
+    allowPrivate=false;tokenConsumedForBootstrap=false;pendingToken=null;
+    ++pairingSequence;pairingBusy=false;
+    returnToGuest();
+   }else void startDesktopSignIn();
+   return;
+  }
   const decision=navigation(url);
   if(decision.action==="internal")return;
   details.preventDefault();
   launchExternalIfAllowed(url);
- });
+ };
+ contents.on("will-navigate",details=>guardNavigation(details));
+ contents.on("will-redirect",details=>{if(details.isMainFrame!==false)guardNavigation(details);});
  win.on("page-title-updated",event=>event.preventDefault());
- contents.once("did-finish-load",()=>{if(!win.isDestroyed())win.show();});
- win.on("closed",()=>{if(activeWindow===win){++pairingSequence;pendingPairing=null;pendingToken=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;}});
- void win.loadURL(initialUrl).catch(()=>{if(!win.isDestroyed())win.show();});
+ contents.once("did-finish-load",()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
+ win.on("closed",()=>{if(activeWindow===win){++pairingSequence;pairingBusy=false;pendingPairing=null;pendingToken=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;}});
+ void win.loadURL(initialUrl).catch(()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
  return win;
 }
 app.on("web-contents-created",(_event,contents)=>{
@@ -275,6 +303,6 @@ app.on("web-contents-created",(_event,contents)=>{
 app.whenReady().then(()=>{
  createWindow();
  if(AUTH_SIGNIN)setupMenu();else installAppMenu();
- app.on("activate",()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
+ app.on("activate",()=>{if(!activeWindow||activeWindow.isDestroyed())createWindow();});
 });
 app.on("window-all-closed",()=>{if(process.platform!=="darwin")app.quit();});

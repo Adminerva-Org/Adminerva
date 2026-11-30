@@ -14,6 +14,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
  let openCount=0,menu=null;
  class FakeWebContents {
   constructor(){
+   this.handlers=new Map();
    this.mainFrame={};
    this.url="https://adminerva-org.github.io/Adminerva/guest-home.html";
    this.session={
@@ -23,8 +24,8 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
   }
   getURL(){return this.url;}
   setWindowOpenHandler(handler){this.windowOpen=handler;}
-  on(name,handler){events.set(name,handler);}
-  once(name,handler){events.set(name,handler);}
+  on(name,handler){events.set(name,handler);this.handlers.set(name,handler);}
+  once(name,handler){events.set(name,handler);this.handlers.set(name,handler);}
  }
  class FakeWindow{
   constructor(options){this.options=options;this.webContents=new FakeWebContents();this._closed=false;this._hidden=false;this.handlers=new Map();windows.push(this);}
@@ -100,10 +101,15 @@ test("canceled or reloaded pairing cannot grant private navigation",async()=>{
  h.menu[0].submenu[1].click();
  assert.equal(confirm(h.top),false);
  assert.equal(h.read("allowPrivate"),false);
+ const guest=h.windows.at(-1);
+ assert.notEqual(guest,h.win);
+ assert.equal(h.win._hidden,true);
+ const frame={sender:guest.webContents,senderFrame:guest.webContents.mainFrame};
+ guest.webContents.url=BOOT;
  h.setToken("another-test-token");
- assert.equal(consume(h.top),"another-test-token");
+ assert.equal(consume(frame),"another-test-token");
  h.events.get("did-start-navigation")({url:BOOT,isMainFrame:true,isSameDocument:false});
- assert.equal(confirm(h.top),false);
+ assert.equal(confirm(frame),false);
 });
 test("authenticated Studio workspace blocks native account switching until safe sign-out",async()=>{
  const h=await bootDesktop();
@@ -247,4 +253,41 @@ test("dedicated packaged pilot can pair, but never bypasses the server or grants
  assert.equal(h.ipc.get("adminerva:confirm-signin")(frame),true);
  assert.equal(await h.ipc.get("adminerva:session-ended")(frame),true);
  assert.equal(h.read("allowPrivate"),false);
+});
+
+test("ordinary sign-in link starts the restricted pilot pairing once",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"pilot-student"});
+ const navigate=h.events.get("will-navigate");
+ const event=()=>({url:LOGIN,preventDefault(){this.blocked=true;}});
+ const first=event(),second=event();
+ navigate(first);navigate(second);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(first.blocked,true);
+ assert.equal(second.blocked,true);
+ assert.equal(h.browserUrls.length,1);
+ assert.match(h.browserUrls[0],/native-connect\.html\?flow=/);
+ assert.equal(h.windows.length,2);
+ assert.equal(h.windows.at(-1).webContents.url,BOOT);
+ assert.equal(h.windows.at(-1).options.webPreferences.devTools,false);
+});
+test("redirects and retired account windows cannot escape native navigation policy",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"pilot-student"});
+ await vm.runInContext("startDesktopSignIn()",h.ctx);
+ const active=h.windows.at(-1);
+ const stale={url:LOGIN,preventDefault(){this.blocked=true;}};
+ h.win.webContents.handlers.get("will-navigate")(stale);
+ assert.equal(stale.blocked,true);
+ assert.equal(h.browserUrls.length,1);
+ const redirect={url:"https://untrusted.example/",isMainFrame:true,preventDefault(){this.blocked=true;}};
+ active.webContents.handlers.get("will-redirect")(redirect);
+ assert.equal(redirect.blocked,true);
+ assert.equal(h.browserUrls.length,1);
+});
+test("public preview still sends ordinary sign-in to the browser without pairing",async()=>{
+ const h=await bootDesktop({packaged:true});
+ const event={url:LOGIN,preventDefault(){this.blocked=true;}};
+ h.events.get("will-navigate")(event);
+ assert.equal(event.blocked,true);
+ assert.deepEqual(h.browserUrls,[LOGIN]);
+ assert.equal(h.openCount,0);
 });

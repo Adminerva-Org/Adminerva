@@ -121,5 +121,6 @@ test("desktop navigation hardening reads current Electron navigation details",()
  assert.match(source,/details\.isMainFrame&&!details\.isSameDocument/);
  assert.match(source,/will-navigate",details=>/);
  assert.match(source,/const url=details\.url/);
- assert.match(source,/target\.pathname===APP_PREFIX\+"login\.html"/);
+ assert.match(source,/url\.pathname===APP_PREFIX\+"login\.html"/);
+ assert.match(source,/will-redirect/);
 });

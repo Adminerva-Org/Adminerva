@@ -5,7 +5,7 @@
  */
 const FUNCTION_URL="https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff";
 const VALID_ACTIONS=new Set(["begin","redeem","cancel"]);
-async function sendHandoff(action,pairing,{fetchImpl=fetch,signal}={}){
+async function sendHandoff(action,pairing,{fetchImpl=fetch,signal=AbortSignal.timeout(12000)}={}){
  if(!VALID_ACTIONS.has(action))throw Error("Unsupported desktop pairing action.");
  if(!pairing||typeof pairing.flowId!=="string")throw Error("Missing desktop pairing.");
  const data={action,flowId:pairing.flowId};
