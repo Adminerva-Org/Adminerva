@@ -1112,3 +1112,83 @@ html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher:f
   html[data-adminerva-experience="full"] .avx-learning-world .avx-guide-launcher>.avx-canonical-guide{height:78px}
   html[data-adminerva-experience="full"] .avx-learning-world>.avx-guide-launcher{width:120px;margin-bottom:.2rem!important}
 }
+
+
+/* V5 modular environment pilot. These primitives are decorative materials,
+   not separate destinations. The existing student landmarks are the objects
+   placed on the floor; the arrival illustration remains the upper scenery. */
+html[data-adminerva-experience="full"] .avx-scene-room{
+  --avx-room-wall:#1b3943;
+  --avx-room-base:#102630;
+  --avx-room-floor:#203c49;
+  --avx-room-seam:#9bb5b319;
+  --avx-room-trim:#819a9d;
+  --avx-room-light:#e0d3a2;
+  --avx-room-active:#a5f2d9;
+}
+html[data-adminerva-experience="full"] .avx-learning-world>.avx-world-destinations.avx-scene-room{
+  background:
+    linear-gradient(180deg,#081d28 0%,transparent 34px),
+    linear-gradient(180deg,var(--avx-room-wall),var(--avx-room-base))!important;
+  border-top:1px solid #415c64;
+  padding-top:1rem;
+}
+html[data-adminerva-experience="full"] .avx-scene-floor{
+  position:relative;isolation:isolate;min-width:0;
+  background-color:var(--avx-room-floor);
+  background-image:
+    linear-gradient(180deg,#152e3980,transparent 65%),
+    repeating-linear-gradient(90deg,transparent 0 71px,var(--avx-room-seam) 71px 72px),
+    repeating-linear-gradient(0deg,transparent 0 39px,var(--avx-room-seam) 39px 40px);
+  border:1px solid #77909466;border-bottom:5px solid #101f28;
+  border-radius:.6rem;padding:.5rem .35rem .65rem;
+  box-shadow:inset 0 1px 0 #b3c1bd35,0 5px 0 #081d28;
+  overflow:hidden;
+}
+html[data-adminerva-experience="full"] .avx-scene-floor::before{
+  content:"";position:absolute;inset:auto .65rem .25rem;height:3px;
+  z-index:-1;pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--avx-room-light) 15%,var(--avx-room-light) 85%,transparent);
+  opacity:.55;
+}
+html[data-adminerva-experience="full"] .avx-scene-floor::after{
+  content:"";position:absolute;inset:.2rem .65rem auto;height:2px;
+  z-index:-1;pointer-events:none;
+  background:var(--avx-room-trim);opacity:.4;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid.avx-scene-floor{
+  gap:.45rem;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-scene-floor>a[data-world-destination]{
+  border-bottom:0;border-radius:.45rem;
+  background:transparent;
+  padding:.45rem .3rem .7rem;
+}
+html[data-adminerva-experience="full"] .avx-learning-world .avx-scene-floor>a[data-world-destination]:is(:hover,:focus-visible){
+  background:#a5f2d918;
+  outline:2px solid var(--avx-room-active);outline-offset:-2px;
+}
+html[data-adminerva-experience="full"] .avx-scene-floor>a[data-world-destination]::after{
+  content:"";position:absolute;bottom:.2rem;left:calc(50% - 12px);
+  width:24px;height:3px;border-radius:2px;
+  background:#a2bdba;opacity:.38;pointer-events:none;
+}
+html[data-adminerva-experience="full"] .avx-scene-floor>a[data-world-destination]:is(:hover,:focus-visible)::after{
+  background:var(--avx-room-active);opacity:1;
+}
+/* Keep the shared floor usable when a destination is filtered or unavailable.
+   No fixed room coordinates, synthetic placeholders or minimum page width. */
+@media(max-width:699px) and (orientation:portrait){
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-world-destination-grid.avx-scene-floor{
+    grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem;
+    padding:.35rem .2rem .45rem;
+    background-size:auto;
+  }
+  html[data-adminerva-experience="full"] .avx-scene-floor::before{display:block}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-scene-floor>a[data-world-destination]{padding:.3rem .2rem .65rem}
+}
+@media(forced-colors:active){
+  html[data-adminerva-experience="full"] .avx-scene-floor{border:1px solid CanvasText}
+  html[data-adminerva-experience="full"] .avx-learning-world .avx-scene-floor>a[data-world-destination]:focus-visible{outline:2px solid Highlight}
+}
