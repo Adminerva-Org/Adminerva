@@ -1,4 +1,4 @@
-import {queueMatches,nextUngradedRow,gradeFormFingerprint} from "./services/review-queue.mjs?v=20261128-review-queue";
+import {queueMatches,nextUngradedRow,gradeFormFingerprint,repositoryQueueGroups} from "./services/review-queue.mjs?v=20261130-group-review";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -10,7 +10,7 @@ import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResp
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261129-bulk-checkpoint";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261130-group-review";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -80,10 +80,24 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let bulkEvaluator=null;
   let queueRows=[],reviewRows=[],savedForm=null,checkpointPackageDigest=null,allOffset=0,allTasks=[];
   const ALL_TASKS="__all_assessments__";
+  const queueGroup=document.getElementById("gbV4QueueGroup");
   const queueTools=document.getElementById("gbV4QueueTools"),queueSearch=document.getElementById("gbV4QueueSearch"),queueFilter=document.getElementById("gbV4QueueFilter"),queueCount=document.getElementById("gbV4QueueCount");
-  function resetQueue(){queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
-  function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
-  queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
+  function resetQueue(){queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";queueGroup.value="learner";queueGroup.hidden=true;}
+  function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];const order=queueGroup.value==="repository"&&!queueGroup.hidden?repositoryQueueGroups(queueRows).flatMap(group=>group.items):queueRows;for(const item of order){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}for(const group of inbox.querySelectorAll("[data-repository-group]"))group.hidden=![...group.querySelectorAll("article")].some(card=>!card.hidden);queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
+  function arrangeRepositoryQueue(){
+    for(const item of queueRows)item.card.remove();
+    for(const group of inbox.querySelectorAll("[data-repository-group]"))group.remove();
+    if(queueGroup.value==="repository"){
+      for(const group of repositoryQueueGroups(queueRows)){
+        const host=make("section","rounded-lg border border-slate-200 p-2 space-y-1");host.dataset.repositoryGroup="true";
+        host.append(make("h3","font-bold text-xs break-words",group.label+" · "+group.items.length+" learner(s)"+(group.section?" · "+group.section:"")));
+        for(const item of group.items)host.append(item.card);
+        inbox.append(host);
+      }
+    }else for(const item of queueRows)inbox.append(item.card);
+    filterQueue();
+  }
+  queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);queueGroup.addEventListener("change",arrangeRepositoryQueue);
   function clearTaskContext(){resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
 
   async function scoped(api,action,details={}){
@@ -350,7 +364,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   }
   async function loadInbox(){
     if(taskSelect.value===ALL_TASKS){await loadAllAssessmentQueue();return;}
-    queueSearch.placeholder="Search learner or section";
+    queueSearch.placeholder="Search learner, section or repository";
     const token=++generation;
     const task=tasks.get(taskSelect.value);
     if(currentTask?.taskId!==task?.taskId)resetQueue();else{queueRows=[];reviewRows=[];queueTools.hidden=true;}
@@ -518,9 +532,10 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           details.append(receipts);
         }
         card.append(details,button);inbox.append(card);
-        queueRows.push({card,row:normalized,reviewable:!button.disabled,gradeStatus:grade?.status||"ungraded",attention:!!(row.gradeException||row.evidenceException||row.gradeOnly||row.activityOnly||(row.receiptOnly&&!row.checkpointGradeable)||grade?.reviewSuggested||grade?.pending),search:[row.studentName,row.section,row.studentUid].join(" ").toLocaleLowerCase()});
+        queueRows.push({card,row:normalized,reviewable:!button.disabled,gradeStatus:grade?.status||"ungraded",attention:!!(row.gradeException||row.evidenceException||row.gradeOnly||row.activityOnly||(row.receiptOnly&&!row.checkpointGradeable)||grade?.reviewSuggested||grade?.pending),search:[row.studentName,row.section,row.studentUid,row.repository].join(" ").toLocaleLowerCase()});
       }
-      queueTools.hidden=false;filterQueue();
+      queueTools.hidden=false;queueGroup.hidden=task.submissionSource!=="github";
+      if(!queueGroup.hidden)arrangeRepositoryQueue();else filterQueue();
       if(deepLinkRow&&!dialog.open){
         pendingStudentDeepLink="";
         await openReview(deepLinkRow);

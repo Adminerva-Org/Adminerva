@@ -95,6 +95,7 @@
       <div class="flex flex-wrap items-center gap-2">
         <label class="flex-1 min-w-[120px]"><span class="sr-only">Search learner</span><input id="gbV4QueueSearch" type="search" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Search learner or section"></label>
         <label><span class="sr-only">Grading status</span><select id="gbV4QueueFilter" class="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"><option value="all">All</option><option value="ungraded">Ungraded</option><option value="draft">Draft</option><option value="published">Published</option><option value="attention">Needs attention</option></select></label>
+        <select id="gbV4QueueGroup" aria-label="Group review by repository" hidden class="rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"><option value="learner">By learner</option><option value="repository">By repository</option></select>
         <span id="gbV4QueueCount" class="text-xs text-slate-600" role="status"></span>
       </div>
     </div>
@@ -252,5 +253,5 @@
 <script src="js/core/adminerva-loader.js?v=b04b2f540c7f"></script>
 <script defer src="js/core/adminerva-nav.js?v=b04b2f540c7f"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=b04b2f540c7f"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261129-bulk-recovery"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261130-group-review"></script>
 </body></html>

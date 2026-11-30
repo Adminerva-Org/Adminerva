@@ -220,8 +220,8 @@ export function bulkSuggestionState(suggestion,task){
   const teacherConfirmationCriteria=[];
   const criteria=suggestion.criteria.map((row,i)=>{
     const max=Number(rubric[i]?.points);
-    const score=Number(row?.awardedPoints),hold=Number(row?.pendingPoints||0);
-    if(!Number.isFinite(max)||max<=0||!Number.isFinite(score)||!Number.isFinite(hold)||
+    const score=row?.awardedPoints,hold=row?.pendingPoints??0;
+    if(!Number.isFinite(max)||max<=0||typeof score!=="number"||typeof hold!=="number"||!Number.isFinite(score)||!Number.isFinite(hold)||
       score<0||hold<0||score+hold>max+0.000001)
       throw Error("Invalid evaluation score for rubric criterion "+(i+1)+".");
     if(row.confidence==="teacher_confirmation")teacherConfirmationCriteria.push(i);
@@ -320,7 +320,7 @@ export function canClearCompletedBulkExchange({referenceMap,staged,rows,savedIds
   return ![...referenceMap.values()].some(original=>{
     const current=(rows||[]).find(row=>
       String(row?.submissionId||row?.evidenceId||row?.recordId||"")===original.key);
-    return !current||(!current.gradeStatus&&!savedIds.has(original.key));
+    return !current||(!savedIds.has(original.key)&&(!current.gradeStatus||original.expectedDraftRevision!=null));
   });
 }
 
