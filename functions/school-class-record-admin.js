@@ -24,6 +24,14 @@ function millis(value){
   return Number.isFinite(numeric)?numeric:null;
 }
 function cleanVisibility(value){return value==="released"?"released":"hidden"}
+function originalSavedGradeProof(row,assessmentId,schoolId,originalMaximum){
+  if(row?.taskId!==assessmentId||typeof row.studentId!=="string"||
+     row.schoolId&&row.schoolId!==schoolId||
+     row.score===undefined||row.score===null||row.score===""||
+     typeof row.score==="boolean")return false;
+  const value=Number(row.score),maximum=Number(row.maxScore??originalMaximum);
+  return Number.isFinite(value)&&value>=0&&Number.isFinite(maximum)&&maximum>0&&value<=maximum;
+}
 async function docsById(db,prefix,collection,ids){
   const unique=[...new Set(ids.filter(Boolean))];
   const docs=await Promise.all(unique.map(id=>db.doc(prefix+collection+"/"+id).get()));
@@ -349,9 +357,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       }
       for(const row of gradePage.docs){
         const grade=row.data();
-        if(grade.taskId===assessmentId&&verifiedIds.has(grade.studentId)&&
-           grade.score!==undefined&&grade.score!==null&&
-           Number.isFinite(Number(grade.score)))
+        if(verifiedIds.has(grade.studentId)&&
+           originalSavedGradeProof(grade,assessmentId,ctx.schoolId,data.maxScore))
           sourceProof.add(grade.studentId);
       }
       for(const doc of earlierReceipts.docs){const row=originalReceipt(doc,assessmentId);if(row&&verifiedIds.has(row.studentId)&&(identityOnly||normalized(row.section)===normalized(section)))sourceProof.add(row.studentId);}
@@ -369,10 +376,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       // For original teacher-owned issued work require assessment-specific
       // saved grades for the required number of DISTINCT verified people.
       const issuedGradePeople=new Set(gradePage.docs.map(doc=>doc.data())
-        .filter(grade=>grade.taskId===assessmentId&&verifiedIds.has(grade.studentId)&&
-          (!grade.schoolId||grade.schoolId===ctx.schoolId)&&
-          grade.score!==undefined&&grade.score!==null&&grade.score!==""&&
-          Number.isFinite(Number(grade.score)))
+        .filter(grade=>verifiedIds.has(grade.studentId)&&
+          originalSavedGradeProof(grade,assessmentId,ctx.schoolId,data.maxScore))
         .map(grade=>identities.get(grade.studentId)).filter(Boolean));
       const issuanceVerified=ownershipProof==="legacy_custodian"||issuedGradePeople.size>=required;
       const selfApproval=teacherUid===ctx.uid;
@@ -464,9 +469,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           }
           for(const doc of freshGrades.docs){
             const row=doc.data();
-            if(row.taskId===assessmentId&&verifiedIds.has(row.studentId)&&
-               row.score!==undefined&&row.score!==null&&row.score!==""&&
-               Number.isFinite(Number(row.score))&&Number(row.score)>=0&&Number(row.score)<=maximum)
+            if(verifiedIds.has(row.studentId)&&
+               originalSavedGradeProof(row,assessmentId,ctx.schoolId,task.data().maxScore))
               freshProof.add(row.studentId);
           }
           for(const doc of freshReceipts.docs){
