@@ -89,8 +89,7 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
          !offering.data().primaryTeacherUid)
         deny("not-found","Choose an official class with a Primary Teacher.");
       const teacherUid=offering.data().primaryTeacherUid;
-      if(teacherUid===ctx.uid)
-        deny("permission-denied","A different School Administrator must review this teacher's original custody.");
+      // Dual-role teacher/admin may discover sources. Approval remains independent.
       const [appointment,membership,enrollments]=await Promise.all([
         db.doc(prefix+"staff_assignments/"+rowKey(teacherUid,offeringId)).get(),
         db.doc(prefix+"memberships/"+teacherUid).get(),
@@ -138,8 +137,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
          !anchorDoc.exists||!sameRecoveryCohort(anchorDoc.data(),anchorDoc.data(),ctx.schoolId))
         deny("not-found","Original assessment or destination class is unavailable for historical recovery.");
       const anchor=anchorDoc.data(),data=original.data();
-      if(anchor.primaryTeacherUid===ctx.uid||data.ownerUid===anchor.primaryTeacherUid)
-        deny("failed-precondition","Use an independent school administrator for custody approval.");
+      if(data.ownerUid===anchor.primaryTeacherUid)
+        deny("failed-precondition","The class Primary Teacher already owns this original assessment.");
       const [offeringPage,receiptPage,gradePage,grants,earlierReceipts,activityPage]=await Promise.all([
         db.collection(prefix+"course_offerings").where("primaryTeacherUid","==",anchor.primaryTeacherUid).limit(101).get(),
         db.collection("assessment_evidence").where("assessmentId","==",assessmentId).limit(501).get(),
@@ -235,8 +234,10 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
         deny("permission-denied","This is a teacher-owned private assessment, not an administrator-held legacy custody source.");
       const data=original.data(),classData=offering.data(),
         teacherUid=String(classData.primaryTeacherUid||"");
-      if(!teacherUid||teacherUid===ctx.uid||data.ownerUid===teacherUid)
-        deny("failed-precondition","Select an official class with a different active Primary Teacher. Already-owned assessments do not need custody delegation.");
+      if(!teacherUid||data.ownerUid===teacherUid)
+        deny("failed-precondition","Select an official Primary Teacher for this original custody source.");
+      if(input.action==="approve_legacy_custody"&&teacherUid===ctx.uid)
+        deny("permission-denied","A different active School Administrator must approve custody. You may verify this source but cannot approve your own class.");
       const sections=originalSections(data),identityOnly=sections.length===0;
       const section=identityOnly?"":String(input.originalSection||"").trim();
       if(!identityOnly&&!sections.some(value=>normalized(value)===normalized(section)))
