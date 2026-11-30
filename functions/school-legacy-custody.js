@@ -93,7 +93,17 @@ function validCustody(grant,{schoolId,assessmentId,offeringId,teacherUid,task,se
  if(!grant||grant.status!=="active"||grant.schoolId!==schoolId||schoolId!==SCHOOL_ID||
     grant.assessmentId!==assessmentId||grant.offeringId!==offeringId||
     grant.teacherUid!==teacherUid||!validId(teacherUid)||
-    !grant.reviewedBySchoolAdminUid||grant.reviewedBySchoolAdminUid===teacherUid||
+    !grant.reviewedBySchoolAdminUid||
+    (grant.reviewedBySchoolAdminUid===teacherUid&&!(
+      grant.selfApprovedBySchoolAdmin===true&&
+      grant.ownershipProof==="verified_original_roster_grades"&&
+      Number.isInteger(grant.rosterCount)&&grant.rosterCount>=1&&grant.rosterCount<=350&&
+      Number.isInteger(grant.selfApprovalGradePersonCount)&&
+      grant.selfApprovalGradePersonCount>=(grant.rosterCount===1?1:
+        Math.max(2,Math.ceil(grant.rosterCount/3)))&&
+      Number.isInteger(grant.verifiedPersonCount)&&
+      grant.verifiedPersonCount>=grant.selfApprovalGradePersonCount
+    ))||
     !task||originalOwnerUid(task)===null||
     !(historicalCustodianRecord(task)||
       grant.ownershipProof==="verified_original_roster_grades"&&

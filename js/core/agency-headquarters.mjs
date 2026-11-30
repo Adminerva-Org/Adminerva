@@ -58,6 +58,7 @@ function renderDetail(){
  d.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
  if(t.blocker)d.append(el("h4","Operator-reported blocker"),el("p",human(t.blocker.reason)+(t.blocker.note?" · "+t.blocker.note:"")));
  if(t.output){d.append(el("h4","Operator-reported output (not independently verified)"),el("p",t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
+ if(t.output?.githubObservation){const g=t.output.githubObservation;d.append(el("h4","GitHub metadata observed"),el("p",(g.kind==="pull"?"PR #"+g.number+" · "+g.state+(g.merged?" · merged":"")+(g.draft?" · draft":""):"Commit")+" · "+g.headSha),el("p","Reference verified only. Tests, implementation and deployment are not independently verified."));}
  if(t.decision)d.append(el("h4","Decision: "+human(t.decision.action)),el("p",t.decision.note||"No note"));
  const actions=el("div",undefined,"ah-actions");
  const add=(label,a)=>actions.append(button(label,()=>openForm(a,t)));
@@ -65,7 +66,7 @@ function renderDetail(){
  if(t.status==="handed_off"){
  const p=state.providers.find(x=>x.id===t.provider);actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));add("Import result","import");add("Report blocker / release","block");
  }
- if(t.status==="review"){add("Approve output","approve");add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
+ if(t.status==="review"){if(t.output?.evidenceUrl)add("Verify GitHub reference","verify_evidence");add("Approve output","approve");add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
  if(["queued","review","revision_requested","recheck_requested"].includes(t.status))add("Defer","defer");
  if(t.status==="deferred"){add("Resume","resume");add("Delegate","delegate");}
  if(t.status==="blocked")add("Return to queue","unblock");
@@ -95,6 +96,7 @@ function openForm(action,t){
  if(["approve","reject","revise","recheck"].includes(action)){const n=field("note",["revise","recheck"].includes(action)?"Required changes / checks":"Note (optional)","textarea",1000);n.required=["revise","recheck"].includes(action);}
  if(action==="block"){field("reason","Blocker","select",0,[["quota","Quota exhausted"],["provider_unavailable","Provider unavailable"],["authorization","Authorization"],["other","Other"]]);field("note","Note (optional)","textarea",1000);}
  if(action==="block"||(action==="cancel"&&t.status==="handed_off")){const l=el("label",undefined,"ah-check"),n=el("input");n.type="checkbox";n.name="externalStopped";n.required=true;l.append(n,el("span","External session never started or has been stopped. Release its reservation."));fields.append(l);}
+ if(action==="verify_evidence")fields.append(el("p","Read public GitHub metadata for this exact reference. This does not verify code correctness, tests or deployment."));
  if(action==="approve")fields.append(el("p","Approve only this recorded output revision. This does not merge, deploy, publish or change school records."));
  if(["cancel","defer","resume"].includes(action))fields.append(el("p","Confirm "+human(action)+" for "+t.title+". Cancel does not stop an external provider session."));
  form.onsubmit=async event=>{event.preventDefault();if($("ah-submit").disabled)return;$("ah-submit").disabled=true;$("ah-close").disabled=true;$("ah-form-error").textContent="";

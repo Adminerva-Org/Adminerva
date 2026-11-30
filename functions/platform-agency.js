@@ -21,6 +21,29 @@ const role=v=>{if(!ROLES.some(r=>r.id===v))deny("invalid-argument","Select an Ag
 const provider=v=>{if(!PROVIDERS.includes(v))deny("invalid-argument","Select a manual handoff provider.");return v;};
 const priority=v=>{if(!["normal","high","critical"].includes(v))deny("invalid-argument","Invalid priority.");return v;};
 const evidence=v=>{if(v===undefined||v==="")return "";const out=clean(v,"Evidence link",300);if(!/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(out))deny("invalid-argument","Use an Adminerva GitHub PR or full commit link.");return out;};
+// Public GitHub metadata only: fixed API host/repository, no user-selected
+// destination, no credentials, no PR bodies or source sent to an AI provider.
+async function verifyRepoEvidence(url,fetchImpl=fetch){
+ const valid=evidence(url);
+ if(!valid)deny("failed-precondition","Import a GitHub PR or full commit link first.");
+ const match=valid.match(/\/(pull|commit)\/([^/]+)$/i),kind=match[1].toLowerCase(),key=match[2];
+ const api="https://api.github.com/repos/Adminerva-Org/Adminerva/"+(kind==="pull"?"pulls/":"commits/")+key;
+ let response;
+ try{response=await fetchImpl(api,{headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(8000)});}
+ catch{deny("unavailable","GitHub evidence could not be reached. No verification was recorded.");}
+ if(response.status===404)deny("not-found","GitHub could not find this public repository reference.");
+ if(response.status===403||response.status===429)deny("resource-exhausted","GitHub metadata is unavailable or rate limited. Try later.");
+ if(!response.ok)deny("unavailable","GitHub metadata could not be verified.");
+ let data;try{data=await response.json();}catch{deny("unavailable","GitHub returned invalid metadata.");}
+ const sha=String(kind==="pull"?data?.head?.sha:data?.sha||"").toLowerCase();
+ if(!/^[a-f0-9]{40}$/.test(sha))deny("failed-precondition","GitHub did not return an exact commit SHA.");
+ if(kind==="pull"){
+   if(data?.base?.repo?.full_name?.toLowerCase()!=="adminerva-org/adminerva"||String(data?.number)!==key||!["open","closed"].includes(data?.state))deny("failed-precondition","GitHub reference did not match the Adminerva pull request.");
+   return {kind:"pull",number:data.number,headSha:sha,state:data.state,merged:data.merged===true,draft:data.draft===true,provenance:"github_public_metadata"};
+ }
+ if(sha!==key.toLowerCase())deny("failed-precondition","GitHub returned a different commit.");
+ return {kind:"commit",headSha:sha,provenance:"github_public_metadata"};
+}
 // Immutable dependencies point only to pre-existing tasks, preventing cycles.
 // File scopes are conservative reservations for declared work, not a sandbox.
 function dependencies(value,taskId){
@@ -50,6 +73,7 @@ const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAv
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
+ verify_evidence:["review"],
  approve:["review"],
  reject:["review"],
  revise:["review"],
@@ -61,7 +85,7 @@ const states={
  unblock:["blocked"],
  cancel:["queued","handed_off","review","revision_requested","recheck_requested","deferred","blocked"]
 };
-function transition(task,input){
+function transition(task,input,verifiedEvidence=null){
  if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==task.revision)deny("failed-precondition","Task changed. Refresh before deciding.");
  const action=input.action;
  if(typeof action!=="string"||!Object.hasOwn(states,action)||!states[action].includes(task.status))deny("failed-precondition","This action is not available for the current task.");
@@ -73,9 +97,12 @@ function transition(task,input){
    if(input.handoffRevision!==task.handoffRevision)deny("failed-precondition","Result belongs to a different handoff.");
    if(input.sanitized!==true)deny("invalid-argument","Confirm the result contains no private records or secrets.");
    next.status="review";next.output={summary:clean(input.summary,"Result",6000),checks:clean(input.checks,"Checks or limitations",2000),evidenceUrl:evidence(input.evidenceUrl),provenance:"operator_reported",handoffRevision:task.handoffRevision};next.decision=null;
+ }else if(action==="verify_evidence"){
+   if(!verifiedEvidence||!task.output?.evidenceUrl)deny("failed-precondition","No GitHub observation was available.");
+   next.output={...task.output,githubObservation:verifiedEvidence};
  }else if(["approve","reject","revise","recheck"].includes(action)){
    next.status={approve:"approved",reject:"rejected",revise:"revision_requested",recheck:"recheck_requested"}[action];
-   next.decision={action,outputRevision:task.revision,note:clean(input.note??"","Decision note",1000,0)};
+   next.decision={action,outputRevision:task.revision,observedGithubSha:task.output?.githubObservation?.headSha||null,note:clean(input.note??"","Decision note",1000,0)};
    if(["revise","recheck"].includes(action)&&!next.decision.note)deny("invalid-argument","Specify the requested change or check.");
  }else if(action==="block"){
    if(input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");
@@ -88,7 +115,7 @@ function transition(task,input){
  else if(action==="cancel"){if(task.status==="handed_off"&&input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");next.status="cancelled";}
  return next;
 }
-function createPlatformAgency({db,FieldValue}){
+function createPlatformAgency({db,FieldValue,fetchImpl=fetch}){
  const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks");
  const control=db.doc("platform_agency/control");
  return async request=>{
@@ -116,6 +143,13 @@ function createPlatformAgency({db,FieldValue}){
      const snap=await ref.collection("revisions").orderBy("revision","desc").limit(50).get();
      return {revisions:snap.docs.map(d=>d.data())};
    }
+   let observed=null;
+   if(action==="verify_evidence"){
+     const snap=await ref.get(),task=snap.data();
+     if(!snap.exists)deny("not-found","Task no longer exists.");
+     if(task.status!=="review"||task.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh before verifying.");
+     observed={...await verifyRepoEvidence(task.output?.evidenceUrl,fetchImpl),observedAt:FieldValue.serverTimestamp()};
+   }
    return db.runTransaction(async tx=>{
      const [snap,ctl]=await Promise.all([tx.get(ref),tx.get(control)]);
      const open=new Set(ctl.data()?.openHandoffs||[]);
@@ -129,7 +163,7 @@ function createPlatformAgency({db,FieldValue}){
        next={dependencies:prereqs,fileScopes:scopes,title:clean(input.title,"Title",120),brief:clean(input.brief,"Task brief",3000),role:role(input.role),priority:priority(input.priority),status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp()};
      }else{
        if(!snap.exists)deny("not-found","Task no longer exists.");
-       next=transition(snap.data(),input);
+       next=transition(snap.data(),input,observed);
        if(action==="handoff"){
          if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoff preparation is paused.");
          const prereqRows=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));
@@ -151,4 +185,4 @@ function createPlatformAgency({db,FieldValue}){
    });
  };
 }
-module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts};
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence};

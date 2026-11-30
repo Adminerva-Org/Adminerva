@@ -305,11 +305,12 @@ function setCustodyBusy(value){
     verifiedCustody.approvalAllowed===false;
 }
 function recoveryStatus(row){
-  if(row.eligible&&row.approvalAllowed===false)return "Verified — another School Administrator must approve";
+  if(row.eligible&&row.approvalAllowed===false)return "Source verification requires additional review";
   return ({already_approved:"Already recovered",existing_custody_review_required:"Existing custody requires review",overlapping_class_rosters:"Overlapping student identities",
     original_section_review_required:"Confirm the original section",maximum_reconciliation_required:"Original maximum score needs review",
     identity_reconciliation_required:"Student identities do not sufficiently match",original_submission_or_grade_not_found:"No matching original submissions or grades",
     historical_issuance_not_verified:"Saved grades do not verify enough students",
+    self_approval_grade_evidence_required:"Cannot approve: insufficient verified original grades",
     verification_required:row.message||"Verification required",ready_for_school_admin_approval:"Ready to recover",
     active:"Recovered",failed:row.message||"Approval failed"})[row.status]||row.status||"Review required";
 }
@@ -476,10 +477,10 @@ el("cro-legacy-find-classes").addEventListener("click",()=>void(async()=>{
     if(generation!==custodyGeneration)return;
     multiRecovery=result;
     const ready=result.candidates.filter(row=>row.eligible&&row.approvalAllowed!==false).length;
-    const needsOtherAdmin=result.candidates.filter(row=>row.eligible&&row.approvalAllowed===false).length;
+    const unsupported=result.candidates.some(row=>row.status==="self_approval_grade_evidence_required");
     custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+
-      (ready?ready+" class(es) ready to approve.":
-        needsOtherAdmin?needsOtherAdmin+" class(es) verified. An independent School Administrator must approve the link; this account cannot approve its own class.":
+      (ready?ready+" class(es) ready for your School Administrator approval.":
+        unsupported?"More original grade evidence is required to approve access to your own class.":
         "No class ready to link. Check the verification status below; no grades have been modified.");
     renderRecoveryClasses(result);
     // Each verified class has one direct approval action beside its evidence.
@@ -502,7 +503,7 @@ custodyForm.addEventListener("submit",event=>void (async()=>{
       " student identities verified (minimum "+result.requiredStudentCount+"). "+
       result.originalSourceRecordCount+" original submitted-evidence or grade record(s) matched. "+
       (result.originalMaxScore!=null?"Maximum "+result.originalMaxScore+(result.maximumProof==="consistent_original_grade_maxima"?" (verified from saved grades). ":" (original assessment). "):"Maximum score unresolved. ")+
-      (result.eligible?result.approvalAllowed===false?"Verified. Another School Administrator must approve custody for this class.":"Ready for School Administrator approval.":
+      (result.eligible?"Ready for your School Administrator approval.":
         result.status==="maximum_reconciliation_required"?"Not eligible: reconcile original maximum scores.":"Not eligible: reconcile the class identities and confirm the original assessment has real submissions or grades.");
     el("cro-legacy-approve").disabled=!result.eligible||result.approvalAllowed===false;
   }catch(error){custodyStatus.textContent=error?.message||"Historical source could not be verified.";}

@@ -297,3 +297,45 @@ test("verified historical custody uses evidence-based one-click approval and pre
  assert.doesNotMatch(ui,/selectedRecoveryClasses/);
  assert.match(ui,/await scoped\("revoke_legacy_custody",\{\.\.\.custodyFields\(\),reason\}\)/);
 });
+
+test("the sole School Administrator can approve their own class only with original graded evidence",()=>{
+ const {validCustody,custodySourceDigest}=require("../functions/school-legacy-custody.js");
+ const issued={title:"Q3 Mini PETA 1 — Mobile App UI Prototype",ownerUID:"former-account",
+   maxScore:20,subject:"Computer Programming",targetSections:["St. Isidore of Seville"]};
+ const args={schoolId:"mcs-manila",assessmentId:"legacy-mini-peta-1",
+   offeringId:"class-verified",teacherUid:"current-school-admin",task:issued};
+ const approved={schoolId:args.schoolId,assessmentId:args.assessmentId,offeringId:args.offeringId,
+   teacherUid:args.teacherUid,reviewedBySchoolAdminUid:args.teacherUid,
+   selfApprovedBySchoolAdmin:true,selfApprovalGradePersonCount:34,
+   rosterCount:45,verifiedPersonCount:34,
+   ownershipProof:"verified_original_roster_grades",
+   originalOwnerUid:"former-account",originalTitle:issued.title,
+   originalSubject:issued.subject,originalSection:"St. Isidore of Seville",
+   originalMaxScore:20,sourceDigest:custodySourceDigest(issued),
+   verifiedLegacyStudentIds:["verified-one","verified-two"],status:"active"};
+ assert.equal(validCustody(approved,args),true,"verified issued original allows audited School Admin self-approval");
+ assert.equal(validCustody({...approved,selfApprovedBySchoolAdmin:false},args),false);
+ assert.equal(validCustody({...approved,selfApprovalGradePersonCount:14},args),false,
+   "45-person class requires at least 15 distinct original graded learners");
+ assert.equal(validCustody({...approved,ownershipProof:"legacy_custodian"},args),false);
+ assert.equal(validCustody({...approved,verifiedPersonCount:13},args),false);
+ assert.equal(validCustody({...approved,rosterCount:0},args),false);
+ assert.equal(validCustody({...approved,originalOwnerUid:"other-user"},args),false);
+ assert.equal(validCustody({...approved,sourceDigest:"x".repeat(64)},args),false);
+ assert.equal(validCustody({...approved,schoolId:"other-school"},args),false);
+ assert.equal(validCustody({...approved,status:"revoked"},args),false);
+});
+test("self-approval is school-admin verified, audited and never bypasses graded source integrity",()=>{
+ const {readFileSync}=require("node:fs");
+ const admin=readFileSync("functions/school-class-record-admin.js","utf8");
+ const client=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ assert.doesNotMatch(admin,/A different active School Administrator must approve custody/);
+ assert.match(admin,/const selfApproval=teacherUid===ctx\.uid/);
+ assert.match(admin,/selfApprovalGradeReady=ownershipProof==="verified_original_roster_grades"/);
+ assert.match(admin,/selfApproval&&currentIssuerPeople\.size!==issuedGradePeople\.size/);
+ assert.match(admin,/selfApprovedBySchoolAdmin:selfApproval/);
+ assert.match(admin,/approvalMode:preview\.approvalMode/);
+ assert.match(admin,/approver\.data\(\)\.roles\?\.includes\("school_admin"\)/);
+ assert.match(client,/ready for your School Administrator approval/);
+ assert.doesNotMatch(client,/Another School Administrator must approve custody/);
+});

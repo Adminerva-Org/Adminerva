@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts}=require("../platform-agency.js");
+const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence}=require("../platform-agency.js");
 const task={revision:1,status:"queued",role:"engineer",brief:"Public repo fix"};
 test("manual handoff requires explicit sanitization, no paid execution",()=>{
  assert.equal(policy.additionalAiBudgetPhp,0);assert.equal(policy.automaticExecution,false);
@@ -54,4 +54,17 @@ test("cannot release an external handoff without an explicit stop confirmation",
  assert.throws(()=>transition(h,{action:"block",expectedRevision:2,reason:"quota"}),{code:"invalid-argument"});
  const b=transition(h,{action:"block",expectedRevision:2,reason:"quota",externalStopped:true});
  assert.equal(b.status,"blocked");assert.equal(transition(b,{action:"unblock",expectedRevision:3}).status,"queued");
+});
+
+test("public GitHub evidence checks only exact metadata at fixed repository endpoints",async()=>{
+ const sha="a".repeat(40),link="https://github.com/Adminerva-Org/Adminerva/pull/353";let called=0;
+ const fetchImpl=async(url,options)=>{called++;assert.equal(url,"https://api.github.com/repos/Adminerva-Org/Adminerva/pulls/353");assert.equal(options.redirect,"error");assert.equal(options.headers.Authorization,undefined);return {ok:true,status:200,json:async()=>({number:353,head:{sha},base:{repo:{full_name:"Adminerva-Org/Adminerva"}},state:"open",merged:false,draft:true,body:"Untrusted content"})};};
+ const verified=await verifyRepoEvidence(link,fetchImpl);assert.equal(verified.headSha,sha);assert.equal(verified.provenance,"github_public_metadata");assert.equal(verified.body,undefined);
+ await assert.rejects(verifyRepoEvidence("https://example.test/redirect",fetchImpl),{code:"invalid-argument"});assert.equal(called,1);
+ await assert.rejects(verifyRepoEvidence(link,async()=>({status:429,ok:false})),{code:"resource-exhausted"});
+ const r={...task,status:"review",revision:3,output:{evidenceUrl:link}};
+ assert.throws(()=>transition(r,{action:"verify_evidence",expectedRevision:3,githubObservation:verified}),{code:"failed-precondition"});
+ const observed=transition(r,{action:"verify_evidence",expectedRevision:3},verified);
+ assert.equal(observed.revision,4);assert.equal(observed.output.githubObservation.headSha,sha);
+ assert.equal(transition(observed,{action:"approve",expectedRevision:4}).decision.observedGithubSha,sha);
 });
