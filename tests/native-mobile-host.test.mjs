@@ -36,7 +36,7 @@ test("engineering build stages only local diagnostic assets under a separate app
   }
  }finally{rmSync(temp,{recursive:true,force:true});}
 });
-test("native diagnostic bridge has only fixed public browser test, feature probe and a rejected authorization method",()=>{
+test("native diagnostic bridge uses synthetic storage profiles and rejects private authorization",()=>{
  const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
  const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
  assert.match(java,/WebViewFeature\.MULTI_PROFILE/);
@@ -47,5 +47,34 @@ test("native diagnostic bridge has only fixed public browser test, feature probe
   assert.match(code,/Private session host is not enabled/);
   assert.match(code,/downloads\.html/);
   assert.doesNotMatch(code,/customToken|signInWithCustomToken|deleteAllData|clearAllData/);
+ }
+});
+
+test("diagnostic isolation outcome is strictly validated and never enables private admission",async()=>{
+ const app={addListener:async()=>({remove:async()=>{}})};
+ let state="passed";
+ const host={capabilities:async()=>({platform:"android",protocol:1,profileSupported:true}),openAuthorization:async()=>({completed:false}),testIsolation:async()=>({state,privateSessionReady:true})};
+ const adapter=createMobileHost({capacitor:native,app,host});
+ assert.deepEqual(await adapter.testIsolation(),{state:"passed"});
+ assert.equal((await adapter.capabilities()).privateSessionReady,false);
+ state="failed";assert.deepEqual(await adapter.testIsolation(),{state:"failed"});
+ state="unsupported";assert.deepEqual(await adapter.testIsolation(),{state:"unsupported"});
+ state="ready";await assert.rejects(adapter.testIsolation());
+});
+test("native isolation probes bind named stores before loading synthetic content",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewCompat\.setProfile\(view, profile\)/);
+ assert.match(java,/adminerva_probe_a_v1/);
+ assert.match(java,/adminerva_probe_b_v1/);
+ assert.match(swift,/WKWebsiteDataStore\(forIdentifier: profile\)/);
+ for(const source of [java,swift]){
+  assert.match(source,/adminerva-isolation\.invalid/);
+  assert.match(source,/localStorage\.setItem/);
+  assert.match(source,/localStorage\.getItem/);
+  assert.match(source,/markerA/);
+  assert.match(source,/markerB/);
+  assert.match(source,/finish\("passed"\)/);
+  assert.match(source,/finish\("failed"\)/);
  }
 });

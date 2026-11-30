@@ -24,5 +24,11 @@ export function createMobileHost({capacitor,app,host}={}){
   const result=await host.openBrowserTest();
   if(result?.completed!==true)throw Error("Unable to open browser");
  }
- return Object.freeze({kind,app,capabilities,openAuthorization,openBrowserTest});
+ async function testIsolation(){
+  if(typeof host.testIsolation!=="function")throw Error("Native isolation test unavailable");
+  const result=await host.testIsolation();
+  if(!["passed","failed","unsupported"].includes(result?.state))throw Error("Invalid isolation test response");
+  return Object.freeze({state:result.state});
+ }
+ return Object.freeze({kind,app,capabilities,openAuthorization,openBrowserTest,testIsolation});
 }

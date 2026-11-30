@@ -2,17 +2,19 @@ import {Capacitor,registerPlugin} from "./capacitor-core.js";
 import {createMobileHost} from "./mobile-host.mjs";
 const byId=id=>document.getElementById(id);
 const profile=byId("profile"),browser=byId("browser"),refresh=byId("refresh"),resume=byId("resume"),browserStatus=byId("browser-status");
+const isolation=byId("isolation"),isolationStatus=byId("isolation-status");
 async function boot(){
  const host=createMobileHost({capacitor:Capacitor,app:registerPlugin("App"),host:registerPlugin("AdminervaPilotHost")});
- let busy=false;
+ let busy=false,testing=false,profileSupported=false;
  async function probe(){
   if(busy)return;
   busy=true;refresh.disabled=true;
   try{
    const info=await host.capabilities();
+   profileSupported=info.profileSupported;
    profile.textContent=(info.kind==="ios"?"iOS":"Android")+": "+(info.profileSupported?"Separate native profile API is available. Account isolation is not yet verified.":"Separate native profiles are unavailable. Private sign-in will remain blocked.");
-  }catch{profile.textContent="Device capability could not be verified. Private sign-in remains blocked.";}
-  finally{busy=false;refresh.disabled=false;}
+  }catch{profileSupported=false;profile.textContent="Device capability could not be verified. Private sign-in remains blocked.";}
+  finally{busy=false;refresh.disabled=false;isolation.disabled=testing||!profileSupported;}
  }
  await host.app.addListener("appStateChange",({isActive}={})=>{
   if(isActive===true){resume.textContent="Returned to Adminerva. Checking device again.";void probe();}
@@ -23,6 +25,16 @@ async function boot(){
   try{await host.openBrowserTest();browserStatus.textContent="System browser opened. Return to Adminerva.";}
   catch{browserStatus.textContent="Could not open system browser. Try again.";}
   finally{browser.disabled=false;}
+ });
+ isolation.addEventListener("click",async()=>{
+  if(testing||!profileSupported)return;
+  testing=true;isolation.disabled=true;
+  isolationStatus.textContent="Testing two isolated storage profiles…";
+  try{
+   const result=await host.testIsolation();
+   isolationStatus.textContent=result.state==="passed"?"Synthetic local-storage isolation passed. School sign-in remains disabled.":result.state==="unsupported"?"Separate profiles are unsupported. School sign-in remains disabled.":"Isolation could not be verified. School sign-in remains disabled.";
+  }catch{isolationStatus.textContent="Isolation check could not finish. Try again.";}
+  finally{testing=false;isolation.disabled=!profileSupported;}
  });
  browser.disabled=false;await probe();
 }
