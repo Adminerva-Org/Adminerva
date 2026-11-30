@@ -13,7 +13,18 @@ const studentSource=await readFile(resolve(root,'student-home.html'),'utf8');
 const studentHero=studentSource.match(/<section aria-labelledby="welcomeTitle"[\s\S]*?<\/section>/)?.[0];
 const studentTools=studentSource.match(/<section[^>]*class="[^"]*avx-world-destinations[^"]*"[^>]*>[\s\S]*?<\/section>/)?.[0];
 assert.ok(studentHero&&studentTools,'Student Home fixture must use real hero and tool markup');
-const fixture=role=>`<!doctype html><html lang="en"><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/home-experience.css"><link rel="stylesheet" href="/css/home-motion.css"><link rel="stylesheet" href="/css/experience-mode.css"><style>.hidden,[hidden]{display:none!important}</style></head><body><main data-home-experience="${role}" class="${role==='student'?'av-home av-home-motion':''}" style="max-width:1100px;margin:auto;padding:1rem">${role==='student'?studentHero+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>'+studentTools:'<header class="av-home-hero"><p>Canonical '+role+' home</p><h1>One home. One navigation.</h1><p>Operational work starts on this page.</p></header><section id="real-dashboard"><h2>Operational dashboard fixture</h2><p>This is visible without crossing a second homepage.</p></section>'}</main>${role==='student'?'<script type="module" src="/js/core/home-experience.mjs"></script>':''}<script type="module" src="/js/core/experience-mode.mjs"></script></body></html>`;
+const teacherSource=await readFile(resolve(root,'teacher-home.html'),'utf8');
+const adminSource=await readFile(resolve(root,'school-admin.html'),'utf8');
+const teacherHero=teacherSource.match(/<header[^>]*avx-teaching-header[^>]*>[\s\S]*?<\/header>/)?.[0];
+const teacherWorkflow=teacherSource.match(/<section[^>]*avx-teaching-workflow[^>]*>[\s\S]*?<\/section>/)?.[0];
+const adminHero=adminSource.match(/<header[^>]*avx-operations-header[^>]*>[\s\S]*?<\/header>/)?.[0];
+assert.ok(teacherHero&&teacherWorkflow&&adminHero,'Use actual teaching and school operations headers');
+for(const source of [studentSource,teacherSource,adminSource])assert.ok(!source.includes('js/core/home-activity.mjs'),'Signed-in Home must not load illustrative activity theater');
+assert.match(teacherWorkflow,/<li data-school-teacher-only class="hidden"><a href="class-record.html"/);
+assert.match(teacherSource,/<a data-school-teacher-only class="hidden" href="school-gradebook.html\?view=results"/);
+assert.match(adminHero,/id="sa-school-picker"/);
+assert.match(adminHero,/id="adminRefresh"/);
+const fixture=role=>`<!doctype html><html lang="en"><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/home-experience.css"><link rel="stylesheet" href="/css/home-motion.css"><link rel="stylesheet" href="/css/experience-mode.css"><style>.hidden,[hidden]{display:none!important}</style></head><body><main data-home-experience="${role}" class="${['student','teacher'].includes(role)?'av-home av-home-motion':''}" style="max-width:1100px;margin:auto;padding:1rem">${role==='student'?studentHero+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>'+studentTools:role==='teacher'?teacherHero+teacherWorkflow+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>':role==='admin'?adminHero+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>':'<header class="av-home-hero"><p>Canonical '+role+' home</p><h1>One home. One navigation.</h1><p>Operational work starts on this page.</p></header><section id="real-dashboard"><h2>Operational dashboard fixture</h2><p>This is visible without crossing a second homepage.</p></section>'}</main>${['student','teacher'].includes(role)?'<script type="module" src="/js/core/home-experience.mjs"></script>':''}<script type="module" src="/js/core/experience-mode.mjs"></script></body></html>`;
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
   if(pathname.startsWith('/__role/')){
@@ -112,6 +123,18 @@ try{
       assert.equal(await page.locator('.avx-role-runway').count(),0,'separate signed-in runway must not return');
       assert.equal(await page.locator('.avx-dashboard-entry').count(),0,'dashboard continuation gate must not return');
       assert.equal(await page.locator('#real-dashboard').isVisible(),true,'operational dashboard must already be on the canonical Home');
+      if(role==='teacher'){
+        const workflow=page.locator('.avx-teaching-workflow');
+        assert.equal(await workflow.isVisible(),true);
+        assert.equal(await workflow.locator('a[href="class-record.html"]').isVisible(),false);
+        assert.equal(await page.locator('.av-experience-board').count(),0);
+        assert.equal(await workflow.locator('a[href="assessment-studio.html"]').isVisible(),true);
+      }
+      if(role==='admin'){
+        assert.equal(await page.locator('#adminRefresh').isVisible(),true);
+        assert.equal(await page.locator('#sa-school-picker').isVisible(),false);
+        assert.equal(await page.locator('.avx-canonical-guide').count(),0);
+      }
       if(role==='student'){
         const tools=page.locator('.avx-world-destinations');
         const destinations=tools.locator('[data-world-destination]');
