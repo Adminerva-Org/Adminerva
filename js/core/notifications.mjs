@@ -316,5 +316,14 @@ export function mountNotificationCenter(){
   document.addEventListener("adminerva-push-preferences",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   window.addEventListener("storage",event=>{if(event.key===settingsKey()){state.muted=restorePreferences();render();}});
   setInterval(()=>{void refreshReleases();},5*60*1000);
+  if(["android","ios"].includes(window.adminervaClient?.kind)&&typeof window.adminervaClient?.setNotificationBadge==="function"){
+    const projectBadge=()=>{
+      if(document.visibilityState!=="visible"||!roleReady)return;
+      publishNativeUnreadBadge({native:window.adminervaClient,uid:state.user?.uid,currentUid:auth.currentUser?.uid,count:unreadNotificationCount(collectionItems(),state.muted,state.read)});
+    };
+    window.addEventListener("adminerva-native-workspace-visible",projectBadge);
+    document.addEventListener("visibilitychange",projectBadge);
+    if(window.adminervaClient.kind==="android")setInterval(projectBadge,60000);
+  }
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void refreshReleases();});
 }

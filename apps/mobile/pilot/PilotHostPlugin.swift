@@ -16,14 +16,16 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "testGrantBridge", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "redeemSchoolSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelSchoolAdmission", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openPilotTestFlight", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "openPilotTestFlight", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "configureUnreadBadge", returnType: CAPPluginReturnPromise)
     ]
 
     @objc public func capabilities(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let supported: Bool
             if #available(iOS 17.0, *) { supported = true } else { supported = false }
-            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight])
+            call.resolve(["platform": "ios", "protocol": 1, "profileSupported": supported, "privateSessionReady": SchoolPilotBuild.enabled && supported, "testFlightEnabled": SchoolPilotBuild.enabled && SchoolPilotBuild.testflight, "nativeBadgeSupported": SchoolPilotBuild.enabled && supported])
+            if SchoolPilotBuild.enabled, #available(iOS 17.0, *), self.schoolOwner == nil { _ = MobileUnreadBadge.shared.set(0) }
         }
     }
 
@@ -102,6 +104,19 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Private session host is not enabled"); return
             }
             owner.cancelAdmission(call)
+        }
+    }
+
+    @objc public func configureUnreadBadge(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard SchoolPilotBuild.enabled, #available(iOS 17.0, *), !self.schoolBusy, self.isolationProbe == nil else {
+                call.reject("Finish school activity before changing badge permission"); return
+            }
+            MobileUnreadBadge.shared.request { granted in
+                if granted { call.resolve(["opened": true]); return }
+                guard let url = URL(string: UIApplication.openSettingsURLString) else { call.resolve(["opened": false]); return }
+                UIApplication.shared.open(url, options: [:]) { opened in call.resolve(["opened": opened]) }
+            }
         }
     }
 

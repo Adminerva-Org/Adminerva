@@ -34,6 +34,21 @@ async function main(){
   }
  });
  notice.textContent="Restricted school pilot. Only approved test accounts may sign in.";
+ if(info.nativeBadgeSupported===true){
+  const badge=document.querySelector("#pilot-badge"),status=document.querySelector("#pilot-badge-status");
+  badge.hidden=false;
+  badge.addEventListener("click",async()=>{
+   if(root.inert||!["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state)){
+    status.textContent="Finish or cancel sign-in first.";return;
+   }
+   badge.disabled=true;
+   try{
+    const result=await host.configureUnreadBadge();
+    status.textContent=result?.opened===true?"Allow badges in your device notification settings.":"Badge permission unavailable.";
+   }catch{status.textContent="Badge settings unavailable.";}
+   finally{badge.disabled=false;}
+  });
+ }
  if(kind==="ios"&&info.testFlightEnabled===true){
   const button=document.querySelector("#pilot-update"),status=document.querySelector("#pilot-update-status");
   button.hidden=false;button.textContent="TestFlight updates";

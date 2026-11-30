@@ -17,9 +17,10 @@
  const android=window.AdminervaGrantTransport,ios=window.webkit?.messageHandlers?.AdminervaGrantTransport;
  const transport=config.kind==="android"?android:ios;
  if(typeof transport?.postMessage!=="function")return;
- function send(action,uid){
+ function send(action,uid,count){
   const id=String(++nextId);
   const request={action,uid:uid||"",id};
+  if(action==="badge")request.count=count;
   const run=()=>new Promise((resolve,reject)=>{
    let done=false;
    const finish=(value,error)=>{
@@ -53,6 +54,12 @@
    }).catch(error=>{closePromise=null;throw error;});
    return closePromise;
   }};
+ if(!atBootstrap&&config.badge==="true"&&config.channel!=="engineering-test"){
+  api.setNotificationBadge=async(uid,count)=>{
+   if(closed||uid!==config.uid||!Number.isSafeInteger(count)||count<0||count>99)return false;
+   return (await send("badge",uid,count))?.accepted===true;
+  };
+ }
  if(atBootstrap){
   api.consumeSignInGrant=async()=>{
    if(closed||consumed)return null;

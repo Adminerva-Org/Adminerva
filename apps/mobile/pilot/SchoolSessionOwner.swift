@@ -119,9 +119,13 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             guard let self, self.generation == attempt else { return }
             self.close()
         }
+        bridge.badgeSink = { [weak self] count in
+            guard let self, self.generation == attempt, self.active else { return false }
+            return MobileUnreadBadge.shared.set(count)
+        }
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "AdminervaGrantTransport")
         let script = try MobileBridgeScript.make(["kind": "ios", "channel": "restricted-pilot", "version": SchoolPilotBuild.version,
-            "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
+            "badge": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.isInspectable = false
@@ -196,6 +200,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             spinner?.removeFromSuperview(); spinner = nil
             overlay?.viewWithTag(7814)?.removeFromSuperview()
             webView.isHidden = false
+            webView.evaluateJavaScript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))", completionHandler: nil)
             if let call = pending { pending = nil; resolve(call, "authorized", admitted: true) }
         }
     }
@@ -217,6 +222,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     }
     private func close() {
         generation &+= 1
+        _ = MobileUnreadBadge.shared.set(0)
         task?.cancel(); task = nil; session?.invalidateAndCancel(); session = nil
         deadline?.cancel(); deadline = nil
         let wasActive = active; active = false

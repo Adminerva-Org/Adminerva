@@ -267,3 +267,20 @@ test("internal TestFlight upload is explicit, private and bound to the verified 
  assert.match(entry,/info.testFlightEnabled===true/);
  assert.match(entry,/Finish or cancel sign-in before updating/);
 });
+
+test("mobile count-only badge sinks require confirmed workspace, exact UID and live owner",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const java=read("MobileGrantBridge.java"),swift=read("MobileGrantBridge.swift");
+ assert.match(java,/inWorkspace && badgeSink!=null && uid.equals/);
+ assert.match(swift,/case "badge":[\s\S]{0,180}!atBootstrap, confirmed, request\["uid"\]/);
+ assert.match(read("SchoolSessionOwner.java"),/generation==attempt && active && MobileUnreadBadge.set/);
+ assert.match(read("SchoolSessionOwner.java"),/MobileUnreadBadge.clear\(activity\)/);
+ assert.match(read("SchoolSessionOwner.swift"),/self.generation == attempt, self.active/);
+ assert.match(read("SchoolSessionOwner.swift"),/MobileUnreadBadge.shared.set\(0\)/);
+ assert.match(read("MobileUnreadBadge.java"),/Notification.VISIBILITY_SECRET/);
+ assert.match(read("MobileUnreadBadge.java"),/setTimeoutAfter\(120000\)/);
+ assert.match(read("MobileUnreadBadge.swift"),/requestAuthorization\(options: \[.badge\]/);
+ assert.match(read("MobileUnreadBadge.swift"),/self.revision != sent/);
+ assert.match(read("wire-native-pilot.mjs"),/POST_NOTIFICATIONS/);
+ assert.match(read("school-entry.mjs"),/info.nativeBadgeSupported===true/);
+});

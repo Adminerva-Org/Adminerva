@@ -1,3 +1,4 @@
+import CoreFoundation
 
 // Origin- and main-frame-scoped one-use grant transport.
 // Engineering builds use only synthetic fixtures in a hidden isolated WebView.
@@ -9,6 +10,7 @@ private final class MobileGrantBridge: NSObject, WKScriptMessageHandlerWithReply
     private let uid: String
     private let deadline: TimeInterval
     private var grant: String?
+    var badgeSink: ((Int) -> Bool)?
     private var consumed = false
     private(set) var confirmed = false
     private(set) var closed = false
@@ -39,7 +41,7 @@ private final class MobileGrantBridge: NSObject, WKScriptMessageHandlerWithReply
     func allowsNavigation(_ address: URL) -> Bool {
         return !closed && (confirmed ? allowsWorkspace(address) : address == bootstrap)
     }
-    func invalidate() { closed = true; grant = nil }
+    func invalidate() { closed = true; grant = nil; badgeSink = nil }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         let frame = message.frameInfo
         guard !closed, let view, message.webView === view, frame.isMainFrame,
@@ -51,13 +53,19 @@ private final class MobileGrantBridge: NSObject, WKScriptMessageHandlerWithReply
         }
         let atBootstrap = address == bootstrap
         guard atBootstrap || (confirmed && allowsWorkspace(address)),
-              atBootstrap || action == "revoke" else { replyHandler([String: Any](), nil); return }
+              atBootstrap || action == "revoke" || action == "badge" else { replyHandler([String: Any](), nil); return }
         if !confirmed && ProcessInfo.processInfo.systemUptime >= deadline {
             invalidate(); replyHandler([String: Any](), nil)
             DispatchQueue.main.async(execute: onClose); return
         }
         var result: [String: Any] = [:]
         switch action {
+        case "badge":
+            if !atBootstrap, confirmed, request["uid"] as? String == uid,
+               let number = request["count"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+               let count = request["count"] as? Int, (0...99).contains(count), let badgeSink {
+                result["accepted"] = badgeSink(count)
+            }
         case "describe":
             result["uid"] = uid
         case "consume":

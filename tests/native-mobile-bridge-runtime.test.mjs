@@ -5,7 +5,7 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../apps/mobile/pilot/mobile-bridge-runtime.js",import.meta.url),"utf8");
 const root="https://adminerva-org.github.io/Adminerva/";
 const uid="verified-uid",token="synthetic-grant-".repeat(4);
-function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",respond}={}){
+function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",respond}={}){
  const calls=[],window={};
  const reply=request=>{calls.push(request);return respond?respond(request):request.action==="consume"?{uid,customToken:token}:{accepted:true};};
  const transport={postMessage(raw){const request=JSON.parse(raw);queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({id:"stale",accepted:false})}));queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({...reply(request),id:request.id})}));}};
@@ -14,7 +14,7 @@ function load({kind="android",page="mobile-session.html",frame=true,origin="http
  else window.webkit={messageHandlers:{AdminervaGrantTransport:{postMessage:async request=>reply(request)}}};
  const location=new URL(root+page);
  const context=vm.createContext({window,location,setTimeout,clearTimeout});
- vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
+ vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
  return {api:window.adminervaClient,calls};
 }
 test("both native document adapters expose a transient one-use grant only on the bootstrap",async()=>{
@@ -51,4 +51,18 @@ test("failed revocation can be retried without reopening credential consumption"
  assert.equal(await api.consumeSignInGrant(),null);
  assert.equal(await api.reportSignedOut(),true);
  assert.equal(count,2);
+});
+
+test("count-only badge messages are available only in a configured private workspace",async()=>{
+ for(const kind of ["android","ios"]){
+  assert.equal(load({kind,badge:"true"}).api.setNotificationBadge,undefined);
+  assert.equal(load({kind,page:"student-home.html",channel:"engineering-test",badge:"true"}).api.setNotificationBadge,undefined);
+  const {api,calls}=load({kind,page:"student-home.html",badge:"true"});
+  assert.equal(await api.setNotificationBadge("other",7),false);
+  for(const value of [-1,100,1.5,"2",true])assert.equal(await api.setNotificationBadge(uid,value),false);
+  assert.equal(await api.setNotificationBadge(uid,7),true);
+  assert.deepEqual(calls.map(({action,uid,count})=>({action,uid,count})),[{action:"badge",uid,count:7}]);
+  await api.reportSignedOut();
+  assert.equal(await api.setNotificationBadge(uid,4),false);
+ }
 });

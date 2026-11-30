@@ -39,6 +39,16 @@ public class PilotHostPlugin extends Plugin {
         PilotUpdateReceiver.paused(getActivity());
         super.handleOnPause();
     }
+    @PluginMethod public void configureUnreadBadge(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(!SchoolPilotBuild.ENABLED||updateBlocked()||probeBusy||(schoolSession!=null&&schoolSession.isBusy())){
+                call.reject("Finish school activity before changing badge permission");return;
+            }
+            JSObject result=new JSObject();
+            result.put("opened",MobileUnreadBadge.request(getActivity()));
+            call.resolve(result);
+        });
+    }
     @PluginMethod public void pilotUpdateStatus(PluginCall call){
         getActivity().runOnUiThread(()->{
             JSObject result=new JSObject();
@@ -84,6 +94,8 @@ public class PilotHostPlugin extends Plugin {
             result.put("profileSupported", WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE));
             result.put("privateSessionReady", SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported());
             result.put("pilotUpdateEnabled", AndroidPilotUpdate.enabled());
+            result.put("nativeBadgeSupported", MobileUnreadBadge.supported());
+            if(schoolSession==null)MobileUnreadBadge.clear(getActivity());
             call.resolve(result);
         });
     }

@@ -126,6 +126,8 @@ final class SchoolSessionOwner {
         grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> { if (generation == attempt) close("unavailable"); });
         JSONObject config = new JSONObject();
         config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", "0.2.0");
+        grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
+        config.put("badge", "true");
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
         view.setWebChromeClient(new WebChromeClient() {
@@ -155,6 +157,7 @@ final class SchoolSessionOwner {
                         if (content != null && content.getChildCount() > 1) content.removeViewAt(1);
                     }
                     view.setVisibility(View.VISIBLE);
+                    view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))",null);
                     PluginCall call = pending; pending = null;
                     if (call != null) resolve(call, "authorized", true);
                 }
@@ -212,6 +215,7 @@ final class SchoolSessionOwner {
     }
     void close(String state) {
         ++generation;
+        MobileUnreadBadge.clear(activity);
         if (deadline != null) ui.removeCallbacks(deadline);
         deadline = null;
         boolean wasActive = active; active = false;

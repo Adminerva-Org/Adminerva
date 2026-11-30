@@ -19,6 +19,9 @@ final class MobileGrantBridge {
     private final long deadline;
     private final Closed onClose;
     private String grant;
+    interface BadgeSink { boolean set(int count); }
+    private BadgeSink badgeSink;
+    void attachBadge(BadgeSink sink){badgeSink=sink;}
     private boolean consumed, confirmed, closed;
 
     MobileGrantBridge(WebView view, String origin, String bootstrap, String uid,
@@ -71,7 +74,13 @@ final class MobileGrantBridge {
             return result;
         }
         String action = request.optString("action", "");
-        if (!atBootstrap && !"revoke".equals(action)) return result;
+        if (!atBootstrap && !"revoke".equals(action) && !"badge".equals(action)) return result;
+        if ("badge".equals(action)) {
+            Object raw=request.opt("count");
+            if(inWorkspace && badgeSink!=null && uid.equals(request.optString("uid")) && raw instanceof Integer && (Integer)raw>=0 && (Integer)raw<=99)
+                result.put("accepted",badgeSink.set((Integer)raw));
+            return result;
+        }
         if ("describe".equals(action)) {
             result.put("uid", uid);
         } else if ("consume".equals(action) && !consumed && !confirmed && grant != null) {
@@ -106,7 +115,7 @@ final class MobileGrantBridge {
     boolean allowsNavigation(String address) {
         return !closed && (confirmed ? allowsWorkspace(address) : bootstrap.equals(address));
     }
-    void invalidate() { closed = true; grant = null; }
+    void invalidate() { closed = true; grant = null; badgeSink=null; }
     private void revoke() {
         invalidate();
         // Owner must conceal and destroy the view; do not delete the profile.
