@@ -114,3 +114,16 @@ html[data-motion="reduce"]::view-transition-old(root),
 html[data-motion="reduce"]::view-transition-new(root),
 html[data-adminerva-reduce-motion="true"]::view-transition-old(root),
 html[data-adminerva-reduce-motion="true"]::view-transition-new(root) {animation:none!important}
+
+
+/* Quick Mode is static, including any reveal already scheduled by Home. */
+html[data-adminerva-experience="quick"] .av-home-motion .av-motion-reveal{
+  opacity:1!important;transform:none!important;animation:none!important;
+}
+html[data-adminerva-experience="quick"] .av-home-motion *,
+html[data-adminerva-experience="quick"] .av-home-motion *::before,
+html[data-adminerva-experience="quick"] .av-home-motion *::after{
+  animation:none!important;transition:none!important;
+}
+html[data-adminerva-experience="quick"]::view-transition-old(root),
+html[data-adminerva-experience="quick"]::view-transition-new(root){animation:none!important}
