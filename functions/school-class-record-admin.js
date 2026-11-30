@@ -387,11 +387,14 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       if(input.action==="preview_legacy_custody")return cached?{...preview,matchedPersonIds:[...verifiedPeople],matchedLegacyIds:validStudentIds}:preview;
       if(!preview.eligible)
         deny("failed-precondition",!scoreBasis?"Original score maximum is missing, inconsistent or invalid. Verify it from original records before approving.":"Verify original roster identities AND at least one assessment-specific student submission or saved original grade before approving custody.");
-      const reason=String(input.reason||"").trim();
-      if(reason.length<30||reason.length>1000)
-        deny("invalid-argument","Document the original teacher and section custody proof (30–1000 characters).");
-      if(input.confirmTitle!==preview.originalTitle)
-        deny("failed-precondition","Confirm the exact original assessment title before delegating custody.");
+      // The selected action is the administrator's approval. All custody
+      // evidence is server-verified; demanding a repeated title and an
+      // administrator-written explanation does not strengthen provenance.
+      // Keep a useful, deterministic audit reason derived from source facts.
+      const reason="Verified historical source "+assessmentId+" for official class "+offeringId+
+        "; original owner "+String(originalOwnerUid(data)||"unrecorded")+
+        "; "+verifiedPeople.size+" of "+roster.length+" learners matched"+
+        "; "+sourceProof.size+" matching source records; original grades unchanged.";
       await db.runTransaction(async tx=>{
         const [current,task,classRecord,appointment,member,approver,priorCustody,freshGrades]=await Promise.all([
           tx.get(grantRef),tx.get(originalRef),tx.get(offeringRef),
