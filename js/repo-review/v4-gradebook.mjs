@@ -566,7 +566,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           button.classList.add("opacity-60","cursor-not-allowed");
         }
         const manualOption=manualOptions.get(row.officialPersonId);
-        const useManual=manualOption?.canEnter&&(row.rosterOnly||grade?.historicalManual||!row.gradeStatus&&!row.hasSubmission&&!row.manualCheckpointGradeable&&!row.checkpointGradeable&&!row.activityEditable&&!row.gradeException&&!row.evidenceException);
+        const useManual=manualOption?.canEnter&&(row.rosterOnly||!row.gradeStatus&&!row.hasSubmission&&!row.manualCheckpointGradeable&&!row.checkpointGradeable&&!row.activityEditable&&!row.gradeException&&!row.evidenceException);
         if(row.rosterOnly&&!useManual){button.disabled=true;button.textContent="No reviewable record";button.title="No original work or eligible manual score path. Verify the linked Class Record.";button.classList.add("opacity-60","cursor-not-allowed");}
         if(useManual){button.disabled=false;button.textContent=manualOption.score===null?"Enter manual score":"Edit manual score";}
         const normalized=task.submissionSource==="github"?
