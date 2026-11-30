@@ -252,3 +252,19 @@ test("issued teacher-owned pre-V4 source needs independent verified grade/roster
  assert.equal(validCustody(grant,{...scope,task:{...source,ownerUID:"another-owner"}}),false);
  assert.equal(validCustody(grant,{...scope,schoolId:"another-school"}),false);
 });
+
+test("historical custody preview and approval use the canonical Class Record lead without duplicating a teacher assignment",()=>{
+ const {readFileSync}=require("node:fs");
+ const admin=readFileSync("functions/school-class-record-admin.js","utf8");
+ const custody=readFileSync("functions/school-legacy-custody.js","utf8");
+ const classRecord=readFileSync("functions/school-class-record.js","utf8");
+ const ui=readFileSync("js/school-admin/class-record-oversight.mjs","utf8");
+ assert.match(admin,/historicalTeacherLead\(\{db,schoolId:ctx\.schoolId,offeringId,offering:classData\}\)/);
+ assert.match(admin,/historicalTeacherLead\(\{db,schoolId:ctx\.schoolId,offeringId,offering:classRecord\.data\(\),tx\}\)/);
+ assert.match(admin,/selectedSnapshot=\{id:anchorId,data:/);
+ assert.doesNotMatch(admin,/classRecord\.data\(\)\.primaryTeacherUid!==teacherUid/);
+ assert.match(custody,/teachingLead\(offering\.primaryTeacherUid,active\.map/);
+ assert.match(classRecord,/resolveClassLead\(offering,activeTeacherUids\)/);
+ assert.match(ui,/originalSearchStatus\.textContent="Original assessment verified/);
+ assert.match(ui,/el\("cro-legacy-find-classes"\)\.click\(\)/);
+});
