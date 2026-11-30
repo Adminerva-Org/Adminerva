@@ -1,0 +1,29 @@
+/* Application state illustrations — presentation only, bound to explicit
+   caller states. Text remains the source of meaning in either mode. */
+html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden]){
+  display:flex;align-items:center;gap:.55rem;min-width:0;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{
+  content:"";display:block;flex:0 0 32px;width:32px;height:32px;
+  background:var(--av-state-art,none) center/contain no-repeat;
+  pointer-events:none;transition:none!important;animation:none!important;
+}
+[data-av-state="loading"]{--av-state-art:url("../assets/immersive/states/loading.svg")}
+[data-av-state="empty"]{--av-state-art:url("../assets/immersive/states/empty.svg")}
+[data-av-state="ready"]{--av-state-art:url("../assets/immersive/states/ready.svg")}
+[data-av-state="attention"]{--av-state-art:url("../assets/immersive/states/attention.svg")}
+[data-av-state="error"]{--av-state-art:url("../assets/immersive/states/error.svg")}
+[data-av-state="saving"]{--av-state-art:url("../assets/immersive/states/saving.svg")}
+[data-av-state="saved"]{--av-state-art:url("../assets/immersive/states/saved.svg")}
+[data-av-state="offline"]{--av-state-art:url("../assets/immersive/states/offline.svg")}
+[data-av-state="maintenance"]{--av-state-art:url("../assets/immersive/states/maintenance.svg")}
+@media(forced-colors:active){
+  html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{display:none}
+}
+
+
+
+/* Opt-in status lines only; no art on forms, editors or submission controls. */
+html[data-adminerva-experience="full"] [data-workspace-state][data-av-state]:not([hidden]){display:flex;align-items:center;gap:.45rem;min-width:0;overflow-wrap:anywhere}
+html[data-adminerva-experience="full"] [data-workspace-state][data-av-state]:not([hidden])::before{content:"";display:block;flex:0 0 20px;width:20px;height:20px;background:var(--av-state-art,none) center/contain no-repeat;pointer-events:none;transition:none!important;animation:none!important}
+@media(max-width:479px),(max-height:480px),print,(forced-colors:active){html[data-adminerva-experience="full"] [data-workspace-state][data-av-state]:not([hidden])::before{display:none}}

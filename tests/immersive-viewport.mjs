@@ -47,7 +47,7 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
   assert.ok(main,'Use actual internal main markup: '+kind);
   const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/adminerva-owl.png" alt=""><span class="games-orb one"></span></div></header></main>':main;
-  internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
+  internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><link rel="stylesheet" href="/css/application-state.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
 const teacherInternalPages=new Map();
 for(const [kind,file,artKey=kind] of [['classroom','teacher-classroom.html'],['lesson-planner','lesson-planner.html'],['assessment-studio','assessment-studio.html'],['submissions','submissions.html'],['evidence-review','repofetch.html'],['schedule','schedule.html'],['admin-profile','school-profile.html','school-profile'],['admin-configuration','school-academic-configuration.html','academic-configuration'],['admin-classes','school-classes.html','schedule'],['admin-attendance','school-attendance.html','attendance'],['admin-grading','school-grading-schemes.html','class-record'],['admin-structure','school-academic-structure.html','academic-configuration'],['admin-records','school-class-records.html','class-record']]){
@@ -168,6 +168,8 @@ try{
     assert.ok(Math.abs(before.width-poseBox.width)<=1&&Math.abs(before.height-poseBox.height)<=1,'Pose reuses original guide dimensions');
     await motionPage.locator('[data-world-destination="classroom"]').hover();
     await motionPage.waitForFunction(()=>document.querySelector('.avx-guide-launcher')?.dataset.guidePose==='point');
+    await motionPage.locator('[data-world-destination="practice"]').hover();
+    await motionPage.waitForFunction(()=>document.querySelector('.avx-guide-launcher')?.dataset.guidePose==='study');
     await motionPage.evaluate(()=>document.documentElement.dataset.motion='reduce');
     await motionPage.waitForFunction(()=>!document.querySelector('.avx-guide-launcher')?.dataset.guidePose);
     assert.equal(await original.isVisible(),true);
@@ -225,6 +227,17 @@ try{
           assert.equal(await primary.isVisible(),true,kind+' must retain its action');
           assert.ok((await primary.boundingBox()).height>=44,kind+' action target');
           assert.equal(await page.locator('.avx-view-trigger').count(),0,'No duplicate preference dialog');
+          if(kind==='assignments'){
+            const status=page.locator('#v4AssignmentsStatus');
+            // The verified panel is normally hidden until school admission; fixture only.
+            await status.evaluate(n=>{let parent=n.parentElement;while(parent&&parent!==document.body){parent.hidden=false;parent.classList.remove('hidden');parent=parent.parentElement;}});
+            for(const state of ['loading','empty','attention','ready','error']){
+              await status.evaluate(async(n,state)=>{const {setApplicationState}=await import('/js/core/application-state.mjs');setApplicationState(n,state,state);},state);
+              assert.equal(await status.textContent(),state);
+              if(mode==='full'&&width===1280)await page.waitForFunction(state=>getComputedStyle(document.getElementById('v4AssignmentsStatus'),'::before').backgroundImage.includes('/states/'+state+'.svg'),state);
+              else assert.ok(await status.evaluate(n=>{const css=getComputedStyle(n,'::before');return css.display==='none'||css.content==='none'||css.content==='normal';}));
+            }
+          }
           if(kind==='practice'){
             if(mode==='quick')assert.equal(await page.locator('.games-hero-art').isVisible(),false);
             assert.equal(await page.locator('.games-orb').isVisible(),false);

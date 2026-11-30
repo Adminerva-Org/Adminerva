@@ -197,7 +197,7 @@ if(role==='guest'){
         guideLauncher.dataset.guidePose=desiredPose;
       };
       const updateGuidePose=()=>{
-        desiredPose=canPose()?(guideFocused?'focus':guideHovered?'welcome':hero.dataset.worldFocus?'point':''):'';
+        desiredPose=canPose()?(guideFocused?'focus':guideHovered?'welcome':hero.dataset.worldFocus==='practice'?'study':hero.dataset.worldFocus?'point':''):'';
         if(!desiredPose){clearPose();return;}
         if(!poses.has(desiredPose)){
           const pose=new Image(384,384);

@@ -2,7 +2,8 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {GithubAuthProvider,linkWithPopup,reauthenticateWithPopup} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261201-state1";
+import {setApplicationState} from "../core/application-state.mjs";
 import {createGithubEvidenceClient,parseGithubRepository} from "../repo-review/services/github-evidence-client.mjs?v=1.3.0";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
 import {
@@ -135,7 +136,7 @@ if(panel&&list&&status&&schoolHost){
   async function render(scope){
     const generation=++renderGeneration;
     panel.classList.remove("hidden");
-    status.textContent="Loading verified school assignments…";
+    setApplicationState(status,"loading","Loading verified school assignments…");
     list.replaceChildren();
     try{
       const results=await Promise.all([
@@ -154,7 +155,8 @@ if(panel&&list&&status&&schoolHost){
       ).map(item=>item.offeringId));
       if(!subjectName&&subjectId)subjectName=classes.find(item=>item.subjectId===subjectId)?.subject||subjectName;
       if(assignmentSubjectLabel)assignmentSubjectLabel.textContent=subjectName||"All subjects";
-      const allTasks=results[0].assignments||[];
+      if(!Array.isArray(results[0]?.assignments))throw new Error("Assignment list unavailable");
+      const allTasks=results[0].assignments;
       const tasks=(subjectId||offeringId||subjectName)?allTasks.filter(task=>allowedOfferings.has(task.offeringId)):allTasks;
       const grades=new Map((results[1].grades||[]).map(item=>[item.taskId,item]));
       const statuses=new Map();
@@ -170,13 +172,13 @@ if(panel&&list&&status&&schoolHost){
       await Promise.all(Array.from({length:Math.min(5,tasks.length)},worker));
       if(generation!==renderGeneration)return;
       if(!tasks.length){
-        status.textContent="No verified school assignments are currently deployed"+(subjectName?" for "+subjectName:"")+".";
+        setApplicationState(status,"empty","No verified school assignments are currently deployed"+(subjectName?" for "+subjectName:"")+".");
         list.append(node("div","rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600",
           "No other active verified-school tasks are available in this school."));
         return;
       }
       const unavailable=[...statuses.values()].filter(row=>row?.error).length;
-      status.textContent=tasks.length+" verified school assignment"+(tasks.length===1?"":"s")+" loaded"+(subjectName?" for "+subjectName:"")+"."+(unavailable?" "+unavailable+" submission status(es) unavailable. Refresh before submitting.":"")+(results[1].error?" Published grades temporarily unavailable.":"");
+      setApplicationState(status,unavailable||results[1].error?"attention":"ready",tasks.length+" verified school assignment"+(tasks.length===1?"":"s")+" loaded"+(subjectName?" for "+subjectName:"")+"."+(unavailable?" "+unavailable+" submission status(es) unavailable. Refresh before submitting.":"")+(results[1].error?" Published grades temporarily unavailable.":""));
       for(const task of tasks){
         const submission=statuses.get(task.taskId),grade=grades.get(task.taskId);
         const state=assignmentState(task,submission,grade);
@@ -289,7 +291,7 @@ if(panel&&list&&status&&schoolHost){
       }
     }catch(error){
       if(generation!==renderGeneration)return;
-      status.textContent="Verified school assignments are temporarily unavailable: "+(error?.message||"retry later");
+      setApplicationState(status,"error","Verified school assignments are temporarily unavailable: "+(error?.message||"retry later"));
       list.append(node("p","text-xs text-slate-500",
         "No school assignment data was changed. Retry when the verified-school service is available."));
     }
@@ -908,14 +910,14 @@ if(panel&&list&&status&&schoolHost){
       onBeforeChange:async()=>{
         if(githubBusy||generalBusy||ghDialog.open||generalDialog.open)throw Error("Close the open assessment editor before switching schools.");
         renderGeneration++;list.replaceChildren();
-        status.textContent="Switching verified school…";
+        setApplicationState(status,"loading","Switching verified school…");
       }
     });
     try{
       const state=await picker.load();
       if(state?.state==="choose_school"){
         panel.classList.remove("hidden");
-        status.textContent="Choose your active school to load verified assignments.";
+        setApplicationState(status,"attention","Choose your active school to load verified assignments.");
       }
     }catch(error){
       console.warn("Verified school assignment panel unavailable:",error?.message||error);

@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261201-state1";
+import {setApplicationState} from "../core/application-state.mjs";
 
 const functions=getFunctions(app,"asia-southeast1");
 const analyticsApi=httpsCallable(functions,"schoolTeacherAnalytics");
@@ -24,7 +25,7 @@ function syncOfferingUrl(offeringId){
   if(offeringId)url.searchParams.set("offeringId",offeringId);else url.searchParams.delete("offeringId");
   history.replaceState(null,"",url.pathname+(url.search?url.search:"")+url.hash);
 }
-function say(message,error=false){el("teacherClassroomStatus").textContent=message;el("teacherClassroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
+function say(message,error=false,state=error?"error":"ready"){setApplicationState(el("teacherClassroomStatus"),state,message);el("teacherClassroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
 function readComposer(){const data={};for(const name of fields){const field=el("teacherClassroom"+name);data[name.toLowerCase()]=name==="Pinned"?field.checked:field.value;}return data;}
 function fillComposer(data={}){for(const name of fields){const field=el("teacherClassroom"+name),value=data[name.toLowerCase()];if(name==="Pinned")field.checked=Boolean(value);else field.value=value??(name==="Kind"?"announcement":"");}}
 function draftKey(id){return "adminerva:classroom-draft:"+auth.currentUser?.uid+":"+picker?.scope.current?.schoolId+":"+id;}
@@ -424,23 +425,23 @@ async function loadPosts(){
 async function refresh(){
   if(!picker?.scope.current||busy)return;
   if(editing&&!confirm("Discard unsaved post edits and reload the classroom?"))return;
-  keepDraft();editing=null;setBusy(true);say("Loading your assigned classrooms…");
+  keepDraft();editing=null;setBusy(true);say("Loading your assigned classrooms…",false,"loading");
   try{
     const result=await scoped(analyticsApi,"scope");offerings=result.offerings||[];const previous=select.value;select.replaceChildren();
     for(const item of offerings)select.add(new Option(label(item),item.offeringId));
     if(offerings.some(item=>item.offeringId===previous))select.value=previous;
     else if(initialOfferingId&&offerings.some(item=>item.offeringId===initialOfferingId))select.value=initialOfferingId;
-    if(!offerings.length){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();say("No active class is assigned to this teacher account.",true);return;}
+    if(!offerings.length){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();say("No active class is assigned to this teacher account.",true,"empty");return;}
     syncOfferingUrl(select.value);restoreDraft(select.value);if(await loadPosts())say("Classroom ready for "+label(current())+".");
   }catch(error){loadedOffering="";posts=[];classwork=[];rosterStudents=[];preparationPlans=[];renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();say(error?.message||"Classroom could not load.",true);}
   finally{setBusy(false);}
 }
 async function writeStream(action,details,success,{after=null}={}){
   if(busy||!current()||loadedOffering!==current().offeringId)return false;
-  const id=current().offeringId;setBusy(true);say("Saving classroom change…");
+  const id=current().offeringId;setBusy(true);say("Saving classroom change…",false,"saving");
   try{
     await scoped(streamApi,action,{offeringId:id,...details});if(after)after();
-    const refreshed=await loadPosts();say(success+(refreshed?"":" The change was saved, but the classroom could not refresh. Select Refresh."),!refreshed);return true;
+    const refreshed=await loadPosts();say(success+(refreshed?"":" The change was saved, but the classroom could not refresh. Select Refresh."),!refreshed,refreshed?"saved":"attention");return true;
   }catch(error){say(error?.message||"Classroom change could not be saved. Unsaved composer content was retained.",true);return false;}
   finally{setBusy(false);}
 }
@@ -487,7 +488,7 @@ el("teacherClassroomCancelEdit").addEventListener("click",()=>{if(!busy)restoreD
 select.addEventListener("change",async()=>{
   if(busy){select.value=composerOffering;return;}
   if(editing&&!confirm("Discard unsaved changes to this post?")){select.value=composerOffering;return;}
-  keepDraft();syncOfferingUrl(select.value);restoreDraft(select.value);setBusy(true);say("Loading classroom…");
+  keepDraft();syncOfferingUrl(select.value);restoreDraft(select.value);setBusy(true);say("Loading classroom…",false,"loading");
   try{if(await loadPosts())say("Classroom ready for "+label(current())+".");}finally{setBusy(false);}
 });
 el("teacherClassroomRefresh").addEventListener("click",()=>void refresh());
@@ -498,8 +499,8 @@ picker=createTenantSchoolPicker({host:el("teacherClassroomSchoolSwitcher"),statu
   keepDraft();++epoch;offerings=[];posts=[];classwork=[];rosterStudents=[];loadedOffering="";canPost=false;canComment=false;composerOffering="";
   classworkError="";classworkHealthError="";rosterError="";classworkHealth=new Map();classworkSummary=null;preparationPlans=[];officialMeetings=[];teachingTeam=[];primaryTeacherUid="";primaryNeedsReview=false;mutedPersonIds=new Set();classroomSettings={participationMode:"teacher_only",revision:0};
   syncOfferingUrl("");select.replaceChildren();fillComposer();renderPosts();renderPreparation();renderMaterials();renderClasswork();renderRoster();renderParticipation();renderOfficialSchedule();updateClassLinks();syncControls();
-},onReady:scope=>{if(scope.current?.roles.includes("teacher"))void refresh();else say("Teacher access is required.",true);}});
+},onReady:scope=>{if(scope.current?.roles.includes("teacher"))void refresh();else say("Teacher access is required.",true,"attention");}});
 renderClasswork();renderRoster();renderParticipation();updateClassLinks();syncControls();
 await auth.authStateReady();
-try{const state=await picker.load();if(!auth.currentUser)say("Sign in with a verified teacher account.",true);else if(state?.state==="choose_school")say("Choose the school whose classroom you want to manage.");}
+try{const state=await picker.load();if(!auth.currentUser)say("Sign in with a verified teacher account.",true);else if(state?.state==="choose_school")say("Choose the school whose classroom you want to manage.",false,"attention");}
 catch(error){say(error?.message||"Verified school access is unavailable.",true);}

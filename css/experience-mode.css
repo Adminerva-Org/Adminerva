@@ -1,3 +1,4 @@
+@import url("application-state.css?v=20261201-workspaces1");
 /* Adminerva immersive world reset — one experiential language, no orbit/radar/particle chrome. */
 :root{--avx-deep:#06101d;--avx-deep2:#0a1726;--avx-ink:#eefaf7;--avx-muted:#9bb4bd;--avx-line:rgba(158,226,211,.24);--avx-line-strong:rgba(180,255,222,.54);--avx-mint:#a8ffd5;--avx-sky:#82dfff;--avx-amber:#ffd28a;--avx-violet:#c0a7ff}
 *{box-sizing:border-box}
@@ -1244,30 +1245,6 @@ html[data-adminerva-experience="full"] .avx-campus-shell>.avx-world-destinations
 }
 @media(forced-colors:active){
   html[data-adminerva-experience="full"] .avx-campus-shell>.avx-canonical-art{background-image:none}
-}
-
-
-/* Application state illustrations — presentation only, bound to explicit
-   caller states. Text remains the source of meaning in either mode. */
-html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden]){
-  display:flex;align-items:center;gap:.55rem;min-width:0;overflow-wrap:anywhere;
-}
-html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{
-  content:"";display:block;flex:0 0 32px;width:32px;height:32px;
-  background:var(--av-state-art,none) center/contain no-repeat;
-  pointer-events:none;transition:none!important;animation:none!important;
-}
-[data-av-state="loading"]{--av-state-art:url("../assets/immersive/states/loading.svg")}
-[data-av-state="empty"]{--av-state-art:url("../assets/immersive/states/empty.svg")}
-[data-av-state="ready"]{--av-state-art:url("../assets/immersive/states/ready.svg")}
-[data-av-state="attention"]{--av-state-art:url("../assets/immersive/states/attention.svg")}
-[data-av-state="error"]{--av-state-art:url("../assets/immersive/states/error.svg")}
-[data-av-state="saving"]{--av-state-art:url("../assets/immersive/states/saving.svg")}
-[data-av-state="saved"]{--av-state-art:url("../assets/immersive/states/saved.svg")}
-[data-av-state="offline"]{--av-state-art:url("../assets/immersive/states/offline.svg")}
-[data-av-state="maintenance"]{--av-state-art:url("../assets/immersive/states/maintenance.svg")}
-@media(forced-colors:active){
-  html[data-adminerva-experience="full"] main[data-home-experience] [data-av-state]:not([hidden])::before{display:none}
 }
 
 
