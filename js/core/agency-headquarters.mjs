@@ -1,3 +1,4 @@
+import {leaseState,taskActivity,roleActivity,renderDeliverable} from "./agency-office-view.mjs?v=1";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -12,9 +13,9 @@ const roleName=id=>state.roles.find(r=>r.id===id)?.name||id;
 const errorText=e=>e.code==="functions/not-found"?"Agency backend is not available or the task no longer exists. Refresh after deployment.":e.message||"Request failed. Retry.";
 function view(v){document.querySelector(".ah-grid").dataset.view=v;document.querySelectorAll("[data-view]").forEach(n=>{if(n.tagName==="BUTTON")n.setAttribute("aria-pressed",String(n.dataset.view===v));});}
 async function request(data){const uid=state.uid,epoch=state.epoch;if(!uid||auth.currentUser?.uid!==uid)throw Error("Sign in again.");const result=(await call(data)).data;if(state.uid!==uid||state.epoch!==epoch||auth.currentUser?.uid!==uid)throw Error("Account changed.");return result;}
-async function load(more=false){
+async function load(more=false,quiet=false){
  if(state.busy||!state.uid)return;
- state.busy=true;$("ah-refresh").disabled=true;$("ah-more").disabled=true;status("Loading saved tasks…");
+ state.busy=true;$("ah-refresh").disabled=true;$("ah-more").disabled=true;if(!quiet)status("Loading saved tasks…");
  const epoch=state.epoch;
  try{const result=await request({action:"list",...(more?{cursor:state.next}:{})});
  state.observedAt=result.observedAt||Date.now();state.workerPreflight=result.policy.workerPreflight===true;state.planReview=result.policy.planReview===true;state.runnerFeature=result.policy.connectedRunner===true;state.runner=result.runner||null;$("ah-runner").hidden=!state.runnerFeature;$("ah-runner").textContent=state.runner?.connected?"Disconnect worker":state.runner&&!state.runner.stopped&&state.runner.expiresAt>state.observedAt?"Reset worker connection":"Connect worker";$("ah-runner-state").textContent=state.runnerFeature?(state.runner?.connected?(state.runner.taskId?"Worker connected · assignment pending":"Worker connected · ready"):"Worker offline"):"";$("ah-new-objective").hidden=result.policy.objectiveTemplate!==true;$("ah-provider-setup").hidden=result.policy.chatgptAuthorizationProbe!==true;state.roles=result.roles;state.providers=result.providers||[];state.paused=result.paused===true;state.controlRevision=result.controlRevision||0;state.tasks=more?[...new Map([...state.tasks,...result.tasks].map(t=>[t.id,t])).values()]:result.tasks;state.next=result.nextCursor;
@@ -22,53 +23,78 @@ async function load(more=false){
  state.ready=true;$("ah-workspace").hidden=false;
  $("ah-policy").textContent="PHP 0 additional AI · "+result.openHandoffs+"/"+result.policy.maxOpenHandoffs+" open handoffs · Provider capacity unknown";
  $("ah-pause").textContent=state.paused?"Resume handoffs":"Pause handoffs";$("ah-pause").setAttribute("aria-pressed",String(state.paused));$("ah-pause").title="Pause new handoffs, pairing and review starts; does not stop external sessions."
- render();status("Saved queue refreshed.");
- }catch(e){if(epoch===state.epoch){status(errorText(e)+(state.ready?" Existing view may be stale; refresh before acting.":""));state.ready=false;$("ah-workspace").hidden=true;}}
+ const signature=JSON.stringify([state.tasks.map(t=>[t.id,t.revision,leaseState(t.worker,state.observedAt)]),state.paused,state.runner?.connected,state.runner?.taskId,state.next]);
+ if(!quiet||signature!==state.signature){render();state.signature=signature;}
+ $("ah-last-observed").textContent="Updated "+new Date(state.observedAt).toLocaleTimeString();status("Saved queue refreshed.");
+ }catch(e){if(epoch===state.epoch){status(errorText(e)+(state.ready?" Existing view may be stale; refresh before acting.":""));state.ready=false;$("ah-workspace").hidden=true;state.signature=null;}}
  finally{if(epoch===state.epoch){state.busy=false;$("ah-refresh").disabled=false;$("ah-more").disabled=false;}}
 }
 function sprite(index){
- const ns="http://www.w3.org/2000/svg",s=document.createElementNS(ns,"svg");s.setAttribute("viewBox","0 0 96 72");s.setAttribute("aria-hidden","true");
- const rect=(x,y,w,h,fill)=>{const n=document.createElementNS(ns,"rect");for(const [k,v] of Object.entries({x,y,width:w,height:h,fill}))n.setAttribute(k,v);s.append(n);};
- // Original modular pixel furniture and stationary role character; no third-party art.
- const shirt=["#2c6c8a","#398473","#b66b3c","#405ea2","#8466a4","#8c4c55"][index%6];
- rect(4,55,88,12,"#927b60");rect(12,37,72,8,"#6a4c36");rect(12,45,6,15,"#563b30");rect(78,45,6,15,"#563b30");rect(48,13,32,22,"#253c4b");rect(51,16,26,15,"#86a9b5");rect(54,20,16,2,"#d3e6df");rect(54,25,10,2,"#d3e6df");rect(61,35,7,5,"#253c4b");rect(47,40,28,3,"#e1cfa8");rect(22,15,19,21,"#26394a");rect(24,19,15,15,"#d7a67a");rect(23,15,17,7,"#44342e");rect(26,26,2,2,"#26394a");rect(35,26,2,2,"#26394a");rect(19,36,25,17,shirt);rect(14,39,6,12,shirt);rect(43,39,6,12,shirt);rect(24,53,7,9,"#253c4b");rect(34,53,7,9,"#253c4b");return s;
+ const ns="http://www.w3.org/2000/svg",s=document.createElementNS(ns,"svg");s.setAttribute("viewBox","0 0 144 100");s.setAttribute("aria-hidden","true");
+ const group=(cls,parent=s)=>{const g=document.createElementNS(ns,"g");g.setAttribute("class",cls);parent.append(g);return g;};
+ const rect=(x,y,w,h,fill,parent=s)=>{const n=document.createElementNS(ns,"rect");for(const [k,v] of Object.entries({x,y,width:w,height:h,fill}))n.setAttribute(k,v);parent.append(n);return n;};
+ const palette=[["#346d9b","#c4a478","#435a70"],["#358473","#d2b087","#376e66"],["#b66b3c","#d2b087","#8a6142"],["#405ea2","#c2a17b","#455b85"],["#8466a4","#d2b087","#69577c"],["#8c4c55","#c4a478","#70414b"]][index%6];
+ const [shirt,skin,accent]=palette;
+ rect(0,0,144,100,"#c9bda3");rect(0,0,144,24,"#405966");rect(8,4,36,16,"#9fc9d4");rect(11,7,30,10,"#628fa0");rect(25,5,3,14,"#d6e6df");
+ for(let x=0;x<144;x+=24)rect(x,24,1,76,"#a99b83");
+ for(let y=38;y<100;y+=16)rect(0,y,144,1,"#b4a78e");
+ rect(4,31,13,31,accent);for(let y=35;y<58;y+=7)rect(6,y,9,2,"#e4d5b3");
+ rect(117,27,18,13,"#94795b");rect(120,19,12,10,"#4d865a");rect(124,14,5,11,"#6aa26c");
+ rect(47,49,73,8,"#594737");rect(49,56,5,19,"#594737");rect(113,56,5,19,"#594737");rect(43,44,81,8,"#8d6948");
+ rect(73,20,38,25,"#243846");rect(76,23,32,18,"#82aeb6");rect(88,45,8,4,"#26394a");
+ const screen=group("ah-monitor");rect(78,26,26,3,"#e1ece4",screen);rect(78,32,17,2,accent,screen);rect(78,37,23,2,"#e1ece4",screen);
+ if(index===0||index===4){rect(51,39,16,8,"#e8dcaa");rect(53,41,10,1,"#836e53");}
+ else if(index===1||index===5){rect(48,24,21,18,"#283e46");rect(51,27,15,11,"#80ac91");rect(53,32,11,2,"#dcebe0");}
+ else{rect(51,40,16,5,"#26394a");rect(54,41,10,1,"#aebfc6");}
+ rect(6,84,132,10,"#a78b6d");rect(10,85,30,5,"#c0a88a");rect(104,85,30,5,"#c0a88a");
+ const person=group("ah-person");rect(28,73,20,4,"#94846f",person);
+ const legs=group("ah-legs",person);rect(30,61,7,13,"#304451",legs);rect(40,61,7,13,"#304451",legs);
+ rect(28,71,9,4,"#27323c",legs);rect(40,71,9,4,"#27323c",legs);
+ rect(27,44,23,20,shirt,person);rect(23,46,5,13,shirt,person);const arm=group("ah-arm",person);rect(48,46,7,12,shirt,arm);rect(49,56,5,5,skin,arm);
+ rect(30,28,17,17,skin,person);rect(28,24,21,9,index===4?"#60433a":"#3e3635",person);rect(28,30,3,8,"#3e3635",person);rect(34,36,2,2,"#26394a",person);rect(42,36,2,2,"#26394a",person);
+ const report=group("ah-report",person);rect(49,49,12,14,"#fff2cc",report);rect(51,52,8,1,"#9a865b",report);rect(51,55,8,1,"#9a865b",report);
+ return s;
 }
 function render(){
- const office=$("ah-office");office.replaceChildren();
+ const office=$("ah-office");office.replaceChildren();const observed=state.observedAt||Date.now(),activities=state.roles.map(r=>({role:r,...roleActivity(r.id,state.tasks,observed,state.paused)}));
  for(const department of [...new Set(state.roles.map(r=>r.department))]){
  const room=el("section",undefined,"ah-room");room.dataset.department=department.toLowerCase();room.append(el("h3",department));const stations=el("div",undefined,"ah-stations");
  for(const r of state.roles.filter(x=>x.department===department)){
- const assigned=state.tasks.filter(t=>t.role===r.id&&!["approved","rejected","cancelled"].includes(t.status));
- const b=button("",()=>{state.role=state.role===r.id?null:r.id;state.selected=null;render();view("work");});b.className="ah-station";b.setAttribute("aria-pressed",String(state.role===r.id));
- b.dataset.work=assigned.some(t=>t.status==="review")?"review":assigned.some(t=>t.status==="handed_off"&&workerState(t)==="claimed")?"preflight":assigned.some(t=>t.status==="handed_off")?"prepared":assigned.some(t=>t.status==="blocked")?"blocked":assigned.length?"queued":"idle";
- const claimed=assigned.filter(t=>t.status==="handed_off"&&workerState(t)==="claimed").length;
- b.append(sprite(state.roles.indexOf(r)),el("strong",r.name),el("small",assigned.length+" open · "+assigned.filter(t=>t.status==="handed_off").length+" prepared"+(claimed?" · "+claimed+" worker claimed":"")));stations.append(b);
+ const a=activities.find(a=>a.role.id===r.id);
+ const b=button("",()=>{state.role=state.role===r.id?null:r.id;state.selected=state.role?a.task?.id||null:null;render();view("work");});b.className="ah-station";b.setAttribute("aria-pressed",String(state.role===r.id));b.dataset.work=a.key;
+ const stage=el("div",undefined,"ah-scene");stage.append(sprite(state.roles.indexOf(r)),el("span",a.label,"ah-agent-state"));b.append(stage,el("strong",r.name),el("small",a.task?(a.task.objectiveStep&&a.task.objectiveTitle?a.task.title.replace(a.task.objectiveTitle+" · ",""):a.task.title):"No assignment","ah-agent-task"),el("small",a.detail,"ah-agent-detail"),el("small",a.open+" open · "+a.done+" approved","ah-agent-count"));stations.append(b);
  }room.append(stations);office.append(room);}
- const hall=el("div",undefined,"ah-hall");hall.append(el("strong","ADMINERVA · CENTRAL ATRIUM"),el("small",state.paused?"New handoffs and reviews paused":"Supervised handoff coordination"));office.append(hall);
- const queue=$("ah-tasks");queue.replaceChildren();const filter=$("ah-filter").value;
+ const hall=el("div",undefined,"ah-hall");hall.append(el("strong","EXECUTIVE ATRIUM"),el("small",state.paused?"New starts paused":activities.filter(a=>a.key==="review").length+" departments awaiting decisions"));const desk=el("span","Executive desk","ah-executive-desk");hall.append(desk);office.append(hall);
+ const running=state.tasks.filter(t=>["active","claimed","preflight"].includes(taskActivity(t,state.tasks,observed,state.paused).key)).length,review=state.tasks.filter(t=>t.status==="review").length,blocked=state.tasks.filter(t=>taskActivity(t,state.tasks,observed,state.paused).key==="blocked").length;
+ const totals=$("ah-live-counts");totals.replaceChildren();for(const [label,count] of [["Active leases",running],["Needs decision",review],["Attention",blocked],["Approved",state.tasks.filter(t=>t.status==="approved").length]]){const item=el("div",undefined,"ah-metric");item.append(el("strong",String(count)),el("small",label));totals.append(item);}
+ const feed=$("ah-activity");feed.replaceChildren();const updates=activities.filter(a=>a.task).sort((a,b)=>(b.at||0)-(a.at||0));
+ if(!updates.length)feed.append(el("p","No recorded assignments yet."));
+ for(const a of updates){const row=button("",()=>{state.role=a.role.id;state.selected=a.task.id;render();view("work");});row.className="ah-activity-row";row.dataset.work=a.key;row.append(el("strong",a.role.name+" · "+a.label),el("small",a.detail+(a.at?" · "+new Date(a.at).toLocaleTimeString():"")));feed.append(row);}
+ const queue=$("ah-tasks"),scroll=queue.scrollTop;queue.replaceChildren();const filter=$("ah-filter").value;
  const rows=state.tasks.filter(t=>(!state.role||t.role===state.role)&&(filter==="all"||filter===t.status)).sort((a,b)=>({critical:0,high:1,normal:2}[a.priority]-{critical:0,high:1,normal:2}[b.priority]));
  if(!rows.length)queue.append(el("p","No matching tasks in the loaded queue."));
  for(const t of rows){const b=button("",()=>{state.selected=t.id;renderDetail();for(const row of queue.querySelectorAll("button"))row.setAttribute("aria-pressed",String(row===b));});b.className="ah-task";b.setAttribute("aria-pressed",String(t.id===state.selected));b.append(el("strong",t.title),el("small",human(t.status)+" · "+roleName(t.role)+" · "+t.priority));queue.append(b);}
- $("ah-more").hidden=!state.next;renderDetail();
+ queue.scrollTop=scroll;$("ah-more").hidden=!state.next;renderDetail();
 }
 function link(url,label){const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;}
-function workerState(t){const w=t.worker,time=state.observedAt||Date.now();if(!w)return "none";if(w.state==="paired"&&time>=w.expiresAt||w.state==="claimed"&&time>=w.runDeadline)return "expired";return w.state;}
+function workerState(t){return leaseState(t.worker,state.observedAt||Date.now());}
 function reviewNeedsStop(w){return w?.kind==="plan_review"&&!!w.reviewStartedAt&&!w.externalStopConfirmedAt&&w.receipt?.outcome!=="completed";}
 function renderDetail(){
- const d=$("ah-detail"),t=task();d.replaceChildren();if(!t){d.append(el("p","Select a task or create one."));return;}
- d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)));const brief=el("details");brief.append(el("summary","Assignment instructions"),el("p",t.brief));d.append(brief);
+ const d=$("ah-detail"),t=task(),same=d.dataset.taskId===t?.id,briefOpen=same&&d.querySelector(".ah-brief")?.open,advancedOpen=same&&d.querySelector(".ah-advanced")?.open;d.dataset.taskId=t?.id||"";d.replaceChildren();if(!t){d.append(el("p","Select a task or create one."));return;}
+ d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)));const brief=el("details",undefined,"ah-brief");brief.open=Boolean(briefOpen);brief.append(el("summary","Assignment instructions"),el("p",t.brief));d.append(brief);
+ const activity=taskActivity(t,state.tasks,state.observedAt||Date.now(),state.paused);d.append(el("p",activity.label+" · "+activity.detail,"ah-detail-state"));
  if(t.dependencies?.length){d.append(el("h4","Prerequisites"));for(const dep of t.dependencies){const row=state.tasks.find(x=>x.id===dep);d.append(el("p",row?row.title+" · "+human(row.status):"Task "+dep+" · not in loaded queue"));}}
  if(t.objectiveTitle)d.append(el("p","Objective: "+t.objectiveTitle+" · "+human(t.objectiveStep)));
  d.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
  if(t.worker){const w=t.worker;if(w.kind==="plan_review"&&w.reviewStartedAt&&workerState(t)==="claimed")d.append(el("p","Review start authorized · provider activity not independently observed."));if(reviewNeedsStop(w)&&!["claimed","paired"].includes(workerState(t)))d.append(el("p","Prior review may have consumed plan usage. Confirm it stopped before replacing or importing a result."));d.append(el("h4","Local worker · "+(w.kind==="plan_review"?"ChatGPT read-only review":w.kind==="workspace_prepare"?"Isolated checkout":"Git preflight")),el("p",human(workerState(t))+" · as of last refresh"));if(w.receipt){const rr=w.receipt;d.append(el("p",human(rr.outcome)+(rr.baseSha?" · pinned base "+rr.baseSha:"")+(rr.headSha?" · HEAD "+rr.headSha:"")+(rr.cachedMainSha?" · cached main "+rr.cachedMainSha:"")+(typeof rr.clean!=="boolean"?"":rr.clean?" · clean checkout":" · dirty checkout")),el("p",w.kind==="plan_review"?"Capability-authenticated worker report; not independently attested by the provider.":"Capability-authenticated report, not independently verified; no AI task was executed."));}}
  if(t.blocker)d.append(el("h4","Operator-reported blocker"),el("p",human(t.blocker.reason)+(t.blocker.note?" · "+t.blocker.note:"")));
- if(t.output){d.append(el("h4",t.output.provenance==="capability_authenticated_worker_report"?"Worker-reported AI review (not independently attested)":"Operator-reported output (not independently verified)"),el("p",t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
+ if(t.output){d.append(el("h4",t.output.provenance==="capability_authenticated_worker_report"?"Worker-reported AI review (not independently attested)":"Operator-reported output (not independently verified)"),renderDeliverable(t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
  if(t.output?.model){const o=t.output;d.append(el("p",o.model+" · "+(o.totalTokens??"unknown")+" reported total tokens"),el("p","Read-only analysis; no code changes or tests executed."));}
  if(t.output?.githubObservation){const g=t.output.githubObservation;d.append(el("h4","GitHub metadata observed"),el("p",(g.kind==="pull"?"PR #"+g.number+" · "+g.state+(g.merged?" · merged":"")+(g.draft?" · draft":""):"Commit")+" · "+g.headSha),el("p","Reference verified only. Tests, implementation and deployment are not independently verified."));}
  if(t.output?.scopeObservation){const s=t.output.scopeObservation;d.append(el("h4","Changed-file scope · "+human(s.status)),el("p",s.changedFileCount+" GitHub files · "+s.outsideCount+" outside reserved paths"));if(s.outsidePaths.length)d.append(el("p",s.outsidePaths.join("\n")));}
  if(t.decision)d.append(el("h4","Decision: "+human(t.decision.action)),el("p",t.decision.note||"No note"));
- const actions=el("div",undefined,"ah-actions ah-primary-actions"),advanced=el("details",undefined,"ah-advanced"),more=el("div",undefined,"ah-actions");advanced.append(el("summary","More actions"),more);const primary=new Set(["runner_queue","approve","revise","reject","recheck","worker_review"]);const add=(label,a)=>(primary.has(a)?actions:more).append(button(label,()=>openForm(a,t)));
- if(["queued","revision_requested","recheck_requested"].includes(t.status)){if(!state.paused){if(state.runnerFeature&&state.runner?.connected&&!state.runner.taskId)add("Run ChatGPT review","runner_queue");else if(state.runnerFeature)actions.append(el("p",state.runner?.taskId?"Worker is busy.":"Connect the local worker to run from Headquarters."));add("Prepare handoff","handoff");}add("Delegate","delegate");}
+ const actions=el("div",undefined,"ah-actions ah-primary-actions"),advanced=el("details",undefined,"ah-advanced"),more=el("div",undefined,"ah-actions");advanced.open=Boolean(advancedOpen);advanced.append(el("summary","More actions"),more);const primary=new Set(["runner_queue","approve","revise","reject","recheck","worker_review"]);const add=(label,a)=>(primary.has(a)?actions:more).append(button(label,()=>openForm(a,t)));
+ if(["queued","revision_requested","recheck_requested"].includes(t.status)){if(!state.paused){if(activity.key==="waiting")actions.append(el("p",activity.detail));else if(state.runnerFeature&&state.runner?.connected&&!state.runner.taskId)add("Run ChatGPT review","runner_queue");else if(state.runnerFeature)actions.append(el("p",state.runner?.taskId?"Worker is busy.":"Connect the local worker to run from Headquarters."));add("Prepare handoff","handoff");}add("Delegate","delegate");}
  if(t.status==="handed_off"){
  if(state.workerPreflight){const ws=workerState(t);if(["paired","claimed"].includes(ws))add("Revoke worker credential","worker_revoke");else if(!state.paused){add("Pair local preflight","worker_pair");if(t.preflight?.outcome==="ready"&&t.preflight.handoffRevision===t.handoffRevision)add("Prepare isolated checkout","worker_workspace");if(state.planReview&&t.provider==="codex")add("Run ChatGPT review","worker_review");}}
  const p=state.providers.find(x=>x.id===t.provider);if(!["paired","claimed"].includes(workerState(t))){if(!reviewNeedsStop(t.worker)){more.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)more.append(link(p.url,"Open "+p.label));}add("Import result","import");add("Report blocker / release","block");}
@@ -135,7 +161,7 @@ $("ah-worker-close").onclick=()=>$("ah-worker-dialog").close();$("ah-worker-dial
 $("ah-close").onclick=()=>dialog.close();dialog.addEventListener("cancel",e=>{if($("ah-submit").disabled)e.preventDefault();});
 $("ah-pause").onclick=async()=>{if(!state.ready||state.busy)return;const b=$("ah-pause");b.disabled=true;try{await request({action:"set_pause",paused:!state.paused,expectedRevision:state.controlRevision});await load();}catch(e){status(errorText(e));}finally{b.disabled=false;}};
 $("ah-runner").onclick=()=>openForm(state.runner&&!state.runner.stopped&&state.runner.expiresAt>state.observedAt?"runner_stop":"runner_pair");$("ah-refresh").onclick=()=>load();
-setInterval(()=>{if(state.ready&&state.runnerFeature&&!document.hidden&&!dialog.open&&!$("ah-worker-dialog").open&&!state.busy)load();},30000);$("ah-more").onclick=()=>load(true);$("ah-new").onclick=()=>openForm("create");$("ah-new-objective").onclick=()=>openForm("create_objective");$("ah-filter").onchange=render;
+let lastPoll=0;setInterval(()=>{const interval=state.runner?.connected||state.tasks.some(t=>t.status==="handed_off"&&["paired","claimed"].includes(workerState(t)))?5000:30000;if(Date.now()-lastPoll>=interval&&state.uid&&!document.hidden&&!dialog.open&&!$("ah-worker-dialog").open&&!state.busy){lastPoll=Date.now();load(false,true);}},5000);$("ah-more").onclick=()=>load(true);$("ah-new").onclick=()=>openForm("create");$("ah-new-objective").onclick=()=>openForm("create_objective");$("ah-filter").onchange=render;
 $("ah-clear-role").onclick=()=>{state.role=null;state.selected=null;render();};
 $("ah-office-toggle").onclick=()=>{const compact=$("ah-office").classList.toggle("compact");$("ah-office-toggle").setAttribute("aria-pressed",String(compact));$("ah-office-toggle").textContent=compact?"Pixel office":"Compact view";};
 document.querySelectorAll(".ah-mobile button").forEach(b=>b.onclick=()=>view(b.dataset.view));
