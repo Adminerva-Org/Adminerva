@@ -102,7 +102,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
   assert.match(page,/css\/platform-logs\.css\?v=20261126-trace-6/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261126-trace-6/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261130-operations-1/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 

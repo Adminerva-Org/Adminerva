@@ -1158,3 +1158,12 @@ test('grading alert updates cannot move a known alert into a teacher section',as
   await assertSucceeds(setDoc(own,{studentId:'alice',section:'11-A',message:'Section A alert'}));
   await assertSucceeds(updateDoc(own,{message:'Updated Section A alert'}));
 });
+
+test("operations incidents, audit and probe state are backend-only, including legacy administrators",async()=>{
+ const paths=[["platform_operations","latest_probe"],["platform_operations_incidents","incident"],["platform_operations_incidents","incident","history","change"],["platform_operations_audit","entry"]];
+ await env.withSecurityRulesDisabled(async ctx=>Promise.all(paths.map(parts=>setDoc(doc(ctx.firestore(),...parts),{state:"recorded"}))));
+ for(const database of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const parts of paths){
+   const target=doc(database,...parts);
+   await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
+ }
+});

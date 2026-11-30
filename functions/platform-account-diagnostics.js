@@ -515,22 +515,28 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const authority=await platformAuthority({db,request});
     if(!authority.platformAdmin)deny("permission-denied","Platform Administrator authority is required.");
     const purpose=reason(input.reason);
+    return readTrends(input,{authority,purpose});
+  }
+  async function readTrends(input,{authority,purpose,includeQuota=false}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
     const module=input.module||"";
     // This uses the canonical, index-backed global event query. It intentionally
     // samples at most 800 newest entries; a clipped period is never reported
     // as an exact fleet-wide rate or a complete zero-activity bucket.
+    const sampledAt=now();
     const result=await globalQuery({module,windowHours}).limit(TREND_SAMPLE_LIMIT+1).get();
     const events=result.docs.slice(0,TREND_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
-    const truncated=result.size>TREND_SAMPLE_LIMIT,periodStart=now()-windowHours*3600000;
+    const truncated=result.size>TREND_SAMPLE_LIMIT,periodStart=sampledAt-windowHours*3600000;
     const bucketHours=windowHours===24?1:windowHours===168?6:windowHours===720?24:48;
     const bucketMs=bucketHours*3600000,binCount=Math.ceil(windowHours/bucketHours);
     const bins=Array.from({length:binCount},(_,index)=>({
       at:periodStart+index*bucketMs,normal:0,warning:0,failure:0,
-      serverConfirmed:0,clientObserved:0
+      serverConfirmed:0,clientObserved:0,clientFailures:0,serverReturned:0,serverFailures:0,serverWarnings:0,backendDurationSample:0,backendDurationP95Ms:null
     }));
     const affected=new Set(),backendServices=new Map(),browserFailures=new Map();
-    const durations=[],summary={normal:0,warning:0,failure:0,
+    const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
+    let latestClientAt=0,latestServerAt=0,unknownReleaseEvents=0;
+    const summary={normal:0,warning:0,failure:0,
       serverConfirmed:0,clientObserved:0};
     let oldestAt=0,newestAt=0;
     for(const row of events){
@@ -545,7 +551,26 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const index=Math.max(0,Math.min(binCount-1,Math.floor((at-periodStart)/bucketMs)));
       bins[index][level]++;bins[index][provenance]++;
       if(provenance==="serverConfirmed"&&Number.isInteger(row.durationMs)&&
-        row.durationMs>=0)durations.push(row.durationMs);
+        row.durationMs>=0){durations.push(row.durationMs);bucketDurations[index].push(row.durationMs);}
+      if(provenance==="serverConfirmed"){
+        latestServerAt=Math.max(latestServerAt,at);
+        if(row.service){
+          if(level==="failure")bins[index].serverFailures++;
+          else if(level==="warning")bins[index].serverWarnings++;
+          else if(row.action==="api_succeeded")bins[index].serverReturned++;
+        }
+      }else{
+        latestClientAt=Math.max(latestClientAt,at);
+        if(level==="failure")bins[index].clientFailures++;
+        if(!row.release)unknownReleaseEvents++;
+        else{
+          if(!releases.has(row.release))releases.set(row.release,{release:row.release,events:0,failures:0,accounts:new Set(),lastAt:at});
+          const group=releases.get(row.release);
+          group.events++;group.accounts.add(row.ownerUid);
+          if(level==="failure")group.failures++;
+          group.lastAt=Math.max(group.lastAt,at);
+        }
+      }
       if(provenance==="serverConfirmed"&&row.service){
         if(!backendServices.has(row.service))backendServices.set(row.service,{
           service:row.service,success:0,failure:0,warning:0,accounts:new Set()
@@ -564,20 +589,32 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const environment=browserFailures.get(browser);
       environment.events++;environment.accounts.add(row.ownerUid);
     }
+    for(const [index,values] of bucketDurations.entries()){
+      values.sort((a,b)=>a-b);bins[index].backendDurationSample=values.length;
+      bins[index].backendDurationP95Ms=values.length?values[Math.ceil(values.length*.95)-1]:null;
+    }
     durations.sort((a,b)=>a-b);
     const pct=percentage=>durations.length?
       durations[Math.ceil(percentage*durations.length)-1]:null;
-    await db.collection("platform_audit").add({
+    if(authority)await db.collection("platform_audit").add({
       actorUid:authority.uid,action:"platform_user_diagnostics_trends_viewed",
       reason:purpose,windowHours,module,returned:events.length,
       createdAt:FieldValue.serverTimestamp()
     });
+    let quotaCoverage=null;
+    if(includeQuota){
+      const ids=[...affected].slice(0,50),day=new Date(sampledAt).toISOString().slice(0,10);
+      const quotas=ids.length?await db.getAll(...ids.map(id=>root(id).collection("daily_quotas").doc(day))):[];
+      const counters=quotas.filter(x=>x.exists).map(x=>x.data());
+      quotaCoverage={day,accountsSampled:ids.length,accountsWithCounters:counters.length,observedAccounts:affected.size,totalCapReached:counters.filter(x=>Number(x.count)>=PER_ACCOUNT_DAILY_LIMIT).length,normalCapReached:counters.filter(x=>Number(x.normalCount)>=NORMAL_DAILY_LIMIT).length};
+    }
     return {
       scope:"bounded_global_diagnostic_trends",windowHours,bucketHours,
       sampleCap:TREND_SAMPLE_LIMIT,truncated,eventsSampled:events.length,
       observedAccounts:affected.size,oldestSampleAt:oldestAt,newestSampleAt:newestAt,
-      windowStartAt:periodStart,windowEndAt:now(),
-      summary,series:bins,
+      windowStartAt:periodStart,windowEndAt:sampledAt,
+      summary,series:bins,quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
+      releasesObserved:releases.size,clientReleases:[...releases.values()].sort((a,b)=>b.events-a.events).slice(0,8).map(({accounts,...row})=>({...row,observedAccounts:accounts.size})),
       backendDurationP50Ms:pct(.5),backendDurationP95Ms:pct(.95),
       backendDurationSample:durations.length,
       backendServices:[...backendServices.values()].map(item=>({
@@ -595,6 +632,9 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const authority=await platformAuthority({db,request});
     if(!authority.platformAdmin)deny("permission-denied","Platform Administrator authority is required.");
     const purpose=reason(input.reason);
+    return readImpact(input,{authority,purpose});
+  }
+  async function readImpact(input,{authority,purpose}={}){
     const windowHours=input.windowHours===undefined?24:Number(input.windowHours);
     const snapshot=await globalQuery({windowHours}).limit(GLOBAL_SAMPLE_LIMIT+1).get();
     const docs=snapshot.docs.slice(0,GLOBAL_SAMPLE_LIMIT).map(safeGlobalDoc).filter(Boolean);
@@ -610,18 +650,20 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
         createHash("sha256").update([event.module,event.action,event.errorCode].join("|")).digest("hex").slice(0,20);
       if(!patterns.has(key))patterns.set(key,{
         key,module:event.module,action:event.action,code:event.errorCode||"",
-        severity:event.severity,events:0,accounts:new Set(),firstAt:event.at,lastAt:event.at
+        severity:event.severity,events:0,accounts:new Set(),serverFailures:0,serverAccounts:new Set(),serverFirstAt:0,serverLastAt:0,firstAt:event.at,lastAt:event.at
       });
       const group=patterns.get(key);
       group.events++;group.accounts.add(event.ownerUid);
+      if(event.provenance==="server_confirmed"&&event.severity==="failure"){group.serverFailures++;group.serverAccounts.add(event.ownerUid);group.serverFirstAt=group.serverFirstAt?Math.min(group.serverFirstAt,event.at):event.at;group.serverLastAt=Math.max(group.serverLastAt,event.at);}
       group.firstAt=Math.min(group.firstAt,event.at);group.lastAt=Math.max(group.lastAt,event.at);
     }
     const clusters=[...patterns.values()].map(group=>({
       key:group.key,module:group.module,action:group.action,errorCode:group.code,
       severity:group.severity,observedEvents:group.events,observedAccounts:group.accounts.size,
+      serverFailures:group.serverFailures,serverFailureAccounts:group.serverAccounts.size,serverFirstAt:group.serverFirstAt,serverLastAt:group.serverLastAt,
       firstAt:group.firstAt,lastAt:group.lastAt
     })).sort((a,b)=>b.observedAccounts-a.observedAccounts||b.observedEvents-a.observedEvents).slice(0,12);
-    await db.collection("platform_audit").add({
+    if(authority)await db.collection("platform_audit").add({
       actorUid:authority.uid,action:"platform_user_diagnostics_impact_viewed",
       reason:purpose,returned:docs.length,windowHours,createdAt:FieldValue.serverTimestamp()
     });
@@ -689,6 +731,11 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     }while(accountCursor);
     return {deleted,accountsScanned,truncated};
   }
-  return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup};
+  async function operationalSample(){
+    // Internal server aggregate reader; never exposed as a callable action.
+    const [impact,trends]=await Promise.all([readImpact({windowHours:24}),readTrends({windowHours:24},{includeQuota:true})]);
+    return {impact,trends};
+  }
+  return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup,operationalSample};
 }
 module.exports={isCorrelatedService,clientCorrelation,studioDiagnosticReason,RETENTION_DAYS,PER_ACCOUNT_DAILY_LIMIT,checkedEvent,diagnosticSeverity,createPlatformAccountDiagnostics};
