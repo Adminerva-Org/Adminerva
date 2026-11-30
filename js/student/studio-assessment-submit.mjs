@@ -25,6 +25,7 @@ if(button){
 
   function v4Allowed(choice){
     if(!choice?.task||!choice.status||choice.status.error)return false;
+    if(choice.task.manualOpenRequired===true&&choice.task.manualAccessState!=="open")return false;
     if(choice.status.status==="reopened")return Number(choice.status.revisionDueAt||0)>Date.now();
     if(choice.status.submitted)return false;
     if(choice.task.submissionDeadlinePassed===true||
@@ -35,9 +36,12 @@ if(button){
   async function loadV4(){
     const school=await currentV4StudioSchool();
     schoolMode=school?.compatibilityMode||null;
-    if(!school)return false;
+    if(!school){
+      if(activeBinding()?.assessment?.assessmentOrigin==="school"||document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true")throw Error("Reconnect your verified school before submitting.");
+      return false;
+    }
     const tasks=await listV4StudioAssignments();
-    if(!Array.isArray(tasks))return false;
+    if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable.");
     usingV4=true;
     const binding=activeBinding()?.assessment||null;
     if(binding?.assessmentOrigin==="legacy")return true;
@@ -225,7 +229,7 @@ if(button){
     loadingChoices=true;button.disabled=true;dialog.showModal();
     confirmButton.disabled=true;
     try{window.adminervaStudioSubmissionState();await load();}
-    catch(error){notice(error.message);}
+    catch(error){submissionFailed=true;choices.clear();choose.replaceChildren();notice(error?.message||"Assignments could not load. Close and retry.");}
     finally{loadingChoices=false;button.disabled=false;syncExamChoice();}
   });
   dialog.querySelector("[data-close-studio]")?.addEventListener("click",close);
@@ -319,10 +323,12 @@ if(button){
   }
   confirmButton.addEventListener("click",async()=>{
     if(busy||loadingChoices||submissionFailed||submissionComplete||auth.currentUser?.uid!==openedUser)return;
+    if(activeBinding()?.projectId!==dialogProjectId||activeBinding()?.policyPending)return notice("The active project changed. Close and reopen submission.");
     const chosen=choices.get(choose.value),uid=auth.currentUser?.uid;
     if(!chosen||!uid)return notice("Choose an available assessment first.");
     let captured;
-    try{captured=window.adminervaStudioSubmissionState();}
+    try{captured=window.adminervaStudioSubmissionState();
+      if(captured.project.id!==dialogProjectId)throw Error("The active project changed. Close and reopen submission.");}
     catch(error){return notice(error.message);}
     if(chosen.mode==="v4"&&!v4Allowed(chosen))return notice("This assessment is not available for submission.");
     busy=true;confirmButton.disabled=true;choose.disabled=true;
@@ -339,7 +345,7 @@ if(button){
     }catch(error){
       submissionFailed=true;
       notice("Submission not confirmed: "+String(error?.message||"Submission failed")+
-        ". Your working project remains saved. Close and reopen this form to verify the current assessment status before retrying.");
+        ". Check the project save status, then close and reopen this form to verify the current assessment status before retrying.");
     }finally{
       busy=false;confirmButton.disabled=false;
       const linkedId=linkedAssessmentId();
