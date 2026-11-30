@@ -205,6 +205,11 @@ try{
       if(role==='student'){
         const tools=page.locator('.avx-world-destinations');
         const destinations=tools.locator('[data-world-destination]');
+        const floor=tools.locator('.avx-scene-floor');
+        assert.equal(await floor.count(),1);
+        assert.equal(await floor.evaluate(n=>getComputedStyle(n).display),'grid');
+        assert.match(await floor.evaluate(n=>getComputedStyle(n).backgroundImage),/repeating-linear-gradient/,'Floor uses reusable material layers');
+        assert.equal(await floor.evaluate(n=>getComputedStyle(n).backgroundImage.includes('url(')),false);
         assert.equal(await destinations.count(),6);
         await page.waitForFunction(()=>[...document.querySelectorAll('[data-world-destination]')].every(n=>['ready','unavailable'].includes(n.dataset.landmarkState)));
         const artStates=await destinations.evaluateAll(nodes=>nodes.map(n=>({destination:n.dataset.worldDestination,state:n.dataset.landmarkState})));
@@ -227,8 +232,27 @@ try{
         await classroom.focus();
         assert.equal(await world.getAttribute('data-world-focus'),'classroom');
         assert.equal(await grades.isVisible(),false);
-        await page.locator('.av-experience-launch').focus();
+        const launcher=page.locator('.av-experience-launch');
+        await page.waitForFunction(()=>document.querySelector('.avx-guide-launcher > .avx-canonical-guide')?.naturalWidth>0);
+        assert.equal(await launcher.count(),1,'The original launcher is reused');
+        assert.equal(await launcher.getAttribute('aria-haspopup'),'dialog');
+        await launcher.focus();
         assert.equal(await world.getAttribute('data-world-focus'),null);
+        await launcher.click();
+        const searchDialog=page.locator('.av-experience-dialog');
+        await searchDialog.waitFor({state:'visible'});
+        assert.equal(await searchDialog.locator('a[href*="school-student-grades.html"]').count(),0);
+        await searchDialog.locator('input[type="search"]').fill('Adminerva Studio');
+        assert.equal(await searchDialog.locator('a[href$="student-playground.html"]').count(),1);
+        await page.keyboard.press('Escape');
+        await searchDialog.waitFor({state:'hidden'});
+        assert.equal(await launcher.evaluate(n=>n===document.activeElement),true);
+        await launcher.click();
+        await searchDialog.waitFor({state:'visible'});
+        await searchDialog.getByRole('button',{name:'Close workspace search'}).click();
+        await searchDialog.waitFor({state:'hidden'});
+        assert.equal(await launcher.evaluate(n=>n===document.activeElement),true);
+        await launcher.evaluate(n=>n.dataset.qaLauncherIdentity='original');
         const original=await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
         await tools.evaluate(n=>{n.dataset.qaIdentity='original';});
         if(['desktop-wide','tablet-landscape','mobile-320'].includes(viewport.name)){
@@ -241,12 +265,32 @@ try{
         assert.equal(await world.getAttribute('data-world-focus'),null);
         assert.equal(await world.getAttribute('data-world-landmark-ready'),null);
         assert.equal(await destinations.locator('img.avx-world-landmark-image:visible').count(),0);
+        assert.equal(await launcher.locator('.avx-canonical-guide').count(),0);
+        assert.equal(await floor.evaluate(n=>getComputedStyle(n).backgroundImage.includes('repeating-linear-gradient')),false,'Quick Mode does not render the modular scene');
+        assert.equal(await launcher.evaluate(n=>n.parentElement.classList.contains('av-experience-copy')),true);
+        assert.equal(await launcher.getAttribute('data-qa-launcher-identity'),'original');
         assert.equal(await destinations.filter({hasText:'My Grades'}).isVisible(),false);
         assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),original);
         await page.locator('.avx-view-trigger').click();
         await page.getByRole('button',{name:'Full Experience'}).click();
         assert.equal(await tools.evaluate(n=>n.parentElement.classList.contains('avx-learning-world')),true);
         assert.equal(await tools.getAttribute('data-qa-identity'),'original');
+        assert.equal(await launcher.locator('.avx-canonical-guide').count(),1);
+        assert.equal(await launcher.getAttribute('data-qa-launcher-identity'),'original');
+        if(viewport.name==='mobile-320'){
+          const fallback=await context.newPage();
+          await fallback.route('**/assets/immersive/guide.webp',route=>route.abort());
+          await fallback.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
+          await fallback.waitForFunction(()=>{const img=document.querySelector('.avx-canonical-guide');return img&&img.complete&&!img.naturalWidth});
+          const textLauncher=fallback.locator('.av-experience-launch');
+          assert.equal(await textLauncher.isVisible(),true);
+          assert.equal(await textLauncher.locator('.avx-canonical-guide').count(),0);
+          await textLauncher.click();
+          await fallback.locator('.av-experience-dialog').waitFor({state:'visible'});
+          await fallback.keyboard.press('Escape');
+          await fallback.locator('.av-experience-dialog').waitFor({state:'hidden'});
+          await fallback.close();
+        }
       }
       await page.close();
     }
