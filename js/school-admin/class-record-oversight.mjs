@@ -305,15 +305,17 @@ function setCustodyBusy(value){
   if(!value&&verifiedCustody&&!verifiedCustody.eligible)el("cro-legacy-approve").disabled=true;
 }
 function recoveryStatus(row){
+  if(row.eligible&&row.approvalAllowed===false)return "Verified — another School Administrator must approve";
   return ({already_approved:"Already recovered",existing_custody_review_required:"Existing custody requires review",overlapping_class_rosters:"Overlapping student identities",
-    original_section_review_required:"Choose the original section manually",maximum_reconciliation_required:"Score maximum unresolved",
-    identity_reconciliation_required:"Insufficient verified identities",original_submission_or_grade_not_found:"No original source records",
+    original_section_review_required:"Confirm the original section",maximum_reconciliation_required:"Original maximum score needs review",
+    identity_reconciliation_required:"Student identities do not sufficiently match",original_submission_or_grade_not_found:"No matching original submissions or grades",
+    historical_issuance_not_verified:"Saved grades do not verify enough students",
     verification_required:row.message||"Verification required",ready_for_school_admin_approval:"Ready to recover",
     active:"Recovered",failed:row.message||"Approval failed"})[row.status]||row.status||"Review required";
 }
 function selectedRecoveryClasses(){
   const selected=new Set([...custodyMatches.querySelectorAll("input:checked")].map(input=>input.value));
-  return (multiRecovery?.candidates||[]).filter(row=>row.eligible&&selected.has(row.offeringId));
+  return (multiRecovery?.candidates||[]).filter(row=>row.eligible&&row.approvalAllowed!==false&&selected.has(row.offeringId));
 }
 function syncMultiApproval(){
   const count=selectedRecoveryClasses().length,button=el("cro-legacy-approve-many");
@@ -324,7 +326,7 @@ function renderRecoveryClasses(result){
   custodyMatches.replaceChildren();custodyMatches.hidden=false;
   for(const row of result.candidates){
     const item=node("div","rounded-lg border border-slate-200 p-3 flex flex-wrap items-center gap-3");
-    if(row.eligible){
+    if(row.eligible&&row.approvalAllowed!==false){
       const checkbox=node("input","w-5 h-5 shrink-0");
       checkbox.type="checkbox";checkbox.value=row.offeringId;
       checkbox.setAttribute("aria-label","Recover "+row.sectionName);
@@ -423,12 +425,14 @@ originalSearchButton.addEventListener("click",()=>void(async()=>{
   }
   resetCustody();const generation=custodyGeneration;setCustodyBusy(true);
   originalSearchResults.replaceChildren();originalSearchStatus.textContent="Matching original grade evidence…";
+  let resolvedOriginal=null;
   try{
     if(exactId){
       const result=await scoped("inspect_legacy_custody_source",{assessmentId:exactId});
       if(generation!==custodyGeneration)return;
       renderExactOriginal(result);
-      originalSearchStatus.textContent="Original assessment verified by exact ID. Student grades and evidence remain in their original records.";
+      originalSearchStatus.textContent="Original assessment verified. Its saved grades and evidence remain unchanged.";
+      resolvedOriginal=result;
     }else{
       const result=await scoped("find_legacy_custody_sources",{offeringId:custodyOffering.value,query});
       if(generation!==custodyGeneration)return;
@@ -439,6 +443,13 @@ originalSearchButton.addEventListener("click",()=>void(async()=>{
   }catch(error){
     if(generation===custodyGeneration)originalSearchStatus.textContent=error?.message||"Original grade-backed source search unavailable.";
   }finally{setCustodyBusy(false);}
+  if(resolvedOriginal&&generation===custodyGeneration&&custodyOffering.value){
+    // Continue only after re-enabling the matching action; disabled buttons
+    // cannot dispatch a click while the exact-ID lookup is still busy.
+    el("cro-legacy-section").value=resolvedOriginal.originalSections?.length===1?
+      resolvedOriginal.originalSections[0]:"";
+    el("cro-legacy-find-classes").click();
+  }
 })());
 originalSearch.addEventListener("keydown",event=>{
   if(event.key==="Enter"){event.preventDefault();originalSearchButton.click();}
@@ -452,9 +463,14 @@ el("cro-legacy-find-classes").addEventListener("click",()=>void(async()=>{
     const result=await scoped("discover_legacy_custody_classes",custodyFields());
     if(generation!==custodyGeneration)return;
     multiRecovery=result;
-    custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+result.candidates.filter(row=>row.eligible).length+" of "+result.candidates.length+" classes ready. Select classes to recover.";
+    const ready=result.candidates.filter(row=>row.eligible&&row.approvalAllowed!==false).length;
+    const needsOtherAdmin=result.candidates.filter(row=>row.eligible&&row.approvalAllowed===false).length;
+    custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+
+      (ready?ready+" class(es) ready to approve.":
+        needsOtherAdmin?needsOtherAdmin+" class(es) verified. An independent School Administrator must approve the link; this account cannot approve its own class.":
+        "No class ready to link. Check the verification status below; no grades have been modified.");
     renderRecoveryClasses(result);
-    custodyApproval.hidden=!result.candidates.some(row=>row.eligible);
+    custodyApproval.hidden=!result.candidates.some(row=>row.eligible&&row.approvalAllowed!==false);
     el("cro-legacy-approve").hidden=true;el("cro-legacy-revoke").hidden=true;el("cro-legacy-approve-many").hidden=false;
   }catch(error){if(generation===custodyGeneration)custodyStatus.textContent=error?.message||"Matching classes could not be loaded.";}
   finally{setCustodyBusy(false);}
@@ -503,9 +519,9 @@ custodyForm.addEventListener("submit",event=>void (async()=>{
       " student identities verified (minimum "+result.requiredStudentCount+"). "+
       result.originalSourceRecordCount+" original submitted-evidence or grade record(s) matched. "+
       (result.originalMaxScore!=null?"Maximum "+result.originalMaxScore+(result.maximumProof==="consistent_original_grade_maxima"?" (verified from saved grades). ":" (original assessment). "):"Maximum score unresolved. ")+
-      (result.eligible?"Ready for School Administrator approval.":
+      (result.eligible?result.approvalAllowed===false?"Verified. Another School Administrator must approve custody for this class.":"Ready for School Administrator approval.":
         result.status==="maximum_reconciliation_required"?"Not eligible: reconcile original maximum scores.":"Not eligible: reconcile the class identities and confirm the original assessment has real submissions or grades.");
-    el("cro-legacy-approve").disabled=!result.eligible;
+    el("cro-legacy-approve").disabled=!result.eligible||result.approvalAllowed===false;
   }catch(error){custodyStatus.textContent=error?.message||"Historical source could not be verified.";}
   finally{setCustodyBusy(false);if(verifiedCustody&&!verifiedCustody.eligible)
     el("cro-legacy-approve").disabled=true;}
