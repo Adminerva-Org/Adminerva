@@ -276,9 +276,9 @@ const originalSearchStatus=el("cro-legacy-search-status");
 function resetCustody(){
   ++custodyGeneration;verifiedCustody=null;multiRecovery=null;custodyApproval.hidden=true;custodyStatus.textContent="";
   custodyMatches.replaceChildren();custodyMatches.hidden=true;
-  el("cro-legacy-approve").hidden=false;el("cro-legacy-revoke").hidden=false;
-  el("cro-legacy-approve-many").hidden=true;
-  el("cro-legacy-title").value="";el("cro-legacy-reason").value="";
+  el("cro-legacy-approve").hidden=false;
+  el("cro-legacy-revoke-details").open=false;
+  el("cro-legacy-reason").value="";
 }
 function showCustodyOfferings(){
   const previous=custodyOffering.value;
@@ -298,11 +298,11 @@ function custodyFields(){
 }
 function setCustodyBusy(value){
   custodyBusy=value;
-  for(const id of ["cro-legacy-id","cro-legacy-offering","cro-legacy-section","cro-legacy-title","cro-legacy-reason","cro-legacy-find-classes","cro-legacy-preview","cro-legacy-approve","cro-legacy-revoke","cro-legacy-approve-many","cro-legacy-search-title","cro-legacy-search-button"])
+  for(const id of ["cro-legacy-id","cro-legacy-offering","cro-legacy-section","cro-legacy-reason","cro-legacy-find-classes","cro-legacy-preview","cro-legacy-approve","cro-legacy-revoke","cro-legacy-search-title","cro-legacy-search-button"])
     el(id).disabled=value;
-  for(const input of custodyMatches.querySelectorAll("input[type=checkbox]"))input.disabled=value;
-  if(!value&&multiRecovery)syncMultiApproval();
-  if(!value&&verifiedCustody&&!verifiedCustody.eligible)el("cro-legacy-approve").disabled=true;
+  for(const button of custodyMatches.querySelectorAll("button[data-custody-approve]"))button.disabled=value;
+  if(!value&&verifiedCustody)el("cro-legacy-approve").disabled=!verifiedCustody.eligible||
+    verifiedCustody.approvalAllowed===false;
 }
 function recoveryStatus(row){
   if(row.eligible&&row.approvalAllowed===false)return "Verified — another School Administrator must approve";
@@ -313,24 +313,37 @@ function recoveryStatus(row){
     verification_required:row.message||"Verification required",ready_for_school_admin_approval:"Ready to recover",
     active:"Recovered",failed:row.message||"Approval failed"})[row.status]||row.status||"Review required";
 }
-function selectedRecoveryClasses(){
-  const selected=new Set([...custodyMatches.querySelectorAll("input:checked")].map(input=>input.value));
-  return (multiRecovery?.candidates||[]).filter(row=>row.eligible&&row.approvalAllowed!==false&&selected.has(row.offeringId));
-}
-function syncMultiApproval(){
-  const count=selectedRecoveryClasses().length,button=el("cro-legacy-approve-many");
-  button.textContent="Approve selected classes ("+count+")";
-  button.disabled=custodyBusy||count===0;
+async function approveMatchedClass(row,source){
+  if(custodyBusy||!row.eligible||row.approvalAllowed===false)return;
+  const generation=custodyGeneration,lease=picker.scope.lease();
+  setCustodyBusy(true);
+  custodyStatus.textContent="Linking verified original assessment to "+row.sectionName+"…";
+  try{
+    await scoped("approve_legacy_custody",{assessmentId:source.assessmentId,
+      offeringId:row.offeringId,originalSection:row.originalSection});
+    if(generation!==custodyGeneration)return;
+    picker.scope.assertLease(lease);
+    row.status="active";row.eligible=false;
+    custodyStatus.textContent="Access approved for "+row.sectionName+
+      ". Original scores and evidence were preserved. Open Review & Grade or Class Record.";
+    renderRecoveryClasses(source);
+  }catch(error){
+    if(generation!==custodyGeneration)return;
+    row.status="failed";row.message=error?.message||"Access approval failed.";
+    custodyStatus.textContent=row.message;
+    renderRecoveryClasses(source);
+  }finally{setCustodyBusy(false);}
 }
 function renderRecoveryClasses(result){
   custodyMatches.replaceChildren();custodyMatches.hidden=false;
   for(const row of result.candidates){
     const item=node("div","rounded-lg border border-slate-200 p-3 flex flex-wrap items-center gap-3");
     if(row.eligible&&row.approvalAllowed!==false){
-      const checkbox=node("input","w-5 h-5 shrink-0");
-      checkbox.type="checkbox";checkbox.value=row.offeringId;
-      checkbox.setAttribute("aria-label","Recover "+row.sectionName);
-      checkbox.addEventListener("change",syncMultiApproval);item.append(checkbox);
+      const approve=node("button","cro-btn primary","Approve class access");
+      approve.type="button";
+      approve.dataset.custodyApprove="true";
+      approve.addEventListener("click",()=>void approveMatchedClass(row,result));
+      item.append(approve);
     }
     const details=node("div","min-w-0 flex-1");
     details.append(node("p","font-bold",row.sectionName),
@@ -352,7 +365,6 @@ function renderRecoveryClasses(result){
     }
     custodyMatches.append(item);
   }
-  syncMultiApproval();
 }
 function renderExactOriginal(result){
   originalSearchResults.replaceChildren();
@@ -470,40 +482,10 @@ el("cro-legacy-find-classes").addEventListener("click",()=>void(async()=>{
         needsOtherAdmin?needsOtherAdmin+" class(es) verified. An independent School Administrator must approve the link; this account cannot approve its own class.":
         "No class ready to link. Check the verification status below; no grades have been modified.");
     renderRecoveryClasses(result);
-    custodyApproval.hidden=!result.candidates.some(row=>row.eligible&&row.approvalAllowed!==false);
-    el("cro-legacy-approve").hidden=true;el("cro-legacy-revoke").hidden=true;el("cro-legacy-approve-many").hidden=false;
+    // Each verified class has one direct approval action beside its evidence.
+    // No secondary title/reason form or duplicate class selection.
+    custodyApproval.hidden=true;
   }catch(error){if(generation===custodyGeneration)custodyStatus.textContent=error?.message||"Matching classes could not be loaded.";}
-  finally{setCustodyBusy(false);}
-})());
-el("cro-legacy-approve-many").addEventListener("click",()=>void(async()=>{
-  if(custodyBusy||!multiRecovery)return;
-  const selected=selectedRecoveryClasses(),source=multiRecovery,reason=el("cro-legacy-reason").value.trim(),
-    confirmTitle=el("cro-legacy-title").value.trim();
-  if(!selected.length)return;
-  if(confirmTitle!==source.originalTitle||reason.length<30){
-    custodyStatus.textContent="Confirm the original title and enter the administrator reason (at least 30 characters).";return;
-  }
-  const generation=custodyGeneration,lease=picker.scope.lease();
-  setCustodyBusy(true);let approved=0,failed=0;
-  try{
-    for(const row of selected){
-      if(generation!==custodyGeneration)return;
-      picker.scope.assertLease(lease);
-      custodyStatus.textContent="Recovering "+row.sectionName+" ("+(approved+failed+1)+"/"+selected.length+")…";
-      try{
-        await scoped("approve_legacy_custody",{assessmentId:source.assessmentId,offeringId:row.offeringId,
-          originalSection:row.originalSection,confirmTitle,reason});
-        if(generation!==custodyGeneration)return;
-        row.status="active";row.eligible=false;approved++;
-      }catch(error){
-        if(generation!==custodyGeneration)return;
-        picker.scope.assertLease(lease);
-        row.status="failed";row.message=error?.message||"Approval failed";row.eligible=false;failed++;
-      }
-    }
-    custodyStatus.textContent=approved+" class(es) recovered · "+failed+" failed. Run matching again to retry or reconcile.";
-    renderRecoveryClasses(source);custodyApproval.hidden=!source.candidates.some(row=>row.eligible);
-  }catch(error){if(generation===custodyGeneration)custodyStatus.textContent=error?.message||"Recovery stopped; check existing approvals.";}
   finally{setCustodyBusy(false);}
 })());
 custodyForm.addEventListener("submit",event=>void (async()=>{
@@ -514,6 +496,7 @@ custodyForm.addEventListener("submit",event=>void (async()=>{
   try{
     const result=await scoped("preview_legacy_custody",custodyFields());
     verifiedCustody=result;custodyApproval.hidden=false;
+    el("cro-legacy-approve").hidden=!result.eligible||result.approvalAllowed===false;
     custodyStatus.textContent=(result.originalTitle||"Historical assessment")+" · "+
       (result.originalSection||"No original section — matched by assessment student IDs")+" · "+result.verifiedStudentCount+" / "+result.rosterCount+
       " student identities verified (minimum "+result.requiredStudentCount+"). "+
@@ -528,14 +511,10 @@ custodyForm.addEventListener("submit",event=>void (async()=>{
 })());
 el("cro-legacy-approve").addEventListener("click",()=>void (async()=>{
   if(custodyBusy||!verifiedCustody?.eligible)return;
-  const reason=el("cro-legacy-reason").value.trim();
-  if(el("cro-legacy-title").value.trim()!==verifiedCustody.originalTitle||
-     reason.length<30){custodyStatus.textContent="Type the exact original title and a detailed school-administrator justification (at least 30 characters).";return;}
+  if(verifiedCustody.approvalAllowed===false)return;
   setCustodyBusy(true);
   try{
-    await scoped("approve_legacy_custody",{
-      ...custodyFields(),confirmTitle:el("cro-legacy-title").value.trim(),reason
-    });
+    await scoped("approve_legacy_custody",custodyFields());
     custodyStatus.textContent="Approved for the verified Primary Teacher. Open V4 Review & Grade or Class Record for this offering. Original scores and evidence were not copied.";
     verifiedCustody=null;custodyApproval.hidden=true;
   }catch(error){custodyStatus.textContent=error?.message||"Custody approval failed.";}
