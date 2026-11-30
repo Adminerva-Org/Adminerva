@@ -17,6 +17,7 @@ let pendingEarlierSearch=initialParams.has("findEarlier")?
   String(initialParams.get("findEarlier")||"").slice(0,140):null;
 let pendingAssessmentDeepLink=initialParams.get("assessment")?{
   taskId:String(initialParams.get("assessment")||""),
+  manageVisibility:initialParams.get("visibility")==="1",
   source:[SCHOOL_SOURCE,PERSONALIZED_SOURCE,HISTORICAL_SOURCE].includes(initialParams.get("source"))?
     initialParams.get("source"):SCHOOL_SOURCE
 }:null;
@@ -1112,7 +1113,7 @@ function maybeOpenEarlierSearchDeepLink(){
 }
 function clearAssessmentDeepLink(){
   const url=new URL(location.href);
-  url.searchParams.delete("assessment");url.searchParams.delete("source");
+  url.searchParams.delete("assessment");url.searchParams.delete("source");url.searchParams.delete("visibility");
   history.replaceState(null,"",url.pathname+(url.searchParams.size?"?"+url.searchParams.toString():"")+url.hash);
 }
 function maybeOpenAssessmentDeepLink(){
@@ -1121,6 +1122,18 @@ function maybeOpenAssessmentDeepLink(){
   pendingAssessmentDeepLink=null;clearAssessmentDeepLink();
   if(!canEditClassRecord()){
     say("This assessment is visible here, but only the Primary Teacher may link it into the formal Class Record.");
+    return;
+  }
+  if(requested.manageVisibility){
+    const linked=columns.find(column=>column.kind==="assessment"&&column.archived!==true&&
+      assessmentKey(column.assessmentSource||SCHOOL_SOURCE,column.taskId)===assessmentKey(requested.source,requested.taskId));
+    if(!linked){say("The linked assessment column is unavailable.");return;}
+    openVisibility();
+    if(visibilityDialog.open){
+      const checkbox=[...visibilityList.querySelectorAll("input[data-visibility-column]")].find(input=>input.dataset.visibilityColumn===linked.columnId);
+      if(checkbox){checkbox.closest("label")?.scrollIntoView({block:"nearest"});checkbox.focus({preventScroll:true});}
+      el("cr-visibility-status").textContent=linked.label+" · "+(studentVisibility(linked)==="released"?"already released to students.":"Select this activity and save to release its saved scores to students.");
+    }
     return;
   }
   const task=assessments.find(item=>item.taskId===requested.taskId&&item.sourceType===requested.source);

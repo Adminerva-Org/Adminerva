@@ -325,13 +325,13 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   }
   async function historicalManualOptions(task,rows){
     const ids=[...new Set(rows.filter(row=>row.officialPersonId&&!row.gradeStatus).map(row=>row.officialPersonId))];
-    if(!task.legacyCompatibility||task.submissionSource!=="github"||!task.legacyOfferingId||!ids.length)return new Map();
+    if(!task.legacyCompatibility||task.submissionSource!=="github"||!task.legacyOfferingId||!ids.length)return {byPerson:new Map()};
     const result=await scoped(classRecordApi,"historical_manual_score_options",{
       offeringId:task.legacyOfferingId,taskId:task.legacyAssessmentId,personIds:ids
     });
-    return new Map((result.rows||[]).map(row=>[row.personId,row]));
+    return {byPerson:new Map((result.rows||[]).map(row=>[row.personId,row])),studentVisibility:result.studentVisibility,columnId:result.columnId};
   }
-  function openManualScore(row,option,task,button,card){
+  function openManualScore(row,option,task,button,card,onSaved){
     if(busy||dialog.open||!option?.canEnter||card.querySelector("form"))return;
     const form=make("form","w-full flex flex-wrap items-end gap-2 rounded-lg border border-indigo-200 p-3");
     const label=make("label","text-xs font-bold text-slate-700","Awarded points / "+option.maxPoints);
@@ -341,7 +341,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     label.append(input);
     const save=make("button","rounded bg-indigo-700 text-white px-4 py-2 font-bold text-sm","Save score");save.type="submit";
     const cancel=make("button","rounded border border-slate-300 px-3 py-2 text-sm","Cancel");cancel.type="button";
-    const note=make("p","w-full text-xs text-slate-600","Records your evaluated score in the linked Class Record. No submission is created; a recovered original grade takes precedence.");
+    const note=make("p","w-full text-xs text-slate-600","Saves directly to Class Record. Student visibility follows the column release setting.");
     const message=make("p","w-full text-xs text-rose-700");message.setAttribute("role","status");
     form.append(label,save,cancel,note,message);card.append(form);button.disabled=true;input.focus();
     cancel.addEventListener("click",()=>{form.remove();button.disabled=false;});
@@ -352,11 +352,11 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       if(!Number.isFinite(score)||score<0||score>option.maxPoints)return;
       setBusy(true);save.disabled=cancel.disabled=input.disabled=true;
       try{
-        await scoped(classRecordApi,"save_historical_manual_score",{offeringId:task.legacyOfferingId,
+        const saved=await scoped(classRecordApi,"save_historical_manual_score",{offeringId:task.legacyOfferingId,
           taskId:task.legacyAssessmentId,personId:row.officialPersonId,score,expectedRevision:option.revision});
-        setBusy(false);await loadInbox();
-      }catch(error){message.textContent=error?.message||"Score could not be saved.";setBusy(false);}
-      finally{save.disabled=cancel.disabled=input.disabled=false;}
+        onSaved(saved,form);
+      }catch(error){message.textContent=error?.message||"Score could not be saved.";}
+      finally{setBusy(false);save.disabled=cancel.disabled=input.disabled=false;}
     });
   }
   async function loadAllAssessmentQueue(append=false){
@@ -374,7 +374,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           scoped(gradeApi,"list_task_results",{taskId:task.taskId})]);
         const map=new Map((grades?.results||[]).map(row=>[row.studentUid,row]));
         const rows=(github?result.evidence:result.submissions)||[];
-        const manual=await historicalManualOptions(task,rows).catch(()=>new Map());
+        const {byPerson:manual}=await historicalManualOptions(task,rows).catch(()=>({byPerson:new Map()}));
         for(const row of rows){const option=manual.get(row.officialPersonId);if(option?.score!==null&&option?.score!==undefined)row.historicalManual=true;}
         return {task,rows,map};
       }catch(error){return {task,error:error?.message||"Unavailable"};}
@@ -445,8 +445,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       if(token!==generation)return;
       currentClassRecordStatus=classRecordStatus;renderClassRecordHandoff();
       let rows=task.submissionSource==="github"?(result.evidence||[]):(result.submissions||[]);
-      let manualOptions=new Map(),manualLoadError="";
-      if(historicalGithub){try{manualOptions=await historicalManualOptions(currentTask,rows);}catch(error){manualLoadError=error?.message||"Manual score availability could not be loaded.";}}
+      let manualOptions=new Map(),manualVisibility="",manualColumnId="",manualLoadError="";
+      if(historicalGithub){try{const options=await historicalManualOptions(currentTask,rows);manualOptions=options.byPerson;manualVisibility=options.studentVisibility||"";manualColumnId=options.columnId||"";}catch(error){manualLoadError=error?.message||"Manual score availability could not be loaded.";}}
       if(token!==generation)return;
       const gradeMap=new Map(historical?
         rows.filter(item=>item.gradeStatus).map(item=>[item.studentUid,{
@@ -460,7 +460,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         return rank(gradeMap.get(a.studentUid)?.status)-rank(gradeMap.get(b.studentUid)?.status)||
           String(a.studentName||"").localeCompare(String(b.studentName||""));
       });
-      const published=[...gradeMap.values()].filter(item=>item.status==="published").length;
+      const originalPublished=[...gradeMap.values()].filter(item=>item.status==="published"&&!item.historicalManual).length;
       const draftRows=[...gradeMap.values()].filter(item=>item.status==="draft");
       const drafts=draftRows.length;
       const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable)).map(row=>row.studentUid));
@@ -516,13 +516,23 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         })());
         notice.append(button,output);inbox.append(notice);
       }
-      status.textContent=rows.length?
+      function renderInboxSummary(){status.textContent=rows.length?
         (historical?"Historical "+(historicalStudio?"Studio":"GitHub")+" evidence · ":"")+
           (historicalGithub?rows.filter(row=>row.hasSubmission||row.receiptOnly).length+" submitted · "+
             rows.filter(row=>!row.rosterOnly&&!row.hasSubmission&&!row.receiptOnly).length+" no receipt · "+(result.coverage?.roster?result.coverage.roster.missingCount+" roster only · ":""):
             rows.length+" submitted · ")+
-          published+" published · "+drafts+" draft"+(drafts===1?"":"s")+".":
-        "No student evidence yet for this assessment.";
+          originalPublished+" published · "+drafts+" draft"+(drafts===1?"":"s")+(historicalGithub?" · "+[...gradeMap.values()].filter(grade=>grade.historicalManual).length+" manual scores saved":"")+".":
+        "No student evidence yet for this assessment.";}
+      renderInboxSummary();
+      let visibilityCopy=null;
+      const renderManualVisibility=()=>{if(visibilityCopy)visibilityCopy.textContent=manualVisibility==="released"?"Manual scores saved to Class Record · released in My Grades.":"Manual scores saved to Class Record · hidden from students until released.";};
+      if(manualColumnId&&[...manualOptions.values()].some(option=>option.canEnter||option.score!==null)){
+        const visibilityNotice=make("div","flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs");
+        visibilityCopy=make("span","text-slate-700");renderManualVisibility();
+        const releaseLink=make("a","font-bold text-indigo-700 underline","Manage student visibility");
+        releaseLink.href="class-record.html?"+new URLSearchParams({offering:currentTask.legacyOfferingId,assessment:currentTask.legacyAssessmentId,source:"legacy_historical",visibility:"1"}).toString();
+        releaseLink.target="_blank";releaseLink.rel="noopener noreferrer";visibilityNotice.append(visibilityCopy,releaseLink);inbox.append(visibilityNotice);
+      }
       if(manualLoadError)inbox.append(make("p","text-xs text-amber-800",manualLoadError+" Refresh to retry manual score availability."));
       if(!rows.length){
         const blank=make("div","rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600",
@@ -552,7 +562,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           (row.rosterOnly?"No matched grade · not a zero":row.gradeException?"Grade conflict · excluded from evaluation":row.receiptOnly?"Submitted checkpoint · inspect original source":row.evidenceException?"Incompatible original evidence · excluded from evaluation":
           historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
             "No student submission · excluded from evaluation":"Needs grading");
-        details.append(make("p","text-xs font-bold mt-1 "+(grade?.status==="published"?"text-emerald-700":grade?"text-amber-700":"text-slate-600"),resultLine));
+        const resultNode=make("p","text-xs font-bold mt-1 "+(grade?.status==="published"?"text-emerald-700":grade?"text-amber-700":"text-slate-600"),resultLine);
+        details.append(resultNode);
         const button=make("button","rounded-lg bg-indigo-700 text-white font-bold px-4 py-2.5 text-sm",
           view==="results"?(grade?"Open result":"Grade response"):
             task.submissionSource==="github"?"Review submitted commits":"Review response");
@@ -571,7 +582,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         // available regardless of checkpoint approval when server-eligible.
         const useManual=manualOption?.canEnter&&(row.rosterOnly||!row.gradeStatus&&row.hasSubmission===false&&!row.receiptOnly&&!row.activityEditable&&!row.gradeException&&!row.evidenceException);
         if(row.rosterOnly&&!useManual){button.disabled=true;button.textContent="Manual score unavailable";button.title=manualOption?.diagnostic?"Class Record: "+manualOption.diagnostic:"Manual score availability could not be verified. Refresh the linked Class Record.";button.classList.add("opacity-60","cursor-not-allowed");}
-        if(useManual&&!grade)details.append(make("p","text-xs font-bold text-indigo-700 mt-1","Manual score available"));
+        const manualHint=useManual&&!grade?make("p","text-xs font-bold text-indigo-700 mt-1","Manual score available"):null;
+        if(manualHint)details.append(manualHint);
         if(useManual){button.disabled=false;button.textContent=manualOption.score===null?"Enter manual score":"Edit manual score";button.classList.remove("opacity-60","cursor-not-allowed");button.title="";}
         if(useManual&&!row.rosterOnly&&row.evidenceId){
           const inspect=make("button","text-xs font-bold text-indigo-700 underline","Inspect evidence");inspect.type="button";
@@ -580,7 +592,30 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const normalized=task.submissionSource==="github"?
           {...row,recordId:row.evidenceId}:{...row,recordId:row.submissionId};
         if(!button.disabled&&!useManual&&pendingStudentDeepLink&&row.studentUid===pendingStudentDeepLink)deepLinkRow=normalized;
-        button.addEventListener("click",()=>useManual?openManualScore(row,manualOption,currentTask,button,card):void openReview(normalized));
+        const applyManual=(saved)=>{
+          resultNode.textContent="Manual Class Record score · "+saved.score+" / "+saved.maxPoints;
+          resultNode.className="text-xs font-bold mt-1 text-emerald-700";
+          manualHint?.remove();button.textContent="Edit manual score";button.disabled=false;
+        };
+        button.addEventListener("click",()=>useManual?openManualScore(row,manualOption,currentTask,button,card,(saved,form)=>{
+          const visible=queueRows.filter(item=>!item.card.hidden),index=visible.findIndex(item=>item.card===card);
+          const next=visible.slice(index+1).find(item=>item.row.officialPersonId!==row.officialPersonId);
+          const previous=visible.slice(0,index).reverse().find(item=>item.row.officialPersonId!==row.officialPersonId);
+          const anchor=next?.card||previous?.card||card,top=anchor.getBoundingClientRect().top;
+          Object.assign(manualOption,{score:saved.score,revision:saved.revision,maxPoints:saved.maxPoints});
+          manualVisibility=saved.studentVisibility||manualVisibility;renderManualVisibility();
+          form.remove();
+          for(const item of queueRows.filter(item=>item.row.officialPersonId===row.officialPersonId&&item.applyManual)){
+            gradeMap.set(item.row.studentUid,{studentUid:item.row.studentUid,status:"published",awarded:saved.score,total:saved.maxPoints,revision:saved.revision,historicalManual:true});
+            item.gradeStatus="published";item.applyManual(saved);
+          }
+          renderInboxSummary();
+          bulkEvaluator?.onInbox({task:currentTask,rows,gradeMap,schoolId:picker.scope.current?.schoolId||picker.scope.lease().schoolId});
+          filterQueue();
+          if(!anchor.hidden)window.scrollBy(0,anchor.getBoundingClientRect().top-top);
+          const focusTarget=card.hidden?(next||previous)?.card.querySelector("button:not(:disabled)"):button;
+          focusTarget?.focus({preventScroll:true});
+        }):void openReview(normalized));
         if(row.originalReceipts?.length){
           const receipts=make("details","mt-2 text-xs text-slate-700");
           receipts.append(make("summary","cursor-pointer font-bold",row.originalReceiptCount+" earlier submission receipt(s)"));
@@ -595,7 +630,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           details.append(receipts);
         }
         card.append(details,button);inbox.append(card);
-        queueRows.push({card,row:normalized,reviewable:!button.disabled&&!useManual,gradeStatus:grade?.status||"ungraded",attention:!!(row.rosterOnly||row.gradeException||row.evidenceException||row.gradeOnly||row.activityOnly||(row.receiptOnly&&!row.checkpointGradeable)||grade?.reviewSuggested||grade?.pending),search:[row.studentName,row.section,row.studentUid].join(" ").toLocaleLowerCase()});
+        queueRows.push({card,row:normalized,applyManual:useManual?applyManual:null,reviewable:!button.disabled&&!useManual,gradeStatus:grade?.status||"ungraded",attention:!!(row.rosterOnly||row.gradeException||row.evidenceException||row.gradeOnly||row.activityOnly||(row.receiptOnly&&!row.checkpointGradeable)||grade?.reviewSuggested||grade?.pending),search:[row.studentName,row.section,row.studentUid].join(" ").toLocaleLowerCase()});
       }
       queueTools.hidden=false;filterQueue();
       if(deepLinkRow&&!dialog.open){
