@@ -77,6 +77,14 @@
   <section class="cro-panel" aria-labelledby="cro-legacy-heading" hidden>
     <h2 id="cro-legacy-heading" class="text-lg font-extrabold">Historical assessment custody</h2>
     <p class="text-sm text-slate-600 mt-1 max-w-3xl">Recover original Repository Management submissions and grades for current classes.</p>
+    <div class="mt-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3">
+      <label class="block text-sm font-bold" for="cro-legacy-search-title">Find original assessment by title
+        <input id="cro-legacy-search-title" class="cro-input mt-1" maxlength="140" autocomplete="off" placeholder="Mini PETA 1 or UI/XML">
+      </label>
+      <button id="cro-legacy-search-button" type="button" class="cro-btn primary mt-2">Find from original grades</button>
+      <p id="cro-legacy-search-status" class="text-sm text-slate-700 mt-2" role="status" aria-live="polite"></p>
+      <div id="cro-legacy-search-results" class="mt-2 grid gap-2" aria-label="Grade-backed original assessment matches"></div>
+    </div>
     <form id="cro-legacy-form" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3 mt-4">
       <label class="block text-sm font-bold">Original assessment ID
         <input id="cro-legacy-id" class="cro-input mt-1" required maxlength="128" autocomplete="off" placeholder="Firestore assessment document ID">
@@ -130,7 +138,7 @@
 <script src="js/core/adminerva-loader.js?v=b04b2f540c7f"></script>
 <script defer src="js/core/adminerva-nav.js?v=b04b2f540c7f"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=b04b2f540c7f"></script>
-<script type="module" src="js/school-admin/class-record-oversight.mjs?v=20261128-academic-trace"></script>
+<script type="module" src="js/school-admin/class-record-oversight.mjs?v=20261130-mini-peta-source"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

@@ -3,6 +3,7 @@
  * No telemetry emitter, academic data or additional event store. */
 const {platformAuthority,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
 const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentSummary}=require("./platform-operations-model.js");
+const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const INCIDENTS="platform_operations_incidents";
 const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
 function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now}){
@@ -12,13 +13,13 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
  async function overview(request,input,uid){
    const purpose=required(input.reason,"Investigation reason",12,300);
    const windowHours=input.windowHours??24;
-   const [impact,trends,incidents,health]=await Promise.all([
+   const [impact,trends,incidents,health,jobs]=await Promise.all([
      diagnostics.service({...request,data:{action:"global_impact",reason:purpose,windowHours}}),
      diagnostics.service({...request,data:{action:"global_trends",reason:purpose,windowHours}}),
      db.collection(INCIDENTS).orderBy("updatedAt","desc").limit(51).get(),
-     db.doc("platform_operations/latest_probe").get()
+     db.doc("platform_operations/latest_probe").get(),readJobs(db,now())
    ]);
-   return {impact,trends,incidents:incidents.docs.slice(0,50).map(incidentSummary),incidentsTruncated:incidents.size>50,health:health.exists?health.data():null,generatedAt:now()};
+   return {impact,trends,insights:deriveInsights(impact,trends,now()),jobs,incidents:incidents.docs.slice(0,50).map(incidentSummary),incidentsTruncated:incidents.size>50,health:health.exists?health.data():null,generatedAt:now()};
  }
   async function createIncident(uid,input,request){
     const title=required(input.title,"Incident title",6,150);

@@ -55,3 +55,28 @@ test("service probes are rate limited, malformed public status is not healthy, a
  const bad=await vendorProbe("google_cloud_status",async()=>({ok:true,json:async()=>({secret:"private"})}),()=>1);
  assert.equal(bad.state,"unavailable");assert.doesNotMatch(JSON.stringify(bad),/private/);
 });
+
+const {deriveInsights,recordJob}=require("../functions/platform-operations-insights.js");
+test("bounded monitoring separates server recurrence and rejects partial baseline buckets",()=>{
+ const hour=3600000,now=10*hour;
+ const buckets=Array.from({length:10},(_,i)=>({at:i*hour,serverReturned:i===9?15:30,serverFailures:i===9?10:1,serverWarnings:0,backendDurationSample:30,backendDurationP95Ms:i===9?1000:200}));
+ const impact={clusters:[{key:PATTERN,module:"studio",action:"api_failed",observedEvents:5,observedAccounts:3,serverFailures:3,serverFailureAccounts:2},{key:"b".repeat(20),observedEvents:9,observedAccounts:3}]};
+ const trends={series:buckets,bucketHours:1,windowEndAt:now,truncated:false,clientReleases:[{release:"new",events:30,failures:10,observedAccounts:3},{release:"old",events:60,failures:1,observedAccounts:5}]};
+ const result=deriveInsights(impact,trends,now);
+ assert.equal(result.summary.serverCandidates,1);assert.equal(result.anomalies.length,2);assert.equal(result.releaseLeads.length,1);
+ assert.equal(deriveInsights(impact,{...trends,truncated:true,oldestSampleAt:8*hour},now).anomalies.length,0);
+ assert.equal(deriveInsights(impact,{...trends,windowEndAt:9.5*hour},now).anomalies.length,0);
+ assert.equal(result.collection.quotaState,"not_measured");
+});
+test("job receipts preserve handler return and original exception without private payloads",async()=>{
+ const {docs}=fixture();let t=1000;
+ const db={doc:path=>({path}),runTransaction:async fn=>fn({get:async ref=>({data:()=>docs.get(ref.path)}),set:(ref,row)=>docs.set(ref.path,row)})};
+ const result=await recordJob({db,name:"platformDiagnosticRetention",run:async()=>{t+=50;return {private:"not stored"};},now:()=>t});
+ assert.equal(result.private,"not stored");assert.equal(docs.get("platform_operations/job_platformDiagnosticRetention").durationMs,50);
+ const error=new Error("private payload");
+ await assert.rejects(recordJob({db,name:"platformDiagnosticRetention",run:async()=>{throw error;},now:()=>++t}),e=>e===error);
+ assert.equal(docs.get("platform_operations/job_platformDiagnosticRetention").status,"failed");
+ assert.doesNotMatch(JSON.stringify([...docs.values()]),/private payload|not stored/);
+ const broken={...db,runTransaction:async()=>{throw Error("telemetry unavailable");}};
+ assert.equal(await recordJob({db:broken,name:"platformDiagnosticRetention",run:async()=>42}),42);
+});

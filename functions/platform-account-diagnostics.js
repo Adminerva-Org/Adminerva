@@ -527,10 +527,12 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const bucketMs=bucketHours*3600000,binCount=Math.ceil(windowHours/bucketHours);
     const bins=Array.from({length:binCount},(_,index)=>({
       at:periodStart+index*bucketMs,normal:0,warning:0,failure:0,
-      serverConfirmed:0,clientObserved:0
+      serverConfirmed:0,clientObserved:0,serverReturned:0,serverFailures:0,serverWarnings:0,backendDurationSample:0,backendDurationP95Ms:null
     }));
     const affected=new Set(),backendServices=new Map(),browserFailures=new Map();
-    const durations=[],summary={normal:0,warning:0,failure:0,
+    const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
+    let latestClientAt=0,latestServerAt=0,unknownReleaseEvents=0;
+    const summary={normal:0,warning:0,failure:0,
       serverConfirmed:0,clientObserved:0};
     let oldestAt=0,newestAt=0;
     for(const row of events){
@@ -545,7 +547,25 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const index=Math.max(0,Math.min(binCount-1,Math.floor((at-periodStart)/bucketMs)));
       bins[index][level]++;bins[index][provenance]++;
       if(provenance==="serverConfirmed"&&Number.isInteger(row.durationMs)&&
-        row.durationMs>=0)durations.push(row.durationMs);
+        row.durationMs>=0){durations.push(row.durationMs);bucketDurations[index].push(row.durationMs);}
+      if(provenance==="serverConfirmed"){
+        latestServerAt=Math.max(latestServerAt,at);
+        if(row.service){
+          if(level==="failure")bins[index].serverFailures++;
+          else if(level==="warning")bins[index].serverWarnings++;
+          else if(row.action==="api_succeeded")bins[index].serverReturned++;
+        }
+      }else{
+        latestClientAt=Math.max(latestClientAt,at);
+        if(!row.release)unknownReleaseEvents++;
+        else{
+          if(!releases.has(row.release))releases.set(row.release,{release:row.release,events:0,failures:0,accounts:new Set(),lastAt:at});
+          const group=releases.get(row.release);
+          group.events++;group.accounts.add(row.ownerUid);
+          if(level==="failure")group.failures++;
+          group.lastAt=Math.max(group.lastAt,at);
+        }
+      }
       if(provenance==="serverConfirmed"&&row.service){
         if(!backendServices.has(row.service))backendServices.set(row.service,{
           service:row.service,success:0,failure:0,warning:0,accounts:new Set()
@@ -564,6 +584,10 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const environment=browserFailures.get(browser);
       environment.events++;environment.accounts.add(row.ownerUid);
     }
+    for(const [index,values] of bucketDurations.entries()){
+      values.sort((a,b)=>a-b);bins[index].backendDurationSample=values.length;
+      bins[index].backendDurationP95Ms=values.length?values[Math.ceil(values.length*.95)-1]:null;
+    }
     durations.sort((a,b)=>a-b);
     const pct=percentage=>durations.length?
       durations[Math.ceil(percentage*durations.length)-1]:null;
@@ -577,7 +601,8 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       sampleCap:TREND_SAMPLE_LIMIT,truncated,eventsSampled:events.length,
       observedAccounts:affected.size,oldestSampleAt:oldestAt,newestSampleAt:newestAt,
       windowStartAt:periodStart,windowEndAt:now(),
-      summary,series:bins,
+      summary,series:bins,latestClientAt,latestServerAt,unknownReleaseEvents,
+      releasesObserved:releases.size,clientReleases:[...releases.values()].sort((a,b)=>b.events-a.events).slice(0,8).map(({accounts,...row})=>({...row,observedAccounts:accounts.size})),
       backendDurationP50Ms:pct(.5),backendDurationP95Ms:pct(.95),
       backendDurationSample:durations.length,
       backendServices:[...backendServices.values()].map(item=>({
@@ -610,15 +635,17 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
         createHash("sha256").update([event.module,event.action,event.errorCode].join("|")).digest("hex").slice(0,20);
       if(!patterns.has(key))patterns.set(key,{
         key,module:event.module,action:event.action,code:event.errorCode||"",
-        severity:event.severity,events:0,accounts:new Set(),firstAt:event.at,lastAt:event.at
+        severity:event.severity,events:0,accounts:new Set(),serverFailures:0,serverAccounts:new Set(),firstAt:event.at,lastAt:event.at
       });
       const group=patterns.get(key);
       group.events++;group.accounts.add(event.ownerUid);
+      if(event.provenance==="server_confirmed"&&event.severity==="failure"){group.serverFailures++;group.serverAccounts.add(event.ownerUid);}
       group.firstAt=Math.min(group.firstAt,event.at);group.lastAt=Math.max(group.lastAt,event.at);
     }
     const clusters=[...patterns.values()].map(group=>({
       key:group.key,module:group.module,action:group.action,errorCode:group.code,
       severity:group.severity,observedEvents:group.events,observedAccounts:group.accounts.size,
+      serverFailures:group.serverFailures,serverFailureAccounts:group.serverAccounts.size,
       firstAt:group.firstAt,lastAt:group.lastAt
     })).sort((a,b)=>b.observedAccounts-a.observedAccounts||b.observedEvents-a.observedEvents).slice(0,12);
     await db.collection("platform_audit").add({

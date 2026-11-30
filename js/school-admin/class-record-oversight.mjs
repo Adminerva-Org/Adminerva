@@ -268,6 +268,10 @@ const custodyStatus=el("cro-legacy-result"),custodyApproval=el("cro-legacy-appro
 let verifiedCustody=null,custodyBusy=false,multiRecovery=null;
 const custodyMatches=el("cro-legacy-matches");
 let custodyGeneration=0;
+const originalSearch=el("cro-legacy-search-title");
+const originalSearchButton=el("cro-legacy-search-button");
+const originalSearchResults=el("cro-legacy-search-results");
+const originalSearchStatus=el("cro-legacy-search-status");
 function resetCustody(){
   ++custodyGeneration;verifiedCustody=null;multiRecovery=null;custodyApproval.hidden=true;custodyStatus.textContent="";
   custodyMatches.replaceChildren();custodyMatches.hidden=true;
@@ -293,7 +297,7 @@ function custodyFields(){
 }
 function setCustodyBusy(value){
   custodyBusy=value;
-  for(const id of ["cro-legacy-id","cro-legacy-offering","cro-legacy-section","cro-legacy-title","cro-legacy-reason","cro-legacy-find-classes","cro-legacy-preview","cro-legacy-approve","cro-legacy-revoke","cro-legacy-approve-many"])
+  for(const id of ["cro-legacy-id","cro-legacy-offering","cro-legacy-section","cro-legacy-title","cro-legacy-reason","cro-legacy-find-classes","cro-legacy-preview","cro-legacy-approve","cro-legacy-revoke","cro-legacy-approve-many","cro-legacy-search-title","cro-legacy-search-button"])
     el(id).disabled=value;
   for(const input of custodyMatches.querySelectorAll("input[type=checkbox]"))input.disabled=value;
   if(!value&&multiRecovery)syncMultiApproval();
@@ -347,6 +351,53 @@ function renderRecoveryClasses(result){
   }
   syncMultiApproval();
 }
+function renderOriginalSources(result){
+  originalSearchResults.replaceChildren();
+  for(const source of result.candidates||[]){
+    const card=node("article","rounded-lg border border-slate-200 bg-white p-3");
+    card.append(node("strong","text-sm",source.title),
+      node("p","text-xs text-slate-600",
+        source.verifiedPeople+" verified class learners · original ID "+source.assessmentId+
+        (source.originalSections?.length?" · "+source.originalSections.join(", "):" · no original section field")));
+    const select=node("button","cro-btn mt-2","Verify this original");
+    select.type="button";
+    select.addEventListener("click",()=>{
+      if(custodyBusy)return;
+      resetCustody();
+      el("cro-legacy-id").value=source.assessmentId;
+      el("cro-legacy-section").value=source.originalSections?.length===1?source.originalSections[0]:"";
+      custodyStatus.textContent="Checking original source against matching classes…";
+      el("cro-legacy-find-classes").click();
+    });
+    card.append(select);originalSearchResults.append(card);
+  }
+  if(!result.candidates?.length)
+    originalSearchResults.append(node("p","text-sm text-slate-600",
+      result.message||"No source has sufficient original grade evidence for this class."));
+}
+originalSearchButton.addEventListener("click",()=>void(async()=>{
+  if(custodyBusy)return;
+  if(!custodyOffering.value){
+    originalSearchStatus.textContent="Choose the destination class first.";custodyOffering.focus();return;
+  }
+  const query=originalSearch.value.trim();
+  if(query.length<2){
+    originalSearchStatus.textContent="Enter at least two characters of the original assessment title.";originalSearch.focus();return;
+  }
+  resetCustody();const generation=custodyGeneration;setCustodyBusy(true);
+  originalSearchResults.replaceChildren();originalSearchStatus.textContent="Matching original grade evidence…";
+  try{
+    const result=await scoped("find_legacy_custody_sources",{offeringId:custodyOffering.value,query});
+    if(generation!==custodyGeneration)return;
+    renderOriginalSources(result);
+    originalSearchStatus.textContent=(result.candidates||[]).length+" verified source candidate(s). Select one to verify against the official classes.";
+  }catch(error){
+    if(generation===custodyGeneration)originalSearchStatus.textContent=error?.message||"Original grade-backed source search unavailable.";
+  }finally{setCustodyBusy(false);}
+})());
+originalSearch.addEventListener("keydown",event=>{
+  if(event.key==="Enter"){event.preventDefault();originalSearchButton.click();}
+});
 el("cro-legacy-find-classes").addEventListener("click",()=>void(async()=>{
   if(custodyBusy)return;
   if(!custodyForm.reportValidity())return;
@@ -458,6 +509,7 @@ picker=createTenantSchoolPicker({
     setBusy(true);
     records=null;deepLinkHandled=false;search.value="";filter.value="all";renderRecords();auditList.replaceChildren();
     resetCustody();custodyOffering.replaceChildren(new Option("Choose an offering…",""));
+    originalSearch.value="";originalSearchResults.replaceChildren();originalSearchStatus.textContent="";
     el("cro-audit-context").textContent="";el("cro-audit-status").textContent="";
     if(auditDialog.open)auditDialog.close();
   },
