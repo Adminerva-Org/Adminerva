@@ -438,7 +438,8 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
               grade.score!==undefined&&grade.score!==null&&grade.score!==""&&
               Number.isFinite(Number(grade.score)))
             .map(grade=>identities.get(grade.studentId)).filter(Boolean));
-          if(currentIssuerPeople.size<required)
+          if(currentIssuerPeople.size<required||
+             selfApproval&&currentIssuerPeople.size!==issuedGradePeople.size)
             deny("failed-precondition","The original issued assessment grade evidence changed. Verify again.");
         }
         const verifiedLead=classRecord.exists?
