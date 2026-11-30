@@ -409,9 +409,11 @@ try{
           await editorialPage.locator('.avx-canonical-home-hero').waitFor();
           await editorialPage.evaluate(async()=>{await import('/js/core/home-content.mjs');});
           const status=editorialPage.locator('.av-home-editorial-empty');
+          await editorialPage.waitForFunction(expected=>document.querySelector('.av-home-editorial-empty')?.dataset.avState===expected,scenario);
           assert.equal(await status.getAttribute('data-av-state'),scenario);
           assert.equal(await status.isVisible(),scenario!=='ready');
           if(scenario!=='ready'){
+            await editorialPage.waitForFunction(expected=>getComputedStyle(document.querySelector('.av-home-editorial-empty'),'::before').backgroundImage.includes('/states/'+expected+'.svg'),scenario);
             assert.match(await status.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+scenario+'\\.svg'));
             await editorialPage.locator('.avx-view-trigger').click();
             await editorialPage.getByRole('button',{name:'Quick Mode'}).click();
