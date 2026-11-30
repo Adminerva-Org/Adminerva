@@ -10,7 +10,7 @@ body[data-student-workspace] .av-student-workspace-header a{
   display:inline-flex;align-items:center;
 }
 body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{
-  outline:2px solid #a5f2d9;outline-offset:2px;
+  outline:2px solid #0e7490;outline-offset:2px;
 }
 html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header{
   --workspace-art:url("../assets/immersive/landmarks/classroom.webp");
@@ -100,4 +100,13 @@ html[data-adminerva-experience="full"] body[data-student-workspace="assignments"
 @media(max-width:767px){
  body[data-student-workspace="subject"] .av-student-workspace-header #subjectSchoolSwitcher,
  body[data-student-workspace="subject"] .av-student-workspace-header #subjectOfferingSelect{min-width:0;max-width:100%}
+}
+
+html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:#a5f2d9}
+body[data-student-workspace="subject"] .av-workspace-header-row{flex-wrap:wrap}
+body[data-student-workspace="subject"] .av-workspace-header-row>*{min-width:0;max-width:100%}
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero-copy *,
+html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] .games-hero-copy *::after{transition:none!important;animation:none!important}
+@media(forced-colors:active){
+ html[data-adminerva-experience="full"] body[data-student-workspace] .av-student-workspace-header :is(a,button,select):focus-visible{outline-color:Highlight}
 }
