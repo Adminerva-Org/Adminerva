@@ -220,3 +220,30 @@ test("Apple device archive verification is gated and never publishes provisionin
  assert.match(wf,/Apple pilot publisher mismatch/);assert.match(wf,/TARGETED_DEVICE_FAMILY="1,2"/);
  assert.doesNotMatch(wf,/pull_request:|upload-artifact|gh release|firebase deploy/);
 });
+
+test("Android update is native, school-pilot-only and guarded by an OS installer session",()=>{
+ const source=readFileSync(new URL("../apps/mobile/pilot/AndroidPilotUpdate.java",import.meta.url),"utf8");
+ const receiver=readFileSync(new URL("../apps/mobile/pilot/PilotUpdateReceiver.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(source,/SchoolPilotBuild.ENABLED && Build.VERSION.SDK_INT >= 33/);
+ assert.match(source,/KeyFactory.getInstance\("Ed25519"\)/);
+ assert.match(source,/!check.verify\(sig\)/);
+ assert.match(source,/setInstanceFollowRedirects\(false\)/);
+ assert.match(source,/total!=release.bytes/);
+ assert.match(source,/release.code<=current.getLongVersionCode\(\)/);
+ assert.match(source,/PUBLISHER_SHA256.equals\(signer\(candidate\)\)/);
+ assert.match(source,/USER_ACTION_REQUIRED/);
+ assert.match(source,/putInt\("session",id\).commit\(\)/);
+ assert.ok(source.indexOf('putInt("session",id).commit()')<source.indexOf("session.commit("));
+ assert.match(source,/installer.abandonSession/);
+ assert.match(receiver,/STATUS_PENDING_USER_ACTION/);
+ assert.match(receiver,/id!=AndroidPilotUpdate.pendingId\(context\)/);
+ assert.match(plugin,/if \(updateBlocked\(\) \|\| probeBusy/);
+ assert.match(wire,/if\(spki\)/);
+ assert.match(wire,/android:exported="false"/);
+ assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
+ assert.match(entry,/root.inert=blocked\|\|running/);
+ assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
+});

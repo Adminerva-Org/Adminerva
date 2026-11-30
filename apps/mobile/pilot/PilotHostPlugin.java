@@ -23,12 +23,54 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "AdminervaPilotHost")
 public class PilotHostPlugin extends Plugin {
     private SchoolSessionOwner schoolSession;
+    private AndroidPilotUpdate updater;
+    private AndroidPilotUpdate updater() {
+        if(updater==null)updater=new AndroidPilotUpdate(getActivity());
+        return updater;
+    }
+    private boolean updateBlocked(){
+        return (updater!=null&&updater.blocked())||AndroidPilotUpdate.pending(getActivity());
+    }
+    @Override protected void handleOnResume(){
+        super.handleOnResume();
+        PilotUpdateReceiver.resumed(getActivity());
+    }
+    @Override protected void handleOnPause(){
+        PilotUpdateReceiver.paused(getActivity());
+        super.handleOnPause();
+    }
+    @PluginMethod public void pilotUpdateStatus(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            JSObject result=new JSObject();
+            result.put("enabled",AndroidPilotUpdate.enabled());
+            result.put("blocked",updateBlocked());
+            call.resolve(result);
+        });
+    }
+    @PluginMethod public void checkPilotUpdate(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(!AndroidPilotUpdate.enabled()||probeBusy||(schoolSession!=null&&schoolSession.isBusy())){
+                call.reject("Update unavailable during school activity");return;
+            }
+            updater().check(call);
+        });
+    }
+    @PluginMethod public void cancelPilotUpdate(PluginCall call){
+        getActivity().runOnUiThread(()->{
+            if(!AndroidPilotUpdate.enabled()||(schoolSession!=null&&schoolSession.isBusy())){
+                call.reject("Update cancellation unavailable");return;
+            }
+            updater().cancelPending(call);
+        });
+    }
     private SchoolSessionOwner schoolSession() {
         if (schoolSession == null) schoolSession = new SchoolSessionOwner(getActivity(), () -> notifyListeners("privateSessionEnded", new JSObject()));
         return schoolSession;
     }
     @Override protected void handleOnDestroy() {
         if (schoolSession != null) schoolSession.dispose();
+        if(updater!=null)updater.dispose();
+        PilotUpdateReceiver.paused(getActivity());
         super.handleOnDestroy();
     }
     private static final String TEST_URL = "https://adminerva-org.github.io/Adminerva/downloads.html";
@@ -41,6 +83,7 @@ public class PilotHostPlugin extends Plugin {
             result.put("protocol", 1);
             result.put("profileSupported", WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE));
             result.put("privateSessionReady", SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported());
+            result.put("pilotUpdateEnabled", AndroidPilotUpdate.enabled());
             call.resolve(result);
         });
     }
@@ -255,6 +298,7 @@ public class PilotHostPlugin extends Plugin {
             call.reject("Invalid authorization URL"); return;
         }
         getActivity().runOnUiThread(() -> {
+            if(updateBlocked()){call.reject("Finish the update before signing in");return;}
             try {
                 Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                 intent.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -268,7 +312,7 @@ public class PilotHostPlugin extends Plugin {
     public void redeemSchoolSession(PluginCall call) {
         if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
         getActivity().runOnUiThread(() -> {
-            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Diagnostic in progress"); return; }
+            if (updateBlocked() || probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
             schoolSession().redeem(call);
         });
     }

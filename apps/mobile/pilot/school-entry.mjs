@@ -8,7 +8,7 @@ async function main(){
  const host=registerPlugin("AdminervaPilotHost"),app=registerPlugin("App");
  const info=await host.capabilities();
  if(info?.platform!==kind||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
- await mountMobileSignIn(root,{
+ const mounted=await mountMobileSignIn(root,{
   kind,app,
   exchange:(action,pairing,options)=>{
    if(action==="redeem")throw Error("Native owner required");
@@ -34,5 +34,32 @@ async function main(){
   }
  });
  notice.textContent="Restricted school pilot. Only approved test accounts may sign in.";
+ if(kind==="android"&&info.pilotUpdateEnabled===true){
+  const button=document.querySelector("#pilot-update"),cancel=document.querySelector("#pilot-update-cancel"),status=document.querySelector("#pilot-update-status");
+  let running=false,blocked=true;
+  const idle=()=>["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state);
+  async function refresh(){
+   try{blocked=(await host.pilotUpdateStatus()).blocked!==false;}catch{blocked=true;}
+   root.inert=blocked||running;
+   button.disabled=running||blocked;cancel.hidden=!blocked||running;
+   if(blocked&&!running)status.textContent="Finish or cancel the pending system update before signing in.";
+  }
+  button.hidden=false;
+  async function act(action){
+   if(running||!idle()){status.textContent="Finish or cancel sign-in before updating.";return;}
+   running=true;root.inert=true;button.disabled=true;cancel.hidden=true;
+   status.textContent="Checking update…";
+   try{
+    const result=await action();
+    const messages={current:"Adminerva is up to date.",declined:"Update canceled.",idle:"Pending update cleared.",blocked:"Another update or school activity is pending.","installer-pending":"Follow Android’s installation prompt.","permission-required":"Allow installation for Adminerva in Android settings, then check again.",unsupported:"In-app updates are unavailable on this device.",unavailable:"Update could not be verified. Try again."};
+    status.textContent=messages[result?.state]||messages.unavailable;
+   }catch{status.textContent="Update could not finish. Try again.";}
+   finally{running=false;await refresh();}
+  }
+  button.addEventListener("click",()=>void act(()=>host.checkPilotUpdate()));
+  cancel.addEventListener("click",()=>void act(()=>host.cancelPilotUpdate()));
+  await app.addListener("appStateChange",event=>{if(event.isActive)void refresh();});
+  await refresh();
+ }
 }
 void main().catch(()=>{notice.textContent="School sign-in is unavailable on this device. Use Adminerva in your browser.";root.replaceChildren();});

@@ -19,7 +19,11 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Prepare and compile separate school pilot
+        env:
+          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY }}
+          ANDROID_PILOT_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
         run: |
+          test -n "$ANDROID_PILOT_UPDATE_PUBLIC_KEY" && test -n "$ANDROID_PILOT_CERT_SHA256" || { echo "Android update trust required"; exit 1; }
           node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-bridge-runtime.test.mjs
           node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-android" school-android
           cd "$RUNNER_TEMP/adminerva-school-android"

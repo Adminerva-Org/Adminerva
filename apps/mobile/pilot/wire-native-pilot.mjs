@@ -1,5 +1,6 @@
 /** Called after npm install and cap add in the isolated pilot directory. */
 import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
+import {createPublicKey} from "node:crypto";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -24,16 +25,32 @@ if(kind==="android"){
  const source=readFileSync(activity,"utf8");
  if(!source.includes("extends BridgeActivity"))throw Error("Unexpected Android activity");
  writeFileSync(activity,"package "+cfg.appId+";\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\npublic class MainActivity extends BridgeActivity {\n @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }\n}\n");
- for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java"]){
+ for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java","AndroidPilotUpdate.java","PilotUpdateReceiver.java"]){
   const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
   writeFileSync(path.join(dir,file),source);
  }
- writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; }\n");
+ const key=school?process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||"":"";
+ const publisher=school?(process.env.ANDROID_PILOT_CERT_SHA256||"").replaceAll(":","").toLowerCase():"";
+ let spki="";
+ if(key||publisher){
+  if(!school||!key||!/^[a-f0-9]{64}$/.test(publisher))throw Error("Incomplete Android update trust");
+  const parsed=createPublicKey(key);
+  if(parsed.asymmetricKeyType!=="ed25519")throw Error("Invalid Android update key");
+  spki=parsed.export({type:"spki",format:"der"}).toString("base64");
+ }
+ writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
+ if(spki){
+  const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
+  let xml=readFileSync(manifest,"utf8");
+  xml=replaceOne(xml,/<\/application>/,'<receiver android:name=".PilotUpdateReceiver" android:exported="false" />\n    </application>');
+  xml=replaceOne(xml,/<\/manifest>/,'<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>');
+  writeFileSync(manifest,xml);
+ }
  writeFileSync(path.join(dir,"MobileBridgeScript.java"),'package '+cfg.appId+';\nfinal class MobileBridgeScript {\n static String make(org.json.JSONObject config) { return new String(android.util.Base64.decode("'+encoded+'", android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8).replace("/*__NATIVE_CONFIG__*/",config.toString()); }\n}\n');
  const gradle=path.join(root,"android/app/build.gradle");
  const pkg=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8"));
  const version=String(pkg.version);
- if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.test(version))throw Error("Invalid pilot package version");
+ if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,1})\.(0|[1-9]\d{0,1})$/.test(version))throw Error("Invalid pilot package version");
  const [major,minor,patch]=version.split(".").map(Number);
  const versionCode=major*10000+minor*100+patch;
  if(versionCode<=0)throw Error("Invalid pilot version code");

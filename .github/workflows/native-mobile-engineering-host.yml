@@ -50,6 +50,9 @@ jobs:
           npm install --no-audit --no-fund
           npx cap add android
           cd "$GITHUB_WORKSPACE"
+          # Ephemeral synthetic public key; no real signing secrets or release artifact.
+          export ANDROID_PILOT_UPDATE_PUBLIC_KEY="$(node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");process.stdout.write(publicKey.export({type:"spki",format:"pem"}))')"
+          export ANDROID_PILOT_CERT_SHA256="$(printf '%064d' 0)"
           node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-compile" android
           cd "$RUNNER_TEMP/adminerva-school-compile"
           npx cap sync android
