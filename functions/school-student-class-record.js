@@ -2,7 +2,7 @@
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {checkId}=require("./school-academics.js");
-const {HISTORICAL_SOURCE,historicalPublishedGrades}=require("./school-class-record-historical.js");
+const {HISTORICAL_SOURCE,historicalPublishedGrades,historicalManualScore}=require("./school-class-record-historical.js");
 const MAX_CLASSES=100,MAX_COLUMNS=80,SCHOOL_SOURCE="school",LEGACY_PERSONALIZED_SOURCE="legacy_personalized",LEGACY_BRIDGE_SCHOOL="mcs-manila";
 const CELL_STATUSES=new Set(["normal","incomplete","exempt","not_applicable"]);
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -53,21 +53,22 @@ function createSchoolStudentClassRecordService({db,resolveUsers=null}){
    const cols=(sheet.exists&&sheet.data().schoolId===ctx.schoolId&&Array.isArray(sheet.data().columns)?sheet.data().columns:[])
     .filter(c=>c.archived!==true&&c.studentVisibility==="released").slice(0,MAX_COLUMNS);
    const states=await Promise.all(cols.map(c=>db.doc(prefix+"class_record_cell_states/"+hash(offeringId,c.columnId,personId)).get()));
-   const manuals=await Promise.all(cols.map(c=>c.kind==="manual"?db.doc(prefix+"class_record_scores/"+hash(offeringId,c.columnId,personId)).get():Promise.resolve(null)));
+   const manuals=await Promise.all(cols.map(c=>c.kind==="manual"||c.assessmentSource===HISTORICAL_SOURCE?db.doc(prefix+"class_record_scores/"+hash(offeringId,c.columnId,personId)).get():Promise.resolve(null)));
    const schoolGrades=await Promise.all(cols.map(c=>c.kind==="assessment"&&(c.assessmentSource||SCHOOL_SOURCE)===SCHOOL_SOURCE?
     db.doc(prefix+"student_grades/"+hash(c.taskId,ctx.uid)).get():Promise.resolve(null)));
    const legacyIds=new Set(cols.filter(c=>c.kind==="assessment"&&c.assessmentSource===LEGACY_PERSONALIZED_SOURCE).map(c=>c.taskId));
+   const diagnostics=[];
    const [legacyGrades,historicalGrades]=await Promise.all([
     legacy(label.sectionName,legacyIds),
     historicalPublishedGrades({db,schoolId:ctx.schoolId,offeringId,offering:o,columns:cols,
-      roster:[{personId,authUid:ctx.uid,legacyStudentIds:person.data().legacyStudentIds||[]}],resolveUsers})
+      roster:[{personId,authUid:ctx.uid,legacyStudentIds:person.data().legacyStudentIds||[]}],resolveUsers,diagnosticRows:diagnostics,reportPrivatePresence:true})
    ]);
    const historicalByTask=new Map(historicalGrades.map(grade=>[grade.taskId,grade]));
    const scores=cols.map((c,i)=>{const s=states[i]?.exists&&states[i].data().schoolId===ctx.schoolId?status(states[i].data().status):"normal";
     let score=null,sourceType=c.kind==="manual"?"manual":(c.assessmentSource||SCHOOL_SOURCE);
     if(s==="normal"&&c.kind==="manual"){const d=manuals[i]?.exists?manuals[i].data():null;if(d&&d.schoolId===ctx.schoolId&&d.personId===personId&&d.score!==null&&Number.isFinite(Number(d.score)))score=Number(d.score);}
     else if(s==="normal"&&sourceType===SCHOOL_SOURCE){const d=schoolGrades[i]?.exists?schoolGrades[i].data():null;if(d&&d.schoolId===ctx.schoolId&&d.offeringId===offeringId&&d.personId===personId&&d.studentUid===ctx.uid&&d.status==="published"&&Number.isFinite(Number(d.awarded)))score=Number(d.awarded);}
-    else if(s==="normal"&&sourceType===HISTORICAL_SOURCE){const d=historicalByTask.get(c.taskId);if(d&&Math.abs(d.total-Number(c.maxPoints))<0.0001)score=d.awarded;}
+    else if(s==="normal"&&sourceType===HISTORICAL_SOURCE){const d=historicalByTask.get(c.taskId);if(d&&Math.abs(d.total-Number(c.maxPoints))<0.0001)score=d.awarded;else if(!d){const record=manuals[i]?.exists?manuals[i].data():null;const fallback=historicalManualScore({column:c,personId,schoolId:ctx.schoolId,offeringId,record,diagnostic:diagnostics.find(row=>row.columnId===c.columnId&&row.personId===personId),original:d});if(fallback)score=fallback.awarded;}}
     else if(s==="normal"&&sourceType===LEGACY_PERSONALIZED_SOURCE){const d=legacyGrades.get(c.taskId);if(d)score=Number(d.score);}
     return {columnId:c.columnId,label:String(c.label||"Activity"),category:String(c.category||""),kind:c.kind,sourceType,maxPoints:Number(c.maxPoints)||0,status:s,score:Number.isFinite(score)?score:null};
    });
