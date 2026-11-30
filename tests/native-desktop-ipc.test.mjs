@@ -9,8 +9,8 @@ const source=readFileSync(path,"utf8");
 const require=createRequire(path);
 const BOOT="https://adminerva-org.github.io/Adminerva/desktop-session.html";
 const LOGIN="https://adminerva-org.github.io/Adminerva/login.html?switch=1";
-async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
- const ipc=new Map(),events=new Map(),dialogs=[],browserUrls=[],windows=[];
+async function bootDesktop({successfulUid=null,packaged=false,channel=null,browserFails=false,redeemGate=null}={}){
+ const ipc=new Map(),events=new Map(),dialogs=[],browserUrls=[],windows=[],handoffActions=[];
  let openCount=0,menu=null;
  class FakeWebContents {
   constructor(){
@@ -41,17 +41,17 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
  const mock={
   app:{isPackaged:packaged,getPath:()=>"/test-app-data",getVersion:()=>"0.2.0",setPath(){},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
   BrowserWindow:FakeWindow,
-  shell:{async openExternal(url){browserUrls.push(url);}},
+  shell:{async openExternal(url){browserUrls.push(url);if(browserFails)throw Error("Browser unavailable");}},
   Menu:{buildFromTemplate:items=>items,setApplicationMenu:items=>{menu=items;}},
   dialog:{async showMessageBox(_window,options){dialogs.push(options);return {response:0};}},
   ipcMain:{handle:(name,callback)=>ipc.set(name,callback)}
  };
  const localRequire=id=>id==="node:fs"?{mkdirSync(){}}:id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
   id==="./native-handoff-client.cjs"?{sendHandoff:async(action)=>{
-   openCount++;
+   openCount++;handoffActions.push(action);
    if(!successfulUid)throw Error("not enabled");
    if(action==="begin")return {state:"waiting"};
-   if(action==="redeem")return {state:"authorized",uid:successfulUid,customToken:"valid-fake-token-for-"+successfulUid+"-only"};
+   if(action==="redeem"){if(redeemGate)await redeemGate;return {state:"authorized",uid:successfulUid,customToken:"valid-fake-token-for-"+successfulUid+"-only"};}
    return {state:"canceled"};
   }}:require(id);
  const ctx=vm.createContext({
@@ -66,7 +66,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null}={}){
  const top={sender,senderFrame:sender.mainFrame};
  const frame={sender,senderFrame:{}};
  return {
-  ipc,events,dialogs,browserUrls,windows,win,top,frame,ctx,
+  ipc,events,dialogs,browserUrls,windows,win,top,frame,ctx,handoffActions,
   get menu(){return menu;},
   get openCount(){return openCount;},
   setToken(value){vm.runInContext("pendingToken="+JSON.stringify(value)+";pendingUid=\"fixture-uid\";tokenConsumedForBootstrap=false",ctx);},
@@ -310,4 +310,34 @@ test("pilot update readiness blocks active authentication and retained recovery 
  // Simulate a native beforeunload guard retaining an earlier hidden view.
  win._closed=false;
  assert.equal(h.read("desktopUpdateReadiness()"),"recovery-window");
+});
+
+test("a retired renderer cannot invalidate a current account bootstrap",async()=>{
+ const h=await bootDesktop({successfulUid:"current-student"});
+ await h.read("startDesktopSignIn()");
+ const win=h.windows.at(-1),frame={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+ assert.ok(h.ipc.get("adminerva:consume-signin-token")(frame));
+ h.win.webContents.handlers.get("did-start-navigation")({url:BOOT,isMainFrame:true,isSameDocument:false});
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(frame,"current-student"),true);
+});
+test("a failed external browser launch revokes the abandoned server pairing",async()=>{
+ const h=await bootDesktop({successfulUid:"fixture",browserFails:true});
+ await h.read("startDesktopSignIn()");
+ assert.deepEqual(h.handoffActions,["begin","cancel"]);
+ assert.equal(h.read("pendingPairing"),null);
+ assert.equal(h.read("allowPrivate"),false);
+});
+test("closing a guest during redemption cancels the flow and ignores late credentials",async()=>{
+ let release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const h=await bootDesktop({successfulUid:"fixture",redeemGate:gate});
+ const pairing=h.read("startDesktopSignIn()");
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(h.handoffActions,["begin","redeem"]);
+ h.win.close();release();
+ await pairing;
+ assert.deepEqual(h.handoffActions,["begin","redeem","cancel"]);
+ assert.equal(h.windows.length,1);
+ assert.equal(h.read("pendingToken"),null);
+ assert.equal(h.read("allowPrivate"),false);
 });

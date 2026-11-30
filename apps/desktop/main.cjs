@@ -229,7 +229,10 @@ async function startDesktopSignIn(){
    if(activeWindow&&!activeWindow.isDestroyed())void dialog.showMessageBox(activeWindow,{type:"info",title:"Adminerva sign-in",message:"Device authorization ended without a school session.",detail:"Select Sign in again to request a new code.",buttons:["OK"]}).catch(()=>{});
   }
  }catch{
-  if(sequence===pairingSequence)pendingPairing=null;
+  if(sequence===pairingSequence){
+   if(pendingPairing===pairing)void sendHandoff("cancel",pairing).catch(()=>{});
+   pendingPairing=null;
+  }
   if(sequence===pairingSequence&&activeWindow&&!activeWindow.isDestroyed())
    void dialog.showMessageBox(activeWindow,{
    type:"warning",title:"Adminerva sign-in unavailable",
@@ -277,6 +280,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  // leaves the protected one-shot Firebase bootstrap. A canceled flow cannot
  // later grant private navigation through a stale IPC confirmation.
  contents.on("did-start-navigation",details=>{
+  if(!currentWindow(contents))return;
   if(details.isMainFrame&&!details.isSameDocument){
    // A reload after the token was consumed must not restore an abandoned grant.
    if(tokenConsumedForBootstrap){pendingUid=null;pendingToken=null;}
@@ -316,7 +320,13 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  contents.on("will-redirect",details=>{if(details.isMainFrame!==false)guardNavigation(details);});
  win.on("page-title-updated",event=>event.preventDefault());
  contents.once("did-finish-load",()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
- win.on("closed",()=>{if(activeWindow===win){++pairingSequence;pairingBusy=false;pendingPairing=null;pendingToken=null;pendingUid=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;}});
+ win.on("closed",()=>{
+  if(activeWindow!==win)return;
+  ++pairingSequence;pairingBusy=false;
+  const abandoned=pendingPairing;
+  pendingPairing=null;pendingToken=null;pendingUid=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;
+  if(abandoned)void sendHandoff("cancel",abandoned).catch(()=>{});
+ });
  void win.loadURL(initialUrl).catch(()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
  return win;
 }

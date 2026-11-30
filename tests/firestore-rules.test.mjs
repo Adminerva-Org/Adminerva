@@ -1165,3 +1165,19 @@ test("Agency tasks, revisions and control are server-only for every browser iden
  await env.withSecurityRulesDisabled(async c=>{for(const p of paths)await setDoc(doc(c.firestore(),...p),{revision:1});});
  for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const p of paths){const ref=doc(db,...p);await assertFails(getDoc(ref));await assertFails(setDoc(ref,{revision:2}));await assertFails(deleteDoc(ref));}
 });
+
+test("native credential exchanges and request quotas remain server-only for every browser role",async()=>{
+ const collections=["native_client_handoffs","native_client_handoff_rate_limits"];
+ await env.withSecurityRulesDisabled(async ctx=>{
+  for(const name of collections)await setDoc(doc(ctx.firestore(),name,"synthetic"),{status:"waiting",revision:1});
+ });
+ const identities=[client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN),env.unauthenticatedContext().firestore()];
+ for(const database of identities)for(const name of collections){
+  const ref=doc(database,name,"synthetic");
+  await assertFails(getDoc(ref));
+  await assertFails(getDocs(collection(database,name)));
+  await assertFails(setDoc(doc(database,name,"forged"),{status:"approved"}));
+  await assertFails(updateDoc(ref,{status:"approved"}));
+  await assertFails(deleteDoc(ref));
+ }
+});
