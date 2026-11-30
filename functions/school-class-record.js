@@ -15,7 +15,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
-const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin,historicalManualScore}=require("./school-class-record-historical.js");
+const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin,historicalManualScore,historicalManualEligible}=require("./school-class-record-historical.js");
 const {custodyRef,validCustody,authorizedTeacherCustody,historicalCustodianRecord,originalOwnerUid,normalized,identityOnlyCustody,custodyMaximum}=require("./school-legacy-custody.js");
 
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
@@ -1467,7 +1467,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         const index=requested.indexOf(personId),record=snapshots[index].exists?snapshots[index].data():null;
         const diagnostic=diagnosticMap.get(personId),original=originalMap.get(personId);
         const fallback=historicalManualScore({column,personId,schoolId:ctx.schoolId,offeringId,record,diagnostic,original});
-        return {personId,canEnter:editable&&!original&&["identity_unmapped","missing_grade"].includes(diagnostic?.status)&&(!record||!!fallback),
+        return {personId,canEnter:editable&&!original&&historicalManualEligible(diagnostic)&&(!record||!!fallback),
           score:fallback?.awarded??null,revision:fallback?.revision??0,maxPoints,diagnostic:diagnostic?.status||"source_unavailable"};
       });
       if(!writing)return {available:true,rows};
