@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const {HISTORICAL_SOURCE,historicalSubjectMatches,historicalSections,historicalMapping,verifiedHistoricalSectionMapping,mappingMatches,projectedGrade,
-  resolveHistoricalRoster,historicalPublishedGrades,historicalManualScore}=require("../functions/school-class-record-historical.js");
+  resolveHistoricalRoster,historicalPublishedGrades,historicalManualScore,historicalManualEligible}=require("../functions/school-class-record-historical.js");
 const {cleanColumns,matchesAssessmentTitle,canDiscloseAssessmentSource,legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,exactAssessmentSearchId,exactCustodyCandidate}=require("../functions/school-class-record.js");
 const schoolId="mcs-manila",offeringId="offering-q3",ownerUid="teacher1";
 const offering={schoolId,yearId:"year",termId:"q3",sectionId:"section",subjectId:"subject"};
@@ -647,9 +647,12 @@ test("teacher-recorded historical score uses exact school, offering, person and 
  for(const patch of [{schoolId:"other"},{offeringId:"other"},{personId:"p2"},{columnId:"other"},{assessmentId:"other"},{scoreBasis:"manual"},{score:null},{score:"14"},{score:true},{score:-1},{score:21},{maxPoints:40},{revision:0}]){
    assert.equal(historicalManualScore({...args,record:{...record,...patch}}),null);
  }
- for(const status of ["source_unavailable","private_draft","unresolved_points","ambiguous_grade","invalid_grade","maximum_mismatch","outside_custody"]){
+ for(const status of ["source_unavailable","private_draft","unresolved_points","ambiguous_grade","invalid_grade","maximum_mismatch"]){
    assert.equal(historicalManualScore({...args,diagnostic:{status}}),null);
  }
+ assert.equal(historicalManualScore({...args,diagnostic:{status:"outside_custody"}}).awarded,14);
+ assert.equal(historicalManualEligible({status:"outside_custody"}),true);
+ assert.equal(historicalManualScore({...args,diagnostic:{status:"outside_custody"},original:{awarded:19}}),null);
  assert.equal(historicalManualScore({...args,original:{awarded:19}}),null);
  assert.equal(historicalManualScore({...args,column:{...column,archived:true}}),null);
  assert.equal(historicalManualScore({...args,column:{...column,kind:"manual"}}),null);
