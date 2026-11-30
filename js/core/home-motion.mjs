@@ -3,6 +3,7 @@ const home = document.querySelector('[data-home-motion]');
 if (home) {
   const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reduceMotion = () => Boolean(
+    document.documentElement.dataset.adminervaExperience === 'quick' ||
     motionQuery?.matches ||
     document.documentElement.dataset.motion === 'reduce' ||
     document.documentElement.dataset.adminervaReduceMotion === 'true'
@@ -48,6 +49,7 @@ if (home) {
       observer.observe(element);
     });
   };
+  // Mode selection can arrive after this module has mounted.
   setupReveal();
   let scheduled = false;
   const refreshParallax = () => {
@@ -68,7 +70,7 @@ if (home) {
   window.addEventListener('resize',scheduleParallax,{passive:true});
   motionQuery?.addEventListener?.('change',() => {if (reduceMotion()) showAll();scheduleParallax();});
   new MutationObserver(() => {if (reduceMotion()) showAll();scheduleParallax();})
-    .observe(document.documentElement,{attributes:true,attributeFilter:['data-motion','data-adminerva-reduce-motion']});
+    .observe(document.documentElement,{attributes:true,attributeFilter:['data-motion','data-adminerva-reduce-motion','data-adminerva-experience']});
   window.addEventListener('pageshow',scheduleParallax);
   scheduleParallax();
 }
