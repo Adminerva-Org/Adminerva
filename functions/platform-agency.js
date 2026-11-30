@@ -1,0 +1,297 @@
+"use strict";
+const {createHash}=require("node:crypto");
+const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
+const {PAIR_MS,WORKER_KINDS,reviewNeedsStop,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const ROLES=Object.freeze([
+  {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
+  {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
+  {id:"debug",name:"Debugging Engineer",department:"Operations",instruction:"Reproduce defects using sanitized inputs, isolate root cause and propose a focused fix."},
+  {id:"engineer",name:"Software Engineer",department:"Engineering",instruction:"Implement isolated, main-first changes in a separate branch. Report exact commit, diff and checks."},
+  {id:"qa",name:"QA Engineer",department:"Assurance",instruction:"Independently check changed workflows, negative cases and regression risks. Report actual test evidence."},
+  {id:"security",name:"Security / Architecture",department:"Assurance",instruction:"Review authority, school isolation, integrity, data minimization and architecture. Report findings, not production actions."}
+]);
+const PROVIDER_OPTIONS=Object.freeze([
+ {id:"codex",label:"ChatGPT / Codex",url:"https://chatgpt.com/codex",mode:"manual",capacity:"unknown",guide:"https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan"},
+ {id:"gemini",label:"Gemini",url:"https://gemini.google.com/",mode:"manual",capacity:"unknown",guide:"https://ai.google.dev/gemini-api/docs/pricing"},
+ {id:"antigravity",label:"Google Antigravity",url:"https://antigravity.google/",mode:"manual",capacity:"unknown",guide:"https://antigravity.google/docs/plans"}
+]);
+const PROVIDERS=PROVIDER_OPTIONS.map(p=>p.id);
+const deny=(code,message)=>{throw new TenantAccessError(code,message);};
+const clean=(v,label,max,min=1)=>{if(typeof v!=="string"||v.trim().length<min||v.trim().length>max)deny("invalid-argument",label+" must be "+min+"–"+max+" characters.");return v.trim();};
+const id=v=>{if(typeof v!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v))deny("invalid-argument","Invalid task ID.");return v;};
+const role=v=>{if(!ROLES.some(r=>r.id===v))deny("invalid-argument","Select an Agency role.");return v;};
+const provider=v=>{if(!PROVIDERS.includes(v))deny("invalid-argument","Select a manual handoff provider.");return v;};
+const priority=v=>{if(!["normal","high","critical"].includes(v))deny("invalid-argument","Invalid priority.");return v;};
+const evidence=v=>{if(v===undefined||v==="")return "";const out=clean(v,"Evidence link",300);if(!/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(out))deny("invalid-argument","Use an Adminerva GitHub PR or full commit link.");return out;};
+// Public GitHub metadata only: fixed API host/repository, no user-selected
+// destination, no credentials, no PR bodies or source sent to an AI provider.
+async function verifyRepoEvidence(url,fetchImpl=fetch){
+ const valid=evidence(url);
+ if(!valid)deny("failed-precondition","Import a GitHub PR or full commit link first.");
+ const match=valid.match(/\/(pull|commit)\/([^/]+)$/i),kind=match[1].toLowerCase(),key=match[2];
+ const api="https://api.github.com/repos/Adminerva-Org/Adminerva/"+(kind==="pull"?"pulls/":"commits/")+key;
+ let response;
+ try{response=await fetchImpl(api,{headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(8000)});}
+ catch{deny("unavailable","GitHub evidence could not be reached. No verification was recorded.");}
+ if(response.status===404)deny("not-found","GitHub could not find this public repository reference.");
+ if(response.status===403||response.status===429)deny("resource-exhausted","GitHub metadata is unavailable or rate limited. Try later.");
+ if(!response.ok)deny("unavailable","GitHub metadata could not be verified.");
+ let data;try{data=await response.json();}catch{deny("unavailable","GitHub returned invalid metadata.");}
+ const sha=String(kind==="pull"?data?.head?.sha:data?.sha||"").toLowerCase();
+ if(!/^[a-f0-9]{40}$/.test(sha))deny("failed-precondition","GitHub did not return an exact commit SHA.");
+ if(kind==="pull"){
+   if(data?.base?.repo?.full_name?.toLowerCase()!=="adminerva-org/adminerva"||String(data?.number)!==key||!["open","closed"].includes(data?.state))deny("failed-precondition","GitHub reference did not match the Adminerva pull request.");
+   return {kind:"pull",number:data.number,headSha:sha,baseSha:/^[a-f0-9]{40}$/.test(data?.base?.sha||"")?data.base.sha:null,state:data.state,merged:data.merged===true,draft:data.draft===true,provenance:"github_public_metadata"};
+ }
+ if(sha!==key.toLowerCase())deny("failed-precondition","GitHub returned a different commit.");
+ return {kind:"commit",headSha:sha,provenance:"github_public_metadata"};
+}
+// Compare immutable GitHub SHAs, not a moving branch. GitHub exposes at most
+// 300 changed files; never certify a truncated comparison. Rename checks
+// cover both old and new paths. Only bounded path metadata is retained.
+async function verifyFileScope(observation,scopes,fetchImpl=fetch){
+ const base=observation?.baseSha,head=observation?.headSha;
+ if(observation?.kind!=="pull"||! /^[a-f0-9]{40}$/.test(base||"")||! /^[a-f0-9]{40}$/.test(head||""))deny("failed-precondition","A verified pull request with exact base and head is required.");
+ const url="https://api.github.com/repos/Adminerva-Org/Adminerva/compare/"+base+"..."+head+"?per_page=1&page=1";
+ let res,data;try{res=await fetchImpl(url,{headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error("unavailable");data=await res.json();}catch{deny("unavailable","GitHub changed-file comparison unavailable. No scope check recorded.");}
+ if(data?.base_commit?.sha!==base||! /^[a-f0-9]{40}$/.test(data?.merge_base_commit?.sha||"")||!Array.isArray(data.files)||!["ahead","diverged","identical","behind"].includes(data.status))deny("failed-precondition","GitHub returned an incomplete comparison.");
+ const checked=[],outside=[];let incomplete=data.files.length>=300;
+ for(const file of data.files.slice(0,300)){
+   if(!["added","removed","modified","renamed","copied","changed","unchanged"].includes(file?.status)){incomplete=true;continue;}
+   const names=[file.filename];if(file.status==="renamed"||file.status==="copied")names.push(file.previous_filename);
+   for(const name of names){
+     if(typeof name!=="string"||name.length>500||!name||name.includes("\\")||name.split("/").some(p=>!p||p==="."||p==="..")){incomplete=true;continue;}
+     checked.push(name);const path=name.toLowerCase();
+     if(scopes?.length&&!scopes.some(s=>path===s||path.startsWith(s+"/")))outside.push(name);
+   }
+ }
+ return {baseSha:base,headSha:head,mergeBaseSha:data.merge_base_commit.sha,changedFileCount:data.files.length,checkedPathCount:checked.length,outsideCount:outside.length,outsidePaths:outside.slice(0,20),status:outside.length?"outside_scope":incomplete?"incomplete":!scopes?.length?"exclusive_scope":"within_declared_scope",provenance:"github_public_compare"};
+}
+// Immutable dependencies point only to pre-existing tasks, preventing cycles.
+// File scopes are conservative reservations for declared work, not a sandbox.
+function dependencies(value,taskId){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>8)deny("invalid-argument","Choose up to eight prerequisite tasks.");
+ const ids=[...new Set(value.map(id))];if(ids.includes(taskId))deny("invalid-argument","A task cannot depend on itself.");return ids;
+}
+function fileScopes(value){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>12)deny("invalid-argument","Specify up to twelve repository files or directories.");
+ return [...new Set(value.map(v=>{
+   const p=clean(v,"Repository path",180).replace(/\/$/,"");
+   if(!/^[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*$/.test(p)||p.split("/").some(x=>[".","..",".git"].includes(x.toLowerCase())))deny("invalid-argument","Use relative repository paths without wildcards or traversal.");
+   return p.toLowerCase();
+ }))];
+}
+function overlaps(a=[],b=[]){
+ return !a.length||!b.length||a.some(x=>b.some(y=>x===y||x.startsWith(y+"/")||y.startsWith(x+"/")));
+}
+function checkPrerequisites(rows){
+ if(rows.some(d=>!d.exists||d.data()?.status!=="approved"))deny("failed-precondition","All prerequisite deliverables must be approved before preparing this handoff.");
+}
+function checkConflicts(task,rows){
+ if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
+}
+// An objective is a fixed, reviewable six-task package in the existing
+// registry, not an additional mission state machine or an autonomous planner.
+const objectiveSteps=Object.freeze([
+ ["chief","Scope and priorities",[],"Identify dependencies, urgent work, existing owners and decisions; provide a proposed plan."],
+ ["sre","Operational reliability",["chief"],"Identify reliability and resource risks from supplied public/sanitized evidence; propose checks."],
+ ["debug","Defect investigation",["chief"],"Prioritize reproducible defects from supplied evidence; identify missing evidence and propose focused investigation."],
+ ["security","Security and architecture",["chief"],"Assess authority, school isolation, data integrity and architectural risks from supplied context; propose safeguards."],
+ ["engineer","Implementation proposals",["sre","debug","security"],"Synthesize approved findings into bounded implementation proposals. Do not modify code or production records in this objective."],
+ ["qa","Validation and acceptance plan",["engineer"],"Review the proposed implementation, regression risks, acceptance criteria and required human verification. Do not claim tests were run."]
+]);
+function objectiveTaskId(root,role){
+ if(role==="chief")return root;
+ const bytes=createHash("sha256").update("adminerva-agency-objective-v1\0"+root+"\0"+role).digest().subarray(0,16);
+ bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ const h=bytes.toString("hex");return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20);
+}
+function objectiveTasks(input,root){
+ if(input.sanitized!==true)deny("invalid-argument","Confirm public or sanitized development context.");
+ const title=clean(input.title,"Objective title",80),goal=clean(input.brief,"Objective",1600),importance=priority(input.priority);
+ reviewPrompt(title+"\n"+goal); // Reject control characters in the objective context.
+ const objectiveKey=promptHash(JSON.stringify(["objective-v1",title,goal,importance]));
+ return objectiveSteps.map(([role,label,deps,step])=>({
+   id:objectiveTaskId(root,role),
+   task:{objectiveId:root,objectiveTitle:title,objectiveKey,objectiveStep:role,
+     title:title+" · "+label,
+     brief:"Objective: "+goal+"\n\nAssignment: "+step+"\n\nUse the canonical Adminerva master plan. Do not duplicate active work. Read-only analysis of approved context; distinguish verified evidence from assumptions. No private school records, secrets, production changes, or paid fallback. Include limitations and decisions requiring executive approval.",
+     role,priority:importance,fileScopes:[],dependencies:deps.map(d=>objectiveTaskId(root,d))}
+ }));
+}
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true,objectiveTemplate:true});
+const states={
+ handoff:["queued","revision_requested","recheck_requested"],
+ import:["handed_off"],
+ verify_evidence:["review"],
+ verify_scope:["review"],
+ approve:["review"],
+ reject:["review"],
+ revise:["review"],
+ recheck:["review"],
+ defer:["queued","review","revision_requested","recheck_requested"],
+ resume:["deferred"],
+ delegate:["queued","revision_requested","recheck_requested","deferred"],
+ block:["handed_off"],
+ unblock:["blocked"],
+ cancel:["queued","handed_off","review","revision_requested","recheck_requested","deferred","blocked"]
+};
+function transition(task,input,verifiedEvidence=null){
+ if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==task.revision)deny("failed-precondition","Task changed. Refresh before deciding.");
+ const action=input.action;
+ if(typeof action!=="string"||!Object.hasOwn(states,action)||!states[action].includes(task.status))deny("failed-precondition","This action is not available for the current task.");
+ const next={...task,revision:task.revision+1};
+ if(action==="handoff"){
+   if(input.sanitized!==true)deny("invalid-argument","Confirm the task contains only approved public or sanitized development context.");
+   next.status="handed_off";next.worker=null;next.preflight=null;next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output||task.handoffContext?.previousOutput||null,returnStatus:task.status}:null;next.output=null;next.decision=null;
+ }else if(action==="import"){
+   if(input.handoffRevision!==task.handoffRevision)deny("failed-precondition","Result belongs to a different handoff.");
+   if(input.sanitized!==true)deny("invalid-argument","Confirm the result contains no private records or secrets.");
+   next.status="review";next.output={summary:clean(input.summary,"Result",6000),checks:clean(input.checks,"Checks or limitations",2000),evidenceUrl:evidence(input.evidenceUrl),provenance:"operator_reported",handoffRevision:task.handoffRevision};next.decision=null;
+ }else if(action==="verify_evidence"){
+   if(!verifiedEvidence||!task.output?.evidenceUrl)deny("failed-precondition","No GitHub observation was available.");
+   const previous=task.output.githubObservation,same=previous?.headSha===verifiedEvidence.headSha&&previous?.baseSha===verifiedEvidence.baseSha;
+   next.output={...task.output,githubObservation:verifiedEvidence,scopeObservation:same?task.output.scopeObservation||null:null};
+ }else if(action==="verify_scope"){
+   if(!verifiedEvidence||verifiedEvidence.headSha!==task.output?.githubObservation?.headSha||verifiedEvidence.baseSha!==task.output?.githubObservation?.baseSha)deny("failed-precondition","GitHub observation changed. Verify again.");
+   next.output={...task.output,scopeObservation:verifiedEvidence};
+ }else if(["approve","reject","revise","recheck"].includes(action)){
+   if(action==="approve"){
+     const g=task.output?.githubObservation,s=task.output?.scopeObservation;
+     if(["outside_scope","incomplete"].includes(s?.status))deny("failed-precondition","Resolve the changed-file scope finding before approving.");
+     if(task.fileScopes?.length&&g?.kind==="pull"&&(!s||s.headSha!==g.headSha||s.baseSha!==g.baseSha||s.status!=="within_declared_scope"))deny("failed-precondition","Check changed files against the declared scope for this exact PR revision before approving.");
+   }
+   next.status={approve:"approved",reject:"rejected",revise:"revision_requested",recheck:"recheck_requested"}[action];
+   next.decision={action,outputRevision:task.revision,observedGithubSha:task.output?.githubObservation?.headSha||null,scopeStatus:task.output?.scopeObservation?.status||null,note:clean(input.note??"","Decision note",1000,0)};
+   if(["revise","recheck"].includes(action)&&!next.decision.note)deny("invalid-argument","Specify the requested change or check.");
+ }else if(action==="block"){
+   if(input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");
+   if(!["quota","provider_unavailable","authorization","other"].includes(input.reason))deny("invalid-argument","Select a blocker.");
+   next.status="blocked";next.blocker={reason:input.reason,note:clean(input.note??"","Blocker note",1000,0)};
+ }else if(action==="unblock"){next.status=task.handoffContext?.returnStatus||"queued";next.blocker=null;next.decision=task.handoffContext?.note?{note:task.handoffContext.note}:null;next.output=task.handoffContext?.previousOutput||null;
+ }else if(action==="defer"){next.resumeStatus=task.status;next.status="deferred";}
+ else if(action==="resume"){next.status=task.resumeStatus;next.resumeStatus=null;}
+ else if(action==="delegate"){next.role=role(input.role);}
+ else if(action==="cancel"){if(task.status==="handed_off"&&input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");next.status="cancelled";}
+ return next;
+}
+function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
+ const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks");
+ const control=db.doc("platform_agency/control");
+ return async request=>{
+   const authority=await platformAuthority({db,request});
+   if(!authority.platformAdmin)deny("permission-denied","System Administrator access is required.");
+   const input=request.data||{}, action=input.action;
+   if(action==="list"){
+     let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
+     if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
+     const [page,ctl]=await Promise.all([q.get(),control.get()]);
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+   }
+   if(action==="set_pause"){
+     if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");
+     return db.runTransaction(async tx=>{
+       const ctl=await tx.get(control),revision=ctl.data()?.revision||0;
+       if(revision!==input.expectedRevision)deny("failed-precondition","Agency controls changed. Refresh.");
+       tx.set(control,{paused:input.paused,revision:revision+1,updatedAt:FieldValue.serverTimestamp()},{merge:true});
+       tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:input.paused?"agency_pause":"agency_resume",revision:revision+1,createdAt:FieldValue.serverTimestamp()});
+       return {paused:input.paused,revision:revision+1};
+     });
+   }
+   const taskId=id(input.id),ref=tasks.doc(taskId);
+   if(action==="create_objective"){
+     const packageRows=objectiveTasks(input,taskId),refs=packageRows.map(row=>tasks.doc(row.id));
+     return db.runTransaction(async tx=>{
+       const existing=await Promise.all(refs.map(row=>tx.get(row)));
+       if(existing.some(row=>row.exists)){
+         if(existing.every((row,i)=>row.exists&&row.data().objectiveId===taskId&&row.data().objectiveKey===packageRows[i].task.objectiveKey&&row.data().objectiveStep===packageRows[i].task.objectiveStep))return {id:taskId,taskIds:packageRows.map(row=>row.id),replayed:true};
+         deny("already-exists","Objective identity conflicts with existing tasks. Refresh before creating another objective.");
+       }
+       for(let i=0;i<packageRows.length;i++){
+         const row=packageRows[i],target=refs[i],created={...row.task,status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};
+         tx.create(target,created);
+         tx.create(target.collection("revisions").doc("1"),{...created,action:"create_objective",actorUid:authority.uid,recordedAt:FieldValue.serverTimestamp()});
+         tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_create_objective_task",objectiveId:taskId,taskId:row.id,revision:1,createdAt:FieldValue.serverTimestamp()});
+       }
+       return {id:taskId,taskIds:packageRows.map(row=>row.id)};
+     });
+   }
+   if(action==="history"){
+     const snap=await ref.collection("revisions").orderBy("revision","desc").limit(50).get();
+     return {revisions:snap.docs.map(d=>d.data())};
+   }
+   if(["worker_pair","worker_revoke"].includes(action)){
+     const credential=action==="worker_pair"?makeCredential(taskId):null;
+     return db.runTransaction(async tx=>{
+       const [snap,ctl]=await Promise.all([tx.get(ref),tx.get(control)]),task=snap.data(),time=now();
+       if(!snap.exists)deny("not-found","Task no longer exists.");
+       if(task.status!=="handed_off"||task.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh before pairing or revoking.");
+       const state=workerState(task.worker,time);let next;
+       if(action==="worker_pair"){
+         if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
+         if(["paired","claimed"].includes(state))deny("failed-precondition","Revoke the existing worker credential first.");
+         const kind=input.kind??"git_preflight";if(!WORKER_KINDS.includes(kind))deny("invalid-argument","Unsupported worker mode.");
+         if(kind==="plan_review"&&(task.provider!=="codex"||input.sanitized!==true||input.planOnly!==true))deny("invalid-argument","Select ChatGPT and confirm sanitized prompt and plan-only usage.");
+         if(reviewNeedsStop(task.worker)&&input.externalStopped!==true)deny("failed-precondition","Confirm prior external review stopped before pairing again.");
+         const approvedPrompt=kind==="plan_review"?reviewPrompt(input.prompt):null,hash=approvedPrompt?promptHash(approvedPrompt):null;
+         const baseSha=kind==="workspace_prepare"?task.preflight?.cachedMainSha:null;
+         if(kind==="workspace_prepare"&&(!task.preflight||task.preflight.handoffRevision!==task.handoffRevision||task.preflight.outcome!=="ready"||! /^[a-f0-9]{40}$/.test(baseSha||"")))deny("failed-precondition","A successful preflight for this handoff is required.");
+         next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind,baseSha,...(kind==="plan_review"?{approvedPrompt,promptHash:hash}:{}),pairedAt:time,expiresAt:time+PAIR_MS}};
+         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind,baseSha,promptHash:hash,expiresAt:next.worker.expiresAt});
+       }else{
+         if(!["paired","claimed","expired"].includes(state))deny("failed-precondition","No outstanding worker grant.");
+         if(reviewNeedsStop(task.worker)&&input.externalStopped!==true)deny("failed-precondition","Confirm the local review stopped before revoking its grant.");
+         next={...task,worker:{...task.worker,state:"revoked",revokedAt:time,...(input.externalStopped===true?{externalStopConfirmedAt:time}:{})}};tx.delete(ref.collection("worker_grants").doc("current"));
+       }
+       writeWorkerRevision({tx,db,ref,task,next,action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+       return {id:taskId,revision:next.revision,...(credential?{credential:credential.token,kind:next.worker.kind,expiresAt:next.worker.expiresAt}:{})};
+     });
+   }
+   let observed=null;
+   if(["verify_evidence","verify_scope"].includes(action)){
+     const snap=await ref.get(),task=snap.data();
+     if(!snap.exists)deny("not-found","Task no longer exists.");
+     if(task.status!=="review"||task.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh before verifying.");
+     observed={...(action==="verify_scope"?await verifyFileScope(task.output?.githubObservation,task.fileScopes||[],fetchImpl):await verifyRepoEvidence(task.output?.evidenceUrl,fetchImpl)),observedAt:FieldValue.serverTimestamp()};
+   }
+   return db.runTransaction(async tx=>{
+     const [snap,ctl]=await Promise.all([tx.get(ref),tx.get(control)]);
+     const open=new Set(ctl.data()?.openHandoffs||[]);
+     let next;
+     if(action==="create"){
+       if(snap.exists)deny("already-exists","Task already exists. Refresh the queue.");
+       if(input.sanitized!==true)deny("invalid-argument","Confirm only public or sanitized development context.");
+       const prereqs=dependencies(input.dependencies,taskId),scopes=fileScopes(input.fileScopes);
+       const prereqDocs=await Promise.all(prereqs.map(v=>tx.get(tasks.doc(v))));
+       if(prereqDocs.some(d=>!d.exists))deny("not-found","A prerequisite task does not exist.");
+       next={dependencies:prereqs,fileScopes:scopes,title:clean(input.title,"Title",120),brief:clean(input.brief,"Task brief",3000),role:role(input.role),priority:priority(input.priority),status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp()};
+     }else{
+       if(!snap.exists)deny("not-found","Task no longer exists.");
+       const current=snap.data();
+       if(["import","cancel","block"].includes(action)&&["paired","claimed"].includes(workerState(current.worker,now())))deny("failed-precondition","Revoke the outstanding preflight credential or wait for its expiry before releasing the handoff.");
+       if(action==="import"&&reviewNeedsStop(current.worker)&&input.externalStopped!==true)deny("failed-precondition","Confirm the prior external review stopped before importing a replacement result.");
+       next=transition(current,input,observed);
+       if(action==="handoff"){
+         if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoff preparation is paused.");
+         const prereqRows=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));
+         checkPrerequisites(prereqRows);
+         if(open.size>=policy.maxOpenHandoffs)deny("resource-exhausted","Two handoffs are already open. Import or cancel one first.");
+         const held=await Promise.all([...open].map(v=>tx.get(tasks.doc(v))));
+         checkConflicts(next,held);
+         open.add(taskId);
+         next.preparedAt=FieldValue.serverTimestamp();
+       }
+       if(["import","cancel","block"].includes(action))open.delete(taskId);
+     }
+     next.updatedAt=FieldValue.serverTimestamp();
+     tx.set(ref,next);
+     tx.create(ref.collection("revisions").doc(String(next.revision)),{...next,action,actorUid:authority.uid,recordedAt:FieldValue.serverTimestamp()});
+     if(["handoff","import","cancel","block"].includes(action))tx.set(control,{openHandoffs:[...open],updatedAt:FieldValue.serverTimestamp()},{merge:true});
+     tx.create(db.collection("platform_audit").doc(),{actorUid:authority.uid,authoritySource:authority.authoritySource,action:"agency_"+action,taskId,revision:next.revision,createdAt:FieldValue.serverTimestamp()});
+     return {id:taskId,revision:next.revision,status:next.status};
+   });
+ };
+}
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope,objectiveTasks};

@@ -348,6 +348,7 @@ try{
           assert.equal(await status.getAttribute('data-av-state'),scenario);
           assert.equal(await status.isVisible(),scenario!=='ready');
           if(scenario!=='ready'){
+            await editorialPage.waitForFunction(expected=>{const n=document.querySelector('.av-home-editorial-empty');return n?.dataset.avState===expected&&getComputedStyle(n,'::before').backgroundImage.includes('/states/'+expected+'.svg');},scenario);
             assert.match(await status.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+scenario+'\\.svg'));
             await editorialPage.locator('.avx-view-trigger').click();
             await editorialPage.getByRole('button',{name:'Quick Mode'}).click();
