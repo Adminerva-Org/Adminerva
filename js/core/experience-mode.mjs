@@ -1,6 +1,6 @@
 import {loadPublicChannel} from './public-content.mjs?v=20261122-1';
 import {loadPublicReleases} from './patch-history.mjs?v=1.4.19';
-import {bindDepth,mountExperienceMode,scrollToElement} from './experience-world.mjs?v=20261130-motion1';
+import {bindDepth,mountExperienceMode,scrollToElement} from './experience-world.mjs?v=20261201-scroll1';
 
 const home=document.querySelector('main[data-home-experience]');
 if(!home)throw new Error('Adminerva experience host not found');
@@ -162,7 +162,7 @@ if(role==='guest'){
     const art=el('div','avx-canonical-art');art.setAttribute('aria-hidden','true');
     const brand=officialBrand('avx-canonical-logo');
     const guide=guideCharacter('avx-canonical-guide');
-    if(hero.matches('.avx-operations-header,.avx-teaching-header'))art.append(brand);
+    if(hero.matches('.avx-operations-header,.avx-teaching-header,.avx-platform-registry-header'))art.append(brand);
     else art.append(brand,guide,toolMotifs());
     hero.prepend(art);
     const destinations=role==='student'?home.querySelector('.avx-world-destinations'):null;
