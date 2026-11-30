@@ -220,15 +220,43 @@ if (home) {
       }
       updateActive();
     };
+    let returnFocus = null;
+    const restoreFocus = () => {
+      const target = returnFocus?.isConnected && returnFocus.getClientRects().length
+        ? returnFocus : launcher;
+      returnFocus = null;
+      if (target.isConnected && target.getClientRects().length) target.focus({preventScroll:true});
+    };
+    const dismiss = () => {
+      if (!dialog.open) return;
+      dialog.close();
+      restoreFocus();
+    };
     const open = () => {
       if (document.body.classList.contains('hidden') || dialog.open) return;
+      returnFocus = document.activeElement;
       search.value = '';
       dialog.showModal();
       render();
       search.focus();
     };
     launcher.addEventListener('click', open);
-    close.addEventListener('click', () => dialog.close());
+    close.addEventListener('click', dismiss);
+    // A search field can consume Escape to clear its query. Close explicitly
+    // before that default action, including when focus is on a result.
+    dialog.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !dialog.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
+    }, true);
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      dismiss();
+    });
+    dialog.addEventListener('close', () => {
+      if (!dialog.open && returnFocus) restoreFocus();
+    });
     search.addEventListener('input', render);
     search.addEventListener('keydown', event => {
       if (!choices.length) return;
@@ -243,13 +271,13 @@ if (home) {
       }
     });
     dialog.addEventListener('click', event => {
-      if (event.target === dialog) dialog.close();
+      if (event.target === dialog) dismiss();
     });
     document.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
         if (document.body.classList.contains('hidden')) return;
         event.preventDefault();
-        if (dialog.open) dialog.close(); else open();
+        if (dialog.open) dismiss(); else open();
       }
     });
     home.dispatchEvent(new Event('adminerva:workspace-launcher-ready'));
