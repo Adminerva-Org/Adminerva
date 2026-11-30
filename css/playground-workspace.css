@@ -2725,8 +2725,3 @@ body[data-playground-access] #projectHome .studio-earlier-projects{
   html[data-adminerva-experience="full"] body[data-playground-access] #projectHome .code-project-hero>div:first-child{padding-inline-end:0}
   html[data-adminerva-experience="full"] body[data-playground-access] #projectHome .code-project-hero>div:first-child::after{display:none}
 }
-/* Existing status text and geometry stay authoritative. Never derive
-   saved/offline/maintenance icons from mutable message text or generic tone. */
-body[data-playground-access] #studioShell .studio-primary-actions #autoSaveIndicator{
-  text-align:start;overflow-wrap:anywhere;word-break:normal;
-}
