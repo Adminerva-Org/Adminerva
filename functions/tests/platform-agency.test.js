@@ -81,3 +81,12 @@ test("scope comparison pins immutable refs, catches rename source and fails clos
  assert.equal(transition(verified,{action:"approve",expectedRevision:4}).decision.scopeStatus,"within_declared_scope");
  await assert.rejects(verifyFileScope({kind:"commit",headSha:head},["css"],response([])),{code:"failed-precondition"});
 });
+
+test("a PR re-verification preserves same-revision findings and requires a new check when the revision changes",()=>{
+ const base="a".repeat(40),head="b".repeat(40),g={kind:"pull",baseSha:base,headSha:head};
+ const r={...task,status:"review",revision:3,fileScopes:["css"],output:{evidenceUrl:"https://github.com/Adminerva-Org/Adminerva/pull/353",githubObservation:g,scopeObservation:{baseSha:base,headSha:head,status:"outside_scope"}}};
+ const same=transition(r,{action:"verify_evidence",expectedRevision:3},g);assert.equal(same.output.scopeObservation.status,"outside_scope");
+ assert.throws(()=>transition(same,{action:"approve",expectedRevision:4}),{code:"failed-precondition"});
+ const changed=transition(same,{action:"verify_evidence",expectedRevision:4},{...g,headSha:"c".repeat(40)});assert.equal(changed.output.scopeObservation,null);
+ assert.throws(()=>transition(changed,{action:"approve",expectedRevision:5}),{code:"failed-precondition"});
+});

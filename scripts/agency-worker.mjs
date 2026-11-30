@@ -10,9 +10,9 @@ const ENDPOINT="https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/plat
 const ORIGINS=new Set(["https://github.com/adminerva-org/adminerva","https://github.com/adminerva-org/adminerva.git","git@github.com:adminerva-org/adminerva.git","ssh://git@github.com/adminerva-org/adminerva.git"]);
 const SHA=/^[a-f0-9]{40}$/;
 const baseEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([key])=>["PATH","SYSTEMROOT","WINDIR","TEMP","TMP","TMPDIR"].includes(key.toUpperCase())));
-function gitRunner(cwd,timeout=4000){
+function gitRunner(cwd,timeout=4000,deadline=Infinity){
  return (args,optional=false)=>{
-   try{return execFileSync("git",["--no-optional-locks","-c","core.fsmonitor=false","-c","core.untrackedCache=false","-c","core.hooksPath="+devNull,...args],{cwd,env:{...baseEnv(),GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:devNull,GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",LC_ALL:"C"},encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout,maxBuffer:1024*1024,windowsHide:true}).trim();}
+   try{const remaining=deadline-Date.now();if(remaining<=0)throw Error("Worker deadline elapsed.");return execFileSync("git",["--no-optional-locks","-c","core.fsmonitor=false","-c","core.untrackedCache=false","-c","core.hooksPath="+devNull,...args],{cwd,env:{...baseEnv(),GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:devNull,GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",LC_ALL:"C"},encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:Math.min(timeout,remaining),maxBuffer:1024*1024,windowsHide:true}).trim();}
    catch(e){if(optional&&e.status===1)return null;throw Error("Git inspection failed.");}
  };
 }
@@ -48,8 +48,8 @@ export function prepareWorkspace(directory,baseSha,{tempRoot=tmpdir(),now=Date.n
    if(checked.cachedMainSha!==baseSha){receipt.outcome="base_mismatch";return {receipt,workspace:null};}
    const source=realpathSync(resolve(directory));
    // Refuse symlinks/submodules in the pinned tree, even if absent in the active checkout.
-   const sourceGit=gitRunner(source);if(/^(?:120000|160000) /m.test(sourceGit(["ls-tree","-r",baseSha])))return {receipt,workspace:null};
-   workspace=mkdtempSync(resolve(tempRoot,"adminerva-agency-"));const git=gitRunner(workspace,20000);
+   const deadline=Date.now()+Math.max(1,85000-(now()-start));const sourceGit=gitRunner(source,4000,deadline);if(/^(?:120000|160000) /m.test(sourceGit(["ls-tree","-r",baseSha])))return {receipt,workspace:null};
+   workspace=mkdtempSync(resolve(tempRoot,"adminerva-agency-"));const git=gitRunner(workspace,20000,deadline);
    git(["init","--template="]);git(["-c","protocol.file.allow=always","-c","fetch.fsckObjects=true","fetch","--no-tags","--depth=1","--no-recurse-submodules",source,baseSha]);
    if(git(["rev-parse","--verify","FETCH_HEAD"])!==baseSha)throw Error("Base mismatch.");
    git(["checkout","--detach",baseSha]);

@@ -122,12 +122,17 @@ function transition(task,input,verifiedEvidence=null){
    next.status="review";next.output={summary:clean(input.summary,"Result",6000),checks:clean(input.checks,"Checks or limitations",2000),evidenceUrl:evidence(input.evidenceUrl),provenance:"operator_reported",handoffRevision:task.handoffRevision};next.decision=null;
  }else if(action==="verify_evidence"){
    if(!verifiedEvidence||!task.output?.evidenceUrl)deny("failed-precondition","No GitHub observation was available.");
-   next.output={...task.output,githubObservation:verifiedEvidence,scopeObservation:null};
+   const previous=task.output.githubObservation,same=previous?.headSha===verifiedEvidence.headSha&&previous?.baseSha===verifiedEvidence.baseSha;
+   next.output={...task.output,githubObservation:verifiedEvidence,scopeObservation:same?task.output.scopeObservation||null:null};
  }else if(action==="verify_scope"){
    if(!verifiedEvidence||verifiedEvidence.headSha!==task.output?.githubObservation?.headSha||verifiedEvidence.baseSha!==task.output?.githubObservation?.baseSha)deny("failed-precondition","GitHub observation changed. Verify again.");
    next.output={...task.output,scopeObservation:verifiedEvidence};
  }else if(["approve","reject","revise","recheck"].includes(action)){
-   if(action==="approve"&&["outside_scope","incomplete"].includes(task.output?.scopeObservation?.status))deny("failed-precondition","Resolve the changed-file scope finding before approving.");
+   if(action==="approve"){
+     const g=task.output?.githubObservation,s=task.output?.scopeObservation;
+     if(["outside_scope","incomplete"].includes(s?.status))deny("failed-precondition","Resolve the changed-file scope finding before approving.");
+     if(task.fileScopes?.length&&g?.kind==="pull"&&(!s||s.headSha!==g.headSha||s.baseSha!==g.baseSha||s.status!=="within_declared_scope"))deny("failed-precondition","Check changed files against the declared scope for this exact PR revision before approving.");
+   }
    next.status={approve:"approved",reject:"rejected",revise:"revision_requested",recheck:"recheck_requested"}[action];
    next.decision={action,outputRevision:task.revision,observedGithubSha:task.output?.githubObservation?.headSha||null,scopeStatus:task.output?.scopeObservation?.status||null,note:clean(input.note??"","Decision note",1000,0)};
    if(["revise","recheck"].includes(action)&&!next.decision.note)deny("invalid-argument","Specify the requested change or check.");
