@@ -76,7 +76,7 @@ test("pilot sends exactly one fixed plan-authenticated request with no tools and
  let calls=0;
  const fetchImpl=async(url,opts)=>{
   calls++;assert.equal(url,"https://api.openai.com/v1/responses");assert.equal(opts.headers.Authorization,"Bearer fixture-access");assert.equal(opts.redirect,"error");
-  assert.deepEqual(JSON.parse(opts.body),{model:PILOT_MODEL,input:[{role:"user",content:PILOT_PROMPT}],store:false,stream:true,max_output_tokens:512,tools:[]});
+  assert.deepEqual(JSON.parse(opts.body),{model:PILOT_MODEL,input:[{role:"user",content:PILOT_PROMPT}],store:false,stream:true});
   return sse([delta,completed]);
  };
  const result=await runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl});assert.equal(calls,1);assert.equal(result.outcome,"completed");assert.equal(result.text,delta.delta);assert.equal(result.usage.totalTokens,60);
@@ -90,4 +90,19 @@ test("pilot fails closed for quota, missing confirmation/model, incomplete strea
  await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([delta])}),{code:"incomplete"});
  await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([delta,{type:"response.failed",response:{error:{code:"usage_limit_reached"}}}])}),{code:"quota_or_rate_limit"});
  await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([{type:"response.output_item.added",item:{type:"function_call"}}])}),{code:"unexpected_tool"});
+});
+
+test("plan preview errors preserve only allowlisted metadata, even on HTTP 200 admission JSON",async()=>{
+ for(const status of [400,200]){
+  await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>new Response(JSON.stringify({error:{code:"subscription_sharing_unsupported_capability",param:"max_output_tokens",message:"secret-raw-message"}}),{status,headers:{"content-type":"application/json","x-request-id":"req_fixture"}})}),e=>{
+   assert.equal(e.code,"unsupported_capability");assert.equal(e.diagnostics.httpStatus,status);assert.equal(e.diagnostics.param,"max_output_tokens");assert.equal(e.diagnostics.requestId,"req_fixture");assert.ok(!JSON.stringify(e.diagnostics).includes("secret-raw-message"));return true;
+  });
+ }
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([{type:"response.failed",response:{error:{code:"subscription_sharing_usage_limit_exceeded"}}}])}),{code:"quota_or_rate_limit"});
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([{type:"response.failed",response:{error:{code:"subscription_sharing_usage_unavailable"}}}])}),{code:"provider_unavailable"});
+});
+test("SSE completion tolerates trailing metadata; wrong format fails with safe stage and no body dump",async()=>{
+ const result=await runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([delta,completed,{type:"response.usage",usage:{}}])});
+ assert.equal(result.outcome,"completed");
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>new Response("secret-html",{headers:{"content-type":"text/html"}})}),e=>e.code==="invalid_stream"&&e.diagnostics.contentType==="text/html"&&!JSON.stringify(e.diagnostics).includes("secret-html"));
 });

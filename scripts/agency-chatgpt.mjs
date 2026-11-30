@@ -156,7 +156,7 @@ async function main(){
      const result=await runReadOnlyPilot(session,models,{confirm:true,signal:cancel.signal});
      console.log("Pilot completed. Model: "+result.model+"\n"+result.text+"\nReported usage: "+JSON.stringify(result.usage));
      console.log("One completed inference. Verify credit usage in ChatGPT Settings. This is not an Agency task or a Codex app-server run.");
-   }catch(e){console.error("Pilot stopped: "+(e.code||"unknown")+". No automatic retry or fallback. Check Usage before attempting again.");process.exitCode=1;}
+   }catch(e){console.error("Pilot stopped: "+(e.code||"unknown")+". No automatic retry or fallback. Check Usage before attempting again.");if(e.diagnostics)console.error("Safe diagnostics: "+JSON.stringify(e.diagnostics));process.exitCode=1;}
    finally{process.removeListener("SIGINT",onInterrupt);}
  }finally{
    if(session&&!await revoke(session.tokens,session.identity.clientId))console.error("Remote session revocation was not confirmed. Disconnect the app in ChatGPT Settings if needed. No tokens were saved locally.");
