@@ -29,7 +29,9 @@ async function readDiagnosticBody(body){
  catch{return null;}finally{try{await reader.cancel();}catch{}}
 }
 const safeText=s=>s.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,"");
-export async function runReadOnlyPilot(session,catalog,{confirm=false,fetchImpl=fetch,signal}={}){
+export async function runReadOnlyPilot(session,catalog,options={}){return runReadOnlyReview(session,catalog,PILOT_PROMPT,options);}
+export async function runReadOnlyReview(session,catalog,prompt,{confirm=false,fetchImpl=fetch,signal}={}){
+ if(typeof prompt!=="string"||!prompt.trim()||prompt.length>6000)throw error("invalid_prompt");
  if(confirm!==true)throw error("operator_confirmation_required");
  if(!session?.planScope||typeof session.tokens?.access_token!=="string"||!session.tokens.access_token)throw error("authorization");
  if(!Array.isArray(catalog)||!catalog.some(m=>m.slug===PILOT_MODEL))throw error("model_unavailable");
@@ -37,7 +39,7 @@ export async function runReadOnlyPilot(session,catalog,{confirm=false,fetchImpl=
  const combined=signal?AbortSignal.any([controller.signal,signal]):controller.signal;
  let reader;const diagnostics={httpStatus:null,contentType:null,requestId:null,events:0,lastEvent:null,stage:"request"};
  try{
-   const response=await fetchImpl(ENDPOINT,{method:"POST",headers:{Authorization:"Bearer "+session.tokens.access_token,"Content-Type":"application/json",Accept:"text/event-stream"},body:JSON.stringify({model:PILOT_MODEL,input:[{role:"user",content:PILOT_PROMPT}],store:false,stream:true}),redirect:"error",signal:combined});
+   const response=await fetchImpl(ENDPOINT,{method:"POST",headers:{Authorization:"Bearer "+session.tokens.access_token,"Content-Type":"application/json",Accept:"text/event-stream"},body:JSON.stringify({model:PILOT_MODEL,input:[{role:"user",content:prompt}],store:false,stream:true}),redirect:"error",signal:combined});
    diagnostics.httpStatus=response.status;
    const media=(response.headers?.get("content-type")||"").split(";")[0].trim().toLowerCase();
    diagnostics.contentType=["text/event-stream","application/json","text/plain","text/html","application/octet-stream"].includes(media)?media:media?"other":"missing";

@@ -64,7 +64,7 @@ export async function callWorker(data,{fetchImpl=fetch}={}){
  if(!res.ok||json?.error||!json?.result)throw Error("Worker request rejected or unavailable. Refresh Headquarters; no additional work was started.");
  return json.result;
 }
-function hiddenPrompt(){
+export function hiddenPrompt(){
  if(!process.stdin.isTTY||!process.stdin.setRawMode)throw Error("Use an interactive terminal. Never put the credential in a command, file, or environment variable.");
  return new Promise((done,reject)=>{
    let value="";
@@ -75,7 +75,7 @@ function hiddenPrompt(){
      if(ch==="\u007f"||ch==="\b"){value=value.slice(0,-1);continue;}
      if(/[a-zA-Z0-9_.-]/.test(ch)&&value.length<150)value+=ch;
    }};
-   process.stderr.write("Paste the one-time preflight credential (hidden), then Enter: ");
+   process.stderr.write("Paste the one-time worker credential (hidden), then Enter: ");
    process.stdin.setRawMode(true);process.stdin.on("data",read);process.stdin.resume();
  });
 }

@@ -4,7 +4,8 @@
 const {randomBytes,randomUUID,createHash,timingSafeEqual}=require("node:crypto");
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
 const PAIR_MS=5*60*1000,RUN_MS=60*1000,WORKSPACE_MS=120*1000;
-const WORKER_KINDS=["git_preflight","workspace_prepare"];
+const REVIEW_MS=180000,REVIEW_MODEL="gpt-6.2-sol";
+const WORKER_KINDS=["git_preflight","workspace_prepare","plan_review"];
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const SHA=/^[a-f0-9]{40}$/;
@@ -27,7 +28,21 @@ function workerState(w,now){
  if(w.state==="claimed"&&now>=w.runDeadline)return "expired";
  return w.state;
 }
+function reviewPrompt(value){
+ if(typeof value!=="string"||!value.trim()||value.length>6000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(value))deny("invalid-argument","Provide a sanitized review prompt (up to 6000 characters).");
+ return value.trim();
+}
+const promptHash=value=>createHash("sha256").update(value,"utf8").digest("hex");
 function receipt(input,kind="git_preflight",baseSha=null){
+ if(kind==="plan_review"){
+   const fields=["outcome","promptHash","model","responseId","summary","inputTokens","outputTokens","totalTokens","elapsedMs"];
+   if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).length!==fields.length||Object.keys(input).some(k=>!fields.includes(k))||!["completed","declined","quota_or_rate_limit","authorization","billing_blocked","provider_unavailable","provider_failed","unsupported_capability","cancelled","timeout","connection_or_protocol_failure","model_unavailable","output_limit","invalid_stream","incomplete","unexpected_tool","stream_limit","start_not_confirmed"].includes(input.outcome)||input.promptHash!==baseSha||! /^[a-f0-9]{64}$/.test(baseSha||"")||input.model!==REVIEW_MODEL||!Number.isSafeInteger(input.elapsedMs)||input.elapsedMs<0||input.elapsedMs>180000)deny("invalid-argument","Invalid review receipt.");
+   for(const k of ["inputTokens","outputTokens","totalTokens"])if(input[k]!==null&&(!Number.isSafeInteger(input[k])||input[k]<0||input[k]>10000000))deny("invalid-argument","Invalid reported usage.");
+   if(input.outcome==="completed"){
+     if(typeof input.responseId!=="string"||!/^resp_[a-zA-Z0-9_-]{1,200}$/.test(input.responseId)||typeof input.summary!=="string"||!input.summary.trim()||input.summary.length>6000||/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(input.summary))deny("invalid-argument","Invalid completed review output.");
+   }else if(input.responseId!==null||input.summary!==null||["inputTokens","outputTokens","totalTokens"].some(k=>input[k]!==null))deny("invalid-argument","Failed review cannot report a completed result.");
+   return Object.fromEntries(fields.map(k=>[k,input[k]]));
+ }
  if(kind==="workspace_prepare"){
    if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["outcome","baseSha","elapsedMs"].includes(k))||!["prepared","preflight_required","base_mismatch","workspace_failed"].includes(input.outcome)||input.baseSha!==baseSha||!SHA.test(baseSha||"")||!Number.isSafeInteger(input.elapsedMs)||input.elapsedMs<0||input.elapsedMs>90000)deny("invalid-argument","Invalid workspace receipt.");
    return {outcome:input.outcome,baseSha:input.baseSha,elapsedMs:input.elapsedMs};
@@ -52,7 +67,7 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
  const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks"),control=db.doc("platform_agency/control");
  return async request=>{
    const input=request.data||{},action=input.action;
-   if(!["claim","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
+   if(!["claim","start_review","complete"].includes(action))deny("invalid-argument","Unsupported worker action.");
    const credential=parseCredential(input.credential),ref=tasks.doc(credential.taskId),grantRef=ref.collection("worker_grants").doc("current");
    const initial=(await grantRef.get()).data();
    if(!matches(initial,credential)||now()>=initial.expiresAt)deny("permission-denied","Invalid or expired worker credential.");
@@ -62,28 +77,39 @@ function createPlatformAgencyWorker({db,FieldValue,resolveUser,now=Date.now}){
    if(!user||user.uid!==initial.actorUid||user.disabled||!user.emailVerified)deny("permission-denied","Worker authorization is no longer available.");
    const authority=await platformAuthority({db,request:{auth:{uid:user.uid,token:{email:user.email,email_verified:true}}}});
    if(!authority.platformAdmin)deny("permission-denied","Worker authorization is no longer available.");
-   const result=action==="complete"?receipt(input.receipt,initial.kind,initial.baseSha):null;
+   const result=action==="complete"?receipt(input.receipt,initial.kind,initial.kind==="plan_review"?initial.promptHash:initial.baseSha):null;
    return db.runTransaction(async tx=>{
      const [snapshot,grantSnapshot,ctl,admin]=await Promise.all([tx.get(ref),tx.get(grantRef),tx.get(control),tx.get(db.doc("platform_admins/"+authority.uid))]);
      if(authority.authoritySource==="platform_admin_grant"&&(!admin.exists||admin.data().status!=="active"||admin.data().role!=="platform_admin"))deny("permission-denied","Worker authorization is no longer available.");
      const grant=grantSnapshot.data(),task=snapshot.data(),time=now(),w=task?.worker;
-     if(!matches(grant,credential)||grant.actorUid!==authority.uid||time>=grant.expiresAt||!snapshot.exists||task.status!=="handed_off"||w?.leaseId!==credential.leaseId||grant.handoffRevision!==task.handoffRevision)deny("permission-denied","Invalid or expired worker credential.");
+     if(!matches(grant,credential)||grant.actorUid!==authority.uid||time>=grant.expiresAt||!snapshot.exists||w?.leaseId!==credential.leaseId||grant.handoffRevision!==task.handoffRevision)deny("permission-denied","Invalid or expired worker credential.");
      // A repeated identical completion may acknowledge a lost response; never write a second receipt.
      if(action==="complete"&&w.state==="completed"&&Object.keys(result).every(k=>w.receipt?.[k]===result[k]))return {state:"completed",revision:task.revision,replayed:true};
+     if(task.status!=="handed_off")deny("failed-precondition","Handoff is no longer active.");
      const state=workerState(w,time);
      let next;
      if(action==="claim"){
        if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
-       const duration=w.kind==="workspace_prepare"?WORKSPACE_MS:RUN_MS;
+       const duration=w.kind==="plan_review"?REVIEW_MS:w.kind==="workspace_prepare"?WORKSPACE_MS:RUN_MS;
        if(state!=="paired"||w.expiresAt-time<duration)deny("failed-precondition","Worker grant is already claimed, revoked or too close to expiry.");
        next={...task,worker:{...w,state:"claimed",claimedAt:time,runDeadline:Math.min(w.expiresAt,time+duration)}};
+     }else if(action==="start_review"){
+       if(ctl.data()?.paused===true||state!=="claimed"||w.kind!=="plan_review"||w.reviewStartedAt||input.promptHash!==w.promptHash||w.runDeadline-time<105000)deny("failed-precondition","Review cannot start: paused, expired, already started or prompt changed.");
+       next={...task,worker:{...w,reviewStartedAt:time}};
      }else{
        if(state!=="claimed")deny("failed-precondition","No active worker lease. Refresh Headquarters.");
        next={...task,worker:{...w,state:"completed",completedAt:time,receipt:result,provenance:"capability_authenticated_worker_report"},...(w.kind==="git_preflight"?{preflight:{...result,handoffRevision:task.handoffRevision}}:{})};
+       if(w.kind==="plan_review"){
+         if(result.outcome==="completed"&&!w.reviewStartedAt)deny("failed-precondition","Review was not authorized to start.");
+         if(result.outcome==="completed"){
+           next.status="review";next.output={summary:result.summary,checks:"Read-only model analysis of the approved prompt only. No repository access, tools, tests or deployment. Verify all findings independently.",evidenceUrl:"",provenance:"capability_authenticated_worker_report",handoffRevision:task.handoffRevision,model:result.model,responseId:result.responseId,promptHash:result.promptHash,inputTokens:result.inputTokens,outputTokens:result.outputTokens,totalTokens:result.totalTokens};next.decision=null;
+           tx.set(control,{openHandoffs:(ctl.data()?.openHandoffs||[]).filter(id=>id!==ref.id),updatedAt:FieldValue.serverTimestamp()},{merge:true});
+         }
+       }
      }
      writeWorkerRevision({tx,db,ref,task,next,action:"worker_"+action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
-     return {state:next.worker.state,revision:next.revision,...(action==="claim"?{runDeadline:next.worker.runDeadline,kind:next.worker.kind,...(next.worker.kind==="workspace_prepare"?{baseSha:next.worker.baseSha}:{}),additionalAiBudgetPhp:0}:{})};
+     return {state:next.worker.state,revision:next.revision,...(action==="start_review"?{started:true}:{}),...(action==="claim"?{runDeadline:next.worker.runDeadline,kind:next.worker.kind,...(next.worker.kind==="workspace_prepare"?{baseSha:next.worker.baseSha}:{}),...(next.worker.kind==="plan_review"?{prompt:next.worker.approvedPrompt,promptHash:next.worker.promptHash,model:REVIEW_MODEL}:{}),additionalAiBudgetPhp:0}:{})};
    });
  };
 }
-module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,WORKER_KINDS,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};
+module.exports={PAIR_MS,RUN_MS,WORKSPACE_MS,REVIEW_MS,REVIEW_MODEL,WORKER_KINDS,reviewPrompt,promptHash,makeCredential,parseCredential,workerState,receipt,writeWorkerRevision,createPlatformAgencyWorker};

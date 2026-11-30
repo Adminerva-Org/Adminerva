@@ -8,7 +8,8 @@ import {mkdirSync,readFileSync,writeFileSync,renameSync,rmSync,lstatSync,openSyn
 import {homedir} from "node:os";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
-import {runReadOnlyPilot,PILOT_MODEL} from "./agency-inference.mjs";
+import {callWorker,hiddenPrompt} from "./agency-worker.mjs";
+import {runReadOnlyPilot,runReadOnlyReview,PILOT_MODEL} from "./agency-inference.mjs";
 const ISSUER="https://auth.openai.com",RESOURCE="https://api.openai.com/v1";
 const APP_NAME="Adminerva Agency Worker";
 const SCOPES="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -129,10 +130,48 @@ async function receiveAuthorization(hostId,registration){
    });
  }finally{server.closeAllConnections();await new Promise(done=>server.close(done));}
 }
+// Deliberately separate from ordinary preflight. OAuth is completed before
+// claiming a short-lived task grant; no provider request until exact prompt
+// preview, local consent and server start authorization.
+async function confirmPrompt(prompt,deadline){
+ if(!process.stdin.isTTY||!process.stdin.setRawMode)return false;
+ console.log("\nEXACT prompt to OpenAI (no tools/files):\n"+prompt+"\nType YES and press Enter to submit exactly one request; anything else cancels.");
+ return new Promise(done=>{
+   let text="",finished=false;
+   const end=value=>{if(finished)return;finished=true;clearTimeout(timer);process.stdin.removeListener("data",read);process.stdin.setRawMode(false);process.stdin.pause();process.stderr.write("\n");done(value);};
+   const read=buffer=>{for(const ch of buffer.toString("utf8")){if(ch==="\u0003")return end(false);if(ch==="\r"||ch==="\n")return end(text==="YES");if(ch==="\b"||ch==="\u007f")text=text.slice(0,-1);else if(text.length<20)text+=ch;}};
+   const timer=setTimeout(()=>end(false),Math.max(1,Math.min(45000,deadline-Date.now()-110000)));
+   process.stdin.setRawMode(true);process.stdin.on("data",read);process.stdin.resume();
+ });
+}
+export async function executePairedReview(session,models,{credential,call=callWorker,approve=confirmPrompt,run=runReadOnlyReview,signal,now=Date.now}={}){
+ if(!session?.planScope||!models.some(m=>m.slug===PILOT_MODEL))throw Error("Plan permission or review model unavailable. No task claimed.");
+ const claim=await call({action:"claim",credential});
+ if(claim.state!=="claimed"||claim.kind!=="plan_review"||claim.model!==PILOT_MODEL||claim.additionalAiBudgetPhp!==0||typeof claim.prompt!=="string"||claim.prompt.length>6000||createHash("sha256").update(claim.prompt,"utf8").digest("hex")!==claim.promptHash||!Number.isSafeInteger(claim.runDeadline))throw Error("Unexpected review grant; no inference started. Refresh Headquarters.");
+ const start=now(),receipt={outcome:"declined",promptHash:claim.promptHash,model:PILOT_MODEL,responseId:null,summary:null,inputTokens:null,outputTokens:null,totalTokens:null,elapsedMs:0};
+ const allowed=["quota_or_rate_limit","authorization","billing_blocked","provider_unavailable","provider_failed","unsupported_capability","cancelled","timeout","connection_or_protocol_failure","model_unavailable","output_limit","invalid_stream","incomplete","unexpected_tool","stream_limit"];
+ if(await approve(claim.prompt,claim.runDeadline)&&!signal?.aborted){
+   receipt.outcome="start_not_confirmed";
+   try{
+     const started=await call({action:"start_review",credential,promptHash:claim.promptHash});
+     if(started.started!==true)throw Error("Start authorization unavailable.");
+     try{
+       const result=await run(session,models,claim.prompt,{confirm:true,signal});
+       if(result.text.length>6000)receipt.outcome="output_limit";
+       else Object.assign(receipt,{outcome:"completed",responseId:result.responseId,summary:result.text,...result.usage});
+     }catch(e){receipt.outcome=allowed.includes(e.code)?e.code:"connection_or_protocol_failure";}
+   }catch{}
+ }
+ receipt.elapsedMs=Math.min(180000,Math.max(0,Math.round(now()-start)));
+ // Only receipt acknowledgment can be retried, never the model request.
+ let ack;try{ack=await call({action:"complete",credential,receipt});}catch{ack=await call({action:"complete",credential,receipt});}
+ if(ack.state!=="completed")throw Error("Receipt not acknowledged. Refresh Headquarters; do not rerun inference.");
+ return receipt;
+}
 async function main(){
  const args=process.argv.slice(2);
- const pilot=args[0]==="--pilot";
- if(!["--authorize","--pilot"].includes(args[0])||!LABEL.test(args[1]||"")||(!pilot&&args.length!==2)||(pilot&&(args.length!==3||args[2]!=="--confirm-plan-only")))throw Error("Usage: node scripts/agency-chatgpt.mjs --authorize owner OR --pilot owner --confirm-plan-only");
+ const pilot=args[0]==="--pilot",taskMode=args[0]==="--task",inference=pilot||taskMode;
+ if(!["--authorize","--pilot","--task"].includes(args[0])||!LABEL.test(args[1]||"")||(!inference&&args.length!==2)||(inference&&(args.length!==3||args[2]!=="--confirm-plan-only")))throw Error("Usage: node scripts/agency-chatgpt.mjs --authorize owner OR --pilot owner --confirm-plan-only");
  const label=args[1],dir=metadataDirectory(),path=join(dir,"registration.json"),lock=join(dir,"registration.lock");
  const fd=openSync(lock,"wx",0o600);let session;
  try{
@@ -141,15 +180,22 @@ async function main(){
    const registration=Object.hasOwn(metadata.accounts,label)?metadata.accounts[label]:null;
    if(registration&&(!CLIENT.test(registration.clientId)||! /^[a-zA-Z0-9_-]{43}$/.test(registration.subjectHash)))fail();
    writeMetadata(path,metadata);
-   if(pilot&&!registration)throw Error("Complete the authorization probe before running the pilot.");
-   console.log("Local registration: "+label+(pilot?". One synthetic model request; no tools or paid fallback. Proceed only with credits and automatic reload disabled.":". Authorization and model catalog only; no AI inference or paid fallback."));
+   if(inference&&!registration)throw Error("Complete the authorization probe before running the pilot.");
+   console.log("Local registration: "+label+(inference?". One supervised model request; no tools or paid fallback. Proceed only with credits and automatic reload disabled.":". Authorization and model catalog only; no AI inference or paid fallback."));
    const {attempt,callback}=await receiveAuthorization(metadata.hostId,registration);
    session=await exchange(attempt,callback);
    metadata.accounts={...metadata.accounts,[label]:session.identity};writeMetadata(path,metadata);
    if(!session.planScope){console.log("Identity validated, but ChatGPT plan permission was not granted.");return;}
    const models=await modelCatalog(session);console.log("ChatGPT plan permission granted. Visible models: "+models.length+". Catalog is not proof of inference entitlement or free remaining capacity.");
    for(const m of models)console.log(m.slug+" — "+m.displayName.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,""));
-   if(!pilot){console.log("No inference request was sent. Check ChatGPT Settings → Usage for app limits before any future model run.");return;}
+   if(!inference){console.log("No inference request was sent. Check ChatGPT Settings → Usage for app limits before any future model run.");return;}
+   if(taskMode){
+     console.log("Pair the task in Headquarters now, then paste its one-time credential.");const credential=await hiddenPrompt();
+     if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}\.[a-zA-Z0-9_-]{43}$/i.test(credential))throw Error("Invalid worker credential.");
+     const cancel=new AbortController(),interrupt=()=>cancel.abort();process.once("SIGINT",interrupt);
+     try{const result=await executePairedReview(session,models,{credential,signal:cancel.signal});console.log("Task review receipt: "+result.outcome+". Refresh Headquarters. Do not repeat a completed request.");if(result.outcome!=="completed")process.exitCode=1;}
+     finally{process.removeListener("SIGINT",interrupt);}return;
+   }
    console.log("Running one read-only synthetic review with "+PILOT_MODEL+". No repository or school data sent.");
    const cancel=new AbortController(),onInterrupt=()=>cancel.abort();process.once("SIGINT",onInterrupt);
    try{

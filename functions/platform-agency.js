@@ -1,6 +1,6 @@
 "use strict";
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
-const {PAIR_MS,WORKER_KINDS,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
+const {PAIR_MS,WORKER_KINDS,reviewPrompt,promptHash,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -91,7 +91,7 @@ function checkPrerequisites(rows){
 function checkConflicts(task,rows){
  if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true});
+const policy=Object.freeze({additionalAiBudgetPhp:0,ownerRequestedPlanAllowancePercent:100,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"supervised_local_review",automaticExecution:false,workerPreflight:true,workspacePreparation:true,chatgptAuthorizationProbe:true,planReview:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -186,16 +186,20 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
          if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
          if(["paired","claimed"].includes(state))deny("failed-precondition","Revoke the existing worker credential first.");
          const kind=input.kind??"git_preflight";if(!WORKER_KINDS.includes(kind))deny("invalid-argument","Unsupported worker mode.");
+         if(kind==="plan_review"&&(task.provider!=="codex"||input.sanitized!==true||input.planOnly!==true))deny("invalid-argument","Select ChatGPT and confirm sanitized prompt and plan-only usage.");
+         if(task.worker?.kind==="plan_review"&&task.worker.reviewStartedAt&&task.worker.state!=="completed"&&input.externalStopped!==true)deny("failed-precondition","Confirm prior external review stopped before pairing again.");
+         const approvedPrompt=kind==="plan_review"?reviewPrompt(input.prompt):null,hash=approvedPrompt?promptHash(approvedPrompt):null;
          const baseSha=kind==="workspace_prepare"?task.preflight?.cachedMainSha:null;
          if(kind==="workspace_prepare"&&(!task.preflight||task.preflight.handoffRevision!==task.handoffRevision||task.preflight.outcome!=="ready"||! /^[a-f0-9]{40}$/.test(baseSha||"")))deny("failed-precondition","A successful preflight for this handoff is required.");
-         next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind,baseSha,pairedAt:time,expiresAt:time+PAIR_MS}};
-         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind,baseSha,expiresAt:next.worker.expiresAt});
+         next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind,baseSha,...(kind==="plan_review"?{approvedPrompt,promptHash:hash}:{}),pairedAt:time,expiresAt:time+PAIR_MS}};
+         tx.set(ref.collection("worker_grants").doc("current"),{leaseId:credential.leaseId,hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,kind,baseSha,promptHash:hash,expiresAt:next.worker.expiresAt});
        }else{
          if(!["paired","claimed","expired"].includes(state))deny("failed-precondition","No outstanding worker grant.");
+         if(task.worker?.kind==="plan_review"&&task.worker.reviewStartedAt&&input.externalStopped!==true)deny("failed-precondition","Confirm the local review stopped before revoking its grant.");
          next={...task,worker:{...task.worker,state:"revoked",revokedAt:time}};tx.delete(ref.collection("worker_grants").doc("current"));
        }
        writeWorkerRevision({tx,db,ref,task,next,action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
-       return {id:taskId,revision:next.revision,...(credential?{credential:credential.token,expiresAt:next.worker.expiresAt}:{})};
+       return {id:taskId,revision:next.revision,...(credential?{credential:credential.token,kind:next.worker.kind,expiresAt:next.worker.expiresAt}:{})};
      });
    }
    let observed=null;

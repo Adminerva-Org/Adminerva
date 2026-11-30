@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,sign,createHash} from "node:crypto";
-import {runReadOnlyPilot,PILOT_MODEL,PILOT_PROMPT} from "../scripts/agency-inference.mjs";
-import {makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
+import {runReadOnlyPilot,runReadOnlyReview,PILOT_MODEL,PILOT_PROMPT} from "../scripts/agency-inference.mjs";
+import {executePairedReview,makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
 const hostId="urn:uuid:12345678-1234-4234-8234-123456789abc",clientId="oaiapp_fixture",now=1700000000000;
 const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
 const jwk={...publicKey.export({format:"jwk"}),kid:"fixture",alg:"RS256",use:"sig"};
@@ -105,4 +105,27 @@ test("SSE completion tolerates trailing metadata; wrong format fails with safe s
  const result=await runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([delta,completed,{type:"response.usage",usage:{}}])});
  assert.equal(result.outcome,"completed");
  await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>new Response("secret-html",{headers:{"content-type":"text/html"}})}),e=>e.code==="invalid_stream"&&e.diagnostics.contentType==="text/html"&&!JSON.stringify(e.diagnostics).includes("secret-html"));
+});
+
+test("task review submits the exact previewed prompt once, never retries provider, and retries only receipt",async()=>{
+ const prompt="Public context only.",promptHash=createHash("sha256").update(prompt).digest("hex");
+ let starts=0,runs=0,receipts=0;
+ const call=async input=>{
+  if(input.action==="claim")return {state:"claimed",kind:"plan_review",model:PILOT_MODEL,additionalAiBudgetPhp:0,prompt,promptHash,runDeadline:Date.now()+180000};
+  if(input.action==="start_review"){starts++;assert.equal(input.promptHash,promptHash);return {started:true};}
+  receipts++;assert.equal(input.receipt.summary,"Proposal only");if(receipts===1)throw Error("Lost ack");return {state:"completed"};
+ };
+ const result=await executePairedReview(session,catalog,{credential:"fixture",call,approve:async p=>{assert.equal(p,prompt);return true;},run:async(s,m,p,o)=>{runs++;assert.equal(p,prompt);assert.equal(o.confirm,true);return {text:"Proposal only",responseId:"resp_fixture",usage:{inputTokens:2,outputTokens:3,totalTokens:5}};}});
+ assert.equal(result.outcome,"completed");assert.deepEqual([starts,runs,receipts],[1,1,2]);
+});
+test("task review decline or rejected start cannot invoke inference",async()=>{
+ const prompt="Public context",promptHash=createHash("sha256").update(prompt).digest("hex");
+ for(const consent of [false,true]){
+  const result=await executePairedReview(session,catalog,{credential:"fixture",approve:async()=>consent,call:async x=>{
+   if(x.action==="claim")return {state:"claimed",kind:"plan_review",model:PILOT_MODEL,additionalAiBudgetPhp:0,prompt,promptHash,runDeadline:Date.now()+180000};
+   if(x.action==="start_review")throw Error("Paused");
+   assert.equal(x.receipt.outcome,consent?"start_not_confirmed":"declined");return {state:"completed"};
+  },run:async()=>assert.fail("No inference permitted")});
+  assert.equal(result.outcome,consent?"start_not_confirmed":"declined");
+ }
 });

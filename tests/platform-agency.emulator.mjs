@@ -93,3 +93,26 @@ test("workspace grant requires same-handoff ready preflight, pins base and canno
  await workerCall({action:"complete",credential:pair.credential,receipt});
  assert.equal((await taskRef(id).get()).data().status,"handed_off");
 });
+
+test("supervised review requires sanitized explicit plan-only prompt, start permission and exact receipt; releases reservation only on completion",async()=>{
+ const id=await create(["css"]);await handoff(id);
+ const base={action:"worker_pair",id,expectedRevision:2,kind:"plan_review",prompt:"Review this public synthetic example.",sanitized:true,planOnly:true};
+ await assert.rejects(call({...base,planOnly:false}),{code:"invalid-argument"});
+ const pair=await call(base),claim=await workerCall({action:"claim",credential:pair.credential});
+ assert.equal(claim.prompt,base.prompt);assert.equal(claim.kind,"plan_review");
+ const receipt={outcome:"completed",promptHash:claim.promptHash,model:claim.model,responseId:"resp_fixture",summary:"Proposal only",inputTokens:3,outputTokens:4,totalTokens:7,elapsedMs:15};
+ await assert.rejects(workerCall({action:"complete",credential:pair.credential,receipt}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:true,expectedRevision:0});
+ await assert.rejects(workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await call({action:"set_pause",paused:false,expectedRevision:1});
+ await assert.rejects(workerCall({action:"start_review",credential:pair.credential,promptHash:"a".repeat(64)}),{code:"failed-precondition"});
+ await workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash});
+ await assert.rejects(workerCall({action:"start_review",credential:pair.credential,promptHash:claim.promptHash}),{code:"failed-precondition"});
+ await assert.rejects(call({action:"worker_revoke",id,expectedRevision:5}),{code:"failed-precondition"});
+ await workerCall({action:"complete",credential:pair.credential,receipt});
+ assert.equal((await taskRef(id).get()).data().status,"review");
+ assert.equal((await call({action:"list"})).openHandoffs,0);
+ assert.equal((await workerCall({action:"complete",credential:pair.credential,receipt})).replayed,true);
+ const row=(await taskRef(id).get()).data();assert.equal(row.output.summary,"Proposal only");assert.equal(row.output.totalTokens,7);assert.equal(row.decision,null);
+ await call({action:"approve",id,expectedRevision:row.revision});assert.equal((await taskRef(id).get()).data().status,"approved");
+});
