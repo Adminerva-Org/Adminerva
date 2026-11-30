@@ -8,9 +8,10 @@ const MAX_AGE=5*60*1000;
 const TERMINAL=new Set(["idle","canceled","expired","unavailable","error"]);
 export function createMobileSignInController({
  kind,makePairing=createMobilePairing,exchange=exchangeMobilePairing,
- openBrowser,admitSession,rollbackSession,now=Date.now,onChange=()=>{}
+ openBrowser,admitSession,rollbackSession,redeemInHost=null,now=Date.now,onChange=()=>{}
 }={}){
- if(!["android","ios"].includes(kind)||[openBrowser,admitSession,rollbackSession].some(fn=>typeof fn!=="function"))
+ if(!["android","ios"].includes(kind)||typeof openBrowser!=="function"||typeof rollbackSession!=="function"||
+    (typeof redeemInHost!=="function"&&typeof admitSession!=="function"))
   throw Error("Native browser and private-session adapters are required");
  let status=Object.freeze({state:"idle"}),flow=null,work=null,canceling=null;
  function publish(state,extra={}){
@@ -81,11 +82,21 @@ export function createMobileSignInController({
    if(expired(f)){await revoke(f);return terminal(f,"expired");}
    publish("checking",{code:f.pairing.confirmationCode,expiresAtMs:f.deadline});
    let reply;
-   try{reply=await exchange("redeem",f.pairing,{signal:f.abort.signal});}
-   catch{if(live(f))return waiting(f,{reason:"connection-unavailable"});return status;}
+   try{reply=redeemInHost?await redeemInHost(f.pairing,{signal:f.abort.signal}):await exchange("redeem",f.pairing,{signal:f.abort.signal});}
+   catch{
+    if(live(f)&&redeemInHost){
+     try{await rollbackSession();}catch{flow=null;return publish("locked",{reason:"cleanup-failed"});}
+    }
+    if(live(f))return waiting(f,{reason:"connection-unavailable"});return status;
+   }
    if(!live(f))return status; // cancellation wins over late network replies
    if(reply.state==="waiting")return waiting(f);
    if(reply.state==="expired"||reply.state==="unavailable")return terminal(f,reply.state);
+   if(redeemInHost){
+    if(reply.state==="authorized"&&reply.admitted===true&&!Object.hasOwn(reply,"customToken"))return terminal(f,"connected");
+    try{await rollbackSession();}catch{flow=null;return publish("locked",{reason:"cleanup-failed"});}
+    return terminal(f,"error",{reason:"admission-failed"});
+   }
    if(reply.state!=="authorized"||typeof reply.uid!=="string"||!reply.uid||reply.uid.length>128||
     typeof reply.customToken!=="string"||reply.customToken.length<32)return terminal(f,"error",{reason:"invalid-credential"});
    if(expired(f))return terminal(f,"expired"); // server token was consumed; never retry it
@@ -115,6 +126,9 @@ export function createMobileSignInController({
   publish("canceling");
   const pending=work;
   const job=(async()=>{
+   // A native owner may be waiting on a hidden bootstrap, not merely fetch.
+   // Invalidate its generation before waiting for the in-flight operation.
+   if(redeemInHost)try{await rollbackSession();}catch{flow=null;publish("locked",{reason:"cleanup-failed"});}
    try{await pending;}catch{}
    await revoke(f);
    if(flow===f)flow=null;
@@ -131,7 +145,14 @@ export function createMobileSignInController({
   if(pending)try{await pending;}catch{}
   return f&&live(f)?check():status;
  }
- return Object.freeze({start,openAuthorization,check,resume,cancel,getStatus:()=>status});
+ function nativeSessionEnded(){
+  if(!redeemInHost)return status;
+  if(status.state==="connected")return publish("idle");
+  // Revocation can race a native admission result. Prevent late connection.
+  if(flow&&status.state==="checking"){flow.abort.abort();flow=null;return publish("error",{reason:"admission-failed"});}
+  return status;
+ }
+ return Object.freeze({start,openAuthorization,check,resume,cancel,nativeSessionEnded,getStatus:()=>status});
 }
 
 /** Adapter for Capacitor App's appStateChange API, injected by the pilot host.

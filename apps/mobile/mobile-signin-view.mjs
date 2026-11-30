@@ -25,7 +25,7 @@ export function mobileSignInPresentation(status){
   canOpen:state==="waiting",canCheck:state==="waiting",
   canCancel:["starting","waiting","opening","checking","admitting"].includes(state)};
 }
-export async function mountMobileSignIn(root,{app,...adapters}){
+export async function mountMobileSignIn(root,{app,observeSessionEnded,...adapters}){
  if(!root||typeof root.querySelector!=="function")throw Error("Missing sign-in container");
  root.innerHTML='<section aria-labelledby="mobile-signin-heading"><h1 id="mobile-signin-heading">School sign-in</h1><p data-status role="status" aria-live="polite"></p><div data-code-region hidden><p>Authorization code</p><output data-code aria-label="Eight-digit authorization code" style="font-size:1.75rem;letter-spacing:.16em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere"></output></div><div style="display:grid;gap:.6rem"><button type="button" data-start style="min-height:44px">Sign in</button><button type="button" data-open style="min-height:44px" hidden>Open browser</button><button type="button" data-check style="min-height:44px" hidden>Check authorization</button><button type="button" data-cancel style="min-height:44px" hidden>Cancel</button></div></section>';
  const find=name=>root.querySelector("[data-"+name+"]");
@@ -38,11 +38,12 @@ export async function mountMobileSignIn(root,{app,...adapters}){
  }
  const controller=createMobileSignInController({...adapters,onChange:render});
  const detach=await attachMobilePairingLifecycle(controller,app);
+ const detachEnded=typeof observeSessionEnded==="function"?await observeSessionEnded(()=>controller.nativeSessionEnded()):null;
  const handlers=[["start",controller.start],["open",controller.openAuthorization],["check",controller.check],["cancel",controller.cancel]].map(([name,action])=>{
   const element=find(name),handler=()=>{void action().catch(()=>{});};
   element.addEventListener("click",handler);
   return ()=>element.removeEventListener("click",handler);
  });
  render(controller.getStatus());
- return {controller,async dispose(){for(const remove of handlers)remove();await detach();await controller.cancel();root.replaceChildren();}};
+ return {controller,async dispose(){for(const remove of handlers)remove();await detach();await detachEnded?.();await controller.cancel();root.replaceChildren();}};
 }

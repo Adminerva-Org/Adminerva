@@ -1,0 +1,236 @@
+package io.adminerva.mobilepilot;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.Toast;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PluginCall;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import javax.net.ssl.HttpsURLConnection;
+
+/** Restricted Android pilot owner. Only native redemption can create a UID view.
+ * The diagnostic/public channels never invoke this owner. No app-data clearing.
+ */
+final class SchoolSessionOwner {
+    static final String ORIGIN = "https://adminerva-org.github.io";
+    static final String PREFIX = "/Adminerva/";
+    static final String BOOTSTRAP = ORIGIN + PREFIX + "mobile-session.html";
+    static final String ENDPOINT = "https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff";
+    private final Activity activity;
+    private final Runnable onEnded;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private long generation;
+    private PluginCall pending;
+    private WebView view;
+    private MobileGrantBridge grant;
+    private Dialog dialog;
+    private boolean active, disposed, locked;
+    private Runnable deadline;
+
+    SchoolSessionOwner(Activity activity, Runnable onEnded) {
+        this.activity = activity; this.onEnded = onEnded;
+    }
+    static boolean supported() {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+            && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+    }
+    boolean isBusy() { return locked || pending != null || view != null; }
+    void redeem(PluginCall call) {
+        if (disposed || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
+            resolve(call, "unavailable", false); return;
+        }
+        String flow = call.getString("flowId"), verifier = call.getString("verifier");
+        if (flow == null || verifier == null || !flow.matches("[A-Za-z0-9_-]{43}") || !verifier.matches("[A-Za-z0-9_-]{43}")) {
+            call.reject("Invalid authorization reference"); return;
+        }
+        pending = call;
+        final long attempt = ++generation;
+        network.execute(() -> {
+            try {
+                JSONObject result = exchange(flow, verifier);
+                ui.post(() -> {
+                    if (disposed || generation != attempt || pending != call) return;
+                    String state = result.optString("state");
+                    if ("waiting".equals(state) || "expired".equals(state) || "unavailable".equals(state)) {
+                        pending = null; resolve(call, state, false); return;
+                    }
+                    String uid = result.optString("uid"), token = result.optString("customToken");
+                    if (!"authorized".equals(state) || uid.isEmpty() || uid.length() > 128 || token.length() < 32 || token.length() > 16384) {
+                        close("unavailable"); return;
+                    }
+                    try { open(attempt, uid, token); } catch (Exception failure) { close("unavailable"); }
+                });
+            } catch (Exception failure) {
+                ui.post(() -> { if (generation == attempt && pending == call) {
+                    pending = null; call.reject("Authorization connection unavailable");
+                }});
+            }
+        });
+    }
+    private JSONObject exchange(String flow, String verifier) throws Exception {
+        JSONObject data = new JSONObject();
+        data.put("action", "redeem"); data.put("flowId", flow); data.put("verifier", verifier);
+        JSONObject payload = new JSONObject(); payload.put("data", data);
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(ENDPOINT).openConnection();
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10000); connection.setReadTimeout(12000);
+            connection.setRequestMethod("POST"); connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("Cache-Control", "no-store");
+            try (java.io.OutputStream output = connection.getOutputStream()) {
+                output.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (connection.getResponseCode() != 200) throw new IllegalStateException("Authorization unavailable");
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream input = connection.getInputStream()) {
+                byte[] chunk = new byte[4096]; int size;
+                while ((size = input.read(chunk)) != -1) {
+                    if (bytes.size() + size > 32768) throw new IllegalStateException("Invalid response");
+                    bytes.write(chunk, 0, size);
+                }
+            }
+            JSONObject response = new JSONObject(bytes.toString("UTF-8"));
+            if (response.has("error")) throw new IllegalStateException("Authorization unavailable");
+            return response.getJSONObject("result");
+        } finally { connection.disconnect(); }
+    }
+    private void open(long attempt, String uid, String token) throws Exception {
+        if (activity.isFinishing() || activity.isDestroyed()) { close("unavailable"); return; }
+        view = PilotHostPlugin.newAccountView(activity, uid);
+        view.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        view.getSettings().setSupportMultipleWindows(false);
+        view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+        WebView.setWebContentsDebuggingEnabled(false);
+        view.setVisibility(View.INVISIBLE);
+        grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> { if (generation == attempt) close("unavailable"); });
+        JSONObject config = new JSONObject();
+        config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", "0.2.0");
+        config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
+        WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
+        view.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) { callback.invoke(origin, false, false); }
+        });
+        view.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                if (generation != attempt || v != view) return true;
+                if (!request.isForMainFrame()) return false;
+                String address = request.getUrl().toString();
+                if (isLogin(address)) { ui.post(() -> { if (generation == attempt && v == view) close("unavailable"); }); return true; }
+                return grant == null || !grant.allowsNavigation(address);
+            }
+            @Override public void onPageStarted(WebView v, String address, android.graphics.Bitmap icon) {
+                if (generation == attempt && v == view && (grant == null || !grant.allowsNavigation(address)))
+                    ui.post(() -> { if (generation == attempt && v == view) close("unavailable"); });
+            }
+            @Override public void onPageFinished(WebView v, String address) {
+                if (generation != attempt || v != view || grant == null || !address.equals(v.getUrl())) return;
+                if (BOOTSTRAP.equals(address) && !active) return;
+                if (!grant.isConfirmed() || !grant.allowsWorkspace(address)) { close("unavailable"); return; }
+                if (!active) {
+                    active = true; ui.removeCallbacks(deadline);
+                    if (dialog != null) {
+                        FrameLayout content = (FrameLayout) view.getParent();
+                        if (content != null && content.getChildCount() > 1) content.removeViewAt(1);
+                    }
+                    view.setVisibility(View.VISIBLE);
+                    PluginCall call = pending; pending = null;
+                    if (call != null) resolve(call, "authorized", true);
+                }
+            }
+            @Override public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {
+                if (generation == attempt && v == view && request.isForMainFrame() && !active) close("unavailable");
+            }
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest request, WebResourceResponse error) {
+                if (generation == attempt && v == view && request.isForMainFrame() && !active) close("unavailable");
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                if (generation == attempt && v == view) close("unavailable"); return true;
+            }
+        });
+        // Keep the private view invisible until Firebase and the native gate
+        // confirm admission and the first allowed workspace actually loads.
+        dialog = new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
+        FrameLayout frame = new FrameLayout(activity);
+        frame.setBackgroundColor(Color.rgb(16,38,61));
+        frame.addView(view, new FrameLayout.LayoutParams(-1,-1));
+        ProgressBar progress = new ProgressBar(activity);
+        FrameLayout.LayoutParams centered = new FrameLayout.LayoutParams(-2,-2,android.view.Gravity.CENTER);
+        frame.addView(progress, centered);
+        dialog.setContentView(frame); dialog.setCancelable(false);
+        dialog.setOnKeyListener((d,key,event) -> {
+            if (key == android.view.KeyEvent.KEYCODE_BACK && event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                if (!active) close("unavailable");
+                else Toast.makeText(activity, "Save your work and sign out in Adminerva.", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setLayout(-1, -1);
+        deadline = () -> { if (generation == attempt && !active) close("unavailable"); };
+        ui.postDelayed(deadline, 60000);
+        view.loadUrl(BOOTSTRAP);
+    }
+    private static boolean isLogin(String address) {
+        Uri u = Uri.parse(address);
+        return "https".equals(u.getScheme()) && "adminerva-org.github.io".equals(u.getHost())
+            && (u.getPort() == -1 || u.getPort() == 443) && (PREFIX+"login.html").equals(u.getPath());
+    }
+    private static void resolve(PluginCall call, String state, boolean admitted) {
+        JSObject result = new JSObject(); result.put("state", state);
+        if (admitted) result.put("admitted", true);
+        call.resolve(result);
+    }
+    void cancelAdmission(PluginCall call) {
+        // Guest cancellation never destroys an already visible school workspace.
+        if (active) { call.reject("Sign out of the school workspace first"); return; }
+        close("unavailable");
+        if (locked) { call.reject("Workspace cleanup incomplete"); return; }
+        JSObject result = new JSObject(); result.put("closed", true); call.resolve(result);
+    }
+    void close(String state) {
+        ++generation;
+        if (deadline != null) ui.removeCallbacks(deadline);
+        deadline = null;
+        boolean wasActive = active; active = false;
+        if (grant != null) grant.invalidate(); grant = null;
+        WebView old = view; view = null;
+        if (old != null) {
+            try {
+                old.setVisibility(View.INVISIBLE);
+                if (old.getParent() instanceof ViewGroup) ((ViewGroup)old.getParent()).removeView(old);
+                old.stopLoading(); old.destroy();
+            } catch (Exception failure) { locked = true; }
+        }
+        if (dialog != null) {
+            try { dialog.dismiss(); } catch (Exception failure) { locked = true; }
+            dialog = null;
+        }
+        PluginCall call = pending; pending = null;
+        if (call != null) resolve(call,state,false);
+        if (wasActive) onEnded.run();
+    }
+    void dispose() { disposed = true; close("unavailable"); network.shutdownNow(); }
+}

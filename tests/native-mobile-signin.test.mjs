@@ -76,3 +76,25 @@ test("public preview does not stage the mobile authentication UI or controller",
   assert.doesNotMatch(source,/mobile-signin-(controller|view)\.mjs/);
  }
 });
+
+test("native-owned redemption completes without exposing a Firebase grant to the guest",async()=>{
+ let admissions=0;const f=fixture({redeemInHost:async()=>({state:"authorized",admitted:true}),
+  admitSession:async()=>{admissions++;throw Error("Guest cannot admit a native grant");}});
+ const c=f.controller;await c.start();await c.check();
+ assert.equal(c.getStatus().state,"connected");assert.equal(admissions,0);
+ assert.deepEqual(f.calls,["begin"]);
+ c.nativeSessionEnded();assert.equal(c.getStatus().state,"idle");
+});
+test("native admission rejects unexpected credential material and cleans up",async()=>{
+ const f=fixture({redeemInHost:async()=>({state:"authorized",admitted:true,customToken:"unexpected"})});
+ await f.controller.start();await f.controller.check();
+ assert.equal(f.controller.getStatus().state,"error");assert.equal(f.rollbacks(),1);
+});
+test("cancel immediately invalidates a native admission before awaiting its result",async()=>{
+ const pending=deferred();let entered=false;
+ const f=fixture({redeemInHost:async()=>{entered=true;return pending.promise;},
+  rollbackSession:async()=>{pending.resolve({state:"authorized",admitted:true});}});
+ const c=f.controller;await c.start();const checking=c.check();await Promise.resolve();assert.equal(entered,true);
+ await Promise.all([checking,c.cancel()]);
+ assert.equal(c.getStatus().state,"canceled");
+});

@@ -5,7 +5,8 @@ import {fileURLToPath} from "node:url";
 const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(process.argv[2]||"."),kind=process.argv[3];
 const cfg=JSON.parse(readFileSync(path.join(root,"capacitor.config.json"),"utf8"));
-if(cfg.appId!=="io.adminerva.mobilepilot"||cfg.server?.url)throw Error("Not an isolated local pilot project");
+const school=cfg.appId==="io.adminerva.mobile.schoolpilot";
+if((!school&&cfg.appId!=="io.adminerva.mobilepilot")||cfg.server?.url||(school&&kind!=="android"))throw Error("Not an isolated supported pilot project");
 function replaceOne(source,pattern,replacement){
  if((source.match(new RegExp(pattern.source,pattern.flags.includes("g")?pattern.flags:pattern.flags+"g"))||[]).length!==1)throw Error("Unexpected native template");
  return source.replace(pattern,replacement);
@@ -16,16 +17,28 @@ const encoded=Buffer.from(adapter,"utf8").toString("base64");
 // Capacitor's ESM core bundle is staged locally; no CDN/native bridge fallback.
 copyFileSync(path.join(root,"node_modules/@capacitor/core/dist/index.js"),path.join(root,"www/capacitor-core.js"));
 if(kind==="android"){
- const dir=path.join(root,"android/app/src/main/java/io/adminerva/mobilepilot");
+ const dir=path.join(root,"android/app/src/main/java",...cfg.appId.split("."));
  const activity=path.join(dir,"MainActivity.java");
  const source=readFileSync(activity,"utf8");
  if(!source.includes("extends BridgeActivity"))throw Error("Unexpected Android activity");
- writeFileSync(activity,"package io.adminerva.mobilepilot;\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\npublic class MainActivity extends BridgeActivity {\n @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }\n}\n");
- copyFileSync(path.join(here,"PilotHostPlugin.java"),path.join(dir,"PilotHostPlugin.java"));
- copyFileSync(path.join(here,"MobileGrantBridge.java"),path.join(dir,"MobileGrantBridge.java"));
- writeFileSync(path.join(dir,"MobileBridgeScript.java"),'package io.adminerva.mobilepilot;\nfinal class MobileBridgeScript {\n static String make(org.json.JSONObject config) { return new String(android.util.Base64.decode("'+encoded+'", android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8).replace("/*__NATIVE_CONFIG__*/",config.toString()); }\n}\n');
+ writeFileSync(activity,"package "+cfg.appId+";\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\npublic class MainActivity extends BridgeActivity {\n @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }\n}\n");
+ for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java"]){
+  const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
+  writeFileSync(path.join(dir,file),source);
+ }
+ writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; }\n");
+ writeFileSync(path.join(dir,"MobileBridgeScript.java"),'package '+cfg.appId+';\nfinal class MobileBridgeScript {\n static String make(org.json.JSONObject config) { return new String(android.util.Base64.decode("'+encoded+'", android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8).replace("/*__NATIVE_CONFIG__*/",config.toString()); }\n}\n');
  const gradle=path.join(root,"android/app/build.gradle");
- writeFileSync(gradle,replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"'));
+ const pkg=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8"));
+ const version=String(pkg.version);
+ if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.test(version))throw Error("Invalid pilot package version");
+ const [major,minor,patch]=version.split(".").map(Number);
+ const versionCode=major*10000+minor*100+patch;
+ if(versionCode<=0)throw Error("Invalid pilot version code");
+ let gradleSource=replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"');
+ gradleSource=replaceOne(gradleSource,/versionCode\s+\d+/,"versionCode "+versionCode);
+ gradleSource=replaceOne(gradleSource,/versionName\s+["'][^"']+["']/,'versionName "'+version+'"');
+ writeFileSync(gradle,gradleSource);
 }else if(kind==="ios"){
  const dir=path.join(root,"ios/App/App");
  const delegate=path.join(dir,"AppDelegate.swift"),storyboard=path.join(dir,"Base.lproj/Main.storyboard");

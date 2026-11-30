@@ -136,3 +136,43 @@ test("engineering host uses document-start injection, then a second isolated rev
   assert.match(source,/allowsNavigation/);
  }
 });
+
+test("restricted Android candidate has a separate local bundle and is not the engineering app",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-school-pilot-"));
+ try{
+  const output=join(temp,"school");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(cfg.server,undefined);
+  const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
+  assert.match(entry,/mountMobileSignIn/);
+  assert.match(entry,/redeemSchoolSession/);
+  assert.match(entry,/cancelSchoolAdmission/);
+  assert.match(entry,/privateSessionEnded/);
+  assert.doesNotMatch(entry,/signInWithCustomToken|localStorage|sessionStorage/);
+  assert.ok(!readdirSync(join(output,"www")).includes("pilot-entry.mjs"));
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+test("Android private owner only redeems via the fixed HTTPS endpoint and reveals a confirmed view",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ assert.match(owner,/SchoolPilotBuild.ENABLED/);
+ assert.match(owner,/nativeClientHandoff/);
+ assert.match(owner,/setInstanceFollowRedirects\(false\)/);
+ assert.match(owner,/newAccountView\(activity, uid\)/);
+ assert.match(owner,/setVisibility\(View.INVISIBLE\)/);
+ assert.match(owner,/grant.isConfirmed\(\)/);
+ assert.match(owner,/if \(generation != attempt \|\| v != view/);
+ assert.match(owner,/if \(active\) \{ call.reject/);
+ assert.doesNotMatch(owner,/clearAllData|deleteAllData|addJavascriptInterface/);
+ assert.match(plugin,/SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported/);
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/school&&kind!=="android"/);
+ assert.match(wire,/SchoolPilotBuild.java/);
+ const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
+ assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
+ assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/publisher mismatch/);
+ assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
+});

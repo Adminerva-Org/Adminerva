@@ -43,6 +43,19 @@ jobs:
           path: ${{ runner.temp }}/adminerva-mobile-pilot/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Compile distinct Android school candidate without publishing it
+        run: |
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-compile" school-android
+          cd "$RUNNER_TEMP/adminerva-school-compile"
+          npm install --no-audit --no-fund
+          npx cap add android
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-compile" android
+          cd "$RUNNER_TEMP/adminerva-school-compile"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:compileReleaseJavaWithJavac --no-daemon
   ios-host:
     runs-on: macos-latest
     timeout-minutes: 40

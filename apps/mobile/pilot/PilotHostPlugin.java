@@ -22,6 +22,15 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 /** Diagnostic only; synthetic isolated profiles, never school accounts or credentials. */
 @CapacitorPlugin(name = "AdminervaPilotHost")
 public class PilotHostPlugin extends Plugin {
+    private SchoolSessionOwner schoolSession;
+    private SchoolSessionOwner schoolSession() {
+        if (schoolSession == null) schoolSession = new SchoolSessionOwner(getActivity(), () -> notifyListeners("privateSessionEnded", new JSObject()));
+        return schoolSession;
+    }
+    @Override protected void handleOnDestroy() {
+        if (schoolSession != null) schoolSession.dispose();
+        super.handleOnDestroy();
+    }
     private static final String TEST_URL = "https://adminerva-org.github.io/Adminerva/downloads.html";
 
     @PluginMethod
@@ -31,7 +40,7 @@ public class PilotHostPlugin extends Plugin {
             result.put("platform", "android");
             result.put("protocol", 1);
             result.put("profileSupported", WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE));
-            result.put("privateSessionReady", false);
+            result.put("privateSessionReady", SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported());
             call.resolve(result);
         });
     }
@@ -43,7 +52,7 @@ public class PilotHostPlugin extends Plugin {
     @PluginMethod
     public void testIsolation(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (probeBusy) { call.reject("Isolation test already running"); return; }
+            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Isolation test already running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 JSObject result = new JSObject();
                 result.put("state", "unsupported");
@@ -151,7 +160,7 @@ public class PilotHostPlugin extends Plugin {
     @PluginMethod
     public void testGrantBridge(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            if (probeBusy) { call.reject("Another diagnostic is running"); return; }
+            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Another diagnostic is running"); return; }
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -238,8 +247,35 @@ public class PilotHostPlugin extends Plugin {
 
     @PluginMethod
     public void openAuthorization(PluginCall call) {
-        // Do not permit real account authorization from a diagnostic build.
-        call.reject("Private session host is not enabled");
+        if (!SchoolPilotBuild.ENABLED || !SchoolSessionOwner.supported()) {
+            call.reject("Private session host is not enabled"); return;
+        }
+        String url = call.getString("url");
+        if (url == null || !url.matches("https://adminerva-org[.]github[.]io/Adminerva/native-connect[.]html[?]flow=[A-Za-z0-9_-]{43}")) {
+            call.reject("Invalid authorization URL"); return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                getActivity().startActivity(intent);
+                JSObject result = new JSObject(); result.put("completed", true); call.resolve(result);
+            } catch (Exception failure) { call.reject("System browser unavailable"); }
+        });
+    }
+
+    @PluginMethod
+    public void redeemSchoolSession(PluginCall call) {
+        if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
+        getActivity().runOnUiThread(() -> {
+            if (probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("Diagnostic in progress"); return; }
+            schoolSession().redeem(call);
+        });
+    }
+    @PluginMethod
+    public void cancelSchoolAdmission(PluginCall call) {
+        if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
+        getActivity().runOnUiThread(() -> schoolSession().cancelAdmission(call));
     }
 
     @PluginMethod
