@@ -24,12 +24,18 @@ test('Pulse is a four-stream time current backed by release and editorial source
   assert.match(logic,/ArrowRight/);
   assert.doesNotMatch(page,/signal room|radar|orbit|particle|av-cine/i);
 });
-test('public and guest home retire old universe layer while retaining quick-mode workflows',async()=>{
-  const [publicHome,guestHome,experience]=await Promise.all([text('index.html'),text('guest-home.html'),text('js/core/experience-mode.mjs')]);
-  for(const page of [publicHome,guestHome]){assert.ok(page.includes('js/core/home-content.mjs'));assert.doesNotMatch(page,/public-universe\.(?:css|mjs)/);}
+test('public landing and canonical Explore retain their real workflows',async()=>{
+  const [publicHome,guestHome,experience,css]=await Promise.all([text('index.html'),text('guest-home.html'),text('js/core/experience-mode.mjs'),text('css/experience-mode.css')]);
+  for(const page of [publicHome,guestHome])assert.doesNotMatch(page,/public-universe\.(?:css|mjs)/);
+  assert.ok(publicHome.includes('js/core/home-content.mjs'));
   assert.ok(publicHome.includes('href="enroll.html"'));
-  assert.ok(guestHome.includes('id="guest-identity"'));
+  for(const id of ['guest-identity','guest-content','guest-status','guest-account-request','guest-request','guest-approved'])assert.ok(guestHome.includes('id="'+id+'"'));
+  for(const href of ['guest-playground.html','guest-practice.html','guest-xml-lab.html','opportunities.html','pulse.html'])assert.ok(guestHome.includes('href="'+href+'"'));
+  assert.ok(guestHome.includes('js/guests/guest.mjs'));
+  assert.doesNotMatch(guestHome,/js\/core\/home-content\.mjs/);
+  assert.match(experience,/if\(role==='guest'\)\{/);
   assert.match(experience,/loadPublicChannel\('experiences'/);
+  assert.doesNotMatch(css,/main\[data-home-experience="guest"\]>:not\(\.avx-world-shell\)/);
 });
 test('editorial pages reference only existing local static assets or destinations',async()=>{
   for(const path of ['opportunities.html','pulse.html']){
