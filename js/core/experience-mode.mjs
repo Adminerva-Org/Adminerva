@@ -93,7 +93,8 @@ if(publicLike){
     const art=el('div','avx-canonical-art');art.setAttribute('aria-hidden','true');
     const brand=officialBrand('avx-canonical-logo');
     const guide=guideCharacter('avx-canonical-guide');
-    art.append(brand,guide,toolMotifs());
+    if(role==='admin'&&hero.classList.contains('avx-operations-header'))art.append(brand);
+    else art.append(brand,guide,toolMotifs());
     hero.prepend(art);
     const destinations=role==='student'?home.querySelector('.avx-world-destinations'):null;
     if(destinations){
