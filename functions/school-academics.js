@@ -1907,4 +1907,4 @@ function createSchoolAcademicsService({db}) {
   deny("invalid-argument","Unknown academic operation.");
  };
 }
-module.exports={createSchoolAcademicsService,checkId,rowKey,catalogArchiveDependencySpecs,assessmentBlocksOfferingArchive,academicPeriodFitsYear};
+module.exports={createSchoolAcademicsService,checkId,rowKey,teachingLead,catalogArchiveDependencySpecs,assessmentBlocksOfferingArchive,academicPeriodFitsYear};
