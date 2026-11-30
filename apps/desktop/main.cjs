@@ -13,6 +13,7 @@ const {APP_ORIGIN,APP_PREFIX,START_URL,classifyNavigation}=require("./navigation
 const DEV_SIGNIN=!app.isPackaged&&process.env.ADMINERVA_ENABLE_DESKTOP_SIGNIN_UI==="true";
 const PILOT_SIGNIN=app.isPackaged&&require("./package.json").adminervaBuildChannel==="restricted-pilot";
 const AUTH_SIGNIN=DEV_SIGNIN||PILOT_SIGNIN;
+const WINDOWS_PILOT_UPDATES=PILOT_SIGNIN&&process.platform==="win32"&&require("./package.json").adminervaWindowsUpdateEnabled===true;
 const APP_TITLE=PILOT_SIGNIN?"Adminerva — Desktop School Pilot":"Adminerva — Desktop Public Preview";
 // Separate the pilot cache from unsigned public previews on this OS account.
 if(PILOT_SIGNIN){
@@ -20,6 +21,10 @@ if(PILOT_SIGNIN){
  require("node:fs").mkdirSync(userData,{recursive:true});
  app.setPath("userData",userData);
 }
+// Acquire the lock after selecting the pilot user-data directory; another
+// school session must not run in a second process during an update.
+const singleInstance=!PILOT_SIGNIN||app.requestSingleInstanceLock();
+if(!singleInstance)app.quit();
 const generatePairing=AUTH_SIGNIN?require("./native-auth-protocol.cjs").generatePairing:null;
 const sendHandoff=AUTH_SIGNIN?require("./native-handoff-client.cjs").sendHandoff:null;
 const {PUBLIC_PARTITION,schoolUserPartition}=AUTH_SIGNIN?
@@ -28,7 +33,7 @@ const {PUBLIC_PARTITION,schoolUserPartition}=AUTH_SIGNIN?
 const LOGIN_BOOTSTRAP=APP_ORIGIN+APP_PREFIX+"desktop-session.html";
 app.enableSandbox();
 const {checkUpdateStatus,DOWNLOAD_CENTER_URL}=require("./update-check.cjs");
-let checking=false;
+let checking=false,installRequested=false;
 function desktopUpdateReadiness(){
  if(allowPrivate||pendingToken||pendingUid||pairingBusy||pendingPairing||tokenConsumedForBootstrap)return "school-session";
  if(BrowserWindow.getAllWindows().some(win=>win!==activeWindow&&!win.isDestroyed()))return "recovery-window";
@@ -42,6 +47,19 @@ async function showUpdateStatus(){
  try{
   if(PILOT_SIGNIN){
    const readiness=desktopUpdateReadiness();
+   if(WINDOWS_PILOT_UPDATES&&readiness==="ready"&&!installRequested){
+    const {parseTrust,runWindowsPilotUpdate}=require("./windows-pilot-update.cjs");
+    const trust=parseTrust(require("./pilot-update-trust.json"));
+    const {NsisUpdater}=require("electron-updater");
+    const result=await runWindowsPilotUpdate({currentVersion:app.getVersion(),trust,
+     createUpdater:url=>new NsisUpdater({provider:"generic",url}),readiness:desktopUpdateReadiness,
+     confirmDownload:async version=>!win.isDestroyed()&&(await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:"Version "+version+" is available.",detail:"Download the verified school-pilot update. School sign-in is paused during this check.",buttons:["Cancel","Download"],defaultId:0,cancelId:0})).response===1,
+     confirmInstall:async version=>!win.isDestroyed()&&(await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:"Verified update "+version+" is ready.",detail:"Install and restart Adminerva now? Your existing account recovery partitions will be retained.",buttons:["Later","Install and restart"],defaultId:0,cancelId:0})).response===1
+    });
+    if(result.state==="install-requested"){installRequested=true;return;}
+    if(!win.isDestroyed()&&["current","blocked"].includes(result.state))await dialog.showMessageBox(win,{type:"info",title:"Adminerva update",message:result.state==="current"?"You are up to date.":"Update deferred until the application is idle.",buttons:["Close"]});
+    return;
+   }
    await dialog.showMessageBox(win,{type:"info",title:"Adminerva — Check for updates",
     message:readiness==="ready"?"School pilot v"+app.getVersion():"Finish the current session before updating",
     detail:readiness==="recovery-window"?"An earlier workspace has not finished closing. Preserve its local work before restarting or replacing this application.":
@@ -68,8 +86,8 @@ async function showUpdateStatus(){
  }catch{
   if(!win.isDestroyed())await dialog.showMessageBox(win,{
    type:"warning",title:"Adminerva — Check for updates",
-   message:"Unable to check the official preview listing.",
-   detail:"Try again with an internet connection. No download or installation was started.",
+   message:WINDOWS_PILOT_UPDATES?"Unable to verify the school-pilot update.":"Unable to check the official preview listing.",
+   detail:"Try again with an internet connection. No unverified installer will be launched.",
    buttons:["Close"]
   }).catch(()=>{});
  }finally{checking=false;}
@@ -161,6 +179,10 @@ function navigation(target){
 }
 async function startDesktopSignIn(){
  if(!AUTH_SIGNIN||!activeWindow||activeWindow.isDestroyed()||pairingBusy)return;
+ if(WINDOWS_PILOT_UPDATES&&(checking||installRequested)){
+  void dialog.showMessageBox(activeWindow,{type:"info",title:"Adminerva update",message:"Finish the update check before signing in.",detail:installRequested?"Restart the application if the installer did not open.":"Cancel or finish the update dialog.",buttons:["OK"]}).catch(()=>{});
+  return;
+ }
  if(currentBootstrap(activeWindow.webContents))return;
  if(desktopUpdateReadiness()==="recovery-window"){
   void dialog.showMessageBox(activeWindow,{type:"warning",title:"Previous workspace is still closing",message:"Finish recovering the previous workspace before signing in again.",buttons:["OK"]}).catch(()=>{});
@@ -334,8 +356,10 @@ app.on("web-contents-created",(_event,contents)=>{
  contents.on("will-attach-webview",event=>event.preventDefault());
 });
 app.whenReady().then(()=>{
+ if(!singleInstance)return;
  createWindow();
  if(AUTH_SIGNIN)setupMenu();else installAppMenu();
- app.on("activate",()=>{if(!activeWindow||activeWindow.isDestroyed())createWindow();});
+ app.on("activate",()=>{if(!installRequested&&(!activeWindow||activeWindow.isDestroyed()))createWindow();});
+ if(PILOT_SIGNIN)app.on("second-instance",()=>{if(activeWindow&&!activeWindow.isDestroyed()){if(activeWindow.isMinimized())activeWindow.restore();activeWindow.focus();}});
 });
 app.on("window-all-closed",()=>{if(process.platform!=="darwin")app.quit();});

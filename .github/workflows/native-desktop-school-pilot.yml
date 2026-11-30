@@ -18,32 +18,50 @@ jobs:
         with:
           node-version: "22"
       - name: Validate separation and authentication contracts
-        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
       - name: Build signed pilot installer
         working-directory: apps/desktop
         env:
           CSC_LINK: ${{ secrets.DESKTOP_WINDOWS_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_CSC_KEY_PASSWORD }}
+          DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 }}
+          DESKTOP_WINDOWS_PUBLISHER_NAME: ${{ vars.DESKTOP_WINDOWS_PUBLISHER_NAME }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY }}
         shell: pwsh
         run: |
           if (-not $env:CSC_LINK -or -not $env:CSC_KEY_PASSWORD) { throw "Windows signing credentials are required" }
-          npx --no-install electron-builder --config pilot-builder.json --win nsis --x64 --publish never
+          npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw "Updater dependency installation failed" }
+          node configure-windows-pilot-update.cjs
+          if ($LASTEXITCODE -ne 0) { throw "Update trust configuration failed" }
+          npx --no-install electron-builder --config pilot-windows-update-builder.json --win nsis --x64 --publish never
       - name: Verify Authenticode and create checksums
         shell: pwsh
+        env:
+          DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 }}
         run: |
           $files = @(Get-ChildItem apps/desktop/dist-pilot -Filter *.exe)
           if ($files.Count -ne 1) { throw "Expected exactly one pilot installer" }
           foreach ($file in $files) {
-            if ((Get-AuthenticodeSignature $file.FullName).Status -ne 'Valid') { throw "Installer signature is invalid" }
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) { throw "Installer signature is invalid" }
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $actual = [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace("-", "").ToLowerInvariant()
+            if ($actual -ne $env:DESKTOP_WINDOWS_CERT_SHA256.Replace(":", "").ToLowerInvariant()) { throw "Installer publisher mismatch" }
+            $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+            if ($file.VersionInfo.ProductVersion -notin @($version, "$version.0")) { throw "Installer product version mismatch" }
           }
           $lines = $files | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $_.Name }
           $lines | Out-File -Encoding ascii apps/desktop/dist-pilot/SHA256SUMS.txt
+          if (-not (Test-Path apps/desktop/dist-pilot/latest.yml)) { throw "Update metadata missing" }
       - uses: actions/upload-artifact@v4
         with:
           name: Adminerva-Windows-Signed-School-Pilot
           path: |
             apps/desktop/dist-pilot/*.exe
+            apps/desktop/dist-pilot/latest.yml
+            apps/desktop/dist-pilot/*.blockmap
             apps/desktop/dist-pilot/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
@@ -58,7 +76,7 @@ jobs:
         with:
           node-version: "22"
       - name: Validate separation and authentication contracts
-        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
       - name: Build signed and notarized pilot installers
         working-directory: apps/desktop

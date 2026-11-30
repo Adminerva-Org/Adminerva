@@ -39,7 +39,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
   static getFocusedWindow(){return windows.filter(win=>!win.isDestroyed()).at(-1);}
  }
  const mock={
-  app:{isPackaged:packaged,getPath:()=>"/test-app-data",getVersion:()=>"0.2.0",setPath(){},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
+  app:{isPackaged:packaged,getPath:()=>"/test-app-data",getVersion:()=>"0.2.0",setPath(){},requestSingleInstanceLock(){return true;},enableSandbox(){},whenReady(){return Promise.resolve()},on(){}},
   BrowserWindow:FakeWindow,
   shell:{async openExternal(url){browserUrls.push(url);if(browserFails)throw Error("Browser unavailable");}},
   Menu:{buildFromTemplate:items=>items,setApplicationMenu:items=>{menu=items;}},
