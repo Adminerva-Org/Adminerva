@@ -267,4 +267,6 @@ test("historical custody preview and approval use the canonical Class Record lea
  assert.match(classRecord,/resolveClassLead\(offering,activeTeacherUids\)/);
  assert.match(ui,/originalSearchStatus\.textContent="Original assessment verified/);
  assert.match(ui,/el\("cro-legacy-find-classes"\)\.click\(\)/);
+ assert.match(ui,/let resolvedOriginal=null/);
+ assert.match(ui,/if\(resolvedOriginal&&generation===custodyGeneration&&custodyOffering\.value\)/);
 });
