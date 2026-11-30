@@ -350,15 +350,27 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
       const maximum=scoreBasis?.maximum??null;
       const required=roster.length===1?1:Math.max(2,Math.ceil(roster.length/3));
       const ownershipProof=historicalCustodianRecord(data)?"legacy_custodian":"verified_original_roster_grades";
+      // A teacher-owned private preparation cannot be claimed through School
+      // Admin custody merely because two students share the same old section.
+      // For original teacher-owned issued work require assessment-specific
+      // saved grades for the required number of DISTINCT verified people.
+      const issuedGradePeople=new Set(gradePage.docs.map(doc=>doc.data())
+        .filter(grade=>grade.taskId===assessmentId&&verifiedIds.has(grade.studentId)&&
+          (!grade.schoolId||grade.schoolId===ctx.schoolId)&&
+          grade.score!==undefined&&grade.score!==null&&grade.score!==""&&
+          Number.isFinite(Number(grade.score)))
+        .map(grade=>identities.get(grade.studentId)).filter(Boolean));
+      const issuanceVerified=ownershipProof==="legacy_custodian"||issuedGradePeople.size>=required;
       const preview={assessmentId,offeringId,originalTitle:String(data.title||""),ownershipProof,
         originalSubject:String(data.subject||""),originalSection:section,
         sectionProof:identityOnly?"assessment_student_identity":"original_deployed_section",
         originalMaxScore:maximum,maximumProof:scoreBasis?.proof||"unresolved",teacherUid,originalOwnerUid:String(originalOwnerUid(data)||""),
         verifiedStudentCount:verifiedPeople.size,requiredStudentCount:required,
         rosterCount:roster.length,originalSourceRecordCount:sourceProof.size,
-        eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0,
+        eligible:!!scoreBasis&&verifiedPeople.size>=required&&sourceProof.size>0&&issuanceVerified,
         status:!scoreBasis?"maximum_reconciliation_required":verifiedPeople.size<required?"identity_reconciliation_required":
-          sourceProof.size===0?"original_submission_or_grade_not_found":"ready_for_school_admin_approval"};
+          sourceProof.size===0?"original_submission_or_grade_not_found":!issuanceVerified?
+            "historical_issuance_not_verified":"ready_for_school_admin_approval"};
       if(input.action==="preview_legacy_custody")return cached?{...preview,matchedPersonIds:[...verifiedPeople],matchedLegacyIds:validStudentIds}:preview;
       if(!preview.eligible)
         deny("failed-precondition",!scoreBasis?"Original score maximum is missing, inconsistent or invalid. Verify it from original records before approving.":"Verify original roster identities AND at least one assessment-specific student submission or saved original grade before approving custody.");
@@ -395,6 +407,16 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
           verifiedOriginalMaximum(task.data(),freshGrades.docs.map(row=>row.data()),assessmentId,validStudentIds):null;
         if(!freshBasis||freshBasis.maximum!==maximum||freshBasis.proof!==scoreBasis.proof)
           deny("failed-precondition","The verified original score maximum changed. Preview again.");
+        if(ownershipProof==="verified_original_roster_grades"){
+          const currentIssuerPeople=new Set(freshGrades.docs.map(doc=>doc.data())
+            .filter(grade=>grade.taskId===assessmentId&&verifiedIds.has(grade.studentId)&&
+              (!grade.schoolId||grade.schoolId===ctx.schoolId)&&
+              grade.score!==undefined&&grade.score!==null&&grade.score!==""&&
+              Number.isFinite(Number(grade.score)))
+            .map(grade=>identities.get(grade.studentId)).filter(Boolean));
+          if(currentIssuerPeople.size<required)
+            deny("failed-precondition","The original issued assessment grade evidence changed. Verify again.");
+        }
         if(!task.exists||originalOwnerUid(task.data())===null||
            task.data().schoolId&&task.data().schoolId!==ctx.schoolId||
            String(task.data().title||"")!==preview.originalTitle||
