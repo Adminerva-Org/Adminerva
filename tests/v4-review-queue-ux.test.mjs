@@ -103,3 +103,14 @@ test("historical roster manual scoring uses the linked Class Record and remains 
  assert.match(backend,/action:"historical_manual_score_saved"/);
  assert.match(backend,/historicalManualGrades/);
 });
+
+test("receipt-less historical rows offer manual scoring even if evidence is discoverable or approved",()=>{
+ const source=readFileSync("js/repo-review/v4-gradebook.mjs","utf8");
+ const predicate=source.match(/const useManual=([^;]+);/)?.[1];
+ assert.ok(predicate);
+ assert.match(predicate,/row\.hasSubmission===false/);
+ assert.doesNotMatch(predicate,/manualCheckpointGradeable|checkpointGradeable/);
+ assert.match(source,/Inspect evidence/);
+ const backend=readFileSync("functions/school-class-record-historical.js","utf8");
+ assert.match(backend,/const pairs=\[\.\.\.students\.entries\(\)\]\.filter\(\(\[id\]\)=>!grantedIds\|\|grantedIds\.has\(id\)\)/);
+});
