@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,sign,createHash} from "node:crypto";
+import {runReadOnlyPilot,PILOT_MODEL,PILOT_PROMPT} from "../scripts/agency-inference.mjs";
 import {makeAttempt,parseCallback,verifyIdentity,exchange,modelCatalog,revoke,codexPlanArgs} from "../scripts/agency-chatgpt.mjs";
 const hostId="urn:uuid:12345678-1234-4234-8234-123456789abc",clientId="oaiapp_fixture",now=1700000000000;
 const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
@@ -62,4 +63,31 @@ test("valid identity with omitted plan permission cannot access model catalog",a
  const session=await exchange(a,{clientId,code:"fixture"},{fetchImpl,now});
  assert.equal(session.planScope,false);
  await assert.rejects(modelCatalog(session,{fetchImpl}));assert.equal(calls,2);
+});
+
+const session={planScope:true,tokens:{access_token:"fixture-access"}},catalog=[{slug:PILOT_MODEL}];
+const completed={type:"response.completed",response:{id:"resp_fixture",status:"completed",usage:{input_tokens:42,output_tokens:18,total_tokens:60}}};
+const delta={type:"response.output_text.delta",delta:"Empty input yields NaN."};
+const sse=(events,split=true)=>{
+ const payload=events.map(e=>"data: "+JSON.stringify(e)+"\r\n\r\n").join("");
+ return new Response(new ReadableStream({start(c){const buf=new TextEncoder().encode(payload);if(split){c.enqueue(buf.slice(0,19));c.enqueue(buf.slice(19));}else c.enqueue(buf);c.close();}}),{headers:{"content-type":"text/event-stream"}});
+};
+test("pilot sends exactly one fixed plan-authenticated request with no tools and requires completed stream",async()=>{
+ let calls=0;
+ const fetchImpl=async(url,opts)=>{
+  calls++;assert.equal(url,"https://api.openai.com/v1/responses");assert.equal(opts.headers.Authorization,"Bearer fixture-access");assert.equal(opts.redirect,"error");
+  assert.deepEqual(JSON.parse(opts.body),{model:PILOT_MODEL,input:[{role:"user",content:PILOT_PROMPT}],store:false,stream:true,max_output_tokens:512,tools:[]});
+  return sse([delta,completed]);
+ };
+ const result=await runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl});assert.equal(calls,1);assert.equal(result.outcome,"completed");assert.equal(result.text,delta.delta);assert.equal(result.usage.totalTokens,60);
+});
+test("pilot fails closed for quota, missing confirmation/model, incomplete stream, failed or unexpected tool; no retry",async()=>{
+ let calls=0;const fetchImpl=async()=>{calls++;return new Response("",{status:429});};
+ await assert.rejects(runReadOnlyPilot(session,catalog,{fetchImpl}),{code:"operator_confirmation_required"});
+ await assert.rejects(runReadOnlyPilot(session,[],{confirm:true,fetchImpl}),{code:"model_unavailable"});
+ await assert.rejects(runReadOnlyPilot({...session,planScope:false},catalog,{confirm:true,fetchImpl}),{code:"authorization"});assert.equal(calls,0);
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl}),{code:"quota_or_rate_limit"});assert.equal(calls,1);
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([delta])}),{code:"incomplete"});
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([delta,{type:"response.failed",response:{error:{code:"usage_limit_reached"}}}])}),{code:"quota_or_rate_limit"});
+ await assert.rejects(runReadOnlyPilot(session,catalog,{confirm:true,fetchImpl:async()=>sse([{type:"response.output_item.added",item:{type:"function_call"}}])}),{code:"unexpected_tool"});
 });

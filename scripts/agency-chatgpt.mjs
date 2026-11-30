@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Local, owner-operated SIWC authorization/catalog probe. No inference, API
-// key, provider token import, task data, Firebase request or app-server launch.
+// Local, owner-operated SIWC authorization/catalog probe and explicit synthetic inference pilot.
+// No API key, provider token import, task data, Firebase request or app-server launch.
 // OAuth tokens exist only in process memory; attempt revocation before exit.
 import {createHash,randomBytes,randomUUID,createPublicKey,verify} from "node:crypto";
 import {createServer} from "node:http";
@@ -8,6 +8,7 @@ import {mkdirSync,readFileSync,writeFileSync,renameSync,rmSync,lstatSync,openSyn
 import {homedir} from "node:os";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
+import {runReadOnlyPilot,PILOT_MODEL} from "./agency-inference.mjs";
 const ISSUER="https://auth.openai.com",RESOURCE="https://api.openai.com/v1";
 const APP_NAME="Adminerva Agency Worker";
 const SCOPES="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -130,7 +131,8 @@ async function receiveAuthorization(hostId,registration){
 }
 async function main(){
  const args=process.argv.slice(2);
- if(args.length!==2||args[0]!=="--authorize"||!LABEL.test(args[1]))throw Error("Usage: node scripts/agency-chatgpt.mjs --authorize owner");
+ const pilot=args[0]==="--pilot";
+ if(!["--authorize","--pilot"].includes(args[0])||!LABEL.test(args[1]||"")||(!pilot&&args.length!==2)||(pilot&&(args.length!==3||args[2]!=="--confirm-plan-only")))throw Error("Usage: node scripts/agency-chatgpt.mjs --authorize owner OR --pilot owner --confirm-plan-only");
  const label=args[1],dir=metadataDirectory(),path=join(dir,"registration.json"),lock=join(dir,"registration.lock");
  const fd=openSync(lock,"wx",0o600);let session;
  try{
@@ -139,17 +141,26 @@ async function main(){
    const registration=Object.hasOwn(metadata.accounts,label)?metadata.accounts[label]:null;
    if(registration&&(!CLIENT.test(registration.clientId)||! /^[a-zA-Z0-9_-]{43}$/.test(registration.subjectHash)))fail();
    writeMetadata(path,metadata);
-   console.log("Local registration: "+label+". Authorization and model catalog only; no AI inference or paid fallback.");
+   if(pilot&&!registration)throw Error("Complete the authorization probe before running the pilot.");
+   console.log("Local registration: "+label+(pilot?". One synthetic model request; no tools or paid fallback. Proceed only with credits and automatic reload disabled.":". Authorization and model catalog only; no AI inference or paid fallback."));
    const {attempt,callback}=await receiveAuthorization(metadata.hostId,registration);
    session=await exchange(attempt,callback);
    metadata.accounts={...metadata.accounts,[label]:session.identity};writeMetadata(path,metadata);
    if(!session.planScope){console.log("Identity validated, but ChatGPT plan permission was not granted.");return;}
    const models=await modelCatalog(session);console.log("ChatGPT plan permission granted. Visible models: "+models.length+". Catalog is not proof of inference entitlement or free remaining capacity.");
    for(const m of models)console.log(m.slug+" — "+m.displayName.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,""));
-   console.log("No inference request was sent. Check ChatGPT Settings → Usage for app limits before any future model run.");
+   if(!pilot){console.log("No inference request was sent. Check ChatGPT Settings → Usage for app limits before any future model run.");return;}
+   console.log("Running one read-only synthetic review with "+PILOT_MODEL+". No repository or school data sent.");
+   const cancel=new AbortController(),onInterrupt=()=>cancel.abort();process.once("SIGINT",onInterrupt);
+   try{
+     const result=await runReadOnlyPilot(session,models,{confirm:true,signal:cancel.signal});
+     console.log("Pilot completed. Model: "+result.model+"\n"+result.text+"\nReported usage: "+JSON.stringify(result.usage));
+     console.log("One completed inference. Verify credit usage in ChatGPT Settings. This is not an Agency task or a Codex app-server run.");
+   }catch(e){console.error("Pilot stopped: "+(e.code||"unknown")+". No automatic retry or fallback. Check Usage before attempting again.");process.exitCode=1;}
+   finally{process.removeListener("SIGINT",onInterrupt);}
  }finally{
    if(session&&!await revoke(session.tokens,session.identity.clientId))console.error("Remote session revocation was not confirmed. Disconnect the app in ChatGPT Settings if needed. No tokens were saved locally.");
    closeSync(fd);rmSync(lock,{force:true});
  }
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(()=>{console.error("Authorization/catalog probe did not finish. No inference request was sent. Check the local registration, provider authorization or stale lock before retrying.");process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(()=>{console.error("Authorization or pilot did not finish. No automatic retry was made. Check Usage and the local registration before retrying.");process.exitCode=1;});

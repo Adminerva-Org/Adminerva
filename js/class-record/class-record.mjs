@@ -2001,6 +2001,34 @@ el("cr-import-file").addEventListener("change",async event=>{
   el("cr-import-status").textContent="File loaded. Stage the scores to preview changes in the record.";
 });
 el("cr-import-template").addEventListener("click",downloadImportTemplate);
+function selectFoundHistoricalSource(task){
+  if(!dialog.open||!currentOfferingId||editingColumnId||!canEditClassRecord())return false;
+  const existing=columns.find(column=>column.kind==="assessment"&&
+    column.assessmentSource===HISTORICAL_SOURCE&&column.taskId===task.taskId&&
+    column.archived!==true);
+  if(existing){
+    el("cr-column-status").textContent="Already linked to this Class Record: "+task.title+".";
+    return false;
+  }
+  // The server returned only metadata from an owned or fully verified
+  // custody source. save_layout still resolves the original task and grant
+  // again; this client-side option is not authorization.
+  const index=assessments.findIndex(item=>item.sourceType===HISTORICAL_SOURCE&&
+    item.taskId===task.taskId);
+  if(index>=0)assessments[index]={...assessments[index],...task};
+  else assessments.push(task);
+  columnKind.value="assessment";
+  populateAssessmentOptions(HISTORICAL_SOURCE,task.taskId);
+  assessmentSelect.value=assessmentKey(HISTORICAL_SOURCE,task.taskId);
+  syncColumnFields();
+  columnForm.elements.label.value=String(task.title||"Historical assessment").slice(0,80);
+  const suggested=policyCategorySuggestion(task);
+  if(suggested)columnForm.elements.category.value=suggested;
+  el("cr-column-status").textContent=task.historicalSectionReview?
+    "Source selected. Confirm its original section and academic period, then add the column.":
+    "Source selected. Choose its grading category and confirm the academic period, then add the column.";
+  return true;
+}
 async function findEarlierAssessment(){
   if(!currentOfferingId||sourceSearchButton.disabled)return;
   const query=sourceSearchInput.value.trim();
@@ -2054,6 +2082,32 @@ async function findEarlierAssessment(){
       if(item.sourceType==="school_assessment"&&item.inSelectedOffering){
         card.append(make("p","","This class is its current offering. If it is not linkable, "+
           "check its deployment and lifecycle in the Assessment Library."));
+      }
+      if(item.sourceType==="original_assessment"){
+        if(item.alreadyLinked){
+          card.append(make("p","","Already linked to this class. Check the existing Class Record column."));
+        }else if(item.classSource&&
+            (item.classSource.linkable===true||item.classSource.historicalSectionReview===true)){
+          const use=make("button","cr-button primary mt-2","Use in this Class Record");
+          use.type="button";
+          use.addEventListener("click",()=>selectFoundHistoricalSource(item.classSource));
+          card.append(use);
+          // An exact-ID search identifies one unambiguous source. Select it
+          // immediately instead of forcing the user back to a stale picker.
+          if(result.exactId&&candidates.length===1)
+            selectFoundHistoricalSource(item.classSource);
+        }else{
+          const note=make("p","","This original is visible, but its link to the selected class still needs verification.");
+          card.append(note);
+          if(result.canRequestCustody){
+            const link=make("a","inline-flex mt-2 text-sm font-bold text-indigo-700 underline",
+              "Verify class access in School Administration");
+            link.href="school-class-records.html?"+new URLSearchParams({
+              offeringId:currentOfferingId,assessmentId:item.taskId
+            }).toString();
+            card.append(link);
+          }
+        }
       }
       sourceSearchResults.append(card);
     }

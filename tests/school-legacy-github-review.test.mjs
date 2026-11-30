@@ -11,7 +11,7 @@ const ctx={schoolId:"school-one",uid:"teacher-one",roles:["teacher"],platformOve
 const taskId="oop-assessment",studentId="student@school.ph";
 const evidenceId=studentId+"_"+taskId,checkpoint="c".repeat(40),commit="a".repeat(40);
 const blueprintId="legacy_"+digest(ctx.schoolId,ctx.uid,taskId).slice(0,48);
-function install(){
+function install({delegated=false}={}){
  const module={exports:{}};
  class TenantAccessError extends Error{constructor(code,message){super(message);this.code=code;}}
  vm.runInNewContext(source,{module,console,Buffer,Date,URL,require:name=>{
@@ -21,11 +21,33 @@ function install(){
      FieldPath:{documentId:()=>"__name__"}
    };
    if(name==="./tenant-access.js")return {TenantAccessError};
+   if(name==="./school-academics.js")return {rowKey:(...items)=>digest(...items)};
    if(name==="./school-grade-revision-history.js")return require("../functions/school-grade-revision-history.js");
    if(name==="./school-legacy-recovery-sources.js")return require("../functions/school-legacy-recovery-sources.js");
    if(name==="./school-legacy-custody.js")return {
-     authorizedTeacherCustody:async()=>null,validCustody:()=>false,
+     authorizedTeacherCustody:async ({db,schoolId,teacherUid,assessmentId,offeringId})=>{
+       if(!delegated||teacherUid!==ctx.uid||schoolId!==ctx.schoolId||
+          assessmentId!==taskId||offeringId!=="official-class")return null;
+       const ref=db.doc("schools/"+schoolId+"/legacy_assessment_custody/verified");
+       const doc=await ref.get();
+       return doc.exists?{ref,grant:doc.data()}:null;
+     },
+     validCustody:grant=>delegated&&grant?.status==="active"&&
+       grant.teacherUid===ctx.uid&&Array.isArray(grant.verifiedLegacyStudentIds)&&
+       grant.verifiedLegacyStudentIds.includes(studentId),
+     historicalTeacherLead:async({db,schoolId,offeringId,offering,tx})=>{
+       const query=db.collection("schools/"+schoolId+"/staff_assignments")
+         .where("offeringId","==",offeringId).limit(21);
+       const page=tx?await tx.get(query):await query.get();
+       const active=page.docs.filter(row=>row.data().schoolId===schoolId&&
+         row.data().status==="active"&&row.data().offeringId===offeringId);
+       const teachers=[...new Set(active.map(row=>row.data().teacherUid))];
+       return {primaryTeacherUid:offering.primaryTeacherUid||
+         (teachers.length===1?teachers[0]:"")};
+     },
      originalOwnerUid:task=>String(task?.ownerUid||task?.ownerUID||""),
+     custodySectionMatches:(grant,section)=>!section||section===grant.originalSection,
+     custodyMaximum:()=>40,verifiedOriginalMaximum:()=>null,
      normalized:value=>String(value||"").trim().toLowerCase()
    };
    throw Error("Unrecognized dependency "+name);
@@ -33,10 +55,11 @@ function install(){
  return module.exports;
 }
 function fixture({published=false,grade=null,approval=true,discovery=false,
-  studentResubmitted=false,zeroCommits=false,revision=7,omitRevision=false,scalarOnly=false}={}){
+  studentResubmitted=false,zeroCommits=false,revision=7,omitRevision=false,scalarOnly=false,
+  delegated=false}={}){
  const map=new Map(),writes=[];
  const put=(path,value)=>map.set(path,value);
- put("assessments/"+taskId,{ownerUid:ctx.uid,title:"Java OOP",
+ put("assessments/"+taskId,{ownerUid:delegated?"previous-teacher":ctx.uid,title:"Java OOP",
    schemaVersion:2,submissionSource:"github",maxScore:40,
    evalCriteria:"Code quality | 20\nProgram behavior | 20",
    taskContext:"Build a Java OOP program",deployments:[{section:"Grade 12 ICT"}]});
@@ -58,6 +81,23 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
    ...(!discovery||studentResubmitted?{submittedAt:{toMillis:()=>1234}}:{})
  });
  put("students/"+studentId,{name:"Original Student Name"});
+ if(delegated){
+   put("schools/"+ctx.schoolId+"/legacy_assessment_custody/verified",{
+     status:"active",teacherUid:ctx.uid,originalSection:"Grade 12 ICT",
+     verifiedLegacyStudentIds:[studentId]
+   });
+   put("schools/"+ctx.schoolId+"/course_offerings/official-class",{
+     schoolId:ctx.schoolId,offeringId:"official-class",status:"active"
+     // Older offerings can lack the explicit Primary Teacher field.
+   });
+   const rowKey=digest(ctx.uid,"official-class");
+   put("schools/"+ctx.schoolId+"/staff_assignments/"+rowKey,{
+     schoolId:ctx.schoolId,offeringId:"official-class",teacherUid:ctx.uid,status:"active"
+   });
+   put("schools/"+ctx.schoolId+"/memberships/"+ctx.uid,{
+     schoolId:ctx.schoolId,status:"active",roles:["teacher","school_admin"]
+   });
+ }
  if(grade)put("student_grades/"+evidenceId,{...grade,published});
  const doc=path=>({
    id:path.split("/").at(-1),path,
@@ -72,7 +112,7 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
      where(field,op,value){assert.equal(op,"==");
        const page=(limit,last="")=>{
          const records=[...map].filter(([key,data])=>
-           key.startsWith(path+"/")&&key.split("/").length===2&&
+           key.startsWith(path+"/")&&key.split("/").length===path.split("/").length+1&&
            data[field]===value&&key.slice(path.length+1)>last)
            .slice(0,limit).map(([key,data])=>({
              id:key.split("/").at(-1),data:()=>data
@@ -95,10 +135,11 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
      update(ref,value){assert.ok(map.has(ref.path));put(ref.path,{...map.get(ref.path),...value});writes.push(["update",ref.path]);}
    };return fn(tx);}
  };
- const service=install().createSchoolLegacyGithubReview({db,
+ const service=install({delegated}).createSchoolLegacyGithubReview({db,
    parseLegacyRubric:()=>[{name:"Code quality",points:20},{name:"Program behavior",points:20}],
    ...(scalarOnly?{parseVerifiedLegacyRubric:()=>null}:{})});
- const request=(action,extra={})=>({ctx,input:{action,legacyAssessmentId:taskId,...extra}});
+ const request=(action,extra={})=>({ctx,input:{action,legacyAssessmentId:taskId,
+   ...(delegated?{legacyOfferingId:"official-class"}:{}),...extra}});
  const gradeArgs={legacyEvidenceId:evidenceId,expectedEvidenceRevision:revision,
    expectedCheckpointSha:checkpoint,expectedGradeRevision:0,
    criteria:[{awardedPoints:18,pendingPoints:0,comment:"Relevant code"},
@@ -550,4 +591,50 @@ test("grade-only history uses exact original grade ID and refuses duplicates or 
  f.map.delete("student_grades/alternate");f.map.set("student_grades/"+gradeId,{...f.map.get("student_grades/"+gradeId),schoolId:"foreign"});
  await assert.rejects(f.service(f.request("legacy_github_history",{legacyEvidenceId:"grade:"+gradeId})),error=>error.code==="permission-denied");
  assert.equal(f.writes.length,0);
+});
+
+test("verified historical custody can save, publish and correct in an official sole-teacher class without an explicit primaryTeacherUid",async()=>{
+ const f=fixture({delegated:true});
+ const original=f.map.get("assessments/"+taskId);
+ const opening=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:evidenceId}));
+ assert.equal(opening.task.custodyApproved,true);
+ assert.equal(opening.grade,null);
+ const saved=await f.service(f.request("legacy_github_save_draft",f.gradeArgs));
+ assert.equal(saved.status,"draft");
+ assert.equal(f.map.get("student_grades/"+evidenceId).score,35);
+ const publication=await f.service(f.request("legacy_github_publish",{
+   legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,
+   expectedCheckpointSha:checkpoint,expectedGradeRevision:1
+ }));
+ assert.equal(publication.status,"published");
+ const correction=await f.service(f.request("legacy_github_correct_published",{
+   ...f.gradeArgs,expectedGradeRevision:1,
+   criteria:[{awardedPoints:16,pendingPoints:0,comment:"Rechecked"},
+     {awardedPoints:18,pendingPoints:0,comment:"Verified output"}]
+ }));
+ assert.equal(correction.status,"published");
+ assert.equal(f.map.get("student_grades/"+evidenceId).score,34);
+ assert.deepEqual(f.map.get("assessments/"+taskId),original,
+   "historical ownership and source metadata remain unchanged");
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("schools/")).length,0);
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("grade_revisions/")).length,3);
+});
+test("historical custody grade write rejects a changed or ambiguous class lead",async()=>{
+ const changed=fixture({delegated:true});
+ changed.map.get("schools/"+ctx.schoolId+"/course_offerings/official-class").primaryTeacherUid="other-teacher";
+ await assert.rejects(changed.service(changed.request("legacy_github_save_draft",changed.gradeArgs)),
+   error=>error.code==="permission-denied"&&/custody changed/.test(error.message));
+ assert.equal(changed.writes.length,0);
+ const ambiguous=fixture({delegated:true});
+ ambiguous.map.set("schools/"+ctx.schoolId+"/staff_assignments/another",{
+   schoolId:ctx.schoolId,offeringId:"official-class",teacherUid:"other-teacher",status:"active"
+ });
+ await assert.rejects(ambiguous.service(ambiguous.request("legacy_github_save_draft",ambiguous.gradeArgs)),
+   error=>error.code==="permission-denied"&&/custody changed/.test(error.message));
+ assert.equal(ambiguous.writes.length,0);
+ const revoked=fixture({delegated:true});
+ revoked.map.get("schools/"+ctx.schoolId+"/legacy_assessment_custody/verified").status="revoked";
+ await assert.rejects(revoked.service(revoked.request("legacy_github_save_draft",revoked.gradeArgs)),
+   error=>error.code==="permission-denied");
+ assert.equal(revoked.writes.length,0);
 });
