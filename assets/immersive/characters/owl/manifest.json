@@ -1,0 +1,55 @@
+{
+  "collection": "Adminerva owl character poses",
+  "status": "candidate",
+  "originalGuide": "assets/immersive/guide.webp",
+  "assets": [
+    {
+      "file": "welcome.webp",
+      "bytes": 43742,
+      "sha256": "2e3dccc509e83e28ac68d4abee8f6955cfd8f355b31bc622a1441552b628462d",
+      "git_blob_sha": "15f301758ea134c4e2d94cb77e16c3de3dbe0349",
+      "width": 384,
+      "height": 384
+    },
+    {
+      "file": "study.webp",
+      "bytes": 35672,
+      "sha256": "4d9ad97cf26a305d3cbb7f8a9f8976e1be020441d4232761faaeba4f81de0cc7",
+      "git_blob_sha": "8a79352890e6c5421980bc2148c6070baf72574c",
+      "width": 384,
+      "height": 384
+    },
+    {
+      "file": "point.webp",
+      "bytes": 40954,
+      "sha256": "e2ebc42a1269e729496fd48f1508005ec67808e8103e10edd4e2df163ff4fb72",
+      "git_blob_sha": "282cb2ce4cc842ebd5dd40a8d6f372f0cc245652",
+      "width": 384,
+      "height": 384
+    },
+    {
+      "file": "focus.webp",
+      "bytes": 35336,
+      "sha256": "d4d3c5d4291d5713413e82c2745de756bbdc6629ab28ea4a505a21e3bd621553",
+      "git_blob_sha": "aba0a4e972e0a638d9c0edc364daea80d9eeb017",
+      "width": 384,
+      "height": 384
+    },
+    {
+      "file": "acknowledge.webp",
+      "bytes": 42022,
+      "sha256": "6feeb2b2e52c4cc8bd37097090ba1af202b886e7b164ec8dae3f5f692dec41a4",
+      "git_blob_sha": "0b6cbd60e7f16654f60fe492d367a980d747fa8a",
+      "width": 384,
+      "height": 384
+    },
+    {
+      "file": "rest.webp",
+      "bytes": 36016,
+      "sha256": "2ee44784d19da231a3dcc3bf1edac26b42c96954423bf707c71c08fe8d12f074",
+      "git_blob_sha": "751f659e9dff2cb446aa5286761f8bc6ed9be960",
+      "width": 384,
+      "height": 384
+    }
+  ]
+}
