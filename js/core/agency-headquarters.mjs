@@ -17,7 +17,7 @@ async function load(more=false){
  state.busy=true;$("ah-refresh").disabled=true;$("ah-more").disabled=true;status("Loading saved tasks…");
  const epoch=state.epoch;
  try{const result=await request({action:"list",...(more?{cursor:state.next}:{})});
- state.roles=result.roles;state.providers=result.providers||[];state.paused=result.paused===true;state.controlRevision=result.controlRevision||0;state.tasks=more?[...new Map([...state.tasks,...result.tasks].map(t=>[t.id,t])).values()]:result.tasks;state.next=result.nextCursor;
+ state.observedAt=result.observedAt||Date.now();state.workerPreflight=result.policy.workerPreflight===true;state.roles=result.roles;state.providers=result.providers||[];state.paused=result.paused===true;state.controlRevision=result.controlRevision||0;state.tasks=more?[...new Map([...state.tasks,...result.tasks].map(t=>[t.id,t])).values()]:result.tasks;state.next=result.nextCursor;
  if(!state.tasks.some(t=>t.id===state.selected))state.selected=null;
  state.ready=true;$("ah-workspace").hidden=false;
  $("ah-policy").textContent="PHP 0 additional AI · "+result.openHandoffs+"/"+result.policy.maxOpenHandoffs+" open handoffs · Provider capacity unknown";
@@ -51,11 +51,13 @@ function render(){
  $("ah-more").hidden=!state.next;renderDetail();
 }
 function link(url,label){const a=el("a",label);a.href=url;a.target="_blank";a.rel="noopener noreferrer";return a;}
+function workerState(t){const w=t.worker,time=state.observedAt||Date.now();if(!w)return "none";if(w.state==="paired"&&time>=w.expiresAt||w.state==="claimed"&&time>=w.runDeadline)return "expired";return w.state;}
 function renderDetail(){
  const d=$("ah-detail"),t=task();d.replaceChildren();if(!t){d.append(el("p","Select a task or create one."));return;}
  d.append(el("h3",t.title),el("p",human(t.status)+" · revision "+t.revision+" · "+roleName(t.role)),el("p",t.brief));
  if(t.dependencies?.length){d.append(el("h4","Prerequisites"));for(const dep of t.dependencies){const row=state.tasks.find(x=>x.id===dep);d.append(el("p",row?row.title+" · "+human(row.status):"Task "+dep+" · not in loaded queue"));}}
  d.append(el("h4","Repository reservation"),el("p",t.fileScopes?.length?t.fileScopes.join("\n"):"Exclusive / unspecified scope"));
+ if(t.worker){const w=t.worker;d.append(el("h4","Local worker · Git preflight"),el("p",human(workerState(t))+" · as of last refresh"));if(w.receipt){const rr=w.receipt;d.append(el("p",human(rr.outcome)+(rr.headSha?" · HEAD "+rr.headSha:"")+(rr.cachedMainSha?" · cached main "+rr.cachedMainSha:"")+(rr.clean===null?"":rr.clean?" · clean checkout":" · dirty checkout")),el("p","Capability-authenticated report, not independently verified; no AI task was executed."));}}
  if(t.blocker)d.append(el("h4","Operator-reported blocker"),el("p",human(t.blocker.reason)+(t.blocker.note?" · "+t.blocker.note:"")));
  if(t.output){d.append(el("h4","Operator-reported output (not independently verified)"),el("p",t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
  if(t.output?.githubObservation){const g=t.output.githubObservation;d.append(el("h4","GitHub metadata observed"),el("p",(g.kind==="pull"?"PR #"+g.number+" · "+g.state+(g.merged?" · merged":"")+(g.draft?" · draft":""):"Commit")+" · "+g.headSha),el("p","Reference verified only. Tests, implementation and deployment are not independently verified."));}
@@ -64,6 +66,7 @@ function renderDetail(){
  const add=(label,a)=>actions.append(button(label,()=>openForm(a,t)));
  if(["queued","revision_requested","recheck_requested"].includes(t.status)){if(!state.paused)add("Prepare handoff","handoff");add("Delegate","delegate");}
  if(t.status==="handed_off"){
+ if(state.workerPreflight){const ws=workerState(t);if(["paired","claimed"].includes(ws))add("Revoke worker credential","worker_revoke");else if(!state.paused)add("Pair local preflight","worker_pair");}
  const p=state.providers.find(x=>x.id===t.provider);actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));add("Import result","import");add("Report blocker / release","block");
  }
  if(t.status==="review"){if(t.output?.evidenceUrl)add("Verify GitHub reference","verify_evidence");add("Approve output","approve");add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
@@ -96,20 +99,25 @@ function openForm(action,t){
  if(["approve","reject","revise","recheck"].includes(action)){const n=field("note",["revise","recheck"].includes(action)?"Required changes / checks":"Note (optional)","textarea",1000);n.required=["revise","recheck"].includes(action);}
  if(action==="block"){field("reason","Blocker","select",0,[["quota","Quota exhausted"],["provider_unavailable","Provider unavailable"],["authorization","Authorization"],["other","Other"]]);field("note","Note (optional)","textarea",1000);}
  if(action==="block"||(action==="cancel"&&t.status==="handed_off")){const l=el("label",undefined,"ah-check"),n=el("input");n.type="checkbox";n.name="externalStopped";n.required=true;l.append(n,el("span","External session never started or has been stopped. Release its reservation."));fields.append(l);}
+ if(action==="worker_pair")fields.append(el("p","Pair a local Node.js worker for a read-only repository preflight. The single-use credential expires in five minutes; no AI or deployment runs."));
+ if(action==="worker_revoke")fields.append(el("p","Revoke the outstanding preflight credential. This prevents future claims or receipts; it does not stop an external AI session."));
  if(action==="verify_evidence")fields.append(el("p","Read public GitHub metadata for this exact reference. This does not verify code correctness, tests or deployment."));
  if(action==="approve")fields.append(el("p","Approve only this recorded output revision. This does not merge, deploy, publish or change school records."));
  if(["cancel","defer","resume"].includes(action))fields.append(el("p","Confirm "+human(action)+" for "+t.title+". Cancel does not stop an external provider session."));
  form.onsubmit=async event=>{event.preventDefault();if($("ah-submit").disabled)return;$("ah-submit").disabled=true;$("ah-close").disabled=true;$("ah-form-error").textContent="";
  const fd=new FormData(form),data=Object.fromEntries(fd);if(data.sanitized)data.sanitized=true;if(data.externalStopped)data.externalStopped=true;if(action==="create"){data.dependencies=fd.getAll("dependencies");data.fileScopes=String(data.fileScopes||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);}
- try{const result=await request({action,id:t?.id||state.createId,...(t?{expectedRevision:t.revision}:{}),...(action==="import"?{handoffRevision:t.handoffRevision}:{}),...data});state.selected=result.id;state.role=null;$("ah-filter").value="all";dialog.close();await load();view("work");}
+ try{const result=await request({action,id:t?.id||state.createId,...(t?{expectedRevision:t.revision}:{}),...(action==="import"?{handoffRevision:t.handoffRevision}:{}),...data});state.selected=result.id;state.role=null;$("ah-filter").value="all";dialog.close();await load();view("work");if(action==="worker_pair"&&result.credential&&state.ready)showWorkerCredential(result);}
  catch(e){$("ah-form-error").textContent=errorText(e)+" Close and refresh if the task changed.";}
  finally{$("ah-submit").disabled=false;$("ah-close").disabled=false;}
  };dialog.showModal();
 }
+function showWorkerCredential(result){const d=$("ah-worker-dialog"),field=$("ah-worker-credential");field.value=result.credential;$("ah-worker-expiry").textContent="Expires "+new Date(result.expiresAt).toLocaleTimeString()+". Use once; keep private.";d.showModal();field.focus();field.select();}
+$("ah-worker-copy").onclick=async()=>{try{await navigator.clipboard.writeText($("ah-worker-credential").value);$("ah-worker-expiry").textContent="Copied. Paste only into the local worker prompt.";}catch{$("ah-worker-credential").select();}};
+$("ah-worker-close").onclick=()=>$("ah-worker-dialog").close();$("ah-worker-dialog").addEventListener("close",()=>$("ah-worker-credential").value="");
 $("ah-close").onclick=()=>dialog.close();dialog.addEventListener("cancel",e=>{if($("ah-submit").disabled)e.preventDefault();});
 $("ah-pause").onclick=async()=>{if(!state.ready||state.busy)return;const b=$("ah-pause");b.disabled=true;try{await request({action:"set_pause",paused:!state.paused,expectedRevision:state.controlRevision});await load();}catch(e){status(errorText(e));}finally{b.disabled=false;}};
 $("ah-refresh").onclick=()=>load();$("ah-more").onclick=()=>load(true);$("ah-new").onclick=()=>openForm("create");$("ah-filter").onchange=render;
 $("ah-clear-role").onclick=()=>{state.role=null;state.selected=null;render();};
 $("ah-office-toggle").onclick=()=>{const compact=$("ah-office").classList.toggle("compact");$("ah-office-toggle").setAttribute("aria-pressed",String(compact));$("ah-office-toggle").textContent=compact?"Pixel office":"Compact view";};
 document.querySelectorAll(".ah-mobile button").forEach(b=>b.onclick=()=>view(b.dataset.view));
-onAuthStateChanged(auth,user=>{state.epoch++;state.uid=user?.uid||null;state.ready=false;state.busy=false;state.tasks=[];state.roles=[];state.selected=null;state.role=null;$("ah-workspace").hidden=true;$("ah-tasks").replaceChildren();$("ah-detail").replaceChildren();$("ah-office").replaceChildren();if(dialog.open)dialog.close();if(user?.emailVerified)load();else status("Verified System Administrator sign-in required.");});
+onAuthStateChanged(auth,user=>{state.epoch++;state.uid=user?.uid||null;state.ready=false;state.busy=false;state.tasks=[];state.roles=[];state.selected=null;state.role=null;$("ah-workspace").hidden=true;$("ah-tasks").replaceChildren();$("ah-detail").replaceChildren();$("ah-office").replaceChildren();if(dialog.open)dialog.close();if($("ah-worker-dialog").open)$("ah-worker-dialog").close();$("ah-worker-credential").value="";if(user?.emailVerified)load();else status("Verified System Administrator sign-in required.");});

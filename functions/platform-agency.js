@@ -1,5 +1,6 @@
 "use strict";
 const {platformAuthority,TenantAccessError}=require("./tenant-access.js");
+const {PAIR_MS,makeCredential,workerState,writeWorkerRevision}=require("./platform-agency-worker.js");
 const ROLES=Object.freeze([
   {id:"chief",name:"Chief of Staff",department:"Coordination",instruction:"Clarify scope, prioritize and identify dependencies. Return an actionable plan and blockers."},
   {id:"sre",name:"SRE",department:"Operations",instruction:"Investigate sanitized service health and operational reliability. Return evidence and mitigation proposals."},
@@ -69,7 +70,7 @@ function checkPrerequisites(rows){
 function checkConflicts(task,rows){
  if(rows.some(d=>!d.exists||d.data()?.status!=="handed_off"||overlaps(task.fileScopes,d.data()?.fileScopes)))deny("failed-precondition","Another open handoff reserves overlapping or unspecified repository paths. Resolve it first.");
 }
-const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false});
+const policy=Object.freeze({additionalAiBudgetPhp:0,maxOpenHandoffs:2,providerAvailability:"unknown",execution:"manual_only",automaticExecution:false,workerPreflight:true});
 const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
@@ -92,7 +93,7 @@ function transition(task,input,verifiedEvidence=null){
  const next={...task,revision:task.revision+1};
  if(action==="handoff"){
    if(input.sanitized!==true)deny("invalid-argument","Confirm the task contains only approved public or sanitized development context.");
-   next.status="handed_off";next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output||task.handoffContext?.previousOutput||null,returnStatus:task.status}:null;next.output=null;next.decision=null;
+   next.status="handed_off";next.worker=null;next.provider=provider(input.provider);next.handoffRevision=next.revision;next.handoffContext=task.decision?{note:task.decision.note,previousOutput:task.output||task.handoffContext?.previousOutput||null,returnStatus:task.status}:null;next.output=null;next.decision=null;
  }else if(action==="import"){
    if(input.handoffRevision!==task.handoffRevision)deny("failed-precondition","Result belongs to a different handoff.");
    if(input.sanitized!==true)deny("invalid-argument","Confirm the result contains no private records or secrets.");
@@ -115,7 +116,7 @@ function transition(task,input,verifiedEvidence=null){
  else if(action==="cancel"){if(task.status==="handed_off"&&input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");next.status="cancelled";}
  return next;
 }
-function createPlatformAgency({db,FieldValue,fetchImpl=fetch}){
+function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
  const tasks=db.collection("platform_agency").doc("headquarters").collection("tasks");
  const control=db.doc("platform_agency/control");
  return async request=>{
@@ -126,7 +127,7 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch}){
      let q=tasks.orderBy("updatedAt","desc").orderBy("__name__","desc").limit(51);
      if(input.cursor){const cursor=await tasks.doc(id(input.cursor)).get();if(!cursor.exists)deny("not-found","Queue cursor no longer exists.");q=q.startAfter(cursor);}
      const [page,ctl]=await Promise.all([q.get(),control.get()]);
-     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
+     return {roles:ROLES,providers:PROVIDER_OPTIONS,policy,observedAt:now(),paused:ctl.data()?.paused===true,controlRevision:ctl.data()?.revision||0,openHandoffs:(ctl.data()?.openHandoffs||[]).length,tasks:page.docs.slice(0,50).map(d=>({...d.data(),id:d.id})),nextCursor:page.docs.length>50?page.docs[49].id:null};
    }
    if(action==="set_pause"){
      if(typeof input.paused!=="boolean"||!Number.isSafeInteger(input.expectedRevision))deny("invalid-argument","Invalid pause request.");
@@ -142,6 +143,26 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch}){
    if(action==="history"){
      const snap=await ref.collection("revisions").orderBy("revision","desc").limit(50).get();
      return {revisions:snap.docs.map(d=>d.data())};
+   }
+   if(["worker_pair","worker_revoke"].includes(action)){
+     const credential=action==="worker_pair"?makeCredential(taskId):null;
+     return db.runTransaction(async tx=>{
+       const [snap,ctl]=await Promise.all([tx.get(ref),tx.get(control)]),task=snap.data(),time=now();
+       if(!snap.exists)deny("not-found","Task no longer exists.");
+       if(task.status!=="handed_off"||task.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh before pairing or revoking.");
+       const state=workerState(task.worker,time);let next;
+       if(action==="worker_pair"){
+         if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoffs are paused.");
+         if(["paired","claimed"].includes(state))deny("failed-precondition","Revoke the existing worker credential first.");
+         next={...task,worker:{leaseId:credential.leaseId,state:"paired",kind:"git_preflight",pairedAt:time,expiresAt:time+PAIR_MS}};
+         tx.create(ref.collection("worker_grants").doc(credential.leaseId),{hash:credential.hash,actorUid:authority.uid,handoffRevision:task.handoffRevision,expiresAt:next.worker.expiresAt});
+       }else{
+         if(!["paired","claimed","expired"].includes(state))deny("failed-precondition","No outstanding worker grant.");
+         next={...task,worker:{...task.worker,state:"revoked",revokedAt:time}};
+       }
+       writeWorkerRevision({tx,db,ref,task,next,action,actorUid:authority.uid,authoritySource:authority.authoritySource,FieldValue});
+       return {id:taskId,revision:next.revision,...(credential?{credential:credential.token,expiresAt:next.worker.expiresAt}:{})};
+     });
    }
    let observed=null;
    if(action==="verify_evidence"){
@@ -163,7 +184,9 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch}){
        next={dependencies:prereqs,fileScopes:scopes,title:clean(input.title,"Title",120),brief:clean(input.brief,"Task brief",3000),role:role(input.role),priority:priority(input.priority),status:"queued",revision:1,provider:null,handoffRevision:null,output:null,decision:null,scope:"platform_development",createdBy:authority.uid,createdAt:FieldValue.serverTimestamp()};
      }else{
        if(!snap.exists)deny("not-found","Task no longer exists.");
-       next=transition(snap.data(),input,observed);
+       const current=snap.data();
+       if(["import","cancel","block"].includes(action)&&["paired","claimed"].includes(workerState(current.worker,now())))deny("failed-precondition","Revoke the outstanding preflight credential or wait for its expiry before releasing the handoff.");
+       next=transition(current,input,observed);
        if(action==="handoff"){
          if(ctl.data()?.paused===true)deny("failed-precondition","Agency handoff preparation is paused.");
          const prereqRows=await Promise.all((next.dependencies||[]).map(v=>tx.get(tasks.doc(v))));
