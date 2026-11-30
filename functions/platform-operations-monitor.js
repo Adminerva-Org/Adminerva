@@ -59,11 +59,13 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
    const deploymentLeads=correlateDeployments(deployments,trends);
    let created=0;
    if(policy.automaticIncidents){
-     for(const cluster of (impact.clusters||[]).filter(c=>eligible(c,policy,at)).slice(0,3))
+     for(const cluster of (impact.clusters||[]).filter(c=>eligible(c,policy,at)).slice(0,12)){
        if(await recordCandidate({db,FieldValue,cluster,impact,policy,at}))created++;
+       if(created>=3)break;
+     }
    }
    const day=new Date(at+8*HOUR).toISOString().slice(0,10);
-   const report={startedAt,finishedAt:at,status:"returned",policyRevision:policy.revision,insights,deployments,deploymentLeads,incidentsCreatedOrReopened:created,
+   const report={startedAt,finishedAt:now(),status:"returned",policyRevision:policy.revision,insights,deployments,deploymentLeads,incidentsCreatedOrReopened:created,
      jobs:jobs.map(({name,status,stale,prolonged,consecutiveFailures})=>({name,status,stale,prolonged,consecutiveFailures})),
      coverage:{impactEvents:impact.eventsSampled,trendsEvents:trends.eventsSampled,impactTruncated:impact.truncated,trendsTruncated:trends.truncated}};
    await db.runTransaction(async tx=>{

@@ -41,7 +41,7 @@ function renderMonitoring(m){
  const p=m.policy;policyRevision=p.revision;
  $("opc-checks").checked=p.automatedChecks;$("opc-auto").checked=p.automaticIncidents;$("opc-digest").checked=p.dailyDigest;
  const add=(title,detail)=>{const el=node("article","","opc-item");el.append(node("strong",title),node("p",detail));host.append(el);};
- const latest=m.latest;add("Last scheduled scan",latest?latest.status+" · "+when(latest.finishedAt):"Not observed");
+ const latest=m.latest;add("Last scheduled scan",latest?latest.status+" · "+when(latest.finishedAt)+(p.automatedChecks&&Date.now()-latest.finishedAt>2*3600000?" · stale scan":""):"Not observed");
  for(const [title,report] of [["Latest scan",latest],["Daily digest",m.digest]])if(report?.insights){
  const s=report.insights.summary,q=report.insights.collection.quotaCoverage;
  add(title+(report.day?" · "+report.day:""),s.recurringPatterns+" recurring patterns · "+s.anomalies+" anomaly leads · "+s.releaseLeads+" emitter-build leads · "+report.incidentsCreatedOrReopened+" incidents opened/reopened");
