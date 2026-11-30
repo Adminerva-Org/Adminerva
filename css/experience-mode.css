@@ -779,3 +779,83 @@ html[data-adminerva-experience="full"] .avx-operations-summary>.av-panel{
   html[data-adminerva-experience="full"] .avx-learning-world .av-home-task:not(.hidden):not([hidden]){min-height:104px}
   html[data-adminerva-experience="full"] .avx-learning-world .av-home-task>span[aria-hidden="true"]{height:52px}
 }
+
+
+/* Teaching desk: actual assessment workflow is the interactive visual surface.
+   No synthetic tasks, duplicate navigation or additional permission decisions. */
+[data-home-slot]:empty{display:none}
+html[data-adminerva-experience="full"] main[data-home-experience="teacher"] .avx-teaching-header{
+  display:block!important;min-height:0!important;
+  padding:clamp(1rem,2.4vw,1.75rem) clamp(7rem,21vw,16rem) clamp(1rem,2.4vw,1.75rem) clamp(1rem,2.4vw,1.75rem)!important;
+  background:#132739!important;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header::before{
+  inset:0;background-position:70% 44%;filter:saturate(.55);
+}
+html[data-adminerva-experience="full"] .avx-teaching-header::after{
+  background:linear-gradient(90deg,#102436fa 0%,#102436de 55%,#10243644 100%);
+}
+html[data-adminerva-experience="full"] .avx-teaching-header h1{
+  font-size:clamp(1.8rem,3.5vw,3rem);max-width:none;margin:.35rem 0 .65rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-button-row{margin-top:.75rem;gap:.5rem}
+html[data-adminerva-experience="full"] .avx-teaching-header .av-experience-launch{
+  margin-top:.65rem;min-height:44px;
+}
+html[data-adminerva-experience="full"] .avx-teaching-header .avx-canonical-logo{
+  width:clamp(80px,12vw,150px);max-width:18%;right:1.5rem;top:50%;
+  transform:translateY(-50%);opacity:.94;
+}
+html[data-adminerva-experience="full"] main[data-home-experience="teacher"] .avx-teaching-workflow{
+  position:relative;isolation:isolate;overflow:hidden;
+  margin:1rem 0;padding:clamp(.85rem,2vw,1.4rem);
+  color:#ecf6fa;background:linear-gradient(130deg,#14283b,#203e4a);
+  border:1px solid #40606b;border-radius:1rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow>.av-home-heading{margin:0 0 .75rem;align-items:center}
+html[data-adminerva-experience="full"] .avx-teaching-workflow h2{color:#f1f9fa;font-size:1.1rem}
+html[data-adminerva-experience="full"] .avx-teaching-workflow>.av-home-heading>a{
+  color:#b7ede2;min-height:44px;display:inline-flex;align-items:center;text-align:right;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+  counter-reset:teaching-step;gap:.5rem;margin:0;padding:0;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li{
+  min-width:0;background:#0c1f2b99;border:1px solid #506d78;
+  border-radius:.55rem;padding:0;counter-increment:teaching-step;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li.hidden,
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li[hidden]{display:none!important;counter-increment:none}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{
+  position:relative;display:flex;min-height:112px;height:100%;
+  justify-content:flex-end;gap:.25rem;padding:.65rem .75rem;
+  color:#f4fafb;text-decoration:none;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a::before{
+  content:counter(teaching-step,decimal-leading-zero);font-size:1.5rem;line-height:1;
+  font-weight:850;font-variant-numeric:tabular-nums;color:#83d7d0;margin-bottom:.4rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps strong{
+  color:#f3faf8;font-size:.92rem;overflow-wrap:anywhere;
+}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps span{color:#bdced5;font-size:.76rem}
+html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a:is(:hover,:focus-visible){
+  background:#28505c;border-radius:.45rem;outline:2px solid #a3e7dc;outline-offset:-2px;
+}
+html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-heading{margin-top:0}
+html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-quick-grid>a{
+  min-width:0;min-height:64px;padding:.7rem .85rem;
+}
+html[data-adminerva-experience="full"] .avx-teaching-tools .av-home-quick-grid>a>span{font-size:.76rem;line-height:1.4}
+@media(max-width:900px){
+  html[data-adminerva-experience="full"] main[data-home-experience="teacher"] .avx-teaching-header{padding:1rem!important}
+  html[data-adminerva-experience="full"] .avx-teaching-header .avx-canonical-logo{display:none}
+}
+@media(max-width:699px){
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a{min-height:94px;padding:.55rem}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps>li>a::before{font-size:1.2rem}
+  html[data-adminerva-experience="full"] .avx-teaching-workflow .av-setup-steps strong{font-size:.85rem}
+  html[data-adminerva-experience="full"] .avx-teaching-header .av-experience-launch{max-width:100%;white-space:normal}
+}
