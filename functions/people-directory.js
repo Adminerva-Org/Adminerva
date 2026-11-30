@@ -3,7 +3,7 @@ const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid}=require("
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
-const {legacyStudentRecordsForAccount,validLegacyStudentId}=require("./legacy-student-identity.js");
+const {validLegacyStudentId}=require("./legacy-student-identity.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
@@ -997,84 +997,96 @@ function createPeopleDirectoryService({db}) {
         throw new TenantAccessError("failed-precondition",
           "Legacy identity reconciliation is available only while the MCS compatibility layer is active.");
       const personId=id(input.personId),legacyStudentId=input.legacyStudentId,
+        selected=input.legacyStudentIds===undefined?[legacyStudentId]:input.legacyStudentIds,
         expectedRevision=Number(input.expectedRevision),
         reason=field(input.reason,500,"Identity reconciliation reason");
-      if(!validLegacyStudentId(legacyStudentId))invalid("Invalid historical student record identifier.");
+      if(!Array.isArray(selected)||!selected.length||selected.length>50||
+         selected.some(key=>!validLegacyStudentId(key))||new Set(selected).size!==selected.length)
+        invalid("Invalid historical student record identifier.");
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         invalid("Refresh the canonical student before linking a legacy identity.");
       if(reason.length<20)
         invalid("Explain the legacy identity reconciliation in at least 20 characters.");
-      const personRef=base.doc(personId),legacyRef=db.doc("students/"+legacyStudentId),
-        auditRef=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
-      let authUid=null,legacySnapshot=null,newRevision=null;
+      const personRef=base.doc(personId);
+      let newRevision=null,legacySnapshots=[];
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
-        const [person,legacy,linked]=await Promise.all([
-          tx.get(personRef),tx.get(legacyRef),
-          tx.get(base.where("legacyStudentIds","array-contains",legacyStudentId).limit(4))
-        ]);
+        const person=await tx.get(personRef);
         if(!person.exists||person.data().schoolId!==ctx.schoolId||
            person.data().kind!=="student"||person.data().status!=="active")
           throw new TenantAccessError("failed-precondition","The canonical student must still be active.");
         const data=person.data(),currentRevision=Number(data.revision)||1;
         if(currentRevision!==expectedRevision)
-          throw new TenantAccessError("failed-precondition",
-            "The canonical student changed after the reconciliation preview. Refresh and review the latest record.");
-        if(!legacy.exists)
-          throw new TenantAccessError("not-found","The selected legacy student record no longer exists.");
-        const legacyData=legacy.data()||{},legacyStatus=String(legacyData.status||"active").toLowerCase();
-        if(legacyData.schoolId&&legacyData.schoolId!==ctx.schoolId)
-          throw new TenantAccessError("permission-denied","The selected historical record belongs to another school.");
-        if(legacyData.active===false||
-           ["disabled","archived","suspended","inactive","deleted","ended"].includes(legacyStatus))
-          throw new TenantAccessError("failed-precondition",
-            "The selected legacy student record is inactive and cannot drive current compatibility access.");
-        const conflicts=linked.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.id!==personId&&
-          !(doc.data().status==="archived"&&doc.data().mergedIntoPersonId===personId));
-        if(conflicts.length)
-          throw new TenantAccessError("failed-precondition",
-            "This legacy student identity is already linked to another school person. Resolve that identity conflict first.");
-        authUid=typeof data.authUid==="string"&&data.authUid?id(data.authUid):null;
-        legacySnapshot={
-          displayName:String(legacyData.name||legacyData.studentName||"Legacy student").slice(0,140),
-          email:String(legacyData.email||"").slice(0,254),
-          section:String(legacyData.section||"").slice(0,140)
-        };
+          throw new TenantAccessError("failed-precondition","The canonical student changed after the reconciliation preview. Refresh and review the latest record.");
+        const existing=Array.isArray(data.legacyStudentIds)?data.legacyStudentIds:[];
+        const allIds=[...new Set([...existing,...selected])];
+        if(allIds.length>50||allIds.some(key=>!validLegacyStudentId(key)))
+          invalid("Existing historical identities require review before linking additional records.");
+        const authUid=typeof data.authUid==="string"&&data.authUid?id(data.authUid):null;
+        const accessRef=authUid?db.doc("student_access/"+authUid):null;
+        const [legacyDocs,links,access,membership]=await Promise.all([
+          Promise.all(allIds.map(key=>tx.get(db.doc("students/"+key)))),
+          Promise.all(selected.map(key=>tx.get(base.where("legacyStudentIds","array-contains",key).limit(4)))),
+          accessRef?tx.get(accessRef):null,
+          authUid?tx.get(db.doc("schools/"+ctx.schoolId+"/memberships/"+authUid)):null
+        ]);
+        const priorAccess=access?.exists?access.data():null;
+        if(authUid&&(!membership?.exists||membership.data().personId!==personId||
+          membership.data().schoolId!==ctx.schoolId||membership.data().status!=="active"||
+          !membership.data().roles?.includes("student")))
+          throw new TenantAccessError("failed-precondition","The student's active membership does not match this person.");
+        if(priorAccess&&(priorAccess.ownerUid!==authUid||priorAccess.schoolId&&priorAccess.schoolId!==ctx.schoolId))
+          throw new TenantAccessError("failed-precondition","Existing access projection ownership must be verified.");
+        if(priorAccess&&Array.isArray(priorAccess.studentIds)&&priorAccess.studentIds.some(key=>!allIds.includes(key)))
+          throw new TenantAccessError("failed-precondition","Select all existing historical access records belonging to this student, including club records, to preserve their current access.");
+        const profiles=[],snapshots=[];
+        for(let i=0;i<allIds.length;i++){
+          const key=allIds[i],legacy=legacyDocs[i],legacyData=legacy.exists?legacy.data():null;
+          if(!legacyData||legacyData.active===false||["disabled","archived","suspended","inactive","deleted","ended"].includes(String(legacyData.status||"active").toLowerCase()))
+            throw new TenantAccessError("failed-precondition","A historical student record is missing or inactive. Review it before linking.");
+          if(legacyData.schoolId&&legacyData.schoolId!==ctx.schoolId)
+            throw new TenantAccessError("permission-denied","The selected historical record belongs to another school.");
+          if(selected.includes(key)){
+            const linked=links[selected.indexOf(key)];
+            if(linked.size>=4||linked.docs.some(doc=>doc.data().schoolId===ctx.schoolId&&doc.id!==personId&&
+              !(doc.data().status==="archived"&&doc.data().mergedIntoPersonId===personId)))
+              throw new TenantAccessError("failed-precondition","This legacy student identity is already linked to another school person. Resolve that identity conflict first.");
+          }
+          const snapshot={displayName:String(legacyData.name||legacyData.studentName||"Legacy student").slice(0,140),
+            email:String(legacyData.email||"").slice(0,254),section:String(legacyData.section||"").trim().slice(0,140)};
+          snapshots.push(snapshot);
+          const priorProfile=Array.isArray(priorAccess?.profiles)?priorAccess.profiles.find(profile=>profile.id===key&&profile.accountUid===authUid):null;
+          profiles.push({id:key,section:snapshot.section,name:snapshot.displayName,
+            repoUrl:String(legacyData.repoUrl||priorProfile?.repoUrl||"").trim().slice(0,300),
+            githubUsername:String(legacyData.githubUsername||priorProfile?.githubUsername||"").trim().replace(/^@/,"").slice(0,100),
+            accountUid:authUid});
+        }
+        const sections=[...new Set(profiles.map(profile=>profile.section).filter(Boolean))];
+        if(sections.length>40||priorAccess&&Array.isArray(priorAccess.sections)&&priorAccess.sections.some(section=>!sections.includes(section)))
+          throw new TenantAccessError("failed-precondition","Linking would remove existing section access. Review all historical identities first.");
         newRevision=currentRevision+1;
         const now=FieldValue.serverTimestamp();
         tx.update(personRef,{
-          legacyStudentIds:FieldValue.arrayUnion(legacyStudentId),
+          legacyStudentIds:FieldValue.arrayUnion(...selected),
           legacyIdentityReconciledAt:now,legacyIdentityReconciledByUid:ctx.uid,
           revision:newRevision,updatedAt:now,updatedByUid:ctx.uid
         });
-        tx.create(auditRef,{
-          schoolId:ctx.schoolId,actorUid:ctx.uid,personId,legacyStudentId,
-          action:"legacy_student_identity_linked",reason,
-          legacyDisplayName:legacySnapshot.displayName,
-          legacySection:legacySnapshot.section,
-          revision:newRevision,createdAt:now
-        });
-      });
-      // Rebuild the server-owned compatibility projection immediately so the
-      // learner can retry without another administrative step.
-      if(authUid){
-        const resolved=await legacyStudentRecordsForAccount({
-          db,uid:authUid,email:"",schoolId:ctx.schoolId,maxRecords:50
-        });
-        const profiles=resolved.records.map(record=>({
-          id:record.id,
-          section:String(record.data?.section||"").trim(),
-          name:String(record.data?.name||record.data?.studentName||"Student").slice(0,140)
-        })).filter(record=>record.section);
-        await db.doc("student_access/"+authUid).set({
-          ownerUid:authUid,
-          sections:[...new Set(profiles.map(record=>record.section))].slice(0,40),
-          studentIds:resolved.records.map(record=>record.id).slice(0,50),
-          profiles,identitySource:"admin_reconciled_legacy_id",
-          updatedAt:FieldValue.serverTimestamp()
+        for(const key of selected){
+          const snapshot=snapshots[allIds.indexOf(key)];
+          tx.create(db.collection("schools/"+ctx.schoolId+"/directory_audit").doc(),{
+            schoolId:ctx.schoolId,actorUid:ctx.uid,personId,legacyStudentId:key,
+            action:"legacy_student_identity_linked",reason,
+            legacyDisplayName:snapshot.displayName,legacySection:snapshot.section,
+            revision:newRevision,createdAt:now
+          });
+        }
+        if(accessRef)tx.set(accessRef,{
+          ownerUid:authUid,sections,studentIds:allIds,profiles:profiles.filter(profile=>profile.section),
+          identitySource:"admin_reconciled_legacy_id",updatedAt:now
         },{merge:true});
-      }
-      return {personId,legacyStudentId,revision:newRevision,status:"linked",legacy:legacySnapshot};
+        legacySnapshots=selected.map(key=>snapshots[allIds.indexOf(key)]);
+      });
+      return {personId,legacyStudentId:selected[0],legacyStudentIds:selected,revision:newRevision,status:"linked",legacy:legacySnapshots[0]};
     }
     if(input.action==="list_invitable_people") {
       const role=input.role;
