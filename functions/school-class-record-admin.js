@@ -66,6 +66,7 @@ function markRecoveryOverlaps(rows){
     {...row,eligible:false,status:"overlapping_class_rosters"}:row);
 }
 const {originalReceipt,originalActivityGrade}=require("./school-legacy-recovery-sources.js");
+const {findGradeBackedOriginalSources}=require("./school-legacy-source-discovery.js");
 function createSchoolClassRecordAdminService({db,resolveUsers=null}){
   async function handle(request,recoverySource=null){
     const input=request.data||{};
@@ -74,6 +75,54 @@ function createSchoolClassRecordAdminService({db,resolveUsers=null}){
 
     if(ctx.compatibilityMode==="v4_only"&&["discover_legacy_custody_classes","preview_legacy_custody","approve_legacy_custody"].includes(input.action))
       deny("failed-precondition","Historical assessment recovery is not available in V4-only schools.");
+    if(input.action==="find_legacy_custody_sources"){
+      // Discovery is not approval. Only a real School Administrator in the
+      // original school can inspect original grade-backed source references.
+      if(ctx.platformOverride)
+        deny("permission-denied","An active School Administrator membership is required.");
+      if(ctx.compatibilityMode==="v4_only")
+        deny("failed-precondition","V4-only schools cannot search the original archive.");
+      const offeringId=checkId(String(input.offeringId||""),"Official class offering",330);
+      custodyRef(db,ctx.schoolId,"original_discovery",offeringId);
+      const offering=await db.doc(prefix+"course_offerings/"+offeringId).get();
+      if(!offering.exists||offering.data().schoolId!==ctx.schoolId||
+         !offering.data().primaryTeacherUid)
+        deny("not-found","Choose an official class with a Primary Teacher.");
+      const teacherUid=offering.data().primaryTeacherUid;
+      if(teacherUid===ctx.uid)
+        deny("permission-denied","A different School Administrator must review this teacher's original custody.");
+      const [appointment,membership,enrollments]=await Promise.all([
+        db.doc(prefix+"staff_assignments/"+rowKey(teacherUid,offeringId)).get(),
+        db.doc(prefix+"memberships/"+teacherUid).get(),
+        db.collection(prefix+"enrollments").where("offeringId","==",offeringId).limit(101).get()
+      ]);
+      if(!appointment.exists||appointment.data().schoolId!==ctx.schoolId||
+         appointment.data().teacherUid!==teacherUid||appointment.data().status!=="active"||
+         !membership.exists||membership.data().schoolId!==ctx.schoolId||
+         membership.data().status!=="active"||!membership.data().roles?.includes("teacher"))
+        deny("permission-denied","This class has no verified active Primary Teacher.");
+      if(enrollments.size>=101)
+        deny("resource-exhausted","The official roster needs pagination before historical recovery.");
+      const active=enrollments.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
+        doc.data().offeringId===offeringId&&doc.data().status==="active");
+      if(!active.length)return {candidates:[],message:"This class has no active verified learners."};
+      const people=await Promise.all(active.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
+      const roster=active.map((doc,index)=>{
+        const person=people[index].exists&&people[index].data().schoolId===ctx.schoolId?
+          people[index].data():null;
+        return {personId:doc.data().personId,authUid:person?.authUid||"",
+          legacyStudentIds:Array.isArray(person?.legacyStudentIds)?person.legacyStudentIds:[]};
+      });
+      const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
+      const found=await findGradeBackedOriginalSources({db,schoolId:ctx.schoolId,
+        titleQuery:String(input.query||""),identities,rosterSize:roster.length,
+        currentTeacherUid:teacherUid});
+      return {candidates:found.candidates.map(({task,...row})=>row),
+        missingOriginalCount:found.missingOriginalCount,
+        message:found.candidates.length?"Source candidates require original custody verification.":
+          found.missingOriginalCount?"Historical grade groups have missing original metadata. Do not recreate the assessment or scores.":
+          "No original source has enough verified student-grade evidence for this class and title."};
+    }
     if(input.action==="discover_legacy_custody_classes"){
       if(ctx.platformOverride)
         deny("permission-denied","Use an active school administrator membership.");
