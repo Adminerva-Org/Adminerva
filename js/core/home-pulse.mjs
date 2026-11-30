@@ -4,6 +4,8 @@ import {onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.13.0/fir
 import {getFunctions,httpsCallable} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js';
 import {collection,getDocs,orderBy,query,limit} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js';
 
+import {setApplicationState} from './application-state.mjs?v=20261130-1';
+
 const home=document.querySelector('main[data-home-experience="student"],main[data-home-experience="teacher"]');
 const nav=document.querySelector('#adminerva-nav');
 if(home&&nav){
@@ -21,6 +23,9 @@ if(home&&nav){
     </div><p class="av-pulse-status" role="status" aria-live="polite">Checking your account…</p>`;
   const progressSlot=home.querySelector('[data-student-home-slot="progress"], [data-home-slot="progress"]');
   if(progressSlot)progressSlot.append(summary);else hero?.after(summary);
+  const status=summary.querySelector('.av-pulse-status');
+  const setStatus=(state,message)=>setApplicationState(status,state,message);
+  setStatus('loading','Checking your account…');
   const metrics=[...summary.querySelectorAll('.av-pulse-metric')];
   const head=summary.querySelector('.av-pulse-head');
   const update=(index,label,value,description)=>{
@@ -48,11 +53,12 @@ if(home&&nav){
     head.querySelector('h2').textContent=role==='student'?'Your verified practice progress':'Recent evidence snapshot';
     head.querySelector('p').textContent=role==='student'?
       'Based on missions saved to your student account.':'A quick view of recent inbox records, not a replacement for Review & Grade.';
-    summary.querySelector('.av-pulse-status').textContent='Loading verified information…';
+    setStatus('loading','Loading verified information…');
     summary.querySelector('button').disabled=true;
     summary.setAttribute('aria-busy','true');
     const track=metrics[0].querySelector('.av-pulse-track');
-    track.hidden=role!=='student';
+    // A previous account/refresh value is not the current verified result.
+    track.hidden=true;
     update(0,role==='student'?'Missions completed':'Awaiting inspection','—','Reading verified records…');
     update(1,role==='student'?'Completed courses':'Approved evidence','—','Reading verified records…');
     try{
@@ -65,7 +71,7 @@ if(home&&nav){
         head.querySelector('h2').textContent='Your school workspace';
         head.querySelector('p').textContent='Select an active school using your account menu.';
         update(0,'Assignments','—','School selection required.');update(1,'Learning and teaching','—','Choose your verified school first.');
-        track.hidden=true;summary.querySelector('.av-pulse-status').textContent='No school results have been combined.';return;
+        track.hidden=true;setStatus('attention','No school results have been combined.');return;
       }
       if(school){
         const result=(await assessmentApi({schoolId:school.schoolId,action:role==='student'?'list_student':'list_teacher'})).data;
@@ -78,13 +84,13 @@ if(home&&nav){
           update(0,'Open assignments',String(open.length),'Currently open, including any already submitted.');
           update(1,'Upcoming assignments',String(upcoming.length),'Scheduled to open later.');
           shortcuts([['Assignments','student-assessments.html'],['Classroom','student-classroom.html'],['My Grades','school-student-grades.html']]);
-          summary.querySelector('.av-pulse-status').textContent='School assignment windows loaded. Check Assignments for individual submission status and deadlines.';
+          setStatus('ready','School assignment windows loaded. Check Assignments for individual submission status and deadlines.');
         }else{
           const tasks=result.assessments||[],deployed=tasks.filter(t=>t.status==='deployed');
           update(0,'Deployed assessments',String(deployed.length),'Your school assessments available for review.');
           update(1,'Other assessments',String(tasks.length-deployed.length),'Not currently deployed.');
           shortcuts([['Assessment Studio','assessment-studio.html'],['Review & Grade','school-gradebook.html'],['Class Record','class-record.html']]);
-          summary.querySelector('.av-pulse-status').textContent='Verified school assessment inventory loaded. Open Review & Grade for submission and publication status.';
+          setStatus('ready','Verified school assessment inventory loaded. Open Review & Grade for submission and publication status.');
         }
         return;
       }
@@ -109,8 +115,9 @@ if(home&&nav){
         });
         update(0,'Missions completed',done+' / '+total,'Saved practice progress across available missions.');
         update(1,'Completed courses',finished+' / '+COURSES.length,'Open Practice Lab to continue a course.');
+        track.hidden=false;
         track.style.setProperty('--av-progress',(total?Math.min(100,Math.round(done*100/total)):0)+'%');
-        summary.querySelector('.av-pulse-status').textContent='Verified account progress loaded. Continue in Practice Lab.';
+        setStatus('ready','Verified account progress loaded. Continue in Practice Lab.');
       }else{
         // Same bounded and authorized inbox sources used by submissions.mjs.
         const [v2,legacy]=await Promise.all([
@@ -129,14 +136,13 @@ if(home&&nav){
         const reopened=values.filter(data=>String(data.status||'').toLowerCase()==='reopened').length;
         update(0,'Awaiting inspection',String(pending),'Recent submitted or flagged evidence to inspect.');
         update(1,'Approved evidence',String(approved),'Recent approved items may be ready for grading.');
-        summary.querySelector('.av-pulse-status').textContent=
-          'Recent records only (up to 100 per source). '+reopened+' returned for revision. Open Review & Grade for authoritative status.';
+        setStatus('ready','Recent records only (up to 100 per source). '+reopened+' returned for revision. Open Review & Grade for authoritative status.');
       }
     }catch{
       if(auth.currentUser?.uid!==user.uid||token!==generation)return;
       update(0,role==='student'?'Missions completed':'Awaiting inspection','Unavailable','Could not access the saved records.');
       update(1,role==='student'?'Completed courses':'Approved evidence','Unavailable','Use the full workspace to retry.');
-      summary.querySelector('.av-pulse-status').textContent='Summary is unavailable. Your projects, assessments and existing data are unchanged.';
+      setStatus('error','Summary is unavailable. Your projects, assessments and existing data are unchanged.');
     }finally{
       if(token===generation){
         loading=false;lastLoaded=Date.now();summary.removeAttribute('aria-busy');summary.querySelector('button').disabled=false;

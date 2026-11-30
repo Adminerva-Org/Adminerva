@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Owner-operated, one-shot Git preflight. No model, shell, repository write,
+// Owner-operated, one-shot Git preflight / separate checkout. No model, shell, source repository write,
 // provider key, Firebase Admin credential, source upload, or git network operation.
 import {execFileSync} from "node:child_process";
 import {existsSync,realpathSync,mkdtempSync,rmSync} from "node:fs";

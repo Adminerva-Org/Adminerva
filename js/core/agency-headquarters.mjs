@@ -62,6 +62,7 @@ function renderDetail(){
  if(t.blocker)d.append(el("h4","Operator-reported blocker"),el("p",human(t.blocker.reason)+(t.blocker.note?" · "+t.blocker.note:"")));
  if(t.output){d.append(el("h4","Operator-reported output (not independently verified)"),el("p",t.output.summary),el("h4","Reported checks / limitations"),el("p",t.output.checks));if(t.output.evidenceUrl&&/^https:\/\/github\.com\/Adminerva-Org\/Adminerva\/(?:pull\/[1-9]\d*|commit\/[a-f0-9]{40})$/i.test(t.output.evidenceUrl))d.append(link(t.output.evidenceUrl,"Inspect GitHub evidence"));}
  if(t.output?.githubObservation){const g=t.output.githubObservation;d.append(el("h4","GitHub metadata observed"),el("p",(g.kind==="pull"?"PR #"+g.number+" · "+g.state+(g.merged?" · merged":"")+(g.draft?" · draft":""):"Commit")+" · "+g.headSha),el("p","Reference verified only. Tests, implementation and deployment are not independently verified."));}
+ if(t.output?.scopeObservation){const s=t.output.scopeObservation;d.append(el("h4","Changed-file scope · "+human(s.status)),el("p",s.changedFileCount+" GitHub files · "+s.outsideCount+" outside reserved paths"));if(s.outsidePaths.length)d.append(el("p",s.outsidePaths.join("\n")));}
  if(t.decision)d.append(el("h4","Decision: "+human(t.decision.action)),el("p",t.decision.note||"No note"));
  const actions=el("div",undefined,"ah-actions");
  const add=(label,a)=>actions.append(button(label,()=>openForm(a,t)));
@@ -70,7 +71,7 @@ function renderDetail(){
  if(state.workerPreflight){const ws=workerState(t);if(["paired","claimed"].includes(ws))add("Revoke worker credential","worker_revoke");else if(!state.paused){add("Pair local preflight","worker_pair");if(t.preflight?.outcome==="ready"&&t.preflight.handoffRevision===t.handoffRevision)add("Prepare isolated checkout","worker_workspace");}}
  const p=state.providers.find(x=>x.id===t.provider);actions.append(button("Copy task handoff",()=>copyHandoff(t)));if(p)actions.append(link(p.url,"Open "+p.label));if(!["paired","claimed"].includes(workerState(t))){add("Import result","import");add("Report blocker / release","block");}
  }
- if(t.status==="review"){if(t.output?.evidenceUrl)add("Verify GitHub reference","verify_evidence");add("Approve output","approve");add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
+ if(t.status==="review"){if(t.output?.evidenceUrl)add("Verify GitHub reference","verify_evidence");if(t.output?.githubObservation?.kind==="pull"&&t.output.githubObservation.baseSha)add("Check changed files","verify_scope");if(!["outside_scope","incomplete"].includes(t.output?.scopeObservation?.status))add("Approve output","approve");add("Reject","reject");add("Request revision","revise");add("Recheck","recheck");}
  if(["queued","review","revision_requested","recheck_requested"].includes(t.status))add("Defer","defer");
  if(t.status==="deferred"){add("Resume","resume");add("Delegate","delegate");}
  if(t.status==="blocked")add("Return to queue","unblock");
@@ -103,6 +104,7 @@ function openForm(action,t){
  if(action==="worker_workspace")fields.append(el("p","Prepare a separate local Git checkout from the cached main commit recorded by this handoff’s successful preflight. No remote, AI call or production credentials. The checkout is kept locally for inspection."));
  if(action==="worker_pair")fields.append(el("p","Pair a local Node.js worker for a read-only repository preflight. The single-use credential expires in five minutes; no AI or deployment runs."));
  if(action==="worker_revoke")fields.append(el("p","Revoke the outstanding preflight credential. This prevents future claims or receipts; it does not stop an external AI session."));
+ if(action==="verify_scope")fields.append(el("p","Compare the observed base and head commits against reserved paths, including renamed files. This is a bounded GitHub metadata check, not a runtime sandbox."));
  if(action==="verify_evidence")fields.append(el("p","Read public GitHub metadata for this exact reference. This does not verify code correctness, tests or deployment."));
  if(action==="approve")fields.append(el("p","Approve only this recorded output revision. This does not merge, deploy, publish or change school records."));
  if(["cancel","defer","resume"].includes(action))fields.append(el("p","Confirm "+human(action)+" for "+t.title+". Cancel does not stop an external provider session."));

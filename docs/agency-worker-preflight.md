@@ -22,7 +22,7 @@ This is an owner-operated, one-shot Git preflight for a prepared Agency handoff.
 - Pairing creates a scoped hashed grant. The worker can claim only this preflight and report a bounded, typed receipt. It cannot list tasks or retrieve briefs. Claim expires after at most 60 seconds; no heartbeat or long-running job is supported.
 - Pause prevents new claims and pairing. An already claimed read-only preflight can report its result. Revoke the grant if the worker is lost, or refresh after expiry. An expired grant can be replaced. Neither action stops an external provider session.
 - A repeated identical completion can acknowledge a lost response without duplicating the receipt. Do not retry provider work automatically.
-- No fetch, pull, checkout, commit, push, install, AI invocation or production operation occurs. The worker does not send terminal output, file names, paths, source, secrets or identity information. It refuses configured Git filters and submodules; inspect the repository and local configuration yourself.
+- In preflight mode no fetch, pull, checkout, commit, push, install, AI invocation or production operation occurs. The worker does not send terminal output, file names, paths, source, secrets or identity information. It refuses configured Git filters and submodules; inspect the repository and local configuration yourself.
 - The report is authenticated by the scoped capability, not independently attested. It can be falsified by a credential holder and does not authorize release.
 - The public callable has bounded instances and duration but still uses existing Firebase infrastructure. No new paid model or worker service is provisioned. Actual hosting usage and authenticated production acceptance remain separate gates.
 

@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence}=require("../platform-agency.js");
+const {transition,policy,createPlatformAgency,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope}=require("../platform-agency.js");
 const task={revision:1,status:"queued",role:"engineer",brief:"Public repo fix"};
 test("manual handoff requires explicit sanitization, no paid execution",()=>{
  assert.equal(policy.additionalAiBudgetPhp,0);assert.equal(policy.automaticExecution,false);
@@ -67,4 +67,17 @@ test("public GitHub evidence checks only exact metadata at fixed repository endp
  const observed=transition(r,{action:"verify_evidence",expectedRevision:3},verified);
  assert.equal(observed.revision,4);assert.equal(observed.output.githubObservation.headSha,sha);
  assert.equal(transition(observed,{action:"approve",expectedRevision:4}).decision.observedGithubSha,sha);
+});
+
+test("scope comparison pins immutable refs, catches rename source and fails closed on truncated lists",async()=>{
+ const base="a".repeat(40),head="b".repeat(40),g={kind:"pull",baseSha:base,headSha:head};
+ const response=files=>async(url,opts)=>{assert.equal(url,"https://api.github.com/repos/Adminerva-Org/Adminerva/compare/"+base+"..."+head+"?per_page=1&page=1");assert.equal(opts.redirect,"error");return {ok:true,json:async()=>({base_commit:{sha:base},merge_base_commit:{sha:base},status:"ahead",files})};};
+ const pass=await verifyFileScope(g,["css"],response([{filename:"css/new.css",status:"added"}]));assert.equal(pass.status,"within_declared_scope");
+ const outside=await verifyFileScope(g,["css"],response([{filename:"css/new.css",previous_filename:"functions/old.js",status:"renamed"}]));assert.equal(outside.status,"outside_scope");assert.deepEqual(outside.outsidePaths,["functions/old.js"]);
+ const truncated=await verifyFileScope(g,["css"],response(Array.from({length:300},(_,i)=>({filename:"css/"+i+".css",status:"modified"}))));assert.equal(truncated.status,"incomplete");
+ const r={...task,status:"review",revision:3,output:{githubObservation:g,scopeObservation:outside}};
+ assert.throws(()=>transition(r,{action:"approve",expectedRevision:3}),{code:"failed-precondition"});
+ const verified=transition(r,{action:"verify_scope",expectedRevision:3},pass);
+ assert.equal(transition(verified,{action:"approve",expectedRevision:4}).decision.scopeStatus,"within_declared_scope");
+ await assert.rejects(verifyFileScope({kind:"commit",headSha:head},["css"],response([])),{code:"failed-precondition"});
 });

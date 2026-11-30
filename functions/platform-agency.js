@@ -40,10 +40,31 @@ async function verifyRepoEvidence(url,fetchImpl=fetch){
  if(!/^[a-f0-9]{40}$/.test(sha))deny("failed-precondition","GitHub did not return an exact commit SHA.");
  if(kind==="pull"){
    if(data?.base?.repo?.full_name?.toLowerCase()!=="adminerva-org/adminerva"||String(data?.number)!==key||!["open","closed"].includes(data?.state))deny("failed-precondition","GitHub reference did not match the Adminerva pull request.");
-   return {kind:"pull",number:data.number,headSha:sha,state:data.state,merged:data.merged===true,draft:data.draft===true,provenance:"github_public_metadata"};
+   return {kind:"pull",number:data.number,headSha:sha,baseSha:/^[a-f0-9]{40}$/.test(data?.base?.sha||"")?data.base.sha:null,state:data.state,merged:data.merged===true,draft:data.draft===true,provenance:"github_public_metadata"};
  }
  if(sha!==key.toLowerCase())deny("failed-precondition","GitHub returned a different commit.");
  return {kind:"commit",headSha:sha,provenance:"github_public_metadata"};
+}
+// Compare immutable GitHub SHAs, not a moving branch. GitHub exposes at most
+// 300 changed files; never certify a truncated comparison. Rename checks
+// cover both old and new paths. Only bounded path metadata is retained.
+async function verifyFileScope(observation,scopes,fetchImpl=fetch){
+ const base=observation?.baseSha,head=observation?.headSha;
+ if(observation?.kind!=="pull"||! /^[a-f0-9]{40}$/.test(base||"")||! /^[a-f0-9]{40}$/.test(head||""))deny("failed-precondition","A verified pull request with exact base and head is required.");
+ const url="https://api.github.com/repos/Adminerva-Org/Adminerva/compare/"+base+"..."+head+"?per_page=1&page=1";
+ let res,data;try{res=await fetchImpl(url,{headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error("unavailable");data=await res.json();}catch{deny("unavailable","GitHub changed-file comparison unavailable. No scope check recorded.");}
+ if(data?.base_commit?.sha!==base||! /^[a-f0-9]{40}$/.test(data?.merge_base_commit?.sha||"")||!Array.isArray(data.files)||!["ahead","diverged","identical","behind"].includes(data.status))deny("failed-precondition","GitHub returned an incomplete comparison.");
+ const checked=[],outside=[];let incomplete=data.files.length>=300;
+ for(const file of data.files.slice(0,300)){
+   if(!["added","removed","modified","renamed","copied","changed","unchanged"].includes(file?.status)){incomplete=true;continue;}
+   const names=[file.filename];if(file.status==="renamed"||file.status==="copied")names.push(file.previous_filename);
+   for(const name of names){
+     if(typeof name!=="string"||name.length>500||!name||name.includes("\\")||name.split("/").some(p=>!p||p==="."||p==="..")){incomplete=true;continue;}
+     checked.push(name);const path=name.toLowerCase();
+     if(scopes?.length&&!scopes.some(s=>path===s||path.startsWith(s+"/")))outside.push(name);
+   }
+ }
+ return {baseSha:base,headSha:head,mergeBaseSha:data.merge_base_commit.sha,changedFileCount:data.files.length,checkedPathCount:checked.length,outsideCount:outside.length,outsidePaths:outside.slice(0,20),status:outside.length?"outside_scope":incomplete?"incomplete":!scopes?.length?"exclusive_scope":"within_declared_scope",provenance:"github_public_compare"};
 }
 // Immutable dependencies point only to pre-existing tasks, preventing cycles.
 // File scopes are conservative reservations for declared work, not a sandbox.
@@ -75,6 +96,7 @@ const states={
  handoff:["queued","revision_requested","recheck_requested"],
  import:["handed_off"],
  verify_evidence:["review"],
+ verify_scope:["review"],
  approve:["review"],
  reject:["review"],
  revise:["review"],
@@ -100,10 +122,14 @@ function transition(task,input,verifiedEvidence=null){
    next.status="review";next.output={summary:clean(input.summary,"Result",6000),checks:clean(input.checks,"Checks or limitations",2000),evidenceUrl:evidence(input.evidenceUrl),provenance:"operator_reported",handoffRevision:task.handoffRevision};next.decision=null;
  }else if(action==="verify_evidence"){
    if(!verifiedEvidence||!task.output?.evidenceUrl)deny("failed-precondition","No GitHub observation was available.");
-   next.output={...task.output,githubObservation:verifiedEvidence};
+   next.output={...task.output,githubObservation:verifiedEvidence,scopeObservation:null};
+ }else if(action==="verify_scope"){
+   if(!verifiedEvidence||verifiedEvidence.headSha!==task.output?.githubObservation?.headSha||verifiedEvidence.baseSha!==task.output?.githubObservation?.baseSha)deny("failed-precondition","GitHub observation changed. Verify again.");
+   next.output={...task.output,scopeObservation:verifiedEvidence};
  }else if(["approve","reject","revise","recheck"].includes(action)){
+   if(action==="approve"&&["outside_scope","incomplete"].includes(task.output?.scopeObservation?.status))deny("failed-precondition","Resolve the changed-file scope finding before approving.");
    next.status={approve:"approved",reject:"rejected",revise:"revision_requested",recheck:"recheck_requested"}[action];
-   next.decision={action,outputRevision:task.revision,observedGithubSha:task.output?.githubObservation?.headSha||null,note:clean(input.note??"","Decision note",1000,0)};
+   next.decision={action,outputRevision:task.revision,observedGithubSha:task.output?.githubObservation?.headSha||null,scopeStatus:task.output?.scopeObservation?.status||null,note:clean(input.note??"","Decision note",1000,0)};
    if(["revise","recheck"].includes(action)&&!next.decision.note)deny("invalid-argument","Specify the requested change or check.");
  }else if(action==="block"){
    if(input.externalStopped!==true)deny("invalid-argument","Confirm the external session never started or has been stopped before releasing the reservation.");
@@ -168,11 +194,11 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
      });
    }
    let observed=null;
-   if(action==="verify_evidence"){
+   if(["verify_evidence","verify_scope"].includes(action)){
      const snap=await ref.get(),task=snap.data();
      if(!snap.exists)deny("not-found","Task no longer exists.");
      if(task.status!=="review"||task.revision!==input.expectedRevision)deny("failed-precondition","Task changed. Refresh before verifying.");
-     observed={...await verifyRepoEvidence(task.output?.evidenceUrl,fetchImpl),observedAt:FieldValue.serverTimestamp()};
+     observed={...(action==="verify_scope"?await verifyFileScope(task.output?.githubObservation,task.fileScopes||[],fetchImpl):await verifyRepoEvidence(task.output?.evidenceUrl,fetchImpl)),observedAt:FieldValue.serverTimestamp()};
    }
    return db.runTransaction(async tx=>{
      const [snap,ctl]=await Promise.all([tx.get(ref),tx.get(control)]);
@@ -211,4 +237,4 @@ function createPlatformAgency({db,FieldValue,fetchImpl=fetch,now=Date.now}){
    });
  };
 }
-module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence};
+module.exports={createPlatformAgency,transition,ROLES,policy,fileScopes,dependencies,overlaps,checkPrerequisites,checkConflicts,verifyRepoEvidence,verifyFileScope};
