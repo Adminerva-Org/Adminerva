@@ -873,3 +873,38 @@ exports.gradeCorrection=onDocumentUpdated("student_grades/{gradeId}",async event
     sourceId:event.params.gradeId,target:"student-assessments.html"
   });
 });
+
+/** P0 Studio: authenticated same-Judge0 relay for browser transport failures.
+ * No academic record or source is stored here; existing exam/UI gates remain. */
+const {compilerPayload,runCompiler,CompilerRelayError}=require("./studio-compiler-relay.js");
+exports.schoolStudioCompilerRelay=onCall({...callOptions,maxInstances:6,concurrency:12,timeoutSeconds:50},async request=>{
+  let ctx;
+  try{ctx=await getSchoolContext({db,request,schoolId:request.data?.schoolId,roles:["student","teacher"]});}
+  catch(error){throw new HttpsError(["unauthenticated","invalid-argument","permission-denied"].includes(error.code)?error.code:"unavailable","Verified school access is required for fallback execution.");}
+  if(ctx.platformOverride)throw new HttpsError("permission-denied","Fallback execution requires a real school membership.");
+  let payload;
+  try{payload=compilerPayload(request.data?.payload);}
+  catch(error){throw new HttpsError(error.code||"invalid-argument",error.message);}
+  const {createHash,randomUUID}=require("node:crypto");
+  const key=createHash("sha256").update(JSON.stringify([ctx.schoolId,ctx.uid])).digest("hex");
+  const ref=db.doc("system_private/studio_compiler_relay_"+key),lease=randomUUID();
+  const now=Date.now();
+  await db.runTransaction(async tx=>{
+    const snap=await tx.get(ref),prior=snap.data()||{};
+    const recent=Array.isArray(prior.starts)?prior.starts.filter(t=>Number.isFinite(t)&&t>now-60000):[];
+    if(Number(prior.leaseUntil)>now)throw new HttpsError("resource-exhausted","A previous compiler request is still finishing. Retry Run shortly.");
+    if(recent.length>=10)throw new HttpsError("resource-exhausted","Compiler fallback limit reached. Retry Run shortly.");
+    tx.set(ref,{lease,leaseUntil:now+50000,starts:[...recent,now]});
+  });
+  try{return await runCompiler(payload);}
+  catch(error){
+    if(error instanceof CompilerRelayError)throw new HttpsError(error.code,error.message);
+    throw new HttpsError("unavailable","The compiler is temporarily unreachable. Retry Run shortly.");
+  }finally{
+    // A late completion must not unlock a newer lease. Expiry recovers failed cleanup.
+    try{await db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      if(snap.data()?.lease===lease)tx.update(ref,{leaseUntil:0});
+    });}catch{console.warn("Studio compiler lease cleanup unavailable");}
+  }
+});

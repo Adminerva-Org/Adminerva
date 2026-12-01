@@ -1,5 +1,6 @@
 /** Isolated code editing, execution, persistence and practice handoffs. */
-import { db, auth } from "../core/firebase-core.js?v=1.3.0";
+import { app, db, auth } from "../core/firebase-core.js?v=1.3.0";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {playgroundWorkspaceKey,playgroundLanguageKey,playgroundUndoKey,validPlaygroundState,readPlaygroundDraft,PLAYGROUND_LANGUAGES} from "./playground-storage.mjs?v=1.3.10";
 import {readPracticeTransfer,practiceBridgeKey,recordPracticeRun,practiceReturnUrl} from "./practice-playground-bridge.mjs?v=1.3.0";
 import {projectPath,parentFolders,bundleWebProject} from "./playground-project.mjs?v=1.3.0";
@@ -80,6 +81,10 @@ let practiceTransfer = null;
 const guestMode=document.body.dataset.playgroundAccess==="guest";
 let workspaceFolders=[],projectOrder=[],selectedProjectPath="",selectedProjectFolder=false,explorerDrag=null;
 let executionController=null,executionSequence=0;
+// Prefer the same-provider relay only after a direct browser transport failure.
+// Never carry this preference across logins or automatically replay a POST.
+let compilerRelayOwner=null;
+const studioCompilerRelay=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolStudioCompilerRelay',{timeout:44000});
 let cheerpjClient=null;
 // Judge0 replays use a fresh process; preserve each previous stdout prefix
 // so the terminal can position supplied values at their original prompt.
@@ -2069,7 +2074,7 @@ async function executeCode(options={}) {
     batchInputAnchors=[];
   }
   const runBtn=document.getElementById('runBtn'),overlay=document.getElementById('executionOverlay'),consoleOut=document.getElementById('consoleOutput'),label=document.getElementById('executionStage'),sendInputBtn=document.getElementById('sendStdinBtn');
-  const sequence=++executionSequence,controller=new AbortController(),entry=compilerEntry(),runLanguage=currentLang,desktopMode=isJavaDesktopMode();executionController=controller;
+  const sequence=++executionSequence,controller=new AbortController(),entry=compilerEntry(),runLanguage=currentLang,desktopMode=isJavaDesktopMode(),runOwner=auth.currentUser?.uid||null;executionController=controller;
   const end=continuation?(()=>{}):(window.beginLoading?.(desktopMode?'Compiling Java desktop app…':'Running your code…')||(()=>{}));
   const start=Date.now();let stage=desktopMode?'Preparing desktop package':'Preparing project';
   const update=()=>{if(label)label.textContent=stage+' · '+Math.floor((Date.now()-start)/1000)+'s';};
@@ -2086,20 +2091,47 @@ async function executeCode(options={}) {
     if(!continuation)consoleOut.textContent='';
     const payload=await executionPayload({desktopBundle:desktopMode});
     const request=async(url,options={})=>{
-      const response=await fetch(url,{...options,signal:controller.signal});
+      let response;
+      try{response=await fetch(url,{...options,signal:controller.signal});}
+      catch(error){
+        if(controller.signal.aborted)throw error;
+        if(!guestMode&&runOwner&&auth.currentUser?.uid===runOwner){
+          compilerRelayOwner=runOwner;
+          throw Error('Compiler connection unavailable. Click Run again to try Adminerva’s fallback connection.');
+        }
+        throw Error('Compiler connection unavailable. Check your connection and retry Run.');
+      }
       if(!response.ok)throw Error(response.status===429?'Compiler is busy. Please retry shortly.':response.status===401||response.status===403?'The compiler service is not accepting public requests. Export your project or try again later.':'Compiler service returned status '+response.status+'.');
       return response.json();
     };
-    stage=desktopMode?'Sending desktop build to compiler':'Sending to compiler';update();
-    let result=await request('https://ce.judge0.com/submissions?base64_encoded=false&wait=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    if(!result.token)throw Error('The compiler did not return a run token. Retry shortly.');
-    const token=result.token;
-    while(!result.status||result.status.id<=2){
-      stage=result.status?.id===2?(desktopMode?'Compiling desktop application':'Compiling and running'):'Waiting in compiler queue';update();
-      await new Promise((resolve,reject)=>{const onAbort=()=>{clearTimeout(timer);reject(new DOMException('Cancelled','AbortError'));};const timer=setTimeout(()=>{controller.signal.removeEventListener('abort',onAbort);resolve();},900);if(controller.signal.aborted)onAbort();else controller.signal.addEventListener('abort',onAbort,{once:true});});
-      result=await request('https://ce.judge0.com/submissions/'+encodeURIComponent(token)+'?base64_encoded=false&fields=stdout,stderr,compile_output,message,status,time,memory,exit_code');
+    let result;
+    const school=(!guestMode&&runOwner&&compilerRelayOwner===runOwner)?await currentV4StudioSchool():null;
+    if(controller.signal.aborted||(!guestMode&&auth.currentUser?.uid!==runOwner))throw new DOMException('Cancelled','AbortError');
+    if(school?.schoolId&&school.uid===runOwner){
+      stage=desktopMode?'Building via fallback connection':'Running via fallback connection';update();
+      // A cancelled browser call may finish remotely. Do not replay it.
+      result=await new Promise((resolve,reject)=>{
+        const onAbort=()=>reject(new DOMException('Cancelled','AbortError'));
+        if(controller.signal.aborted){onAbort();return;}
+        controller.signal.addEventListener('abort',onAbort,{once:true});
+        studioCompilerRelay({schoolId:school.schoolId,payload}).then(
+          response=>resolve(response.data),
+          error=>reject(Error(String(error?.message||'Fallback compiler unavailable. Retry Run shortly.')))
+        ).finally(()=>controller.signal.removeEventListener('abort',onAbort));
+      });
+      if(!Number.isInteger(result?.status?.id)||result.status.id<=2)throw Error('The fallback compiler did not return a completed run. Retry shortly.');
+    }else{
+      stage=desktopMode?'Sending desktop build to compiler':'Sending to compiler';update();
+      result=await request('https://ce.judge0.com/submissions?base64_encoded=false&wait=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(!result.token)throw Error('The compiler did not return a run token. Retry shortly.');
+      const token=result.token;
+      while(!result.status||result.status.id<=2){
+        stage=result.status?.id===2?(desktopMode?'Compiling desktop application':'Compiling and running'):'Waiting in compiler queue';update();
+        await new Promise((resolve,reject)=>{const onAbort=()=>{clearTimeout(timer);reject(new DOMException('Cancelled','AbortError'));};const timer=setTimeout(()=>{controller.signal.removeEventListener('abort',onAbort);resolve();},900);if(controller.signal.aborted)onAbort();else controller.signal.addEventListener('abort',onAbort,{once:true});});
+        result=await request('https://ce.judge0.com/submissions/'+encodeURIComponent(token)+'?base64_encoded=false&fields=stdout,stderr,compile_output,message,status,time,memory,exit_code');
+      }
     }
-    if(sequence!==executionSequence)return;
+    if(sequence!==executionSequence||(!guestMode&&auth.currentUser?.uid!==runOwner))return;
     if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
     const error=result.compile_output||result.stderr;
     if(desktopMode){
@@ -2178,7 +2210,7 @@ async function executeCode(options={}) {
     });
     notePracticeExecution();
   }catch(error){
-    if(sequence!==executionSequence)return;
+    if(sequence!==executionSequence||(!guestMode&&auth.currentUser?.uid!==runOwner))return;
     projectStudio?.recordRun({
       mode:desktopMode?"desktop":"console",engine:"judge0",entry,
       status:controller.signal.aborted?"cancelled":"error",
