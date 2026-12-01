@@ -10,7 +10,7 @@ if(panel&&home){
  let uid="",schoolId="",epoch=0,busy=false,opened=false;
  function current(){return uid&&auth.currentUser?.uid===uid&&nav.dataset.verifiedRole==="student";}
  function normal(allowReopen=false){
-  panel.hidden=true;home.hidden=false;resume.hidden=!allowReopen;code.textContent="";link.hidden=true;
+  panel.hidden=true;home.hidden=false;resume.hidden=!allowReopen;code.textContent="";link.hidden=true;link.removeAttribute("href");
   document.dispatchEvent(new CustomEvent("adminerva:student-home-visible"));
  }
  function show(message){
