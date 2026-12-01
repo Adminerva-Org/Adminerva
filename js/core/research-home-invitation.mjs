@@ -3,7 +3,7 @@ import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const panel=document.getElementById("research-invitation"),home=document.getElementById("student-regular-home");
 if(panel&&home){
- const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolResearchInvitation",{timeout:12000});
+ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolResearchInvitation",{timeout:45000});
  const nav=document.getElementById("adminerva-nav"),status=panel.querySelector("[role=status]"),open=panel.querySelector("[data-research-open]"),
    skip=panel.querySelector("[data-research-skip]"),check=panel.querySelector("[data-research-check]"),
    code=panel.querySelector("[data-research-code]"),link=panel.querySelector("[data-research-link]"),resume=document.getElementById("research-reopen");
@@ -21,16 +21,19 @@ if(panel&&home){
  async function perform(action){
   if(!current()||!schoolId||busy)return;
   const id=++epoch;busy=true;controls(true);
-  if(action==="status")show("Checking research invitation…");
+  let followup=false;
+  if(action==="status")status.textContent="Checking research invitation…";
   else status.textContent=action==="open"?"Preparing your private survey link…":action==="dismiss"?"Returning to Home…":"Checking submitted responses…";
   // A slow, unavailable or unconfigured invitation must not obstruct classes.
-  const timer=setTimeout(()=>{if(id===epoch){++epoch;busy=false;normal(false);}},action==="status"?4500:11500);
+  function unavailable(){if(action==="status"){normal(false);return;}show("The survey service is taking longer than expected. Retry, or continue to your regular Home.");controls(false);}
+  const timer=setTimeout(()=>{if(id===epoch&&current()){++epoch;busy=false;unavailable();}},action==="status"?8000:44000);
   try{
    const data=(await api(payload(action))).data;
    if(id!==epoch||!current())return;
    if(data.state==="completed"||data.state==="inactive"){normal();return;}
    if(data.state==="dismissed"){normal(true);return;}
-   if(data.state!=="invited"){normal(false);return;}
+   if(data.state!=="invited"){unavailable();return;}
+   followup=action==="status"&&data.checkRequired===true;
    show(opened?"After submitting the survey, select Check response to restore Home.":"Your participation is optional. Choose the survey or continue to your regular Home.");
    if(action==="open"&&data.url&&data.code){
     const u=new URL(data.url);
@@ -38,8 +41,8 @@ if(panel&&home){
     opened=true;link.href=u.href;link.hidden=false;code.textContent="Your research code: "+data.code;
     status.textContent="Your link is ready. Open the survey, then return here and check your response.";
    }
-  }catch{if(id===epoch&&current())normal(false);}
-  finally{clearTimeout(timer);if(id===epoch){busy=false;controls(false);}}
+  }catch{if(id===epoch&&current())unavailable();}
+  finally{clearTimeout(timer);if(id===epoch&&current()){busy=false;controls(false);if(followup)void perform("check");}}
  }
  function start(){
   if(nav.dataset.verifiedRole!=="student"||nav.dataset.platformAdmin==="true"||!auth.currentUser)return;
@@ -51,7 +54,7 @@ if(panel&&home){
   if(schoolId)void perform("status");
  }
  open.addEventListener("click",()=>void perform("open"));
- check.addEventListener("click",()=>void perform("status"));
+ check.addEventListener("click",()=>void perform("check"));
  skip.addEventListener("click",()=>{
   // Immediate normal Home even if saving the preference fails.
   ++epoch;busy=false;normal(true);
@@ -59,5 +62,5 @@ if(panel&&home){
  });
  resume.addEventListener("click",()=>{if(!current())return;opened=false;show("Research participation is optional.");void perform("reopen");});
  document.addEventListener("adminerva:role-ready",start);start();
- document.addEventListener("visibilitychange",()=>{if(!document.hidden&&opened&&!panel.hidden)void perform("status");});
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden&&opened&&!panel.hidden)void perform("check");});
 }
