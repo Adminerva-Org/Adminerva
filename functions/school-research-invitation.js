@@ -1,6 +1,9 @@
 "use strict";
 // School-scoped optional external research invitations. No grades or survey answers are stored here.
-const {randomBytes}=require("node:crypto");
+const {randomBytes,createHash}=require("node:crypto");
+const BRIDGE_TIMEOUT_MS=25000;
+// This receipt is a Home-display preference only, never proof of research consent for analysis.
+function receiptScope(c){return createHash("sha256").update(JSON.stringify([c.studyId,c.waveId,c.bridgeUrl,c.receiptRevision||c.startsAt])).digest("hex");}
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const CODE=/^ADM-[A-F0-9]{8}$/;
@@ -39,7 +42,7 @@ function bridgeFailureMessage(error){
   };
   return messages[error?.reason]||(error?.name==="TimeoutError"||error?.name==="AbortError"?messages.timeout:"Could not connect to the private Google Forms bridge. Check the deployment and retry.");
 }
-async function queryBridge(config,code,fetcher,timeoutMs=7000){
+async function queryBridge(config,code,fetcher,timeoutMs=BRIDGE_TIMEOUT_MS){
   const signal=AbortSignal.timeout(timeoutMs);
   let response=await fetcher(config.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({secret:config.bridgeSecret,code}),signal,redirect:"manual"});
@@ -83,17 +86,18 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     const offerings=await Promise.all(candidate.offeringIds.map(id=>db.doc(root+"course_offerings/"+id).get()));
     if(offerings.some(s=>!s.exists||s.data().schoolId!==ctx.schoolId||s.data().status!=="active"))
       deny("failed-precondition","Every selected class must be active in this school.");
-    try{await queryBridge(candidate,makeCode(),fetcher,15000);}catch(error){
+    try{await queryBridge(candidate,makeCode(),fetcher);}catch(error){
       deny("failed-precondition",bridgeFailureMessage(error));
     }
     // A write goes only to the server-only configuration, not grades or student records.
-    await ref.set({...candidate,updatedAt:new Date(now()),updatedBy:ctx.uid});
+    // Re-verifying or changing the deployment invalidates prior Home-only receipts.
+    await ref.set({...candidate,receiptRevision:randomBytes(16).toString("hex"),updatedAt:new Date(now()),updatedBy:ctx.uid});
     return {config:publicConfig(candidate)};
   }
   return async request=>{
     const input=request.data||{},action=input.action||"status";
     if(action==="get_config"||action==="set_config")return configure(request,input,action);
-    if(!["status","open","dismiss","reopen"].includes(action)||Object.keys(input).some(k=>!["action","schoolId"].includes(k)))
+    if(!["status","open","check","dismiss","reopen"].includes(action)||Object.keys(input).some(k=>!["action","schoolId"].includes(k)))
       deny("invalid-argument","Invalid research invitation request.");
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["student"]});
     if(ctx.platformOverride||!ctx.roles.includes("student"))return {state:"inactive"};
@@ -118,12 +122,16 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     const participant=db.doc(study+"participants/"+personId);
     let record=(await participant.get()).data();
     const dismissed=record?.dismissedWave===config.waveId;
+    const scope=receiptScope(config);
     if(action==="dismiss"||action==="reopen"){
       // This is only a homepage preference, never research consent or survey completion.
       await participant.set({dismissedWave:action==="dismiss"?config.waveId:null},{merge:true});
       return {state:action==="dismiss"?"dismissed":"invited"};
     }
     if(dismissed&&action==="status")return {state:"dismissed"};
+    if(CODE.test(record?.code||"")&&record.homeReceiptScope===scope)return {state:"completed"};
+    // Initial Home admission never waits for a Google Forms network request.
+    if(action==="status")return {state:"invited",...(CODE.test(record?.code||"")?{checkRequired:true}:{})};
     if(action==="open"&&!record?.code){
       for(let attempt=0;attempt<5;attempt++){
         const code=makeCode();
@@ -147,7 +155,12 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     // No raw answer, email, school identity or student name crosses this bridge.
     try{
       const receipt=await queryBridge(config,record.code,fetcher);
-      if(receipt.completed)return {state:"completed"};
+      if(receipt.completed){
+        // A positive server-verified receipt suppresses repeated slow checks on Home.
+        // The Forms response remains authoritative for research consent/withdrawal.
+        await participant.set({homeReceiptScope:scope,homeReceiptVerifiedAt:new Date(now())},{merge:true});
+        return {state:"completed"};
+      }
       return {state:"invited",...(action==="open"?{url:receipt.url,code:record.code}:{})};
     }catch{return {state:"unavailable"};}
   };
