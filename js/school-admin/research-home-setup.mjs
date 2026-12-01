@@ -6,7 +6,10 @@ if(panel){
  const fn=getFunctions(app,"asia-southeast1"),api=httpsCallable(fn,"schoolResearchInvitation",{timeout:25000}),academics=httpsCallable(fn,"schoolAcademics");
  const field=name=>panel.querySelector("[data-research-"+name+"]");
  const status=field("status"),form=panel.querySelector("form"),classes=field("classes"),save=field("save"),disable=field("disable");
+ const resultStatus=field("result");
  let schoolId="",uid="",epoch=0,busy=false;
+ function report(message,state="info"){status.textContent=message;resultStatus.hidden=false;resultStatus.dataset.state=state;resultStatus.textContent=message;}
+ function resetResult(){resultStatus.hidden=true;resultStatus.textContent="";delete resultStatus.dataset.state;}
  const mode=()=>{try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?{platformMode:"assist"}:{};}catch{return {};}};
  const current=id=>id===epoch&&auth.currentUser?.uid===uid&&Boolean(schoolId);
  const request=(action,extras={})=>({schoolId,action,...mode(),...extras});
@@ -16,7 +19,7 @@ if(panel){
   const end=new Date(tomorrow);end.setDate(end.getDate()+21);
   field("start").value=localDate(tomorrow.getTime());field("end").value=localDate(end.getTime());
  }
- function lock(value){busy=value;save.disabled=value;disable.disabled=value;field("load").disabled=value;}
+ function lock(value){busy=value;save.disabled=value;disable.disabled=value;field("load").disabled=value;save.textContent=value?"Working…":"Verify & schedule invitation";form.setAttribute("aria-busy",String(value));}
  function applyConfig(config){
   field("study").value=config?.studyId||"adminerva-action-research-2026-2027";
   field("wave").value=config?.waveId||"initial";
@@ -33,7 +36,7 @@ if(panel){
  async function load(){
   if(!schoolId||busy)return;
   const id=++epoch;lock(true);status.textContent="Loading school research settings…";
-  classes.replaceChildren();form.hidden=true;
+  classes.replaceChildren();form.hidden=true;resetResult();
   try{
    const [config,offerings,...catalogs]=await Promise.all([
     api(request("get_config")),academics(request("list_offerings")),
@@ -59,24 +62,26 @@ if(panel){
   const id=++epoch;
   const selected=[...classes.querySelectorAll("input:checked")].map(x=>x.value);
   const url=field("url").value.trim(),secret=field("secret").value.trim();
-  if(enabled&&(!field("confirm").checked||!selected.length)){status.textContent="Select the exact eligible classes and confirm research authorization.";return;}
-  if(enabled&&Boolean(url)!==Boolean(secret)){status.textContent="Provide both bridge fields, or leave both blank to keep the saved bridge.";return;}
+  if(enabled&&(!field("confirm").checked||!selected.length)){report("Select the exact eligible classes and confirm research authorization.","error");return;}
+  if(enabled&&Boolean(url)!==Boolean(secret)){report("Provide both bridge fields, or leave both blank to keep the saved bridge.","error");return;}
+  if(enabled&&secret&&!/^[a-f0-9]{64}$/i.test(secret)){report("The private bridge key must contain exactly 64 hexadecimal characters. Copy only the key from prepareResearchBridge.","error");return;}
   const data=enabled?{enabled:true,authorizationConfirmed:true,studyId:field("study").value.trim(),waveId:field("wave").value.trim(),
     startsAt:new Date(field("start").value).getTime(),endsAt:new Date(field("end").value).getTime(),offeringIds:selected,
     ...(url?{bridgeUrl:url,bridgeSecret:secret}:{})}:{enabled:false};
-  if(enabled&&(!Number.isFinite(data.startsAt)||!Number.isFinite(data.endsAt)||data.endsAt<=data.startsAt)){status.textContent="Choose a valid start and end.";return;}
-  lock(true);status.textContent=enabled?"Verifying the private Forms bridge and saving…":"Turning off the invitation…";
-  try{const result=await api(request("set_config",data));if(current(id)){applyConfig(result.data.config);status.textContent=enabled?"Saved. The optional invitation follows the selected classes and schedule.":"Disabled. Students return to regular Home.";}}
-  catch(error){if(current(id))status.textContent=error?.message||"Save failed. The previous configuration remains in effect.";}
-  finally{if(current(id)){field("secret").value="";lock(false);}}
+  if(enabled&&(!Number.isFinite(data.startsAt)||!Number.isFinite(data.endsAt)||data.endsAt<=data.startsAt)){report("Choose a valid start and end.","error");return;}
+  lock(true);report(enabled?"Verifying the private Forms bridge and saving…":"Turning off the invitation…","working");
+  try{const result=await api(request("set_config",data));if(current(id)){const config=result.data.config;applyConfig(config);report(enabled?"Saved — invitation scheduled for "+config.offeringIds.length+" class offering(s), "+new Date(config.startsAt).toLocaleString()+" to "+new Date(config.endsAt).toLocaleString()+". The bridge key was saved securely and cleared from this form.":"Disabled. Students return to regular Home.","success");}}
+  catch(error){if(current(id))report((error?.message||"Verification failed.")+" Settings were not confirmed. Your entered key is still masked; retry or reload settings to check the saved state.","error");}
+  finally{if(current(id))lock(false);}
  }
  form.addEventListener("submit",e=>{e.preventDefault();void write(true);});
  disable.addEventListener("click",()=>void write(false));
  field("load").addEventListener("click",()=>void load());
  document.addEventListener("adminerva:school-ready",event=>{
   const d=event.detail||{};if(!d.roles?.includes("school_admin")){++epoch;schoolId="";panel.hidden=true;field("secret").value="";return;}
-  ++epoch;uid=auth.currentUser?.uid;schoolId=d.schoolId;panel.hidden=false;busy=false;
+  if(schoolId===d.schoolId&&uid===auth.currentUser?.uid)return;
+  ++epoch;uid=auth.currentUser?.uid;schoolId=d.schoolId;panel.hidden=false;busy=false;resetResult();
   field("secret").value="";field("url").value="";classes.replaceChildren();form.hidden=true;status.textContent="Research invitation settings are available for this school.";
-  field("load").disabled=false;
+  lock(false);
  });
 }
