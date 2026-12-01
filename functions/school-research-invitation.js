@@ -13,7 +13,7 @@ function validatedConfig(c,now){
      c.offeringIds.some(id=>typeof id!=="string"||!ID.test(id))||
      typeof c.bridgeSecret!=="string"||! /^[a-f0-9]{64}$/i.test(c.bridgeSecret))return null;
   try{const u=new URL(c.bridgeUrl);
-    if(u.origin!=="https://script.google.com"||!/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(u.pathname)||u.search||u.hash||u.username||u.password)return null;
+    if(u.origin!=="https://script.google.com"||!/^\/(?:a\/macros\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/.test(u.pathname)||u.search||u.hash||u.username||u.password)return null;
   }catch{return null;}
   return c;
 }
