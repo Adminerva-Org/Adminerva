@@ -24,20 +24,37 @@ function validPrefill(value,code){
       [...u.searchParams].some(([key,v])=>/^entry\.\d+$/.test(key)&&v===code);
   }catch{return false;}
 }
-async function queryBridge(config,code,fetcher){
-  const signal=AbortSignal.timeout(7000);
+class BridgeVerificationError extends Error {
+  constructor(reason){super("Research bridge verification: "+reason);this.reason=reason;}
+}
+function bridgeFailureMessage(error){
+  const messages={
+    login:"Google requires a sign-in for this web app. Deploy as Me, with access Anyone (not only your school or Google accounts).",
+    redirect:"Google returned an unexpected redirect. Use the deployed web app /exec URL.",
+    http:"Google rejected the web app request. Check that the deployment is active and accessible to Anyone.",
+    nonjson:"Google did not return a bridge response. Check the deployed script version and web app access settings.",
+    rejected:"The script rejected the verification request. Check that the key comes from the same project as the /exec URL, the latest script version is deployed, and the form is published and accepting responses.",
+    invalid:"The script returned an invalid completion response or prefilled survey link. Check that the latest research bridge script is deployed.",
+    timeout:"Google took too long to respond. Try verifying again.",
+  };
+  return messages[error?.reason]||(error?.name==="TimeoutError"||error?.name==="AbortError"?messages.timeout:"Could not connect to the private Google Forms bridge. Check the deployment and retry.");
+}
+async function queryBridge(config,code,fetcher,timeoutMs=7000){
+  const signal=AbortSignal.timeout(timeoutMs);
   let response=await fetcher(config.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({secret:config.bridgeSecret,code}),signal,redirect:"manual"});
   // ContentService redirects its result to a Google-hosted one-time URL. Never
   // forward the secret/body to a redirect target or follow an arbitrary host.
   if(response.status===302||response.status===303){
     const target=new URL(response.headers.get("location"));
-    if(target.origin!=="https://script.googleusercontent.com"||target.username||target.password)throw Error("Invalid Forms bridge redirect");
+    if(target.origin==="https://accounts.google.com")throw new BridgeVerificationError("login");
+    if(target.origin!=="https://script.googleusercontent.com"||target.username||target.password)throw new BridgeVerificationError("redirect");
     response=await fetcher(target.href,{method:"GET",signal,redirect:"error"});
   }
-  if(!response.ok)throw Error("Research bridge unavailable");
-  const result=await response.json();
-  if(result.ok!==true||typeof result.completed!=="boolean"||!validPrefill(result.url,code))throw Error("Research bridge response invalid");
+  if(!response.ok)throw new BridgeVerificationError([401,403].includes(response.status)?"login":"http");
+  let result;try{result=await response.json();}catch{throw new BridgeVerificationError("nonjson");}
+  if(result?.ok!==true)throw new BridgeVerificationError("rejected");
+  if(typeof result.completed!=="boolean"||!validPrefill(result.url,code))throw new BridgeVerificationError("invalid");
   return {completed:result.completed,url:result.url};
 }
 function publicConfig(c){
@@ -66,8 +83,8 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     const offerings=await Promise.all(candidate.offeringIds.map(id=>db.doc(root+"course_offerings/"+id).get()));
     if(offerings.some(s=>!s.exists||s.data().schoolId!==ctx.schoolId||s.data().status!=="active"))
       deny("failed-precondition","Every selected class must be active in this school.");
-    try{await queryBridge(candidate,makeCode(),fetcher);}catch{
-      deny("failed-precondition","The private Forms bridge could not be verified. Check its deployment, authorization and published survey.");
+    try{await queryBridge(candidate,makeCode(),fetcher,15000);}catch(error){
+      deny("failed-precondition",bridgeFailureMessage(error));
     }
     // A write goes only to the server-only configuration, not grades or student records.
     await ref.set({...candidate,updatedAt:new Date(now()),updatedBy:ctx.uid});
@@ -135,4 +152,4 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     }catch{return {state:"unavailable"};}
   };
 }
-module.exports={createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge};
+module.exports={createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge,bridgeFailureMessage};
