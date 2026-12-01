@@ -30,7 +30,8 @@ if(panel){
   if(config?.endsAt)field("end").value=localDate(config.endsAt);
   const selected=new Set(config?.offeringIds||[]);
   for(const input of classes.querySelectorAll("input"))input.checked=selected.has(input.value);
-  status.textContent=config?.enabled?"Scheduled or enabled for "+selected.size+" class offering(s). Review dates and permissions before any changes.":config?.bridgeConfigured?"Disabled. Saved private bridge can be reused.":"Not configured. Normal student Home remains available.";
+  const state=config?.enabled?(Date.now()<config.startsAt?"Scheduled":Date.now()>=config.endsAt?"Ended":"Active"):config?.bridgeConfigured?"Disabled":"Not configured";
+  status.textContent=config?.enabled?state+" · "+selected.size+" class offering(s) · "+new Date(config.startsAt).toLocaleString()+" – "+new Date(config.endsAt).toLocaleString():state+". Normal student Home remains available.";
   field("bridge-note").textContent=config?.bridgeConfigured?"A private bridge is saved. Leave both fields blank to keep it.":"Paste the deployed Apps Script web app URL and its private bridge key.";
  }
  async function load(){
@@ -77,6 +78,7 @@ if(panel){
  form.addEventListener("submit",e=>{e.preventDefault();void write(true);});
  disable.addEventListener("click",()=>void write(false));
  field("load").addEventListener("click",()=>void load());
+ panel.addEventListener("toggle",()=>{if(panel.open&&form.hidden&&schoolId&&!busy)void load();});
  document.addEventListener("adminerva:school-ready",event=>{
   const d=event.detail||{};if(!d.roles?.includes("school_admin")){++epoch;schoolId="";panel.hidden=true;field("secret").value="";return;}
   if(schoolId===d.schoolId&&uid===auth.currentUser?.uid)return;
