@@ -3,7 +3,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const panel=document.getElementById("school-research-setup");
 if(panel){
- const fn=getFunctions(app,"asia-southeast1"),api=httpsCallable(fn,"schoolResearchInvitation",{timeout:25000}),academics=httpsCallable(fn,"schoolAcademics");
+ const fn=getFunctions(app,"asia-southeast1"),api=httpsCallable(fn,"schoolResearchInvitation",{timeout:45000}),academics=httpsCallable(fn,"schoolAcademics");
  const field=name=>panel.querySelector("[data-research-"+name+"]");
  const status=field("status"),form=panel.querySelector("form"),classes=field("classes"),save=field("save"),disable=field("disable");
  const resultStatus=field("result");
