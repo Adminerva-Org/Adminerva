@@ -90,6 +90,12 @@ test("school administrator verifies bridge and classes, secrets never return",as
 });
 test("strict bridge URLs, prefilled code and redirect protection",async()=>{
  assert.equal(validatedConfig({...config,bridgeUrl:"https://evil.test/macros/s/x/exec"},NOW),null);
+ const workspace="https://script.google.com/a/macros/school.example.edu.ph/s/deployment_123/exec";
+ assert.equal(validatedConfig({...config,bridgeUrl:workspace},NOW).bridgeUrl,workspace);
+ for(const bridgeUrl of [workspace+"?x=1",workspace+"#secret",workspace.replace("script.google.com","script.google.com.evil.test"),workspace.replace("school.example.edu.ph","../other"),workspace.replace("/exec","/dev"),workspace.replace("https://","https://user@")]){
+  assert.equal(validatedConfig({...config,bridgeUrl},NOW),null,bridgeUrl);
+ }
+
  assert.equal(validPrefill(url(CODE),CODE),true);
  assert.equal(validPrefill("https://docs.google.com/forms/d/e/x/viewform?entry.123=wrong",CODE),false);
  await assert.rejects(queryBridge(config,CODE,async()=>({status:302,headers:{get:()=>"https://evil.test/"}})),/Invalid Forms bridge redirect/);
