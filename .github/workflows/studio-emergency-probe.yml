@@ -1,0 +1,38 @@
+name: Studio emergency synthetic compiler probe
+on:
+  push:
+    branches: [diagnostic/studio-judge0-20261202]
+    paths: ['.github/workflows/studio-emergency-probe.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe public Judge0 with synthetic Java only
+        shell: bash
+        run: |
+          node <<'NODE'
+          const base='https://ce.judge0.com';
+          const signal=AbortSignal.timeout(55000);
+          async function request(path, options={}) {
+            const r=await fetch(base+path,{...options,signal,redirect:'manual'});
+            let data;try{data=await r.json();}catch{}
+            console.log(JSON.stringify({stage:path.split('?')[0].startsWith('/submissions/')?'poll':path.split('?')[0],status:r.status,redirect:r.status>=300&&r.status<400,hasToken:typeof data?.token==='string',judgeStatus:data?.status?.id??null,errorFields:!r.ok&&data&&typeof data==='object'?Object.keys(data).slice(0,12):[],expectedOutput:data?.stdout?.trim()==='42'}));
+            return {r,data};
+          }
+          (async()=>{
+            await request('/config_info');
+            await request('/workers');
+            const result=await request('/submissions?base64_encoded=false&wait=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({language_id:62,source_code:'public class Main { public static void main(String[] args) { System.out.println(42); } }',stdin:'',cpu_time_limit:5,wall_time_limit:10})});
+            if(!result.r.ok||!/^[a-zA-Z0-9-]{1,100}$/.test(result.data?.token||''))throw Error('No valid submission token');
+            for(let i=0;i<30;i++){
+              await new Promise(r=>setTimeout(r,1000));
+              const poll=await request('/submissions/'+encodeURIComponent(result.data.token)+'?base64_encoded=false&fields=stdout,status');
+              if(!poll.r.ok)throw Error('Polling failed');
+              if(poll.data?.status?.id>2){if(poll.data.status.id!==3||poll.data.stdout?.trim()!=='42')throw Error('Unexpected result');return;}
+            }
+            throw Error('No completed run');
+          })().catch(e=>{console.error('Probe failed:',e.name,e.message,e.cause?.code||'');process.exitCode=1;});
+          NODE
