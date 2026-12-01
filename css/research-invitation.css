@@ -1,0 +1,28 @@
+/* Research-only presentation. Never change the canonical Home or shared form styles. */
+#research-invitation[hidden],#research-invitation [hidden],#student-regular-home[hidden],#research-reopen[hidden],
+#school-research-setup[hidden],#school-research-setup [hidden]{display:none!important}
+#research-invitation{box-sizing:border-box;width:min(100%,48rem);min-width:0;margin-inline:auto;padding:clamp(.75rem,3vw,1.5rem)}
+#research-invitation .research-card{box-sizing:border-box;min-width:0;padding:clamp(1rem,3vw,1.75rem);overflow-wrap:anywhere}
+#research-invitation h1{font-size:clamp(1.5rem,4vw,2rem);line-height:1.2}
+#research-invitation .research-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin-top:1rem}
+#research-invitation .research-actions :is(button,a),#research-reopen{min-width:0;max-width:100%;min-height:44px;white-space:normal;text-align:center;overflow-wrap:anywhere}
+#research-invitation button:disabled{opacity:.65;cursor:wait}
+#research-invitation [role=status]{min-height:1.5em;color:var(--av-muted,#475569);font-size:.875rem}
+#research-invitation [data-research-code]{font-size:.85rem;overflow-wrap:anywhere}
+#school-research-setup{box-sizing:border-box;min-width:0;max-width:100%;overflow-wrap:anywhere}
+#school-research-setup form,#school-research-setup fieldset{min-width:0;margin:0}
+#school-research-setup label{min-width:0;margin-block:.35rem}
+#school-research-setup label:has(input[type=checkbox]){display:flex!important;align-items:flex-start;gap:.65rem;text-align:left}
+#school-research-setup input[type=checkbox]{appearance:auto;box-sizing:border-box;width:1rem!important;height:1rem!important;min-width:1rem!important;min-height:0!important;max-width:1rem;flex:0 0 1rem!important;margin:.2rem 0 0!important;padding:0!important;accent-color:#0e7490}
+#school-research-setup [data-research-classes] label{margin:0;padding:.65rem .75rem}
+#school-research-setup [data-research-classes] label span{min-width:0;overflow-wrap:anywhere}
+#school-research-setup input:not([type=checkbox]){box-sizing:border-box;min-width:0;width:100%;max-width:100%}
+#school-research-setup [data-research-result][data-state=error]{color:#991b1b;border-color:#fca5a5;background:#fef2f2}
+#school-research-setup [data-research-result][data-state=success]{color:#166534;border-color:#86efac;background:#f0fdf4}
+#school-research-setup .research-actions{display:flex;flex-wrap:wrap;gap:.65rem}
+#school-research-setup .research-actions button{min-width:0;max-width:100%;min-height:44px;white-space:normal}
+@media(max-width:480px){
+ #research-invitation .research-actions,#school-research-setup .research-actions{flex-direction:column;align-items:stretch}
+ #research-invitation .research-actions :is(button,a),#school-research-setup .research-actions button{width:100%}
+ #school-research-setup input:not([type=checkbox]){font-size:16px}
+}
