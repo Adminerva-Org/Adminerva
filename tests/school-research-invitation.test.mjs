@@ -45,10 +45,17 @@ test("school-scoped eligibility, optional code creation and confirmed completion
  assert.deepEqual(await f.api(request("open")),{state:"invited",url:url(CODE),code:CODE});
  assert.equal(f.records.get(participant).code,CODE);
  assert.equal(f.records.get(ROOT+"research_studies/research-study/codes/"+CODE).personId,PERSON);
- assert.deepEqual(await f.api(request("status")),{state:"invited"});
+ assert.deepEqual(await f.api(request("status")),{state:"invited",checkRequired:true});
+ assert.equal(f.calls(),1,"initial status must not wait for Google");
  assert.equal((await f.api(request("open"))).code,CODE);
  f.complete();
+ assert.deepEqual(await f.api(request("check")),{state:"completed"});
+ const calls=f.calls();f.breakBridge();
  assert.deepEqual(await f.api(request("status")),{state:"completed"});
+ assert.equal(f.calls(),calls,"verified completion avoids subsequent slow bridge checks");
+ f.records.get(ROOT+"research_studies/home_invitation").waveId="followup";
+ assert.deepEqual(await f.api(request("status")),{state:"invited",checkRequired:true});
+ assert.deepEqual(await f.api(request("check")),{state:"unavailable"});
  assert.equal(Object.keys(f.records.get(participant)).includes("rawAnswers"),false);
 });
 test("dismissal is not consent or completion and never needs an issued code",async()=>{
@@ -74,7 +81,9 @@ test("other schools, expired studies and noneligible learners cannot claim a cod
 test("bridge failure never falsely reports completion",async()=>{
  const f=fixture();
  await f.api(request("open"));f.breakBridge();
- assert.deepEqual(await f.api(request("status")),{state:"unavailable"});
+ assert.deepEqual(await f.api(request("status")),{state:"invited",checkRequired:true});
+ assert.deepEqual(await f.api(request("check")),{state:"unavailable"});
+ assert.equal(f.records.get(participant).homeReceiptScope,undefined);
 });
 test("school administrator verifies bridge and classes, secrets never return",async()=>{
  const f=fixture();
@@ -137,4 +146,16 @@ test("research setup reports result near save, preserves masked key on error, an
  assert.match(source,/Your entered key is still masked/);
  assert.match(source,/finally\{if\(current\(id\)\)lock\(false\);\}/);
  assert.match(source,/if\(schoolId===d.schoolId&&uid===auth.currentUser\?\.uid\)return/);
+});
+
+test("student UI checks slow external receipts separately from initial Home admission",()=>{
+ const source=readFileSync("js/core/research-home-invitation.mjs","utf8");
+ const admin=readFileSync("js/school-admin/research-home-setup.mjs","utf8");
+ const backend=readFileSync("functions/school-research-invitation.js","utf8");
+ assert.match(source,/timeout:45000/);
+ assert.match(admin,/timeout:45000/);
+ assert.match(backend,/BRIDGE_TIMEOUT_MS=25000/);
+ assert.match(source,/followup=action==="status"&&data.checkRequired===true/);
+ assert.match(source,/if\(followup\)void perform\("check"\)/);
+ assert.match(source,/\+\+epoch;busy=false;normal\(true\)/);
 });
