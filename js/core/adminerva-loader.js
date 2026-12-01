@@ -118,7 +118,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 
 // Authenticated workspaces already have the structural first-paint skeleton.
 // Do not show a second opening toast while their decorative assets finish.
-const endPageLoading = document.querySelector("body#pageBody.hidden") ? (()=>{}) : window.beginLoading("Opening page…");
+const endPageLoading = document.querySelector?.("body#pageBody.hidden") ? (()=>{}) : window.beginLoading("Opening page…");
 window.addEventListener("load", endPageLoading, {once:true});
 document.addEventListener("DOMContentLoaded", () => {
   if(!document.getElementById("adminerva-report-dialog-style")){
