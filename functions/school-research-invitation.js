@@ -32,9 +32,42 @@ async function queryBridge(config,code,fetcher){
   if(result.ok!==true||typeof result.completed!=="boolean"||!validPrefill(result.url,code))throw Error("Research bridge response invalid");
   return {completed:result.completed,url:result.url};
 }
+function publicConfig(c){
+  return c?{enabled:c.enabled===true,authorizationConfirmed:c.authorizationConfirmed===true,
+    studyId:c.studyId,waveId:c.waveId,offeringIds:c.offeringIds||[],startsAt:c.startsAt,endsAt:c.endsAt,
+    bridgeConfigured:Boolean(c.bridgeUrl&&c.bridgeSecret)}:null;
+}
 function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalThis.fetch,makeCode=()=> "ADM-"+randomBytes(4).toString("hex").toUpperCase()}){
+  async function configure(request,input,action){
+    const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["school_admin"]});
+    if(ctx.platformOverride&&input.platformMode!=="assist")deny("permission-denied","Use real school administration or explicit System Admin school assistance.");
+    const root="schools/"+ctx.schoolId+"/",ref=db.doc(root+"research_studies/home_invitation");
+    const previous=(await ref.get()).data();
+    if(action==="get_config")return {config:publicConfig(previous)};
+    if(input.enabled===false){
+      await ref.set({enabled:false,updatedAt:new Date(now()),updatedBy:ctx.uid},{merge:true});
+      return {config:previous?publicConfig({...previous,enabled:false}):null};
+    }
+    const candidate={enabled:true,authorizationConfirmed:input.authorizationConfirmed===true,
+      studyId:input.studyId,waveId:input.waveId,offeringIds:[...new Set(Array.isArray(input.offeringIds)?input.offeringIds:[])],
+      startsAt:input.startsAt,endsAt:input.endsAt,
+      bridgeUrl:input.bridgeUrl||previous?.bridgeUrl,bridgeSecret:input.bridgeSecret||previous?.bridgeSecret};
+    if(!Number.isFinite(candidate.startsAt)||!Number.isFinite(candidate.endsAt)||candidate.endsAt<=now()||
+      candidate.endsAt<=candidate.startsAt||!validatedConfig(candidate,Math.max(candidate.startsAt,now())))
+      deny("invalid-argument","Select active classes, a valid study and wave, a time window, confirmed authorization and a configured Forms bridge.");
+    const offerings=await Promise.all(candidate.offeringIds.map(id=>db.doc(root+"course_offerings/"+id).get()));
+    if(offerings.some(s=>!s.exists||s.data().schoolId!==ctx.schoolId||s.data().status!=="active"))
+      deny("failed-precondition","Every selected class must be active in this school.");
+    try{await queryBridge(candidate,makeCode(),fetcher);}catch{
+      deny("failed-precondition","The private Forms bridge could not be verified. Check its deployment, authorization and published survey.");
+    }
+    // A write goes only to the server-only configuration, not grades or student records.
+    await ref.set({...candidate,updatedAt:new Date(now()),updatedBy:ctx.uid});
+    return {config:publicConfig(candidate)};
+  }
   return async request=>{
     const input=request.data||{},action=input.action||"status";
+    if(action==="get_config"||action==="set_config")return configure(request,input,action);
     if(!["status","open","dismiss","reopen"].includes(action)||Object.keys(input).some(k=>!["action","schoolId"].includes(k)))
       deny("invalid-argument","Invalid research invitation request.");
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["student"]});
@@ -76,7 +109,7 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
           if(existing?.code)return existing.code;
           if((await tx.get(claim)).exists)return null;
           tx.create(claim,{personId});
-          tx.set(participant,{code,assignedAt:new Date(now()),dismissedWave:null},{merge:true});
+          tx.set(participant,{code,assignedAt:new Date(now())},{merge:true});
           return code;
         });
         if(assigned){record={code:assigned};break;}
