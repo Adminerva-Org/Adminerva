@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
+import vm from "node:vm";
 const require=createRequire(import.meta.url);
 const {createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge,bridgeFailureMessage}=require("../functions/school-research-invitation.js");
 const SCHOOL="research-school",ROOT="schools/"+SCHOOL+"/",UID="student-1",PERSON="person-1",OFFERING="java-11-a",NOW=Date.UTC(2026,11,2),CODE="ADM-1234ABCD";
@@ -158,4 +159,73 @@ test("student UI checks slow external receipts separately from initial Home admi
  assert.match(source,/followup=action==="status"&&data.checkRequired===true/);
  assert.match(source,/if\(followup\)void perform\("check"\)/);
  assert.match(source,/\+\+epoch;busy=false;normal\(true\)/);
+});
+
+function mountResearchHome(handler){
+ const events=new Map(),requests=[],nodes=new Map();
+ function element(hidden=false){
+  const listeners=new Map();
+  return {hidden,disabled:false,textContent:"",dataset:{},attrs:new Map(),
+   addEventListener:(type,callback)=>listeners.set(type,callback),
+   emit:(type)=>listeners.get(type)?.(),
+   setAttribute(key,value){this.attrs.set(key,value);},
+   removeAttribute(key){this.attrs.delete(key);delete this[key];},
+   focus(){}};
+ }
+ for(const name of ["research-invitation","student-regular-home","adminerva-nav","research-reopen","status","open","skip","check","code","link"])nodes.set(name,element(["research-invitation","research-reopen","open","check","code","link"].includes(name)));
+ const get=name=>nodes.get(name),panel=get("research-invitation"),nav=get("adminerva-nav");
+ panel.querySelector=selector=>get(selector==="[role=status]"?"status":selector.slice(15,-1));
+ nav.dataset={verifiedRole:"student",platformAdmin:"false",verifiedStudentSchools:'["research-school"]'};
+ const auth={currentUser:{uid:"student-1"},onAuthStateChanged(callback){this.callback=callback;}};
+ const document={getElementById:get,hidden:false,addEventListener:(name,callback)=>events.set(name,callback),dispatchEvent:event=>events.get(event.type)?.(event)};
+ const api=async input=>{requests.push(input.action);return {data:await handler(input.action)};};
+ const source=readFileSync("js/core/research-home-invitation.mjs","utf8").replace(/^import .*;$/gm,"");
+ vm.runInNewContext(source,{document,auth,app:{},getFunctions:()=>{},httpsCallable:()=>api,sessionStorage:{getItem:()=>null},URL,CustomEvent:class{constructor(type){this.type=type;}},setTimeout:()=>1,clearTimeout:()=>{}});
+ return {get,requests,auth,document,events,flush:()=>new Promise(resolve=>setImmediate(resolve))};
+}
+test("research Home progresses from prepare to open to check, then restores Home without duplicate controls",async()=>{
+ const f=mountResearchHome(action=>action==="open"?{state:"invited",url:url(CODE),code:CODE}:action==="check"?{state:"completed"}:{state:"invited"});
+ await f.flush();
+ assert.equal(f.get("student-regular-home").hidden,true);
+ assert.equal(f.get("open").hidden,false);
+ assert.equal(f.get("check").hidden,true);
+ f.get("open").emit("click");await f.flush();
+ assert.equal(f.get("open").hidden,true);
+ assert.equal(f.get("link").hidden,false);
+ assert.equal(f.get("check").hidden,true);
+ f.get("link").emit("click");
+ assert.equal(f.get("check").hidden,false);
+ f.get("check").emit("click");await f.flush();
+ assert.equal(f.get("student-regular-home").hidden,false);
+ assert.equal(f.get("research-invitation").hidden,true);
+ assert.equal(f.get("link").href,undefined);
+ assert.equal(f.get("code").textContent,"");
+});
+test("leaving the invitation while a slow request runs prevents a stale response from reopening it",async()=>{
+ let resolveOpen;
+ const f=mountResearchHome(action=>action==="open"?new Promise(resolve=>{resolveOpen=resolve;}):action==="dismiss"?{state:"dismissed"}:{state:"invited"});
+ await f.flush();
+ f.get("open").emit("click");await f.flush();
+ f.get("skip").emit("click");
+ assert.equal(f.get("student-regular-home").hidden,false);
+ resolveOpen({state:"invited",url:url(CODE),code:CODE});await f.flush();
+ assert.equal(f.get("research-invitation").hidden,true);
+ assert.equal(f.get("code").textContent,"");
+ assert.deepEqual(f.requests,["status","open","dismiss"]);
+});
+test("inactive and already completed students retain normal Home without survey controls",async()=>{
+ for(const state of ["inactive","completed"]){
+  const f=mountResearchHome(()=>({state}));await f.flush();
+  assert.equal(f.get("student-regular-home").hidden,false);
+  assert.equal(f.get("research-invitation").hidden,true);
+  assert.equal(f.get("research-reopen").hidden,true);
+ }
+});
+test("research styles stay scoped to the two research surfaces and preserve responsive controls",()=>{
+ const css=readFileSync("css/research-invitation.css","utf8");
+ assert.match(css,/#school-research-setup input\[type=checkbox\]/);
+ assert.match(css,/min-height:0!important/);
+ assert.match(css,/@media\(max-width:480px\)/);
+ for(const page of ["student-home.html","school-admin.html"])assert.match(readFileSync(page,"utf8"),/css\/research-invitation\.css/);
+ assert.doesNotMatch(css,/^body\b|^main\b|^\.av-panel\b/m);
 });
