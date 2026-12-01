@@ -73,7 +73,7 @@ if(panel&&home){
   if(schoolId)void perform("status");
  }
  open.addEventListener("click",()=>void perform("open"));
- link.addEventListener("click",()=>{opened=true;controls(false);status.textContent="Return here after submitting, then select Check response.";});
+ link.addEventListener("click",()=>{opened=true;controls(busy,busy?"check":"");if(!busy)status.textContent="Return here after submitting, then select Check response.";});
  check.addEventListener("click",()=>void perform("check"));
  skip.addEventListener("click",()=>{
   // Immediate normal Home even if saving the preference fails.
