@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 const require=createRequire(import.meta.url);
-const {createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge}=require("../functions/school-research-invitation.js");
+const {createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge,bridgeFailureMessage}=require("../functions/school-research-invitation.js");
 const SCHOOL="research-school",ROOT="schools/"+SCHOOL+"/",UID="student-1",PERSON="person-1",OFFERING="java-11-a",NOW=Date.UTC(2026,11,2),CODE="ADM-1234ABCD";
 const config={enabled:true,authorizationConfirmed:true,studyId:"research-study",waveId:"initial",startsAt:NOW-1,endsAt:NOW+86400000,offeringIds:[OFFERING],bridgeUrl:"https://script.google.com/macros/s/example/exec",bridgeSecret:"a".repeat(64)};
 const participant=ROOT+"research_studies/research-study/participants/"+PERSON;
@@ -98,7 +98,7 @@ test("strict bridge URLs, prefilled code and redirect protection",async()=>{
 
  assert.equal(validPrefill(url(CODE),CODE),true);
  assert.equal(validPrefill("https://docs.google.com/forms/d/e/x/viewform?entry.123=wrong",CODE),false);
- await assert.rejects(queryBridge(config,CODE,async()=>({status:302,headers:{get:()=>"https://evil.test/"}})),/Invalid Forms bridge redirect/);
+ await assert.rejects(queryBridge(config,CODE,async()=>({status:302,headers:{get:()=>"https://evil.test/"}})),/verification: redirect/);
  let n=0;const result=await queryBridge(config,CODE,async(target,opts)=>{
   if(++n===1)return {status:302,headers:{get:()=>"https://script.googleusercontent.com/macros/echo?test=1"}};
   assert.equal(opts.method,"GET");assert.equal(opts.body,undefined);
@@ -113,4 +113,28 @@ test("student Home includes voluntary bypass and no client-controlled completion
  assert.match(html,/research-home-invitation\.mjs/);
  assert.match(source,/data\.state==="completed"/);
  assert.doesNotMatch(source,/localStorage\.setItem/);
+});
+
+test("verification diagnostics distinguish Google login, rejected key/form, and unexpected reply without disclosing data",async()=>{
+ const cases=[
+  [{status:302,headers:{get:()=>"https://accounts.google.com/signin"}},/requires a sign-in/],
+  [{ok:false,status:403},/requires a sign-in/],
+  [{ok:true,json:async()=>({ok:false})},/same project/],
+  [{ok:true,json:async()=>{throw Error("private raw body");}},/did not return a bridge response/],
+  [{ok:true,json:async()=>({ok:true,completed:false,url:"https://evil.test/"})},/invalid completion response/]
+ ];
+ for(const [reply,expected] of cases){
+  await assert.rejects(queryBridge(config,CODE,async()=>reply),error=>{
+   const message=bridgeFailureMessage(error);
+   assert.match(message,expected);assert.doesNotMatch(message,/private raw body|evil\.test/);return true;
+  });
+ }
+});
+test("research setup reports result near save, preserves masked key on error, and ignores repeat school-ready",()=>{
+ const source=readFileSync("js/school-admin/research-home-setup.mjs","utf8");
+ const html=readFileSync("school-admin.html","utf8");
+ assert.match(html,/data-research-result hidden role="status"/);
+ assert.match(source,/Your entered key is still masked/);
+ assert.match(source,/finally\{if\(current\(id\)\)lock\(false\);\}/);
+ assert.match(source,/if\(schoolId===d.schoolId&&uid===auth.currentUser\?\.uid\)return/);
 });
