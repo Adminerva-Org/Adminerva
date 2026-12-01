@@ -257,6 +257,8 @@ exports.schoolAnalytics=onCall(callOptions,safeCallable(createSchoolAnalyticsSer
 const {createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch}=require("./pilot-studio-research.js");
 exports.schoolPilotResearch=onCall(callOptions,safeCallable(createPilotStudioResearchService({db,FieldValue,Timestamp})));
 exports.platformPilotResearchOverview=onCall(callOptions,safeCallable(request=>platformPilotResearchOverview({db,request})));
+const {createSchoolResearchInvitationService}=require("./school-research-invitation.js");
+exports.schoolResearchInvitation=onCall({...callOptions,timeoutSeconds:25},safeCallable(createSchoolResearchInvitationService({db})));
 const {createSchoolPracticeAnalyticsService}=require("./school-practice-analytics.js");
 exports.schoolPracticeAnalytics=onCall(callOptions,safeCallable(createSchoolPracticeAnalyticsService({db})));
 const {createSchoolPracticePackService}=require("./school-practice-packs.js");
