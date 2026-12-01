@@ -8,7 +8,7 @@ const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function validatedConfig(c,now){
   if(!c||c.enabled!==true||c.authorizationConfirmed!==true||
      !Number.isFinite(c.startsAt)||!Number.isFinite(c.endsAt)||now<c.startsAt||now>=c.endsAt||
-     !ID.test(c.studyId||"")||c.studyId==="home_invitation"||!ID.test(c.waveId||"")||
+     typeof c.studyId!=="string"||!ID.test(c.studyId)||c.studyId==="home_invitation"||typeof c.waveId!=="string"||!ID.test(c.waveId)||
      !Array.isArray(c.offeringIds)||!c.offeringIds.length||c.offeringIds.length>40||
      c.offeringIds.some(id=>typeof id!=="string"||!ID.test(id))||
      typeof c.bridgeSecret!=="string"||! /^[a-f0-9]{64}$/i.test(c.bridgeSecret))return null;
@@ -25,8 +25,16 @@ function validPrefill(value,code){
   }catch{return false;}
 }
 async function queryBridge(config,code,fetcher){
-  const response=await fetcher(config.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({secret:config.bridgeSecret,code}),signal:AbortSignal.timeout(7000),redirect:"follow"});
+  const signal=AbortSignal.timeout(7000);
+  let response=await fetcher(config.bridgeUrl,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({secret:config.bridgeSecret,code}),signal,redirect:"manual"});
+  // ContentService redirects its result to a Google-hosted one-time URL. Never
+  // forward the secret/body to a redirect target or follow an arbitrary host.
+  if(response.status===302||response.status===303){
+    const target=new URL(response.headers.get("location"));
+    if(target.origin!=="https://script.googleusercontent.com"||target.username||target.password)throw Error("Invalid Forms bridge redirect");
+    response=await fetcher(target.href,{method:"GET",signal,redirect:"error"});
+  }
   if(!response.ok)throw Error("Research bridge unavailable");
   const result=await response.json();
   if(result.ok!==true||typeof result.completed!=="boolean"||!validPrefill(result.url,code))throw Error("Research bridge response invalid");
@@ -77,7 +85,7 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     if(!config)return {state:"inactive"};
     const member=(await db.doc(root+"memberships/"+ctx.uid).get()).data();
     const personId=member?.personId;
-    if(member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("student")||!ID.test(personId||""))
+    if(member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("student")||typeof personId!=="string"||!ID.test(personId))
       return {state:"inactive"};
     const [personSnap,enrollments]=await Promise.all([
       db.doc(root+"people/"+personId).get(),
