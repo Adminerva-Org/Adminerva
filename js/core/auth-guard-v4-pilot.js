@@ -282,6 +282,7 @@ async function checkAccess(user){
   const navigation = document.getElementById("adminerva-nav");
   if(navigation){
     navigation.dataset.verifiedRole=activeRole;
+    navigation.dataset.verifiedStudentSchools=JSON.stringify((access.v4Schools||[]).filter(s=>s.platformOverride!==true&&s.roles?.includes("student")).map(s=>s.schoolId));
     navigation.dataset.accountEmail=accountEmail;
     navigation.dataset.platformAdmin=String(Boolean(access.platformAdmin));
     navigation.dataset.schoolAdmin=String(Boolean(access.schoolAdmin||(

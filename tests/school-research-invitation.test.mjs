@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {readFileSync} from "node:fs";
+const require=createRequire(import.meta.url);
+const {createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge}=require("../functions/school-research-invitation.js");
+const SCHOOL="research-school",ROOT="schools/"+SCHOOL+"/",UID="student-1",PERSON="person-1",OFFERING="java-11-a",NOW=Date.UTC(2026,11,2),CODE="ADM-1234ABCD";
+const config={enabled:true,authorizationConfirmed:true,studyId:"research-study",waveId:"initial",startsAt:NOW-1,endsAt:NOW+86400000,offeringIds:[OFFERING],bridgeUrl:"https://script.google.com/macros/s/example/exec",bridgeSecret:"a".repeat(64)};
+const participant=ROOT+"research_studies/research-study/participants/"+PERSON;
+const request=(action,extra={},uid=UID)=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{schoolId:SCHOOL,action,...extra}});
+const url=code=>"https://docs.google.com/forms/d/e/example/viewform?usp=pp_url&entry.123="+code;
+function fixture(){
+ const records=new Map([
+  ["platform_schools/"+SCHOOL,{state:"active"}],
+  [ROOT+"memberships/"+UID,{schoolId:SCHOOL,status:"active",roles:["student"],personId:PERSON}],
+  [ROOT+"memberships/admin-1",{schoolId:SCHOOL,status:"active",roles:["school_admin"]}],
+  [ROOT+"people/"+PERSON,{schoolId:SCHOOL,kind:"student",status:"active",authUid:UID}],
+  [ROOT+"enrollments/e1",{schoolId:SCHOOL,personId:PERSON,status:"active",offeringId:OFFERING}],
+  [ROOT+"course_offerings/"+OFFERING,{schoolId:SCHOOL,status:"active"}],
+  [ROOT+"research_studies/home_invitation",{...config}]
+ ]);
+ const snapshot=path=>({exists:records.has(path),data:()=>records.get(path)});
+ const set=(path,value,options)=>records.set(path,options?.merge?{...records.get(path),...value}:value);
+ const db={doc(path){return {path,get:async()=>snapshot(path),set:async(v,o)=>set(path,v,o)};},
+  collection(path){return {where:(field,op,value)=>({limit:n=>({get:async()=>{
+   const docs=[...records].filter(([k,v])=>k.startsWith(path+"/")&&k.split("/").length===path.split("/").length+1&&v[field]===value).slice(0,n).map(([k])=>snapshot(k));return {size:docs.length,docs};
+  }})})};},
+  runTransaction:async cb=>cb({get:async ref=>snapshot(ref.path),create:(ref,v)=>{assert.equal(records.has(ref.path),false);set(ref.path,v);},set:(ref,v,o)=>set(ref.path,v,o)})
+ };
+ let completed=false,broken=false,calls=0;
+ const fetcher=async(target,opts)=>{
+  calls++;assert.equal(target,config.bridgeUrl);const input=JSON.parse(opts.body);
+  assert.equal(input.secret,config.bridgeSecret);assert.match(input.code,/^ADM-[A-F0-9]{8}$/);
+  if(broken)throw Error("unavailable");
+  return {ok:true,json:async()=>({ok:true,completed,url:url(input.code),rawAnswers:["not returned"]})};
+ };
+ return {records,api:createSchoolResearchInvitationService({db,now:()=>NOW,makeCode:()=>CODE,fetcher}),
+  complete:()=>{completed=true;},breakBridge:()=>{broken=true;},calls:()=>calls};
+}
+test("school-scoped eligibility, optional code creation and confirmed completion",async()=>{
+ const f=fixture();
+ assert.deepEqual(await f.api(request("status")),{state:"invited"});
+ assert.equal(f.records.has(participant),false);
+ assert.equal(f.calls(),0);
+ assert.deepEqual(await f.api(request("open")),{state:"invited",url:url(CODE),code:CODE});
+ assert.equal(f.records.get(participant).code,CODE);
+ assert.equal(f.records.get(ROOT+"research_studies/research-study/codes/"+CODE).personId,PERSON);
+ assert.deepEqual(await f.api(request("status")),{state:"invited"});
+ assert.equal((await f.api(request("open"))).code,CODE);
+ f.complete();
+ assert.deepEqual(await f.api(request("status")),{state:"completed"});
+ assert.equal(Object.keys(f.records.get(participant)).includes("rawAnswers"),false);
+});
+test("dismissal is not consent or completion and never needs an issued code",async()=>{
+ const f=fixture();
+ assert.deepEqual(await f.api(request("dismiss")),{state:"dismissed"});
+ assert.deepEqual(await f.api(request("status")),{state:"dismissed"});
+ assert.equal(f.records.get(participant).code,undefined);
+ assert.deepEqual(await f.api(request("reopen")),{state:"invited"});
+ assert.deepEqual(await f.api(request("status")),{state:"invited"});
+ assert.equal(f.calls(),0);
+});
+test("other schools, expired studies and noneligible learners cannot claim a code",async()=>{
+ const f=fixture();
+ await assert.rejects(f.api(request("open",{schoolId:"other-school"})),/access to this school/);
+ await assert.rejects(f.api(request("open",{code:"ADM-AAAAAAAA"})),/Invalid research invitation request/);
+ f.records.get(ROOT+"enrollments/e1").offeringId="different-class";
+ assert.deepEqual(await f.api(request("open")),{state:"inactive"});
+ f.records.get(ROOT+"enrollments/e1").offeringId=OFFERING;
+ f.records.get(ROOT+"research_studies/home_invitation").endsAt=NOW;
+ assert.deepEqual(await f.api(request("status")),{state:"inactive"});
+ assert.equal(f.records.has(participant),false);
+});
+test("bridge failure never falsely reports completion",async()=>{
+ const f=fixture();
+ await f.api(request("open"));f.breakBridge();
+ assert.deepEqual(await f.api(request("status")),{state:"unavailable"});
+});
+test("school administrator verifies bridge and classes, secrets never return",async()=>{
+ const f=fixture();
+ await assert.rejects(f.api(request("set_config",config)),/not granted/);
+ const result=await f.api(request("set_config",config,"admin-1"));
+ assert.equal(result.config.enabled,true);
+ assert.equal(result.config.bridgeConfigured,true);
+ assert.equal("bridgeSecret" in result.config,false);
+ assert.equal("bridgeUrl" in (await f.api(request("get_config",{},"admin-1"))).config,false);
+ await assert.rejects(f.api(request("set_config",{...config,offeringIds:["missing"]},"admin-1")),/Every selected class/);
+ await f.api(request("set_config",{enabled:false},"admin-1"));
+ assert.deepEqual(await f.api(request("status")),{state:"inactive"});
+});
+test("strict bridge URLs, prefilled code and redirect protection",async()=>{
+ assert.equal(validatedConfig({...config,bridgeUrl:"https://evil.test/macros/s/x/exec"},NOW),null);
+ const workspace="https://script.google.com/a/macros/school.example.edu.ph/s/deployment_123/exec";
+ assert.equal(validatedConfig({...config,bridgeUrl:workspace},NOW).bridgeUrl,workspace);
+ for(const bridgeUrl of [workspace+"?x=1",workspace+"#secret",workspace.replace("script.google.com","script.google.com.evil.test"),workspace.replace("school.example.edu.ph","../other"),workspace.replace("/exec","/dev"),workspace.replace("https://","https://user@")]){
+  assert.equal(validatedConfig({...config,bridgeUrl},NOW),null,bridgeUrl);
+ }
+
+ assert.equal(validPrefill(url(CODE),CODE),true);
+ assert.equal(validPrefill("https://docs.google.com/forms/d/e/x/viewform?entry.123=wrong",CODE),false);
+ await assert.rejects(queryBridge(config,CODE,async()=>({status:302,headers:{get:()=>"https://evil.test/"}})),/Invalid Forms bridge redirect/);
+ let n=0;const result=await queryBridge(config,CODE,async(target,opts)=>{
+  if(++n===1)return {status:302,headers:{get:()=>"https://script.googleusercontent.com/macros/echo?test=1"}};
+  assert.equal(opts.method,"GET");assert.equal(opts.body,undefined);
+  return {ok:true,json:async()=>({ok:true,completed:true,url:url(CODE)})};
+ });
+ assert.deepEqual(result,{completed:true,url:url(CODE)});
+});
+test("student Home includes voluntary bypass and no client-controlled completion",()=>{
+ const html=readFileSync("student-home.html","utf8"),source=readFileSync("js/core/research-home-invitation.mjs","utf8");
+ assert.match(html,/Continue to regular Home/);
+ assert.match(html,/Participation is voluntary/);
+ assert.match(html,/research-home-invitation\.mjs/);
+ assert.match(source,/data\.state==="completed"/);
+ assert.doesNotMatch(source,/localStorage\.setItem/);
+});

@@ -155,15 +155,16 @@ if(home&&nav){
   function scheduleLoad(force=false){
     if(idleSummaryTimer){clearTimeout(idleSummaryTimer);idleSummaryTimer=null;}
     if(force){void load(true);return;}
-    if(document.hidden)return;
+    if(document.hidden||home.hidden)return;
     idleSummaryTimer=setTimeout(()=>{
       idleSummaryTimer=null;
-      if(document.hidden)return;
+      if(document.hidden||home.hidden)return;
       void load();
     },role==='teacher'?650:120);
   }
   summary.querySelector('button').addEventListener('click',()=>scheduleLoad(true));
   document.addEventListener('adminerva:role-ready',()=>scheduleLoad());
+  document.addEventListener("adminerva:student-home-visible",()=>scheduleLoad());
   onAuthStateChanged(auth,user=>{
     if(!user||readyUid&&readyUid!==user.uid){generation++;loading=false;readyUid='';lastLoaded=0;summary.hidden=true;links.replaceChildren();}
     scheduleLoad();

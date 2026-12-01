@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="css/home-experience.css?v=1.0.0"><link rel="stylesheet" href="css/home-activity.css?v=20261121-2"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=20261121-admin-flow1">
-<link rel="stylesheet" href="css/experience-mode.css?v=20261201-operations-compact1"></head>
+<link rel="stylesheet" href="css/experience-mode.css?v=20261201-operations-compact1"><style>#school-research-setup[hidden],#school-research-setup form[hidden]{display:none!important}</style></head>
 <body id="pageBody" class="hidden bg-slate-50 text-slate-900 min-h-screen">
 <div id="adminerva-nav" data-module="admin" data-page="overview"></div>
 <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-5 sm:py-6 space-y-4" data-home-experience="admin">
@@ -193,14 +193,37 @@
       <div class="p-5 text-sm text-slate-500">Loading Class Record state…</div>
     </div><button id="adminRecordMore" type="button" hidden class="av-btn m-4">Show more Class Records</button>
   </section>
+  <details id="school-research-setup" hidden class="av-panel p-4 sm:p-5">
+  <summary class="font-extrabold cursor-pointer">Research invitation</summary>
+  <p data-research-status class="text-sm mt-3" role="status" aria-live="polite">Select a school first.</p>
+  <button data-research-load type="button" class="av-btn mt-3">Open research settings</button>
+  <form hidden class="mt-4 space-y-4" autocomplete="off">
+    <p class="text-sm">Temporarily show an optional survey instead of the regular Student Home for selected classes. Students can decline or continue to coursework at any time.</p>
+    <div class="grid sm:grid-cols-2 gap-3">
+      <label class="text-sm font-bold">Study identifier<input required data-research-study class="block w-full border rounded p-2 mt-1" maxlength="128"></label>
+      <label class="text-sm font-bold">Survey wave<input required data-research-wave class="block w-full border rounded p-2 mt-1" maxlength="128"></label>
+      <label class="text-sm font-bold">Start (local time)<input required type="datetime-local" data-research-start class="block w-full border rounded p-2 mt-1"></label>
+      <label class="text-sm font-bold">End (local time)<input required type="datetime-local" data-research-end class="block w-full border rounded p-2 mt-1"></label>
+    </div>
+    <fieldset><legend class="font-bold text-sm">Eligible active classes</legend>
+      <div data-research-classes class="max-h-64 overflow-auto border rounded-lg mt-2"></div>
+    </fieldset>
+    <p data-research-bridge-note class="text-sm"></p>
+    <label class="text-sm font-bold block">Private Apps Script web app URL<input data-research-url type="url" class="block w-full border rounded p-2 mt-1" autocomplete="off"></label>
+    <label class="text-sm font-bold block">Private bridge key<input data-research-secret type="password" maxlength="64" class="block w-full border rounded p-2 mt-1" autocomplete="new-password"></label>
+    <label class="flex items-start gap-2 text-sm"><input type="checkbox" data-research-confirm required class="mt-1"><span>I confirm the school-authorized study, eligible classes, approved consent arrangements (including minors), validated questionnaire and private data-handling arrangements. Participation is voluntary.</span></label>
+    <div class="flex flex-wrap gap-3"><button data-research-save type="submit" class="av-primary-button">Verify &amp; schedule invitation</button><button data-research-disable type="button" class="av-btn">Disable invitation</button></div>
+  </form>
+</details>
   <div data-admin-home-editorial></div>
 </main>
 <script defer src="js/core/release-footer.js?v=998a21d2d890"></script>
-<script src="js/core/adminerva-loader.js?v=998a21d2d890"></script>
+<script src="js/core/adminerva-loader.js?v=20261201-stable1"></script>
 <script defer src="js/core/adminerva-nav.js?v=998a21d2d890"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=998a21d2d890"></script>
+<script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-research1"></script>
 <script type="module" src="js/school-admin/dashboard.mjs?v=20261121-pr215-merge1"></script>
-<script type="module" src="js/core/home-motion.mjs?v=20261130-motion1"></script>
+<script type="module" src="js/core/home-motion.mjs?v=20261201-stable1"></script>
 <script type="module" src="js/core/home-experience.mjs?v=1.0.0"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 <script type="module" src="js/core/home-content.mjs?v=20261130-states1"></script><script type="module" src="js/core/experience-mode.mjs?v=20261130-motion1"></script></body>
