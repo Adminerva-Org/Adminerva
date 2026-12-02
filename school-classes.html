@@ -187,6 +187,7 @@
       <form id="csSectionMoveForm" class="mt-4 grid gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
         <label class="text-sm font-bold">Destination section<select id="csSectionMoveTarget" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></select></label>
         <label class="text-sm font-bold">Reason<input id="csSectionMoveReason" required minlength="12" maxlength="140" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+        <label id="csSectionMoveReturnWrap" class="text-xs text-slate-700" hidden><input id="csSectionMoveReturn" type="checkbox"> Allow return only to enrollments ended by a verified section move.</label>
         <p id="csSectionMovePreview" class="text-xs text-slate-700">Select students and a destination.</p>
         <button id="csSectionMoveSubmit" type="submit" class="rounded-lg bg-blue-700 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-50" disabled>Move selected students</button>
       </form>
@@ -220,7 +221,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-section-mobility1"></script>
+<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-section-mobility2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
