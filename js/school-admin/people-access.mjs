@@ -18,7 +18,6 @@ const TAB_STATE_KEY="Adminerva_people_access_active_tab";
 const directoryParams=new URL(location.href).searchParams;
 const requestedPersonId=String(directoryParams.get("personId")||"");
 const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
-const requestedMove=directoryParams.get("action")==="move";
 function schoolLink(route,personId,action){
   const url=new URL(route,location.href);
   if(picker?.scope?.current?.schoolId)url.searchParams.set("schoolId",picker.scope.current.schoolId);
@@ -59,7 +58,7 @@ async function loadSelectedTab(name){
 function setTab(name,{remember=true}={}) {
   if(name==="classes"&&canonicalClassMode){
     if(get("pa-person-detail-dialog")?.open)get("pa-person-detail-dialog").close();
-    location.href="school-classes.html";return;
+    location.href=schoolLink("school-classes.html");return;
   }
   const target=tabNames.has(name)?name:"overview";
   for(const button of document.querySelectorAll("[data-tab]")){
@@ -89,6 +88,7 @@ directoryTabs.forEach(button=>{
 document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
   button.addEventListener("click",()=>{
     const tab=button.dataset.paOpenTab;
+    if(button.closest("#pa-person-detail-dialog"))get("pa-person-detail-dialog").close();
     setTab(tab);
     const target=button.dataset.paFocus?get(button.dataset.paFocus):null;
     requestAnimationFrame(()=>{
@@ -111,7 +111,7 @@ const picker=createTenantSchoolPicker({
   onBeforeChange:async()=>{
     if(pendingWrite)throw new Error("Finish saving before switching schools.");
     schoolReady=false;++peopleRun;peopleReloadQueued=false;clearTimeout(peopleSearchTimer);clearTimeout(recoverySearchTimer);++recoverySearchRun;recoveryPreview=null;recoveryCanonicalPersonId=null;++workloadRun;++rosterRun;++inviteRun;++staffSearchRun;++detailRun;++academicRun;++membershipRun;workload=null;resetWorkload();
-    linkedStaffById=new Map();legacyPlacementReview=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
+    linkedStaffById=new Map();legacyPlacementReview=null;directoryPlacementCatalog=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
     get("pa-reconcile-results")?.replaceChildren();for(const id of ["pa-reconcile-integrity","pa-reconcile-attention","pa-reconcile-review","pa-reconcile-total"]){if(get(id))get(id).textContent="—";}if(get("pa-reconcile-status"))get("pa-reconcile-status").textContent="Loading school relationship checks…";
     get("pa-more").hidden=true;
   },
@@ -126,7 +126,7 @@ const picker=createTenantSchoolPicker({
     if(classTab)classTab.hidden=canonicalClassMode;
     if(classPanel&&canonicalClassMode)classPanel.hidden=true;
     if(canonicalClassMode&&activeTab()==="classes"){
-      location.replace("school-classes.html");return;
+      location.replace(schoolLink("school-classes.html"));return;
     }
     const studentInvite=get("pa-invite-role-student"),inviteForm=get("pa-create-invite");
     if(studentInvite){
@@ -155,7 +155,7 @@ const picker=createTenantSchoolPicker({
       ?'For this canonical school, roster import prepares identity records only. Complete official academic placement in <a href="school-enrollment.html" style="font-weight:800;text-decoration:underline">Enrollment &amp; Registration</a>.'
       :"Section values from the roster are hints only. After the people import is committed, review each matched section, choose the exact active course offering, and explicitly enroll the listed students.";
     workspace.hidden=false;schoolReady=true;
-    if(requestedPersonId&&requestedPersonSchoolId===null){
+    if(requestedPersonId&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
       requestedPersonSchoolId=scope.current.schoolId;
       setTab("people",{remember:false});
       void openPersonDetail({personId:requestedPersonId,displayName:"Student record"});
@@ -1597,7 +1597,7 @@ function renderDetailPlacementState(){
   }
   form.hidden=false;
   if(!legacy.length){
-    box.hidden=true;endButton.hidden=false;endReason.parentElement.hidden=false;endReason.value="";
+    box.hidden=true;endButton.hidden=false;endReason.parentElement.hidden=false;get("pa-detail-placement-end-note").hidden=false;endReason.value="";
     return;
   }
   const sectionIds=[...new Set(legacy.map(row=>row.sectionId).filter(Boolean))],
