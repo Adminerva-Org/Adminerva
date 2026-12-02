@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="css/home-experience.css?v=1.0.0"><link rel="stylesheet" href="css/home-activity.css?v=20261121-2"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=20261121-admin-flow1">
-<link rel="stylesheet" href="css/experience-mode.css?v=20261201-operations-compact1"><style>#school-research-setup[hidden],#school-research-setup form[hidden],#school-research-setup [data-research-result][hidden]{display:none!important}#school-research-setup input[type=checkbox]{width:1rem!important;height:1rem!important;min-width:1rem;flex:0 0 1rem}#school-research-setup label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:.6rem;text-align:left}#school-research-setup [data-research-result][data-state=error]{color:#991b1b;border-color:#fca5a5;background:#fef2f2}#school-research-setup [data-research-result][data-state=success]{color:#166534;border-color:#86efac;background:#f0fdf4}</style></head>
+<link rel="stylesheet" href="css/experience-mode.css?v=20261201-operations-compact1"><link rel="stylesheet" href="css/research-invitation.css?v=20261202-access1"></head>
 <body id="pageBody" class="hidden bg-slate-50 text-slate-900 min-h-screen">
 <div id="adminerva-nav" data-module="admin" data-page="overview"></div>
 <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-5 sm:py-6 space-y-4" data-home-experience="admin">
@@ -213,7 +213,7 @@
     <label class="text-sm font-bold block">Private bridge key<input data-research-secret type="password" maxlength="64" class="block w-full border rounded p-2 mt-1" autocomplete="new-password"></label>
     <label class="flex items-start gap-2 text-sm"><input type="checkbox" data-research-confirm required class="mt-1"><span>I confirm the school-authorized study, eligible classes, approved consent arrangements (including minors), validated questionnaire and private data-handling arrangements. Participation is voluntary.</span></label>
     <p data-research-result hidden role="status" aria-live="polite" class="text-sm font-bold rounded-lg border p-3"></p>
-    <div class="flex flex-wrap gap-3"><button data-research-save type="submit" class="av-primary-button">Verify &amp; schedule invitation</button><button data-research-disable type="button" class="av-btn">Disable invitation</button></div>
+    <div class="research-actions"><button data-research-save type="submit" class="av-primary-button">Verify &amp; schedule invitation</button><button data-research-disable type="button" class="av-btn">Disable invitation</button></div>
   </form>
 </details>
   <div data-admin-home-editorial></div>
@@ -222,7 +222,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
+<script type="module" src="js/school-admin/research-home-setup.mjs?v=20261202-access1"></script>
 <script type="module" src="js/school-admin/dashboard.mjs?v=20261121-pr215-merge1"></script>
 <script type="module" src="js/core/home-motion.mjs?v=20261201-stable1"></script>
 <script type="module" src="js/core/home-experience.mjs?v=1.0.0"></script>
