@@ -275,7 +275,7 @@ function renderSectionStudents(){
   });
   const info=make("span","min-w-0 break-words");info.append(make("strong","block text-sm",row.name),make("span","block text-xs text-slate-600",[row.studentNumber,row.blocker||(!row.accountLinked?"No linked account":"Account linked")].filter(Boolean).join(" · ")));
   label.append(check,info);li.append(label);
-  const profile=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Open student");profile.href=personRoute(row.personId);li.append(profile);host.append(li);
+  const profile=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Open student");profile.href=personRoute(row.personId);profile.addEventListener("click",event=>{if(sectionWriting)event.preventDefault();});li.append(profile);host.append(li);
  }
  updateSectionMovePreview();
 }
@@ -291,7 +291,7 @@ async function loadSectionRoster(){
   const result=await scoped("section_placement_roster",scope);
   if(turn!==sectionRun||!el("csSectionRosterDialog").open)return;
   if(result.sectionId!==scope.sectionId||result.yearId!==scope.yearId||result.termId!==scope.termId)throw Error("Roster context changed. Refresh and retry.");
-  sectionRoster=result;el("csSectionRosterMeta").textContent=[result.name,result.yearName,result.termName,result.mode==="canonical"?"Official registration":"Compatibility placement"].join(" · ");
+  sectionRoster=result;el("csSectionMoveReturnWrap").hidden=result.mode!=="compatibility";el("csSectionMoveReturn").checked=false;el("csSectionRosterMeta").textContent=[result.name,result.yearName,result.termName,result.mode==="canonical"?"Official registration":"Compatibility placement"].join(" · ");
   const target=el("csSectionMoveTarget");target.replaceChildren(new Option("Choose a destination",""));
   for(const row of result.destinations||[])target.add(new Option(row.name+" · "+row.courseCount+" classes",row.sectionId));
   el("csSectionRosterContent").hidden=false;renderSectionStudents();
@@ -317,6 +317,7 @@ async function moveSectionStudents(event){
  const roster=sectionRoster,students=sectionMoveSelection(),target=roster.destinations.find(row=>row.sectionId===el("csSectionMoveTarget").value),reason=el("csSectionMoveReason").value.trim();
  if(!students.length||students.length>SECTION_BATCH_LIMIT||!target||reason.length<12||reason.length>140)return;
  if(!confirm("Move "+students.length+" selected student(s) from "+roster.name+" to "+target.name+"? Each student's move is atomic. Some may fail independently; review the results before retrying."))return;
+ const allowReturn=roster.mode==="compatibility"&&el("csSectionMoveReturn").checked;
  const lease=picker.scope.lease(),results=el("csSectionMoveResults");results.replaceChildren();
  sectionWriting=true;const controls=[...el("csSectionRosterDialog").querySelectorAll("input,select,button")],disabled=controls.map(node=>node.disabled);
  controls.forEach(node=>node.disabled=true);
@@ -331,7 +332,7 @@ async function moveSectionStudents(event){
       expectedRevision:row.expectedRevision,sectionId:target.sectionId,reason,...(mode?{platformMode:mode}:{})});
      picker.scope.assertLease(lease);
     }else await scoped("move_student_section_placement",{personId:row.personId,sourceSectionId:roster.sectionId,sectionId:target.sectionId,
-      yearId:roster.yearId,termId:roster.termId,enrollments:row.enrollments,reason});
+      yearId:roster.yearId,termId:roster.termId,enrollments:row.enrollments,reason,allowReturn});
     moved++;results.append(make("p","text-sm font-bold text-emerald-800",row.name+" — moved"));
    }catch(error){
     unconfirmed++;results.append(make("p","text-sm text-rose-800",row.name+" — not confirmed: "+(error?.message||"Review current placement.")));
@@ -798,7 +799,7 @@ picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBefor
   if(el("csSectionRosterDialog").open)el("csSectionRosterDialog").close();clearSectionRoster();sectionScope=null;
   ++epoch;focusedTeacherUid="";model={teachers:[],offerings:[],advisories:[],schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
 },onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist")void loadOverview();else say("School Administrator access is required.",true);}});
-window.addEventListener("beforeunload",event=>{if(scheduleDirty){event.preventDefault();event.returnValue="";}});
+window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting){event.preventDefault();event.returnValue="";}});
 setView(view,{replace:true});renderSummary();renderDetail();
 await auth.authStateReady();
 try{const state=await picker.load();if(!auth.currentUser)say("Sign in with a verified School Administrator account.",true);else if(state?.state==="choose_school")say("Choose the school whose classes you want to manage.");}
