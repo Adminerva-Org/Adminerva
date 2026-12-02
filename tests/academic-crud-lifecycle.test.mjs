@@ -302,3 +302,44 @@ test("section catalog coverage includes sections without configured classes and 
   runInNewContext('"use strict";\n'+block+"\nrenderSections([]);",{el:id=>id==="csList"?host:values[id],teacherMap:()=>new Map(),model,make,button:(text,handler)=>make("button","",text),empty:text=>make("div","",text),adminLink:route=>route});
   const cards=host.children[0].children;assert.equal(cards.length,1);assert.ok(cards[0].children.some(node=>node.text==="Section A"));assert.ok(cards[0].children.some(node=>node.text==="No subject classes in this scope"));
 });
+
+
+test("bulk class assignment reuses the section transaction and preserves historical and primary authority",()=>{
+  const source=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+  const ui=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const start=source.indexOf('if(input.action==="assign_teacher_section")'),end=source.indexOf('if(input.action==="bulk_assign_teachers")',start);
+  const block=source.slice(start,end);
+  assert.match(block,/await checkWriteAuthority\(tx\)/);
+  assert.match(block,/doc\.data\(\)\.yearId!==yearId\|\|doc\.data\(\)\.termId!==termId/);
+  assert.match(block,/revisions\.get\(doc\.id\)/);
+  assert.match(block,/await ensureTeacherScheduleAvailable\(tx,teacherUid,offeringId\)/);
+  assert.match(block,/const primary=!active\.length&&!offering\.data\(\)\.primaryTeacherUid/);
+  assert.match(block,/status:"history_exists"/);
+  assert.doesNotMatch(block,/tx\.delete\(/);
+  assert.match(ui,/TEACHER_BATCH_LIMIT=20/);
+  assert.match(ui,/scoped\("assign_teacher_section"/);
+  assert.match(ui,/reviewedOfferings:rows\.map/);
+  assert.match(ui,/notAttempted=selected\.length-processed-rows\.length/);
+});
+
+test("multi-section offering selection excludes existing and archived records and uses exact period scope",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  const ui=readFileSync(new URL("../js/school-admin/academic-configuration.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../school-academic-configuration.html",import.meta.url),"utf8");
+  const block=ui.slice(ui.indexOf("function offeringBatchCandidates()"),ui.indexOf("function renderOfferingBatch()"));
+  const fields={programId:{value:"p"},yearId:{value:"y"},termId:{value:"t"},subjectId:{value:"math"}};
+  const nodes={"ac-offering-form":{elements:fields},"ac-batch-search":{value:""}};
+  const sections=[{id:"a",name:"A",programId:"p"},{id:"b",name:"B",programId:"p"},{id:"c",name:"C",programId:"p"},{id:"other",name:"Other",programId:"other"}];
+  const terms=[{id:"t",yearId:"y",programId:"p"}];
+  const offerings=[{programId:"p",yearId:"y",termId:"t",subjectId:"math",sectionId:"a",status:"active"},
+    {programId:"p",yearId:"y",termId:"t",subjectId:"math",sectionId:"b",status:"archived"}];
+  const evaluate=(complete=true)=>runInNewContext(block+"\nofferingBatchCandidates().map(row=>[row.section.id,row.existing?.status||null]);",
+    {el:id=>nodes[id],batchCatalogComplete:complete,terms,sections,offerings});
+  assert.deepEqual(JSON.parse(JSON.stringify(evaluate())),[["a","active"],["b","archived"],["c",null]]);
+  assert.equal(evaluate(false).length,0);
+  fields.yearId.value="wrong";assert.equal(evaluate().length,0);
+  assert.match(ui,/OFFERING_BATCH_LIMIT=15/);
+  assert.match(ui,/scoped\("create_offering",\{\.\.\.common,sectionId:section\.id\}\)/);
+  assert.match(ui,/notAttempted=eligible\.length-index-1/);
+  assert.match(html,/<div id="ac-batch-sections" hidden/);
+});
