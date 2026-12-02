@@ -26,7 +26,11 @@ has("functions/index.js",'const pushTypes=new Set(["assessment","submission","gr
 assert.ok(!existsSync("js/core/workspace-return.mjs"),"legacy workspace-return module should stay retired");
 has("js/core/public-home-routing.mjs","roleHome(role)");
 has("index.html","js/core/public-home-routing.mjs");
-has("guest-home.html","js/core/public-home-routing.mjs");
+lacks("guest-home.html","js/core/public-home-routing.mjs");
+has("js/core/public-home-routing.mjs","target.pathname!==location.pathname");
+has("js/guests/guest.mjs","workspaceHome(access)");
+has("js/guests/guest.mjs","staff-session-v4-pilot.mjs");
+has("js/core/auth-guard-v4-pilot.js",'roleHome("guest")+"?access=unconfirmed"');
 has("js/core/auth-guard.js",'roleHome(actualRole)');
 has("js/core/auth-guard-v4-pilot.js",'roleHome(actualRole)');
 matches("assessment-studio.html",/js\/core\/auth-guard-v4-pilot\.js\?v=[^"'<>]+/);

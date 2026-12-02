@@ -80,6 +80,44 @@ test('authenticated public-root routing uses canonical role Home, not last-works
   assert.ok(page.includes('js/core/public-home-routing.mjs'));
   assert.doesNotMatch(page,/workspace-return\.mjs|data-workspace-return|Return to my workspace/);
   assert.match(routing,/roleHome/);
-  assert.match(routing,/location\.replace\(home\|\|"login\.html\?continue=1"\)/);
+  assert.match(routing,/new URL\(home\|\|"login\.html\?continue=1",location\.href\)/);
+  assert.match(routing,/target\.pathname!==location\.pathname/);
   assert.doesNotMatch(routing,/cachedWorkspaceDestination|Adminerva_last_workspace_/);
+});
+
+
+test('Explore owns its verified admission and never auto-bounces after protected access recovery',async()=>{
+  const [page,guest,guard]=await Promise.all([text('guest-home.html'),text('js/guests/guest.mjs'),text('js/core/auth-guard-v4-pilot.js')]);
+  assert.doesNotMatch(page,/public-home-routing\.mjs/);
+  assert.match(guest,/staff-session-v4-pilot\.mjs/);
+  assert.match(guest,/workspaceHome\(access\)/);
+  assert.match(guest,/version!==generation\|\|auth\.currentUser\?\.uid!==user\.uid/);
+  assert.match(guest,/destination!=="guest-home\.html"/);
+  assert.match(guest,/!new URLSearchParams\(location\.search\)\.has\("access"\)/);
+  assert.match(guard,/roleHome\("guest"\)\+"\?access=unconfirmed"/);
+});
+
+test('cached guest role does not reload the current Explore document',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  const source=(await text('js/core/public-home-routing.mjs')).replace(/^import .*;$/gm,'');
+  const {roleHome}=await import('../js/core/session-destination-v4-pilot.mjs');
+  for(const [path,role,expected] of [
+    ['guest-home.html','guest',[]],['guest-home.html?access=unconfirmed','guest',[]],
+    ['index.html','guest',['guest-home.html']],['index.html','student',['student-home.html']],
+    ['index.html','',['login.html?continue=1']]
+  ]){
+    const href='https://example.test/Adminerva/'+path,url=new URL(href),visits=[];
+    runInNewContext(source,{auth:{},roleHome,URL,localStorage:{getItem:()=>role},location:{href,pathname:url.pathname,replace:target=>visits.push(target.replace('https://example.test/Adminerva/',''))},onAuthStateChanged:(_auth,callback)=>{callback({uid:'synthetic'});callback({uid:'synthetic'});}});
+    assert.deepEqual(visits,expected,path+' '+role);
+  }
+});
+
+test('verified V4-only memberships resolve to their canonical Home without legacy rows',async()=>{
+  const {workspaceHome}=await import('../js/core/session-destination-v4-pilot.mjs');
+  assert.equal(workspaceHome({schoolStudent:true,students:[]}), 'student-home.html');
+  assert.equal(workspaceHome({schoolRegistrar:true,students:[]}), 'school-enrollment.html');
+  assert.equal(workspaceHome({schoolTeacher:true,students:[]}), 'teacher-home.html');
+  assert.equal(workspaceHome({schoolAdmin:true,students:[]}), 'school-admin.html');
+  assert.equal(workspaceHome({platformAdmin:true,students:[]}), 'owner-schools.html');
+  assert.equal(workspaceHome({students:[]}), 'guest-home.html');
 });

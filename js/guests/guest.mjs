@@ -2,7 +2,6 @@ import {auth,db} from "../core/firebase-core.js?v=1.3.0";
 import {clearConnectionPreferences} from "../core/connection-cache.mjs?v=1.3.0";
 import {signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {doc,getDoc,onSnapshot,updateDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
-import {resolveAccountAccess} from "../core/staff-session.mjs?v=1.3.0";
 import {ensureGuestRequest} from "../core/admission-service.mjs?v=1.3.0";
 import {admissionDestination,guestStorageKey} from "../core/admission-model.mjs?v=1.3.0";
 import {COURSES} from "../student/practice-courses.mjs?v=1.3.0";
@@ -67,10 +66,25 @@ async function publicHome(){
     field("guest-identity").textContent=user?"Signed in as "+(user.displayName||user.email||"your account"):"No account needed for public learning tools.";
     if(!user?.emailVerified){status("Explore freely. Sign in with your verified school email when you need class access.");return;}
     try{
-      const access=await resolveAccountAccess(user);if(version!==generation||auth.currentUser?.uid!==user.uid)return;
-      if(access.staffLookupUnavailable)throw Error("School access is temporarily unavailable.");
-      const destination=admissionDestination(access);
-      if(destination!=="guest-home.html"){field("guest-approved").href=destination;field("guest-approved").hidden=false;status("Your school workspace is ready. Public learning tools remain available above.");return;}
+      // Explore uses the same verified V4 admission and canonical Home contract as login.
+      // Keep the legacy resolver for the separate guest-tool paths below.
+      const [{resolveAccountAccess:resolveVerifiedAccess},{workspaceHome}]=await Promise.all([
+        import("../core/staff-session-v4-pilot.mjs?v=20261121-registrar1"),
+        import("../core/session-destination-v4-pilot.mjs?v=20261121-registrar1")
+      ]);
+      const access=await resolveVerifiedAccess(user);if(version!==generation||auth.currentUser?.uid!==user.uid)return;
+      const verifiedSchool=Boolean(access.platformAdmin||access.schoolAdmin||access.schoolRegistrar||access.schoolTeacher||access.schoolStudent);
+      if(access.staffLookupUnavailable&&!verifiedSchool)throw Error("School access is temporarily unavailable.");
+      const destination=workspaceHome(access);
+      if(destination!=="guest-home.html"){
+        field("guest-approved").href=destination;field("guest-approved").hidden=false;
+        status("Your school workspace is ready. Open it below if you were returned here.");
+        // A protected guard may have just returned us after an unconfirmed access check.
+        // Leave an explicit recovery link rather than automatically bouncing between pages.
+        if(!new URLSearchParams(location.search).has("access")&&new URL(destination,location.href).pathname!==location.pathname)location.replace(destination);
+        return;
+      }
+      if(access.v4MembershipLookupAvailable===false)throw Error("School membership could not be confirmed.");
       field("guest-account-request").hidden=false;
       const ref=doc(db,"account_requests",user.uid);
       stop=onSnapshot(ref,snapshot=>{
@@ -98,6 +112,7 @@ else try{
   currentUid=user.uid;
   onAuthStateChanged(auth,next=>{if(next?.uid!==currentUid){allowed=false;location.replace("login.html?error=account-changed");}});
   field("guest-identity").textContent=(user.displayName||"Guest")+" · "+user.email;
+  const {resolveAccountAccess}=await import("../core/staff-session.mjs?v=1.3.0");
   const access=await resolveAccountAccess(user),destination=admissionDestination(access);
   if(destination!=="guest-home.html"){location.replace(destination);}
   else{
