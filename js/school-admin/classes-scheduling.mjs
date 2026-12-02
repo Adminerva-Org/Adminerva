@@ -407,7 +407,8 @@ async function loadPopulation(yearId,termId,{dialog=false}={}){
   if(result.yearId!==yearId||result.termId!==termId||!Array.isArray(result.sections))throw Error("Population context changed.");
   model.population=result;
   if(dialog&&activeSectionRun===sectionRun&&sectionRoster?.termId===termId&&sectionRoster.yearId===yearId){renderSectionDestinations();updateSectionMovePreview();sectionStatus(result.mode==="canonical"?"Official registration counts loaded.":"Derived placement counts loaded; conflicts require review.");}
-  if(!dialog){if(el("csTermFilter").value===termId&&view==="sections")renderList();say(result.mode==="canonical"?"Official registration counts loaded.":"Derived placement counts loaded; conflicts require review.");}
+  if(el("csTermFilter").value===termId&&view==="sections")renderList();
+  if(!dialog)say(result.mode==="canonical"?"Official registration counts loaded.":"Derived placement counts loaded; conflicts require review.");
  }catch(error){if(run===populationRun){if(dialog&&activeSectionRun===sectionRun)sectionStatus(error?.message||"Population comparison unavailable.",true);else if(!dialog)say(error?.message||"Population comparison unavailable.",true);}}
  finally{if(run===populationRun){populationLoading=false;el("csPopulationLoad").disabled=false;el("csSectionPopulationLoad").disabled=false;}}
 }
@@ -430,16 +431,17 @@ function visibleSectionStudents(){
 }
 function updateSectionMovePreview(){
  const selected=sectionMoveSelection(),target=sectionRoster?.destinations?.find(row=>row.sectionId===el("csSectionMoveTarget").value);
- el("csSectionRosterCount").textContent=(sectionRoster?.students?.length||0)+" students"+(sectionSelecting?" · "+selected.length+" selected":"");
+ const count=sectionRoster?.students?.length||0,unverified=sectionRoster?.mode==="compatibility"&&!sectionRoster.courseCount;
+ el("csSectionRosterCount").textContent=(unverified?"Population unverified":count+" students"+(sectionRoster?.plannedCapacity?" / "+sectionRoster.plannedCapacity+" planned":""))+(sectionSelecting?" · "+selected.length+" selected":"");
  el("csSectionSelectionTools").hidden=!sectionSelecting;
  el("csSectionMoveForm").hidden=!sectionSelecting||(!selected.length&&!sectionWriting);
  el("csSectionSelectMode").textContent=sectionSelecting?"Cancel selection":"Move students";
  el("csSectionSelectMode").disabled=sectionWriting||!sectionRoster?.destinations?.length||!(sectionRoster?.students||[]).some(row=>!row.blocker);
  el("csSectionRosterClear").disabled=sectionWriting||!selected.length;
  const pop=model.population?.yearId===sectionRoster?.yearId&&model.population?.termId===sectionRoster?.termId?model.population?.sections.find(row=>row.sectionId===target?.sectionId):null;
- const sourcePop=model.population?.sections?.find(row=>row.sectionId===sectionRoster?.sectionId);
+ const sourcePop=model.population?.yearId===sectionRoster?.yearId&&model.population?.termId===sectionRoster?.termId?model.population?.sections?.find(row=>row.sectionId===sectionRoster?.sectionId):null;
  const projected=Number.isInteger(pop?.population)&&!pop.reviewCount&&!sourcePop?.reviewCount?pop.population+selected.length:null,capacity=pop?.plannedCapacity??target?.plannedCapacity;
- const estimate=projected!==null?" Projected population: "+projected+(capacity?" / "+capacity+" planned":"")+(capacity&&projected>capacity?" (over capacity target).":"."):pop?.reviewCount||sourcePop?.reviewCount?" Placement conflicts prevent a reliable projection.":capacity?" Capacity target: "+capacity+"; load populations to estimate occupancy.":"";
+ const estimate=projected!==null?" Estimated population: "+projected+(capacity?" / "+capacity+" planned":"")+(capacity&&projected>capacity?" (over capacity target).":"."):pop?.reviewCount||sourcePop?.reviewCount?" Placement conflicts prevent a reliable projection.":capacity?" Capacity target: "+capacity+"; load populations to estimate occupancy.":"";
  el("csSectionMovePreview").textContent=target&&selected.length?selected.length+" student(s) → "+target.name+" · "+target.courseCount+" destination classes. Historical work is retained."+estimate:"Select students and a destination.";
  el("csSectionMoveSubmit").disabled=sectionWriting||!selected.length||!target||el("csSectionMoveReason").value.trim().length<12;
 }
