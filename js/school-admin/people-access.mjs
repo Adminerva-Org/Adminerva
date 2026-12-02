@@ -1030,29 +1030,17 @@ get("pa-activate-staff-form").addEventListener("submit",event=>{
 
   });
 });
-async function loadMemberships(){
-  const run=++membershipRun;
-  const result=await perform("list_memberships");
-  if(run!==membershipRun||!schoolReady)return;
-  const host=get("pa-membership-list");host.replaceChildren();
-  for(const member of result.members||[]){
-    const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
-    const info=document.createElement("div");
-    const name=document.createElement("strong");name.textContent=member.displayName||"Verified school account";
-    const detail=document.createElement("p");detail.className="pa-muted";
-    detail.textContent=member.roles.join(", ")+" · "+member.status+" · account "+member.uid.slice(0,9);
-    info.append(name,detail);row.append(info);
-    if(!member.roles.includes("school_admin")&&member.uid!==picker.scope.current?.uid&&
-      ["active","suspended"].includes(member.status)){
-      const restoring=member.status==="suspended";
-      const button=document.createElement("button");button.type="button";button.className="pa-action";
-      button.style.background=restoring?"#166534":"#9a3412";
-      button.textContent=restoring?"Restore access":"Suspend access";
-      button.addEventListener("click",()=>{
+function canManageMembership(member){
+  return Boolean(member?.uid&&Array.isArray(member.roles)&&!member.roles.includes("school_admin")&&
+    member.uid!==picker.scope.current?.uid&&["active","suspended"].includes(member.status));
+}
+function openMembershipChange(member,personId=null){
+  if(pendingWrite||!schoolReady||!canManageMembership(member))return;
+  const restoring=member.status==="suspended";
         accessChange={
           targetUid:member.uid,action:restoring?"restore_access":"suspend_access",
           name:member.displayName||member.uid.slice(0,9),
-          expectedRevision:Number(member.revision)||1
+          expectedRevision:Number(member.revision)||1,expectedPersonId:personId||null
         };
         get("pa-suspension-title").textContent=restoring?"Restore school access":"Suspend school access";
         get("pa-suspension-member").textContent=accessChange.name;
@@ -1065,7 +1053,26 @@ async function loadMemberships(){
         confirmButton.style.background=restoring?"#166534":"#9a3412";
         get("pa-suspension-form").reset();
         get("pa-suspension-dialog").showModal();
-      });
+
+}
+async function loadMemberships(){
+  const run=++membershipRun;
+  const result=await perform("list_memberships");
+  if(run!==membershipRun||!schoolReady)return;
+  const host=get("pa-membership-list");host.replaceChildren();
+  for(const member of result.members||[]){
+    const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
+    const info=document.createElement("div");
+    const name=document.createElement("strong");name.textContent=member.displayName||"Verified school account";
+    const detail=document.createElement("p");detail.className="pa-muted";
+    detail.textContent=member.roles.join(", ")+" · "+member.status+" · account "+member.uid.slice(0,9);
+    info.append(name,detail);row.append(info);
+    if(canManageMembership(member)){
+      const restoring=member.status==="suspended";
+      const button=document.createElement("button");button.type="button";button.className="pa-action";
+      button.style.background=restoring?"#166534":"#9a3412";
+      button.textContent=restoring?"Restore access":"Suspend access";
+      button.addEventListener("click",()=>openMembershipChange(member));
       row.append(button);
     }
     host.append(row);
@@ -1088,11 +1095,13 @@ get("pa-suspension-form").addEventListener("submit",event=>{
     "Restore this account for the current school after its linked identity is revalidated?":
     "Suspend this account for the current school? Existing grades and evidence will be preserved."))return;
   void submitForm(form,change.action,{
-    targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason
+    targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason,
+    ...(change.expectedPersonId?{expectedPersonId:change.expectedPersonId}:{})
   }).then(result=>{
     if(!result)return;
     get("pa-suspension-dialog").close();accessChange=null;
-
+    if(change.expectedPersonId&&get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===change.expectedPersonId)
+      void openPersonDetail(currentDetailPerson,{notice:restoring?"School access restored.":"School access suspended."});
   });
 });
 function reconciliationTabLabel(tab){
@@ -1216,6 +1225,8 @@ get("pa-person-dialog-form").addEventListener("submit",event=>{
   void submitForm(form,action,details).then(result=>{
     if(!result)return;
     personChange=null;get("pa-person-dialog").close();
+    if(get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===person.personId)
+      void openPersonDetail(currentDetailPerson,{notice:mode==="edit"?"Profile saved.":mode==="archive"?"Person archived.":"Person restored."});
   });
 });
 
@@ -1264,8 +1275,13 @@ function renderPersonInvitations(items){
     host.append(row);
   }
 }
-async function openPersonDetail(person){
-  const run=++detailRun,dialog=get("pa-person-detail-dialog");
+async function openPersonDetail(person,{notice=""}={}){
+  if(pendingWrite)return;
+  const run=++detailRun,dialog=get("pa-person-detail-dialog"),body=get("pa-person-detail-body");
+  currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;
+  clearTimeout(recoverySearchTimer);++recoverySearchRun;
+  body.hidden=true;get("pa-person-detail-notice").textContent=notice;
+  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card"])get(id).open=false;
   get("pa-person-detail-title").textContent=person.displayName;
   get("pa-person-detail-meta").textContent="Loading school-scoped identity and academic context…";
   get("pa-person-detail-access").textContent="—";
@@ -1276,6 +1292,15 @@ async function openPersonDetail(person){
     const result=await perform("get_person",{personId:person.personId});
     if(!dialog.open||run!==detailRun||!schoolReady)return;
     const p=result.person;currentDetailPerson=p;
+    const edit=get("pa-person-detail-edit"),lifecycle=get("pa-person-detail-lifecycle"),access=get("pa-person-detail-access-action");
+    edit.hidden=p.status!=="active";edit.onclick=()=>{if(!pendingWrite&&currentDetailPerson?.personId===p.personId)openPersonDialog(p,"edit");};
+    lifecycle.hidden=!["active","archived"].includes(p.status);lifecycle.textContent=p.status==="archived"?"Restore person":"Archive person";
+    lifecycle.style.background=p.status==="archived"?"#166534":"#475569";
+    lifecycle.onclick=()=>{if(!pendingWrite&&currentDetailPerson?.personId===p.personId)openPersonDialog(p,p.status==="archived"?"restore":"archive");};
+    const member=result.membership;
+    access.hidden=!canManageMembership(member);access.textContent=member?.status==="suspended"?"Restore access":"Suspend access";
+    access.style.background=member?.status==="suspended"?"#166534":"#9a3412";
+    access.onclick=()=>{if(currentDetailPerson?.personId===p.personId)openMembershipChange({...member,displayName:p.displayName},p.personId);};
     get("pa-person-detail-title").textContent=p.displayName;
     get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+
       (p.accountLinked?" · verified account linked":" · no account linked");
@@ -1291,7 +1316,9 @@ async function openPersonDetail(person){
       recordsAction.href=schoolLink("school-student-records.html",p.personId);
       recordsAction.style.display="inline-flex";
     }else{
-      classesAction.hidden=false;classesAction.textContent=p.kind==="student"?"Enrollment relationships":"Teaching & classes";
+      classesAction.hidden=p.kind!=="staff"||!member?.uid||!member.roles.includes("teacher");
+      classesAction.textContent="Teaching & adviser assignments";
+      if(!classesAction.hidden){const route="school-classes.html?view=teachers&teacherUid="+encodeURIComponent(member.uid);classesAction.href=schoolLink(route); }
       enrollmentAction.style.display="none";
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
       if(p.kind==="student")recordsAction.href=schoolLink("school-student-records.html",p.personId);
@@ -1330,10 +1357,13 @@ async function openPersonDetail(person){
       get("pa-legacy-identity-link").disabled=true;
     }
     const placementCard=get("pa-detail-placement-card");
-    placementCard.hidden=p.kind!=="student"||standardEnrollmentMode;
+    placementCard.hidden=p.kind!=="student"||p.status!=="active"||standardEnrollmentMode;
     legacyPlacementReview=null;
     if(!placementCard.hidden){
-      await loadPlacementCatalog();
+      try{await loadPlacementCatalog();}catch(error){
+        if(!dialog.open||run!==detailRun)return;
+        placementCard.hidden=true;get("pa-person-detail-notice").textContent="Placement options could not load. Reopen this student to retry; other controls remain available.";
+      }
       if(!dialog.open||run!==detailRun)return;
       const placementForm=get("pa-detail-placement-form");
       placementForm.elements.personId.value=p.personId;
@@ -1345,19 +1375,29 @@ async function openPersonDetail(person){
         get("pa-detail-placement-status").textContent=error?.message||"Current placement could not be checked.";
       }
       if(!dialog.open||run!==detailRun)return;
-      renderDetailPlacementState();
-      updateDetailPlacementPicker();
+      if(!placementCard.hidden){renderDetailPlacementState();updateDetailPlacementPicker();}
     }
 
     renderPersonInvitations(result.invitations);
-    renderDetailList(get("pa-person-detail-links"),result.relationships,item=>
-      detailRow(item.kind==="enrollment"?"Enrollment":"Teaching assignment",
-        item.offeringId+" · "+item.status+" · revision "+item.revision),
-      "No enrollment or teaching assignment records");
+    const activeRelations=(result.relationships||[]).filter(item=>item.status==="active");
+    const historyRelations=(result.relationships||[]).filter(item=>item.status!=="active");
+    let offerings=[];
+    if(activeRelations.length){try{offerings=(await loadPlacementCatalog()).offerings||[];}catch{}}
+    if(!dialog.open||run!==detailRun||!schoolReady)return;
+    const host=get("pa-person-detail-links");
+    renderDetailList(host,activeRelations,item=>{
+      const course=offerings.find(row=>row.offeringId===item.offeringId),line=document.createElement("div");
+      const label=course?[course.subjectName,course.sectionName,course.termName,course.yearName].filter(Boolean).join(" · "):"Active class";
+      line.append(detailRow(item.kind==="enrollment"?"Enrollment":"Teaching assignment",label));
+      if(item.offeringId){const link=document.createElement("a");link.className="pa-action";link.textContent="Open class";link.href=schoolLink("school-classes.html?offeringId="+encodeURIComponent(item.offeringId)+"&panel="+(p.kind==="student"?"roster":"team"));line.append(link);}
+      return line;
+    },"No active class relationships");
+    if(historyRelations.length){const history=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("div");summary.textContent=historyRelations.length+" historical class relationship(s)";history.append(summary,list);renderDetailList(list,historyRelations,item=>detailRow(item.kind==="enrollment"?"Enrollment":"Teaching assignment",item.status+" · "+item.offeringId),"No history");host.append(history);}
     renderDetailList(get("pa-person-detail-audit"),result.audit,item=>
       detailRow(item.action,(item.reason?item.reason+" · ":"")+
         (item.createdAt?new Date(item.createdAt).toLocaleString():"time unavailable")),
       "No recent person audit entries");
+    body.hidden=false;
   }catch(error){
     if(dialog.open&&run===detailRun&&schoolReady)get("pa-person-detail-meta").textContent=error?.message||"Person details are unavailable.";
   }
@@ -1733,9 +1773,11 @@ get("pa-invitation-lifecycle-form").addEventListener("submit",event=>{
   }).catch(error=>say(error?.message||"The invitation was not revoked."))
     .finally(()=>{pendingWrite=false;button.disabled=false;});
 });
-get("pa-person-detail-close").addEventListener("click",()=>{
-  recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;clearTimeout(recoverySearchTimer);
-  get("pa-person-detail-dialog").close();
+get("pa-person-detail-close").addEventListener("click",()=>{if(!pendingWrite)get("pa-person-detail-dialog").close();});
+get("pa-person-detail-dialog").addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
+get("pa-person-detail-dialog").addEventListener("close",()=>{
+  ++detailRun;++recoverySearchRun;currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;clearTimeout(recoverySearchTimer);
+  get("pa-person-detail-body").hidden=true;
 });
 
 function directoryFilters(){
@@ -1841,7 +1883,7 @@ get("pa-person-search").addEventListener("change",()=>{after=null;void loadPeopl
 async function submitForm(form,action,details) {
   if(pendingWrite)return null;
   const button=form.querySelector('button[type="submit"]');
-  pendingWrite=true;button.disabled=true;say("Saving within your verified school…");
+  pendingWrite=true;button.disabled=true;form.querySelector("[data-save-error]")?.remove();say("Saving within your verified school…");
   try {
     const result=await perform(action,details);
     form.reset();
@@ -1872,7 +1914,8 @@ async function submitForm(form,action,details) {
       :[loadOverview(),...(["activate_linked_staff","suspend_access","restore_access"].includes(action)?[loadAcademics(),loadMemberships()]:[])]);
     if(refreshes.some(item=>item.status==="rejected"))say("Change saved successfully. Some school data could not refresh; reopen the affected tab or refresh the page.");
     return result;
-  }catch(error){say(error.message||"This change was not saved.");return null;}
+  }catch(error){const message=error.message||"This change was not saved.";say(message);
+    let note=form.querySelector("[data-save-error]");if(!note){note=document.createElement("p");note.dataset.saveError="";note.className="pa-muted";note.setAttribute("role","alert");form.append(note);}note.textContent=message;return null;}
   finally{pendingWrite=false;button.disabled=false;}
 }
 get("pa-add-person").addEventListener("submit",event=>{
