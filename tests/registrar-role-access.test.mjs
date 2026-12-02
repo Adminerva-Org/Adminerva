@@ -104,3 +104,16 @@ test("school administrators see one grouped operational navigation and exact stu
   }
  }finally{globalThis.location=previousLocation;globalThis.sessionStorage=previousStorage;}
 });
+
+
+test("school admin routes remain accessible with or without an additional teaching role",()=>{
+  const adminOnly=guard.slice(guard.indexOf('if(actualRole==="schooladmin"'),guard.indexOf('if(actualRole==="registrar"'));
+  const registrarOnly=guard.slice(guard.indexOf('if(actualRole==="registrar"'),guard.indexOf('if(actualRole==="platformowner"'));
+  const adminGate=guard.split("\n").find(line=>line.includes("school-pilot|people-access|school-classes"));
+  for(const route of ["school-classes","school-profile","school-attendance"]){
+    assert.ok(adminGate.includes(route));
+    assert.ok(adminOnly.includes(route));
+    assert.ok(!registrarOnly.includes(route));
+  }
+  assert.match(guard,/\.\.\.\(access\.schoolAdmin\?\["school-classes\.html","school-profile\.html","school-attendance\.html","school-student-records\.html"\]:\[\]\)/);
+});
