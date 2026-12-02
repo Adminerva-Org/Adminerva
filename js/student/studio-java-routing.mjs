@@ -27,8 +27,20 @@ export function ordinaryJavaAccess({runnerReady=false,guest=false,assessmentId="
       !Number.isFinite(verifiedExamSession.at)||now-verifiedExamSession.at>10000||now<verifiedExamSession.at)
     return deny("Waiting for verification of this open practical exam session.");
   }
-  if(verifiedAssessment.personalizedTask?.enabled===true||verifiedAssessment.assessmentMode==="personalized"||projectAssessment?.personalized===true||assessmentContext?.personalized===true)return deny("Personalized assignments require the existing runtime.");
-  if(assessmentContext&&["loading","unavailable"].includes(assessmentContext.status))return deny("Assessment instructions are not ready.");
+  const personalized=verifiedAssessment.personalizedTask?.enabled===true||verifiedAssessment.assessmentMode==="personalized"||projectAssessment?.personalized===true||assessmentContext?.personalized===true;
+  if(personalized){
+   // The already-issued variant stays in Studio; only Java source/entry are sent to the isolated runner.
+   if(assessmentContext?.assessmentId!==assessmentId||assessmentContext.status!=="ready"||
+      assessmentContext.personalized!==true||assessmentContext.readOnly!==false||
+      typeof assessmentContext.variantId!=="string"||!assessmentContext.variantId.trim()||
+      !Number.isSafeInteger(Number(assessmentContext.attempt))||Number(assessmentContext.attempt)<1)
+    return deny("Waiting for your assigned editable task version.");
+   if(projectAssessment?.assessmentId!==assessmentId||projectAssessment.personalized!==true||
+      projectAssessment.variantId!==assessmentContext.variantId||
+      Number(projectAssessment.attempt)!==Number(assessmentContext.attempt))
+    return deny("Waiting for the project to match your assigned task version.");
+  }
+  if(assessmentContext&&["loading","unavailable","waiting_for_teacher"].includes(assessmentContext.status))return deny("Assessment instructions are not ready.");
  }
  return {enabled:true,reason:""};
 }
