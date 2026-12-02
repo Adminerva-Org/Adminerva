@@ -774,64 +774,17 @@ function createSchoolEnrollmentService({db}){
         applicationRef=current.applicationId?
           db.doc(root+"enrollment_applications/"+checkId(current.applicationId,"Application ID",128)):null;
 
-      const [section,year,program,term,offeringSnap,enrollmentSnap]=await Promise.all([
-        sectionRef.get(),yearRef.get(),programRef.get(),termRef.get(),
-        db.collection(root+"course_offerings").limit(250).get(),
-        db.collection(root+"enrollments").where("personId","==",personId).limit(251).get()
-      ]);
-      for(const [record,label] of [[section,"section"],[year,"academic year"],[program,"program"],[term,"academic period"]]){
-        if(!record.exists||record.data().schoolId!==ctx.schoolId||record.data().status!=="active")
-          deny("failed-precondition","The selected "+label+" is not active in this school.");
-      }
-      if(section.data().programId!==programId)
-        deny("failed-precondition","Choose a section in the registration's current program.");
-      if(term.data().yearId!==yearId||term.data().programId!==programId)
-        deny("failed-precondition","The registration's academic period no longer matches its program and school year.");
-      const currentGrade=String(current.gradeLevel||"").trim().toLowerCase(),
-        targetGrade=String(section.data().gradeLevel||"").trim().toLowerCase();
-      if(currentGrade&&targetGrade&&currentGrade!==targetGrade)
-        deny("failed-precondition","Section correction is limited to the same grade level. Use a new registration workflow for a grade-level or academic-period change.");
-      if(enrollmentSnap.size===251)
-        deny("resource-exhausted","This student has too many enrollment records for a safe section change.");
-
-      const targetOfferings=offeringSnap.docs.filter(doc=>{
-        const row=doc.data();
-        return row.schoolId===ctx.schoolId&&row.status==="active"&&
-          row.yearId===yearId&&row.programId===programId&&row.termId===termId&&
-          row.sectionId===sectionId&&row.rosterMode!=="selective";
-      });
-      if(!targetOfferings.length)
-        deny("failed-precondition","The target section has no active automatic-roster classes in this academic period.");
-      if(targetOfferings.length>60)
-        deny("resource-exhausted","The target section has too many classes for one placement change.");
-
-      const currentCandidates=enrollmentSnap.docs.filter(doc=>{
-        const row=doc.data();
-        return row.schoolId===ctx.schoolId&&row.personId===personId&&row.status==="active"&&
-          row.yearId===yearId&&row.termId===termId&&row.sectionId===current.sectionId;
-      });
-      const candidateOfferingIds=[...new Set(currentCandidates.map(doc=>doc.data().offeringId).filter(Boolean))];
-      const candidateOfferings=await Promise.all(candidateOfferingIds.map(id=>
-        db.doc(root+"course_offerings/"+checkId(id,"Course offering ID",330)).get()));
-      const candidateOfferingMap=new Map(candidateOfferings.filter(doc=>doc.exists).map(doc=>[doc.id,doc.data()]));
-      const currentOfficial=currentCandidates.filter(doc=>{
-        const row=doc.data(),offering=candidateOfferingMap.get(row.offeringId);
-        return registrationOwnsEnrollment(registrationId,row,
-          offering&&offering.schoolId===ctx.schoolId?offering:null);
-      });
-
-      const currentEnrollmentRefs=currentOfficial.map(doc=>doc.ref),
-        targetOfferingRefs=targetOfferings.map(doc=>doc.ref),
-        targetEnrollmentRefs=targetOfferings.map(doc=>
-          db.doc(root+"enrollments/"+key(personId,doc.id))),
-        auditRef=db.collection(root+"directory_audit").doc();
+      const auditRef=db.collection(root+"directory_audit").doc();
 
       let result;
       await db.runTransaction(async tx=>{
         await requireCurrentAdmin(tx);
-        const [registration,newRegistration,slot,person,targetSection,currentYear,currentProgram,currentTerm]=await Promise.all([
+        const [registration,newRegistration,slot,person,targetSection,currentYear,currentProgram,currentTerm,registrations,enrollmentSnap,offeringSnap]=await Promise.all([
           tx.get(registrationRef),tx.get(newRegistrationRef),tx.get(slotRef),tx.get(personRef),
-          tx.get(sectionRef),tx.get(yearRef),tx.get(programRef),tx.get(termRef)
+          tx.get(sectionRef),tx.get(yearRef),tx.get(programRef),tx.get(termRef),
+          tx.get(db.collection(root+"student_registrations").where("personId","==",personId).limit(101)),
+          tx.get(db.collection(root+"enrollments").where("personId","==",personId).limit(251)),
+          tx.get(db.collection(root+"course_offerings").where("sectionId","==",sectionId).limit(1001))
         ]);
         if(!registration.exists||registration.data().schoolId!==ctx.schoolId)
           deny("not-found","The student registration was not found.");
@@ -847,7 +800,12 @@ function createSchoolEnrollmentService({db}){
           deny("failed-precondition",newRegistration.data().status==="ended"
             ?"The target section already has ended registration history for this student. Review that history instead of silently reopening it."
             :"The target section already has a registration for this student.");
-        if(slot.exists&&slot.data().status==="active"&&slot.data().registrationId!==registrationId)
+        if(registrations.size===101||enrollmentSnap.size===251||offeringSnap.size===1001)
+          deny("resource-exhausted","This placement exceeds the bounded safe section-change review.");
+        if(registrations.docs.some(doc=>doc.id!==registrationId&&doc.data().schoolId===ctx.schoolId&&doc.data().status==="active"&&doc.data().yearId===yearId&&doc.data().termId===termId))
+          deny("failed-precondition","Another active official registration exists for this academic period.");
+        if(slot.exists&&(slot.data().schoolId!==ctx.schoolId||slot.data().personId!==personId||
+          (slot.data().status==="active"&&slot.data().registrationId!==registrationId)))
           deny("failed-precondition","Another official registration currently owns this academic-period placement.");
         if(!person.exists||person.data().schoolId!==ctx.schoolId||
            person.data().kind!=="student"||person.data().status!=="active")
@@ -859,18 +817,49 @@ function createSchoolEnrollmentService({db}){
         if(targetSection.data().programId!==programId||
            currentTerm.data().yearId!==yearId||currentTerm.data().programId!==programId)
           deny("failed-precondition","The target section no longer matches this academic period.");
+        const sourceGrade=String(data.gradeLevel||"").trim().toLowerCase(),destinationGrade=String(targetSection.data().gradeLevel||"").trim().toLowerCase();
+        if(!sourceGrade||!destinationGrade||sourceGrade!==destinationGrade)
+          deny("failed-precondition","Choose a section in the same verified grade level.");
+        if((data.applicationId||null)!==(current.applicationId||null))
+          deny("failed-precondition","The enrollment application link changed. Refresh before moving the student.");
         const application=applicationRef?await tx.get(applicationRef):null;
         if(application&&(!application.exists||application.data().schoolId!==ctx.schoolId||
            application.data().personId!==personId))
           deny("failed-precondition","The enrollment application link changed. Refresh before moving the student.");
 
-        const oldEnrollments=await Promise.all(currentEnrollmentRefs.map(ref=>tx.get(ref)));
-        const liveTargetOfferings=await Promise.all(targetOfferingRefs.map(ref=>tx.get(ref)));
-        const targetEnrollments=await Promise.all(targetEnrollmentRefs.map(ref=>tx.get(ref)));
-        if(liveTargetOfferings.some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||
-          doc.data().status!=="active"||doc.data().yearId!==yearId||doc.data().programId!==programId||
-          doc.data().termId!==termId||doc.data().sectionId!==sectionId||doc.data().rosterMode==="selective"))
-          deny("failed-precondition","The target section's class roster configuration changed. Refresh before moving the student.");
+        // Derive both source and destination from the live transaction snapshot.
+        // This detects concurrent roster configuration and relationship changes.
+        const liveTargetOfferings=offeringSnap.docs.filter(doc=>{
+          const row=doc.data();return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId&&
+            row.programId===programId&&row.termId===termId&&row.sectionId===sectionId&&row.rosterMode!=="selective";
+        });
+        const targetOfferings=liveTargetOfferings;
+        if(!targetOfferings.length||targetOfferings.length>60)
+          deny("failed-precondition","Choose a section with 1–60 active automatic-roster classes.");
+        const currentCandidates=enrollmentSnap.docs.filter(doc=>doc.data().status==="active"&&doc.data().yearId===yearId&&doc.data().termId===termId);
+        const candidateOfferingIds=[...new Set(currentCandidates.map(doc=>checkId(doc.data().offeringId,"Course offering ID",330)))];
+        const candidateOfferings=await Promise.all(candidateOfferingIds.map(id=>tx.get(db.doc(root+"course_offerings/"+id))));
+        const candidateOfferingMap=new Map(candidateOfferings.filter(doc=>doc.exists).map(doc=>[doc.id,doc.data()]));
+        const oldEnrollments=[];
+        for(const doc of currentCandidates){
+          const row=doc.data(),offering=candidateOfferingMap.get(row.offeringId);
+          if(row.schoolId!==ctx.schoolId||row.personId!==personId||!offering||offering.schoolId!==ctx.schoolId||
+            offering.yearId!==yearId||offering.termId!==termId||offering.sectionId!==row.sectionId||offering.programId!==programId)
+            deny("failed-precondition","An active class relationship has inconsistent placement metadata. Review before moving.");
+          if(offering.rosterMode==="selective"){
+            if(row.registrationId)deny("failed-precondition","A selective class has official registration ownership. Review its history before moving.");
+            continue;
+          }
+          if(row.sectionId!==data.sectionId&&row.sectionId!==sectionId)
+            deny("failed-precondition","An active automatic class belongs to another section. Review placement before moving.");
+          if(row.sectionId===data.sectionId){
+            if(!registrationOwnsEnrollment(registrationId,row,offering))
+              deny("failed-precondition","An active class belongs to another registration. Review its history before moving.");
+            oldEnrollments.push(doc);
+          }else if(doc.id!==key(personId,row.offeringId)||!targetOfferings.some(target=>target.id===row.offeringId))
+            deny("failed-precondition","A target class has an inconsistent enrollment key or is no longer active.");
+        }
+        const targetEnrollments=await Promise.all(targetOfferings.map(doc=>tx.get(db.doc(root+"enrollments/"+key(personId,doc.id)))));
 
         const endedTarget=targetEnrollments.find(doc=>doc.exists&&doc.data().status!=="active");
         if(endedTarget)
