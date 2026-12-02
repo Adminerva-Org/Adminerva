@@ -7,6 +7,7 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../functions/school-studio-submissions.js",import.meta.url),"utf8");
 const SCHOOL="school-one",TASK="assessment-one",OFFERING="course-one",STUDENT="student-one",PERSON="person-one";
 const submissionId=uid=>createHash("sha256").update(JSON.stringify([SCHOOL,TASK,uid])).digest("hex");
+const VARIANT="a".repeat(24),POOL="b".repeat(64);
 const files=[{path:"Main.java",content:"class Main { static void main(String[] args) {} }"}];
 
 function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exam=true,personalized=false,gradeStatus=null,headStatus="submitted",previousGrade=false}={}){
@@ -17,7 +18,7 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
   put("schools/"+SCHOOL+"/assessments/"+TASK,{
     schoolId:SCHOOL,offeringId:OFFERING,submissionSource:"studio",status:"deployed",
     published:true,manualOpenRequired:exam,manualAccessState:locked?"closed":"open",lifecycle:"active",
-    opensAt:{toMillis:()=>0},dueAt:{toMillis:()=>Date.now()+86400000},personalizedTask:{enabled:personalized}
+    opensAt:{toMillis:()=>0},dueAt:{toMillis:()=>Date.now()+86400000},personalizedTask:{enabled:personalized,variantIds:[VARIANT],poolFingerprint:POOL}
   });
   for(const [student,person] of [[STUDENT,PERSON],["student-two","person-two"]]){
     put("schools/"+SCHOOL+"/memberships/"+student,{schoolId:SCHOOL,status:"active",roles:["student"],personId:person});
@@ -26,7 +27,8 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
   }
   if(!missing){
     put(subPath,{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,
-      personId:PERSON,currentVersion:1,projectId:"assessment-project",projectRevision:1,status:headStatus,contentDigest:"valid-digest"});
+      personId:PERSON,currentVersion:1,projectId:"assessment-project",projectRevision:1,status:headStatus,variantId:personalized?VARIANT:"",contentDigest:"valid-digest"});
+    if(personalized)put("schools/"+SCHOOL+"/studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/1",{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,personId:PERSON,attempt:1,variantId:VARIANT,poolFingerprint:POOL,prompt:"Implement this unique assigned Java task.",evaluationNotes:"private criteria"});
     put(subPath+"/versions/1",{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,
       personId:PERSON,version:1,projectId:"assessment-project",sourceLanguage:"java",
       files,artifacts:{assessment:{taskId:TASK,provisionedBy:"assessment-launch"}},
@@ -127,7 +129,7 @@ test("ordinary ungraded Studio resubmission appends a frozen version without cha
   assert.equal(service.records.get(head+"/versions/2").version,2);
   assert.equal(service.records.get(head).currentVersion,2);
 });
-for(const options of [{gradeStatus:"draft"},{gradeStatus:"published"},{gradeStatus:"draft",previousGrade:true},{headStatus:"reviewed"},{personalized:true}]){
+for(const options of [{gradeStatus:"draft"},{gradeStatus:"published"},{gradeStatus:"draft",previousGrade:true},{headStatus:"reviewed"},{personalized:true,gradeStatus:"draft"},{personalized:true,gradeStatus:"published"}]){
   test("submitted Studio evidence is locked: "+JSON.stringify(options),async()=>{
     const service=harness({exam:false,...options});
     assert.equal((await service(statusRequest)).canResubmit,false);
@@ -141,3 +143,7 @@ test("an explicit teacher reopen allows a draft-graded ordinary submission",asyn
 test("manual practical examination retains the original submission policy",async()=>{
   assert.equal((await harness()(statusRequest)).canResubmit,false);
 });
+
+const personalizedSubmit={data:{...submitRequest.data,variantId:VARIANT,variantAttempt:1}};
+test("ungraded personalized resubmission freezes new evidence with the same assigned variant",async()=>{const service=harness({exam:false,personalized:true});const head="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT),assignment="schools/"+SCHOOL+"/studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/";const original=service.records.get(head+"/versions/1"),assigned=service.records.get(assignment+"1");assert.equal((await service(statusRequest)).canResubmit,true);await assert.rejects(service({data:{...personalizedSubmit.data,variantId:"c".repeat(24)}}),/personalized task/i);assert.equal((await service(personalizedSubmit)).version,2);assert.equal(service.records.get(head+"/versions/1"),original);assert.equal(service.records.get(assignment+"1"),assigned);assert.equal(service.records.get(assignment+"2").variantId,VARIANT);assert.equal(service.records.get(assignment+"2").attempt,2);assert.equal(service.records.get(head+"/versions/2").variantPrompt,assigned.prompt);assert.equal((await service(statusRequest)).canResubmit,true);});
+test("personalized same-variant resubmission cannot bypass draft or exam locks",async()=>{for(const options of [{exam:false,gradeStatus:"draft"},{exam:false,gradeStatus:"published"},{exam:false,gradeStatus:"draft",previousGrade:true},{exam:true}]){const service=harness({personalized:true,...options});assert.equal((await service(statusRequest)).canResubmit,false);await assert.rejects(service(personalizedSubmit),/teacher must reopen|examination/i);}});

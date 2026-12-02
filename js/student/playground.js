@@ -11,7 +11,7 @@ import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
-import {ordinaryJavaAccess,preferredJavaRoute,createJavaCloudCircuit,javaCloudFailure} from "./studio-java-routing.mjs?v=5";
+import {ordinaryJavaAccess,preferredJavaRoute,createJavaCloudCircuit,javaCloudFailure} from "./studio-java-routing.mjs?v=6";
 import {terminalHistoryLines,echoBatchInputs,echoLiveInput} from "./studio-terminal-echo.mjs?v=1";
 import {
   collection,
@@ -1917,12 +1917,12 @@ function consoleInputExhausted(errorText){
 }
 
 
-function currentBrowserJavaAccess(){
+function currentBrowserJavaAccess({runnerReady=CHEERPJ_STUDIO_ENABLED}={}){
   const project=projectStudio?.getActiveProject?.(),assessmentId=activeAssessmentId()||examLinkId||"";
   const bound=verifiedLaunchContext?.assessmentId===assessmentId?verifiedLaunchContext:null;
   const context=assessmentId&&assessmentId===examLinkId?window.adminervaStudioAssessmentContext:null;
   return ordinaryJavaAccess({
-    runnerReady:CHEERPJ_STUDIO_ENABLED,guest:guestMode,assessmentId,
+    runnerReady,guest:guestMode,assessmentId,
     examPolicyPending,examRestricted:examSessionClosing||examMonitorPaused,
     verifiedAssessment:bound,assessmentContext:context,projectAssessment:project?.assessment,verifiedExamSession:verifiedBrowserExamSession
   });
@@ -2097,11 +2097,12 @@ async function executeCode(options={}) {
   const boundTask=verifiedLaunchContext,projectBinding=projectStudio?.getActiveProject?.()?.assessment;
   const verifiedPersonalized=boundTask?.assessmentId===activeAssessmentId()&&
     (boundTask?.personalizedTask?.enabled===true||boundTask?.assessmentMode==='personalized'||projectBinding?.personalized===true);
-  // Keep the assigned variant and open-session checks intact for either route.
-  if(currentLang==='java'&&!isJavaDesktopMode()&&javaEngine==='auto'&&verifiedPersonalized&&!browserAccess.enabled&&!studioRuntimeIntegration?.enabled){
+  // Judge0 does not depend on a configured browser runner. Keep the verified task/session checks intact.
+  const taskAccess=verifiedPersonalized?currentBrowserJavaAccess({runnerReady:true}):browserAccess;
+  if(currentLang==='java'&&!isJavaDesktopMode()&&javaEngine==='auto'&&verifiedPersonalized&&!taskAccess.enabled&&!studioRuntimeIntegration?.enabled){
     document.getElementById('consoleTab')?.click();
     const terminal=document.getElementById('consoleOutput');
-    if(terminal)terminal.textContent='Browser Java: '+browserAccess.reason+' Your project is unchanged. Retry Run once the assignment is ready.';
+    if(terminal)terminal.textContent='Java execution: '+taskAccess.reason+' Your project is unchanged. Retry Run once the assignment is ready.';
     updateStudioTerminalStatus('error');return;
   }
   if(currentLang==='java'&&!isJavaDesktopMode()&&!studioRuntimeIntegration?.locked?.()&&preferredJavaRoute({

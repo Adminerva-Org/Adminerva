@@ -96,7 +96,14 @@ function createSchoolStudioAssessmentVariantService({db}){
   if(headData){
     const current=Number(headData.currentVersion)||1;
     if(headData.status==="reopened")attempt=current+1;
-    else {attempt=current;readOnly=["submitted","reviewed"].includes(headData.status);}
+    else {
+      attempt=current;
+      if(headData.status==="submitted"&&task.manualOpenRequired!==true){
+        const grades=await Promise.all(studentAccountUids(person.data(),ctx.uid).map(uid=>
+          db.doc(prefix+"student_grades/"+hash(taskId,uid)).get()));
+        readOnly=grades.some(grade=>grade.exists);
+      }else readOnly=["submitted","reviewed"].includes(headData.status);
+    }
   }
   if(attempt>30)deny("failed-precondition","The Studio revision limit was reached.");
 
@@ -126,7 +133,7 @@ function createSchoolStudioAssessmentVariantService({db}){
     return {personalized:true,taskId,attempt,variantId:data.variantId,prompt:data.prompt,
       createdAt:data.createdAt?.toMillis?.()||null,readOnly};
   }
-  if(readOnly)
+  if(readOnly||headData&&headData.status!=="reopened")
     deny("failed-precondition","The submitted revision has no recorded personalized task.");
 
   const poolRef=db.doc(prefix+"assessment_blueprint_private/"+task.blueprintId+

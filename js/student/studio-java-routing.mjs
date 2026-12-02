@@ -31,10 +31,13 @@ export function ordinaryJavaAccess({runnerReady=false,guest=false,assessmentId="
   if(personalized){
    // The already-issued variant stays in Studio; only Java source/entry are sent to the isolated runner.
    if(assessmentContext?.assessmentId!==assessmentId||assessmentContext.status!=="ready"||
-      assessmentContext.personalized!==true||assessmentContext.readOnly!==false||
+      assessmentContext.personalized!==true||typeof assessmentContext.readOnly!=="boolean"||
       typeof assessmentContext.variantId!=="string"||!assessmentContext.variantId.trim()||
       !Number.isSafeInteger(Number(assessmentContext.attempt))||Number(assessmentContext.attempt)<1)
-    return deny("Waiting for your assigned editable task version.");
+    return deny("Waiting for your verified assigned task version.");
+   // A submitted ordinary task is a reference to its immutable receipt, not a ban on practice execution.
+   // Practical exam submissions retain the existing stricter read-only policy.
+   if(practical&&assessmentContext.readOnly)return deny("This practical exam attempt is submitted. Ask your teacher to reopen it.");
    if(projectAssessment?.assessmentId!==assessmentId||projectAssessment.personalized!==true||
       projectAssessment.variantId!==assessmentContext.variantId||
       Number(projectAssessment.attempt)!==Number(assessmentContext.attempt))
