@@ -153,3 +153,25 @@ test("student placement transfer writes only after live school-admin, catalog an
   assert.match(move,/tx.create\(auditRef,audit\("student_section_placement_moved"/);
   assert.doesNotMatch(move,/tx.delete\(/);
 });
+
+
+test("section cards render separate school years and expose the correct adviser",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("function renderSchedules("));
+  const make=(tag,cls,text="")=>({tag,cls,text,children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];},addEventListener(){},classList:{add(){}}});
+  const host=make("div","");
+  const model={advisories:[{sectionId:"s1",yearId:"y1",teacherUid:"u1",status:"active"},{sectionId:"s1",yearId:"y2",teacherUid:"u2",status:"active"}]};
+  const teachers=new Map([["u1",{name:"First adviser"}],["u2",{name:"Second adviser"}]]);
+  const row=(yearId,yearName,offeringId)=>({sectionId:"s1",sectionName:"Section A",yearId,yearName,offeringId,subjectName:"Mathematics",teacherUids:[]});
+  runInNewContext(block+"\nrenderSections(rows);",{el:()=>host,teacherMap:()=>teachers,model,make,
+    button:(text,handler)=>make("button","",text),empty:text=>make("div","",text),adminLink:route=>route,
+    rows:[row("y1","2026","c1"),row("y2","2027","c2")]});
+  const cards=host.children[0].children;
+  assert.equal(cards.length,2);
+  assert.ok(cards[0].children.some(node=>node.text==="2026 · Adviser: First adviser"));
+  assert.ok(cards[1].children.some(node=>node.text==="2027 · Adviser: Second adviser"));
+  assert.match(source,/filter\(teacher=>!focusedTeacherUid\|\|teacher\.uid===focusedTeacherUid\)/);
+  assert.doesNotMatch(source,/item\.classes\.slice\(0,8\)/);
+  assert.match(source,/personRoute\(row\.personId\)/);
+});
