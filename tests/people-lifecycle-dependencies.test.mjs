@@ -45,3 +45,30 @@ test("both people list paths expose lifecycle revisions",()=>{
   assert.match(listBlock,/revision:Number\(person\.data\(\)\.revision\)\|\|1/);
   assert.match(searchBlock,/revision:Number\(person\.data\(\)\.revision\)\|\|1/);
 });
+
+
+test("contextual membership actions bind the exact reviewed person and account",()=>{
+  const person=source.slice(source.indexOf('if(input.action==="get_person")'),source.indexOf('if(input.action==="search_people")'));
+  assert.match(person,/membership\.data\(\)\.personId===personId/);
+  assert.match(person,/uid:membership\.id/);
+  for(const [action,next] of [["suspend_access","restore_access"],["restore_access","preview_student_account_recovery"]]){
+    const block=source.slice(source.indexOf('if(input.action==="'+action+'"'),source.indexOf('if(input.action==="'+next+'"'));
+    assert.match(block,/await requireCurrentAdmin\(tx\)/);
+    assert.match(block,/expectedPersonId=input\.expectedPersonId==null\?null:id\(input\.expectedPersonId\)/);
+    assert.match(block,/current\.data\(\)\.personId!==expectedPersonId/);
+    assert.match(block,/boundPerson\.data\(\)\.schoolId!==ctx\.schoolId/);
+    assert.match(block,/boundPerson\.data\(\)\.authUid!==targetUid/);
+    assert.ok(block.indexOf('const boundPerson=await tx.get')<block.indexOf('tx.update(targetRef'));
+    assert.match(block,/currentRevision!==expectedRevision/);
+    assert.match(block,/includes\("school_admin"\)/);
+  }
+  const ui=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../people-access.html",import.meta.url),"utf8");
+  assert.match(ui,/openMembershipChange\(\{\.\.\.member,displayName:p\.displayName\},p\.personId\)/);
+  assert.match(ui,/expectedPersonId:change\.expectedPersonId/);
+  assert.match(ui,/body\.hidden=true/);
+  assert.match(ui,/currentDetailPerson=null;legacyPlacementReview=null/);
+  assert.match(ui,/currentDetailPerson\?\.personId===change\.expectedPersonId/);
+  assert.match(html,/<details id="pa-account-recovery-card"/);
+  assert.match(html,/<details id="pa-legacy-identity-card"/);
+});
