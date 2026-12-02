@@ -28,7 +28,7 @@ function createStudioBrowserJavaRollout({db,now=Date.now,probe=payload=>runCompi
    if(ctx.platformOverride||!["pilot","active"].includes(ctx.schoolState)||!ctx.roles.some(r=>["student","teacher"].includes(r)))return {schoolId:ctx.schoolId,enabled:false};
    const row=(await refFor(db,ctx.schoolId).get()).data()||{};
    const enabled=row.enabled===true&&typeof row.confirmationReference==="string"&&row.confirmationReference.length>0;
-   if(input.action==="health")return {schoolId:ctx.schoolId,enabled,...(enabled?await checkJudge0({db,now,probe}):{state:"disabled"})};
+   if(input.action==="health")return {schoolId:ctx.schoolId,enabled,allowGeneralAssessments:row.allowGeneralAssessments===true,...(enabled?await checkJudge0({db,now,probe}):{state:"disabled"})};
    return {schoolId:ctx.schoolId,enabled,allowGeneralAssessments:row.allowGeneralAssessments===true};
   }
   const authority=await platformAuthority({db,request});
