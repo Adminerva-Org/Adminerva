@@ -10,14 +10,23 @@ export function compilerUnavailableStatus(status){
  * Bound academic tasks still require their already verified launch metadata.
  * Browser execution is practice, not trusted grading evidence.
  */
-export function ordinaryJavaAccess({runnerReady=false,guest=false,assessmentId="",examPolicyPending=false,examRestricted=false,verifiedAssessment=null,assessmentContext=null,projectAssessment=null}={}){
+export function ordinaryJavaAccess({runnerReady=false,guest=false,assessmentId="",examPolicyPending=false,examRestricted=false,verifiedAssessment=null,assessmentContext=null,projectAssessment=null,verifiedExamSession=null,now=Date.now()}={}){
  const deny=reason=>({enabled:false,reason});
  if(!runnerReady)return deny("Browser runtime host unavailable.");
  if(guest)return deny("Browser Java is not included in Guest Studio.");
  if(examPolicyPending||examRestricted)return deny("Assessment execution restrictions are active.");
  if(assessmentId||projectAssessment){
   if(!assessmentId||verifiedAssessment?.assessmentId!==assessmentId)return deny("Open the assignment through its existing verified Studio workflow.");
-  if(verifiedAssessment.manualOpenRequired===true||verifiedAssessment.practicalExam===true||Number(verifiedAssessment.manualSessionEpoch||0)>0||Number(projectAssessment?.manualSessionEpoch||0)>0)return deny("Practical examinations require the existing runtime.");
+  const practical=verifiedAssessment.manualOpenRequired===true||verifiedAssessment.practicalExam===true||Number(verifiedAssessment.manualSessionEpoch||0)>0||Number(projectAssessment?.manualSessionEpoch||0)>0||Number(projectAssessment?.sessionEpoch||0)>0;
+  if(practical){
+   const epoch=Number(projectAssessment?.sessionEpoch||0);
+   if(verifiedAssessment.canonicalV4!==true||verifiedAssessment.manualOpenRequired!==true||
+      verifiedAssessment.manualAccessState!=="open"||!Number.isSafeInteger(epoch)||epoch<1||
+      Number(verifiedAssessment.manualSessionEpoch||0)!==epoch||
+      verifiedExamSession?.taskId!==assessmentId||verifiedExamSession.epoch!==epoch||
+      !Number.isFinite(verifiedExamSession.at)||now-verifiedExamSession.at>10000||now<verifiedExamSession.at)
+    return deny("Waiting for verification of this open practical exam session.");
+  }
   if(verifiedAssessment.personalizedTask?.enabled===true||verifiedAssessment.assessmentMode==="personalized"||projectAssessment?.personalized===true||assessmentContext?.personalized===true)return deny("Personalized assignments require the existing runtime.");
   if(assessmentContext&&["loading","unavailable"].includes(assessmentContext.status))return deny("Assessment instructions are not ready.");
  }
@@ -57,4 +66,11 @@ export function createJudge0Availability({fetcher=(...args)=>fetch(...args),now=
   return pending;
  }
  return {check,markUnavailable};
+}
+
+// Choose before sending any student code; never replay a submitted batch job.
+export function preferredJavaRoute({eligible=false,engine="auto",managedRuntime=false,terminalContinuation=false}={}){
+ if(terminalContinuation||!eligible)return "existing";
+ if(engine==="cheerpj")return "cheerpj";
+ return engine==="auto"&&!managedRuntime?"cheerpj":"existing";
 }
