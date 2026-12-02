@@ -12,7 +12,7 @@ function fixture(record){
  ${section}
  return {queueDelayed,flushPending,scheduleFlush,throttleDelay,state:()=>({pending:[...pending],blockedUntil,flushing}),switchAccount:()=>{epoch++;enabled=false;pending=[];}};
  `)(record,auth,navigator,{now:()=>time},(fn,ms)=>{timers.set(++seq,{fn,ms});return seq;});
- return {...run,advance:ms=>time+=ms,timers};
+ return {...run,advance:ms=>time+=ms,timers,online:value=>navigator.onLine=value};
 }
 test("one in-flight diagnostic and a bounded cooldown after quota rejection",async()=>{
  let resolve,requests=0;const f=fixture(()=>{requests++;return new Promise((r,j)=>{resolve=j;});});
@@ -39,4 +39,11 @@ test("account switch discards pending state and ignores late response",async()=>
  let resolve;const f=fixture(()=>new Promise(r=>resolve=r));f.queueDelayed({eventId:"one"});
  const pending=f.flushPending();f.switchAccount();resolve({data:{recorded:true}});await pending;
  assert.equal(f.state().pending.length,0);
+});
+
+test("offline collection does not send until connectivity returns",async()=>{
+ let calls=0;const f=fixture(async()=>{calls++;return {data:{recorded:true}};});
+ f.online(false);f.queueDelayed({eventId:"offline"});f.scheduleFlush();await f.flushPending();
+ assert.equal(calls,0);assert.equal(f.timers.size,0);assert.equal(f.state().pending.length,1);
+ f.online(true);await f.flushPending();assert.equal(calls,1);assert.equal(f.state().pending.length,0);
 });
