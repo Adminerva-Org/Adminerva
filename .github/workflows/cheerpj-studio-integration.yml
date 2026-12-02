@@ -52,6 +52,8 @@ jobs:
           curl --fail --silent --show-error --location --max-time 25 --retry 2 \
             https://adminerva.pages.dev/console-bridge.mjs \
             | grep -F 'createConsoleBridge'
+      - name: Check isolated runner policy regression
+        run: node --test tests/cheerpj-runner-policy.test.mjs
       - name: Assemble isolated static runner
         run: |
           node scripts/build-cheerpj-pages.mjs
