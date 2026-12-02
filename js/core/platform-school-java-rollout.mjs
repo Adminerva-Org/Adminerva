@@ -3,7 +3,7 @@ export function installSchoolJavaRollout({app,auth}){
  const $=id=>document.getElementById("rtl-rollout-"+id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"studioBrowserJavaRollout");
  let rows=[],epoch=0,busy=false;
  const state=()=>rows.find(s=>s.schoolId===$("school").value);
- const buttons=()=>{$("enable").disabled=busy||!state()||!$("confirm").checked||!$("reference").value.trim();$("disable").disabled=busy||!state()?.enabled;};
+ const buttons=()=>{$("school").disabled=busy;$("reference").disabled=busy;$("confirm").disabled=busy;$("assessment").disabled=busy;$("enable").disabled=busy||!state()||!$("confirm").checked||!$("reference").value.trim();$("disable").disabled=busy||!state()?.enabled;};
  function render(){const row=state();$("reference").value=row?.confirmationReference||"";$("confirm").checked=false;$("assessment").checked=row?.allowGeneralAssessments===true;$("status").textContent=row?(row.enabled?"Enabled for this school":"Disabled for this school"):"No eligible school";buttons();}
  function reset(){epoch++;rows=[];busy=false;$("school").replaceChildren();render();}
  async function load(){const turn=++epoch,uid=auth.currentUser?.uid,selected=$("school").value;busy=true;buttons();try{const data=(await api({action:"list"})).data;if(turn!==epoch||auth.currentUser?.uid!==uid)return;rows=data.schools||[];$("school").replaceChildren();for(const row of rows){const opt=document.createElement("option");opt.value=row.schoolId;opt.textContent=row.name;$("school").append(opt);}if(rows.some(r=>r.schoolId===selected))$("school").value=selected;render();}catch{if(turn===epoch)$("status").textContent="School rollout settings unavailable.";}finally{if(turn===epoch){busy=false;buttons();}}}

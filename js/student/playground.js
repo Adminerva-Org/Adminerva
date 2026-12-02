@@ -124,7 +124,7 @@ async function refreshSchoolJavaPolicy(){
   }catch{}
   if(auth.currentUser?.uid!==uid)return;
   schoolJavaPolicy=next;schoolJavaPolicyAt=Date.now();
-  if(!explicitJavaEngine&&currentBrowserJavaAccess().enabled)javaEngine='cheerpj';
+  if(!explicitJavaEngine&&!executionController&&!cheerpjClient&&!studioRuntimeIntegration?.locked?.()&&currentBrowserJavaAccess().enabled)javaEngine='cheerpj';
   if(editorInstance)updateOutputView();
  })().finally(()=>{schoolJavaPolicyPending=null;});
  return schoolJavaPolicyPending;
@@ -2089,7 +2089,10 @@ function clearConsoleInput(){
 
 async function executeCode(options={}) {
   if(examSessionClosing||examMonitorPaused||examPolicyPending)return;
+  const requestedBrowser=javaEngine==='cheerpj',requestedOwner=auth.currentUser?.uid;
   if(!guestMode&&currentLang==='java'&&!isJavaDesktopMode()&&!cheerpjClient&&!executionController&&(!schoolJavaPolicyAt||Date.now()-schoolJavaPolicyAt>60000))await refreshSchoolJavaPolicy();
+  if(!guestMode&&auth.currentUser?.uid!==requestedOwner)return;
+  if(requestedBrowser&&!currentBrowserJavaAccess().enabled){const terminal=document.getElementById('consoleOutput');if(terminal)terminal.textContent='Browser Java is no longer available for this task. Your project is unchanged. Select Standard (batch) to retry explicitly.';updateStudioTerminalStatus('error');return;}
   if(examSessionClosing||examMonitorPaused||examPolicyPending)return;
   if(document.getElementById('studioPanelCode')?.classList.contains('hidden')){
     projectStudio?.switchStudioView?.('code');
@@ -3339,7 +3342,7 @@ function updateOutputView() {
   }
   const engineSelect=document.getElementById('javaEngineSelect'),engineLabel=document.getElementById('javaEngineLabel');
   const showEngine=isJava&&!desktop&&currentBrowserJavaAccess().enabled;
-  if(showEngine&&!explicitJavaEngine&&!executionController&&!cheerpjClient)javaEngine='cheerpj';
+  if(showEngine&&!explicitJavaEngine&&!executionController&&!cheerpjClient&&!studioRuntimeIntegration?.locked?.())javaEngine='cheerpj';
   if(!showEngine&&javaEngine==='cheerpj'){
     if(cheerpjClient)stopLiveBrowserJava(true);
     javaEngine='judge0';
