@@ -2,7 +2,6 @@ import {auth,db} from "../core/firebase-core.js?v=1.3.0";
 import {clearConnectionPreferences} from "../core/connection-cache.mjs?v=1.3.0";
 import {signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {doc,getDoc,onSnapshot,updateDoc,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
-import {resolveAccountAccess} from "../core/staff-session.mjs?v=1.3.0";
 import {ensureGuestRequest} from "../core/admission-service.mjs?v=1.3.0";
 import {admissionDestination,guestStorageKey} from "../core/admission-model.mjs?v=1.3.0";
 import {COURSES} from "../student/practice-courses.mjs?v=1.3.0";
@@ -113,6 +112,7 @@ else try{
   currentUid=user.uid;
   onAuthStateChanged(auth,next=>{if(next?.uid!==currentUid){allowed=false;location.replace("login.html?error=account-changed");}});
   field("guest-identity").textContent=(user.displayName||"Guest")+" · "+user.email;
+  const {resolveAccountAccess}=await import("../core/staff-session.mjs?v=1.3.0");
   const access=await resolveAccountAccess(user),destination=admissionDestination(access);
   if(destination!=="guest-home.html"){location.replace(destination);}
   else{
