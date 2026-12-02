@@ -236,7 +236,7 @@ function renderRegistrations(){
       move.addEventListener("click",()=>openRegistrationChange(item,"move"));actions.append(move);
       const end=document.createElement("button");end.type="button";end.className="en-btn secondary";end.textContent="End registration";
       end.addEventListener("click",()=>openRegistrationChange(item,"end"));actions.append(end);
-    }else if(item.status==="ended"&&!item.progressionType){
+    }else if(item.status==="ended"&&!item.progressionType&&item.endReasonType!=="section_change"){
       const restore=document.createElement("button");restore.type="button";restore.className="en-btn secondary";restore.textContent="Restore";
       restore.addEventListener("click",()=>openRegistrationChange(item,"restore"));actions.append(restore);
     }
@@ -710,7 +710,7 @@ function openRegistrationChange(item,mode){
   get("en-registration-change-help").textContent=mode==="restore"
     ?"Restore only the subject enrollments that were ended with this registration. Restoration is blocked if another active official placement exists or required course offerings are no longer active."
     :mode==="move"
-      ?"Move this active registration to another section in the same grade level and academic period. Adminerva ends the superseded official section enrollment, creates a new registration, moves only automatic section classes, and preserves the old registration, submissions, grades and audit history."
+      ?"Move this student within the same grade and academic period. Automatic class placements update together; historical work is retained."
       :"End this official registration and its active registration-owned subject enrollments without deleting the student identity or historical academic records. Classify the institutional reason so withdrawal, transfer-out and cancellation remain distinguishable later.";
   if(mode==="move"){
     sectionSelect.replaceChildren(new Option("Choose new section",""));
@@ -798,7 +798,7 @@ get("en-registration-change-form").addEventListener("submit",event=>{
       const result=await perform(action,{
         registrationId:item.registrationId,reason,
         expectedRevision:Number(item.revision)||1,
-        ...(mode==="move"?{sectionId}: {}),
+        ...(mode==="move"?{sectionId,allowReturn:values.get("allowReturn")==="on"}: {}),
         ...(mode==="end"?{endReasonType}: {})
       });
       const targetName=catalog.sections.find(row=>row.id===sectionId)?.name||sectionId;
