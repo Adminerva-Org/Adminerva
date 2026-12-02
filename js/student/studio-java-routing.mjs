@@ -27,6 +27,14 @@ export function ordinaryJavaAccess({runnerReady=false,guest=false,assessmentId="
       !Number.isFinite(verifiedExamSession.at)||now-verifiedExamSession.at>10000||now<verifiedExamSession.at)
     return deny("Waiting for verification of this open practical exam session.");
   }
+  // A verified ordinary school project can run its own code even if the task-panel
+  // request is stale, read-only, or unavailable. Variant validation belongs to Submit.
+  // Keep the canonical task, course, and project-launch binding mandatory for this path.
+  if(!practical&&verifiedAssessment.canonicalV4===true&&verifiedAssessment.offeringId&&
+     projectAssessment?.assessmentId===assessmentId&&projectAssessment.taskId===assessmentId&&
+     projectAssessment.offeringId===verifiedAssessment.offeringId&&
+     projectAssessment.provisionedBy==="assessment-launch"&&projectAssessment.assessmentOrigin==="school")
+   return {enabled:true,reason:""};
   const personalized=verifiedAssessment.personalizedTask?.enabled===true||verifiedAssessment.assessmentMode==="personalized"||projectAssessment?.personalized===true||assessmentContext?.personalized===true;
   if(personalized){
    // The already-issued variant stays in Studio; only Java source/entry are sent to the isolated runner.
@@ -35,9 +43,8 @@ export function ordinaryJavaAccess({runnerReady=false,guest=false,assessmentId="
       typeof assessmentContext.variantId!=="string"||!assessmentContext.variantId.trim()||
       !Number.isSafeInteger(Number(assessmentContext.attempt))||Number(assessmentContext.attempt)<1)
     return deny("Waiting for your verified assigned task version.");
-   // A submitted ordinary task is a reference to its immutable receipt, not a ban on practice execution.
-   // Practical exam submissions retain the existing stricter read-only policy.
-   if(practical&&assessmentContext.readOnly)return deny("This practical exam attempt is submitted. Ask your teacher to reopen it.");
+   // A read-only submitted receipt is not an execution ban. For manual exams,
+   // the exact matching variant and fresh open-session verification above still apply.
    if(projectAssessment?.assessmentId!==assessmentId||projectAssessment.personalized!==true||
       projectAssessment.variantId!==assessmentContext.variantId||
       Number(projectAssessment.attempt)!==Number(assessmentContext.attempt))
