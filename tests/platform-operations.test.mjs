@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
+const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
+const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
+function fixture(){
+ const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
+ const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+ const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
+ const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
+ runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
+ const reads=[];
+ const diagnostics={service:async req=>{reads.push(req);if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
+ const auth={listUsers:async()=>({users:[]})};
+ const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
+ const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock});
+ return {api,docs,reads,advance:ms=>clock+=ms};
+}
+test("operations reads use the canonical reason-audited queries and reject non-platform accounts",async()=>{
+ const {api,reads}=fixture();
+ await assert.rejects(api(request("overview",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("overview",{reason:"short"})),/Investigation reason/);
+ assert.equal(reads.length,0);
+ const result=await api(request("overview"));
+ assert.equal(result.incidents.length,0);
+ assert.deepEqual(reads.map(r=>r.data.action),["global_impact","global_trends"]);
+ assert.ok(reads.every(r=>r.data.reason===REASON&&r.auth.uid==="owner"));
+});
+test("pattern incidents use server evidence, deduplicate, revision-check and retain history",async()=>{
+ const {api,docs}=fixture();
+ const fields={title:"Studio cloud failure",description:"Investigate repeated failures.",severity:"high",fingerprint:PATTERN,observedAccounts:999};
+ const created=(await api(request("create_incident",fields))).incident;
+ assert.equal(created.diagnosticEvidence.observedAccounts,3);
+ assert.equal(created.diagnosticEvidence.truncated,true);
+ await assert.rejects(api(request("create_incident",fields)),/already exists/);
+ await assert.rejects(api(request("create_incident",{...fields,fingerprint:"b".repeat(20)})),/no longer in/);
+ const change={incidentId:created.id,transition:"resolve",note:"Confirmed issue no longer observed.",revision:1};
+ await assert.rejects(api(request("change_incident",change,"teacher")),/System Administrator/);
+ assert.equal((await api(request("change_incident",change))).incident.status,"resolved");
+ await assert.rejects(api(request("change_incident",{...change,transition:"reopen"})),/changed/);
+ assert.equal((await api(request("change_incident",{...change,transition:"reopen",revision:2}))).incident.status,"open");
+ assert.equal((await api(request("incident_history",{incidentId:created.id}))).history.length,3);
+ assert.equal([...docs.keys()].filter(x=>x.startsWith("platform_operations_incidents/")&&!x.includes("/history/")).length,1);
+});
+test("service probes are rate limited, malformed public status is not healthy, and no provider response payload is returned",async()=>{
+ const {api,advance}=fixture();
+ const result=await api(request("run_probes"));
+ assert.equal(result.services.length,7);
+ assert.equal(result.services.find(x=>x.id==="cloud_billing").state,"not_monitored");
+ await assert.rejects(api(request("run_probes")),/one minute/);
+ advance(60000);assert.equal((await api(request("run_probes"))).services.length,7);
+ const bad=await vendorProbe("google_cloud_status",async()=>({ok:true,json:async()=>({secret:"private"})}),()=>1);
+ assert.equal(bad.state,"unavailable");assert.doesNotMatch(JSON.stringify(bad),/private/);
+});
+
+const {deriveInsights,recordJob}=require("../functions/platform-operations-insights.js");
+test("bounded monitoring separates server recurrence and rejects partial baseline buckets",()=>{
+ const hour=3600000,now=10*hour;
+ const buckets=Array.from({length:10},(_,i)=>({at:i*hour,serverReturned:i===9?15:30,serverFailures:i===9?10:1,serverWarnings:0,backendDurationSample:30,backendDurationP95Ms:i===9?1000:200}));
+ const impact={clusters:[{key:PATTERN,module:"studio",action:"api_failed",observedEvents:5,observedAccounts:3,serverFailures:3,serverFailureAccounts:2},{key:"b".repeat(20),observedEvents:9,observedAccounts:3}]};
+ const trends={series:buckets,bucketHours:1,windowEndAt:now,truncated:false,clientReleases:[{release:"new",events:30,failures:10,observedAccounts:3},{release:"old",events:60,failures:1,observedAccounts:5}]};
+ const result=deriveInsights(impact,trends,now);
+ assert.equal(result.summary.serverCandidates,1);assert.equal(result.anomalies.length,2);assert.equal(result.releaseLeads.length,1);
+ assert.equal(deriveInsights(impact,{...trends,truncated:true,oldestSampleAt:8*hour},now).anomalies.length,0);
+ assert.equal(deriveInsights(impact,{...trends,windowEndAt:9.5*hour},now).anomalies.length,0);
+ assert.equal(result.collection.quotaState,"not_measured");
+});
+test("job receipts preserve handler return and original exception without private payloads",async()=>{
+ const {docs}=fixture();let t=1000;
+ const db={doc:path=>({path}),runTransaction:async fn=>fn({get:async ref=>({data:()=>docs.get(ref.path)}),set:(ref,row)=>docs.set(ref.path,row)})};
+ const result=await recordJob({db,name:"platformDiagnosticRetention",run:async()=>{t+=50;return {private:"not stored"};},now:()=>t});
+ assert.equal(result.private,"not stored");assert.equal(docs.get("platform_operations/job_platformDiagnosticRetention").durationMs,50);
+ const error=new Error("private payload");
+ await assert.rejects(recordJob({db,name:"platformDiagnosticRetention",run:async()=>{throw error;},now:()=>++t}),e=>e===error);
+ assert.equal(docs.get("platform_operations/job_platformDiagnosticRetention").status,"failed");
+ assert.doesNotMatch(JSON.stringify([...docs.values()]),/private payload|not stored/);
+ const broken={...db,runTransaction:async()=>{throw Error("telemetry unavailable");}};
+ assert.equal(await recordJob({db:broken,name:"platformDiagnosticRetention",run:async()=>42}),42);
+});
+
+const {runMonitoring,updateMonitoring}=require("../functions/platform-operations-monitor.js");
+test("scheduled automation is policy gated, deduplicates and rejects client-only evidence",async()=>{
+ const {docs}=fixture();let t=10*3600000,seq=0,calls=0;
+ const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+ const snap=path=>({exists:docs.has(path),data:()=>docs.get(path)});
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq))}),runTransaction:async fn=>fn({get:async r=>snap(r.path),set:(r,v)=>docs.set(r.path,v),create:(r,v)=>{assert.ok(!docs.has(r.path));docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v})})};
+ const FieldValue={serverTimestamp:()=>t};
+ const c={key:PATTERN,module:"api",action:"api_failed",errorCode:"internal",observedAccounts:3,observedEvents:4,serverFailures:3,serverFailureAccounts:2,serverFirstAt:t-200,serverLastAt:t-100,firstAt:t-200,lastAt:t-100};
+ const diagnostics={operationalSample:async()=>{calls++;return {impact:{clusters:[c,{...c,key:"b".repeat(20),serverFailures:0}],windowHours:24,truncated:true,eventsSampled:10},trends:{eventsSampled:10,truncated:false,series:[],windowEndAt:t}};}};
+ const run=()=>runMonitoring({db,FieldValue,diagnostics,now:()=>t,fetcher:async()=>({ok:true,json:async()=>({workflow_runs:[]})})});
+ assert.equal((await run()).skipped,true);assert.equal(calls,0);
+ await updateMonitoring({db,FieldValue,uid:"owner",purpose:REASON,input:{revision:0,automatedChecks:true,automaticIncidents:true,dailyDigest:true}});
+ assert.equal((await run()).created,1);assert.equal((await run()).skipped,true);
+ const id="platform_operations_incidents/pattern_"+PATTERN;
+ assert.equal(docs.get(id).source,"automated");assert.ok(docs.has("platform_operations/latest_digest"));
+ t+=3600000;c.serverLastAt=t-100;assert.equal((await run()).created,0);
+ docs.set(id,{...docs.get(id),status:"resolved",resolvedAt:t});
+ t+=3*3600000;c.serverFirstAt=t-200;c.serverLastAt=t-100;
+ assert.equal((await run()).created,1);assert.equal(docs.get(id).diagnosticEvidence.serverFirstAt,10*3600000-200);
+ assert.equal(docs.get(id).revision,2);
+ await updateMonitoring({db,FieldValue,uid:"owner",purpose:REASON,input:{revision:1,automatedChecks:false,automaticIncidents:false,dailyDigest:false}});
+ t+=3600000;assert.equal((await run()).skipped,true);
+});
+test("monitoring settings reject non-platform callers and conflicting revisions",async()=>{
+ const {api}=fixture();
+ const input={revision:0,automatedChecks:true,automaticIncidents:true,dailyDigest:true};
+ await assert.rejects(api(request("update_monitoring",input,"teacher")),/System Administrator/);
+ await api(request("update_monitoring",input));
+ await assert.rejects(api(request("update_monitoring",input)),/changed/);
+ await assert.rejects(api(request("update_monitoring",{...input,revision:1,automatedChecks:false})),/Enable scheduled checks/);
+});
+
+const {observeDeployments,correlateDeployments}=require("../functions/platform-operations-deployments.js");
+test("release analysis uses verified workflow completion metadata and excludes clipped or spanning buckets",async()=>{
+ const hour=3600000,at=8*hour,sha="c".repeat(40);
+ const row={path:".github/workflows/firebase-deploy.yml",head_branch:"main",status:"completed",conclusion:"success",head_sha:sha,id:15,updated_at:new Date(4.5*hour).toISOString()};
+ const observed=await observeDeployments({at,fetcher:async()=>({ok:true,json:async()=>({workflow_runs:[row,{...row,id:16,head_branch:"feature"},{...row,id:17,conclusion:"failure"}]})})});
+ assert.equal(observed.runs.length,1);
+ const series=Array.from({length:8},(_,i)=>({at:i*hour,serverReturned:i>=5?20:29,serverFailures:i>=5?10:1,serverWarnings:0,clientObserved:0,clientFailures:0}));
+ const trends={series,bucketHours:1,windowEndAt:at,truncated:false};
+ const lead=correlateDeployments(observed,trends)[0];assert.equal(lead.state,"regression_lead");assert.equal(lead.beforeSample,90);assert.equal(lead.afterSample,90);
+ assert.equal(correlateDeployments(observed,{...trends,truncated:true,oldestSampleAt:4*hour})[0].state,"insufficient_coverage");
+ assert.equal((await observeDeployments({at,fetcher:async()=>{throw Error("offline");}})).state,"unavailable");
+});
