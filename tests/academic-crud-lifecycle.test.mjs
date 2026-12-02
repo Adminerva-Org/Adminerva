@@ -164,7 +164,7 @@ test("section cards render separate school years and expose the correct adviser"
   const model={advisories:[{sectionId:"s1",yearId:"y1",teacherUid:"u1",status:"active"},{sectionId:"s1",yearId:"y2",teacherUid:"u2",status:"active"}]};
   const teachers=new Map([["u1",{name:"First adviser"}],["u2",{name:"Second adviser"}]]);
   const row=(yearId,yearName,offeringId)=>({sectionId:"s1",sectionName:"Section A",yearId,yearName,offeringId,subjectName:"Mathematics",teacherUids:[]});
-  runInNewContext('"use strict";\n'+block+"\nrenderSections(rows);",{el:()=>host,teacherMap:()=>teachers,model,make,
+  runInNewContext('"use strict";\n'+block+"\nrenderSections(rows);",{el:id=>id==="csList"?host:{value:"",checked:false},teacherMap:()=>teachers,model,make,
     button:(text,handler)=>make("button","",text),empty:text=>make("div","",text),adminLink:route=>route,
     rows:[row("y1","2026","c1"),row("y2","2027","c2")]});
   const cards=host.children[0].children;
@@ -289,4 +289,16 @@ test("administrative UI element IDs resolve without duplicates and person action
       assert.doesNotMatch(directory,/lifecycle\.textContent=person\.status/);
     }
   }
+});
+
+
+test("section catalog coverage includes sections without configured classes and does not add fake year links",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("// A batch is a bounded sequence"));
+  const make=(tag,cls,text="")=>({tag,cls,text,children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];},addEventListener(){}});
+  const host=make("div","");const values={csYearFilter:{value:"y1"},csTermFilter:{value:""},csSearch:{value:""},csAttentionOnly:{checked:false}};
+  const model={offerings:[],advisories:[],sectionCatalog:{sections:[{id:"s1",name:"Section A",programId:"p1"},{id:"s2",name:"Wrong program",programId:"p2"}],years:[{id:"y1",name:"Year 1"}],terms:[{id:"t1",name:"Term 1",yearId:"y1",programId:"p1"}]}};
+  runInNewContext('"use strict";\n'+block+"\nrenderSections([]);",{el:id=>id==="csList"?host:values[id],teacherMap:()=>new Map(),model,make,button:(text,handler)=>make("button","",text),empty:text=>make("div","",text),adminLink:route=>route});
+  const cards=host.children[0].children;assert.equal(cards.length,1);assert.ok(cards[0].children.some(node=>node.text==="Section A"));assert.ok(cards[0].children.some(node=>node.text==="No subject classes in this scope"));
 });
