@@ -1643,6 +1643,16 @@ function createSchoolAcademicsService({db}) {
      checkId(value,"Course offering ID",330)))]:[];
    if(!offeringIds.length||offeringIds.length>30)
     deny("invalid-argument","Select between 1 and 30 classes in the section.");
+   // The contextual batch UI pins the exact reviewed course revisions and period.
+   // Older compatibility callers remain supported.
+   const reviewed=input.reviewedOfferings===undefined?null:input.reviewedOfferings;
+   const yearId=reviewed?checkId(input.yearId,"Academic year"):null,
+    termId=reviewed?checkId(input.termId,"Academic period"):null;
+   if(reviewed!==null&&(!Array.isArray(reviewed)||reviewed.length!==offeringIds.length||
+      new Set(reviewed.map(row=>row?.offeringId)).size!==offeringIds.length||
+      reviewed.some(row=>!offeringIds.includes(row?.offeringId)||!Number.isSafeInteger(row.expectedRevision)||row.expectedRevision<1)))
+    deny("invalid-argument","Review the exact selected classes before assigning the teacher.");
+   const revisions=new Map((reviewed||[]).map(row=>[row.offeringId,row.expectedRevision]));
    const reason=checkName(input.reason,"Section teaching assignment reason");
    if(reason.length<12)deny("invalid-argument","Explain the section teaching assignment in at least 12 characters.");
    const sectionRef=schoolRoot.doc("sections/"+sectionId),
@@ -1669,25 +1679,38 @@ function createSchoolAcademicsService({db}) {
     if(offerings.some(offering=>!offering.exists||offering.data().schoolId!==ctx.schoolId||
        offering.data().status!=="active"||offering.data().sectionId!==sectionId))
      deny("failed-precondition","Every selected class must be an active course offering in the selected section.");
+    if(reviewed&&offerings.some(doc=>doc.data().yearId!==yearId||doc.data().termId!==termId||
+      (Number(doc.data().revision)||1)!==revisions.get(doc.id)))
+     deny("failed-precondition","A selected class changed after review. Refresh the assignment list.");
+    const assignmentSnaps=await Promise.all(offeringIds.map(id=>tx.get(
+      schoolRoot.collection("staff_assignments").where("offeringId","==",id).limit(101))));
+    if(assignmentSnaps.some(snap=>snap.size===101))
+     deny("resource-exhausted","A selected class requires a paginated teaching history review.");
     const candidateIds=offeringIds.filter((offeringId,index)=>!existing[index].exists);
+    // Never create a second active relationship under an alternate legacy key.
+    for(let index=0;index<offeringIds.length;index++){
+     const matching=assignmentSnaps[index].docs.filter(doc=>doc.data().teacherUid===teacherUid);
+     if(matching.some(doc=>doc.id!==assignmentRefs[index].id||doc.data().schoolId!==ctx.schoolId))
+      deny("failed-precondition","A selected class has an inconsistent teaching relationship. Review the existing assignment.");
+    }
     for(const offeringId of candidateIds)await ensureTeacherScheduleAvailable(tx,teacherUid,offeringId);
     const candidateSchedules=await Promise.all(candidateIds.map(offeringId=>tx.get(schoolRoot.doc("class_schedules/"+offeringId))));
     for(let i=0;i<candidateSchedules.length;i++)for(let j=i+1;j<candidateSchedules.length;j++){
      const first=candidateSchedules[i],second=candidateSchedules[j];
-     if(!first.exists||!second.exists||first.data().schoolId!==ctx.schoolId||second.data().schoolId!==ctx.schoolId)continue;
+     if(!first.exists||!second.exists||first.data().schoolId!==ctx.schoolId||second.data().schoolId!==ctx.schoolId||first.data().status==="archived"||second.data().status==="archived")continue;
      for(const a of first.data().meetings||[])for(const b of second.data().meetings||[])
       if(scheduleMeetingOverlap(a,b))
        deny("failed-precondition","The selected classes overlap in the official timetable. Assign them separately or correct the class schedules first.");
     }
-    const now=FieldValue.serverTimestamp();let created=0,alreadyActive=0,historyExists=0;
+    const now=FieldValue.serverTimestamp();let created=0,alreadyActive=0,historyExists=0,primaryCreated=0;const outcomes=[];
     offeringIds.forEach((offeringId,index)=>{
      const prior=existing[index],offering=offerings[index];
      if(prior.exists){
       if(prior.data().schoolId!==ctx.schoolId||prior.data().teacherUid!==teacherUid||
          prior.data().offeringId!==offeringId)
        deny("failed-precondition","A teaching-assignment key collision requires manual review.");
-      if(prior.data().status==="active")alreadyActive++;
-      else historyExists++;
+      if(prior.data().status==="active"){alreadyActive++;outcomes.push({offeringId,status:"already_active"});}
+      else{historyExists++;outcomes.push({offeringId,status:"history_exists"});}
       return;
      }
      created++;
@@ -1695,11 +1718,16 @@ function createSchoolAcademicsService({db}) {
       yearId:offering.data().yearId,termId:offering.data().termId,
       subjectId:offering.data().subjectId,sectionId:offering.data().sectionId,
       status:"active",revision:1,createdByUid:uid,createdAt:now});
+     const active=assignmentSnaps[index].docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status==="active");
+     const primary=!active.length&&!offering.data().primaryTeacherUid;
+     if(primary){primaryCreated++;tx.update(offering.ref,{primaryTeacherUid:teacherUid,revision:(Number(offering.data().revision)||1)+1,
+       updatedByUid:uid,updatedAt:now});}
+     outcomes.push({offeringId,status:"created",role:primary?"primary":"co_teacher"});
      tx.create(auditRefs[index],audit("teacher_section_class_assigned",{
-      teacherUid,sectionId,offeringId,reason
+      teacherUid,sectionId,offeringId,reason,teachingRole:primary?"primary":"co_teacher"
      }));
     });
-    result={teacherUid,sectionId,selected:offeringIds.length,created,alreadyActive,historyExists};
+    result={teacherUid,sectionId,selected:offeringIds.length,created,alreadyActive,historyExists,primaryCreated,outcomes};
    });
    return result;
   }
