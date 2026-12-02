@@ -228,7 +228,7 @@ function renderSections(rows){
     const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||"Assigned adviser"):"Not assigned";
     card.append(make("p","mt-2 text-xs font-bold text-slate-700",entry.yearName+" · Adviser: "+adviserName));
     const controls=make("div","mt-3 flex flex-wrap gap-2");
-    controls.append(button("Manage adviser",()=>{setDetailTab("team");void openClass(entry.classes[0].offeringId);}),button("View class roster",()=>{setDetailTab("roster");void openClass(entry.classes[0].offeringId);}));
+    controls.append(button("Manage adviser",()=>{setDetailTab("team");void openClass(entry.classes[0].offeringId);}),button("Open first class roster",()=>{setDetailTab("roster");void openClass(entry.classes[0].offeringId);}));
     const catalogLink=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Edit section details");catalogLink.href=adminLink("school-academic-structure.html?kind=sections&recordId="+encodeURIComponent(entry.sectionId));controls.append(catalogLink);card.append(controls);
     const list=make("div","mt-3 divide-y divide-slate-100");
     for(const row of entry.classes.sort((a,b)=>String(a.subjectName).localeCompare(String(b.subjectName)))){
