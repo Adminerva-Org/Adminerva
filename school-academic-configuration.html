@@ -282,7 +282,13 @@
           <label class="text-sm font-bold">Academic year<select name="yearId" class="ac-input mt-1" required></select></label>
         </div>
         <label class="text-sm font-bold">Academic period<select name="termId" class="ac-input mt-1" required></select></label>
-        <label class="text-sm font-bold">Section<select name="sectionId" class="ac-input mt-1" required></select></label>
+        <label id="ac-single-section" class="text-sm font-bold">Section<select name="sectionId" class="ac-input mt-1" required></select></label>
+        <label class="flex items-center gap-2 text-sm font-bold"><input id="ac-batch-toggle" type="checkbox"> Create for multiple sections</label>
+        <div id="ac-batch-sections" hidden class="grid gap-2">
+          <label class="text-sm font-bold">Find sections<input id="ac-batch-search" type="search" class="ac-input mt-1" placeholder="Section or grade level"></label>
+          <div class="flex flex-wrap items-center gap-2"><button id="ac-batch-select" type="button" class="ac-btn">Select visible</button><button id="ac-batch-clear" type="button" class="ac-btn">Clear</button><span id="ac-batch-count" class="ac-muted" role="status"></span></div>
+          <div id="ac-batch-list" style="max-height:15rem;overflow:auto;border:1px solid #e2e8f0;border-radius:.75rem"></div>
+        </div>
         <label class="text-sm font-bold">Subject<select name="subjectId" class="ac-input mt-1" required></select></label>
         <label class="text-sm font-bold">Roster source
           <select name="rosterMode" class="ac-input mt-1" required>
@@ -292,7 +298,8 @@
           <span class="ac-helper">Use the official section roster for normal subjects. Selective mode is for electives, irregular learners, or classes that intentionally include only part of the section.</span>
         </label>
         <div id="ac-offering-preview" class="ac-summary ac-muted">Choose the required fields to preview this class offering.</div>
-        <button class="ac-btn success" type="submit">Create class offering</button>
+        <button id="ac-offering-submit" class="ac-btn success" type="submit">Create class offering</button>
+        <div id="ac-batch-results" hidden role="status" aria-live="polite" class="ac-muted"></div>
       </form>
       <div>
         <div class="flex items-center justify-between gap-3"><h2 class="font-extrabold text-lg">Class Offerings</h2><span id="ac-offering-count" class="ac-muted"></span></div>
@@ -338,7 +345,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/academic-configuration.mjs?v=20261121-crud-lifecycle1"></script>
+<script type="module" src="js/school-admin/academic-configuration.mjs?v=20261203-batch-offerings1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
