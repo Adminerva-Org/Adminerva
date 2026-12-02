@@ -2,6 +2,9 @@ name: CheerpJ Studio integration
 on:
   pull_request:
     paths:
+      - 'js/core/platform-runtime-lab*'
+      - 'platform-runtime-lab.html'
+      - 'tests/cheerpj-live-lab.mjs'
       - 'js/student/cheerpj-studio-client.mjs'
       - 'js/student/cheerpj-studio-client.test.mjs'
       - 'js/student/cheerpj-studio-rollout.mjs'
@@ -18,7 +21,7 @@ on:
   workflow_dispatch:
 jobs:
   focused-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -60,3 +63,10 @@ jobs:
             ['_headers','console-bridge.mjs','embedded-runner.html','embedded-runner.mjs','index.html'].sort()
           );
           "
+      - name: Install isolated Chromium for synthetic execution smoke
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Verify actual browser-local Hello and Scanner execution
+        timeout-minutes: 6
+        run: node tests/cheerpj-live-lab.mjs
