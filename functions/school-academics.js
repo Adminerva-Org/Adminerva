@@ -376,11 +376,14 @@ function createSchoolAcademicsService({db}) {
    const prefix="schools/"+ctx.schoolId+"/";
    // One bounded school-wide read. Only active course grants are used;
    // suspended accounts cannot make a course appear staffed.
-   const [members,offerings,grants,adviserGrants]=await Promise.all([
+   const [members,offerings,grants,adviserGrants,sectionCatalog,yearCatalog,termCatalog]=await Promise.all([
     db.collection(prefix+"memberships").where("roles","array-contains","teacher").limit(501).get(),
     db.collection(prefix+"course_offerings").where("status","==","active").limit(1001).get(),
     db.collection(prefix+"staff_assignments").where("status","==","active").limit(2001).get(),
-    db.collection(prefix+"section_advisers").where("status","==","active").limit(1001).get()
+    db.collection(prefix+"section_advisers").where("status","==","active").limit(1001).get(),
+    db.collection(prefix+"sections").where("status","==","active").limit(501).get(),
+    db.collection(prefix+"academic_years").where("status","==","active").limit(101).get(),
+    db.collection(prefix+"terms").where("status","==","active").limit(501).get()
    ]);
    if(members.size===501||offerings.size===1001||grants.size===2001||adviserGrants.size===1001)
     deny("resource-exhausted","Faculty workload exceeds its current review limit. No partial staffing or advisory counts are displayed.");
@@ -435,7 +438,15 @@ function createSchoolAcademicsService({db}) {
     advisoryId:doc.id,teacherUid:doc.data().teacherUid,sectionId:doc.data().sectionId,
     yearId:doc.data().yearId,status:"active",teacherActive:teacherIds.has(doc.data().teacherUid),revision:Number(doc.data().revision)||1
    }));
-   return {schoolId:ctx.schoolId,teachers,offerings:classes,advisories,unmatchedGrants};
+   // Section definitions are independent of subject offerings. Do not infer
+   // missing classes from a truncated catalog or invent section/year links.
+   const catalogComplete=sectionCatalog.size<501&&yearCatalog.size<101&&termCatalog.size<501;
+   const scopedCatalog=snap=>snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>{
+    const row=doc.data();return {id:doc.id,name:String(row.name||doc.id),programId:row.programId||null,yearId:row.yearId||null,
+      gradeLevel:row.gradeLevel||null,startDate:row.startDate||null,endDate:row.endDate||null};
+   });
+   const catalog=catalogComplete?{sections:scopedCatalog(sectionCatalog),years:scopedCatalog(yearCatalog),terms:scopedCatalog(termCatalog)}:null;
+   return {schoolId:ctx.schoolId,teachers,offerings:classes,advisories,unmatchedGrants,sectionCatalog:catalog,catalogComplete};
   }
 
   if(input.action==="set_primary_teacher"){
