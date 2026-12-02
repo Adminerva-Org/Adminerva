@@ -85,7 +85,7 @@
         <div class="flex items-start justify-between gap-2"><h2 id="csDetailTitle" class="text-lg font-extrabold break-words min-w-0">Choose a class</h2><button id="csDetailClose" type="button" class="shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold">Close</button></div>
         <p id="csDetailMeta" class="text-sm text-slate-600 mt-1">Open a class to manage its teachers and inspect its roster.</p>
       </div>
-      <div id="csDetailEmpty" class="p-5 text-sm text-slate-600">Teaching load and section handling are derived from active class assignments. There is no separate load record to maintain.</div>
+      <div id="csDetailEmpty" class="p-4 text-sm text-slate-600"><p id="csDetailLoadMessage" role="status">Loading class roster…</p><button id="csDetailRetry" hidden type="button" class="mt-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Retry</button></div>
       <div id="csDetail" hidden class="p-4 sm:p-5 space-y-5">
         <div class="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Selected class controls">
           <button type="button" data-cs-detail-tab="team" class="rounded-lg bg-slate-900 text-white px-3 py-2 text-sm font-extrabold whitespace-nowrap" aria-selected="true">Teaching team</button>
@@ -236,7 +236,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-admin-ux3"></script>
+<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-admin-ux4"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
