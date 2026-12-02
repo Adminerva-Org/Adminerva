@@ -158,7 +158,7 @@ test("student placement transfer writes only after live school-admin, catalog an
 test("section cards render separate school years and expose the correct adviser",async()=>{
   const {runInNewContext}=await import("node:vm");
   const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
-  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("// A batch is a bounded sequence"));
+  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("// Population is an on-demand read"));
   const make=(tag,cls,text="")=>({tag,cls,text,children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];},addEventListener(){},classList:{add(){}}});
   const host=make("div","");
   const model={advisories:[{sectionId:"s1",yearId:"y1",teacherUid:"u1",status:"active"},{sectionId:"s1",yearId:"y2",teacherUid:"u2",status:"active"}]};
@@ -231,7 +231,7 @@ test("section roster reveals transfer controls only after explicit selection",as
   const students=[{personId:"one"},{personId:"blocked",blocker:"Review"}],
     sectionRoster={students,destinations:[{sectionId:"target",name:"Target",courseCount:8}]};
   const render=(sectionSelecting,selected=[],sectionWriting=false,roster=sectionRoster)=>runInNewContext(
-    block+"\nupdateSectionMovePreview();",{el,sectionSelecting,sectionRoster:roster,sectionSelected:new Set(selected),sectionWriting});
+    block+"\nupdateSectionMovePreview();",{el,model:{},sectionSelecting,sectionRoster:roster,sectionSelected:new Set(selected),sectionWriting});
   render(false);assert.equal(el("csSectionSelectionTools").hidden,true);assert.equal(el("csSectionMoveForm").hidden,true);
   render(true);assert.equal(el("csSectionSelectionTools").hidden,false);assert.equal(el("csSectionMoveForm").hidden,true);
   render(true,["one"]);assert.equal(el("csSectionMoveForm").hidden,false);assert.equal(el("csSectionMoveSubmit").disabled,true);
@@ -295,7 +295,7 @@ test("administrative UI element IDs resolve without duplicates and person action
 test("section catalog coverage includes sections without configured classes and does not add fake year links",async()=>{
   const {runInNewContext}=await import("node:vm");
   const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
-  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("// A batch is a bounded sequence"));
+  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("// Population is an on-demand read"));
   const make=(tag,cls,text="")=>({tag,cls,text,children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];},addEventListener(){}});
   const host=make("div","");const values={csYearFilter:{value:"y1"},csTermFilter:{value:""},csSearch:{value:""},csAttentionOnly:{checked:false}};
   const model={offerings:[],advisories:[],sectionCatalog:{sections:[{id:"s1",name:"Section A",programId:"p1"},{id:"s2",name:"Wrong program",programId:"p2"}],years:[{id:"y1",name:"Year 1"}],terms:[{id:"t1",name:"Term 1",yearId:"y1",programId:"p1"}]}};
