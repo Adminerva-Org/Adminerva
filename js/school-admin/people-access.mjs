@@ -1919,10 +1919,12 @@ async function submitForm(form,action,details) {
       hint.textContent="The invited person's verified email must match. This link is not a public school signup.";
       host.append(title,link,hint);
     }
-    const personWrite=["create_person","update_person","archive_person","restore_person"].includes(action);
-    const refreshes=await Promise.allSettled(personWrite
-      ?[loadPeople(false),loadOverview(),loadAcademics(),loadInvitePeople(),loadMemberships()]
-      :[loadOverview(),...(["activate_linked_staff","suspend_access","restore_access"].includes(action)?[loadAcademics(),loadMemberships()]:[])]);
+    // Refresh the active view only; other tabs fetch current data when opened.
+    // Exact person detail is refreshed by its caller after a successful write.
+    const refreshTask={people:()=>loadPeople(false),overview:loadOverview,access:loadMemberships,
+      invites:loadInvitePeople,classes:()=>Promise.all([loadAcademics(),loadWorkload()]),
+      import:()=>Promise.all([loadAcademics(),loadRosterSourceStatus()])}[activeTab()];
+    const refreshes=await Promise.allSettled(refreshTask?[Promise.resolve().then(refreshTask)]:[]);
     if(refreshes.some(item=>item.status==="rejected"))say("Change saved successfully. Some school data could not refresh; reopen the affected tab or refresh the page.");
     return result;
   }catch(error){const message=error.message||"This change was not saved.";say(message);
