@@ -169,6 +169,7 @@ function openEditor(id){
   if(currentKind==="sections"){
     updateLevelPicker(item.programId,item.gradeLevel);
     form.elements.pathway.value=item.pathway||"";
+    form.elements.plannedCapacity.value=item.plannedCapacity??"";
   }
   el("as-editor-title").textContent="Edit "+(item.name||item.id);
   el("as-save-status").hidden=true;el("as-editor-panel").hidden=false;
@@ -209,6 +210,7 @@ function payload(){
   }else if(currentKind==="sections"){
     data.programId=form.elements.sectionProgramId.value;data.gradeLevel=form.elements.gradeLevel.value;
     data.pathway=isShs(data.programId)?form.elements.pathway.value.trim():"";
+    data.plannedCapacity=form.elements.plannedCapacity.value===""?null:Number(form.elements.plannedCapacity.value);
   }
   return data;
 }
