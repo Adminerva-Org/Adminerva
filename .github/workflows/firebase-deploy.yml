@@ -25,6 +25,23 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select narrow compiler hotfix scope
+        id: deploy_scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          scope=full
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
+            if [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
+              scope=studio_browser_java
+            fi
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -48,6 +65,7 @@ jobs:
       # is created. Scope that approval to this single idempotent outbox worker;
       # do NOT add --force to the sitewide Functions/Firestore deployment.
       - name: Initialize retryable exam session event trigger if missing
+        if: steps.deploy_scope.outputs.scope == 'full'
         shell: bash
         run: |
           set -euo pipefail
@@ -57,5 +75,9 @@ jobs:
           else
             echo "Retryable exam fanout already installed; normal deployment can proceed."
           fi
+      - name: Deploy classroom Java hotfix only
+        if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
       - name: Deploy Functions and Firestore indexes
+        if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive

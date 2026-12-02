@@ -6,8 +6,6 @@ import {CHEERPJ_STUDIO_ROLLOUT} from "../student/cheerpj-studio-rollout.mjs?v=2"
 import {evaluateLabBrowserAccess,browserFixtureVerdict} from "./platform-runtime-lab-policy.mjs?v=2";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformRuntimeLab"),$=id=>document.getElementById(id);
 import {FIXTURES} from "./platform-runtime-lab-fixtures.mjs?v=1";
-import {installSchoolJavaRollout} from "./platform-school-java-rollout.mjs?v=2";
-const rollout=installSchoolJavaRollout({app,auth});
 const BASE="http://127.0.0.1:47831";
 let epoch=0,owner="",ready=false,connected=false,busy=false,browserAllowed=false,client=null,abort=null,browserRunning=false,browserCapture="",browserStartedAt=0,stageTimer=null,trace=[];
 const valid=()=>ready&&owner&&auth.currentUser?.uid===owner;
@@ -36,7 +34,7 @@ function renderReport(report,fixture){
  }
  lines.push("","Test: "+(report.passed?"PASS":"FAIL")+" · "+String(report.elapsedMs??"—")+" ms");output(lines.join("\n"));
 }
-function reset(){rollout.reset();clearStageTimer();trace=[];$("rtl-trace").textContent="No browser run yet.";abort?.abort();abort=null;client?.dispose();client=null;browserRunning=false;browserCapture="";$("rtl-stdin").value="";owner="";ready=false;connected=false;busy=false;browserAllowed=false;$("rtl-content").hidden=true;$("rtl-local").textContent="Optional native bridge not checked";output("No test yet.");controls();}
+function reset(){clearStageTimer();trace=[];$("rtl-trace").textContent="No browser run yet.";abort?.abort();abort=null;client?.dispose();client=null;browserRunning=false;browserCapture="";$("rtl-stdin").value="";owner="";ready=false;connected=false;busy=false;browserAllowed=false;$("rtl-content").hidden=true;$("rtl-local").textContent="Optional native bridge not checked";output("No test yet.");controls();}
 async function local(path,options={}){
  const r=await fetch(BASE+path,{...options,mode:"cors",credentials:"omit",cache:"no-store",redirect:"error",signal:abort.signal});
  if(!r.ok)throw Error("Local bridge request failed");return r.json();
@@ -76,5 +74,5 @@ async function browserRun(){
 }
 $("rtl-input-form").addEventListener("submit",browserInput);
 $("rtl-fixture").addEventListener("change",showFixture);$("rtl-clear").addEventListener("click",()=>output(""));$("rtl-check").addEventListener("click",check);$("rtl-run").addEventListener("click",run);$("rtl-browser-run").addEventListener("click",browserRun);$("rtl-stop").addEventListener("click",()=>client?.stop());
-onAuthStateChanged(auth,async user=>{const turn=++epoch;reset();if(!user?.emailVerified){status("Verified Platform Administrator access required.");return;}try{const result=(await api({action:"status"})).data;if(turn!==epoch||auth.currentUser?.uid!==user.uid||result.enabled!==true)return;owner=user.uid;ready=true;const access=evaluateLabBrowserAccess({approval:result,mode:CHEERPJ_STUDIO_ROLLOUT.mode,runnerReady:Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL))});browserAllowed=access.enabled;$("rtl-browser-status").textContent=access.enabled?"Developer evaluation available.":access.reason;$("rtl-content").hidden=false;void rollout.load();$("rtl-fixture").value="hello";showFixture();status("Ready to test · experimental browser execution");controls();}catch{if(turn===epoch)status("Platform Administrator authorization failed.");}});
+onAuthStateChanged(auth,async user=>{const turn=++epoch;reset();if(!user?.emailVerified){status("Verified Platform Administrator access required.");return;}try{const result=(await api({action:"status"})).data;if(turn!==epoch||auth.currentUser?.uid!==user.uid||result.enabled!==true)return;owner=user.uid;ready=true;const access=evaluateLabBrowserAccess({approval:result,mode:CHEERPJ_STUDIO_ROLLOUT.mode,runnerReady:Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL))});browserAllowed=access.enabled;$("rtl-browser-status").textContent=access.enabled?"Developer evaluation available.":access.reason;$("rtl-content").hidden=false;$("rtl-fixture").value="hello";showFixture();status("Ready to test · experimental browser execution");controls();}catch{if(turn===epoch)status("Platform Administrator authorization failed.");}});
 window.addEventListener("pagehide",()=>{++epoch;reset();});
