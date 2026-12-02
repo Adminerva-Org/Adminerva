@@ -87,7 +87,7 @@ function createSchoolStudioSubmissionService({db}){
    }
    function ungradedResubmissionAllowed(assessment,submission,hasGrade){
     return submission?.status==="submitted"&&!hasGrade&&
-      assessment.personalizedTask?.enabled!==true&&assessment.manualOpenRequired!==true;
+      assessment.manualOpenRequired!==true;
    }
    if(input.action==="my_status"){
     const [person,enrollment]=await Promise.all([personRef.get(),enrollmentRef.get()]);
@@ -233,17 +233,22 @@ function createSchoolStudioSubmissionService({db}){
      version=prior.currentVersion+1;
      if(version>30)deny("failed-precondition","The Studio revision limit was reached. Ask your teacher for assistance.");
     }
-    let variantId="",variantPrompt="",variantEvaluationNotes="";
+    let variantId="",variantPrompt="",variantEvaluationNotes="",variantAlias=null;
     if(assessment.personalizedTask?.enabled===true){
       variantId=String(input.variantId||"");
-      const variantAttempt=Number(input.variantAttempt);
-      if(!/^[a-f0-9]{24}$/.test(variantId)||variantAttempt!==version)
+      const variantAttempt=Number(input.variantAttempt),prior=submission.exists?submission.data():null;
+      const reuse=Boolean(prior?.status==="submitted"&&assessment.manualOpenRequired!==true);
+      const assignedAttempt=reuse?prior.currentVersion:version;
+      // A browser may still hold the same previously issued variant after an ungraded resubmission.
+      // The current authoritative assignment and head must agree; a teacher reopen requires the new attempt.
+      if(!/^[a-f0-9]{24}$/.test(variantId)||!Number.isSafeInteger(variantAttempt)||variantAttempt<1||
+         (reuse?(variantAttempt>assignedAttempt||prior.variantId!==variantId):variantAttempt!==version))
         deny("failed-precondition","Open this personalized task from My Assignments before submitting.");
-      const assignmentRef=db.doc(prefix+"studio_variant_assignments/"+submissionId+"/attempts/"+version),
+      const assignmentRef=db.doc(prefix+"studio_variant_assignments/"+submissionId+"/attempts/"+assignedAttempt),
         assigned=await tx.get(assignmentRef),data=assigned.exists?assigned.data():null;
       if(!assigned.exists||data.schoolId!==ctx.schoolId||data.taskId!==taskId||
          !studentRecordUidAllowed(person.data(),ctx.uid,data.studentUid)||
-         data.personId!==personId||data.attempt!==version||
+         data.personId!==personId||data.attempt!==assignedAttempt||
          data.variantId!==variantId||
          data.poolFingerprint!==assessment.personalizedTask.poolFingerprint||
          !Array.isArray(assessment.personalizedTask.variantIds)||
@@ -252,10 +257,17 @@ function createSchoolStudioSubmissionService({db}){
         deny("failed-precondition","The personalized task does not match this submission attempt.");
       variantPrompt=data.prompt;
       variantEvaluationNotes=typeof data.evaluationNotes==="string"?data.evaluationNotes:"";
+      if(reuse){
+        const nextRef=db.doc(prefix+"studio_variant_assignments/"+submissionId+"/attempts/"+version);
+        const next=await tx.get(nextRef);
+        if(next.exists)deny("failed-precondition","The next personalized revision already has a task. Reload before submitting.");
+        variantAlias={ref:nextRef,data:{...data,attempt:version,studentUid:ctx.uid}};
+      }
     }
     const versionRef=submissionRef.collection("versions").doc(String(version));
     const artifacts=project.data().artifacts||{},frozenDigest=digestProject(files,artifacts),
       sourceDigest=digestSource(files,project.data().language),when=FieldValue.serverTimestamp();
+    if(variantAlias)tx.create(variantAlias.ref,variantAlias.data);
     tx.create(versionRef,{schoolId:ctx.schoolId,taskId,offeringId,studentUid:ctx.uid,personId,
       projectId,projectRevision:revision,files,artifacts,contentDigest:frozenDigest,sourceDigest,
       sourceLanguage:project.data().language,variantId,variantPrompt,variantEvaluationNotes,submittedAt:when,version});
