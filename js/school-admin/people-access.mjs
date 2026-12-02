@@ -16,6 +16,7 @@ function say(message){status.textContent=message;}
 const tabNames=new Set(["overview","people","import","invites","classes","access"]);
 const TAB_STATE_KEY="Adminerva_people_access_active_tab";
 const directoryParams=new URL(location.href).searchParams;
+const requestedPlacement=directoryParams.get("action")==="move";
 const requestedPersonId=String(directoryParams.get("personId")||"");
 const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
 function schoolLink(route,personId,action){
@@ -163,7 +164,7 @@ const picker=createTenantSchoolPicker({
     if(requestedPersonId&&directoryParams.get("view")!=="invites"&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
       requestedPersonSchoolId=scope.current.schoolId;
       setTab("people",{remember:false});
-      void openPersonDetail({personId:requestedPersonId,displayName:"Student record"});
+      void openPersonDetail({personId:requestedPersonId,displayName:"Student record"},{focusPlacement:requestedPlacement});
       return;
     }
     void loadSelectedTab(activeTab());
@@ -1281,7 +1282,7 @@ function renderPersonInvitations(items){
     host.append(row);
   }
 }
-async function openPersonDetail(person,{notice="",allowPending=false}={}){
+async function openPersonDetail(person,{notice="",allowPending=false,focusPlacement=false}={}){
   if(pendingWrite&&!allowPending)return;
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),body=get("pa-person-detail-body");
   currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;
@@ -1374,7 +1375,7 @@ async function openPersonDetail(person,{notice="",allowPending=false}={}){
       }
       if(!dialog.open||run!==detailRun)return;
       const placementForm=get("pa-detail-placement-form");
-      placementForm.elements.personId.value=p.personId;
+      placementForm.reset();placementForm.elements.personId.value=p.personId;
       get("pa-detail-placement-status").textContent="";
       try{
         legacyPlacementReview=await performAcademic("review_student_section_placement",{personId:p.personId});
@@ -1406,6 +1407,7 @@ async function openPersonDetail(person,{notice="",allowPending=false}={}){
         (item.createdAt?new Date(item.createdAt).toLocaleString():"time unavailable")),
       "No recent person audit entries");
     body.hidden=false;
+    if(focusPlacement&&!placementCard.hidden){placementCard.scrollIntoView({block:"nearest"});if(!get("pa-detail-placement-form").hidden&&!get("pa-detail-placement-form").elements.sectionId.disabled)get("pa-detail-placement-form").elements.sectionId.focus({preventScroll:true});}
   }catch(error){
     if(dialog.open&&run===detailRun&&schoolReady)get("pa-person-detail-meta").textContent=error?.message||"Person details are unavailable.";
   }
@@ -1750,8 +1752,7 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
     directoryPlacementCatalog=null;
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     say(message);
-    ++detailRun;
-    get("pa-person-detail-dialog").close();
+    if(get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===data.personId)await openPersonDetail(currentDetailPerson,{notice:message,allowPending:true});
   }).catch(error=>{
     get("pa-detail-placement-status").textContent=error?.message||"Section assignment failed.";
   }).finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1824,7 +1825,7 @@ async function loadPeople(append) {
       actions.append(view);
       if(person.kind==="student"&&person.status==="active"){
         const move=document.createElement("button");move.type="button";move.className="pa-action";move.textContent="Move / place";
-        move.addEventListener("click",()=>{if(standardEnrollmentMode)location.href=schoolLink("school-enrollment.html",person.personId,"move");else void openPersonDetail(person);});
+        move.addEventListener("click",()=>{if(standardEnrollmentMode)location.href=schoolLink("school-enrollment.html",person.personId,"move");else void openPersonDetail(person,{focusPlacement:true});});
         actions.append(move);
       }
       if(person.status==="active"){
@@ -1896,6 +1897,7 @@ async function submitForm(form,action,details) {
   try {
     const result=await perform(action,details);
     form.reset();
+    if(form.id==="pa-add-person"&&requestedKind)form.elements.kind.value=requestedKind;
     say(action==="invite"?"Pending invitation recorded. Access has not been granted.":
       action==="suspend_access"?"School access suspended. Historical academic records were preserved.":
       action==="restore_access"?"School access restored after identity revalidation. Historical records were unchanged.":
