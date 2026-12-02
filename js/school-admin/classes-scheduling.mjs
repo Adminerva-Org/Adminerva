@@ -62,8 +62,9 @@ function setBusy(value){
 }
 function filterOptions(field){
   const idField=field==="yearName"?"yearId":"termId",catalog=field==="yearName"?model.sectionCatalog?.years:model.sectionCatalog?.terms;
-  const options=new Map((catalog||[]).map(row=>[row.id,row.name]));
-  for(const row of model.offerings||[])if(row[idField]&&!options.has(row[idField]))options.set(row[idField],row[field]||row[idField]);
+  const year=field==="termName"?el("csYearFilter").value:"";
+  const options=new Map((catalog||[]).filter(row=>!year||row.yearId===year).map(row=>[row.id,row.name]));
+  for(const row of model.offerings||[])if((!year||row.yearId===year)&&row[idField]&&!options.has(row[idField]))options.set(row[idField],row[field]||row[idField]);
   return [...options].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))||a[0].localeCompare(b[0]));
 }
 function fillFilters(){
@@ -334,7 +335,7 @@ async function loadSectionRoster(){
   const target=el("csSectionMoveTarget");target.replaceChildren(new Option("Choose a destination",""));
   for(const row of result.destinations||[])target.add(new Option(row.name+" · "+row.courseCount+" classes",row.sectionId));
   el("csSectionRosterContent").hidden=false;renderSectionStudents();
-  sectionStatus(!result.students?.length?"No students in this section for the selected period.":!result.destinations?.length?"No eligible destination sections for this period.":"");
+  sectionStatus(result.mode!=="canonical"&&!result.courseCount?"No active automatic classes. Compatibility placement cannot be verified for this period.":!result.students?.length?"No students in this section for the selected period.":!result.destinations?.length?"No eligible destination sections for this period.":"");
  }catch(error){if(turn===sectionRun){sectionStatus(error?.message||"Section roster unavailable.",true);el("csSectionRosterRetry").hidden=false;}}
 }
 async function openSectionRoster(sectionId,yearId){
@@ -702,7 +703,7 @@ async function loadOverview({preserveSelection=false,force=false}={}){
       schedules:new Map((scheduleResult.schedules||[]).map(row=>[row.offeringId,row]))};
     renderSummary();fillFilters();renderList();
     const enroll=enrollmentRoute();el("csEnrollmentLink").href=enroll;el("csEnrollmentClassLink").href=enroll;
-    const requested=preserveSelection?selectedId:(selectedId&&model.offerings.some(row=>row.offeringId===selectedId)?selectedId:"");
+    const requested=selectedId&&model.offerings.some(row=>row.offeringId===selectedId)?selectedId:"";
     selectedId=requested;roster=null;resetScheduleDraft();renderDetail();
     if(selectedId)await openClass(selectedId);else say(!model.sectionCatalog?"Section catalog incomplete or unavailable. Only configured classes are shown.":model.offerings.length?"":"No active classes. Configure subjects and sections in Academic Configuration.");
   }catch(error){if(turn===epoch){model={teachers:[],offerings:[],advisories:[],sectionCatalog:null,schedules:new Map()};renderSummary();renderList();say(error?.message||"Classes & Scheduling could not load.",true);}}
@@ -859,10 +860,11 @@ el("csReasonForm").addEventListener("submit",event=>{
 });
 for(const id of ["csReasonClose","csReasonCancel"])el(id).addEventListener("click",()=>closeReasonDialog(null));
 el("csReasonDialog").addEventListener("cancel",event=>{event.preventDefault();closeReasonDialog(null);});
-for(const node of [el("csSearch"),el("csYearFilter"),el("csTermFilter"),el("csAttentionOnly")])node.addEventListener(node.type==="search"?"input":"change",renderList);
+for(const node of [el("csSearch"),el("csTermFilter"),el("csAttentionOnly")])node.addEventListener(node.type==="search"?"input":"change",renderList);
+el("csYearFilter").addEventListener("change",()=>{fillFilters();renderList();});
 for(const node of document.querySelectorAll("[data-cs-view]"))node.addEventListener("click",()=>setView(node.dataset.csView));
 for(const node of document.querySelectorAll("[data-cs-detail-tab]"))node.addEventListener("click",()=>setDetailTab(node.dataset.csDetailTab));
-el("csRefresh").addEventListener("click",()=>void loadOverview({preserveSelection:true}));
+el("csRefresh").addEventListener("click",()=>{if(scheduleDirty&&!confirm("Discard unsaved schedule changes before refreshing?"))return;void loadOverview({preserveSelection:true});});
 el("csDetailRetry").addEventListener("click",()=>{if(selectedId&&!busy)void openClass(selectedId);});
 el("csDetailClose").addEventListener("click",()=>{if(busy)return;if(scheduleDirty&&!confirm("Discard unsaved schedule changes?"))return;++epoch;selectedId="";roster=null;resetScheduleDraft();const url=new URL(location.href);url.searchParams.delete("offeringId");url.searchParams.delete("panel");history.replaceState({},"",url);renderDetail();});
 window.addEventListener("popstate",()=>{
@@ -877,7 +879,11 @@ picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBefor
   if(el("csSectionRosterDialog").open)el("csSectionRosterDialog").close();clearSectionRoster();sectionScope=null;
   if(el("csAdviserDialog").open)el("csAdviserDialog").close();++adviserRun;adviserScope=null;adviserContext=null;
   ++epoch;focusedTeacherUid="";el("csAttentionOnly").checked=false;el("csSearch").value="";el("csYearFilter").value="";el("csTermFilter").value="";model={teachers:[],offerings:[],advisories:[],sectionCatalog:null,schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
-},onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist")void loadOverview();else say("School Administrator access is required.",true);}});
+},onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist"){
+  const url=new URL(location.href),requestedSchool=url.searchParams.get("schoolId");
+  if(requestedSchool&&requestedSchool!==scope.current.schoolId){selectedId="";focusedTeacherUid="";url.searchParams.delete("offeringId");url.searchParams.delete("teacherUid");url.searchParams.delete("panel");}
+  url.searchParams.set("schoolId",scope.current.schoolId);history.replaceState({},"",url);void loadOverview();
+}else say("School Administrator access is required.",true);}});
 window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting||adviserWriting){event.preventDefault();event.returnValue="";}});
 setView(view,{replace:true});renderSummary();renderDetail();
 await auth.authStateReady();
