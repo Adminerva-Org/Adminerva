@@ -1688,6 +1688,7 @@ function updateDetailPlacementPicker(stage="year"){
   }
   const {yearId,termId,sectionId}=form.elements;
   yearId.disabled=Boolean(source);termId.disabled=Boolean(source);
+  get("pa-detail-placement-return-wrap").hidden=!source;if(!source)form.elements.allowReturn.checked=false;
   const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&(!source||row.rosterMode!=="selective")),
     activeLegacy=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),
     placementUnavailable=Boolean(legacyPlacementReview?.unavailable);
@@ -1696,7 +1697,7 @@ function updateDetailPlacementPicker(stage="year"){
     :activeLegacy&&!source
       ?"Placement is ambiguous or linked to registration history. Review before moving."
     :source&&offerings.length
-      ?source.rows.length+" current class enrollment(s) will end and "+offerings.length+" destination class enrollment(s) will be created together. Selective classes and history stay unchanged."
+      ?source.rows.length+" current class enrollment(s) will end and "+offerings.length+" destination class enrollment(s) will be activated together. Selective classes and history stay unchanged."
     :offerings.length
       ?offerings.length+" active subject offering(s) will be added to the student's class roster."
       :"Choose a section with active subjects in the selected academic year and period.";
@@ -1741,13 +1742,13 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   const data=Object.fromEntries(["personId","yearId","termId","sectionId","reason"].map(name=>[name,String(d.get(name)||"").trim()]));
   if(!form.reportValidity()||pendingWrite)return;
   const source=compatibilityMoveSource();
-  if(source){data.yearId=source.yearId;data.termId=source.termId;data.sourceSectionId=source.sectionId;data.enrollments=source.rows.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:Number(row.expectedRevision)||1}));}
+  if(source){data.yearId=source.yearId;data.termId=source.termId;data.sourceSectionId=source.sectionId;data.enrollments=source.rows.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:Number(row.expectedRevision)||1}));data.allowReturn=form.elements.allowReturn.checked;}
   if(!confirm(source?"Move this student to the selected section? Current non-selective rosters change only if the destination is valid.":"Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');
   pendingWrite=true;button.disabled=true;
   get("pa-detail-placement-status").textContent="Saving section and subject enrollments…";
   void performAcademic(source?"move_student_section_placement":"enroll_student_section",data).then(async result=>{
-    get("pa-detail-placement-status").textContent=source?"Moved · "+result.ended+" prior enrollments ended; "+result.created+" new enrollments created. History preserved.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
+    get("pa-detail-placement-status").textContent=source?"Moved · "+result.ended+" prior enrollments ended; "+result.created+" new enrollments created; "+(result.restored||0)+" previous enrollments restored. History preserved.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
     const message=get("pa-detail-placement-status").textContent;
     directoryPlacementCatalog=null;
     await Promise.allSettled([loadPeople(false),loadOverview()]);
