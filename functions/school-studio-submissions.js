@@ -78,6 +78,17 @@ function createSchoolStudioSubmissionService({db}){
      deny("data-loss","Multiple Studio projects share this project ID across recovered accounts.");
     return existing[0]||null;
    }
+   // Read every verified account's canonical grade record, including a zero or draft.
+   // In the submit transaction this read conflicts with a concurrent grade save.
+   async function hasSavedGrade(personData,read=ref=>ref.get()){
+    const uids=studentAccountUids(personData,ctx.uid);
+    const grades=await Promise.all(uids.map(uid=>read(db.doc(prefix+"student_grades/"+hash(taskId,uid)))));
+    return grades.some(grade=>grade.exists);
+   }
+   function ungradedResubmissionAllowed(assessment,submission,hasGrade){
+    return submission?.status==="submitted"&&!hasGrade&&
+      assessment.personalizedTask?.enabled!==true&&assessment.manualOpenRequired!==true;
+   }
    if(input.action==="my_status"){
     const [person,enrollment]=await Promise.all([personRef.get(),enrollmentRef.get()]);
     if(!person.exists||person.data().schoolId!==ctx.schoolId||
@@ -86,7 +97,9 @@ function createSchoolStudioSubmissionService({db}){
       enrollment.data().personId!==personId||enrollment.data().offeringId!==offeringId)
      deny("permission-denied","You do not have a verified enrollment in this course.");
     const located=await resolveStudentSubmission(person.data()),submission=located.doc;
-    return {taskId,submitted:submission.exists,
+    const canResubmit=submission.exists&&ungradedResubmissionAllowed(task.data(),submission.data(),
+      await hasSavedGrade(person.data()));
+    return {taskId,submitted:submission.exists,canResubmit,
       status:submission.exists?submission.data().status:"not_submitted",
       version:submission.exists?submission.data().currentVersion:0,
       variantId:submission.exists?submission.data().variantId||"":"" ,
@@ -214,9 +227,11 @@ function createSchoolStudioSubmissionService({db}){
        prior.projectRevision===revision){
       receipt={submissionId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
      }
-     if(prior.status!=="reopened")
-      deny("failed-precondition","This assessment is already submitted. Your teacher must request a revision first.");
+     if(prior.status!=="reopened"&&!ungradedResubmissionAllowed(assessment,prior,
+       await hasSavedGrade(person.data(),ref=>tx.get(ref))))
+      deny("failed-precondition","This submission is locked. Your teacher must reopen it before a new submission.");
      version=prior.currentVersion+1;
+     if(version>30)deny("failed-precondition","The Studio revision limit was reached. Ask your teacher for assistance.");
     }
     let variantId="",variantPrompt="",variantEvaluationNotes="";
     if(assessment.personalizedTask?.enabled===true){
