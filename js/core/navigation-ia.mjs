@@ -138,29 +138,38 @@ export function buildNavigationIA(ctx){
   ]);
 
   const schoolAdminWorkspaces=()=>[
-    ws("school-admin","School Administration","school-admin.html","School operations, access, academic configuration and policy",[
-      group("Operations",[
+    ws("school-admin","School Administration","school-admin.html","School operations and records",[
+      group("Students",[
+        live("students","Student Directory","people-access.html?kind=student#people","Find a student, move or place them, edit their record, recover access and open their school file."),
+        live("enrollment","Admissions & Enrollment","school-enrollment.html","Official registration, section placement, withdrawal, transfers and year-end progression."),
+        live("student-records","Student Records / 201 Files","school-student-records.html","Guardians, registration history, released grades and registrar requests.")
+      ]),
+      group("Teachers & Access",[
+        live("staff-directory","Teachers & Staff","people-access.html?kind=staff#people","Staff identities and profile management."),
+        live("school-access","Roles & Accounts","people-access.html?view=access#access","Memberships and school access."),
+        live("school-invites","Invitations","people-access.html?view=invites#invites","Verified account invitations."),
+        live("school-import","Roster Import","people-access.html?view=import#import","Reviewed school directory import.")
+      ]),
+      group("Classes & Curriculum",[
+        live("section-management","Sections & Advisers","school-classes.html?view=sections","Section coverage and year-specific adviser assignments."),
+        live("classes-scheduling","Classes & Subject Teachers","school-classes.html?view=classes","Course offerings, subject teachers and class rosters."),
+        live("faculty-load","Teacher Workload","school-classes.html?view=teachers","Derived from teaching assignments and schedules."),
+        live("school-timetable","Timetable","school-classes.html?view=schedule","Official class meetings."),
+        live("academic-config","Academic Setup","school-academic-configuration.html","Create years, periods, subjects, sections and offerings."),
+        live("academic-structure","Edit Academic Records","school-academic-structure.html","Edit existing years, programs, periods, subjects and sections.")
+      ]),
+      group("Academic Oversight",[
+        live("attendance-oversight","Attendance","school-attendance.html"),
+        live("class-record-oversight","Class Records","school-class-records.html"),
+        live("grading-policies","Grading Policies","school-grading-schemes.html")
+      ]),
+      group("School Settings",[
         live("school-operations","Operations Dashboard","school-admin.html"),
-        live("people-access","People & Access","people-access.html","Identity, account access, invitations and school roles. Teaching load is managed in Classes & Scheduling."),
-        live("classes-scheduling","Classes & Scheduling","school-classes.html","Canonical workspace for class offerings, teacher assignments, derived teacher load, section coverage and class rosters."),
-        live("academic-config","Academic Configuration","school-academic-configuration.html","Create and review school years, programs, periods, subjects, sections and class offerings; existing records are edited from this workspace's structure handoff.")
-      ]),
-      group("Academic Operations",[
-        live("attendance-oversight","Attendance Oversight","school-attendance.html","Daily advisory attendance completion and exact saved roster status."),
-        live("class-record-oversight","Class Record Oversight","school-class-records.html","Finalization, release and audit oversight without taking over teacher scoring.")
-      ]),
-      group("Academic Policy",[
-        live("grading-policies","Grading Policies","school-grading-schemes.html","School-controlled weights, transmutation and program/subject/section applicability"),
-        needs("school-calendar-admin","School Calendar","school-academic-structure.html#academic-calendar","Review school years, academic periods and date conflicts."),
-        future("grade-approval","Grade Approval"),future("promotion-policy","Promotion / Retention Policy")
-      ]),
-      group("School Profile",[
-        live("school-profile","School Profile & Campuses","school-profile.html","Canonical institution contact, address, timezone and campus records"),
-        future("departments","Departments / Faculties"),
-        future("school-policies","Policies & Handbooks"),future("school-integrations","Integrations")
+        live("school-profile","School Profile & Campuses","school-profile.html"),
+        needs("school-calendar-admin","Academic Calendar","school-academic-structure.html?kind=terms#academic-calendar"),
+        live("directory-reconciliation","Directory Reconciliation","people-access.html?view=overview#overview","Advanced identity and relationship reconciliation.")
       ])
     ]),
-    registrarWorkspace(),
     ws("finance","Finance","future-workspace.html?workspace=finance","Billing, cashiering, budgets, accounting and school financial operations",[
       group("Student Finance",[
         future("fee-setup","Fee Setup"),future("billing-ledger","Billing & Student Ledgers"),
@@ -176,15 +185,15 @@ export function buildNavigationIA(ctx){
         future("payroll","Payroll"),future("compensation","Compensation & Benefits")
       ])
     ]),
-    ws("hr","HR & Personnel","people-access.html?workspace=hr","Personnel directory, employment records, documents and staff services",[
+    ws("hr","HR & Personnel","future-workspace.html?workspace=hr","Employment records, documents and staff services",[
       group("Personnel",[
-        live("staff-directory","Staff Directory / Access","people-access.html"),
+        future("personnel-appointments","Employment & Appointments"),
         future("employment-files","Personnel 201 Files"),future("contracts","Contracts & Appointments"),
         future("hr-documents","Personnel Documents"),future("staff-clearance-admin","Staff Clearance")
       ]),
       group("Time & Performance",[
         future("staff-dtr","Attendance / DTR"),future("leave-admin","Leave Management"),
-        live("faculty-load","Teaching Load","school-classes.html?view=teachers","Derived from active class assignments; do not maintain a separate workload record."),future("performance-admin","Performance Appraisal"),
+        future("performance-admin","Performance Appraisal"),
         future("training-admin","Training & Development")
       ]),
       group("Recruitment",[
@@ -366,7 +375,7 @@ export function buildNavigationIA(ctx){
     if(!query)return true;
     const expected=new URLSearchParams(query),actual=new URLSearchParams(location.search);
     for(const [key,value] of expected){
-      if(key==="view"&&!actual.has("view")&&value==="review")continue;
+      if(key==="view"&&!actual.has("view")&&["review","classes"].includes(value))continue;
       if(actual.get(key)!==value)return false;
     }
     return true;
@@ -381,7 +390,9 @@ export function buildNavigationIA(ctx){
   // Keep student/teacher home pages as Home, but do not collapse the admin
   // workspace into a generic Home state.
   const isHome=!systemDefault&&routePath(homeRoute)===route&&!requestedWorkspace&&!schoolAdminView&&!registrarView;
-  const activeWorkspace=isHome?null:(workspaces.find(w=>w.id===requestedWorkspace)||
+  const adminRoutes=new Set(["people-access.html","school-enrollment.html","school-student-records.html","school-classes.html","school-academic-structure.html","school-academic-configuration.html","school-profile.html","school-grading-schemes.html","school-attendance.html","school-class-records.html","school-admin.html"]);
+  const adminWorkspace=schoolAdminView&&adminRoutes.has(route)?workspaces.find(w=>w.id==="school-admin"):null;
+  const activeWorkspace=isHome?null:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace)||
     workspaces.find(workspaceMatches)||workspaces[0]||null);
   const groups=activeWorkspace?.groups||[];
   const sectionize=definitions=>{
