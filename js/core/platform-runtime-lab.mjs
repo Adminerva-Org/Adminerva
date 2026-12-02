@@ -7,10 +7,16 @@ import {evaluateLabBrowserAccess,browserFixtureVerdict} from "./platform-runtime
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformRuntimeLab"),$=id=>document.getElementById(id);
 import {FIXTURES} from "./platform-runtime-lab-fixtures.mjs?v=1";
 const BASE="http://127.0.0.1:47831";
-let epoch=0,owner="",ready=false,connected=false,busy=false,browserAllowed=false,client=null,abort=null,browserRunning=false,browserCapture="",browserStartedAt=0;
+let epoch=0,owner="",ready=false,connected=false,busy=false,browserAllowed=false,client=null,abort=null,browserRunning=false,browserCapture="",browserStartedAt=0,stageTimer=null,trace=[];
 const valid=()=>ready&&owner&&auth.currentUser?.uid===owner;
 const status=s=>{$("rtl-status").textContent=s;};
 const output=s=>{const box=$("rtl-output");box.textContent=String(s).slice(0,131072);box.scrollTop=box.scrollHeight;};
+function markStage(message){
+ const line="+"+Math.round(performance.now()-browserStartedAt)+" ms · "+String(message).slice(0,500);
+ trace.push(line);if(trace.length>24)trace.shift();$("rtl-trace").textContent=trace.join("\n");
+}
+function clearStageTimer(){clearTimeout(stageTimer);stageTimer=null;}
+function watchStage(active,state){clearStageTimer();if(state==="running")return;stageTimer=setTimeout(()=>{if(client===active&&valid())active.fail("No progress during "+state+" for 120 seconds. Retry or inspect runtime diagnostics.");},120000);}
 function controls(){$("rtl-fixture").disabled=!valid()||busy;$("rtl-check").disabled=!valid()||busy;$("rtl-run").disabled=!valid()||busy||!connected;$("rtl-browser-run").disabled=!valid()||busy||!browserAllowed;$("rtl-stop").disabled=!client;$("rtl-send").disabled=!browserRunning||!client;$("rtl-stdin").disabled=!browserRunning||!client;}
 function showFixture(){
  const f=FIXTURES[$("rtl-fixture").value];if(!f)return;
@@ -28,7 +34,7 @@ function renderReport(report,fixture){
  }
  lines.push("","Test: "+(report.passed?"PASS":"FAIL")+" · "+String(report.elapsedMs??"—")+" ms");output(lines.join("\n"));
 }
-function reset(){abort?.abort();abort=null;client?.dispose();client=null;browserRunning=false;browserCapture="";$("rtl-stdin").value="";owner="";ready=false;connected=false;busy=false;browserAllowed=false;$("rtl-content").hidden=true;$("rtl-local").textContent="Optional native bridge not checked";output("No test yet.");controls();}
+function reset(){clearStageTimer();trace=[];$("rtl-trace").textContent="No browser run yet.";abort?.abort();abort=null;client?.dispose();client=null;browserRunning=false;browserCapture="";$("rtl-stdin").value="";owner="";ready=false;connected=false;busy=false;browserAllowed=false;$("rtl-content").hidden=true;$("rtl-local").textContent="Optional native bridge not checked";output("No test yet.");controls();}
 async function local(path,options={}){
  const r=await fetch(BASE+path,{...options,mode:"cors",credentials:"omit",cache:"no-store",redirect:"error",signal:abort.signal});
  if(!r.ok)throw Error("Local bridge request failed");return r.json();
@@ -45,16 +51,16 @@ function browserInput(e){
 async function browserRun(){
  if(!valid()||busy||!browserAllowed)return;
  const turn=epoch,fixture=$("rtl-fixture").value,f=FIXTURES[fixture];if(!f)return;
- busy=true;browserRunning=false;browserCapture="";browserStartedAt=performance.now();$("rtl-stdin").value="";controls();output("");status("Checking current platform authority…");
+ busy=true;browserRunning=false;browserCapture="";browserStartedAt=performance.now();trace=[];markStage("Checking platform authority");$("rtl-stdin").value="";controls();output("");status("Checking current platform authority…");
  try{
   const approval=(await api({action:"status"})).data;if(turn!==epoch||!valid())return;
   if(!evaluateLabBrowserAccess({approval,mode:CHEERPJ_STUDIO_ROLLOUT.mode,runnerReady:Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL))}).enabled){browserAllowed=false;throw Error("Developer evaluation not authorized");}
   const active=new CheerpjStudioClient({onEvent:event=>{
    if(turn!==epoch||!valid()||client!==active)return;
    if(event.type==="output"){browserCapture=(browserCapture+event.text).slice(0,131072);output(browserCapture);}
-   if(event.type==="status"){browserRunning=event.state==="running";status(event.message);controls();if(browserRunning&&f.input)$("rtl-stdin").focus();}
+   if(event.type==="status"){markStage(event.state+" · "+event.message);watchStage(active,event.state);browserRunning=event.state==="running";status(event.message);controls();if(browserRunning&&f.input)$("rtl-stdin").focus();}
    if(["finished","error","stopped"].includes(event.type)){
-    browserRunning=false;client=null;busy=false;
+    clearStageTimer();markStage(event.type+(event.type==="finished"?" · exit "+String(event.code??"unknown"):event.message?" · "+event.message:""));browserRunning=false;client=null;busy=false;
     if(event.type==="finished"){
      const verdict=browserFixtureVerdict(f,event,browserCapture);
      output(browserCapture+"\n\n[Browser Java] "+verdict+" · exit "+String(event.code??"unknown")+" · "+Math.round(performance.now()-browserStartedAt)+" ms");
@@ -64,9 +70,9 @@ async function browserRun(){
    }
   }});
   client=active;active.start({files:f.files,entry:"Main.java"});controls();
- }catch(error){if(turn===epoch){client?.dispose();client=null;busy=false;browserRunning=false;status("Browser runtime could not start.");output(String(error?.message||"Execution unavailable").slice(0,500));controls();}}
+ }catch(error){if(turn===epoch){clearStageTimer();markStage("Start failed · "+String(error?.message||"unavailable"));client?.dispose();client=null;busy=false;browserRunning=false;status("Browser runtime could not start.");output(String(error?.message||"Execution unavailable").slice(0,500));controls();}}
 }
 $("rtl-input-form").addEventListener("submit",browserInput);
 $("rtl-fixture").addEventListener("change",showFixture);$("rtl-clear").addEventListener("click",()=>output(""));$("rtl-check").addEventListener("click",check);$("rtl-run").addEventListener("click",run);$("rtl-browser-run").addEventListener("click",browserRun);$("rtl-stop").addEventListener("click",()=>client?.stop());
-onAuthStateChanged(auth,async user=>{const turn=++epoch;reset();if(!user?.emailVerified){status("Verified Platform Administrator access required.");return;}try{const result=(await api({action:"status"})).data;if(turn!==epoch||auth.currentUser?.uid!==user.uid||result.enabled!==true)return;owner=user.uid;ready=true;const access=evaluateLabBrowserAccess({approval:result,mode:CHEERPJ_STUDIO_ROLLOUT.mode,runnerReady:Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL))});browserAllowed=access.enabled;$("rtl-browser-status").textContent=access.enabled?"Developer evaluation available.":access.reason;$("rtl-content").hidden=false;$("rtl-fixture").value="hello";showFixture();status("Ready · browser execution requires no local bridge");controls();}catch{if(turn===epoch)status("Platform Administrator authorization failed.");}});
+onAuthStateChanged(auth,async user=>{const turn=++epoch;reset();if(!user?.emailVerified){status("Verified Platform Administrator access required.");return;}try{const result=(await api({action:"status"})).data;if(turn!==epoch||auth.currentUser?.uid!==user.uid||result.enabled!==true)return;owner=user.uid;ready=true;const access=evaluateLabBrowserAccess({approval:result,mode:CHEERPJ_STUDIO_ROLLOUT.mode,runnerReady:Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL))});browserAllowed=access.enabled;$("rtl-browser-status").textContent=access.enabled?"Developer evaluation available.":access.reason;$("rtl-content").hidden=false;$("rtl-fixture").value="hello";showFixture();status("Ready to test · experimental browser execution");controls();}catch{if(turn===epoch)status("Platform Administrator authorization failed.");}});
 window.addEventListener("pagehide",()=>{++epoch;reset();});
