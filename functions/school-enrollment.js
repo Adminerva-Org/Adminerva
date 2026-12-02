@@ -68,6 +68,25 @@ function registrationOwnsEnrollment(registrationId,enrollment,offering){
   if(enrollment.registrationId)return enrollment.registrationId===registrationId;
   return Boolean(offering&&offering.rosterMode!=="selective");
 }
+// Only a directly reversed, unchanged, explicitly marked section move may
+// reactivate a canonical record. Never infer restoration eligibility from names.
+function canReturnRegistration(prior,scope){
+ return Boolean(prior&&prior.schoolId===scope.schoolId&&prior.personId===scope.personId&&
+  prior.yearId===scope.yearId&&prior.termId===scope.termId&&prior.programId===scope.programId&&prior.sectionId===scope.sectionId&&
+  String(prior.gradeLevel||"").trim().toLowerCase()===scope.gradeLevel&&
+  prior.status==="ended"&&prior.endReasonType==="section_change"&&!prior.progressionType&&!prior.progressedToRegistrationId&&
+  prior.replacedByRegistrationId===scope.currentRegistrationId&&
+  (prior.applicationId||null)===(scope.applicationId||null)&&
+  Number.isSafeInteger(prior.sectionMoveEndedRevision)&&prior.sectionMoveEndedRevision===prior.revision);
+}
+function canReturnSectionEnrollment(prior,scope){
+ return Boolean(prior&&prior.schoolId===scope.schoolId&&prior.personId===scope.personId&&prior.offeringId===scope.offeringId&&
+  prior.yearId===scope.yearId&&prior.termId===scope.termId&&prior.programId===scope.programId&&prior.sectionId===scope.sectionId&&
+  prior.subjectId===scope.subjectId&&prior.status==="ended"&&prior.endReasonType==="section_change"&&
+  prior.endedByRegistrationId===scope.targetRegistrationId&&prior.replacedByRegistrationId===scope.currentRegistrationId&&
+  (!prior.registrationId||prior.registrationId===scope.targetRegistrationId)&&
+  Number.isSafeInteger(prior.sectionMoveEndedRevision)&&prior.sectionMoveEndedRevision===prior.revision);
+}
 function progressionGradeValid(type,sourceLevel,targetLevel){
   const source=String(sourceLevel||"").trim().toLowerCase(),
     target=String(targetLevel||"").trim().toLowerCase();
@@ -667,6 +686,8 @@ function createSchoolEnrollmentService({db}){
           deny("failed-precondition","Only an ended registration can be restored.");
         if(restoring&&data.progressionType)
           deny("failed-precondition","A progressed or graduated registration cannot be restored directly. Review the progression history and create a corrected official placement instead.");
+        if(restoring&&data.endReasonType==="section_change")
+          deny("failed-precondition","Return through the current active registration’s section change, not a historical registration restore.");
         if(!restoring&&data.status!=="active")
           deny("failed-precondition","Only an active registration can be ended.");
 
@@ -743,7 +764,7 @@ function createSchoolEnrollmentService({db}){
       const registrationId=checkId(input.registrationId,"Registration ID",128),
         sectionId=checkId(input.sectionId,"Section"),
         expectedRevision=Number(input.expectedRevision),
-        reason=text(input.reason,"Section change reason",500);
+        reason=text(input.reason,"Section change reason",500),allowReturn=input.allowReturn===true;
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         deny("invalid-argument","Refresh this registration before changing its section.");
       if(reason.length<12)
@@ -796,9 +817,10 @@ function createSchoolEnrollmentService({db}){
         if(data.personId!==personId||data.yearId!==yearId||data.programId!==programId||
            data.termId!==termId||data.sectionId!==current.sectionId)
           deny("failed-precondition","The registration placement changed. Refresh before trying again.");
-        if(newRegistration.exists)
+        const returning=newRegistration.exists;
+        if(returning&&(!allowReturn||newRegistration.data().status!=="ended"))
           deny("failed-precondition",newRegistration.data().status==="ended"
-            ?"The target section already has ended registration history for this student. Review that history instead of silently reopening it."
+            ?"The target section has ended registration history. Review an eligible section return explicitly."
             :"The target section already has a registration for this student.");
         if(registrations.size===101||enrollmentSnap.size===251||offeringSnap.size===1001)
           deny("resource-exhausted","This placement exceeds the bounded safe section-change review.");
@@ -820,11 +842,17 @@ function createSchoolEnrollmentService({db}){
         const sourceGrade=String(data.gradeLevel||"").trim().toLowerCase(),destinationGrade=String(targetSection.data().gradeLevel||"").trim().toLowerCase();
         if(!sourceGrade||!destinationGrade||sourceGrade!==destinationGrade)
           deny("failed-precondition","Choose a section in the same verified grade level.");
+        const returnScope={schoolId:ctx.schoolId,personId,yearId,programId,termId,sectionId,gradeLevel:sourceGrade,
+          currentRegistrationId:registrationId,targetRegistrationId:newRegistrationId,applicationId:data.applicationId||null};
+        if(returning&&(!canReturnRegistration(newRegistration.data(),returnScope)||!slot.exists||
+          slot.data().status!=="active"||slot.data().registrationId!==registrationId||slot.data().yearId!==yearId||
+          slot.data().termId!==termId||slot.data().programId!==programId||slot.data().sectionId!==data.sectionId))
+          deny("failed-precondition","Only the unchanged registration ended by the immediately preceding verified section move can be returned automatically.");
         if((data.applicationId||null)!==(current.applicationId||null))
           deny("failed-precondition","The enrollment application link changed. Refresh before moving the student.");
         const application=applicationRef?await tx.get(applicationRef):null;
         if(application&&(!application.exists||application.data().schoolId!==ctx.schoolId||
-           application.data().personId!==personId))
+           application.data().personId!==personId||returning&&application.data().registrationId!==registrationId))
           deny("failed-precondition","The enrollment application link changed. Refresh before moving the student.");
 
         // Derive both source and destination from the live transaction snapshot.
@@ -861,19 +889,27 @@ function createSchoolEnrollmentService({db}){
         }
         const targetEnrollments=await Promise.all(targetOfferings.map(doc=>tx.get(db.doc(root+"enrollments/"+key(personId,doc.id)))));
 
-        const endedTarget=targetEnrollments.find(doc=>doc.exists&&doc.data().status!=="active");
-        if(endedTarget)
-          deny("failed-precondition","The target section contains ended subject-enrollment history for this student. Review that history before changing the official placement.");
+        for(let index=0;index<targetEnrollments.length;index++){
+          const doc=targetEnrollments[index],offering=targetOfferings[index];
+          const related=enrollmentSnap.docs.filter(item=>item.data().offeringId===offering.id);
+          if(related.some(item=>item.id!==doc.id))
+            deny("failed-precondition","An alternate target enrollment key requires historical review.");
+          if(doc.exists&&doc.data().status!=="active"&&(!returning||
+             !canReturnSectionEnrollment(doc.data(),{...returnScope,offeringId:offering.id,subjectId:offering.data().subjectId})))
+            deny("failed-precondition","The target section contains ended subject-enrollment history that cannot be safely restored.");
+          if(returning&&doc.exists&&doc.data().status==="active")
+            deny("failed-precondition","The previous section has an unexpected active enrollment. Review placement before returning.");
+        }
 
         const now=FieldValue.serverTimestamp();
-        let endedCourses=0,createdCourses=0,adoptedCourses=0;
+        let endedCourses=0,createdCourses=0,adoptedCourses=0,restoredCourses=0;
         for(const doc of oldEnrollments){
           if(!doc.exists||doc.data().status!=="active")continue;
           if(doc.data().registrationId&&doc.data().registrationId!==registrationId)
             deny("failed-precondition","An active class in the current section belongs to another registration. Review the student's enrollment history.");
           tx.update(doc.ref,{status:"ended",endedByUid:ctx.uid,endedAt:now,endReason:reason,
-            endedByRegistrationId:registrationId,replacedByRegistrationId:newRegistrationId,
-            revision:(Number(doc.data().revision)||1)+1});
+            endedByRegistrationId:registrationId,replacedByRegistrationId:newRegistrationId,endReasonType:"section_change",
+            sectionMoveEndedRevision:(Number(doc.data().revision)||1)+1,revision:(Number(doc.data().revision)||1)+1});
           endedCourses++;
         }
 
@@ -886,6 +922,11 @@ function createSchoolEnrollmentService({db}){
               deny("failed-precondition","A target class enrollment key collision requires review.");
             if(prior.registrationId&&prior.registrationId!==newRegistrationId)
               deny("failed-precondition","A target class is already owned by another registration.");
+            if(returning&&prior.status==="ended"){
+              tx.update(doc.ref,{status:"active",registrationId:newRegistrationId,restoredByUid:ctx.uid,restoredAt:now,
+                restoreReason:reason,endReasonType:null,replacedByRegistrationId:null,sectionMoveEndedRevision:null,
+                revision:(Number(prior.revision)||1)+1});restoredCourses++;return;
+            }
             tx.update(doc.ref,{registrationId:newRegistrationId,programId:row.programId,
               yearId:row.yearId,termId:row.termId,sectionId:row.sectionId,subjectId:row.subjectId,
               placementAdoptedByUid:ctx.uid,placementAdoptedAt:now,
@@ -902,7 +943,7 @@ function createSchoolEnrollmentService({db}){
 
         tx.update(registrationRef,{status:"ended",endedByUid:ctx.uid,endedAt:now,
           endReason:reason,endReasonType:"section_change",replacedByRegistrationId:newRegistrationId,
-          updatedByUid:ctx.uid,updatedAt:now,revision:actualRevision+1});
+          sectionMoveEndedRevision:actualRevision+1,updatedByUid:ctx.uid,updatedAt:now,revision:actualRevision+1});
 
         const targetGradeValue=String(targetSection.data().gradeLevel||data.gradeLevel||"").trim().toLowerCase();
         const newRegistrationData={
@@ -921,7 +962,16 @@ function createSchoolEnrollmentService({db}){
           previousRegistrationId:registrationId,placementChangeReason:reason,
           revision:1,createdByUid:ctx.uid,createdAt:now,updatedByUid:ctx.uid,updatedAt:now
         };
-        tx.create(newRegistrationRef,newRegistrationData);
+        if(returning){
+          // Preserve original creation/progression lineage. The chronological
+          // transitions are recorded by the immutable audit events, not by
+          // rewriting previousRegistrationId and introducing cycles.
+          tx.update(newRegistrationRef,{status:"active",courseCount:targetOfferings.length,
+            accountLinked:Boolean(data.accountLinked||person.data().authUid),
+            restoredByUid:ctx.uid,restoredAt:now,restoreReason:reason,lastSectionReturnFromRegistrationId:registrationId,
+            replacedByRegistrationId:null,endReasonType:null,sectionMoveEndedRevision:null,
+            updatedByUid:ctx.uid,updatedAt:now,revision:(Number(newRegistration.data().revision)||1)+1});
+        }else tx.create(newRegistrationRef,newRegistrationData);
         const placementData={schoolId:ctx.schoolId,personId,yearId,programId,termId,sectionId,
           registrationId:newRegistrationId,status:"active",updatedByUid:ctx.uid,updatedAt:now};
         if(slot.exists)
@@ -940,9 +990,9 @@ function createSchoolEnrollmentService({db}){
           registrationId:newRegistrationId,previousRegistrationId:registrationId,
           action:"student_registration_section_changed",yearId,programId,termId,
           fromSectionId:data.sectionId,toSectionId:sectionId,endedCourses,
-          courseCount:targetOfferings.length,createdCourses,adoptedCourses,reason,createdAt:now});
+          courseCount:targetOfferings.length,createdCourses,adoptedCourses,restoredCourses,returnedToPreviousSection:returning,reason,createdAt:now});
         result={registrationId:newRegistrationId,previousRegistrationId:registrationId,
-          sectionId,courseCount:targetOfferings.length,endedCourses,createdCourses,adoptedCourses};
+          sectionId,courseCount:targetOfferings.length,endedCourses,createdCourses,adoptedCourses,restoredCourses,returnedToPreviousSection:returning};
       });
       return result;
     }
@@ -1376,5 +1426,6 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,
+  canReturnRegistration,canReturnSectionEnrollment,
   progressionGradeValid
 };
