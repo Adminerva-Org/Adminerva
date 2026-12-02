@@ -1288,7 +1288,7 @@ async function openPersonDetail(person,{notice="",allowPending=false,focusPlacem
   currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;
   clearTimeout(recoverySearchTimer);++recoverySearchRun;
   body.hidden=true;get("pa-person-detail-notice").textContent=notice;
-  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card"])get(id).open=false;
+  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card","pa-detail-placement-return-wrap","pa-account-lifecycle","pa-person-classes-details"])get(id).open=false;
   get("pa-person-detail-title").textContent=person.displayName;
   get("pa-person-detail-meta").textContent="Loading school-scoped identity and academic context…";
   get("pa-person-detail-access").textContent="—";
@@ -1310,12 +1310,14 @@ async function openPersonDetail(person,{notice="",allowPending=false,focusPlacem
     access.hidden=!canManageMembership(member);access.textContent=member?.status==="suspended"?"Restore access":"Suspend access";
     access.style.background=member?.status==="suspended"?"#166534":"#9a3412";
     access.onclick=()=>{if(currentDetailPerson?.personId===p.personId)openMembershipChange({...member,displayName:p.displayName},p.personId);};
+    get("pa-account-lifecycle").hidden=access.hidden&&lifecycle.hidden;get("pa-account-lifecycle").open=p.status==="archived"||member?.status==="suspended";
     get("pa-person-detail-title").textContent=p.displayName;
-    get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+
-      (p.accountLinked?" · verified account linked":" · no account linked");
+    get("pa-person-detail-meta").textContent=[p.kind==="student"?"Student":"Staff",p.status,p.studentNumber||"",p.accountLinked?"Account linked":"No account linked"].filter(Boolean).join(" · ");
     get("pa-person-detail-access").textContent=result.membership?
       result.membership.status+" · "+result.membership.roles.join(", "):"No school membership";
-    get("pa-person-detail-relationships").textContent=String(result.relationships?.length||0);
+    const activeCount=(result.relationships||[]).filter(item=>item.status==="active").length;
+    get("pa-person-detail-relationships").textContent=String(activeCount);
+    get("pa-person-classes-summary").textContent="Classes & assignments ("+activeCount+")";
     const classesAction=get("pa-person-detail-classes-action"),enrollmentAction=get("pa-person-detail-enrollment-action"),
       recordsAction=get("pa-person-detail-records-action");
     if(p.kind==="student"&&standardEnrollmentMode){
@@ -1407,7 +1409,7 @@ async function openPersonDetail(person,{notice="",allowPending=false,focusPlacem
         (item.createdAt?new Date(item.createdAt).toLocaleString():"time unavailable")),
       "No recent person audit entries");
     body.hidden=false;
-    if(focusPlacement&&!placementCard.hidden){placementCard.scrollIntoView({block:"nearest"});if(!get("pa-detail-placement-form").hidden&&!get("pa-detail-placement-form").elements.sectionId.disabled)get("pa-detail-placement-form").elements.sectionId.focus({preventScroll:true});}
+    if(focusPlacement&&!placementCard.hidden){placementCard.open=true;placementCard.scrollIntoView({block:"nearest"});if(!get("pa-detail-placement-form").hidden&&!get("pa-detail-placement-form").elements.sectionId.disabled)get("pa-detail-placement-form").elements.sectionId.focus({preventScroll:true});}
   }catch(error){
     if(dialog.open&&run===detailRun&&schoolReady)get("pa-person-detail-meta").textContent=error?.message||"Person details are unavailable.";
   }
@@ -1753,7 +1755,7 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
     directoryPlacementCatalog=null;
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     say(message);
-    if(get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===data.personId)await openPersonDetail(currentDetailPerson,{notice:message,allowPending:true});
+    if(get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===data.personId)await openPersonDetail(currentDetailPerson,{notice:message,allowPending:true,focusPlacement:true});
   }).catch(error=>{
     get("pa-detail-placement-status").textContent=error?.message||"Section assignment failed.";
   }).finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1817,29 +1819,17 @@ async function loadPeople(append) {
     for(const person of response.items||[]){
       const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
       const identity=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("div");
-      name.textContent=person.displayName;meta.className="pa-muted";
+      identity.className="pa-person-name";name.textContent=person.displayName;meta.className="pa-muted";
       meta.textContent=person.kind+" · "+person.status+" · "+(person.accountLinked?"Account linked":"Account not linked");
       identity.append(name,meta);row.append(identity);
       const actions=document.createElement("div");actions.style.cssText="display:flex;gap:.4rem;flex-wrap:wrap";
-      const view=document.createElement("button");view.type="button";view.className="pa-action";view.style.background="#0f766e";view.textContent="View details";
+      const view=document.createElement("button");view.type="button";view.className="pa-action";view.style.background="#0f766e";view.textContent="Open";
       view.addEventListener("click",()=>void openPersonDetail(person));
       actions.append(view);
       if(person.kind==="student"&&person.status==="active"){
-        const move=document.createElement("button");move.type="button";move.className="pa-action";move.textContent="Move / place";
+        const move=document.createElement("button");move.type="button";move.className="pa-action pa-secondary";move.textContent="Move / place";
         move.addEventListener("click",()=>{if(standardEnrollmentMode)location.href=schoolLink("school-enrollment.html",person.personId,"move");else void openPersonDetail(person,{focusPlacement:true});});
         actions.append(move);
-      }
-      if(person.status==="active"){
-        const edit=document.createElement("button");edit.type="button";edit.className="pa-action";edit.textContent="Edit";
-        edit.addEventListener("click",()=>void editPersonProfile(person));
-        actions.append(edit);
-      }
-      if(["active","archived"].includes(person.status)){
-        const lifecycle=document.createElement("button");lifecycle.type="button";lifecycle.className="pa-action";
-        lifecycle.style.background=person.status==="active"?"#9a3412":"#166534";
-        lifecycle.textContent=person.status==="active"?"Archive":"Restore";
-        lifecycle.addEventListener("click",()=>openPersonDialog(person,person.status==="active"?"archive":"restore"));
-        actions.append(lifecycle);
       }
       row.append(actions);list.append(row);
     }
