@@ -533,7 +533,8 @@ function createPeopleDirectoryService({db}) {
           legacyStudentIds:Array.isArray(data.legacyStudentIds)?data.legacyStudentIds.slice(0,50):[],
           revision:data.revision||1
         },
-        membership:membership?.exists&&membership.data().schoolId===ctx.schoolId?{
+        membership:membership?.exists&&membership.data().schoolId===ctx.schoolId&&membership.data().personId===personId?{
+          uid:membership.id,
           status:membership.data().status,
           roles:Array.isArray(membership.data().roles)?membership.data().roles:[],
           revision:membership.data().revision||1
@@ -752,7 +753,8 @@ function createPeopleDirectoryService({db}) {
         }))};
     }
     if(input.action==="suspend_access"){
-      const targetUid=id(input.targetUid),expectedRevision=Number(input.expectedRevision);
+      const targetUid=id(input.targetUid),expectedRevision=Number(input.expectedRevision),
+        expectedPersonId=input.expectedPersonId==null?null:id(input.expectedPersonId);
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         invalid("Refresh this school access record before suspending it.");
       const reason=field(input.reason,500,"Suspension reason");
@@ -768,6 +770,11 @@ function createPeopleDirectoryService({db}) {
         if(!current.exists||current.data().schoolId!==ctx.schoolId||
           current.data().status!=="active")
           throw new TenantAccessError("failed-precondition","The school membership is not active.");
+        if(expectedPersonId){
+          const boundPerson=await tx.get(base.doc(expectedPersonId));
+          if(current.data().personId!==expectedPersonId||!boundPerson.exists||boundPerson.data().schoolId!==ctx.schoolId||boundPerson.data().authUid!==targetUid)
+            throw new TenantAccessError("failed-precondition","The selected person's account link changed. Reopen the person before managing access.");
+        }
         const currentRevision=Number(current.data().revision)||1;
         if(currentRevision!==expectedRevision)
           throw new TenantAccessError("failed-precondition","This school access record changed after you reviewed it. Refresh before suspending access.");
@@ -779,12 +786,13 @@ function createPeopleDirectoryService({db}) {
           roles:Array.isArray(current.data().roles)?current.data().roles:[],
           revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
-          action:"school_membership_suspended",reason,createdAt:now});
+          action:"school_membership_suspended",...(expectedPersonId?{personId:expectedPersonId}:{}),reason,createdAt:now});
       });
       return {targetUid,status:"suspended",revision:expectedRevision+1};
     }
     if(input.action==="restore_access"){
-      const targetUid=id(input.targetUid),expectedRevision=Number(input.expectedRevision);
+      const targetUid=id(input.targetUid),expectedRevision=Number(input.expectedRevision),
+        expectedPersonId=input.expectedPersonId==null?null:id(input.expectedPersonId);
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         invalid("Refresh this school access record before restoring it.");
       const reason=field(input.reason,500,"Restore reason");
@@ -798,6 +806,11 @@ function createPeopleDirectoryService({db}) {
         if(!current.exists||current.data().schoolId!==ctx.schoolId||
           current.data().status!=="suspended")
           throw new TenantAccessError("failed-precondition","The school membership is not suspended.");
+        if(expectedPersonId){
+          const boundPerson=await tx.get(base.doc(expectedPersonId));
+          if(current.data().personId!==expectedPersonId||!boundPerson.exists||boundPerson.data().schoolId!==ctx.schoolId||boundPerson.data().authUid!==targetUid)
+            throw new TenantAccessError("failed-precondition","The selected person's account link changed. Reopen the person before managing access.");
+        }
         const currentRevision=Number(current.data().revision)||1;
         if(currentRevision!==expectedRevision)
           throw new TenantAccessError("failed-precondition","This school access record changed after you reviewed it. Refresh before restoring access.");
@@ -817,7 +830,7 @@ function createPeopleDirectoryService({db}) {
           restoredByUid:ctx.uid,restoreReason:reason,updatedAt:now,updatedByUid:ctx.uid});
         tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
-          action:"school_membership_restored",reason,createdAt:now});
+          action:"school_membership_restored",...(expectedPersonId?{personId:expectedPersonId}:{}),reason,createdAt:now});
       });
       return {targetUid,status:"active",revision:expectedRevision+1};
     }
