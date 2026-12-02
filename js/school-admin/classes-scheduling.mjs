@@ -310,10 +310,11 @@ async function saveTeacherBatch(event){
    }
   }
  }finally{
-  teacherBatchWriting=false;teacherBatchSelected.clear();
+  teacherBatchSelected.clear();
   status.textContent=added+" assigned · "+existing+" already assigned · "+history+" history requires review"+(unconfirmed?" · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted":"");
-  el("csTeacherBatchClose").disabled=false;el("csTeacherBatchCommit").hidden=true;
-  await loadOverview({preserveSelection:true});
+  el("csTeacherBatchCommit").hidden=true;
+  try{await loadOverview({preserveSelection:true});}
+  finally{teacherBatchWriting=false;el("csTeacherBatchClose").disabled=false;}
   status.textContent+=". Close and reopen to review current assignments before another batch.";
  }
 }
