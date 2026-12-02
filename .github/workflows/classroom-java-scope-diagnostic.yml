@@ -1,0 +1,52 @@
+name: Classroom Java read-only scope diagnostic
+on:
+  push:
+    branches: [diagnostics/classroom-java-scope]
+permissions:
+  contents: read
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --prefix functions
+      - name: Check aggregate instructor assignment and enrollment coverage
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        run: |
+          node <<'NODE'
+          const {initializeApp,cert}=require('./functions/node_modules/firebase-admin/app');
+          const {getFirestore}=require('./functions/node_modules/firebase-admin/firestore');
+          const {getAuth}=require('./functions/node_modules/firebase-admin/auth');
+          const {rowKey}=require('./functions/school-academics.js');
+          initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))});
+          const db=getFirestore(), auth=getAuth(), uid="7GE8DNztS9fBCCP4hCibtVkK2Q72";
+          (async()=>{
+            const user=await auth.getUser(uid).catch(()=>null);
+            const owner=await auth.getUserByEmail("babaynike2013@gmail.com").catch(()=>null);
+            const teachers=[uid,...(owner&&owner.uid!==uid?[owner.uid]:[])];
+            console.log(JSON.stringify({evaluationAccountExists:!!user,evaluationAccountVerified:!!user?.emailVerified,evaluationAccountDisabled:!!user?.disabled,platformOwnerExists:!!owner,platformOwnerSameUid:owner?.uid===uid}));
+            const schools=await db.collection("platform_schools").limit(100).get();
+            for(const s of schools.docs.filter(s=>["active","pilot"].includes(s.data().state))){
+              for(let i=0;i<teachers.length;i++){
+                const t=teachers[i],base="schools/"+s.id+"/";
+                const [member,grants]=await Promise.all([db.doc(base+"memberships/"+t).get(),db.collection(base+"staff_assignments").where("teacherUid","==",t).limit(101).get()]);
+                const ids=grants.docs.filter(g=>g.data().status==="active"&&g.data().schoolId===s.id).map(g=>g.data().offeringId);
+                const offers=await Promise.all(ids.map(id=>db.doc(base+"course_offerings/"+id).get()));
+                let active=0,enrolled=0,matching=0,ordinary=0,personalized=0,exams=0;
+                for(const o of offers.filter(o=>o.exists&&o.data().status==="active"&&o.data().schoolId===s.id)){
+                  active++;
+                  const [es,ts]=await Promise.all([db.collection(base+"enrollments").where("offeringId","==",o.id).limit(201).get(),db.collection(base+"assessments").where("offeringId","==",o.id).limit(101).get()]);
+                  const students=es.docs.filter(e=>e.data().status==="active"&&e.data().schoolId===s.id);
+                  enrolled+=students.length;matching+=students.filter(e=>e.id===rowKey(e.data().personId,o.id)).length;
+                  for(const a of ts.docs){if(a.data().manualOpenRequired===true)exams++;else if(a.data().personalizedTask?.enabled===true)personalized++;else ordinary++;}
+                }
+                console.log(JSON.stringify({schoolState:s.data().state,identity:i===0?"evaluation":"platform_owner",memberExists:member.exists,teacherRole:member.data()?.roles?.includes("teacher")===true,memberActive:member.data()?.status==="active",activeGrants:ids.length,activeOfferings:active,activeEnrollments:enrolled,canonicalEnrollmentKeys:matching,ordinaryTasks:ordinary,personalizedTasks:personalized,examTasks:exams}));
+              }
+            }
+          })().catch(e=>{console.error("Scope diagnostic failed",e.code||e.name);process.exitCode=1;});
+          NODE
