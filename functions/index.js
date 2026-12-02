@@ -240,6 +240,8 @@ const {createRuntimeLab}=require("./platform-runtime-lab.js");
 const runtimeLab=createRuntimeLab({db,resolveUser:uid=>getAuth().getUser(uid)});
 exports.platformRuntimeLab=onCall({...callOptions,maxInstances:1,timeoutSeconds:20},safeCallable(runtimeLab.service));
 exports.platformRuntimeLabRedeem=onCall({...callOptions,maxInstances:1,timeoutSeconds:20,cors:false},safeCallable(runtimeLab.redeem));
+const browserJavaRollout=require("./studio-browser-java-rollout.js").createStudioBrowserJavaRollout({db});
+exports.studioBrowserJavaRollout=onCall(callOptions,safeCallable(browserJavaRollout));
 const {createPlatformAgencyWorker}=require("./platform-agency-worker.js");
 // Capability-only, bounded one-shot endpoint; no Firebase Admin or provider credentials leave the backend.
 exports.platformAgencyWorker=onCall({...callOptions,maxInstances:1,concurrency:10,timeoutSeconds:20,cors:false},safeCallable(createPlatformAgencyWorker({db,FieldValue,resolveUser:uid=>getAuth().getUser(uid)})));
