@@ -11,6 +11,7 @@ const SERVICE_CATALOG=Object.freeze([
   {id:"github_status",label:"GitHub public status",source:"githubstatus.com (not user OAuth)",category:"vendor"},
   {id:"google_cloud_status",label:"Google Cloud public status",source:"status.cloud.google.com (broad provider signal; not Gemini key health)",category:"vendor"},
   {id:"cloudflare_status",label:"Cloudflare public status",source:"cloudflarestatus.com (not site configuration)",category:"vendor"},
+  {id:"judge0_execution",label:"Judge0 Java execution",source:"Manual fixed synthetic Java program; no student work",category:"execution"},
   {id:"fcm_delivery",label:"Firebase push delivery",source:"System Admin can run an account self-test; device display receipt is not measured",category:"unmonitored"},
   {id:"cloud_billing",label:"Cloud billing / quota",source:"No Cloud Billing export connected",category:"unmonitored"}
 ]);

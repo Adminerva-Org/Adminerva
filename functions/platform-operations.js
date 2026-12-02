@@ -4,6 +4,7 @@
 const {platformAuthority,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
 const {SERVICE_CATALOG,SEVERITIES,INCIDENT_STATES,ACTIONS,fail,required,optional,docId,timestamp,enumValue,incidentSummary}=require("./platform-operations-model.js");
 const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
+const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const INCIDENTS="platform_operations_incidents";
 const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
@@ -174,6 +175,17 @@ async function vendorProbe(id,fetcher,now){
       note:"Public status probe failed; this does not prove the Adminerva integration is down."};
   }
 }
+async function probeJudge0(fetcher,now){
+  const start=now();let httpStatus=null;
+  const observedFetch=async(url,options)=>{const response=await fetcher(url,options);httpStatus=response.status??null;return response;};
+  try{
+    const result=await runCompiler({language_id:62,source_code:"public class Main { public static void main(String[] args) { System.out.println(42); } }",stdin:"",cpu_time_limit:5,wall_time_limit:10},{fetchImpl:observedFetch,signal:timeoutSignal(38000)});
+    const verified=result.status.id===3&&String(result.stdout||"").trim()==="42";
+    return {id:"judge0_execution",state:verified?"healthy":"degraded",latencyMs:now()-start,source:"synthetic_execution",note:verified?"Synthetic Java program returned 42. Student assessment execution is not verified.":"Compiler returned a result but synthetic Java output did not match."};
+  }catch(error){
+    return {id:"judge0_execution",state:error.code==="resource-exhausted"?"degraded":"unavailable",latencyMs:now()-start,source:"synthetic_execution",note:"Synthetic Java execution was not confirmed"+(Number.isInteger(httpStatus)?" (last HTTP "+httpStatus+")":"")+". No student source sent."};
+  }
+}
 async function probeServices({db,auth,fetcher=fetch,now=Date.now}){
   const probes=await Promise.all([
     (async()=>{
@@ -190,11 +202,11 @@ async function probeServices({db,auth,fetcher=fetch,now=Date.now}){
       }catch{return {id:"firebase_auth",state:"unavailable",latencyMs:now()-start,source:"admin_sdk",
         note:"Identity service request failed or lacks permission."};}
     })(),
-    ...Object.keys(ENDPOINTS).map(id=>vendorProbe(id,fetcher,now))
+    ...Object.keys(ENDPOINTS).map(id=>vendorProbe(id,fetcher,now)),probeJudge0(fetcher,now)
   ]);
   for(const service of SERVICE_CATALOG.filter(s=>s.category==="unmonitored"))
     probes.push({id:service.id,state:"not_monitored",latencyMs:null,source:"not_configured",note:service.source});
   return probes;
 }
 
-module.exports={createPlatformOperationsService,probeServices,vendorProbe};
+module.exports={createPlatformOperationsService,probeServices,vendorProbe,probeJudge0};

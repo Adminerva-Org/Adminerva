@@ -48,10 +48,10 @@ test("pattern incidents use server evidence, deduplicate, revision-check and ret
 test("service probes are rate limited, malformed public status is not healthy, and no provider response payload is returned",async()=>{
  const {api,advance}=fixture();
  const result=await api(request("run_probes"));
- assert.equal(result.services.length,7);
+ assert.equal(result.services.length,8);
  assert.equal(result.services.find(x=>x.id==="cloud_billing").state,"not_monitored");
  await assert.rejects(api(request("run_probes")),/one minute/);
- advance(60000);assert.equal((await api(request("run_probes"))).services.length,7);
+ advance(60000);assert.equal((await api(request("run_probes"))).services.length,8);
  const bad=await vendorProbe("google_cloud_status",async()=>({ok:true,json:async()=>({secret:"private"})}),()=>1);
  assert.equal(bad.state,"unavailable");assert.doesNotMatch(JSON.stringify(bad),/private/);
 });
@@ -124,4 +124,14 @@ test("release analysis uses verified workflow completion metadata and excludes c
  const lead=correlateDeployments(observed,trends)[0];assert.equal(lead.state,"regression_lead");assert.equal(lead.beforeSample,90);assert.equal(lead.afterSample,90);
  assert.equal(correlateDeployments(observed,{...trends,truncated:true,oldestSampleAt:4*hour})[0].state,"insufficient_coverage");
  assert.equal((await observeDeployments({at,fetcher:async()=>{throw Error("offline");}})).state,"unavailable");
+});
+
+const {probeJudge0}=require("../functions/platform-operations.js");
+test("compiler health requires a real matching synthetic result; upstream rejection is not healthy",async()=>{
+ const bad=await probeJudge0(async()=>({ok:false,status:530}),()=>1);
+ assert.equal(bad.state,"unavailable");assert.match(bad.note,/530/);
+ const requests=[];
+ const good=await probeJudge0(async(url,options)=>{requests.push({url,options});return {ok:true,status:200,text:async()=>JSON.stringify(requests.length===1?{token:"synthetic"}:{status:{id:3,description:"Accepted"},stdout:"42\n"})};},()=>1);
+ assert.equal(good.state,"healthy");assert.match(JSON.parse(requests[0].options.body).source_code,/System.out.println\(42\)/);assert.equal(requests.length,2);
+ assert.doesNotMatch(JSON.stringify(good),/synthetic.*token|public class Main/);
 });
