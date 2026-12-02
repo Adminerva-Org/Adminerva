@@ -354,6 +354,10 @@ function createSchoolGradebookService({db}){
      }:{})};
     if(grade.exists)tx.update(gradeRef,values);
     else tx.create(gradeRef,{...values,createdAt:now});
+    // Saving any Studio score, including a zero or incomplete draft, locks
+    // the exact evidence. A later student revision requires teacher reopening.
+    if(source==="studio")tx.update(submissionRef,{status:"reviewed",reviewedByUid:ctx.uid,
+      reviewedVersion:submissionVersion,updatedAt:now});
     tx.create(gradeRef.collection("revisions").doc(String(revision)),{
      ...values,createdAt:now,action:"teacher_draft_saved"
     });

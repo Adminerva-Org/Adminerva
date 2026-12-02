@@ -1356,7 +1356,8 @@ service cloud.firestore {
       let task=get(/databases/$(database)/documents/assessments/$(after.assessmentId)).data;
       return before.status == "revision_requested" ||
         (task.get("personalizedTask",{}).get("enabled",false) == false &&
-          before.status == "submitted");
+          before.status == "submitted" &&
+          !exists(/databases/$(database)/documents/student_grades/$(after.studentId + "_" + after.assessmentId)));
     }
     function studioHeadValid(evidenceId,data) {
       let version=getAfter(/databases/$(database)/documents/studio_submissions/$(evidenceId)/versions/$(string(data.revision))).data;

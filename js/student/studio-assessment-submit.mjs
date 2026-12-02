@@ -26,8 +26,8 @@ if(button){
   function v4Allowed(choice){
     if(!choice?.task||!choice.status||choice.status.error)return false;
     if(choice.task.manualOpenRequired===true&&choice.task.manualAccessState!=="open")return false;
-    if(choice.status.status==="reopened")return Number(choice.status.revisionDueAt||0)>Date.now();
-    if(choice.status.submitted)return false;
+    if(choice.status.status==="reopened"&&Number(choice.status.revisionDueAt||0)>Date.now())return true;
+    if(choice.status.submitted&&choice.status.status!=="reopened"&&choice.status.canResubmit!==true)return false;
     if(choice.task.submissionDeadlinePassed===true||
        (Number(choice.task.dueAt||0)<Date.now()&&choice.task.allowLateSubmissions!==true))
       return false;
@@ -114,7 +114,7 @@ if(button){
     const start=new Option("Choose an assessment…","");start.disabled=true;start.selected=true;choose.add(start);
     for(const [key,choice] of choices){
       if(choice.mode==="v4"){
-        const task=choice.task,extra=v4Allowed(choice)?"":!choice.status||choice.status.error?" · Status unavailable":choice.status.submitted&&choice.status.status!=="reopened"?" · Submitted":task.windowStatus==="upcoming"?" · Not open yet":
+        const task=choice.task,extra=v4Allowed(choice)?"":!choice.status||choice.status.error?" · Status unavailable":choice.status.submitted&&choice.status.status!=="reopened"&&choice.status.canResubmit!==true?" · Submitted · locked":task.windowStatus==="upcoming"?" · Not open yet":
           choice.status?.status==="reopened"?" · Revision extension expired":" · Deadline passed";
         choose.add(new Option("[School] "+task.title+extra,key));
       }else{
@@ -178,7 +178,8 @@ if(button){
       const allowed=v4Allowed(chosen);
       confirmButton.disabled=!allowed;
       if(!chosen.status||chosen.status.error){notice("Submission status could not be verified. Close and reopen this form to retry.");return;}
-      if(chosen.status.submitted&&chosen.status.status!=="reopened"){notice("Submission version "+(chosen.status.version||"recorded")+" is already frozen. Your teacher must reopen it before a new submission.");return;}
+      if(chosen.status.submitted&&chosen.status.status!=="reopened"&&chosen.status.canResubmit!==true){notice("Submission version "+(chosen.status.version||"recorded")+" is locked. Your teacher must reopen it before a new submission.");return;}
+      if(allowed&&chosen.status.canResubmit===true){notice("Your earlier submission is preserved. Submit your improved work while it remains ungraded.");return;}
       if(chosen.status?.status==="reopened"&&Number(chosen.status.revisionDueAt)>Date.now())
         notice("Revision requested by your teacher. This submission creates a new immutable project version with its issued personalized task.");
       else notice(allowed
@@ -336,7 +337,10 @@ if(button){
     try{
       const receipt=chosen.mode==="v4"?await submitV4(chosen,captured):await submitLegacy(chosen,captured,uid);
       if(!receipt||auth.currentUser?.uid!==uid)return;
-      if(chosen.mode==="v4")chosen.status={...chosen.status,submitted:true,status:"submitted",version:receipt.version};
+      if(chosen.mode==="v4"){
+        chosen.status={...chosen.status,submitted:true,status:"submitted",version:receipt.version,canResubmit:false};
+        try{chosen.status=await getV4StudioSubmissionStatus(chosen.task.taskId);}catch{/* Reopen the form to verify status. */}
+      }
       submissionComplete=true;
       notice(chosen.mode==="v4"?
         (receipt.alreadyExisted?"This school project revision was already submitted. No duplicate was created. Close this form when ready.":
