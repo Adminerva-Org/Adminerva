@@ -125,6 +125,39 @@ function teachingLead(configured,teacherUids){
  return {primaryTeacherUid:"",primarySource:configuredUid?"stale":ids.length?"missing":"none",
   primaryNeedsReview:ids.length>0||Boolean(configuredUid)};
 }
+/** Pure compatibility placement plan: never touch selective classes or another period. */
+function planCompatibilitySectionMove({schoolId,personId,sourceSectionId,sectionId,yearId,termId,programId,enrollments,offerings,expected}){
+ const matchesPeriod=row=>row.yearId===yearId&&row.termId===termId;
+ const byId=new Map(offerings.map(doc=>[doc.id,doc]));
+ const active=enrollments.filter(doc=>doc.data().status==="active"&&matchesPeriod(doc.data()));
+ const source=[];
+ for(const doc of active){
+  const row=doc.data(),offering=byId.get(row.offeringId),course=offering?.data();
+  if(row.schoolId!==schoolId||row.personId!==personId||!course||course.schoolId!==schoolId||
+     !matchesPeriod(course)||course.sectionId!==row.sectionId||course.programId!==programId||
+     row.registrationId)
+   deny("failed-precondition","An active class has ambiguous or official placement history. Review it before moving.");
+  if(course.rosterMode==="selective")continue;
+  if(course.status!=="active"||row.sectionId!==sourceSectionId)
+   deny("failed-precondition","The student has conflicting automatic class relationships. Review placement first.");
+  source.push(doc);
+ }
+ const revisions=new Map(expected.map(row=>[row.enrollmentId,row.expectedRevision]));
+ if(!source.length||source.length!==revisions.size||source.some(doc=>revisions.get(doc.id)!==(Number(doc.data().revision)||1)))
+  deny("failed-precondition","The reviewed placement changed. Reopen the student and try again.");
+ const targets=offerings.filter(doc=>{const row=doc.data();return row.schoolId===schoolId&&row.status==="active"&&
+  row.sectionId===sectionId&&matchesPeriod(row)&&row.programId===programId&&row.rosterMode!=="selective";});
+ if(!targets.length||targets.length>60)deny("failed-precondition","Choose a section with 1–60 active non-selective classes.");
+ const existing=new Map(enrollments.map(doc=>[doc.id,doc]));
+ const creates=targets.map(offering=>{
+  const key=rowKey(personId,offering.id);
+  if(existing.has(key)||enrollments.some(doc=>doc.data().offeringId===offering.id))
+   deny("failed-precondition","The destination contains existing enrollment history. Review restoration before moving.");
+  return {key,offering};
+ });
+ return {source,creates};
+}
+
 function createSchoolAcademicsService({db}) {
  const root=id=>({doc:path=>db.doc("schools/"+id+"/"+path)});
  return async request=>{
@@ -225,7 +258,7 @@ function createSchoolAcademicsService({db}) {
       programId:doc.id,name:programNames.get(doc.id)
     })).sort((a,b)=>a.name.localeCompare(b.name)),
     offerings:active.map(doc=>({
-      offeringId:doc.id,
+      offeringId:doc.id,status:"active",rosterMode:ROSTER_MODES.has(doc.data().rosterMode)?doc.data().rosterMode:"legacy",
       programId:doc.data().programId,programName:programNames.get(doc.data().programId)||null,
       sectionId:doc.data().sectionId,sectionName:sectionNames.get(doc.data().sectionId)||null,
       subjectId:doc.data().subjectId,subjectName:subjectNames.get(doc.data().subjectId)||null,
@@ -1298,6 +1331,64 @@ function createSchoolAcademicsService({db}) {
    return {personId,status:"ended",courseCount:expected.length};
   }
 
+  if(input.action==="move_student_section_placement"){
+   requireAdmin();
+   if(ctx.enrollmentMode==="canonical")deny("failed-precondition","Use official registration to change this student's section.");
+   const personId=checkId(input.personId,"Student ID",128),sourceSectionId=checkId(input.sourceSectionId,"Current section"),
+    sectionId=checkId(input.sectionId,"New section"),yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),
+    reason=checkName(input.reason,"Placement change reason");
+   if(sourceSectionId===sectionId||reason.length<12)deny("invalid-argument","Choose a different section and enter a placement reason of at least 12 characters.");
+   const expected=Array.isArray(input.enrollments)?input.enrollments.map(row=>({
+    enrollmentId:checkId(row?.enrollmentId,"Enrollment ID",128),expectedRevision:Number(row?.expectedRevision)
+   })): [];
+   if(!expected.length||expected.length>80||new Set(expected.map(row=>row.enrollmentId)).size!==expected.length||
+      expected.some(row=>!Number.isSafeInteger(row.expectedRevision)||row.expectedRevision<1))
+    deny("invalid-argument","Review the current placement before moving.");
+   const base="schools/"+ctx.schoolId+"/",auditRef=db.collection(base+"directory_audit").doc();
+   let result;
+   await db.runTransaction(async tx=>{
+    await checkWriteAuthority(tx);
+    const [school,person,sourceSection,targetSection,year,term,registrations,enrollments,offerings]=await Promise.all([
+     tx.get(schoolRef),tx.get(schoolRoot.doc("people/"+personId)),
+     tx.get(schoolRoot.doc("sections/"+sourceSectionId)),tx.get(schoolRoot.doc("sections/"+sectionId)),
+     tx.get(schoolRoot.doc("academic_years/"+yearId)),tx.get(schoolRoot.doc("terms/"+termId)),
+     tx.get(db.collection(base+"student_registrations").where("personId","==",personId).limit(51)),
+     tx.get(db.collection(base+"enrollments").where("personId","==",personId).limit(251)),
+     tx.get(db.collection(base+"course_offerings").limit(251))
+    ]);
+    if(!school.exists||(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
+     deny("failed-precondition","This school now uses official registration. Reopen Enrollment.");
+    if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().kind!=="student"||person.data().status!=="active")
+     deny("failed-precondition","The student must remain active.");
+    if([sourceSection,targetSection,year,term].some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||doc.data().status!=="active"))
+     deny("failed-precondition","The selected academic placement is no longer active.");
+    const programId=sourceSection.data().programId;
+    if(!programId||targetSection.data().programId!==programId||term.data().programId!==programId||
+       term.data().yearId!==yearId||!sourceSection.data().gradeLevel||
+       String(sourceSection.data().gradeLevel)!==String(targetSection.data().gradeLevel))
+     deny("failed-precondition","Choose another section in the same grade, program and period.");
+    if(registrations.size===51||enrollments.size===251||offerings.size===251)
+     deny("resource-exhausted","The placement review exceeds the bounded transaction size.");
+    if(registrations.docs.some(doc=>doc.data().schoolId===ctx.schoolId&&(doc.data().status||"active")==="active"))
+     deny("failed-precondition","An active official registration exists. Use Enrollment.");
+    const plan=planCompatibilitySectionMove({schoolId:ctx.schoolId,personId,sourceSectionId,sectionId,yearId,termId,programId,
+      enrollments:enrollments.docs,offerings:offerings.docs,expected});
+    const now=FieldValue.serverTimestamp();
+    for(const doc of plan.source)tx.update(doc.ref,{status:"ended",endedByUid:uid,endedAt:now,endReason:reason,
+      revision:(Number(doc.data().revision)||1)+1,endedByReconciliation:true,reconciliationType:"compatibility_section_move"});
+    for(const {key,offering} of plan.creates){
+     const row=offering.data();
+     tx.create(schoolRoot.doc("enrollments/"+key),{schoolId:ctx.schoolId,personId,offeringId:offering.id,
+      programId,yearId,termId,sectionId,subjectId:row.subjectId,
+      status:"active",revision:1,createdByUid:uid,createdAt:now});
+    }
+    tx.create(auditRef,audit("student_section_placement_moved",{personId,sourceSectionId,sectionId,yearId,termId,reason,
+     endedEnrollmentIds:plan.source.map(doc=>doc.id),createdEnrollmentIds:plan.creates.map(row=>row.key)}));
+    result={personId,sectionId,created:plan.creates.length,ended:plan.source.length,alreadyActive:0};
+   });
+   return result;
+  }
+
   if(input.action==="enroll_student_section"){
    requireAdmin();
    const personId=checkId(input.personId,"Student ID",128);
@@ -1907,4 +1998,4 @@ function createSchoolAcademicsService({db}) {
   deny("invalid-argument","Unknown academic operation.");
  };
 }
-module.exports={createSchoolAcademicsService,checkId,rowKey,teachingLead,catalogArchiveDependencySpecs,assessmentBlocksOfferingArchive,academicPeriodFitsYear};
+module.exports={planCompatibilitySectionMove,createSchoolAcademicsService,checkId,rowKey,teachingLead,catalogArchiveDependencySpecs,assessmentBlocksOfferingArchive,academicPeriodFitsYear};
