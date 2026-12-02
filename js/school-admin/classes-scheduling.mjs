@@ -357,7 +357,7 @@ function renderSections(rows){
   if(!groups.size){host.append(empty("No sections match these filters."));return;}
   const grid=make("div","grid lg:grid-cols-2 gap-3");
   const entries=[...groups.values()].filter(entry=>{
-    const snapshot=model.population,pop=snapshot?.yearId===entry.yearId&&snapshot.termId===termFilter?snapshot.sections.find(row=>row.sectionId===entry.sectionId):null;
+    const snapshot=model.population,pop=snapshot&&snapshot.yearId===entry.yearId&&snapshot.termId===termFilter?snapshot.sections.find(row=>row.sectionId===entry.sectionId):null;
     return !el("csAttentionOnly").checked||!entry.classes.length||entry.classes.some(row=>!(row.teacherUids||[]).length)||!(model.advisories||[]).some(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active"&&row.teacherActive!==false)||Boolean(pop&&(pop.reviewCount||pop.plannedCapacity&&Number.isInteger(pop.population)&&pop.population>pop.plannedCapacity));
   });
   if(!entries.length){host.append(empty("No sections need attention in these filters."));return;}
@@ -366,7 +366,7 @@ function renderSections(rows){
     const adviser=(model.advisories||[]).find(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active");
     const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||(adviser.teacherActive===false?"Assigned · access inactive":"Assigned adviser")):"Not assigned";
     card.append(make("p","mt-2 text-xs font-bold text-slate-700",entry.yearId?entry.yearName+" · Adviser: "+adviserName:"No academic period configured"));
-    const snapshot=model.population,placement=snapshot?.yearId===entry.yearId&&snapshot.termId===termFilter?snapshot.sections.find(row=>row.sectionId===entry.sectionId):null;
+    const snapshot=model.population,placement=snapshot&&snapshot.yearId===entry.yearId&&snapshot.termId===termFilter?snapshot.sections.find(row=>row.sectionId===entry.sectionId):null;
     const capacity=placement?.plannedCapacity??catalog?.sections.find(row=>row.id===entry.sectionId)?.plannedCapacity;
     if(placement||capacity){
       const count=placement?.population;
@@ -437,8 +437,9 @@ function updateSectionMovePreview(){
  el("csSectionSelectMode").disabled=sectionWriting||!sectionRoster?.destinations?.length||!(sectionRoster?.students||[]).some(row=>!row.blocker);
  el("csSectionRosterClear").disabled=sectionWriting||!selected.length;
  const pop=model.population?.yearId===sectionRoster?.yearId&&model.population?.termId===sectionRoster?.termId?model.population?.sections.find(row=>row.sectionId===target?.sectionId):null;
- const projected=Number.isInteger(pop?.population)?pop.population+selected.length:null,capacity=pop?.plannedCapacity??target?.plannedCapacity;
- const estimate=projected!==null?" Projected population: "+projected+(capacity?" / "+capacity+" planned":"")+(capacity&&projected>capacity?" (over capacity target).":"."):capacity?" Capacity target: "+capacity+"; load populations to estimate occupancy.":"";
+ const sourcePop=model.population?.sections?.find(row=>row.sectionId===sectionRoster?.sectionId);
+ const projected=Number.isInteger(pop?.population)&&!pop.reviewCount&&!sourcePop?.reviewCount?pop.population+selected.length:null,capacity=pop?.plannedCapacity??target?.plannedCapacity;
+ const estimate=projected!==null?" Projected population: "+projected+(capacity?" / "+capacity+" planned":"")+(capacity&&projected>capacity?" (over capacity target).":"."):pop?.reviewCount||sourcePop?.reviewCount?" Placement conflicts prevent a reliable projection.":capacity?" Capacity target: "+capacity+"; load populations to estimate occupancy.":"";
  el("csSectionMovePreview").textContent=target&&selected.length?selected.length+" student(s) → "+target.name+" · "+target.courseCount+" destination classes. Historical work is retained."+estimate:"Select students and a destination.";
  el("csSectionMoveSubmit").disabled=sectionWriting||!selected.length||!target||el("csSectionMoveReason").value.trim().length<12;
 }
@@ -482,7 +483,7 @@ async function loadSectionRoster(){
   const result=await scoped("section_placement_roster",scope);
   if(turn!==sectionRun||!el("csSectionRosterDialog").open)return;
   if(result.sectionId!==scope.sectionId||result.yearId!==scope.yearId||result.termId!==scope.termId)throw Error("Roster context changed. Refresh and retry.");
-  sectionRoster=result;el("csSectionMoveReturnWrap").hidden=result.mode!=="compatibility";el("csSectionMoveReturnWrap").open=false;el("csSectionMoveReturn").checked=false;el("csSectionRosterMeta").textContent=[result.name,result.yearName,result.termName].join(" · ");
+  sectionRoster=result;el("csSectionMoveReturnWrap").hidden=false;el("csSectionMoveReturnWrap").open=false;el("csSectionMoveReturn").checked=false;el("csSectionRosterMeta").textContent=[result.name,result.yearName,result.termName].join(" · ");
   renderSectionDestinations();
   el("csSectionRosterContent").hidden=false;renderSectionStudents();
   sectionStatus(result.mode!=="canonical"&&!result.courseCount?"No active automatic classes. Compatibility placement cannot be verified for this period.":!result.students?.length?"No students in this section for the selected period.":!result.destinations?.length?"No eligible destination sections for this period.":"");
@@ -510,7 +511,7 @@ async function moveSectionStudents(event){
  const roster=sectionRoster,students=sectionMoveSelection(),target=roster.destinations.find(row=>row.sectionId===el("csSectionMoveTarget").value),reason=el("csSectionMoveReason").value.trim();
  if(!students.length||students.length>SECTION_BATCH_LIMIT||!target||reason.length<12||reason.length>140)return;
  if(!confirm("Move "+students.length+" selected student(s) from "+roster.name+" to "+target.name+"? Each student's move is atomic. Some may fail independently; review the results before retrying."))return;
- const allowReturn=roster.mode==="compatibility"&&el("csSectionMoveReturn").checked;
+ const allowReturn=el("csSectionMoveReturn").checked;
  const lease=picker.scope.lease(),results=el("csSectionMoveResults"),report=make("details","rounded-lg border border-slate-200 p-3"),reportTitle=make("summary","text-sm font-bold","Transfer results");report.append(reportTitle);results.replaceChildren(report);report.open=true;
  sectionWriting=true;const controls=[...el("csSectionRosterDialog").querySelectorAll("input,select,button")],disabled=controls.map(node=>node.disabled);
  controls.forEach(node=>node.disabled=true);
@@ -522,7 +523,7 @@ async function moveSectionStudents(event){
     picker.scope.assertLease(lease);
     if(roster.mode==="canonical"){
      const mode=platformMode();await enrollmentApi({schoolId:lease.schoolId,action:"change_registration_section",registrationId:row.registrationId,
-      expectedRevision:row.expectedRevision,sectionId:target.sectionId,reason,...(mode?{platformMode:mode}:{})});
+      expectedRevision:row.expectedRevision,sectionId:target.sectionId,reason,allowReturn,...(mode?{platformMode:mode}:{})});
      picker.scope.assertLease(lease);
     }else await scoped("move_student_section_placement",{personId:row.personId,sourceSectionId:roster.sectionId,sectionId:target.sectionId,
       yearId:roster.yearId,termId:roster.termId,enrollments:row.enrollments,reason,allowReturn});
