@@ -67,3 +67,7 @@ test("lab content is hidden until callable approval and student Studio is not ro
 test("real installed JDK compiles and executes all four synthetic fixtures", {skip:process.env.ADMINERVA_REAL_JDK_TEST!=="1"},async()=>{
  for(const id of ["hello","scanner","multifile","compile_error"]){const result=await runFixture(id);assert.equal(result.passed,true,JSON.stringify(result));}
 });
+
+import {FIXTURES as nativeFixtures} from "../runtime/local-java/lab-bridge.mjs";
+import {FIXTURES as displayedFixtures} from "../js/core/platform-runtime-lab-fixtures.mjs";
+test("Studio-like lab previews exactly the fixed programs executed natively",()=>{assert.deepEqual(displayedFixtures,nativeFixtures);const page=readFileSync(new URL("../platform-runtime-lab.html",import.meta.url),"utf8");assert.match(page,/playground-workspace\.css/);assert.match(page,/id="rtl-source"/);assert.match(page,/id="rtl-output"/);assert.doesNotMatch(page,/student\/playground\.js/);});
