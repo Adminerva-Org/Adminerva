@@ -2159,6 +2159,7 @@ async function executeCode(options={}) {
       catch(error){
         if(controller.signal.aborted)throw error;
         cloudFailure=javaCloudFailure({transport:true,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});
+        if(autoJava)throw Error('Judge0 connection unavailable.');
         if(!guestMode&&runOwner&&auth.currentUser?.uid===runOwner){
           compilerRelayOwner=runOwner;
           throw Error('Compiler connection unavailable. Click Run again to try Adminerva’s fallback connection.');
@@ -2167,7 +2168,7 @@ async function executeCode(options={}) {
       }
       if(!response.ok)cloudFailure=javaCloudFailure({status:response.status,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});
       if(!response.ok)throw Error(response.status===429?'Compiler is busy. Please retry shortly.':response.status===401||response.status===403?'The compiler service is not accepting public requests. Export your project or try again later.':'Compiler service returned status '+response.status+'.');
-      return response.json();
+      try{return await response.json();}catch(error){if(!controller.signal.aborted)cloudFailure=javaCloudFailure({transport:true,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});throw error;}
     };
     let result;
     const school=(!autoJava&&!guestMode&&runOwner&&compilerRelayOwner===runOwner)?await currentV4StudioSchool():null;
@@ -2267,6 +2268,7 @@ async function executeCode(options={}) {
     if(error&&currentLang===runLanguage)applyVisualDiagnostics(error,entry);
     if(error&&currentLang==='java'&&/HeadlessException|No X11 DISPLAY|headless/i.test(error))consoleOut.textContent+='\n\nThis program appears to open a desktop window. Change Run as to “Desktop GUI (Swing) · Beta” and run it again.';
     if(result.status.id>3&&!error)consoleOut.textContent+='\n'+String(result.message||'Review the execution status above.');
+    if(autoJava&&[13,14].includes(Number(result.status?.id)))consoleOut.textContent+='\nJudge0 is unavailable. Click Run to start a new Browser Java session.';
     projectStudio?.recordRun({
       mode:"console",engine:"judge0",entry,status:result.status?.description||"finished",
       statusId:Number(result.status?.id||0),compileSucceeded:Number(result.status?.id)!==6,
@@ -2292,7 +2294,7 @@ async function executeCode(options={}) {
       message:controller.signal.aborted?(stage==='Compiler timed out'?"Compiler timed out":"Run cancelled"):String(error?.message||error)
     });
     updateStudioTerminalStatus(controller.signal.aborted?'cancelled':'error');
-    consoleOut.textContent=controller.signal.aborted?(stage==='Compiler timed out'?'The compiler did not finish within 45 seconds. Your code is saved. Retry, or export the project to run locally.':'Run cancelled. Your code is unchanged. The remote service may finish the already submitted job.'):'Execution unavailable: '+error.message+'\nYour code is saved on this device when browser storage is available.'+(runLanguage==='java'&&!desktopMode&&!guestMode?'\n'+(currentBrowserJavaAccess().enabled?(autoJava&&cloudFailure?.unavailable?'Click Run to start a new Browser Java session. An uncertain cloud job will not be replayed.':'Select Browser Java to run locally without Judge0.'):'Browser Java unavailable: '+currentBrowserJavaAccess().reason+' Your project is unchanged.'):'');
+    consoleOut.textContent=controller.signal.aborted?(stage==='Compiler timed out'?(autoJava&&cloudFailure?.unavailable?'Judge0 did not finish within 45 seconds. Click Run to start a new Browser Java session; the earlier cloud job may still finish.':'The compiler did not finish within 45 seconds. Your code is saved. Retry, or export the project to run locally.'):'Run cancelled. Your code is unchanged. The remote service may finish the already submitted job.'):'Execution unavailable: '+error.message+'\nYour code is saved on this device when browser storage is available.'+(runLanguage==='java'&&!desktopMode&&!guestMode?'\n'+(currentBrowserJavaAccess().enabled?(autoJava&&cloudFailure?.unavailable?'Click Run to start a new Browser Java session. An uncertain cloud job will not be replayed.':'Select Browser Java to run locally without Judge0.'):'Browser Java unavailable: '+currentBrowserJavaAccess().reason+' Your project is unchanged.'):'');
   }finally{
     clearTimeout(timeout);clearInterval(clock);executionController=null;runBtn.disabled=false;if(sendInputBtn)sendInputBtn.disabled=false;overlay?.classList.add('hidden');end();
     if(switchToBrowser&&sequence===executionSequence&&auth.currentUser?.uid===runOwner&&runProject===(projectStudio?.getActiveProject?.()?.id||null)&&runAssessment===activeAssessmentId()&&javaEngine==='auto'&&currentLang==='java'&&!isJavaDesktopMode()&&!examSessionClosing&&!examMonitorPaused&&!examPolicyPending&&currentBrowserJavaAccess().enabled&&!studioRuntimeIntegration?.locked?.()&&!document.getElementById('studioShell')?.classList.contains('hidden')&&JSON.stringify(sourceSnapshot.files)===JSON.stringify(currentState().files)&&sourceSnapshot.entry===compilerEntry()){
