@@ -10,7 +10,7 @@ import {currentV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} fr
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
-import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=3";
+import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
 import {evaluateBrowserJavaAccess,CHEERPJ_STUDIO_ROLLOUT} from "./cheerpj-studio-rollout.mjs?v=2";
 import {terminalHistoryLines,echoBatchInputs,echoLiveInput} from "./studio-terminal-echo.mjs?v=1";
 import {
@@ -86,6 +86,21 @@ let executionController=null,executionSequence=0;
 let compilerRelayOwner=null;
 const studioCompilerRelay=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolStudioCompilerRelay',{timeout:44000});
 let cheerpjClient=null;
+let preparedJavaClient=null,preparedJavaTimer=null;
+function discardPreparedJava(){clearTimeout(preparedJavaTimer);preparedJavaTimer=null;preparedJavaClient?.dispose();preparedJavaClient=null;}
+function canPrepareJava(){return !guestMode&&!examPolicyPending&&!examSessionClosing&&!examMonitorPaused&&isLiveBrowserJava()&&!activeAssessmentId()&&!studioRuntimeIntegration?.locked?.()&&!executionController&&!document.getElementById('studioShell')?.classList.contains('hidden')&&document.visibilityState==='visible';}
+function scheduleJavaPreparation(){
+  clearTimeout(preparedJavaTimer);preparedJavaTimer=null;
+  if(!canPrepareJava()){discardPreparedJava();return;}
+  if(cheerpjClient||preparedJavaClient?.frame)return;
+  // Defer work until the editor has painted. Never transfer code during preparation.
+  preparedJavaTimer=setTimeout(()=>{
+    if(!canPrepareJava()||cheerpjClient||preparedJavaClient?.frame)return;
+    try{const client=new CheerpjStudioClient({onEvent:event=>{if(preparedJavaClient===client&&event.type==='error'){preparedJavaClient=null;}else if(preparedJavaClient===client&&event.type==='prepared'){updateStudioTerminalStatus('ready','Browser Java prepared');}}});preparedJavaClient=client;client.prepare();}catch{discardPreparedJava();}
+  },1200);
+}
+window.addEventListener('pagehide',discardPreparedJava);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')discardPreparedJava();else scheduleJavaPreparation();});
 // Judge0 replays use a fresh process; preserve each previous stdout prefix
 // so the terminal can position supplied values at their original prompt.
 let batchWaitingStdout='';
@@ -777,6 +792,7 @@ async function initializePlayground() {
       executionSequence++;
       executionController?.abort();
       if(cheerpjClient)stopLiveBrowserJava(true);
+      discardPreparedJava();
       clearTimeout(autoSaveTimeout);
       document.getElementById("workspaceContainer")?.setAttribute("inert","");
       window.location.reload();
@@ -906,6 +922,7 @@ function applyNamedProjectConfig(config={}){
 
 function openNamedProject(project){
   if(!project)return;
+  discardPreparedJava();
   if(cheerpjClient)stopLiveBrowserJava(true);
   createWorkspace(project.lang,project.state?.files,project.state?.fileOrder,project.state?.activeFilename,project.state?.folders,project.state?.projectOrder);
   applyNamedProjectConfig(project.config||{});
@@ -1958,8 +1975,11 @@ function beginLiveBrowserJava(){
   browserJavaControls(true,false);
   updateStudioTerminalStatus('running','Starting Java…');
   try{
-    const client=new CheerpjStudioClient({
-      onEvent:event=>{
+    clearTimeout(preparedJavaTimer);preparedJavaTimer=null;
+    const warm=preparedJavaClient?.frame&&canPrepareJava()?preparedJavaClient:null;
+    if(!warm)discardPreparedJava();else preparedJavaClient=null;
+    const client=warm||new CheerpjStudioClient();
+    client.onEvent=event=>{
         if(cheerpjClient!==client)return;
         const terminal=document.getElementById('consoleOutput');
         if(event.type==='status'){
@@ -1985,8 +2005,7 @@ function beginLiveBrowserJava(){
           cheerpjClient=null;
           browserJavaControls(false);
         }
-      }
-    });
+      };
     cheerpjClient=client;
     client.start({files,entry});
   }catch(error){
@@ -3099,9 +3118,10 @@ function bindUIEvents() {
   document.getElementById('stopCheerpjBtn')?.addEventListener('click',()=>stopLiveBrowserJava());
   document.getElementById('javaEngineSelect')?.addEventListener('change',event=>{
     if(cheerpjClient)return;
+    discardPreparedJava();
     javaEngine=event.target.value==='cheerpj'&&currentBrowserJavaAccess().enabled?'cheerpj':'judge0';
     updateOutputView();
-    updateStudioTerminalStatus('ready',javaEngine==='cheerpj'?'Browser Java ready':'Ready');
+    updateStudioTerminalStatus('ready',javaEngine==='cheerpj'?'Browser Java selected':'Ready');
   });
   window.addEventListener('adminerva:studio-assessment-context',()=>{
     if(cheerpjClient&&!currentBrowserJavaAccess().enabled)stopLiveBrowserJava(true);
@@ -3302,6 +3322,7 @@ function updateOutputView() {
   engineLabel?.classList.toggle('hidden',!showEngine);
   if(engineSelect)engineSelect.value=javaEngine;
   browserJavaNotice();
+  scheduleJavaPreparation();
   document.getElementById('stdinHistoryDisclosure')?.classList.toggle('hidden',showEngine&&javaEngine==='cheerpj');
   if(!cheerpjClient){
     const liveReady=showEngine&&javaEngine==='cheerpj';
