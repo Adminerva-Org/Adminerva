@@ -47,19 +47,20 @@ export function evaluateBrowserJavaAccess({
   const mode = policy?.mode ?? 'off';
   if (mode === 'off') return fail('Browser Java is not activated for Adminerva Studio.');
   if (!runnerReady) return fail('Browser Java needs a separate HTTPS execution host.');
-  if (!['developer_evaluation', 'licensed_pilot', 'licensed_general'].includes(mode)) {
+  if (!['developer_evaluation', 'licensed_pilot', 'licensed_general', 'classroom'].includes(mode)) {
     return fail('Browser Java activation mode is not recognized.');
   }
 
   // Developer evaluation does not include operational classroom assessments.
-  if (mode !== 'developer_evaluation' && policy.institutionalUseApproved !== true) {
+  if (mode === 'classroom' && policy.classroomEligible !== true) return fail('Classroom access could not be verified.');
+  if (mode !== 'classroom' && mode !== 'developer_evaluation' && policy.institutionalUseApproved !== true) {
     return fail('Institutional CheerpJ use has not been approved for activation.');
   }
   if (!uid && !guest) return fail('Sign in to use the browser Java pilot.');
   if (guest && (mode !== 'licensed_general' || policy.allowGuests !== true)) {
     return fail('Browser Java is not available in Guest Studio for this pilot.');
   }
-  if (mode !== 'licensed_general' && (!uid || !Array.isArray(policy.pilotUids) ||
+  if (mode !== 'classroom' && mode !== 'licensed_general' && (!uid || !Array.isArray(policy.pilotUids) ||
       !policy.pilotUids.includes(uid))) {
     return fail('This account is not included in the browser Java pilot.');
   }
