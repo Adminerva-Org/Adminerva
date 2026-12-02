@@ -492,8 +492,8 @@ function createSchoolAcademicsService({db}) {
    const sectionId=checkId(input.sectionId,"Section ID"),yearId=checkId(input.yearId,"Academic year ID");
    const [section,year,assignments,members]=await Promise.all([
     schoolRoot.doc("sections/"+sectionId).get(),schoolRoot.doc("academic_years/"+yearId).get(),
-    schoolRoot.collection("section_advisers").where("sectionId","==",sectionId).limit(101).get(),
-    schoolRoot.collection("memberships").where("roles","array-contains","teacher").limit(501).get()
+    db.collection("schools/"+ctx.schoolId+"/section_advisers").where("sectionId","==",sectionId).limit(101).get(),
+    db.collection("schools/"+ctx.schoolId+"/memberships").where("roles","array-contains","teacher").limit(501).get()
    ]);
    if([section,year].some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||doc.data().status!=="active"))
     deny("failed-precondition","Choose an active section and school year.");
@@ -1683,7 +1683,7 @@ function createSchoolAcademicsService({db}) {
       (Number(doc.data().revision)||1)!==revisions.get(doc.id)))
      deny("failed-precondition","A selected class changed after review. Refresh the assignment list.");
     const assignmentSnaps=await Promise.all(offeringIds.map(id=>tx.get(
-      schoolRoot.collection("staff_assignments").where("offeringId","==",id).limit(101))));
+      db.collection("schools/"+ctx.schoolId+"/staff_assignments").where("offeringId","==",id).limit(101))));
     if(assignmentSnaps.some(snap=>snap.size===101))
      deny("resource-exhausted","A selected class requires a paginated teaching history review.");
     const candidateIds=offeringIds.filter((offeringId,index)=>!existing[index].exists);
