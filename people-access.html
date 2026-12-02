@@ -158,9 +158,20 @@
             <div><h2 id="pa-person-detail-title" style="font-size:1.25rem;font-weight:800">Person details</h2><p id="pa-person-detail-meta" class="pa-muted"></p></div>
             <button id="pa-person-detail-close" type="button" class="pa-action" style="background:#475569">Close</button>
           </div>
+          <p id="pa-person-detail-notice" class="pa-muted" role="status" aria-live="polite"></p>
+          <div id="pa-person-detail-body" hidden>
           <div class="pa-cards" style="margin-top:1rem">
             <div class="pa-card"><span class="pa-muted">School access</span><strong id="pa-person-detail-access">—</strong></div>
             <div class="pa-card"><span class="pa-muted">Academic relationships</span><strong id="pa-person-detail-relationships">—</strong></div>
+          </div>
+          <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+            <button id="pa-person-detail-edit" type="button" class="pa-action">Edit profile</button>
+            <button id="pa-person-detail-access-action" type="button" class="pa-action" hidden></button>
+            <button id="pa-person-detail-lifecycle" type="button" class="pa-action" hidden></button>
+            <a id="pa-person-detail-classes-action" class="pa-action" href="school-classes.html" hidden>Teaching &amp; classes</a>
+            <a id="pa-person-detail-move-action" class="pa-action" href="school-enrollment.html" hidden>Move / place student</a>
+            <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
+            <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
           </div>
           <section id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Section placement &amp; class roster</h3>
@@ -185,16 +196,8 @@
               <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
             </form>
           </section>
-          <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-            <button type="button" class="pa-action" data-pa-open-tab="access">Roles &amp; access</button>
-            <button type="button" class="pa-action" data-pa-open-tab="invites" style="background:#475569">Invitations</button>
-            <button id="pa-person-detail-classes-action" type="button" class="pa-action" data-pa-open-tab="classes" style="background:#0f766e">Teaching &amp; classes</button>
-            <a id="pa-person-detail-move-action" class="pa-action" href="school-enrollment.html" hidden>Move / place student</a>
-            <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
-            <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
-          </div>
-          <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Student account recovery</h3>
+          <details id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
+            <summary style="font-weight:750;cursor:pointer">Recover student account</summary>
             <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
             <form id="pa-account-recovery-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <input name="personId" type="hidden">
@@ -207,9 +210,9 @@
               <button id="pa-account-recovery-confirm" type="submit" class="pa-action" style="background:#9a3412" disabled>Recover student account</button>
               <p class="pa-muted">Automatic recovery stops if the duplicate record already has an official registration, active class enrollment, grades, submissions, evidence, repository configuration, Class Record grades or private assessment history. Those cases require reviewed manual reconciliation.</p>
             </form>
-          </section>
-          <section id="pa-legacy-identity-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Legacy identity reconciliation</h3>
+          </details>
+          <details id="pa-legacy-identity-card" class="pa-card" style="margin-top:1rem" hidden>
+            <summary style="font-weight:750;cursor:pointer">Advanced: legacy identity reconciliation</summary>
             <p class="pa-muted">Use only when this canonical student is correct but older compatibility assignments cannot locate the historical student record. Search and select all verified records belonging to this learner, including existing club access. This does not change enrollment, grades, submissions, Studio work or the student's current login.</p>
             <form id="pa-legacy-identity-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <input name="personId" type="hidden">
@@ -222,10 +225,11 @@
               <button id="pa-legacy-identity-link" type="submit" class="pa-action" style="background:#9a3412" disabled>Link selected legacy records</button>
               <p class="pa-muted">Adminerva will never auto-link a candidate by name alone. A legacy record already linked to another canonical person is blocked.</p>
             </form>
-          </section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Invitations</h3><div id="pa-person-detail-invites"></div></section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Enrollments / teaching assignments</h3><div id="pa-person-detail-links"></div></section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Recent audit history</h3><div id="pa-person-detail-audit"></div></section>
+          </details>
+          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Classes &amp; assignments</h3><div id="pa-person-detail-links"></div></section>
+          <details class="pa-card" style="margin-top:1rem"><summary style="font-weight:750;cursor:pointer">Invitations</summary><div id="pa-person-detail-invites"></div></details>
+          <details class="pa-card" style="margin-top:1rem"><summary style="font-weight:750;cursor:pointer">Recent audit history</summary><div id="pa-person-detail-audit"></div></details>
+          </div>
         </div>
       </dialog>
       <dialog id="pa-invitation-lifecycle-dialog" aria-labelledby="pa-invitation-lifecycle-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.3rem">
@@ -499,7 +503,7 @@
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=20261202-mobility1"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261202-person-controls2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
