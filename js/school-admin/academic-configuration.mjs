@@ -525,7 +525,7 @@ function renderOfferingBatch(){
  const form=el("ac-offering-form"),toggle=el("ac-batch-toggle"),enabled=toggle.checked;
  const scope=JSON.stringify(["programId","yearId","termId","subjectId","rosterMode"].map(name=>form.elements[name].value));
  if(scope!==batchScope){batchSelected.clear();batchScope=scope;}
- el("ac-single-section").hidden=enabled;form.elements.sectionId.disabled=enabled;form.elements.sectionId.required=!enabled;
+ el("ac-single-section").hidden=enabled;form.elements.sectionId.disabled=enabled||batchWriting;form.elements.sectionId.required=!enabled;
  el("ac-batch-sections").hidden=!enabled;toggle.disabled=busy||!catalogReady||!batchCatalogComplete||inSystemAdminPreview()&&document.getElementById("adminerva-nav")?.dataset.platformAssistMode!=="true";
  const submit=el("ac-offering-submit");submit.textContent=enabled?"Create selected classes":"Create class offering";
  if(!enabled){batchSelected.clear();if(!busy)submit.disabled=!catalogReady;return;}
@@ -558,7 +558,8 @@ async function createOfferingBatch(form){
  const common=payload(form);delete common.sectionId;
  if(!confirm("Create "+eligible.length+" classes for this subject? Each section is saved separately. If a write cannot be confirmed, the batch stops."))return;
  batchWriting=true;setBusy(true,"Creating selected classes…");renderOfferingBatch();
- const resultHost=el("ac-batch-results");resultHost.hidden=false;resultHost.replaceChildren();
+ const fields=[...form.querySelectorAll("input,select")],fieldStates=fields.map(node=>node.disabled);fields.forEach(node=>node.disabled=true);
+ const resultHost=el("ac-batch-results"),details=document.createElement("details"),heading=document.createElement("summary");details.append(heading);details.open=true;heading.textContent="Creating classes…";resultHost.hidden=false;resultHost.replaceChildren(details);
  let created=0,unconfirmed=0,notAttempted=0,added=0;
  try{
   for(let index=0;index<eligible.length;index++){
@@ -567,22 +568,23 @@ async function createOfferingBatch(form){
     const result=await scoped("create_offering",{...common,sectionId:section.id});
     if(!result?.offeringId||result.status!=="active")throw Error("Creation not confirmed.");
     created++;added+=Number(result.autoEnrolled)||0;
-    const row=document.createElement("p");row.textContent=section.name+" — created";resultHost.append(row);
+    const row=document.createElement("p");row.textContent=section.name+" — created";details.append(row);
    }catch(error){
     unconfirmed++;notAttempted=eligible.length-index-1;
-    const row=document.createElement("p");row.textContent=section.name+" — not confirmed: "+friendlyError(error);resultHost.append(row);
-    for(const pending of eligible.slice(index+1)){const line=document.createElement("p");line.textContent=pending.section.name+" — not attempted";resultHost.append(line);}break;
+    const row=document.createElement("p");row.textContent=section.name+" — not confirmed: "+friendlyError(error);details.append(row);
+    for(const pending of eligible.slice(index+1)){const line=document.createElement("p");line.textContent=pending.section.name+" — not attempted";details.append(line);}break;
    }
   }
  }finally{
-  batchSelected.clear();const refreshed=await load({afterWrite:true});
-  batchWriting=false;setBusy(false);
-  const summary=document.createElement("strong");summary.textContent=created+" created · "+added+" roster enrollments added"+(unconfirmed?" · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted":"")+(refreshed?"":" · refresh failed; reload before continuing");
-  resultHost.prepend(summary);say(summary.textContent);notify(summary.textContent,unconfirmed||!refreshed?"info":"success");
+  batchSelected.clear();let refreshed=false;
+  try{refreshed=await load({afterWrite:true});}
+  finally{batchWriting=false;fields.forEach((node,index)=>node.disabled=fieldStates[index]);setBusy(false);}
+  heading.textContent=created+" created · "+added+" roster enrollments added"+(unconfirmed?" · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted":"")+(refreshed?"":" · refresh failed; reload before continuing");
+  details.open=Boolean(unconfirmed||!refreshed);say(heading.textContent);notify(heading.textContent,unconfirmed||!refreshed?"info":"success");
  }
 }
 el("ac-batch-toggle").addEventListener("change",()=>{batchSelected.clear();el("ac-batch-results").hidden=true;updateOfferingPreview();});
-el("ac-batch-search").addEventListener("input",renderOfferingBatch);
+el("ac-batch-search").addEventListener("input",()=>{if(!batchWriting)renderOfferingBatch();});
 el("ac-batch-select").addEventListener("click",()=>{if(busy)return;for(const row of visibleOfferingBatch()){if(batchSelected.size>=OFFERING_BATCH_LIMIT)break;if(!row.existing)batchSelected.add(row.section.id);}renderOfferingBatch();});
 el("ac-batch-clear").addEventListener("click",()=>{if(busy)return;batchSelected.clear();renderOfferingBatch();});
 window.addEventListener("beforeunload",event=>{if(batchWriting){event.preventDefault();event.returnValue="";}});
