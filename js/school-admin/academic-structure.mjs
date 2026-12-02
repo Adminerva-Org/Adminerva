@@ -5,7 +5,8 @@ import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("as-status"),form=el("as-edit-form");
-let picker=null,currentKind="academic_years",selectedId="",selectedRevision=null,busy=false,loading=false,loadSequence=0,calendarIncomplete=false,calendarLoaded=false;
+const requestedKind=new URLSearchParams(location.search).get("kind");
+let picker=null,currentKind=["academic_years","academic_programs","terms","subjects","sections"].includes(requestedKind)?requestedKind:"academic_years",selectedId="",selectedRevision=null,busy=false,loading=false,loadSequence=0,calendarIncomplete=false,calendarLoaded=false;
 let years=[],programs=[],terms=[],subjects=[],sections=[];
 const LABELS={
   academic_years:"School Years",academic_programs:"Programs / Divisions",
