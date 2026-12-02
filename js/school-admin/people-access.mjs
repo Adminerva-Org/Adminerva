@@ -129,6 +129,11 @@ const picker=createTenantSchoolPicker({
       location.replace(schoolLink("school-classes.html"));return;
     }
     const studentInvite=get("pa-invite-role-student"),inviteForm=get("pa-create-invite");
+    if(directoryParams.get("view")==="invites"&&requestedPersonId&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
+      requestedPersonSchoolId=scope.current.schoolId;
+      inviteForm.elements.role.value=directoryParams.get("inviteRole")==="student"&&!standardEnrollmentMode?"student":"teacher";
+      setTab("invites",{remember:false});
+    }
     if(studentInvite){
       studentInvite.hidden=standardEnrollmentMode;studentInvite.disabled=standardEnrollmentMode;
       if(standardEnrollmentMode&&inviteForm.elements.role.value==="student")
@@ -155,7 +160,7 @@ const picker=createTenantSchoolPicker({
       ?'For this canonical school, roster import prepares identity records only. Complete official academic placement in <a href="school-enrollment.html" style="font-weight:800;text-decoration:underline">Enrollment &amp; Registration</a>.'
       :"Section values from the roster are hints only. After the people import is committed, review each matched section, choose the exact active course offering, and explicitly enroll the listed students.";
     workspace.hidden=false;schoolReady=true;
-    if(requestedPersonId&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
+    if(requestedPersonId&&directoryParams.get("view")!=="invites"&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
       requestedPersonSchoolId=scope.current.schoolId;
       setTab("people",{remember:false});
       void openPersonDetail({personId:requestedPersonId,displayName:"Student record"});
@@ -223,7 +228,8 @@ async function loadInvitePeople(){
       const option=document.createElement("option");option.value=person.personId;option.textContent=person.displayName;
       select.append(option);
     }
-    if((result.people||[]).some(person=>person.personId===previous))select.value=previous;
+    const intended=directoryParams.get("view")==="invites"&&requestedPersonSchoolId===picker.scope.current?.schoolId?requestedPersonId:"";
+    if((result.people||[]).some(person=>person.personId===(previous||intended)))select.value=previous||intended;
     form.querySelector('button[type="submit"]').disabled=!(result.people||[]).length;
   }catch(error){
     if(!active())return;
@@ -1275,8 +1281,8 @@ function renderPersonInvitations(items){
     host.append(row);
   }
 }
-async function openPersonDetail(person,{notice=""}={}){
-  if(pendingWrite)return;
+async function openPersonDetail(person,{notice="",allowPending=false}={}){
+  if(pendingWrite&&!allowPending)return;
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),body=get("pa-person-detail-body");
   currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;
   clearTimeout(recoverySearchTimer);++recoverySearchRun;
@@ -1298,6 +1304,8 @@ async function openPersonDetail(person,{notice=""}={}){
     lifecycle.style.background=p.status==="archived"?"#166534":"#475569";
     lifecycle.onclick=()=>{if(!pendingWrite&&currentDetailPerson?.personId===p.personId)openPersonDialog(p,p.status==="archived"?"restore":"archive");};
     const member=result.membership;
+    const invite=get("pa-person-detail-invite-action");invite.hidden=p.status!=="active"||p.accountLinked||(p.kind==="student"&&standardEnrollmentMode);
+    if(!invite.hidden)invite.href=schoolLink("people-access.html?view=invites&inviteRole="+(p.kind==="student"?"student":"teacher")+"#invites",p.personId);
     access.hidden=!canManageMembership(member);access.textContent=member?.status==="suspended"?"Restore access":"Suspend access";
     access.style.background=member?.status==="suspended"?"#166534":"#9a3412";
     access.onclick=()=>{if(currentDetailPerson?.personId===p.personId)openMembershipChange({...member,displayName:p.displayName},p.personId);};
@@ -1582,7 +1590,7 @@ get("pa-legacy-identity-form")?.addEventListener("submit",event=>{
     legacyIdentityCandidate=null;
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     if(get("pa-person-detail-dialog").open&&currentDetailPerson)
-      await openPersonDetail({...currentDetailPerson,personId});
+      await openPersonDetail({...currentDetailPerson,personId},{allowPending:true});
   }).catch(error=>{
     get("pa-legacy-identity-current").textContent=error?.message||"Legacy identity reconciliation failed.";
   }).finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1768,7 +1776,7 @@ get("pa-invitation-lifecycle-form").addEventListener("submit",event=>{
     invitationChange=null;get("pa-invitation-lifecycle-dialog").close();
     say("Invitation revoked. The record and audit history were preserved.");
     if(change.person&&get("pa-person-detail-dialog").open)
-      await openPersonDetail(change.person);
+      await openPersonDetail(change.person,{allowPending:true});
     await Promise.allSettled([loadOverview(),loadInvitePeople()]);
   }).catch(error=>say(error?.message||"The invitation was not revoked."))
     .finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1776,6 +1784,7 @@ get("pa-invitation-lifecycle-form").addEventListener("submit",event=>{
 get("pa-person-detail-close").addEventListener("click",()=>{if(!pendingWrite)get("pa-person-detail-dialog").close();});
 get("pa-person-detail-dialog").addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
 get("pa-person-detail-dialog").addEventListener("close",()=>{
+  if(get("pa-person-detail-dialog").open)return;
   ++detailRun;++recoverySearchRun;currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;clearTimeout(recoverySearchTimer);
   get("pa-person-detail-body").hidden=true;
 });
@@ -1924,8 +1933,10 @@ get("pa-add-person").addEventListener("submit",event=>{
   void submitForm(event.currentTarget,"create_person",{person:{
     displayName:String(values.get("displayName")||""),kind
   }}).then(result=>{
-    if(result&&kind==="student")
-      say("Student directory record created. Next: use Invitations if this learner needs to sign in, then Classes to enroll the student.");
+    if(result&&kind==="student"){
+      say("Student directory record created. Open the student to place them in a section.");
+      if(result.personId)void openPersonDetail({personId:result.personId,displayName:"New student"});
+    }
   });
 });
 get("pa-create-invite").addEventListener("submit",event=>{
