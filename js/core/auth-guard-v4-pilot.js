@@ -117,7 +117,7 @@ async function checkAccess(user){
   if (!admittedRole && !access.platformAdmin && !access.schoolAdmin && !access.schoolRegistrar && !access.schoolStudent) {
     try {
       if (access.needsTeacherApproval || !access.students.length) {
-        replacePage(roleHome("guest"));
+        replacePage(roleHome("guest")+"?access=unconfirmed");
         return; // Halt execution
       }
     } catch (error) {
