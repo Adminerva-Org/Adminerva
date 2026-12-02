@@ -168,6 +168,33 @@
     </aside>
   </div>
 </main>
+<dialog id="csSectionRosterDialog" aria-labelledby="csSectionRosterTitle" class="rounded-2xl p-0 w-[min(880px,calc(100%-1rem))] max-h-[90dvh] backdrop:bg-slate-900/50">
+  <div class="bg-white rounded-2xl p-4 sm:p-5">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0"><h2 id="csSectionRosterTitle" class="text-lg font-extrabold">Section roster</h2><p id="csSectionRosterMeta" class="text-sm text-slate-600 mt-1"></p></div>
+      <button id="csSectionRosterClose" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Close</button>
+    </div>
+    <label class="block text-sm font-bold mt-3">Academic period<select id="csSectionRosterPeriod" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></select></label>
+    <p id="csSectionRosterStatus" class="mt-3 text-sm text-slate-700 break-words" role="status" aria-live="polite"></p>
+    <div id="csSectionRosterContent" hidden>
+      <div class="flex flex-wrap gap-2 items-center mt-3">
+        <label class="flex-1 min-w-[120px] text-sm font-bold">Find student<input id="csSectionRosterSearch" type="search" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Name or student number"></label>
+        <button id="csSectionRosterSelect" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Select up to 20</button>
+        <button id="csSectionRosterClear" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Clear</button>
+      </div>
+      <p id="csSectionRosterCount" class="mt-2 text-xs font-bold text-slate-600"></p>
+      <div id="csSectionRosterList" class="mt-2 divide-y divide-slate-200 border rounded-xl max-h-[38dvh] overflow-y-auto"></div>
+      <form id="csSectionMoveForm" class="mt-4 grid gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
+        <label class="text-sm font-bold">Destination section<select id="csSectionMoveTarget" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></select></label>
+        <label class="text-sm font-bold">Reason<input id="csSectionMoveReason" required minlength="12" maxlength="140" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+        <p id="csSectionMovePreview" class="text-xs text-slate-700">Select students and a destination.</p>
+        <button id="csSectionMoveSubmit" type="submit" class="rounded-lg bg-blue-700 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-50" disabled>Move selected students</button>
+      </form>
+    </div>
+    <div id="csSectionMoveResults" class="mt-3 space-y-1 break-words" aria-live="polite"></div>
+    <button id="csSectionRosterRefresh" type="button" class="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Refresh roster</button>
+  </div>
+</dialog>
 <dialog id="csReasonDialog" class="rounded-2xl p-0 w-[min(560px,calc(100%-1rem))] max-h-[90dvh] backdrop:bg-slate-900/50">
   <form id="csReasonForm" class="bg-white rounded-2xl p-4 sm:p-5">
     <div class="flex items-start justify-between gap-3">
@@ -193,7 +220,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261202-person-controls2"></script>
+<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-section-mobility1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
