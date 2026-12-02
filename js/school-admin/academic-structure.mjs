@@ -5,7 +5,8 @@ import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("as-status"),form=el("as-edit-form");
-const requestedKind=new URLSearchParams(location.search).get("kind");
+const structureParams=new URLSearchParams(location.search),requestedKind=structureParams.get("kind"),requestedRecordId=structureParams.get("recordId");
+let consumedRecordLink=false;
 let picker=null,currentKind=["academic_years","academic_programs","terms","subjects","sections"].includes(requestedKind)?requestedKind:"academic_years",selectedId="",selectedRevision=null,busy=false,loading=false,loadSequence=0,calendarIncomplete=false,calendarLoaded=false;
 let years=[],programs=[],terms=[],subjects=[],sections=[];
 const LABELS={
@@ -245,7 +246,13 @@ picker=createTenantSchoolPicker({
   onBeforeChange:async()=>{if(busy)throw Error("Finish saving before switching schools.");++loadSequence;loading=false;calendarIncomplete=false;calendarLoaded=false;years=[];programs=[];terms=[];subjects=[];sections=[];selectedId="";selectedRevision=null;el("as-editor-panel").hidden=true;el("as-list").replaceChildren();el("as-calendar-list").replaceChildren();el("as-calendar-count").textContent="Waiting for verified school access…";calendarOption(el("as-calendar-year"),[],"All school years");calendarOption(el("as-calendar-program"),[],"All programs");},
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){say("School administrator access is required.");return;}
-    void load();
+    void load().then(loaded=>{
+      if(!loaded||consumedRecordLink||!requestedRecordId||!requestedKind||currentKind!==requestedKind||
+        (structureParams.get("schoolId")&&structureParams.get("schoolId")!==picker.scope.current?.schoolId))return;
+      consumedRecordLink=true;
+      if(items(currentKind).some(item=>item.id===requestedRecordId))openEditor(requestedRecordId);
+      else say("The selected academic record is not available in this school. Choose a record from the list.");
+    });
   }
 });
 void picker.load().catch(error=>say(error?.message||"Verified school access could not be loaded."));
