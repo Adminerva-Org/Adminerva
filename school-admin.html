@@ -94,7 +94,7 @@
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
       <div>
         <h2 id="adminWorkflowHeading" class="font-extrabold">School workspaces</h2>
-        <p class="text-sm text-slate-600 mt-1">Set up → operate → monitor</p>
+        
       </div>
     </div>
     <ol class="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
@@ -112,9 +112,9 @@
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">3</span><span id="adminWorkflowPeople" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
-        <h3 class="font-extrabold mt-3">People &amp; access</h3>
-        <p class="text-xs text-slate-600 mt-1">Staff, memberships and access.</p>
-        <a href="people-access.html#people" data-operations-landmark="people-access" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage people →</a>
+        <h3 class="font-extrabold mt-3">Teachers &amp; staff</h3>
+        <p class="text-xs text-slate-600 mt-1">Staff directory and account access.</p>
+        <a href="people-access.html?kind=staff#people" data-operations-landmark="people-access" class="inline-flex mt-3 text-sm font-bold text-blue-700">Teachers &amp; staff →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">4</span><span id="adminWorkflowTeaching" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
@@ -124,9 +124,9 @@
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">5</span><span id="adminWorkflowEnrollment" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
-        <h3 id="adminWorkflowEnrollmentTitle" class="font-extrabold mt-3">Student enrollment</h3>
+        <h3 id="adminWorkflowEnrollmentTitle" class="font-extrabold mt-3">Students</h3>
         <p id="adminWorkflowEnrollmentHelp" class="text-xs text-slate-600 mt-1">Student placement and enrollments.</p>
-        <a id="adminWorkflowEnrollmentLink" href="people-access.html#classes" data-operations-landmark="enrollment" class="inline-flex mt-3 text-sm font-bold text-blue-700">Manage enrollment →</a>
+        <a id="adminWorkflowEnrollmentLink" href="people-access.html?kind=student#people" data-operations-landmark="enrollment" class="inline-flex mt-3 text-sm font-bold text-blue-700">Open student directory →</a>
       </li>
       <li class="rounded-xl border border-slate-200 bg-slate-50 p-4">
         <div class="flex items-start justify-between gap-3"><span class="grid place-items-center w-7 h-7 rounded-full bg-blue-100 text-blue-800 text-sm font-extrabold">6</span><span id="adminWorkflowGrading" class="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700">Checking…</span></div>
@@ -157,7 +157,7 @@
       <a href="people-access.html#invites" class="rounded-xl border p-3 hover:bg-slate-50"><strong id="adminInvitationCount" class="block text-2xl">—</strong><span class="text-sm font-bold">Invitation records</span><span class="block text-xs text-blue-700 mt-1">Review invitations →</span></a>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-2 mt-4 text-sm font-bold text-blue-700">
-      <a href="people-access.html#access">Account access</a><a href="school-student-records.html" data-operations-landmark="student-records">Student Records / 201 files</a><a href="school-academic-structure.html">Academic structure</a><a href="school-academic-structure.html#academic-calendar">Academic calendar</a>
+      <a href="people-access.html?kind=student#people">Student directory</a><a href="people-access.html?view=access#access">Roles &amp; accounts</a><a href="school-student-records.html" data-operations-landmark="student-records">Student Records / 201 files</a><a href="school-academic-structure.html">Academic structure</a><a href="school-academic-structure.html#academic-calendar">Academic calendar</a>
     </div>
   </section>
   <section class="av-panel overflow-hidden" aria-labelledby="adminActivityHeading">
@@ -223,7 +223,7 @@
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261121-pr215-merge1"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261202-admin-groups1"></script>
 <script type="module" src="js/core/home-motion.mjs?v=20261201-stable1"></script>
 <script type="module" src="js/core/home-experience.mjs?v=1.0.0"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
