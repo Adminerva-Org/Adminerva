@@ -11,7 +11,7 @@ import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
-import {ordinaryJavaAccess,preferredJavaRoute,createJavaCloudCircuit,javaCloudFailure} from "./studio-java-routing.mjs?v=6";
+import {ordinaryJavaAccess,preferredJavaRoute,createJavaCloudCircuit,javaCloudFailure} from "./studio-java-routing.mjs?v=7";
 import {terminalHistoryLines,echoBatchInputs,echoLiveInput} from "./studio-terminal-echo.mjs?v=1";
 import {
   collection,
@@ -2783,8 +2783,13 @@ function initializeMobileStudio(){
     const project=projectStudio?.getActiveProject?.();
     const linked=Boolean(project?.assessment?.assessmentId);
     const context=linked&&activeAssessmentId()===taskAssessmentId?window.adminervaStudioAssessmentContext:null;
-    const eligible=Boolean(linked&&available&&!examPolicyPending&&!context?.readOnly&&
-      ['ready','not-personalized'].includes(context?.status));
+    // The submission dialog reads current authoritative submission/grade status.
+    // A stale readOnly flag must not prevent opening it for a verified ordinary school task.
+    const ordinarySchool=verifiedLaunchContext?.canonicalV4===true&&verifiedLaunchContext.assessmentId===activeAssessmentId()&&
+      verifiedLaunchContext.manualOpenRequired!==true&&verifiedLaunchContext.practicalExam!==true&&
+      !Number(verifiedLaunchContext.manualSessionEpoch||0)&&!Number(project?.assessment?.sessionEpoch||0);
+    const eligible=Boolean(linked&&available&&!examPolicyPending&&
+      (ordinarySchool||(!context?.readOnly&&['ready','not-personalized'].includes(context?.status))));
     if(submit)submit.textContent=linked?'Submit':'Submit to assessment…';
     syncAssessmentRibbon({linked,eligible,personal:Boolean(project&&!linked&&!guestMode&&!practiceMode)});
     taskButton?.classList.toggle('hidden',!available);
@@ -2819,7 +2824,7 @@ function initializeMobileStudio(){
     if(taskSubmitShortcut){
       const disabled=!eligible||Boolean(submit?.disabled);
       taskSubmitShortcut.disabled=disabled;
-      taskSubmitShortcut.title=context?.readOnly===true
+      taskSubmitShortcut.title=context?.readOnly===true&&!ordinarySchool
         ?'This personalized attempt has already been submitted.'
         :disabled?'Assignment must finish loading before submission.'
         :'Submit a frozen project revision';
