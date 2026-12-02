@@ -1,7 +1,7 @@
 /** Shared, role-aware navigation. Page guards remain responsible for access. */
 // Lightweight internal diagnostics use the authenticated session only; writes are
 // server validated and available to Platform Administrators through audited reads.
-import("./platform-account-diagnostics.mjs?v=20261128-privacy-preferences").catch(()=>{});
+import("./platform-account-diagnostics.mjs?v=20261202-diagnostic-backoff").catch(()=>{});
 if(!document.getElementById("adminerva-analytics-script")){
   const analytics=document.createElement("script");
   analytics.id="adminerva-analytics-script";
@@ -81,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=0d243bd6044d");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261202-operations-1");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
