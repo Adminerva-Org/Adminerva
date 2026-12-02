@@ -63,3 +63,7 @@ test("lab content is hidden until callable approval and student Studio is not ro
  assert.match(read("js/core/auth-guard-v4-pilot.js"),/agency-headquarters\|platform-runtime-lab/);
  assert.doesNotMatch(read("js/student/playground.js"),/platformRuntimeLab|47831/);
 });
+
+test("real installed JDK compiles and executes all four synthetic fixtures", {skip:process.env.ADMINERVA_REAL_JDK_TEST!=="1"},async()=>{
+ for(const id of ["hello","scanner","multifile","compile_error"]){const result=await runFixture(id);assert.equal(result.passed,true,JSON.stringify(result));}
+});

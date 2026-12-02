@@ -42,7 +42,7 @@ export function createBridge({authorize=redeem,run=runFixture}={}){
   const send=(status,value)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(value));};
   if(req.headers.host!==HOST||req.headers.origin!==ORIGIN)return send(403,{error:"Origin denied"});
   res.setHeader("Access-Control-Allow-Origin",ORIGIN);res.setHeader("Vary","Origin");
-  if(req.method==="OPTIONS"&&req.url==="/run"){res.setHeader("Access-Control-Allow-Methods","POST, OPTIONS");res.setHeader("Access-Control-Allow-Headers","Content-Type");res.setHeader("Access-Control-Allow-Private-Network","true");res.writeHead(204);return res.end();}
+  if(req.method==="OPTIONS"&&["/run","/health"].includes(req.url)){res.setHeader("Access-Control-Allow-Methods","GET, POST, OPTIONS");res.setHeader("Access-Control-Allow-Headers","Content-Type");res.setHeader("Access-Control-Allow-Private-Network","true");res.writeHead(204);return res.end();}
   if(req.method==="GET"&&req.url==="/health")return send(200,{protocol:1,mode:"fixed_synthetic_only",busy});
   if(req.method!=="POST"||req.url!=="/run"||req.headers["content-type"]!=="application/json")return send(404,{error:"Unsupported request"});
   if(busy)return send(409,{error:"Test in progress"});
