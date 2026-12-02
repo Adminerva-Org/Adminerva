@@ -38,7 +38,7 @@
 <div id="adminerva-nav" data-module="admin" data-page="people-v4"></div>
 <main class="pa-shell">
   <header class="pa-header">
-    <div><a href="school-admin.html" class="pa-muted">School administration</a><p class="pa-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0e7490">People &amp; Access</p><h1 style="font-weight:800;font-size:clamp(1.5rem,4vw,2rem);margin:.15rem 0">School Directory</h1>
+    <div><a href="school-admin.html" class="pa-muted">School administration</a><p class="pa-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0e7490">School Administration</p><h1 style="font-weight:800;font-size:clamp(1.5rem,4vw,2rem);margin:.15rem 0">School Directory</h1>
     <p class="pa-muted">Manage the school's people, account links, memberships, roles and access relationships. Teaching assignments and official student placement are managed in their operational workspaces.</p>
     </div>
     <div id="school-picker-host" class="av-school-picker" hidden></div>
@@ -51,10 +51,10 @@
   <section id="pa-workspace" hidden aria-label="School people administration">
     <div class="pa-tabs" role="tablist" aria-label="Directory sections">
       <button id="pa-tab-overview" type="button" data-tab="overview" aria-controls="pa-overview" aria-selected="true" role="tab" tabindex="0">Overview</button>
-      <button id="pa-tab-people" type="button" data-tab="people" aria-controls="pa-people" aria-selected="false" role="tab" tabindex="-1">Students &amp; staff</button>
+      <button id="pa-tab-people" type="button" data-tab="people" aria-controls="pa-people" aria-selected="false" role="tab" tabindex="-1">Directory</button>
       <button id="pa-tab-import" type="button" data-tab="import" aria-controls="pa-import" aria-selected="false" role="tab" tabindex="-1">Roster import</button>
       <button id="pa-tab-invites" type="button" data-tab="invites" aria-controls="pa-invites" aria-selected="false" role="tab" tabindex="-1">Invitations</button>
-      <button id="pa-tab-classes" type="button" data-tab="classes" aria-controls="pa-classes" aria-selected="false" role="tab" tabindex="-1">Legacy class relationships</button>
+      <button id="pa-tab-classes" type="button" data-tab="classes" aria-controls="pa-classes" aria-selected="false" role="tab" tabindex="-1">Compatibility tools</button>
       <button id="pa-tab-access" type="button" data-tab="access" aria-controls="pa-access" aria-selected="false" role="tab" tabindex="-1">Roles &amp; access</button>
     </div>
     <section id="pa-overview" class="pa-card" role="tabpanel" aria-labelledby="pa-tab-overview" tabindex="0">
@@ -130,7 +130,7 @@
     </section>
     <section id="pa-people" role="tabpanel" aria-labelledby="pa-tab-people" tabindex="0" hidden>
       <div class="pa-layout">
-        <div class="pa-card"><h2 style="font-weight:750;font-size:1.2rem">People</h2><p class="pa-muted">School-specific identity records, separate from accounts and enrollment.</p>
+        <div class="pa-card"><h2 id="pa-directory-title" style="font-weight:750;font-size:1.2rem">Students &amp; staff</h2>
           <form id="pa-person-search" style="display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(120px,.45fr));gap:.5rem;align-items:end;margin:.75rem 0 1rem">
             <label>Find students or staff<input id="pa-person-query" name="query" class="pa-field" style="margin-bottom:0" maxlength="80" placeholder="Name, student number, email or record ID"></label>
             <label>Type<select name="kind" class="pa-field" style="margin-bottom:0"><option value="all">All people</option><option value="student">Students</option><option value="staff">Staff</option></select></label>
@@ -172,7 +172,7 @@
                 <input id="pa-detail-placement-end-reason" class="pa-field" minlength="12" maxlength="500" placeholder="Explain why this current placement should end">
               </label>
               <button id="pa-detail-placement-end" type="button" class="pa-action" style="margin-top:.65rem;background:#9a3412">End current placement</button>
-              <p class="pa-muted" style="margin-top:.4rem">Ending a pre-canonical placement preserves its enrollment history. You can assign a new section afterward.</p>
+              <p id="pa-detail-placement-end-note" class="pa-muted" style="margin-top:.4rem">End placement only for a reviewed reconciliation, not an ordinary section move.</p>
             </section>
             <form id="pa-detail-placement-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <input name="personId" type="hidden">
@@ -189,6 +189,7 @@
             <button type="button" class="pa-action" data-pa-open-tab="access">Roles &amp; access</button>
             <button type="button" class="pa-action" data-pa-open-tab="invites" style="background:#475569">Invitations</button>
             <button id="pa-person-detail-classes-action" type="button" class="pa-action" data-pa-open-tab="classes" style="background:#0f766e">Teaching &amp; classes</button>
+            <a id="pa-person-detail-move-action" class="pa-action" href="school-enrollment.html" hidden>Move / place student</a>
             <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
             <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
           </div>
@@ -498,7 +499,7 @@
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=81fe3db0a85c"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261202-mobility1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
