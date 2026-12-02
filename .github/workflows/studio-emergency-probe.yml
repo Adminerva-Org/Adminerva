@@ -36,3 +36,5 @@ jobs:
             throw Error('No completed run');
           })().catch(e=>{console.error('Probe failed:',e.name,e.message,e.cause?.code||'');process.exitCode=1;});
           NODE
+
+# Recheck after renewed classroom incident at 14:05 PHT, 2026-12-02.
