@@ -152,6 +152,7 @@ export class CheerpjStudioClient {
     clearTimeout(this.sessionTimer);
     this.sessionTimer=setTimeout(()=>{if(this.frame)this.fail('Browser Java reached the 8-minute session limit. Run again.');},MAX_SESSION_MS);
     this.warming=false;this.state='loading';this.lastActivity=Date.now();
+    this.onEvent({type:'status',state:'loading',message:'Preparing compilation…'});
     this.post('run',{files:this.files,entry:this.entry});this.files=null;this.entry=null;
   }
 

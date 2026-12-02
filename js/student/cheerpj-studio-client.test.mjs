@@ -102,3 +102,12 @@ test('heartbeats keep a waiting Java process alive; finish disposes the frame',(
  const client=new CheerpjStudioClient({runnerUrl:runner});const child={postMessage(){sent++;}};client.frame={contentWindow:child,remove(){}};client.session='old';client.state='connecting';client.warming=true;
  client.receive({source:child,origin:'https://adminerva-java-runner.example.com',data:{channel:'adminerva-cheerpj-studio-v1',session:'old',type:'ready'}});assert.equal(sent,0);assert.equal(client.frame,null);
  });
+
+ test('Run clicked during preparation queues exactly one frozen source snapshot',()=>{
+ globalThis.location={origin:site};globalThis.window={addEventListener(){},removeEventListener(){}};
+ const sent=[];const client=new CheerpjStudioClient({runnerUrl:runner});const child={postMessage(m){sent.push(m);}};
+ client.frame={contentWindow:child,remove(){}};client.session='warm';client.state='connecting';client.warming=true;
+ const envelope=(type,extra={})=>({source:child,origin:'https://adminerva-java-runner.example.com',data:{channel:'adminerva-cheerpj-studio-v1',session:'warm',type,...extra}});
+ client.receive(envelope('ready',{prepareSupported:true}));const files={'Main.java':'class Main {}'};client.start({files,entry:'Main.java'});files['Main.java']='changed';assert.equal(sent.length,1);
+ client.receive(envelope('prepared'));assert.equal(sent[1].files['Main.java'],'class Main {}');assert.equal(sent.length,2);client.dispose();
+ });

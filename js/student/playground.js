@@ -96,7 +96,7 @@ function scheduleJavaPreparation(){
   // Defer work until the editor has painted. Never transfer code during preparation.
   preparedJavaTimer=setTimeout(()=>{
     if(!canPrepareJava()||cheerpjClient||preparedJavaClient?.frame)return;
-    try{const client=new CheerpjStudioClient({onEvent:event=>{if(preparedJavaClient===client&&event.type==='error'){preparedJavaClient=null;}}});preparedJavaClient=client;client.prepare();}catch{discardPreparedJava();}
+    try{const client=new CheerpjStudioClient({onEvent:event=>{if(preparedJavaClient===client&&event.type==='error'){preparedJavaClient=null;}else if(preparedJavaClient===client&&event.type==='prepared'){updateStudioTerminalStatus('ready','Browser Java prepared');}}});preparedJavaClient=client;client.prepare();}catch{discardPreparedJava();}
   },1200);
 }
 window.addEventListener('pagehide',discardPreparedJava);
@@ -1977,7 +1977,7 @@ function beginLiveBrowserJava(){
   try{
     clearTimeout(preparedJavaTimer);preparedJavaTimer=null;
     const warm=preparedJavaClient?.frame&&canPrepareJava()?preparedJavaClient:null;
-    preparedJavaClient=null;
+    if(!warm)discardPreparedJava();else preparedJavaClient=null;
     const client=warm||new CheerpjStudioClient();
     client.onEvent=event=>{
         if(cheerpjClient!==client)return;
@@ -3118,9 +3118,10 @@ function bindUIEvents() {
   document.getElementById('stopCheerpjBtn')?.addEventListener('click',()=>stopLiveBrowserJava());
   document.getElementById('javaEngineSelect')?.addEventListener('change',event=>{
     if(cheerpjClient)return;
+    discardPreparedJava();
     javaEngine=event.target.value==='cheerpj'&&currentBrowserJavaAccess().enabled?'cheerpj':'judge0';
     updateOutputView();
-    updateStudioTerminalStatus('ready',javaEngine==='cheerpj'?'Browser Java ready':'Ready');
+    updateStudioTerminalStatus('ready',javaEngine==='cheerpj'?'Browser Java selected':'Ready');
   });
   window.addEventListener('adminerva:studio-assessment-context',()=>{
     if(cheerpjClient&&!currentBrowserJavaAccess().enabled)stopLiveBrowserJava(true);
