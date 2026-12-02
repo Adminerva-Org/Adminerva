@@ -1960,8 +1960,8 @@ function browserJavaNotice(){
   const active=isLiveBrowserJava()||Boolean(cheerpjClient);
   note.classList.toggle('hidden',!active);
   note.textContent=!active?'':examLinkId?
-    'Browser Java runs a copy of your current Java files for practice. Terminal input/output is not graded. Submit for assessment freezes your saved project revision; teacher grading follows the published rubric.':
-    'Browser Java runs an isolated copy of your Java files. Changes made during a run apply only to the next run. Terminal input/output is not verified grading evidence.';
+    'Browser Java runs a copy of your current Java files for practice. Terminal input/output is not graded. Submit for assessment freezes your saved project revision; teacher grading follows the published rubric. Built with CheerpJ.':
+    'Browser Java runs an isolated copy of your Java files. Changes made during a run apply only to the next run. Terminal input/output is not verified grading evidence. Built with CheerpJ.';
 }
 function browserJavaControls(active,acceptsInput=false){
   const run=document.getElementById('runBtn'),stop=document.getElementById('stopCheerpjBtn');

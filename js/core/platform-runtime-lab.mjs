@@ -6,7 +6,7 @@ import {CHEERPJ_STUDIO_ROLLOUT} from "../student/cheerpj-studio-rollout.mjs?v=2"
 import {evaluateLabBrowserAccess,browserFixtureVerdict} from "./platform-runtime-lab-policy.mjs?v=2";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformRuntimeLab"),$=id=>document.getElementById(id);
 import {FIXTURES} from "./platform-runtime-lab-fixtures.mjs?v=1";
-import {installSchoolJavaRollout} from "./platform-school-java-rollout.mjs?v=1";
+import {installSchoolJavaRollout} from "./platform-school-java-rollout.mjs?v=2";
 const rollout=installSchoolJavaRollout({app,auth});
 const BASE="http://127.0.0.1:47831";
 let epoch=0,owner="",ready=false,connected=false,busy=false,browserAllowed=false,client=null,abort=null,browserRunning=false,browserCapture="",browserStartedAt=0,stageTimer=null,trace=[];
