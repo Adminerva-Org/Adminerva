@@ -88,3 +88,19 @@ test("shared workflow shell collapses Registrar navigation to Enrollment and Stu
   assert.match(workflow,/items\.filter\(item=>\["enrollment","student-records"\]\.includes\(item\.key\)\)/);
   assert.match(workflow,/Registrar workflow/);
 });
+
+
+test("school administrators see one grouped operational navigation and exact student routes",()=>{
+ const previousLocation=globalThis.location,previousStorage=globalThis.sessionStorage;
+ globalThis.sessionStorage={getItem:()=>""};
+ try{
+  const ctx={isStudent:false,isSuperAdmin:false,isSchoolAdmin:true,isRegistrar:true,isPlatformOwner:false,hasSchoolTeacher:true,hasSchoolStudent:false,v4OnlyTeacher:false,v4OnlyStudent:false,platformTestMode:false};
+  for(const [pathname,search,expected] of [["/people-access.html","?kind=student","students"],["/people-access.html","?kind=staff","staff-directory"],["/school-classes.html","?view=sections","section-management"],["/school-classes.html","?view=teachers","faculty-load"],["/school-enrollment.html","","enrollment"],["/school-student-records.html","","student-records"]]){
+   globalThis.location={pathname,search};
+   const ia=buildNavigationIA(ctx);
+   assert.equal(ia.activeWorkspaceId,"school-admin");assert.equal(ia.currentItem?.[0],expected);
+   assert.ok(!ia.workspaces.some(item=>item.id==="registrar"));
+   assert.deepEqual(ia.groups.map(group=>group.name),["Students","Teachers & Access","Classes & Curriculum","Academic Oversight","School Settings"]);
+  }
+ }finally{globalThis.location=previousLocation;globalThis.sessionStorage=previousStorage;}
+});
