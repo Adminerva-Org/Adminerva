@@ -5,6 +5,7 @@ const BRIDGE_TIMEOUT_MS=25000;
 // This receipt is a Home-display preference only, never proof of research consent for analysis.
 function receiptScope(c){return createHash("sha256").update(JSON.stringify([c.studyId,c.waveId,c.bridgeUrl,c.receiptRevision||c.startsAt])).digest("hex");}
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {rowKey}=require("./school-academics.js");
 const ID=/^[A-Za-z0-9_-]{1,128}$/;
 const CODE=/^ADM-[A-F0-9]{8}$/;
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
@@ -107,15 +108,22 @@ function createSchoolResearchInvitationService({db,now=Date.now,fetcher=globalTh
     const member=(await db.doc(root+"memberships/"+ctx.uid).get()).data();
     const personId=member?.personId;
     if(member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("student")||typeof personId!=="string"||!ID.test(personId))
-      return {state:"inactive"};
-    const [personSnap,enrollments]=await Promise.all([
-      db.doc(root+"people/"+personId).get(),
-      db.collection(root+"enrollments").where("personId","==",personId).limit(101).get()
-    ]);
-    const person=personSnap.data();
-    if(person?.schoolId!==ctx.schoolId||person.kind!=="student"||person.status!=="active"||person.authUid!==ctx.uid||enrollments.size>=101)
-      return {state:"inactive"};
-    const candidates=[...new Set(enrollments.docs.map(d=>d.data()).filter(e=>e.schoolId===ctx.schoolId&&e.personId===personId&&e.status==="active"&&config.offeringIds.includes(e.offeringId)).map(e=>e.offeringId))];
+      return {state:"unavailable",reason:"student_record"};
+    const person=(await db.doc(root+"people/"+personId).get()).data();
+    if(person?.schoolId!==ctx.schoolId||person.kind!=="student"||person.status!=="active"||person.authUid!==ctx.uid)
+      return {state:"unavailable",reason:"student_record"};
+    // Normal enrollments use the canonical person/offering key. Read only the
+    // selected classes first, so a long history cannot hide a current enrollment.
+    const selected=new Set(config.offeringIds);
+    const activeMatch=e=>e?.schoolId===ctx.schoolId&&e.personId===personId&&e.status==="active"&&selected.has(e.offeringId);
+    const direct=await Promise.all([...selected].map(id=>db.doc(root+"enrollments/"+rowKey(personId,id)).get()));
+    let candidates=[...new Set(direct.map(d=>d.data()).filter(activeMatch).map(e=>e.offeringId))];
+    if(!candidates.length){
+      // Preserve existing noncanonical enrollment document IDs during migration.
+      const enrollments=await db.collection(root+"enrollments").where("personId","==",personId).limit(101).get();
+      candidates=[...new Set(enrollments.docs.map(d=>d.data()).filter(activeMatch).map(e=>e.offeringId))];
+      if(!candidates.length&&enrollments.size>=101)return {state:"unavailable",reason:"enrollment_lookup"};
+    }
     const offerings=await Promise.all(candidates.map(id=>db.doc(root+"course_offerings/"+id).get()));
     if(!offerings.some(s=>s.exists&&s.data().schoolId===ctx.schoolId&&s.data().status==="active"))return {state:"inactive"};
     const study=root+"research_studies/"+config.studyId+"/";
