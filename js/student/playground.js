@@ -11,8 +11,7 @@ import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
-import {evaluateBrowserJavaAccess} from "./cheerpj-studio-rollout.mjs?v=3";
-import {automaticJavaRoute,compilerUnavailableStatus} from "./studio-java-routing.mjs?v=1";
+import {ordinaryJavaAccess,preferredJavaRoute} from "./studio-java-routing.mjs?v=3";
 import {terminalHistoryLines,echoBatchInputs,echoLiveInput} from "./studio-terminal-echo.mjs?v=1";
 import {
   collection,
@@ -107,53 +106,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 let batchWaitingStdout='';
 let batchInputAnchors=[];
 const CHEERPJ_STUDIO_ENABLED=Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL));
-// Do not carry a pilot selection across students, browsers, or assessments.
-let javaEngine="auto",schoolJavaPolicy=null,schoolJavaPolicyAt=0,schoolJavaPolicyContext="",schoolJavaPolicyPending=null,schoolJavaPolicyReason="",schoolJavaPolicyOwner="",browserTerminalSession=false,javaRoutePending=false,judge0Health=null;
+// Execution availability is independent of school membership and cloud storage.
+let javaEngine="auto",browserTerminalSession=false,javaRoutePending=false;
 const browserAutoEligible=()=>javaEngine==="auto"&&currentLang==="java"&&!isJavaDesktopMode()&&currentBrowserJavaAccess().enabled;
-async function chooseAutomaticJavaEngine(){
- const uid=auth.currentUser?.uid,context=activeAssessmentId(),schoolId=currentSchoolJavaPolicy()?.schoolId;if(!schoolId)return "judge0";
- if(judge0Health?.uid===uid&&judge0Health.schoolId===schoolId&&judge0Health.assessmentId===activeAssessmentId()&&Date.now()-judge0Health.at<45000)return judge0Health.state==="available"?"judge0":"cheerpj";
- let state="unavailable";
- try{
-  const [direct,remote]=await Promise.all([fetch("https://ce.judge0.com/config_info",{signal:AbortSignal.timeout(3000),cache:"no-store"}).then(r=>r.ok).catch(()=>false),browserJavaPolicyApi({action:"health",schoolId,assessmentId:activeAssessmentId()||null})]);
-  if(auth.currentUser?.uid!==uid||activeAssessmentId()!==context)return "judge0";
-  if(remote.data?.enabled!==true||remote.data?.schoolId!==schoolId){schoolJavaPolicy=null;schoolJavaPolicyReason=remote.data?.reason||"scope_unavailable";return "judge0";}
-  schoolJavaPolicy={...schoolJavaPolicy,allowGeneralAssessments:remote.data.allowGeneralAssessments===true};
-  state=automaticJavaRoute({eligible:true,direct,health:remote.data.state})==="judge0"?"available":"unavailable";
- }catch(error){
-  if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){schoolJavaPolicy=null;judge0Health=null;return "judge0";}
- }
- if(auth.currentUser?.uid===uid)judge0Health={uid,schoolId,assessmentId:activeAssessmentId(),at:Date.now(),state};
- return state==="available"?"judge0":"cheerpj";
-}
-function markJudge0Unavailable(){if(judge0Health)judge0Health={...judge0Health,state:"unavailable",at:Date.now()};}
-const browserJavaPolicyApi=httpsCallable(getFunctions(app,'asia-southeast1'),'studioBrowserJavaRollout',{timeout:16000});
-async function refreshSchoolJavaPolicy(){
- if(guestMode||!auth.currentUser?.uid)return;
- const uid=auth.currentUser.uid,context=activeAssessmentId(),key=uid+"|"+context;
- if(schoolJavaPolicyPending?.key===key)return schoolJavaPolicyPending.promise;
- const operation={key,promise:null};
- schoolJavaPolicyPending=operation;
- operation.promise=(async()=>{
-  let next=null,reason="school_scope_unavailable";
-  try{
-   const school=await currentV4StudioSchool();
-   {
-    const result=(await browserJavaPolicyApi({action:'read',schoolId:school?.uid===uid?school.schoolId:null,assessmentId:context||null})).data;
-    reason=result?.reason||"scope_unavailable";
-    if(typeof result?.schoolId==="string"&&(!school||result.schoolId===school.schoolId)&&result.enabled===true&&String(result.assessmentId||"")===context){
-     next={mode:'classroom',classroomEligible:true,schoolId:result.schoolId,allowGeneralAssessments:result.allowGeneralAssessments===true,allowPersonalizedAssessments:false,allowPracticalExams:false,allowGuests:false,ordinaryAssessment:result.ordinaryAssessment===true};
-     reason="";
-    }
-   }
-  }catch{reason="verification_unreachable";}
-  if(schoolJavaPolicyPending!==operation||auth.currentUser?.uid!==uid||context!==activeAssessmentId())return;
-  schoolJavaPolicy=next;schoolJavaPolicyAt=next?Date.now():0;schoolJavaPolicyContext=context;schoolJavaPolicyOwner=uid;schoolJavaPolicyReason=reason;
-  if(!next)judge0Health=null;
-  if(editorInstance)updateOutputView();
- })().finally(()=>{if(schoolJavaPolicyPending===operation)schoolJavaPolicyPending=null;});
- return operation.promise;
-}
 let loadedOwnerUid=null;
 let projectStudio=null;
 let studioRuntimeIntegration=null;
@@ -269,14 +224,14 @@ const activeAssessmentId=()=>String(projectStudio?.getActiveProject?.()?.assessm
 // Poll the verified school callable because tenant Firestore documents deliberately
 // disallow direct browser reads. Lock the editor before the final save begins.
 let watchedExamId="",examSessionTimer=null,examNotificationUnsub=null,examSessionChecking=false,examSessionClosing=false;
-let examLastContact=0,examSessionErrorCount=0,examMonitorPaused=false;
+let examLastContact=0,examSessionErrorCount=0,examMonitorPaused=false,verifiedBrowserExamSession=null;
 function clearStudioExamConnectionPause(){
   document.getElementById("studioExamConnectionOverlay")?.remove();
   if(!examSessionClosing)document.getElementById("studioShell")?.removeAttribute("inert");
 }
 function pauseStudioExamEditing(message="Exam connection lost · editing paused until reconnected"){
   if(!watchedExamId||examSessionClosing)return;
-  examMonitorPaused=true;
+  examMonitorPaused=true;verifiedBrowserExamSession=null;
   editorInstance?.updateOptions({readOnly:true});
   document.getElementById("studioShell")?.setAttribute("inert","");
   executionSequence++;
@@ -306,7 +261,7 @@ function pauseStudioExamEditing(message="Exam connection lost · editing paused 
   if(badge)badge.textContent=message;
 }
 function stopStudioExamWatcher(){
-  watchedExamId="";
+  watchedExamId="";verifiedBrowserExamSession=null;
   clearInterval(examSessionTimer);examSessionTimer=null;
   examNotificationUnsub?.();examNotificationUnsub=null;
   examSessionErrorCount=0;examMonitorPaused=false;
@@ -341,7 +296,7 @@ async function lockAndCloseStudioExam(taskId,sessionEpoch){
   if(projectStudio?.getActiveProject?.()?.assessment?.taskId!==taskId){
     stopStudioExamWatcher();return;
   }
-  examSessionClosing=true;
+  examSessionClosing=true;verifiedBrowserExamSession=null;
   document.getElementById("studioExamConnectionOverlay")?.remove();
   clearInterval(examSessionTimer);examSessionTimer=null;
   editorInstance?.updateOptions({readOnly:true});
@@ -431,6 +386,7 @@ async function checkStudioExamSession(taskId=watchedExamId){
       editorInstance?.updateOptions({readOnly:Boolean(studioRuntimeIntegration?.locked?.())});
     }
     if(Number(state.sessionEpoch||0)!==openedEpoch){
+      verifiedBrowserExamSession=null;executionSequence++;executionController?.abort();if(cheerpjClient)stopLiveBrowserJava(true);
       // Every editor belongs to exactly one teacher-opened class session.
       // An old tab (including older drafts without an epoch) must never
       // join the next session without reentering through My Assessments.
@@ -449,11 +405,18 @@ async function checkStudioExamSession(taskId=watchedExamId){
       overlay.querySelector("#studioExamRetryFinalSave").hidden=true;
       return;
     }
-    if(state?.manualAccessState!=="open"||state.published!==true||state.lifecycle!=="active")
+    if(state?.manualAccessState!=="open"||state.published!==true||state.lifecycle!=="active"){
+      verifiedBrowserExamSession=null;
       await lockAndCloseStudioExam(taskId,Number(state.sessionEpoch||0));
+    }else{
+      const previouslyVerified=verifiedBrowserExamSession?.taskId===taskId&&verifiedBrowserExamSession.epoch===openedEpoch;
+      verifiedBrowserExamSession={taskId,epoch:openedEpoch,at:Date.now()};
+      if(!previouslyVerified&&editorInstance)updateOutputView();
+    }
   }catch(error){
     if(watchedExamId!==taskId||examSessionClosing)return;
     examSessionErrorCount++;
+    if(verifiedBrowserExamSession&&Date.now()-verifiedBrowserExamSession.at>10000){verifiedBrowserExamSession=null;if(cheerpjClient)stopLiveBrowserJava(true);}
     // An interrupted network cannot verify that the exam is still open.
     // Freeze input rather than allowing a disconnected student to keep editing.
     if(Date.now()-examLastContact>10000&&examSessionErrorCount>=3)
@@ -873,7 +836,6 @@ async function initializePlayground() {
       const uid=ownerUid();
       let studioSchool=null;
       try{studioSchool=await currentV4StudioSchool();}catch{}
-      void refreshSchoolJavaPolicy();
       const v4OnlyStudent=document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true";
       if(v4OnlyStudent&&!studioSchool){
         document.getElementById("projectHome")?.classList.remove("hidden");
@@ -971,10 +933,9 @@ function openNamedProject(project){
   if(!project)return;
   discardPreparedJava();
   if(cheerpjClient)stopLiveBrowserJava(true);
-  browserTerminalSession=false;javaEngine='auto';schoolJavaPolicy=null;schoolJavaPolicyAt=0;judge0Health=null;
+  browserTerminalSession=false;javaEngine='auto';
   createWorkspace(project.lang,project.state?.files,project.state?.fileOrder,project.state?.activeFilename,project.state?.folders,project.state?.projectOrder);
   applyNamedProjectConfig(project.config||{});
-  void refreshSchoolJavaPolicy();
   const langSelect=document.getElementById("languageSelect");
   if(langSelect){langSelect.value=project.lang;langSelect.disabled=true;langSelect.classList.add('hidden');langSelect.title="Language is set by this project.";}
   workspaceDirty=false;localSaveFailed=false;
@@ -1945,17 +1906,14 @@ function consoleInputExhausted(errorText){
 }
 
 
-function currentSchoolJavaPolicy(){return schoolJavaPolicyOwner===auth.currentUser?.uid&&schoolJavaPolicyContext===activeAssessmentId()?schoolJavaPolicy:null;}
 function currentBrowserJavaAccess(){
-  return evaluateBrowserJavaAccess({
-    policy:currentSchoolJavaPolicy()||{mode:"off"},
-    runnerReady:CHEERPJ_STUDIO_ENABLED,
-    uid:auth.currentUser?.uid||null,
-    guest:guestMode,
-    assessmentId:activeAssessmentId(),
-    assessmentContext:currentSchoolJavaPolicy()?.ordinaryAssessment&&activeAssessmentId()?{assessmentId:activeAssessmentId(),status:"not-personalized",personalized:false}:(activeAssessmentId()===examLinkId?window.adminervaStudioAssessmentContext||null:null),
-    examPolicyPending,
-    practicalExam:examPolicy?.practicalExam===true
+  const project=projectStudio?.getActiveProject?.(),assessmentId=activeAssessmentId()||examLinkId||"";
+  const bound=verifiedLaunchContext?.assessmentId===assessmentId?verifiedLaunchContext:null;
+  const context=assessmentId&&assessmentId===examLinkId?window.adminervaStudioAssessmentContext:null;
+  return ordinaryJavaAccess({
+    runnerReady:CHEERPJ_STUDIO_ENABLED,guest:guestMode,assessmentId,
+    examPolicyPending,examRestricted:examSessionClosing||examMonitorPaused,
+    verifiedAssessment:bound,assessmentContext:context,projectAssessment:project?.assessment,verifiedExamSession:verifiedBrowserExamSession
   });
 }
 function isLiveBrowserJava(){
@@ -1965,7 +1923,7 @@ function isLiveBrowserJava(){
 function browserJavaNotice(){
   const note=document.getElementById('studioBrowserJavaNotice');
   if(!note)return;
-  const active=isLiveBrowserJava()||Boolean(cheerpjClient);
+  const active=isLiveBrowserJava()||browserAutoEligible()||Boolean(cheerpjClient);
   note.classList.toggle('hidden',!active);
   note.textContent=!active?'':examLinkId?
     'Browser Java runs a copy of your current Java files for practice. Terminal input/output is not graded. Submit for assessment freezes your saved project revision; teacher grading follows the published rubric. Built with CheerpJ.':
@@ -2012,16 +1970,12 @@ function beginLiveBrowserJava({fallback=false}={}){
     updateStudioTerminalStatus('error');
     return;
   }
-  if(!persistWorkspace()){
-    output.textContent='Save the current project before running browser Java. The workspace was not saved.';
-    updateStudioTerminalStatus('error');
-    return;
-  }
+  const saved=persistWorkspace();
   const files=currentState().files,entry=compilerEntry();
   browserTerminalSession=true;browserJavaNotice();
   batchWaitingStdout="";batchInputAnchors=[];const history=document.getElementById("stdinInput");if(history)history.value="";
   document.getElementById('consoleTab')?.click();
-  output.textContent=(fallback?'Cloud compiler unavailable · switched to Browser Java automatically\n':'Browser Java · interactive execution\n')+'Preparing a frozen copy of this Java project…\n';
+  output.textContent=(fallback?'Cloud compiler unavailable · switched to Browser Java automatically\n':'Browser Java · interactive execution\n')+'Preparing a frozen copy of this Java project…\n'+(saved?'':'[Workspace save unavailable; running the in-memory snapshot. Export your work before closing Studio.]\n');
   document.getElementById('stdinLineInput').value='';
   document.getElementById('stdinHistoryDisclosure')?.classList.add('hidden');
   browserJavaControls(true,false);
@@ -2121,7 +2075,6 @@ function clearConsoleInput(){
 async function executeCode(options={}) {
   if(examSessionClosing||examMonitorPaused||examPolicyPending||javaRoutePending||cheerpjClient||executionController)return;
   const requestedBrowser=javaEngine==='cheerpj',requestedOwner=auth.currentUser?.uid,requestedProject=projectStudio?.getActiveProject?.()?.id||null,requestedAssessment=activeAssessmentId(),requestedLanguage=currentLang;
-  if(!guestMode&&currentLang==='java'&&!isJavaDesktopMode()&&!cheerpjClient&&!executionController&&(!schoolJavaPolicyAt||schoolJavaPolicyContext!==activeAssessmentId()||Date.now()-schoolJavaPolicyAt>60000))await refreshSchoolJavaPolicy();
   if((!guestMode&&auth.currentUser?.uid!==requestedOwner)||requestedProject!==(projectStudio?.getActiveProject?.()?.id||null)||requestedAssessment!==activeAssessmentId()||requestedLanguage!==currentLang||javaRoutePending||cheerpjClient||executionController)return;
   if(requestedBrowser&&!currentBrowserJavaAccess().enabled){const terminal=document.getElementById('consoleOutput');if(terminal)terminal.textContent='Browser Java is no longer available for this task. Your project is unchanged. Select Standard (batch) to retry explicitly.';updateStudioTerminalStatus('error');return;}
   if(examSessionClosing||examMonitorPaused||examPolicyPending)return;
@@ -2129,14 +2082,10 @@ async function executeCode(options={}) {
     projectStudio?.switchStudioView?.('code');
     if(document.getElementById('studioPanelCode')?.classList.contains('hidden'))return;
   }
-  if(!options?.terminalContinuation&&browserAutoEligible()&&!studioRuntimeIntegration?.enabled&&!studioRuntimeIntegration?.locked?.()){
-    const project=projectStudio?.getActiveProject?.()?.id||null,assessment=activeAssessmentId(),owner=auth.currentUser?.uid,mode=javaEngine;
-    javaRoutePending=true;const run=document.getElementById('runBtn');if(run)run.disabled=true;
-    updateStudioTerminalStatus('running','Checking compiler…');
-    let route;try{route=await chooseAutomaticJavaEngine();}catch{route="judge0";}finally{javaRoutePending=false;if(run)run.disabled=false;}
-    if(owner!==auth.currentUser?.uid||project!==(projectStudio?.getActiveProject?.()?.id||null)||assessment!==activeAssessmentId()||mode!==javaEngine||currentLang!=='java'||isJavaDesktopMode()||examPolicyPending||examSessionClosing||examMonitorPaused||document.getElementById('studioShell')?.classList.contains('hidden'))return;
-    if(route==='cheerpj'&&browserAutoEligible()){beginLiveBrowserJava({fallback:true});return;}
-    if(!currentBrowserJavaAccess().enabled)updateOutputView();
+  if(currentLang==='java'&&!isJavaDesktopMode()&&!studioRuntimeIntegration?.locked?.()&&preferredJavaRoute({
+    eligible:currentBrowserJavaAccess().enabled,engine:javaEngine,managedRuntime:studioRuntimeIntegration?.enabled,terminalContinuation:options?.terminalContinuation
+  })==='cheerpj'){
+    beginLiveBrowserJava();return;
   }
   if(javaEngine==='cheerpj'&&currentLang==='java'&&!isJavaDesktopMode()){
     const access=currentBrowserJavaAccess();
@@ -2182,14 +2131,12 @@ async function executeCode(options={}) {
       try{response=await fetch(url,{...options,signal:controller.signal});}
       catch(error){
         if(controller.signal.aborted)throw error;
-        if(runLanguage==='java'&&!desktopMode)markJudge0Unavailable();
         if(!guestMode&&runOwner&&auth.currentUser?.uid===runOwner){
           compilerRelayOwner=runOwner;
           throw Error('Compiler connection unavailable. Click Run again to try Adminerva’s fallback connection.');
         }
         throw Error('Compiler connection unavailable. Check your connection and retry Run.');
       }
-      if(!response.ok&&runLanguage==='java'&&!desktopMode&&compilerUnavailableStatus(response.status))markJudge0Unavailable();
       if(!response.ok)throw Error(response.status===429?'Compiler is busy. Please retry shortly.':response.status===401||response.status===403?'The compiler service is not accepting public requests. Export your project or try again later.':'Compiler service returned status '+response.status+'.');
       return response.json();
     };
@@ -2307,9 +2254,8 @@ async function executeCode(options={}) {
       stderr:controller.signal.aborted?"":String(error?.message||error),
       message:controller.signal.aborted?(stage==='Compiler timed out'?"Compiler timed out":"Run cancelled"):String(error?.message||error)
     });
-    if(runLanguage==='java'&&!desktopMode&&stage==='Compiler timed out')markJudge0Unavailable();
     updateStudioTerminalStatus(controller.signal.aborted?'cancelled':'error');
-    consoleOut.textContent=controller.signal.aborted?(stage==='Compiler timed out'?'The compiler did not finish within 45 seconds. Your code is saved. Retry, or export the project to run locally.':'Run cancelled. Your code is unchanged. The remote service may finish the already submitted job.'):'Execution unavailable: '+error.message+'\nYour code is saved on this device when browser storage is available.'+(runLanguage==='java'&&!desktopMode&&!guestMode?'\n'+(currentBrowserJavaAccess().enabled?'Click Run again to use automatic Browser Java fallback if the cloud compiler is unavailable.':'Browser Java unavailable: '+(schoolJavaPolicyReason==='verification_unreachable'?'class verification could not be reached. Retry Run.':['outside_class_scope','class_scope_unavailable','assignment_outside_class_scope','student_identity_unavailable','school_scope_unavailable'].includes(schoolJavaPolicyReason)?'class assignment could not be matched.':schoolJavaPolicyReason==='exam_runtime_restricted'||schoolJavaPolicyReason==='personalized_runtime_restricted'?'this assessment requires the existing compiler.':currentBrowserJavaAccess().reason)+' Your project is unchanged.'):'');
+    consoleOut.textContent=controller.signal.aborted?(stage==='Compiler timed out'?'The compiler did not finish within 45 seconds. Your code is saved. Retry, or export the project to run locally.':'Run cancelled. Your code is unchanged. The remote service may finish the already submitted job.'):'Execution unavailable: '+error.message+'\nYour code is saved on this device when browser storage is available.'+(runLanguage==='java'&&!desktopMode&&!guestMode?'\n'+(currentBrowserJavaAccess().enabled?'Select Automatic or Browser Java to run locally without Judge0.':'Browser Java unavailable: '+currentBrowserJavaAccess().reason+' Your project is unchanged.'):'');
   }finally{clearTimeout(timeout);clearInterval(clock);executionController=null;runBtn.disabled=false;if(sendInputBtn)sendInputBtn.disabled=false;overlay?.classList.add('hidden');end();}
 }
 
@@ -3196,7 +3142,6 @@ function bindUIEvents() {
     updateStudioTerminalStatus('ready',javaEngine==='cheerpj'?'Browser Java selected':'Ready');
   });
   window.addEventListener('adminerva:studio-assessment-context',()=>{
-    if(!currentSchoolJavaPolicy())void refreshSchoolJavaPolicy();
     if(cheerpjClient&&!currentBrowserJavaAccess().enabled)stopLiveBrowserJava(true);
     updateOutputView();
   });
@@ -3395,7 +3340,7 @@ function updateOutputView() {
   scheduleJavaPreparation();
   document.getElementById('stdinHistoryDisclosure')?.classList.toggle('hidden',showEngine&&(javaEngine==='cheerpj'||browserTerminalSession));
   if(!cheerpjClient&&!executionController&&!javaRoutePending){
-    const liveReady=showEngine&&(javaEngine==='cheerpj'||browserTerminalSession);
+    const liveReady=showEngine&&(javaEngine==='auto'||javaEngine==='cheerpj'||browserTerminalSession)&&!studioRuntimeIntegration?.enabled;
     const send=document.getElementById('sendStdinBtn'),line=document.getElementById('stdinLineInput');
     if(send)send.disabled=liveReady;
     if(line){
