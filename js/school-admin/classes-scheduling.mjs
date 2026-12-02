@@ -6,10 +6,14 @@ const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
 const api=httpsCallable(functions,"schoolAcademics");
 const scheduleApi=httpsCallable(functions,"schoolSchedules");
+const enrollmentApi=httpsCallable(functions,"schoolEnrollment");
 const params=new URLSearchParams(location.search);
 let picker=null,busy=false,epoch=0,view=["classes","teachers","sections","schedule"].includes(params.get("view"))?params.get("view"):"classes";
-let model={teachers:[],offerings:[],advisories:[],schedules:new Map()},selectedId=String(params.get("offeringId")||""),roster=null;
+let model={teachers:[],offerings:[],advisories:[],sectionCatalog:null,schedules:new Map()},selectedId=String(params.get("offeringId")||""),roster=null;
 let detailTab=["team","schedule","roster"].includes(params.get("panel"))?params.get("panel"):"team";
+let focusedTeacherUid=view==="teachers"?String(params.get("teacherUid")||""):"";
+function adminLink(route){const url=new URL(route,location.href);if(picker?.scope.current?.schoolId)url.searchParams.set("schoolId",picker.scope.current.schoolId);return url.pathname.split("/").pop()+url.search+url.hash;}
+function personRoute(personId,move=false){return adminLink("people-access.html?kind=student&personId="+encodeURIComponent(personId)+(move?"&action=move":"")+"#people");}
 let scheduleDraft=[],scheduleRevision=0,scheduleDirty=false,studentSearchResults=[];
 
 function platformMode(){
@@ -38,7 +42,7 @@ function currentAdviser(item=selected()){
 }
 function enrollmentRoute(){
   const school=picker?.scope?.current;
-  return school?.enrollmentMode==="canonical"?"school-enrollment.html":"people-access.html#classes";
+  return adminLink(school?.enrollmentMode==="canonical"?"school-enrollment.html":"people-access.html?kind=student#people");
 }
 async function scoped(action,details={}){
   if(!picker?.scope.current)throw Error("Choose a verified school first.");
@@ -56,22 +60,26 @@ function setBusy(value){
   busy=value;
   for(const node of document.querySelectorAll("button,select,input,textarea"))if(node.id!=="csSearch")node.disabled=value;
 }
-function uniqueValues(field){
-  return [...new Map((model.offerings||[]).map(row=>[row[field],row[field]]).filter(([value])=>value)).values()].sort((a,b)=>String(a).localeCompare(String(b)));
+function filterOptions(field){
+  const idField=field==="yearName"?"yearId":"termId",catalog=field==="yearName"?model.sectionCatalog?.years:model.sectionCatalog?.terms;
+  const year=field==="termName"?el("csYearFilter").value:"";
+  const options=new Map((catalog||[]).filter(row=>!year||row.yearId===year).map(row=>[row.id,row.name]));
+  for(const row of model.offerings||[])if((!year||row.yearId===year)&&row[idField]&&!options.has(row[idField]))options.set(row[idField],row[field]||row[idField]);
+  return [...options].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))||a[0].localeCompare(b[0]));
 }
 function fillFilters(){
   const pairs=[["csYearFilter","yearName"],["csTermFilter","termName"]];
   for(const [id,field] of pairs){
     const node=el(id),current=node.value,first=node.options[0]?.textContent||"All";
     node.replaceChildren(new Option(first,""));
-    for(const value of uniqueValues(field))node.add(new Option(value,value));
+    for(const [id,label] of filterOptions(field))node.add(new Option(label,id));
     if([...node.options].some(option=>option.value===current))node.value=current;
   }
 }
 function filterOfferings(){
   const search=el("csSearch").value.trim().toLowerCase(),year=el("csYearFilter").value,term=el("csTermFilter").value,teachers=teacherMap();
   return (model.offerings||[]).filter(row=>{
-    if(year&&row.yearName!==year)return false;if(term&&row.termName!==term)return false;
+    if(year&&row.yearId!==year)return false;if(term&&row.termId!==term)return false;
     if(!search)return true;
     const staff=(row.teacherUids||[]).map(uid=>teachers.get(uid)?.name||uid).join(" ");
     return [row.subjectName,row.sectionName,row.termName,row.yearName,row.programName,staff].some(value=>String(value||"").toLowerCase().includes(search));
@@ -85,7 +93,10 @@ function renderSummary(){
   el("csScheduledCount").textContent=classes.filter(row=>(scheduleFor(row)?.meetings||[]).length).length.toLocaleString();
 }
 function setView(next,{replace=false}={}){
+  if(view!==next)el("csAttentionOnly").checked=false;
   view=next;
+  el("csPopulationLoad").hidden=view!=="sections";
+  if(view!=="teachers")focusedTeacherUid="";
   for(const button of document.querySelectorAll("[data-cs-view]")){
     const active=button.dataset.csView===view;
     button.className="cs-view rounded-lg px-4 py-2.5 text-sm font-"+(active?"extrabold bg-blue-600 text-white":"bold border border-slate-300 bg-white text-slate-800");
@@ -99,6 +110,7 @@ function setView(next,{replace=false}={}){
   }[view];
   el("csViewEyebrow").textContent=copy[0];el("csViewTitle").textContent=copy[1];el("csViewHelp").textContent=copy[2];
   const url=new URL(location.href);if(view==="classes")url.searchParams.delete("view");else url.searchParams.set("view",view);
+  if(focusedTeacherUid)url.searchParams.set("teacherUid",focusedTeacherUid);else url.searchParams.delete("teacherUid");
   history[replace?"replaceState":"pushState"]({},"",url);renderList();
 }
 function setDetailTab(next,{replace=false}={}){
@@ -186,34 +198,189 @@ function renderClasses(rows){
 }
 function renderTeachers(rows){
   const host=el("csList");host.replaceChildren();const visibleIds=new Set(rows.flatMap(row=>row.teacherUids||[]));
-  const teachers=(model.teachers||[]).map(teacher=>({teacher,classes:rows.filter(row=>(row.teacherUids||[]).includes(teacher.uid))}))
+  const teachers=(model.teachers||[]).filter(teacher=>!focusedTeacherUid||teacher.uid===focusedTeacherUid).map(teacher=>({teacher,classes:rows.filter(row=>(row.teacherUids||[]).includes(teacher.uid))}))
     .filter(item=>!el("csSearch").value.trim()||visibleIds.has(item.teacher.uid)||item.teacher.name.toLowerCase().includes(el("csSearch").value.trim().toLowerCase()))
+    .filter(item=>!el("csAttentionOnly").checked||!item.classes.length||item.classes.some(row=>!(scheduleFor(row)?.meetings||[]).length))
     .sort((a,b)=>b.classes.length-a.classes.length||a.teacher.name.localeCompare(b.teacher.name));
-  if(!teachers.length){host.append(empty("No teachers match these filters."));return;}
+  if(focusedTeacherUid){const clear=button("Show all teachers",()=>{focusedTeacherUid="";setView("teachers",{replace:true});});clear.classList.add("mb-3");host.append(clear);}
+  if(!teachers.length){host.append(empty("No active teachers match these filters."));return;}
   const grid=make("div","grid md:grid-cols-2 gap-3");
   for(const item of teachers){
     const card=make("article","rounded-xl border border-slate-200 p-4");
     const weekly=item.classes.reduce((sum,row)=>sum+scheduleMinutes(row),0);
     card.append(make("h3","font-extrabold",item.teacher.name),make("p","text-xs text-slate-500 mt-1",
-      item.classes.length+" active class"+(item.classes.length===1?"":"es")+" · "+Math.floor(weekly/60)+"h "+weekly%60+"m scheduled/week"));
-    const list=make("div","mt-3 space-y-2");
+      item.classes.length+" active class"+(item.classes.length===1?"":"es")+" · "+Math.floor(weekly/60)+"h "+weekly%60+"m "+(new Set(item.classes.map(row=>row.termId)).size>1?"scheduled across periods":"scheduled/week")));
+    const details=make("details","mt-2");details.open=Boolean(focusedTeacherUid);details.append(make("summary","text-sm font-bold","Assignments ("+item.classes.length+")"));
+    const list=make("div","mt-2 space-y-2");
     if(!item.classes.length)list.append(make("p","text-sm text-slate-500","No active classes in the selected period."));
-    for(const row of item.classes.slice(0,8)){
+    const advisories=(model.advisories||[]).filter(row=>row.teacherUid===item.teacher.uid);
+    for(const advisory of advisories){
+      const course=(model.offerings||[]).find(row=>row.sectionId===advisory.sectionId&&row.yearId===advisory.yearId);
+      const section=model.sectionCatalog?.sections.find(row=>row.id===advisory.sectionId),year=model.sectionCatalog?.years.find(row=>row.id===advisory.yearId);
+      if((course||section&&year)&&(!el("csYearFilter").value||el("csYearFilter").value===advisory.yearId)){const link=button("Adviser · "+(section?.name||course.sectionName)+" · "+(year?.name||course.yearName),()=>void openAdviser(advisory.sectionId,advisory.yearId));link.classList.add("w-full","text-left","border-emerald-200","text-emerald-800");list.append(link);}
+    }
+    for(const row of item.classes){
       const link=make("button","block w-full text-left rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm","");link.type="button";
       const role=row.primaryTeacherUid===item.teacher.uid?"Primary Teacher":"Co-teacher";
       link.append(make("strong","block",classLabel(row)),make("span","block text-xs text-slate-500",role+" · "+classMeta(row)));link.addEventListener("click",()=>void openClass(row.offeringId));list.append(link);
     }
-    card.append(list);grid.append(card);
+    details.append(list);card.append(details,button("Assign classes",()=>openTeacherBatch(item.teacher.uid),"border border-slate-300 bg-white text-blue-800"));grid.append(card);
   }host.append(grid);
 }
+// Use the existing section batch transaction, grouped by exact period and
+// section. A failed/uncertain group stops later writes; no blind retry.
+const TEACHER_BATCH_LIMIT=20;
+let teacherBatchUid="",teacherBatchSelected=new Set(),teacherBatchWriting=false,teacherBatchLocked=false;
+function teacherBatchRows(){
+ const period=el("csTeacherBatchPeriod").value;
+ return model.offerings.filter(row=>JSON.stringify([row.yearId,row.termId])===period&&!(row.teacherUids||[]).includes(teacherBatchUid));
+}
+function visibleTeacherBatchRows(){
+ const q=el("csTeacherBatchSearch").value.trim().toLowerCase();
+ return teacherBatchRows().filter(row=>!q||[row.subjectName,row.sectionName,row.programName].some(value=>String(value||"").toLowerCase().includes(q)));
+}
+function teacherBatchSelection(){return teacherBatchRows().filter(row=>teacherBatchSelected.has(row.offeringId));}
+function updateTeacherBatchControls(){
+ const selected=teacherBatchSelection(),locked=teacherBatchWriting||teacherBatchLocked;
+ el("csTeacherBatchCount").textContent=selected.length+" selected · max "+TEACHER_BATCH_LIMIT;
+ el("csTeacherBatchCommit").hidden=!selected.length;
+ el("csTeacherBatchSave").disabled=locked||!selected.length||el("csTeacherBatchReason").value.trim().length<12;
+ el("csTeacherBatchClear").disabled=locked||!selected.length;
+ el("csTeacherBatchSelect").disabled=locked||!visibleTeacherBatchRows().length;
+}
+function renderTeacherBatch(){
+ const host=el("csTeacherBatchList"),rows=visibleTeacherBatchRows();host.replaceChildren();
+ if(!rows.length)host.append(make("p","p-3 text-sm text-slate-600",el("csTeacherBatchPeriod").value?"No additional classes match.":"Choose an academic period."));
+ for(const row of rows){
+  const label=make("label","flex gap-3 items-center p-3 cursor-pointer"),check=make("input","shrink-0");
+  check.type="checkbox";check.checked=teacherBatchSelected.has(row.offeringId);check.disabled=teacherBatchWriting||teacherBatchLocked;
+  check.addEventListener("change",()=>{
+   if(check.checked&&teacherBatchSelected.size>=TEACHER_BATCH_LIMIT){check.checked=false;el("csTeacherBatchStatus").textContent="Select at most "+TEACHER_BATCH_LIMIT+" classes.";return;}
+   if(check.checked)teacherBatchSelected.add(row.offeringId);else teacherBatchSelected.delete(row.offeringId);updateTeacherBatchControls();
+  });
+  const info=make("span","min-w-0 break-words");info.append(make("strong","block text-sm",classLabel(row)),make("span","block text-xs text-slate-600",[(row.teacherUids||[]).length?"Add as co-teacher":"No current teacher",row.programName].filter(Boolean).join(" · ")));
+  label.append(check,info);host.append(label);
+ }
+ updateTeacherBatchControls();
+}
+function openTeacherBatch(uid){
+ if(busy||sectionWriting||adviserWriting||teacherBatchWriting||!picker?.scope.current)return;
+ if(scheduleDirty){say("Save or discard the open schedule before assigning classes.",true);return;}
+ const teacher=teacherMap().get(uid);if(!teacher)return;
+ teacherBatchUid=uid;teacherBatchSelected.clear();teacherBatchLocked=false;
+ el("csTeacherBatchForm").reset();el("csTeacherBatchName").textContent=teacher.name;el("csTeacherBatchResults").replaceChildren();el("csTeacherBatchStatus").textContent="";
+ const select=el("csTeacherBatchPeriod");select.replaceChildren(new Option("Choose period",""));
+ const periods=new Map(model.offerings.map(row=>[JSON.stringify([row.yearId,row.termId]),[row.yearName,row.termName,row.programName].filter(Boolean).join(" · ")]));
+ for(const [value,label] of [...periods].sort((a,b)=>a[1].localeCompare(b[1])))select.add(new Option(label,value));
+ const preferred=[...periods.keys()].filter(value=>{const [year,term]=JSON.parse(value);return (!el("csYearFilter").value||year===el("csYearFilter").value)&&(!el("csTermFilter").value||term===el("csTermFilter").value)});
+ if(preferred.length===1)select.value=preferred[0];
+ for(const node of el("csTeacherBatchDialog").querySelectorAll("input,select,button"))node.disabled=false;
+ el("csTeacherBatchDialog").showModal();renderTeacherBatch();
+}
+async function saveTeacherBatch(event){
+ event.preventDefault();if(teacherBatchWriting||teacherBatchLocked||busy||!teacherBatchUid||!event.currentTarget.reportValidity())return;
+ const selected=teacherBatchSelection(),reason=el("csTeacherBatchReason").value.trim();
+ if(!selected.length||selected.length>TEACHER_BATCH_LIMIT||reason.length<12||reason.length>140)return;
+ const teacherUid=teacherBatchUid,[yearId,termId]=JSON.parse(el("csTeacherBatchPeriod").value),groups=new Map();
+ for(const row of selected){if(!groups.has(row.sectionId))groups.set(row.sectionId,[]);groups.get(row.sectionId).push(row);}
+ if(!confirm("Assign "+selected.length+" class(es) to "+(teacherMap().get(teacherUid)?.name||"this teacher")+"? Each section is saved separately; a failure stops the batch."))return;
+ teacherBatchWriting=true;teacherBatchLocked=true;const dialog=el("csTeacherBatchDialog"),status=el("csTeacherBatchStatus"),results=el("csTeacherBatchResults");
+ const controls=[...dialog.querySelectorAll("input,select,button")];controls.forEach(node=>node.disabled=true);results.replaceChildren();
+ let added=0,existing=0,history=0,unconfirmed=0,notAttempted=0,processed=0;
+ try{
+  for(const [sectionId,rows] of groups){
+   status.textContent="Saving "+(processed+1)+"–"+(processed+rows.length)+" of "+selected.length+"…";
+   try{
+    const result=await scoped("assign_teacher_section",{teacherUid,sectionId,yearId,termId,reason,offeringIds:rows.map(row=>row.offeringId),reviewedOfferings:rows.map(row=>({offeringId:row.offeringId,expectedRevision:Number(row.revision)||1}))});
+    if(!Array.isArray(result.outcomes)||result.outcomes.length!==rows.length||rows.some(row=>result.outcomes.filter(item=>item.offeringId===row.offeringId).length!==1))throw Error("Incomplete confirmation; refresh before retrying.");
+    for(const row of rows){
+     const outcome=result.outcomes.find(item=>item.offeringId===row.offeringId);
+     if(!["created","already_active","history_exists"].includes(outcome.status))throw Error("Unknown assignment outcome.");
+    }
+    for(const row of rows){
+     const outcome=result.outcomes.find(item=>item.offeringId===row.offeringId);
+     if(outcome.status==="created")added++;else if(outcome.status==="already_active")existing++;else history++;
+     results.append(make("p","break-words text-sm "+(outcome.status==="history_exists"?"text-amber-800":"text-slate-700"),classLabel(row)+" — "+(outcome.status==="created"?"assigned":outcome.status==="already_active"?"already assigned":"ended history; restore from the class")));
+    }
+    processed+=rows.length;
+   }catch(error){
+    unconfirmed=rows.length;notAttempted=selected.length-processed-rows.length;
+    for(const row of rows)results.append(make("p","text-sm text-rose-800 break-words",classLabel(row)+" — not confirmed"));
+    results.append(make("p","text-sm text-rose-800 break-words",error?.message||"Assignment not confirmed."));
+    break;
+   }
+  }
+ }finally{
+  teacherBatchSelected.clear();
+  status.textContent=added+" assigned · "+existing+" already assigned · "+history+" history requires review"+(unconfirmed?" · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted":"");
+  el("csTeacherBatchCommit").hidden=true;
+  try{await loadOverview({preserveSelection:true});}
+  finally{teacherBatchWriting=false;el("csTeacherBatchClose").disabled=false;}
+  status.textContent+=". Close and reopen to review current assignments before another batch.";
+ }
+}
+el("csTeacherBatchClose").addEventListener("click",()=>{if(!teacherBatchWriting)el("csTeacherBatchDialog").close();});
+el("csTeacherBatchDialog").addEventListener("cancel",event=>{if(teacherBatchWriting)event.preventDefault();});
+el("csTeacherBatchDialog").addEventListener("close",()=>{if(!el("csTeacherBatchDialog").open){teacherBatchUid="";teacherBatchSelected.clear();}});
+el("csTeacherBatchPeriod").addEventListener("change",()=>{teacherBatchSelected.clear();renderTeacherBatch();});
+el("csTeacherBatchSearch").addEventListener("input",renderTeacherBatch);
+el("csTeacherBatchReason").addEventListener("input",updateTeacherBatchControls);
+el("csTeacherBatchSelect").addEventListener("click",()=>{if(teacherBatchWriting||teacherBatchLocked)return;for(const row of visibleTeacherBatchRows()){if(teacherBatchSelected.size>=TEACHER_BATCH_LIMIT)break;teacherBatchSelected.add(row.offeringId);}renderTeacherBatch();});
+el("csTeacherBatchClear").addEventListener("click",()=>{if(teacherBatchWriting||teacherBatchLocked)return;teacherBatchSelected.clear();renderTeacherBatch();});
+el("csTeacherBatchForm").addEventListener("submit",event=>void saveTeacherBatch(event));
+
 function renderSections(rows){
-  const host=el("csList");host.replaceChildren(),groups=new Map(),teachers=teacherMap();
-  for(const row of rows){const key=row.sectionId||row.sectionName||"unknown",entry=groups.get(key)||{name:row.sectionName||"Unspecified section",classes:[]};entry.classes.push(row);groups.set(key,entry);}
+  const host=el("csList"),groups=new Map(),teachers=teacherMap();host.replaceChildren();
+  for(const row of rows){const key=JSON.stringify([row.sectionId,row.yearId]),entry=groups.get(key)||{name:row.sectionName||"Unspecified section",yearName:row.yearName||"",sectionId:row.sectionId,yearId:row.yearId,classes:[]};entry.classes.push(row);groups.set(key,entry);}
+  const catalog=model.sectionCatalog,yearFilter=el("csYearFilter").value||"",termFilter=el("csTermFilter").value||"",query=(el("csSearch").value||"").trim().toLowerCase();
+  if(catalog){
+    const years=new Map(catalog.years.map(row=>[row.id,row])),teacherNames=teachers;
+    for(const section of catalog.sections){
+      const periods=catalog.terms.filter(term=>term.programId===section.programId&&years.has(term.yearId)&&(!section.yearId||section.yearId===term.yearId)&&
+        (!yearFilter||term.yearId===yearFilter)&&(!termFilter||term.id===termFilter));
+      const yearIds=[...new Set(periods.map(term=>term.yearId))];
+      // A section with no configured period can still be inspected and edited,
+      // but no year-specific roster/adviser action is invented for it.
+      if(!yearIds.length&&!yearFilter&&!termFilter&&!catalog.terms.some(term=>term.programId===section.programId&&years.has(term.yearId)&&(!section.yearId||section.yearId===term.yearId)))yearIds.push("");
+      for(const yearId of yearIds){
+        const key=JSON.stringify([section.id,yearId]);
+        if(groups.has(key))continue;
+        const yearName=years.get(yearId)?.name||"",adviser=(model.advisories||[]).find(row=>row.sectionId===section.id&&row.yearId===yearId&&row.status==="active");
+        if(query&&![section.name,yearName,section.gradeLevel,teacherNames.get(adviser?.teacherUid)?.name].some(value=>String(value||"").toLowerCase().includes(query)))continue;
+        const allInScope=(model.offerings||[]).filter(row=>row.sectionId===section.id&&row.yearId===yearId&&(!termFilter||row.termId===termFilter));
+        // Search must not relabel an existing section with hidden classes as empty.
+        if(query&&allInScope.length)continue;
+        groups.set(key,{name:section.name,yearName,sectionId:section.id,yearId,classes:[],catalogOnly:true});
+      }
+    }
+  }
   if(!groups.size){host.append(empty("No sections match these filters."));return;}
   const grid=make("div","grid lg:grid-cols-2 gap-3");
-  for(const entry of [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name))){
-    const card=make("article","rounded-xl border border-slate-200 p-4");card.append(make("h3","font-extrabold",entry.name),make("p","text-xs text-slate-500 mt-1",entry.classes.length+" class"+(entry.classes.length===1?"":"es")+" in the selected scope"));
-    const list=make("div","mt-3 divide-y divide-slate-100");
+  const entries=[...groups.values()].filter(entry=>{
+    const snapshot=model.population,pop=snapshot&&snapshot.yearId===entry.yearId&&snapshot.termId===termFilter?snapshot.sections.find(row=>row.sectionId===entry.sectionId):null;
+    return !el("csAttentionOnly").checked||!entry.classes.length||entry.classes.some(row=>!(row.teacherUids||[]).length)||!(model.advisories||[]).some(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active"&&row.teacherActive!==false)||Boolean(pop&&(pop.reviewCount||pop.plannedCapacity&&Number.isInteger(pop.population)&&pop.population>pop.plannedCapacity));
+  });
+  if(!entries.length){host.append(empty("No sections need attention in these filters."));return;}
+  for(const entry of entries.sort((a,b)=>a.name.localeCompare(b.name)||a.yearName.localeCompare(b.yearName))){
+    const card=make("article","rounded-xl border border-slate-200 p-4");card.append(make("h3","font-extrabold",entry.name),make("p","text-xs text-slate-500 mt-1",entry.classes.length?entry.classes.length+" class"+(entry.classes.length===1?"":"es")+" in the selected scope":"No subject classes in this scope"));
+    const adviser=(model.advisories||[]).find(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active");
+    const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||(adviser.teacherActive===false?"Assigned · access inactive":"Assigned adviser")):"Not assigned";
+    card.append(make("p","mt-2 text-xs font-bold text-slate-700",entry.yearId?entry.yearName+" · Adviser: "+adviserName:"No academic period configured"));
+    const snapshot=model.population,placement=snapshot&&snapshot.yearId===entry.yearId&&snapshot.termId===termFilter?snapshot.sections.find(row=>row.sectionId===entry.sectionId):null;
+    const capacity=placement?.plannedCapacity??catalog?.sections.find(row=>row.id===entry.sectionId)?.plannedCapacity;
+    if(placement||capacity){
+      const count=placement?.population;
+      const text=(Number.isInteger(count)?count+" "+(snapshot.mode==="canonical"?"registered":"derived")+" students":placement?"Population unverified":"Population not loaded")+(capacity?" / "+capacity+" planned":"")+(placement?.reviewCount?" · "+placement.reviewCount+" need review":"");
+      const over=Number.isInteger(count)&&capacity&&count>capacity;
+      card.append(make("p","mt-1 text-xs "+(over?"text-amber-800 font-bold":"text-slate-600"),text+(over?" · over planned capacity":"")));
+    }
+    const controls=make("div","mt-3 flex flex-wrap gap-2");
+    if(entry.yearId)controls.append(button("Students",()=>void openSectionRoster(entry.sectionId,entry.yearId),"bg-blue-700 text-white"),button("Adviser",()=>void openAdviser(entry.sectionId,entry.yearId)));
+    if(!entry.classes.length){const setup=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Configure classes");setup.href=adminLink("school-academic-configuration.html");controls.append(setup);}
+    const catalogLink=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Edit section details");catalogLink.href=adminLink("school-academic-structure.html?kind=sections&recordId="+encodeURIComponent(entry.sectionId));controls.append(catalogLink);card.append(controls);
+    if(!entry.classes.length){grid.append(card);continue;}
+    const details=make("details","mt-2");details.append(make("summary","text-sm font-bold","Subject classes ("+entry.classes.length+")"));
+    const list=make("div","mt-1 divide-y divide-slate-100");
     for(const row of entry.classes.sort((a,b)=>String(a.subjectName).localeCompare(String(b.subjectName)))){
       const line=make("button","w-full py-2 text-left text-sm","");line.type="button";
       const names=(row.teacherUids||[]).map(uid=>{
@@ -222,9 +389,178 @@ function renderSections(rows){
       }).join(", ")||"Unassigned";
       line.append(make("strong","block",row.subjectName||row.subjectId),make("span","block text-xs "+(names==="Unassigned"?"text-amber-700 font-bold":"text-slate-500"),names+" · "+(row.termName||"")));
       line.addEventListener("click",()=>void openClass(row.offeringId));list.append(line);
-    }card.append(list);grid.append(card);
+    }details.append(list);card.append(details);grid.append(card);
   }host.append(grid);
 }
+// Population is an on-demand read of the exact period, never a stored counter.
+let populationRun=0,populationLoading=false;
+function invalidatePopulation(){++populationRun;populationLoading=false;model.population=null;el("csPopulationLoad").disabled=false;el("csSectionPopulationLoad").disabled=false;}
+async function loadPopulation(yearId,termId,{dialog=false}={}){
+ if(populationLoading||busy||sectionWriting||!picker?.scope.current)return;
+ if(!yearId||!termId){if(dialog)sectionStatus("Choose an academic period first.",true);else say("Choose one academic period to compare populations.",true);return;}
+ const run=++populationRun;populationLoading=true;el("csPopulationLoad").disabled=true;el("csSectionPopulationLoad").disabled=true;
+ const activeSectionRun=sectionRun;
+ if(dialog)sectionStatus("Loading section populations…");else say("Loading section populations…");
+ try{
+  const result=await scoped("section_population",{yearId,termId});
+  if(run!==populationRun)return;
+  if(result.yearId!==yearId||result.termId!==termId||!Array.isArray(result.sections))throw Error("Population context changed.");
+  model.population=result;
+  if(dialog&&activeSectionRun===sectionRun&&sectionRoster?.termId===termId&&sectionRoster.yearId===yearId){renderSectionDestinations();updateSectionMovePreview();sectionStatus(result.mode==="canonical"?"Official registration counts loaded.":"Derived placement counts loaded; conflicts require review.");}
+  if(el("csTermFilter").value===termId&&view==="sections")renderList();
+  if(!dialog)say(result.mode==="canonical"?"Official registration counts loaded.":"Derived placement counts loaded; conflicts require review.");
+ }catch(error){if(run===populationRun){if(dialog&&activeSectionRun===sectionRun)sectionStatus(error?.message||"Population comparison unavailable.",true);else if(!dialog)say(error?.message||"Population comparison unavailable.",true);}}
+ finally{if(run===populationRun){populationLoading=false;el("csPopulationLoad").disabled=false;el("csSectionPopulationLoad").disabled=false;}}
+}
+el("csPopulationLoad").addEventListener("click",()=>{
+ const termId=el("csTermFilter").value,term=model.sectionCatalog?.terms.find(row=>row.id===termId),offering=model.offerings.find(row=>row.termId===termId);
+ void loadPopulation(term?.yearId||offering?.yearId||"",termId);
+});
+el("csSectionPopulationLoad").addEventListener("click",()=>{if(sectionRoster)void loadPopulation(sectionRoster.yearId,sectionRoster.termId,{dialog:true});});
+// A batch is a bounded sequence of existing per-student atomic moves. Never
+// infer success from a timeout or retry a write automatically.
+const SECTION_BATCH_LIMIT=20;
+let sectionScope=null,sectionRoster=null,sectionSelected=new Set(),sectionRun=0,sectionWriting=false,sectionSelecting=false;
+function sectionStatus(message,error=false){
+ const node=el("csSectionRosterStatus");node.textContent=message;node.className="mt-3 text-sm break-words "+(error?"text-rose-700":"text-slate-700");
+}
+function sectionMoveSelection(){return (sectionRoster?.students||[]).filter(row=>!row.blocker&&sectionSelected.has(row.personId));}
+function visibleSectionStudents(){
+ const q=el("csSectionRosterSearch").value.trim().toLowerCase();
+ return (sectionRoster?.students||[]).filter(row=>!q||[row.name,row.studentNumber].some(value=>String(value||"").toLowerCase().includes(q)));
+}
+function updateSectionMovePreview(){
+ const selected=sectionMoveSelection(),target=sectionRoster?.destinations?.find(row=>row.sectionId===el("csSectionMoveTarget").value);
+ const count=sectionRoster?.students?.length||0,unverified=sectionRoster?.mode==="compatibility"&&!sectionRoster.courseCount;
+ el("csSectionRosterCount").textContent=(unverified?"Population unverified":count+" students"+(sectionRoster?.plannedCapacity?" / "+sectionRoster.plannedCapacity+" planned":""))+(sectionSelecting?" · "+selected.length+" selected":"");
+ el("csSectionSelectionTools").hidden=!sectionSelecting;
+ el("csSectionMoveForm").hidden=!sectionSelecting||(!selected.length&&!sectionWriting);
+ el("csSectionSelectMode").textContent=sectionSelecting?"Cancel selection":"Move students";
+ el("csSectionSelectMode").disabled=sectionWriting||!sectionRoster?.destinations?.length||!(sectionRoster?.students||[]).some(row=>!row.blocker);
+ el("csSectionRosterClear").disabled=sectionWriting||!selected.length;
+ const pop=model.population?.yearId===sectionRoster?.yearId&&model.population?.termId===sectionRoster?.termId?model.population?.sections.find(row=>row.sectionId===target?.sectionId):null;
+ const sourcePop=model.population?.yearId===sectionRoster?.yearId&&model.population?.termId===sectionRoster?.termId?model.population?.sections?.find(row=>row.sectionId===sectionRoster?.sectionId):null;
+ const projected=Number.isInteger(pop?.population)&&!pop.reviewCount&&!sourcePop?.reviewCount?pop.population+selected.length:null,capacity=pop?.plannedCapacity??target?.plannedCapacity;
+ const estimate=projected!==null?" Estimated population: "+projected+(capacity?" / "+capacity+" planned":"")+(capacity&&projected>capacity?" (over capacity target).":"."):pop?.reviewCount||sourcePop?.reviewCount?" Placement conflicts prevent a reliable projection.":capacity?" Capacity target: "+capacity+"; load populations to estimate occupancy.":"";
+ el("csSectionMovePreview").textContent=target&&selected.length?selected.length+" student(s) → "+target.name+" · "+target.courseCount+" destination classes. Historical work is retained."+estimate:"Select students and a destination.";
+ el("csSectionMoveSubmit").disabled=sectionWriting||!selected.length||!target||el("csSectionMoveReason").value.trim().length<12;
+}
+function renderSectionStudents(){
+ const host=el("csSectionRosterList");host.replaceChildren();
+ const rows=visibleSectionStudents();
+ if(!rows.length)host.append(make("p","p-3 text-sm text-slate-500","No students match this roster."));
+ for(const row of rows){
+  const li=make("div","flex flex-wrap items-center justify-between gap-2 p-3"),label=make("label","flex items-center gap-2 min-w-0 flex-1"),check=make("input","");
+  check.type="checkbox";check.hidden=!sectionSelecting;check.checked=sectionSelected.has(row.personId);check.disabled=!sectionSelecting||sectionWriting||Boolean(row.blocker);
+  check.addEventListener("change",()=>{
+   if(check.checked&&sectionSelected.size>=SECTION_BATCH_LIMIT){check.checked=false;sectionStatus("Select at most "+SECTION_BATCH_LIMIT+" students per batch.");return;}
+   if(check.checked)sectionSelected.add(row.personId);else sectionSelected.delete(row.personId);
+   updateSectionMovePreview();
+  });
+  const info=make("span","min-w-0 break-words");info.append(make("strong","block text-sm",row.name),make("span","block text-xs text-slate-600",[row.studentNumber,row.blocker||(!row.accountLinked?"No linked account":"Account linked")].filter(Boolean).join(" · ")));
+  label.append(check,info);li.append(label);
+  const profile=make("a","rounded-lg px-3 py-2 text-sm font-bold text-blue-800","Open");profile.href=personRoute(row.personId);profile.setAttribute("aria-label","Open "+row.name);profile.hidden=sectionSelecting;profile.addEventListener("click",event=>{if(sectionWriting)event.preventDefault();});li.append(profile);host.append(li);
+ }
+ updateSectionMovePreview();
+}
+function clearSectionRoster(){
+ ++sectionRun;sectionRoster=null;sectionSelecting=false;sectionSelected.clear();el("csSectionRosterContent").hidden=true;el("csSectionMoveForm").hidden=true;el("csSectionRosterRetry").hidden=true;
+}
+function renderSectionDestinations(){
+ const target=el("csSectionMoveTarget"),prior=target.value;target.replaceChildren(new Option("Choose a destination",""));
+ const snapshot=model.population?.yearId===sectionRoster?.yearId&&model.population?.termId===sectionRoster?.termId?model.population:null;
+ for(const row of sectionRoster?.destinations||[]){
+  const pop=snapshot?.sections.find(item=>item.sectionId===row.sectionId),capacity=pop?.plannedCapacity??row.plannedCapacity;
+  const label=Number.isInteger(pop?.population)?pop.population+" students"+(capacity?" / "+capacity+" planned":""):capacity?capacity+" planned":"";
+  target.add(new Option(row.name+" · "+row.courseCount+" classes"+(label?" · "+label:"")+(pop?.reviewCount?" · review placement":""),row.sectionId));
+ }
+ if([...target.options].some(option=>option.value===prior))target.value=prior;
+}
+async function loadSectionRoster(){
+ if(sectionWriting||!sectionScope||!el("csSectionRosterDialog").open)return;
+ clearSectionRoster();const turn=sectionRun,termId=el("csSectionRosterPeriod").value,scope={...sectionScope,termId};
+ if(!termId){sectionStatus("Choose an academic period.");return;}
+ sectionStatus("Loading the verified placement roster…");
+ try{
+  const result=await scoped("section_placement_roster",scope);
+  if(turn!==sectionRun||!el("csSectionRosterDialog").open)return;
+  if(result.sectionId!==scope.sectionId||result.yearId!==scope.yearId||result.termId!==scope.termId)throw Error("Roster context changed. Refresh and retry.");
+  sectionRoster=result;el("csSectionMoveReturnWrap").hidden=false;el("csSectionMoveReturnWrap").open=false;el("csSectionMoveReturn").checked=false;el("csSectionRosterMeta").textContent=[result.name,result.yearName,result.termName].join(" · ");
+  renderSectionDestinations();
+  el("csSectionRosterContent").hidden=false;renderSectionStudents();
+  sectionStatus(result.mode!=="canonical"&&!result.courseCount?"No active automatic classes. Compatibility placement cannot be verified for this period.":!result.students?.length?"No students in this section for the selected period.":!result.destinations?.length?"No eligible destination sections for this period.":"");
+ }catch(error){if(turn===sectionRun){sectionStatus(error?.message||"Section roster unavailable.",true);el("csSectionRosterRetry").hidden=false;}}
+}
+async function openSectionRoster(sectionId,yearId){
+ if(busy||sectionWriting||!picker?.scope.current)return;
+ const matches=(model.offerings||[]).filter(row=>row.sectionId===sectionId&&row.yearId===yearId);
+ const section=model.sectionCatalog?.sections.find(row=>row.id===sectionId),year=model.sectionCatalog?.years.find(row=>row.id===yearId);
+ const catalogPeriods=(model.sectionCatalog?.terms||[]).filter(row=>row.yearId===yearId&&row.programId===section?.programId);
+ const periods=[...new Map([...catalogPeriods.map(row=>[row.id,row.name]),...matches.filter(row=>row.termId).map(row=>[row.termId,row.termName||row.termId])]).entries()];
+ sectionScope={sectionId,yearId};clearSectionRoster();el("csSectionMoveResults").replaceChildren();el("csSectionMoveForm").reset();el("csSectionRosterSearch").value="";
+ el("csSectionRosterTitle").textContent=(section?.name||matches[0]?.sectionName||"Section")+" · Students";
+ el("csSectionRosterMeta").textContent=year?.name||matches[0]?.yearName||"";
+ const select=el("csSectionRosterPeriod");select.replaceChildren(new Option("Choose academic period",""));
+ for(const [id,name] of periods)select.add(new Option(name,id));
+ const filtered=el("csTermFilter").value,matching=periods.filter(([id])=>id===filtered);
+ if(matching.length===1)select.value=matching[0][0];else if(periods.length===1)select.value=periods[0][0];
+ el("csSectionRosterPeriodWrap").hidden=periods.length===1;
+ if(!el("csSectionRosterDialog").open)el("csSectionRosterDialog").showModal();
+ await loadSectionRoster();
+}
+async function moveSectionStudents(event){
+ event.preventDefault();if(sectionWriting||busy||!sectionSelecting||!sectionRoster||!event.currentTarget.reportValidity())return;
+ const roster=sectionRoster,students=sectionMoveSelection(),target=roster.destinations.find(row=>row.sectionId===el("csSectionMoveTarget").value),reason=el("csSectionMoveReason").value.trim();
+ if(!students.length||students.length>SECTION_BATCH_LIMIT||!target||reason.length<12||reason.length>140)return;
+ if(!confirm("Move "+students.length+" selected student(s) from "+roster.name+" to "+target.name+"? Each student's move is atomic. Some may fail independently; review the results before retrying."))return;
+ const allowReturn=el("csSectionMoveReturn").checked;
+ const lease=picker.scope.lease(),results=el("csSectionMoveResults"),report=make("details","rounded-lg border border-slate-200 p-3"),reportTitle=make("summary","text-sm font-bold","Transfer results");report.append(reportTitle);results.replaceChildren(report);report.open=true;
+ sectionWriting=true;const controls=[...el("csSectionRosterDialog").querySelectorAll("input,select,button")],disabled=controls.map(node=>node.disabled);
+ controls.forEach(node=>node.disabled=true);
+ let moved=0,unconfirmed=0,notAttempted=0;
+ try{
+  for(let index=0;index<students.length;index++){
+   const row=students[index];sectionStatus("Moving "+(index+1)+" of "+students.length+"…");
+   try{
+    picker.scope.assertLease(lease);
+    if(roster.mode==="canonical"){
+     const mode=platformMode();await enrollmentApi({schoolId:lease.schoolId,action:"change_registration_section",registrationId:row.registrationId,
+      expectedRevision:row.expectedRevision,sectionId:target.sectionId,reason,allowReturn,...(mode?{platformMode:mode}:{})});
+     picker.scope.assertLease(lease);
+    }else await scoped("move_student_section_placement",{personId:row.personId,sourceSectionId:roster.sectionId,sectionId:target.sectionId,
+      yearId:roster.yearId,termId:roster.termId,enrollments:row.enrollments,reason,allowReturn});
+    moved++;report.append(make("p","text-sm text-emerald-800",row.name+" — moved"));
+   }catch(error){
+    unconfirmed++;report.append(make("p","text-sm text-rose-800",row.name+" — not confirmed: "+(error?.message||"Review current placement.")));
+    // Stop after a failure. A transport failure may follow a committed write;
+    // remaining students are deliberately not attempted.
+    notAttempted=students.length-index-1;
+    for(const pending of students.slice(index+1))report.append(make("p","text-sm text-slate-600",pending.name+" — not attempted"));
+    break;
+   }
+  }
+ }finally{
+  sectionWriting=false;controls.forEach((node,index)=>node.disabled=disabled[index]);
+  invalidatePopulation();renderList();sectionSelected.clear();el("csSectionMoveForm").reset();
+  await loadSectionRoster();
+  reportTitle.textContent=moved+" moved"+(unconfirmed?" · "+unconfirmed+" not confirmed":"")+(notAttempted?" · "+notAttempted+" not attempted":"");report.open=Boolean(unconfirmed||notAttempted);
+  if(unconfirmed)report.append(make("p","text-sm font-bold text-slate-700","Review the refreshed placement before retrying."));
+ }
+}
+el("csSectionRosterClose").addEventListener("click",()=>{if(!sectionWriting)el("csSectionRosterDialog").close();});
+el("csSectionRosterDialog").addEventListener("cancel",event=>{if(sectionWriting)event.preventDefault();});
+el("csSectionRosterDialog").addEventListener("close",()=>{if(!el("csSectionRosterDialog").open){clearSectionRoster();sectionScope=null;}});
+el("csSectionRosterPeriod").addEventListener("change",()=>{el("csSectionMoveResults").replaceChildren();void loadSectionRoster();});
+el("csSectionRosterRefresh").addEventListener("click",()=>void loadSectionRoster());
+el("csSectionRosterRetry").addEventListener("click",()=>void loadSectionRoster());
+el("csSectionSelectMode").addEventListener("click",()=>{if(sectionWriting||!sectionRoster)return;sectionSelecting=!sectionSelecting;sectionSelected.clear();el("csSectionMoveForm").reset();el("csSectionMoveReturnWrap").open=false;renderSectionStudents();});
+el("csSectionRosterSearch").addEventListener("input",renderSectionStudents);
+el("csSectionRosterSelect").addEventListener("click",()=>{if(!sectionSelecting||sectionWriting)return;for(const row of visibleSectionStudents()){if(sectionSelected.size>=SECTION_BATCH_LIMIT)break;if(!row.blocker)sectionSelected.add(row.personId);}renderSectionStudents();});
+el("csSectionRosterClear").addEventListener("click",()=>{if(sectionWriting)return;sectionSelected.clear();renderSectionStudents();});
+el("csSectionMoveTarget").addEventListener("change",updateSectionMovePreview);
+el("csSectionMoveReason").addEventListener("input",updateSectionMovePreview);
+el("csSectionMoveForm").addEventListener("submit",event=>void moveSectionStudents(event));
+
 function renderSchedules(rows){
   const host=el("csList");host.replaceChildren();
   if(!rows.length){host.append(empty("No classes match these schedule filters."));return;}
@@ -250,7 +586,10 @@ function renderSchedules(rows){
   }host.append(grid);
 }
 function renderList(){
-  const rows=filterOfferings();if(view==="teachers")renderTeachers(rows);else if(view==="sections")renderSections(rows);else if(view==="schedule")renderSchedules(rows);else renderClasses(rows);
+  let rows=filterOfferings();const attention=el("csAttentionOnly").checked;
+  if(attention&&view==="classes")rows=rows.filter(row=>!(row.teacherUids||[]).length||row.primaryNeedsReview||row.invalidGrantCount);
+  if(attention&&view==="schedule")rows=rows.filter(row=>!(scheduleFor(row)?.meetings||[]).length);
+  if(view==="teachers")renderTeachers(rows);else if(view==="sections")renderSections(rows);else if(view==="schedule")renderSchedules(rows);else renderClasses(rows);
 }
 function renderTeacherSelectors(){
   const active=new Set((roster?.teachers||[]).filter(row=>row.status==="active").map(row=>row.teacherUid));
@@ -266,7 +605,7 @@ function renderTeacherSelectors(){
   if(roster?.primaryTeacherUid&&[...from.options].some(option=>option.value===roster.primaryTeacherUid))
     from.value=roster.primaryTeacherUid;
   el("csAssignForm").hidden=assign.options.length<=1;
-  el("csHandoverForm").hidden=from.options.length<=1||handoverTo.options.length<=1;
+  el("csHandoverDetails").hidden=from.options.length<=1||handoverTo.options.length<=1;
 }
 function resetScheduleDraft(item=selected()){
   const saved=scheduleFor(item);scheduleDraft=structuredClone(saved?.meetings||[]);
@@ -344,10 +683,13 @@ async function changeSelectiveEnrollment(row,action){
   finally{setBusy(false);}
 }
 function renderDetail(){
-  const item=selected();if(!item){el("csDetail").hidden=true;el("csDetailEmpty").hidden=false;return;}
-  el("csDetailEmpty").hidden=true;el("csDetail").hidden=false;el("csDetailTitle").textContent=classLabel(item);el("csDetailMeta").textContent=classMeta(item);
-  const staff=el("csStaffList");staff.replaceChildren(),teacherRows=roster?.teachers||[],
+  const item=selected();el("csWorkspaceGrid").dataset.detailOpen=String(Boolean(item));if(!item){el("csDetail").hidden=true;el("csDetailEmpty").hidden=false;return;}
+  el("csDetailTitle").textContent=classLabel(item);el("csDetailMeta").textContent=classMeta(item);
+  el("csDetailEmpty").hidden=Boolean(roster);el("csDetail").hidden=!roster;
+  if(!roster)return;
+  const staff=el("csStaffList"),teacherRows=roster.teachers||[],
     active=teacherRows.filter(row=>row.status==="active"),endedTeachers=teacherRows.filter(row=>row.status==="ended");
+  staff.replaceChildren();
   el("csStaffCount").textContent=active.length+" active"+(roster?.primaryTeacherUid?" · Primary set":"")+
     (endedTeachers.length?" · "+endedTeachers.length+" ended":"");
   if(!active.length)staff.append(empty("No active teacher is assigned to this class."));
@@ -398,11 +740,14 @@ function renderDetail(){
       const label=make("div","min-w-0");label.append(make("span","block font-medium truncate",row.name),
         make("span","block text-[11px] text-slate-500 mt-0.5",[row.studentNumber||"",row.accountLinked?"account linked":"no linked account"].filter(Boolean).join(" · ")));
       info.append(label);li.append(info);
+      const actions=make("div","flex flex-wrap justify-end gap-2 shrink-0");
+      if(row.personId){const profile=make("a","rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold","Student");profile.href=personRoute(row.personId);actions.append(profile);
+        const move=make("a","rounded-lg border border-blue-200 bg-white text-blue-800 px-3 py-2 text-xs font-bold","Move / place");move.href=picker.scope.current?.enrollmentMode==="canonical"?adminLink("school-enrollment.html?personId="+encodeURIComponent(row.personId)+"&action=move"):personRoute(row.personId,true);actions.append(move);}
       if(selective){
         const end=button("Remove",()=>void changeSelectiveEnrollment(row,"end_enrollment"),"border border-rose-200 bg-white text-rose-700");
-        li.append(end);
+        actions.append(end);
       }
-      list.append(li);
+      li.classList.add("flex-wrap");li.append(actions);list.append(li);
     });
     if(selective&&endedStudents.length){
       const history=make("div","bg-slate-50 px-3 py-2 text-xs font-extrabold uppercase text-slate-500","Ended enrollment history");
@@ -420,16 +765,8 @@ function renderDetail(){
   }
   renderStudentSearchResults();
   renderTeacherSelectors();
-  const adviser=currentAdviser(item),teacherById=teacherMap(),adviserSelect=el("csAdviserTeacher");
-  adviserSelect.replaceChildren(new Option("Choose adviser…",""));
-  for(const teacher of (model.teachers||[]).sort((a,b)=>a.name.localeCompare(b.name)))
-    adviserSelect.add(new Option(teacher.name,teacher.uid));
-  if(adviser&&[...adviserSelect.options].some(option=>option.value===adviser.teacherUid))
-    adviserSelect.value=adviser.teacherUid;
-  el("csAdviserCurrent").textContent=adviser?
-    "Current adviser: "+(teacherById.get(adviser.teacherUid)?.name||("Teacher "+adviser.teacherUid.slice(0,8)))+" · "+(item.yearName||"school year"):
-    "No adviser assigned for "+(item.yearName||"this school year")+".";
-  el("csAdviserRemove").disabled=!adviser||busy;
+  const adviser=currentAdviser(item),teacherById=teacherMap();
+  el("csAdviserCurrent").textContent=adviser?"Adviser: "+(teacherById.get(adviser.teacherUid)?.name||"Assigned"):"Section adviser";
   renderScheduleEditor();
   const rosterMode=item.rosterMode||"legacy",modeSelect=el("csRosterMode"),modeButton=el("csRosterModeSave");
   if(rosterMode==="selective")modeSelect.value="selective";else modeSelect.value="section";
@@ -447,9 +784,11 @@ function renderDetail(){
   setDetailTab(detailTab,{replace:true});
 }
 async function openClass(offeringId){
+  if(busy&&!roster&&offeringId!==selectedId)return;
   if(scheduleDirty&&offeringId!==selectedId&&!confirm("Discard unsaved official schedule changes before opening another class?"))return;
+  if(offeringId!==selectedId)for(const id of ["csHandoverDetails","csRosterSourceDetails"])el(id).open=false;
   selectedId=offeringId;roster=null;studentSearchResults=[];if(el("csStudentSearchQuery"))el("csStudentSearchQuery").value="";if(el("csStudentSearchStatus"))el("csStudentSearchStatus").textContent="";
-  resetScheduleDraft();renderDetail();say("Loading class roster…");
+  resetScheduleDraft();el("csDetailLoadMessage").textContent="Loading class roster…";el("csDetailRetry").hidden=true;renderDetail();say("Loading class roster…");
   if(window.matchMedia("(max-width:1279px)").matches)requestAnimationFrame(()=>{
     const behavior=window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth";
     el("csDetailPanel")?.scrollIntoView({behavior,block:"start"});
@@ -457,10 +796,10 @@ async function openClass(offeringId){
   const url=new URL(location.href);url.searchParams.set("offeringId",offeringId);history.replaceState({},"",url);
   const turn=++epoch;
   try{const result=await scoped("class_roster",{offeringId});if(turn!==epoch||selectedId!==offeringId)return;roster=result;renderDetail();say("Class ready: "+classLabel(selected())+".");}
-  catch(error){if(turn===epoch){say(error?.message||"Class roster could not load.",true);renderDetail();}}
+  catch(error){if(turn===epoch){const message=error?.message||"Class roster could not load.";say(message,true);el("csDetailLoadMessage").textContent=message;el("csDetailRetry").hidden=false;renderDetail();}}
 }
 async function mutate(action,details,success){
-  if(busy||!selected())return;setBusy(true);say("Saving class assignment…");
+  if(busy||!selected()||!roster)return;setBusy(true);say("Saving class assignment…");
   try{
     await scoped(action,details);
     await loadOverview({preserveSelection:true,force:true});
@@ -469,7 +808,7 @@ async function mutate(action,details,success){
   finally{setBusy(false);}
 }
 async function setPrimaryTeacher(row){
-  const item=selected();if(!item||busy||row.role==="primary")return;
+  const item=selected();if(!item||!roster||busy||row.role==="primary")return;
   const reason=await askReason({
     title:"Make Primary Teacher",
     help:"Make "+row.name+" the class lead. Existing assessment-review ownership will not be silently reassigned.",
@@ -508,19 +847,19 @@ async function restoreAssignment(row){
     expectedRevision:Number(row.revision)||1,reason},"Teacher assignment restored. Current schedule conflicts were rechecked.");
 }
 async function loadOverview({preserveSelection=false,force=false}={}){
-  if(!picker?.scope.current||(busy&&!force))return;const turn=++epoch;say("Loading classes and teaching assignments…");
+  if(!picker?.scope.current||(busy&&!force))return;invalidatePopulation();const turn=++epoch;say("Loading classes and teaching assignments…");
   try{
     const [result,scheduleResult]=await Promise.all([
       scoped("faculty_workload"),scopedSchedule("admin_overview")
     ]);if(turn!==epoch)return;
-    model={teachers:result.teachers||[],offerings:result.offerings||[],advisories:result.advisories||[],
+    model={teachers:result.teachers||[],offerings:result.offerings||[],advisories:result.advisories||[],sectionCatalog:result.sectionCatalog||null,
       schedules:new Map((scheduleResult.schedules||[]).map(row=>[row.offeringId,row]))};
     renderSummary();fillFilters();renderList();
     const enroll=enrollmentRoute();el("csEnrollmentLink").href=enroll;el("csEnrollmentClassLink").href=enroll;
-    const requested=preserveSelection?selectedId:(selectedId&&model.offerings.some(row=>row.offeringId===selectedId)?selectedId:"");
+    const requested=selectedId&&model.offerings.some(row=>row.offeringId===selectedId)?selectedId:"";
     selectedId=requested;roster=null;resetScheduleDraft();renderDetail();
-    if(selectedId)await openClass(selectedId);else say(model.offerings.length?"Scheduling workspace ready.":"No active classes exist yet. Create course offerings in Academic Configuration.");
-  }catch(error){if(turn===epoch){model={teachers:[],offerings:[],advisories:[],schedules:new Map()};renderSummary();renderList();say(error?.message||"Classes & Scheduling could not load.",true);}}
+    if(selectedId)await openClass(selectedId);else say(!model.sectionCatalog?"Section catalog incomplete or unavailable. Only configured classes are shown.":model.offerings.length?"":"No active classes. Configure subjects and sections in Academic Configuration.");
+  }catch(error){if(turn===epoch){model={teachers:[],offerings:[],advisories:[],sectionCatalog:null,schedules:new Map()};renderSummary();renderList();say(error?.message||"Classes & Scheduling could not load.",true);}}
 }
 el("csStudentSearchButton").addEventListener("click",()=>void searchStudents());
 el("csStudentSearchQuery").addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();void searchStudents();}});
@@ -576,31 +915,62 @@ el("csRosterModeForm").addEventListener("submit",event=>{
     finally{setBusy(false);}
   })();
 });
-el("csAdviserForm").addEventListener("submit",async event=>{
-  event.preventDefault();const item=selected(),teacherUid=el("csAdviserTeacher").value;if(!item||!teacherUid)return;
-  const existing=currentAdviser(item),name=teacherMap().get(teacherUid)?.name||"selected teacher";
-  const reason=await askReason({
-    title:existing?"Change section adviser":"Assign section adviser",
-    help:(existing?"Change":"Assign")+" the official adviser for "+item.sectionName+". Subject teaching assignments are separate.",
-    defaultValue:existing?"Section adviser reassignment":"Official homeroom/advisory assignment"
-  });
-  if(reason===null)return;
-  void mutate("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,
-    expectedRevision:Number(existing?.revision)||0,reason},
-    name+" is now the adviser for "+item.sectionName+" in "+item.yearName+".");
-});
-el("csAdviserRemove").addEventListener("click",async()=>{
-  const item=selected(),adviser=currentAdviser(item);if(!item||!adviser||busy)return;
-  const reason=await askReason({
-    title:"End adviser assignment",
-    help:"End this section adviser relationship without changing any subject teaching assignments.",
-    defaultValue:"Advisory responsibility ended"
-  });
-  if(reason===null)return;
-  void mutate("end_section_adviser",{sectionId:item.sectionId,yearId:item.yearId,
-    expectedRevision:Number(adviser.revision)||1,reason},
-    "Section adviser assignment ended. Subject teaching assignments were not changed.");
-});
+let adviserScope=null,adviserContext=null,adviserRun=0,adviserWriting=false;
+function adviserStatus(text,error=false){const node=el("csAdviserStatus");node.textContent=text;node.className="mt-3 text-sm break-words "+(error?"text-rose-700":"text-slate-600");}
+async function loadAdviser(){
+  if(!adviserScope||adviserWriting||!el("csAdviserDialog").open)return;
+  const turn=++adviserRun,scope={...adviserScope};
+  adviserContext=null;el("csAdviserForm").hidden=true;el("csAdviserRetry").hidden=true;adviserStatus("Loading adviser…");
+  try{
+    const context=await scoped("section_adviser_context",scope);
+    if(turn!==adviserRun||!el("csAdviserDialog").open)return;
+    if(context.sectionId!==scope.sectionId||context.yearId!==scope.yearId)throw Error("Adviser context changed.");
+    adviserContext=context;el("csAdviserContext").textContent=context.sectionName+" · "+context.yearName;
+    const select=el("csAdviserTeacher");select.replaceChildren(new Option("Choose teacher",""));
+    for(const teacher of context.teachers.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(teacher.name,teacher.uid));
+    if(context.adviser?.active)select.value=context.adviser.teacherUid;
+    el("csAdviserAssigned").textContent=context.adviser?"Current: "+context.adviser.name+(context.adviser.active?"":" (access inactive)"):"No adviser assigned";
+    el("csAdviserRemove").hidden=!context.adviser;el("csAdviserSave").disabled=!context.teachers.length;
+    el("csAdviserForm").hidden=false;adviserStatus("");
+  }catch(error){if(turn===adviserRun){adviserStatus(error?.message||"Adviser unavailable.",true);el("csAdviserRetry").hidden=false;}}
+}
+async function openAdviser(sectionId,yearId){
+  if(busy||adviserWriting||sectionWriting||!picker?.scope.current)return;
+  adviserScope={sectionId,yearId};el("csAdviserForm").reset();el("csAdviserContext").textContent="";
+  if(!el("csAdviserDialog").open)el("csAdviserDialog").showModal();
+  await loadAdviser();
+}
+async function saveAdviser(ending=false){
+  const item=adviserContext,existing=item?.adviser,adviser=existing;
+  if(adviserWriting||busy||!item||(!ending&&!el("csAdviserTeacher").value)||(ending&&!adviser))return;
+  const teacherUid=el("csAdviserTeacher").value,reason=el("csAdviserReason").value.trim();
+  if(reason.length<12||reason.length>140){adviserStatus("Enter a reason of 12–140 characters.",true);el("csAdviserReason").focus();return;}
+  if(!confirm(ending?"Remove this section adviser? Subject teachers remain unchanged.":"Save this section adviser for "+item.yearName+"?"))return;
+  adviserWriting=true;const controls=[...el("csAdviserDialog").querySelectorAll("button,input,select")],disabled=controls.map(node=>node.disabled);controls.forEach(node=>node.disabled=true);adviserStatus("Saving…");
+  try{
+    if(ending)await scoped("end_section_adviser",{sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(adviser.revision)||1,expectedAdvisoryId:adviser.advisoryId,reason});
+    else await scoped("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(existing?.revision)||0,expectedAdvisoryId:existing?.advisoryId||null,reason});
+    const changed={sectionId:item.sectionId,yearId:item.yearId};
+    // Refresh this relationship only. Do not discard another class's schedule draft.
+    let fresh=null;
+    try{fresh=await scoped("section_adviser_context",changed);}catch{}
+    model.advisories=(model.advisories||[]).filter(row=>row.sectionId!==item.sectionId||row.yearId!==item.yearId);
+    const current=fresh?.adviser||(!fresh&&!ending?{teacherUid,active:true}:null);
+    if(current)model.advisories.push({...changed,...current,status:"active",teacherActive:current.active});
+    const activeClass=selected();
+    if(activeClass){const active=currentAdviser(activeClass);el("csAdviserCurrent").textContent=active?"Adviser: "+(teacherMap().get(active.teacherUid)?.name||"Assigned"):"Section adviser";}
+    renderList();el("csAdviserDialog").close();adviserScope=null;adviserContext=null;el("csAdviserForm").reset();
+    say((ending?"Section adviser removed.":"Section adviser saved.")+(!fresh?" Refresh to verify the latest assignment.":""));
+  }catch(error){adviserStatus(error?.message||"Adviser change not confirmed. Refresh before retrying.",true);adviserContext=null;el("csAdviserRetry").hidden=false;}
+  finally{adviserWriting=false;controls.forEach((node,index)=>node.disabled=disabled[index]);if(!adviserContext){el("csAdviserSave").disabled=true;el("csAdviserRemove").disabled=true;}}
+}
+el("csAdviserOpen").addEventListener("click",()=>{const item=selected();if(item)void openAdviser(item.sectionId,item.yearId);});
+el("csAdviserClose").addEventListener("click",()=>{if(!adviserWriting)el("csAdviserDialog").close();});
+el("csAdviserDialog").addEventListener("cancel",event=>{if(adviserWriting)event.preventDefault();});
+el("csAdviserDialog").addEventListener("close",()=>{if(!el("csAdviserDialog").open){++adviserRun;adviserScope=null;adviserContext=null;}});
+el("csAdviserRetry").addEventListener("click",()=>void loadAdviser());
+el("csAdviserForm").addEventListener("submit",event=>{event.preventDefault();if(event.currentTarget.reportValidity())void saveAdviser();});
+el("csAdviserRemove").addEventListener("click",()=>void saveAdviser(true));
 el("csAssignForm").addEventListener("submit",event=>{
   event.preventDefault();const teacherUid=el("csAssignTeacher").value;if(!teacherUid||!selectedId)return;
   void (async()=>{
@@ -643,21 +1013,32 @@ el("csReasonForm").addEventListener("submit",event=>{
 });
 for(const id of ["csReasonClose","csReasonCancel"])el(id).addEventListener("click",()=>closeReasonDialog(null));
 el("csReasonDialog").addEventListener("cancel",event=>{event.preventDefault();closeReasonDialog(null);});
-for(const node of [el("csSearch"),el("csYearFilter"),el("csTermFilter")])node.addEventListener(node.tagName==="INPUT"?"input":"change",renderList);
+for(const node of [el("csSearch"),el("csTermFilter"),el("csAttentionOnly")])node.addEventListener(node.type==="search"?"input":"change",renderList);
+el("csYearFilter").addEventListener("change",()=>{fillFilters();renderList();});
 for(const node of document.querySelectorAll("[data-cs-view]"))node.addEventListener("click",()=>setView(node.dataset.csView));
 for(const node of document.querySelectorAll("[data-cs-detail-tab]"))node.addEventListener("click",()=>setDetailTab(node.dataset.csDetailTab));
-el("csRefresh").addEventListener("click",()=>void loadOverview({preserveSelection:true}));
+el("csRefresh").addEventListener("click",()=>{if(scheduleDirty&&!confirm("Discard unsaved schedule changes before refreshing?"))return;void loadOverview({preserveSelection:true});});
+el("csDetailRetry").addEventListener("click",()=>{if(selectedId&&!busy)void openClass(selectedId);});
+el("csDetailClose").addEventListener("click",()=>{if(busy)return;if(scheduleDirty&&!confirm("Discard unsaved schedule changes?"))return;++epoch;selectedId="";roster=null;resetScheduleDraft();const url=new URL(location.href);url.searchParams.delete("offeringId");url.searchParams.delete("panel");history.replaceState({},"",url);renderDetail();});
 window.addEventListener("popstate",()=>{
   const query=new URLSearchParams(location.search),next=query.get("view"),panel=query.get("panel");
+  focusedTeacherUid=next==="teachers"?String(query.get("teacherUid")||""):"";
   setView(["teachers","sections","schedule"].includes(next)?next:"classes",{replace:true});
   setDetailTab(["team","schedule","roster"].includes(panel)?panel:"team",{replace:true});
 });
 
 picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBeforeChange:async()=>{
-  if(busy||scheduleDirty)throw Error("Save or discard the current official schedule changes before switching schools.");
-  ++epoch;model={teachers:[],offerings:[],advisories:[],schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
-},onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist")void loadOverview();else say("School Administrator access is required.",true);}});
-window.addEventListener("beforeunload",event=>{if(scheduleDirty){event.preventDefault();event.returnValue="";}});
+  if(busy||sectionWriting||adviserWriting||teacherBatchWriting||scheduleDirty)throw Error("Finish the current administrative change or discard unsaved schedule changes before switching schools.");
+  if(el("csSectionRosterDialog").open)el("csSectionRosterDialog").close();clearSectionRoster();sectionScope=null;
+  if(el("csAdviserDialog").open)el("csAdviserDialog").close();++adviserRun;adviserScope=null;adviserContext=null;
+  if(el("csTeacherBatchDialog").open)el("csTeacherBatchDialog").close();teacherBatchUid="";teacherBatchSelected.clear();
+  invalidatePopulation();++epoch;focusedTeacherUid="";el("csAttentionOnly").checked=false;el("csSearch").value="";el("csYearFilter").value="";el("csTermFilter").value="";model={teachers:[],offerings:[],advisories:[],sectionCatalog:null,schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
+},onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist"){
+  const url=new URL(location.href),requestedSchool=url.searchParams.get("schoolId");
+  if(requestedSchool&&requestedSchool!==scope.current.schoolId){selectedId="";focusedTeacherUid="";url.searchParams.delete("offeringId");url.searchParams.delete("teacherUid");url.searchParams.delete("panel");}
+  url.searchParams.set("schoolId",scope.current.schoolId);history.replaceState({},"",url);void loadOverview();
+}else say("School Administrator access is required.",true);}});
+window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting||adviserWriting||teacherBatchWriting){event.preventDefault();event.returnValue="";}});
 setView(view,{replace:true});renderSummary();renderDetail();
 await auth.authStateReady();
 try{const state=await picker.load();if(!auth.currentUser)say("Sign in with a verified School Administrator account.",true);else if(state?.state==="choose_school")say("Choose the school whose classes you want to manage.");}

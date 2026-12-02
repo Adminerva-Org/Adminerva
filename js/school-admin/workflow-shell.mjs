@@ -40,6 +40,8 @@ function render(explicitRoles){
     sisPage=["school-enrollment.html","school-student-records.html"].includes(file),
     visible=registrarOnly||(!roles.length&&sisPage)
       ?items.filter(item=>["enrollment","student-records"].includes(item.key)):items;
+  // School Admin uses the grouped global navigation instead of a duplicate numbered workflow strip.
+  if(!registrarOnly&&!(sisPage&&!roles.length))return;
   const shell=document.createElement("div");shell.className="saw-shell";shell.dataset.schoolAdminWorkflow="";
   const nav=document.createElement("nav");nav.className="saw-nav";
   nav.setAttribute("aria-label",registrarOnly?"Registrar workflow":"School administration workflow");

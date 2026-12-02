@@ -7,6 +7,8 @@ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const status=el("ac-status");
 let picker=null,busy=false,loading=false,catalogReady=false,currentStep=1,wizardInitialized=false,toastTimer=null;
 let years=[],programs=[],terms=[],subjects=[],sections=[],offerings=[];
+let batchCatalogComplete=false,batchWriting=false,batchScope="",batchSelected=new Set();
+const OFFERING_BATCH_LIMIT=15;
 let allCatalog={academic_years:[],academic_programs:[],terms:[],subjects:[],sections:[]},
   editingCatalog=null,lifecycleChange=null;
 const WIZARD=[
@@ -58,7 +60,7 @@ function setBusy(value,message=""){
     .forEach(button=>button.disabled=value);
   document.querySelectorAll("form button[type=submit]").forEach(button=>button.disabled=value||!catalogReady);
   if(message)say(message);
-  if(!value)syncWizard();
+  if(!value){syncWizard();renderOfferingBatch();}
 }
 function slug(value){
   return String(value||"").trim().toLowerCase().normalize("NFKD")
@@ -508,8 +510,88 @@ function defaultPeriodType(){
   if(/basic|junior high|\bjhs\b/.test(text))return "term";
   return form.elements.periodType.value||"semester";
 }
+function offeringBatchCandidates(){
+  const form=el("ac-offering-form"),p=form.elements.programId.value,y=form.elements.yearId.value,t=form.elements.termId.value,s=form.elements.subjectId.value;
+  if(!batchCatalogComplete||!p||!y||!t||!s||!terms.some(row=>row.id===t&&row.yearId===y&&row.programId===p))return [];
+  return sections.filter(row=>row.programId===p&&(!row.yearId||row.yearId===y)).map(section=>({
+    section,existing:offerings.find(row=>row.programId===p&&row.yearId===y&&row.termId===t&&row.subjectId===s&&row.sectionId===section.id)
+  }));
+}
+function visibleOfferingBatch(){
+ const query=el("ac-batch-search").value.trim().toLowerCase();
+ return offeringBatchCandidates().filter(({section})=>!query||[section.name,section.gradeLevel,section.pathway].some(v=>String(v||"").toLowerCase().includes(query)));
+}
+function renderOfferingBatch(){
+ const form=el("ac-offering-form"),toggle=el("ac-batch-toggle"),enabled=toggle.checked;
+ const scope=JSON.stringify(["programId","yearId","termId","subjectId","rosterMode"].map(name=>form.elements[name].value));
+ if(scope!==batchScope){batchSelected.clear();batchScope=scope;}
+ el("ac-single-section").hidden=enabled;form.elements.sectionId.disabled=enabled||batchWriting;form.elements.sectionId.required=!enabled;
+ el("ac-batch-sections").hidden=!enabled;toggle.disabled=busy||!catalogReady||!batchCatalogComplete||inSystemAdminPreview()&&document.getElementById("adminerva-nav")?.dataset.platformAssistMode!=="true";
+ const submit=el("ac-offering-submit");submit.textContent=enabled?"Create selected classes":"Create class offering";
+ if(!enabled){batchSelected.clear();if(!busy)submit.disabled=!catalogReady;return;}
+ const candidates=offeringBatchCandidates(),allowed=new Set(candidates.filter(row=>!row.existing).map(row=>row.section.id));
+ for(const id of batchSelected)if(!allowed.has(id))batchSelected.delete(id);
+ const host=el("ac-batch-list");host.replaceChildren();
+ const visible=visibleOfferingBatch();
+ if(!visible.length){const p=document.createElement("p");p.className="ac-muted p-3";p.textContent="Choose a subject, program, year and period to find eligible sections.";host.append(p);}
+ for(const {section,existing} of visible){
+  const label=document.createElement("label");label.className="flex items-center gap-3 p-3 border-b border-slate-100";
+  const check=document.createElement("input");check.type="checkbox";check.checked=batchSelected.has(section.id);check.disabled=busy||Boolean(existing);
+  const name=document.createElement("span");name.style.overflowWrap="anywhere";name.textContent=[section.name,section.gradeLevel,existing?(existing.status==="archived"?"Archived — restore separately":"Already configured"):""].filter(Boolean).join(" · ");
+  check.addEventListener("change",()=>{if(check.checked&&batchSelected.size>=OFFERING_BATCH_LIMIT){check.checked=false;return;}if(check.checked)batchSelected.add(section.id);else batchSelected.delete(section.id);updateOfferingBatchCount();});
+  label.append(check,name);host.append(label);
+ }
+ updateOfferingBatchCount();
+}
+function updateOfferingBatchCount(){
+ el("ac-batch-count").textContent=batchSelected.size+" selected · max "+OFFERING_BATCH_LIMIT;
+ el("ac-offering-submit").disabled=busy||!catalogReady||!batchCatalogComplete||!batchSelected.size;
+ el("ac-batch-select").disabled=busy||!visibleOfferingBatch().some(row=>!row.existing);
+ el("ac-batch-clear").disabled=busy||!batchSelected.size;
+ const form=el("ac-offering-form"),mode=form.elements.rosterMode.value;
+ el("ac-offering-preview").textContent=batchSelected.size+" classes to create. "+(mode==="selective"?"Manual rosters.":"Official registrations synchronize automatically; compatibility rosters may need review.");
+}
+async function createOfferingBatch(form){
+ if(busy||!catalogReady||!batchCatalogComplete||!form.reportValidity())return;
+ const eligible=offeringBatchCandidates().filter(row=>!row.existing&&batchSelected.has(row.section.id));
+ if(!eligible.length||eligible.length>OFFERING_BATCH_LIMIT||eligible.length!==batchSelected.size)return;
+ const common=payload(form);delete common.sectionId;
+ if(!confirm("Create "+eligible.length+" classes for this subject? Each section is saved separately. If a write cannot be confirmed, the batch stops."))return;
+ batchWriting=true;setBusy(true,"Creating selected classes…");renderOfferingBatch();
+ const fields=[...form.querySelectorAll("input,select")],fieldStates=fields.map(node=>node.disabled);fields.forEach(node=>node.disabled=true);
+ const resultHost=el("ac-batch-results"),details=document.createElement("details"),heading=document.createElement("summary");details.append(heading);details.open=true;heading.textContent="Creating classes…";resultHost.hidden=false;resultHost.replaceChildren(details);
+ let created=0,unconfirmed=0,notAttempted=0,added=0;
+ try{
+  for(let index=0;index<eligible.length;index++){
+   const {section}=eligible[index];say("Creating "+(index+1)+" of "+eligible.length+"…");
+   try{
+    const result=await scoped("create_offering",{...common,sectionId:section.id});
+    if(!result?.offeringId||result.status!=="active")throw Error("Creation not confirmed.");
+    created++;added+=Number(result.autoEnrolled)||0;
+    const row=document.createElement("p");row.textContent=section.name+" — created";details.append(row);
+   }catch(error){
+    unconfirmed++;notAttempted=eligible.length-index-1;
+    const row=document.createElement("p");row.textContent=section.name+" — not confirmed: "+friendlyError(error);details.append(row);
+    for(const pending of eligible.slice(index+1)){const line=document.createElement("p");line.textContent=pending.section.name+" — not attempted";details.append(line);}break;
+   }
+  }
+ }finally{
+  batchSelected.clear();let refreshed=false;
+  try{refreshed=await load({afterWrite:true});}
+  finally{batchWriting=false;fields.forEach((node,index)=>node.disabled=fieldStates[index]);setBusy(false);}
+  heading.textContent=created+" created · "+added+" roster enrollments added"+(unconfirmed?" · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted":"")+(refreshed?"":" · refresh failed; reload before continuing");
+  details.open=Boolean(unconfirmed||!refreshed);say(heading.textContent);notify(heading.textContent,unconfirmed||!refreshed?"info":"success");
+ }
+}
+el("ac-batch-toggle").addEventListener("change",()=>{batchSelected.clear();el("ac-batch-results").hidden=true;updateOfferingPreview();});
+el("ac-batch-search").addEventListener("input",()=>{if(!batchWriting)renderOfferingBatch();});
+el("ac-batch-select").addEventListener("click",()=>{if(busy)return;for(const row of visibleOfferingBatch()){if(batchSelected.size>=OFFERING_BATCH_LIMIT)break;if(!row.existing)batchSelected.add(row.section.id);}renderOfferingBatch();});
+el("ac-batch-clear").addEventListener("click",()=>{if(busy)return;batchSelected.clear();renderOfferingBatch();});
+window.addEventListener("beforeunload",event=>{if(batchWriting){event.preventDefault();event.returnValue="";}});
+
 function updateOfferingPreview(){
   const form=el("ac-offering-form");
+  renderOfferingBatch();if(el("ac-batch-toggle").checked)return;
   const get=(items,id)=>items.find(item=>item.id===id)?.name||"";
   const selected={
     program:get(programs,form.elements.programId.value),
@@ -611,7 +693,7 @@ function renderOfferings(){
 }
 async function load({afterWrite=false}={}){
   if(loading||busy&&!afterWrite)return false;
-  loading=true;catalogReady=false;
+  loading=true;catalogReady=false;batchCatalogComplete=false;
   setBusy(true,"Loading academic configuration…");
   try{
     const [y,p,t,s,sec,o]=await Promise.all([
@@ -627,7 +709,7 @@ async function load({afterWrite=false}={}){
       subjects:s.items||[],sections:sec.items||[]
     };
     syncActiveCatalog();
-    offerings=o.offerings||[];catalogReady=true;
+    offerings=o.offerings||[];catalogReady=true;batchCatalogComplete=![y,p,t,s,sec,o].some(result=>result.truncated);
     renderCatalog();
     if(!wizardInitialized){
       wizardInitialized=true;
@@ -734,6 +816,7 @@ el("ac-offering-form").addEventListener("submit",event=>{
   event.preventDefault();
   const form=event.currentTarget;
   if(busy||!catalogReady)return;
+  if(el("ac-batch-toggle").checked){void createOfferingBatch(form);return;}
   if(!form.reportValidity()){notify("Complete all course-offering fields before saving.","error");return;}
   const data=payload(form);
   const existing=offerings.find(item=>item.programId===data.programId&&item.yearId===data.yearId&&
@@ -884,7 +967,7 @@ picker=createTenantSchoolPicker({
   status,
   onBeforeChange:async()=>{
     if(busy||loading)throw Error("Finish the academic operation before switching schools.");
-    catalogReady=false;years=[];programs=[];terms=[];subjects=[];sections=[];offerings=[];
+    catalogReady=false;batchCatalogComplete=false;batchSelected.clear();batchScope="";el("ac-batch-toggle").checked=false;el("ac-batch-search").value="";el("ac-batch-results").hidden=true;years=[];programs=[];terms=[];subjects=[];sections=[];offerings=[];
     allCatalog={academic_years:[],academic_programs:[],terms:[],subjects:[],sections:[]};
     editingCatalog=null;lifecycleChange=null;currentStep=1;wizardInitialized=false;setBusy(false);
   },

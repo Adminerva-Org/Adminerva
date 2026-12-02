@@ -15,17 +15,28 @@ let accessChange=null,personChange=null,lifecycleChange=null,invitationChange=nu
 function say(message){status.textContent=message;}
 const tabNames=new Set(["overview","people","import","invites","classes","access"]);
 const TAB_STATE_KEY="Adminerva_people_access_active_tab";
-const requestedPersonId=String(new URL(location.href).searchParams.get("personId")||"");
+const directoryParams=new URL(location.href).searchParams;
+const requestedPlacement=directoryParams.get("action")==="move";
+const requestedPersonId=String(directoryParams.get("personId")||"");
+const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
+function schoolLink(route,personId,action){
+  const url=new URL(route,location.href);
+  if(picker?.scope?.current?.schoolId)url.searchParams.set("schoolId",picker.scope.current.schoolId);
+  if(personId)url.searchParams.set("personId",personId);
+  if(action)url.searchParams.set("action",action);
+  return url.pathname.split("/").pop()+url.search+url.hash;
+}
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false;
 function rememberedTab(){
   const hash=location.hash.slice(1);
   if(tabNames.has(hash))return hash;
+  if(requestedKind||requestedPersonId)return "people";
   try{
     const saved=sessionStorage.getItem(TAB_STATE_KEY);
     if(tabNames.has(saved))return saved;
   }catch{}
-  return "overview";
+  return "people";
 }
 function rememberTab(name){
   try{sessionStorage.setItem(TAB_STATE_KEY,name);}catch{}
@@ -48,7 +59,7 @@ async function loadSelectedTab(name){
 function setTab(name,{remember=true}={}) {
   if(name==="classes"&&canonicalClassMode){
     if(get("pa-person-detail-dialog")?.open)get("pa-person-detail-dialog").close();
-    location.href="school-classes.html";return;
+    location.href=schoolLink("school-classes.html");return;
   }
   const target=tabNames.has(name)?name:"overview";
   for(const button of document.querySelectorAll("[data-tab]")){
@@ -78,6 +89,7 @@ directoryTabs.forEach(button=>{
 document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
   button.addEventListener("click",()=>{
     const tab=button.dataset.paOpenTab;
+    if(button.closest("#pa-person-detail-dialog"))get("pa-person-detail-dialog").close();
     setTab(tab);
     const target=button.dataset.paFocus?get(button.dataset.paFocus):null;
     requestAnimationFrame(()=>{
@@ -89,13 +101,18 @@ document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
 });
 // Use the URL hash only as an initial deep-link hint. Internal tab changes stay
 // entirely in-page so the Adminerva shell/navigation never remounts.
+if(requestedKind){
+  get("pa-person-search").elements.kind.value=requestedKind;
+  get("pa-add-person").elements.kind.value=requestedKind;
+  get("pa-directory-title").textContent=requestedKind==="student"?"Students":"Teachers & staff";
+}
 setTab(rememberedTab(),{remember:false});
 const picker=createTenantSchoolPicker({
   host:get("school-picker-host"),status,
   onBeforeChange:async()=>{
     if(pendingWrite)throw new Error("Finish saving before switching schools.");
     schoolReady=false;++peopleRun;peopleReloadQueued=false;clearTimeout(peopleSearchTimer);clearTimeout(recoverySearchTimer);++recoverySearchRun;recoveryPreview=null;recoveryCanonicalPersonId=null;++workloadRun;++rosterRun;++inviteRun;++staffSearchRun;++detailRun;++academicRun;++membershipRun;workload=null;resetWorkload();
-    linkedStaffById=new Map();legacyPlacementReview=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
+    linkedStaffById=new Map();legacyPlacementReview=null;directoryPlacementCatalog=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
     get("pa-reconcile-results")?.replaceChildren();for(const id of ["pa-reconcile-integrity","pa-reconcile-attention","pa-reconcile-review","pa-reconcile-total"]){if(get(id))get(id).textContent="—";}if(get("pa-reconcile-status"))get("pa-reconcile-status").textContent="Loading school relationship checks…";
     get("pa-more").hidden=true;
   },
@@ -110,9 +127,14 @@ const picker=createTenantSchoolPicker({
     if(classTab)classTab.hidden=canonicalClassMode;
     if(classPanel&&canonicalClassMode)classPanel.hidden=true;
     if(canonicalClassMode&&activeTab()==="classes"){
-      location.replace("school-classes.html");return;
+      location.replace(schoolLink("school-classes.html"));return;
     }
     const studentInvite=get("pa-invite-role-student"),inviteForm=get("pa-create-invite");
+    if(directoryParams.get("view")==="invites"&&requestedPersonId&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
+      requestedPersonSchoolId=scope.current.schoolId;
+      inviteForm.elements.role.value=directoryParams.get("inviteRole")==="student"&&!standardEnrollmentMode?"student":"teacher";
+      setTab("invites",{remember:false});
+    }
     if(studentInvite){
       studentInvite.hidden=standardEnrollmentMode;studentInvite.disabled=standardEnrollmentMode;
       if(standardEnrollmentMode&&inviteForm.elements.role.value==="student")
@@ -139,10 +161,10 @@ const picker=createTenantSchoolPicker({
       ?'For this canonical school, roster import prepares identity records only. Complete official academic placement in <a href="school-enrollment.html" style="font-weight:800;text-decoration:underline">Enrollment &amp; Registration</a>.'
       :"Section values from the roster are hints only. After the people import is committed, review each matched section, choose the exact active course offering, and explicitly enroll the listed students.";
     workspace.hidden=false;schoolReady=true;
-    if(requestedPersonId&&requestedPersonSchoolId!==scope.current.schoolId){
+    if(requestedPersonId&&directoryParams.get("view")!=="invites"&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
       requestedPersonSchoolId=scope.current.schoolId;
       setTab("people",{remember:false});
-      void openPersonDetail({personId:requestedPersonId,displayName:"Student record"});
+      void openPersonDetail({personId:requestedPersonId,displayName:"Student record"},{focusPlacement:requestedPlacement});
       return;
     }
     void loadSelectedTab(activeTab());
@@ -207,7 +229,8 @@ async function loadInvitePeople(){
       const option=document.createElement("option");option.value=person.personId;option.textContent=person.displayName;
       select.append(option);
     }
-    if((result.people||[]).some(person=>person.personId===previous))select.value=previous;
+    const intended=directoryParams.get("view")==="invites"&&requestedPersonSchoolId===picker.scope.current?.schoolId?requestedPersonId:"";
+    if((result.people||[]).some(person=>person.personId===(previous||intended)))select.value=previous||intended;
     form.querySelector('button[type="submit"]').disabled=!(result.people||[]).length;
   }catch(error){
     if(!active())return;
@@ -1014,29 +1037,17 @@ get("pa-activate-staff-form").addEventListener("submit",event=>{
 
   });
 });
-async function loadMemberships(){
-  const run=++membershipRun;
-  const result=await perform("list_memberships");
-  if(run!==membershipRun||!schoolReady)return;
-  const host=get("pa-membership-list");host.replaceChildren();
-  for(const member of result.members||[]){
-    const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
-    const info=document.createElement("div");
-    const name=document.createElement("strong");name.textContent=member.displayName||"Verified school account";
-    const detail=document.createElement("p");detail.className="pa-muted";
-    detail.textContent=member.roles.join(", ")+" · "+member.status+" · account "+member.uid.slice(0,9);
-    info.append(name,detail);row.append(info);
-    if(!member.roles.includes("school_admin")&&member.uid!==picker.scope.current?.uid&&
-      ["active","suspended"].includes(member.status)){
-      const restoring=member.status==="suspended";
-      const button=document.createElement("button");button.type="button";button.className="pa-action";
-      button.style.background=restoring?"#166534":"#9a3412";
-      button.textContent=restoring?"Restore access":"Suspend access";
-      button.addEventListener("click",()=>{
+function canManageMembership(member){
+  return Boolean(member?.uid&&Array.isArray(member.roles)&&!member.roles.includes("school_admin")&&
+    member.uid!==picker.scope.current?.uid&&["active","suspended"].includes(member.status));
+}
+function openMembershipChange(member,personId=null){
+  if(pendingWrite||!schoolReady||!canManageMembership(member))return;
+  const restoring=member.status==="suspended";
         accessChange={
           targetUid:member.uid,action:restoring?"restore_access":"suspend_access",
           name:member.displayName||member.uid.slice(0,9),
-          expectedRevision:Number(member.revision)||1
+          expectedRevision:Number(member.revision)||1,expectedPersonId:personId||null
         };
         get("pa-suspension-title").textContent=restoring?"Restore school access":"Suspend school access";
         get("pa-suspension-member").textContent=accessChange.name;
@@ -1049,7 +1060,26 @@ async function loadMemberships(){
         confirmButton.style.background=restoring?"#166534":"#9a3412";
         get("pa-suspension-form").reset();
         get("pa-suspension-dialog").showModal();
-      });
+
+}
+async function loadMemberships(){
+  const run=++membershipRun;
+  const result=await perform("list_memberships");
+  if(run!==membershipRun||!schoolReady)return;
+  const host=get("pa-membership-list");host.replaceChildren();
+  for(const member of result.members||[]){
+    const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
+    const info=document.createElement("div");
+    const name=document.createElement("strong");name.textContent=member.displayName||"Verified school account";
+    const detail=document.createElement("p");detail.className="pa-muted";
+    detail.textContent=member.roles.join(", ")+" · "+member.status+" · account "+member.uid.slice(0,9);
+    info.append(name,detail);row.append(info);
+    if(canManageMembership(member)){
+      const restoring=member.status==="suspended";
+      const button=document.createElement("button");button.type="button";button.className="pa-action";
+      button.style.background=restoring?"#166534":"#9a3412";
+      button.textContent=restoring?"Restore access":"Suspend access";
+      button.addEventListener("click",()=>openMembershipChange(member));
       row.append(button);
     }
     host.append(row);
@@ -1072,11 +1102,13 @@ get("pa-suspension-form").addEventListener("submit",event=>{
     "Restore this account for the current school after its linked identity is revalidated?":
     "Suspend this account for the current school? Existing grades and evidence will be preserved."))return;
   void submitForm(form,change.action,{
-    targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason
+    targetUid:change.targetUid,expectedRevision:change.expectedRevision,reason,
+    ...(change.expectedPersonId?{expectedPersonId:change.expectedPersonId}:{})
   }).then(result=>{
     if(!result)return;
     get("pa-suspension-dialog").close();accessChange=null;
-
+    if(change.expectedPersonId&&get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===change.expectedPersonId)
+      void openPersonDetail(currentDetailPerson,{notice:restoring?"School access restored.":"School access suspended."});
   });
 });
 function reconciliationTabLabel(tab){
@@ -1200,6 +1232,8 @@ get("pa-person-dialog-form").addEventListener("submit",event=>{
   void submitForm(form,action,details).then(result=>{
     if(!result)return;
     personChange=null;get("pa-person-dialog").close();
+    if(get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===person.personId)
+      void openPersonDetail(currentDetailPerson,{notice:mode==="edit"?"Profile saved.":mode==="archive"?"Person archived.":"Person restored."});
   });
 });
 
@@ -1248,8 +1282,13 @@ function renderPersonInvitations(items){
     host.append(row);
   }
 }
-async function openPersonDetail(person){
-  const run=++detailRun,dialog=get("pa-person-detail-dialog");
+async function openPersonDetail(person,{notice="",allowPending=false,focusPlacement=false}={}){
+  if(pendingWrite&&!allowPending)return;
+  const run=++detailRun,dialog=get("pa-person-detail-dialog"),body=get("pa-person-detail-body");
+  currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;
+  clearTimeout(recoverySearchTimer);++recoverySearchRun;
+  body.hidden=true;get("pa-person-detail-notice").textContent=notice;
+  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card","pa-detail-placement-return-wrap","pa-account-lifecycle","pa-person-classes-details"])get(id).open=false;
   get("pa-person-detail-title").textContent=person.displayName;
   get("pa-person-detail-meta").textContent="Loading school-scoped identity and academic context…";
   get("pa-person-detail-access").textContent="—";
@@ -1260,26 +1299,44 @@ async function openPersonDetail(person){
     const result=await perform("get_person",{personId:person.personId});
     if(!dialog.open||run!==detailRun||!schoolReady)return;
     const p=result.person;currentDetailPerson=p;
+    const edit=get("pa-person-detail-edit"),lifecycle=get("pa-person-detail-lifecycle"),access=get("pa-person-detail-access-action");
+    edit.hidden=p.status!=="active";edit.onclick=()=>{if(!pendingWrite&&currentDetailPerson?.personId===p.personId)openPersonDialog(p,"edit");};
+    lifecycle.hidden=!["active","archived"].includes(p.status);lifecycle.textContent=p.status==="archived"?"Restore person":"Archive person";
+    lifecycle.style.background=p.status==="archived"?"#166534":"#475569";
+    lifecycle.onclick=()=>{if(!pendingWrite&&currentDetailPerson?.personId===p.personId)openPersonDialog(p,p.status==="archived"?"restore":"archive");};
+    const member=result.membership;
+    const invite=get("pa-person-detail-invite-action");invite.hidden=p.status!=="active"||p.accountLinked||(p.kind==="student"&&standardEnrollmentMode);
+    if(!invite.hidden)invite.href=schoolLink("people-access.html?view=invites&inviteRole="+(p.kind==="student"?"student":"teacher")+"#invites",p.personId);
+    access.hidden=!canManageMembership(member);access.textContent=member?.status==="suspended"?"Restore access":"Suspend access";
+    access.style.background=member?.status==="suspended"?"#166534":"#9a3412";
+    access.onclick=()=>{if(currentDetailPerson?.personId===p.personId)openMembershipChange({...member,displayName:p.displayName},p.personId);};
+    get("pa-account-lifecycle").hidden=access.hidden&&lifecycle.hidden;get("pa-account-lifecycle").open=p.status==="archived"||member?.status==="suspended";
     get("pa-person-detail-title").textContent=p.displayName;
-    get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+
-      (p.accountLinked?" · verified account linked":" · no account linked");
+    get("pa-person-detail-meta").textContent=[p.kind==="student"?"Student":"Staff",p.status,p.studentNumber||"",p.accountLinked?"Account linked":"No account linked"].filter(Boolean).join(" · ");
     get("pa-person-detail-access").textContent=result.membership?
       result.membership.status+" · "+result.membership.roles.join(", "):"No school membership";
-    get("pa-person-detail-relationships").textContent=String(result.relationships?.length||0);
+    const activeCount=(result.relationships||[]).filter(item=>item.status==="active").length;
+    get("pa-person-detail-relationships").textContent=String(activeCount);
+    get("pa-person-classes-summary").textContent="Classes & assignments ("+activeCount+")";
     const classesAction=get("pa-person-detail-classes-action"),enrollmentAction=get("pa-person-detail-enrollment-action"),
       recordsAction=get("pa-person-detail-records-action");
     if(p.kind==="student"&&standardEnrollmentMode){
       classesAction.hidden=true;
-      enrollmentAction.href="school-enrollment.html?personId="+encodeURIComponent(p.personId);
+      enrollmentAction.href=schoolLink("school-enrollment.html",p.personId);
       enrollmentAction.style.display="inline-flex";
-      recordsAction.href="school-student-records.html?personId="+encodeURIComponent(p.personId);
+      recordsAction.href=schoolLink("school-student-records.html",p.personId);
       recordsAction.style.display="inline-flex";
     }else{
-      classesAction.hidden=false;classesAction.textContent=p.kind==="student"?"Enrollment relationships":"Teaching & classes";
+      classesAction.hidden=p.kind!=="staff"||!member?.uid||!member.roles.includes("teacher");
+      classesAction.textContent="Teaching & adviser assignments";
+      if(!classesAction.hidden){const route="school-classes.html?view=teachers&teacherUid="+encodeURIComponent(member.uid);classesAction.href=schoolLink(route); }
       enrollmentAction.style.display="none";
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
-      if(p.kind==="student")recordsAction.href="school-student-records.html?personId="+encodeURIComponent(p.personId);
+      if(p.kind==="student")recordsAction.href=schoolLink("school-student-records.html",p.personId);
     }
+    const moveLink=get("pa-person-detail-move-action");
+    moveLink.hidden=p.kind!=="student"||!standardEnrollmentMode||p.status!=="active";
+    if(!moveLink.hidden)moveLink.href=schoolLink("school-enrollment.html",p.personId,"move");
     const recoveryCard=get("pa-account-recovery-card");
     recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
     recoveryPreview=null;recoveryCanonicalPersonId=recoveryCard.hidden?null:p.personId;
@@ -1311,13 +1368,16 @@ async function openPersonDetail(person){
       get("pa-legacy-identity-link").disabled=true;
     }
     const placementCard=get("pa-detail-placement-card");
-    placementCard.hidden=p.kind!=="student"||standardEnrollmentMode;
+    placementCard.hidden=p.kind!=="student"||p.status!=="active"||standardEnrollmentMode;
     legacyPlacementReview=null;
     if(!placementCard.hidden){
-      await loadPlacementCatalog();
+      try{await loadPlacementCatalog();}catch(error){
+        if(!dialog.open||run!==detailRun)return;
+        placementCard.hidden=true;get("pa-person-detail-notice").textContent="Placement options could not load. Reopen this student to retry; other controls remain available.";
+      }
       if(!dialog.open||run!==detailRun)return;
       const placementForm=get("pa-detail-placement-form");
-      placementForm.elements.personId.value=p.personId;
+      placementForm.reset();placementForm.elements.personId.value=p.personId;
       get("pa-detail-placement-status").textContent="";
       try{
         legacyPlacementReview=await performAcademic("review_student_section_placement",{personId:p.personId});
@@ -1326,19 +1386,30 @@ async function openPersonDetail(person){
         get("pa-detail-placement-status").textContent=error?.message||"Current placement could not be checked.";
       }
       if(!dialog.open||run!==detailRun)return;
-      renderDetailPlacementState();
-      updateDetailPlacementPicker();
+      if(!placementCard.hidden){renderDetailPlacementState();updateDetailPlacementPicker();}
     }
 
     renderPersonInvitations(result.invitations);
-    renderDetailList(get("pa-person-detail-links"),result.relationships,item=>
-      detailRow(item.kind==="enrollment"?"Enrollment":"Teaching assignment",
-        item.offeringId+" · "+item.status+" · revision "+item.revision),
-      "No enrollment or teaching assignment records");
+    const activeRelations=(result.relationships||[]).filter(item=>item.status==="active");
+    const historyRelations=(result.relationships||[]).filter(item=>item.status!=="active");
+    let offerings=[];
+    if(activeRelations.length){try{offerings=(await loadPlacementCatalog()).offerings||[];}catch{}}
+    if(!dialog.open||run!==detailRun||!schoolReady)return;
+    const host=get("pa-person-detail-links");
+    renderDetailList(host,activeRelations,item=>{
+      const course=offerings.find(row=>row.offeringId===item.offeringId),line=document.createElement("div");
+      const label=course?[course.subjectName,course.sectionName,course.termName,course.yearName].filter(Boolean).join(" · "):"Active class";
+      line.append(detailRow(item.kind==="enrollment"?"Enrollment":"Teaching assignment",label));
+      if(item.offeringId){const link=document.createElement("a");link.className="pa-action";link.textContent="Open class";link.href=schoolLink("school-classes.html?offeringId="+encodeURIComponent(item.offeringId)+"&panel="+(p.kind==="student"?"roster":"team"));line.append(link);}
+      return line;
+    },"No active class relationships");
+    if(historyRelations.length){const history=document.createElement("details"),summary=document.createElement("summary"),list=document.createElement("div");summary.textContent=historyRelations.length+" historical class relationship(s)";history.append(summary,list);renderDetailList(list,historyRelations,item=>detailRow(item.kind==="enrollment"?"Enrollment":"Teaching assignment",item.status+" · "+item.offeringId),"No history");host.append(history);}
     renderDetailList(get("pa-person-detail-audit"),result.audit,item=>
       detailRow(item.action,(item.reason?item.reason+" · ":"")+
         (item.createdAt?new Date(item.createdAt).toLocaleString():"time unavailable")),
       "No recent person audit entries");
+    body.hidden=false;
+    if(focusPlacement&&!placementCard.hidden){placementCard.open=true;placementCard.scrollIntoView({block:"nearest"});if(!get("pa-detail-placement-form").hidden&&!get("pa-detail-placement-form").elements.sectionId.disabled)get("pa-detail-placement-form").elements.sectionId.focus({preventScroll:true});}
   }catch(error){
     if(dialog.open&&run===detailRun&&schoolReady)get("pa-person-detail-meta").textContent=error?.message||"Person details are unavailable.";
   }
@@ -1523,7 +1594,7 @@ get("pa-legacy-identity-form")?.addEventListener("submit",event=>{
     legacyIdentityCandidate=null;
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     if(get("pa-person-detail-dialog").open&&currentDetailPerson)
-      await openPersonDetail({...currentDetailPerson,personId});
+      await openPersonDetail({...currentDetailPerson,personId},{allowPending:true});
   }).catch(error=>{
     get("pa-legacy-identity-current").textContent=error?.message||"Legacy identity reconciliation failed.";
   }).finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1541,9 +1612,23 @@ async function loadPlacementCatalog(){
     years:(years.items||[]).filter(r=>r.status==="active"),
     terms:(terms.items||[]).filter(r=>r.status==="active"),
     sections:(sections.items||[]).filter(r=>r.status==="active"),
-    offerings:(offers.offerings||[]).filter(r=>r.status==="active")
+    // planning_options is active-only; tolerate pre-release responses without status.
+    offerings:(offers.offerings||[]).filter(r=>r.status===undefined||r.status==="active")
   };
   return directoryPlacementCatalog;
+}
+function compatibilityMoveSource(){
+  const review=legacyPlacementReview,catalog=directoryPlacementCatalog;
+  if(!review||review.unavailable||review.activeRegistrations?.length||!catalog)return null;
+  const all=review.activeLegacyEnrollments||[];
+  if(all.some(row=>row.registrationId||!catalog.offerings.some(course=>course.offeringId===row.offeringId)))return null;
+  const rows=all.filter(row=>catalog.offerings.find(course=>course.offeringId===row.offeringId)?.rosterMode!=="selective");
+  if(!rows.length)return null;
+  const first=rows[0];
+  if(!first.sectionId||!first.yearId||!first.termId||rows.some(row=>row.sectionId!==first.sectionId||row.yearId!==first.yearId||row.termId!==first.termId))return null;
+  const section=catalog.sections.find(row=>row.id===first.sectionId);
+  if(!section?.gradeLevel)return null;
+  return {sectionId:first.sectionId,yearId:first.yearId,termId:first.termId,section,rows};
 }
 function renderDetailPlacementState(){
   const box=get("pa-detail-current-placement"),summary=get("pa-detail-current-placement-summary"),
@@ -1564,7 +1649,7 @@ function renderDetailPlacementState(){
   }
   form.hidden=false;
   if(!legacy.length){
-    box.hidden=true;endButton.hidden=false;endReason.parentElement.hidden=false;endReason.value="";
+    box.hidden=true;endButton.hidden=false;endReason.parentElement.hidden=false;get("pa-detail-placement-end-note").hidden=false;endReason.value="";
     return;
   }
   const sectionIds=[...new Set(legacy.map(row=>row.sectionId).filter(Boolean))],
@@ -1576,9 +1661,13 @@ function renderDetailPlacementState(){
     (registrationLinked?" · linked registration history requires registrar review":"");
   endButton.hidden=false;endButton.disabled=registrationLinked;
   endReason.parentElement.hidden=false;
+  const source=compatibilityMoveSource();
   get("pa-detail-placement-preview").textContent=registrationLinked
-    ?"This placement is linked to registration history. Open Enrollment & Registration instead of changing it here."
-    :"End the current placement before assigning the student to another section.";
+    ?"This placement is linked to registration history. Use Enrollment."
+    :source?"Choose the destination section. Existing non-selective class enrollments will end only if the new placement succeeds.":"The current placement is ambiguous. Review class relationships before moving.";
+  // A transfer must not be implemented by ending the current placement first.
+  endButton.hidden=Boolean(source);endReason.parentElement.hidden=Boolean(source);
+  get("pa-detail-placement-end-note").hidden=Boolean(source);
 }
 function updateDetailPlacementPicker(stage="year"){
   const catalog=directoryPlacementCatalog,form=get("pa-detail-placement-form");
@@ -1589,24 +1678,34 @@ function updateDetailPlacementPicker(stage="year"){
     for(const row of rows)control.add(new Option(row.name,row.id));
     if(rows.some(row=>row.id===previous))control.value=previous;
   };
+  const source=compatibilityMoveSource();
+  if(source){form.elements.yearId.value=source.yearId;form.elements.termId.value=source.termId;}
   if(stage==="year")select(form.elements.yearId,catalog.years,"Choose academic year");
+  if(source)form.elements.yearId.value=source.yearId;
   if(stage!=="section"){
     select(form.elements.termId,catalog.terms.filter(row=>row.yearId===form.elements.yearId.value),"Choose academic period");
+    if(source)form.elements.termId.value=source.termId;
     const term=catalog.terms.find(row=>row.id===form.elements.termId.value);
-    select(form.elements.sectionId,catalog.sections.filter(row=>!term||row.programId===term.programId),"Choose section");
+    select(form.elements.sectionId,catalog.sections.filter(row=>(!term||row.programId===term.programId)&&(!source||(row.id!==source.sectionId&&String(row.gradeLevel)===String(source.section.gradeLevel)))),"Choose section");
   }
   const {yearId,termId,sectionId}=form.elements;
-  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value),
+  yearId.disabled=Boolean(source);termId.disabled=Boolean(source);
+  get("pa-detail-placement-return-wrap").hidden=!source;if(!source)form.elements.allowReturn.checked=false;
+  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&(!source||row.rosterMode!=="selective")),
     activeLegacy=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),
     placementUnavailable=Boolean(legacyPlacementReview?.unavailable);
   get("pa-detail-placement-preview").textContent=placementUnavailable
     ?"Current placement could not be verified. Refresh the student before changing placement."
-    :activeLegacy
-      ?"End the current placement before assigning the student to another section."
+    :activeLegacy&&!source
+      ?"Placement is ambiguous or linked to registration history. Review before moving."
+    :source&&offerings.length
+      ?source.rows.length+" current class enrollment(s) will end and "+offerings.length+" destination class enrollment(s) will be activated together. Selective classes and history stay unchanged."
     :offerings.length
       ?offerings.length+" active subject offering(s) will be added to the student's class roster."
       :"Choose a section with active subjects in the selected academic year and period.";
-  form.querySelector('button[type="submit"]').disabled=placementUnavailable||activeLegacy||!offerings.length;
+  const submit=form.querySelector('button[type="submit"]');
+  submit.textContent=source?"Move student to section":"Assign section & update rosters";
+  submit.disabled=placementUnavailable||(activeLegacy&&!source)||!offerings.length;
 }
 get("pa-detail-placement-end")?.addEventListener("click",()=>{
   if(pendingWrite||!legacyPlacementReview?.person?.personId)return;
@@ -1644,16 +1743,19 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   const form=event.currentTarget,d=new FormData(form);
   const data=Object.fromEntries(["personId","yearId","termId","sectionId","reason"].map(name=>[name,String(d.get(name)||"").trim()]));
   if(!form.reportValidity()||pendingWrite)return;
-  if(!confirm("Assign this existing student to the selected section and enroll the matching active subjects?"))return;
+  const source=compatibilityMoveSource();
+  if(source){data.yearId=source.yearId;data.termId=source.termId;data.sourceSectionId=source.sectionId;data.enrollments=source.rows.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:Number(row.expectedRevision)||1}));data.allowReturn=form.elements.allowReturn.checked;}
+  if(!confirm(source?"Move this student to the selected section? Current non-selective rosters change only if the destination is valid.":"Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');
   pendingWrite=true;button.disabled=true;
   get("pa-detail-placement-status").textContent="Saving section and subject enrollments…";
-  void performAcademic("enroll_student_section",data).then(async result=>{
-    get("pa-detail-placement-status").textContent="Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
-    ++detailRun;
-    get("pa-person-detail-dialog").close();
-    await Promise.allSettled([loadPeople(false),loadOverview()]);
+  void performAcademic(source?"move_student_section_placement":"enroll_student_section",data).then(async result=>{
+    get("pa-detail-placement-status").textContent=source?"Moved · "+result.ended+" prior enrollments ended; "+result.created+" new enrollments created; "+(result.restored||0)+" previous enrollments restored. History preserved.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
+    const message=get("pa-detail-placement-status").textContent;
     directoryPlacementCatalog=null;
+    await Promise.allSettled([loadPeople(false),loadOverview()]);
+    say(message);
+    if(get("pa-person-detail-dialog").open&&currentDetailPerson?.personId===data.personId)await openPersonDetail(currentDetailPerson,{notice:message,allowPending:true,focusPlacement:true});
   }).catch(error=>{
     get("pa-detail-placement-status").textContent=error?.message||"Section assignment failed.";
   }).finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1678,14 +1780,17 @@ get("pa-invitation-lifecycle-form").addEventListener("submit",event=>{
     invitationChange=null;get("pa-invitation-lifecycle-dialog").close();
     say("Invitation revoked. The record and audit history were preserved.");
     if(change.person&&get("pa-person-detail-dialog").open)
-      await openPersonDetail(change.person);
+      await openPersonDetail(change.person,{allowPending:true});
     await Promise.allSettled([loadOverview(),loadInvitePeople()]);
   }).catch(error=>say(error?.message||"The invitation was not revoked."))
     .finally(()=>{pendingWrite=false;button.disabled=false;});
 });
-get("pa-person-detail-close").addEventListener("click",()=>{
-  recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;clearTimeout(recoverySearchTimer);
-  get("pa-person-detail-dialog").close();
+get("pa-person-detail-close").addEventListener("click",()=>{if(!pendingWrite)get("pa-person-detail-dialog").close();});
+get("pa-person-detail-dialog").addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
+get("pa-person-detail-dialog").addEventListener("close",()=>{
+  if(get("pa-person-detail-dialog").open)return;
+  ++detailRun;++recoverySearchRun;currentDetailPerson=null;legacyPlacementReview=null;recoveryPreview=null;recoveryCanonicalPersonId=null;legacyIdentityCandidate=null;clearTimeout(recoverySearchTimer);
+  get("pa-person-detail-body").hidden=true;
 });
 
 function directoryFilters(){
@@ -1714,24 +1819,17 @@ async function loadPeople(append) {
     for(const person of response.items||[]){
       const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
       const identity=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("div");
-      name.textContent=person.displayName;meta.className="pa-muted";
+      identity.className="pa-person-name";name.textContent=person.displayName;meta.className="pa-muted";
       meta.textContent=person.kind+" · "+person.status+" · "+(person.accountLinked?"Account linked":"Account not linked");
       identity.append(name,meta);row.append(identity);
       const actions=document.createElement("div");actions.style.cssText="display:flex;gap:.4rem;flex-wrap:wrap";
-      const view=document.createElement("button");view.type="button";view.className="pa-action";view.style.background="#0f766e";view.textContent="View details";
+      const view=document.createElement("button");view.type="button";view.className="pa-action";view.style.background="#0f766e";view.textContent="Open";
       view.addEventListener("click",()=>void openPersonDetail(person));
       actions.append(view);
-      if(person.status==="active"){
-        const edit=document.createElement("button");edit.type="button";edit.className="pa-action";edit.textContent="Edit";
-        edit.addEventListener("click",()=>void editPersonProfile(person));
-        actions.append(edit);
-      }
-      if(["active","archived"].includes(person.status)){
-        const lifecycle=document.createElement("button");lifecycle.type="button";lifecycle.className="pa-action";
-        lifecycle.style.background=person.status==="active"?"#9a3412":"#166534";
-        lifecycle.textContent=person.status==="active"?"Archive":"Restore";
-        lifecycle.addEventListener("click",()=>openPersonDialog(person,person.status==="active"?"archive":"restore"));
-        actions.append(lifecycle);
+      if(person.kind==="student"&&person.status==="active"){
+        const move=document.createElement("button");move.type="button";move.className="pa-action pa-secondary";move.textContent="Move / place";
+        move.addEventListener("click",()=>{if(standardEnrollmentMode)location.href=schoolLink("school-enrollment.html",person.personId,"move");else void openPersonDetail(person,{focusPlacement:true});});
+        actions.append(move);
       }
       row.append(actions);list.append(row);
     }
@@ -1786,10 +1884,11 @@ get("pa-person-search").addEventListener("change",()=>{after=null;void loadPeopl
 async function submitForm(form,action,details) {
   if(pendingWrite)return null;
   const button=form.querySelector('button[type="submit"]');
-  pendingWrite=true;button.disabled=true;say("Saving within your verified school…");
+  pendingWrite=true;button.disabled=true;form.querySelector("[data-save-error]")?.remove();say("Saving within your verified school…");
   try {
     const result=await perform(action,details);
     form.reset();
+    if(form.id==="pa-add-person"&&requestedKind)form.elements.kind.value=requestedKind;
     say(action==="invite"?"Pending invitation recorded. Access has not been granted.":
       action==="suspend_access"?"School access suspended. Historical academic records were preserved.":
       action==="restore_access"?"School access restored after identity revalidation. Historical records were unchanged.":
@@ -1811,13 +1910,16 @@ async function submitForm(form,action,details) {
       hint.textContent="The invited person's verified email must match. This link is not a public school signup.";
       host.append(title,link,hint);
     }
-    const personWrite=["create_person","update_person","archive_person","restore_person"].includes(action);
-    const refreshes=await Promise.allSettled(personWrite
-      ?[loadPeople(false),loadOverview(),loadAcademics(),loadInvitePeople(),loadMemberships()]
-      :[loadOverview(),...(["activate_linked_staff","suspend_access","restore_access"].includes(action)?[loadAcademics(),loadMemberships()]:[])]);
+    // Refresh the active view only; other tabs fetch current data when opened.
+    // Exact person detail is refreshed by its caller after a successful write.
+    const refreshTask={people:()=>loadPeople(false),overview:loadOverview,access:loadMemberships,
+      invites:loadInvitePeople,classes:()=>Promise.all([loadAcademics(),loadWorkload()]),
+      import:()=>Promise.all([loadAcademics(),loadRosterSourceStatus()])}[activeTab()];
+    const refreshes=await Promise.allSettled(refreshTask?[Promise.resolve().then(refreshTask)]:[]);
     if(refreshes.some(item=>item.status==="rejected"))say("Change saved successfully. Some school data could not refresh; reopen the affected tab or refresh the page.");
     return result;
-  }catch(error){say(error.message||"This change was not saved.");return null;}
+  }catch(error){const message=error.message||"This change was not saved.";say(message);
+    let note=form.querySelector("[data-save-error]");if(!note){note=document.createElement("p");note.dataset.saveError="";note.className="pa-muted";note.setAttribute("role","alert");form.append(note);}note.textContent=message;return null;}
   finally{pendingWrite=false;button.disabled=false;}
 }
 get("pa-add-person").addEventListener("submit",event=>{
@@ -1826,8 +1928,10 @@ get("pa-add-person").addEventListener("submit",event=>{
   void submitForm(event.currentTarget,"create_person",{person:{
     displayName:String(values.get("displayName")||""),kind
   }}).then(result=>{
-    if(result&&kind==="student")
-      say("Student directory record created. Next: use Invitations if this learner needs to sign in, then Classes to enroll the student.");
+    if(result&&kind==="student"){
+      say("Student directory record created. Open the student to place them in a section.");
+      if(result.personId)void openPersonDetail({personId:result.personId,displayName:"New student"});
+    }
   });
 });
 get("pa-create-invite").addEventListener("submit",event=>{

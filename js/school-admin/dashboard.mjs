@@ -70,16 +70,16 @@ function setWorkflow(id,value,noun){
 }
 function applyEnrollmentRoute(scope){
   const standard=scope.current?.enrollmentMode==="canonical";
-  const href=standard?"school-enrollment.html":"people-access.html#classes";
+  const href=standard?"school-enrollment.html":"people-access.html?kind=student#people";
   enrollmentHref=href;
   const workflow=get("adminWorkflowEnrollmentLink"),shortcut=get("adminEnrollmentShortcut");
-  if(workflow){workflow.href=href;workflow.textContent=standard?"Open Enrollment & Registration →":"Manage enrollment relationships →";}
+  if(workflow){workflow.href="people-access.html?kind=student#people";workflow.textContent="Open student directory →";}
   if(shortcut)shortcut.href=href;
   if(get("adminEnrollmentShortcutAction"))get("adminEnrollmentShortcutAction").textContent=standard?"Open Enrollment & Registration →":"Manage enrollment relationships →";
-  if(get("adminWorkflowEnrollmentTitle"))get("adminWorkflowEnrollmentTitle").textContent=standard?"Enrollment & Registration":"Student enrollment";
+  if(get("adminWorkflowEnrollmentTitle"))get("adminWorkflowEnrollmentTitle").textContent="Students";
   if(get("adminWorkflowEnrollmentHelp"))get("adminWorkflowEnrollmentHelp").textContent=standard
-    ?"Register students, confirm official placement and create subject enrollments together."
-    :"Manage reviewed student-to-offering relationships for this school's current enrollment model.";
+    ?"Find a student, move sections, manage access or open official enrollment."
+    :"Find a student and move or place them in the current school.";
 }
 function renderRecommendation({final=false}={}){
   const title=get("adminNextActionTitle"),detail=get("adminNextActionDetail"),link=get("adminNextActionLink"),panel=get("adminNextAction");

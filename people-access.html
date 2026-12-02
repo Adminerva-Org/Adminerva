@@ -23,6 +23,14 @@
     .pa-field{display:block;width:100%;min-height:44px;padding:.65rem .75rem;border:1px solid #94a3b8;border-radius:8px;margin:.3rem 0 1rem;font:inherit}
     .pa-action{min-height:44px;padding:.65rem 1rem;border-radius:8px;background:#155eaa;color:white;border:0;cursor:pointer;font-weight:650}
     .pa-action:disabled{opacity:.55;cursor:wait}
+    .pa-secondary{background:#fff;color:#1e3a5f;border:1px solid #cbd5e1}
+    .pa-person-name{flex:1;min-width:0;overflow-wrap:anywhere}
+    #pa-person-detail-dialog{box-sizing:border-box;max-width:calc(100vw - 1rem);overflow-wrap:anywhere}
+    #pa-person-detail-actions a,#pa-person-detail-actions button{font-size:.875rem;padding:.55rem .8rem}
+    #pa-person-detail-dialog .pa-card{padding:.75rem;margin-top:.65rem!important}
+    #pa-person-detail-dialog .pa-field{margin:.25rem 0 .4rem}
+    #pa-person-detail-dialog .pa-cards{margin-bottom:.5rem}
+    @media(max-width:480px){#pa-person-detail-dialog{padding:.75rem!important}#pa-person-detail-actions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))}#pa-person-detail-actions>*{min-width:0;white-space:normal;text-align:center}#pa-person-detail-dialog .pa-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
     .pa-action:focus-visible,.pa-field:focus-visible{outline:3px solid #38bdf8;outline-offset:2px}
     .pa-muted{color:#475569;font-size:.9rem}
     .pa-tabs{display:flex;gap:.5rem;margin-bottom:1rem;overflow-x:auto}
@@ -38,7 +46,7 @@
 <div id="adminerva-nav" data-module="admin" data-page="people-v4"></div>
 <main class="pa-shell">
   <header class="pa-header">
-    <div><a href="school-admin.html" class="pa-muted">School administration</a><p class="pa-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0e7490">People &amp; Access</p><h1 style="font-weight:800;font-size:clamp(1.5rem,4vw,2rem);margin:.15rem 0">School Directory</h1>
+    <div><a href="school-admin.html" class="pa-muted">School administration</a><p class="pa-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0e7490">School Administration</p><h1 style="font-weight:800;font-size:clamp(1.5rem,4vw,2rem);margin:.15rem 0">School Directory</h1>
     <p class="pa-muted">Manage the school's people, account links, memberships, roles and access relationships. Teaching assignments and official student placement are managed in their operational workspaces.</p>
     </div>
     <div id="school-picker-host" class="av-school-picker" hidden></div>
@@ -51,10 +59,10 @@
   <section id="pa-workspace" hidden aria-label="School people administration">
     <div class="pa-tabs" role="tablist" aria-label="Directory sections">
       <button id="pa-tab-overview" type="button" data-tab="overview" aria-controls="pa-overview" aria-selected="true" role="tab" tabindex="0">Overview</button>
-      <button id="pa-tab-people" type="button" data-tab="people" aria-controls="pa-people" aria-selected="false" role="tab" tabindex="-1">Students &amp; staff</button>
+      <button id="pa-tab-people" type="button" data-tab="people" aria-controls="pa-people" aria-selected="false" role="tab" tabindex="-1">Directory</button>
       <button id="pa-tab-import" type="button" data-tab="import" aria-controls="pa-import" aria-selected="false" role="tab" tabindex="-1">Roster import</button>
       <button id="pa-tab-invites" type="button" data-tab="invites" aria-controls="pa-invites" aria-selected="false" role="tab" tabindex="-1">Invitations</button>
-      <button id="pa-tab-classes" type="button" data-tab="classes" aria-controls="pa-classes" aria-selected="false" role="tab" tabindex="-1">Legacy class relationships</button>
+      <button id="pa-tab-classes" type="button" data-tab="classes" aria-controls="pa-classes" aria-selected="false" role="tab" tabindex="-1">Compatibility tools</button>
       <button id="pa-tab-access" type="button" data-tab="access" aria-controls="pa-access" aria-selected="false" role="tab" tabindex="-1">Roles &amp; access</button>
     </div>
     <section id="pa-overview" class="pa-card" role="tabpanel" aria-labelledby="pa-tab-overview" tabindex="0">
@@ -130,7 +138,7 @@
     </section>
     <section id="pa-people" role="tabpanel" aria-labelledby="pa-tab-people" tabindex="0" hidden>
       <div class="pa-layout">
-        <div class="pa-card"><h2 style="font-weight:750;font-size:1.2rem">People</h2><p class="pa-muted">School-specific identity records, separate from accounts and enrollment.</p>
+        <div class="pa-card"><h2 id="pa-directory-title" style="font-weight:750;font-size:1.2rem">Students &amp; staff</h2>
           <form id="pa-person-search" style="display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(120px,.45fr));gap:.5rem;align-items:end;margin:.75rem 0 1rem">
             <label>Find students or staff<input id="pa-person-query" name="query" class="pa-field" style="margin-bottom:0" maxlength="80" placeholder="Name, student number, email or record ID"></label>
             <label>Type<select name="kind" class="pa-field" style="margin-bottom:0"><option value="all">All people</option><option value="student">Students</option><option value="staff">Staff</option></select></label>
@@ -158,13 +166,22 @@
             <div><h2 id="pa-person-detail-title" style="font-size:1.25rem;font-weight:800">Person details</h2><p id="pa-person-detail-meta" class="pa-muted"></p></div>
             <button id="pa-person-detail-close" type="button" class="pa-action" style="background:#475569">Close</button>
           </div>
+          <p id="pa-person-detail-notice" class="pa-muted" role="status" aria-live="polite"></p>
+          <div id="pa-person-detail-body" hidden>
           <div class="pa-cards" style="margin-top:1rem">
             <div class="pa-card"><span class="pa-muted">School access</span><strong id="pa-person-detail-access">—</strong></div>
-            <div class="pa-card"><span class="pa-muted">Academic relationships</span><strong id="pa-person-detail-relationships">—</strong></div>
+            <div class="pa-card"><span class="pa-muted">Active classes</span><strong id="pa-person-detail-relationships">—</strong></div>
           </div>
-          <section id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Section placement &amp; class roster</h3>
-            <p class="pa-muted">Assign this existing student to an active section and academic period. The section's active subject rosters update together; the account and earlier work are preserved.</p>
+          <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
+            <button id="pa-person-detail-edit" type="button" class="pa-action pa-secondary">Edit profile</button>
+            <a id="pa-person-detail-invite-action" class="pa-action" href="people-access.html#invites" hidden>Create invitation</a>
+            <a id="pa-person-detail-classes-action" class="pa-action" href="school-classes.html" hidden>Teaching &amp; classes</a>
+            <a id="pa-person-detail-move-action" class="pa-action" href="school-enrollment.html" hidden>Move / place student</a>
+            <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
+            <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
+          </div>
+          <details id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
+            <summary style="font-weight:750;cursor:pointer">Move / place student</summary>
             <section id="pa-detail-current-placement" style="margin-top:.75rem;padding:.8rem;border:1px solid #cbd5e1;border-radius:12px" hidden>
               <strong>Current placement</strong>
               <p id="pa-detail-current-placement-summary" class="pa-muted" style="margin-top:.35rem"></p>
@@ -172,7 +189,7 @@
                 <input id="pa-detail-placement-end-reason" class="pa-field" minlength="12" maxlength="500" placeholder="Explain why this current placement should end">
               </label>
               <button id="pa-detail-placement-end" type="button" class="pa-action" style="margin-top:.65rem;background:#9a3412">End current placement</button>
-              <p class="pa-muted" style="margin-top:.4rem">Ending a pre-canonical placement preserves its enrollment history. You can assign a new section afterward.</p>
+              <p id="pa-detail-placement-end-note" class="pa-muted" style="margin-top:.4rem">End placement only for a reviewed reconciliation, not an ordinary section move.</p>
             </section>
             <form id="pa-detail-placement-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <input name="personId" type="hidden">
@@ -180,20 +197,15 @@
               <label>Academic period<select class="pa-field" name="termId" required></select></label>
               <label>Section<select class="pa-field" name="sectionId" required></select></label>
               <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
+              <details id="pa-detail-placement-return-wrap" hidden><summary class="pa-muted">Returning to a previous section?</summary><label class="pa-muted"><input name="allowReturn" type="checkbox"> Restore eligible enrollments ended by a section move.</label></details>
               <label>Reason<input class="pa-field" name="reason" minlength="12" maxlength="140" required placeholder="Newly accepted student assigned to an existing section"></label>
               <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
               <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
             </form>
-          </section>
-          <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
-            <button type="button" class="pa-action" data-pa-open-tab="access">Roles &amp; access</button>
-            <button type="button" class="pa-action" data-pa-open-tab="invites" style="background:#475569">Invitations</button>
-            <button id="pa-person-detail-classes-action" type="button" class="pa-action" data-pa-open-tab="classes" style="background:#0f766e">Teaching &amp; classes</button>
-            <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
-            <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
-          </div>
-          <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Student account recovery</h3>
+          </details>
+          <details id="pa-account-lifecycle" class="pa-card" hidden><summary style="font-weight:750;cursor:pointer">Account &amp; record status</summary><div style="display:flex;gap:.5rem;flex-wrap:wrap"><button id="pa-person-detail-access-action" type="button" class="pa-action" hidden></button><button id="pa-person-detail-lifecycle" type="button" class="pa-action" hidden></button></div><p class="pa-muted" style="margin-top:.5rem">These actions preserve the student or staff record and academic history.</p></details>
+          <details id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
+            <summary style="font-weight:750;cursor:pointer">Recover student account</summary>
             <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
             <form id="pa-account-recovery-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <input name="personId" type="hidden">
@@ -206,9 +218,9 @@
               <button id="pa-account-recovery-confirm" type="submit" class="pa-action" style="background:#9a3412" disabled>Recover student account</button>
               <p class="pa-muted">Automatic recovery stops if the duplicate record already has an official registration, active class enrollment, grades, submissions, evidence, repository configuration, Class Record grades or private assessment history. Those cases require reviewed manual reconciliation.</p>
             </form>
-          </section>
-          <section id="pa-legacy-identity-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Legacy identity reconciliation</h3>
+          </details>
+          <details id="pa-legacy-identity-card" class="pa-card" style="margin-top:1rem" hidden>
+            <summary style="font-weight:750;cursor:pointer">Advanced: legacy identity reconciliation</summary>
             <p class="pa-muted">Use only when this canonical student is correct but older compatibility assignments cannot locate the historical student record. Search and select all verified records belonging to this learner, including existing club access. This does not change enrollment, grades, submissions, Studio work or the student's current login.</p>
             <form id="pa-legacy-identity-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <input name="personId" type="hidden">
@@ -221,10 +233,11 @@
               <button id="pa-legacy-identity-link" type="submit" class="pa-action" style="background:#9a3412" disabled>Link selected legacy records</button>
               <p class="pa-muted">Adminerva will never auto-link a candidate by name alone. A legacy record already linked to another canonical person is blocked.</p>
             </form>
-          </section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Invitations</h3><div id="pa-person-detail-invites"></div></section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Enrollments / teaching assignments</h3><div id="pa-person-detail-links"></div></section>
-          <section class="pa-card" style="margin-top:1rem"><h3 style="font-weight:750">Recent audit history</h3><div id="pa-person-detail-audit"></div></section>
+          </details>
+          <details id="pa-person-classes-details" class="pa-card" style="margin-top:1rem"><summary id="pa-person-classes-summary" style="font-weight:750;cursor:pointer">Classes &amp; assignments</summary><div id="pa-person-detail-links"></div></details>
+          <details class="pa-card" style="margin-top:1rem"><summary style="font-weight:750;cursor:pointer">Invitations</summary><div id="pa-person-detail-invites"></div></details>
+          <details class="pa-card" style="margin-top:1rem"><summary style="font-weight:750;cursor:pointer">Recent audit history</summary><div id="pa-person-detail-audit"></div></details>
+          </div>
         </div>
       </dialog>
       <dialog id="pa-invitation-lifecycle-dialog" aria-labelledby="pa-invitation-lifecycle-title" style="width:min(500px,calc(100vw - 1rem));border:0;border-radius:14px;padding:1.3rem">
@@ -498,7 +511,7 @@
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=81fe3db0a85c"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261203-admin-ux1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

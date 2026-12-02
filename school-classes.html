@@ -12,6 +12,19 @@
   <link rel="stylesheet" href="css/school-admin-workflow.css?v=20261121-admin-flow1">
 <link rel="stylesheet" href="css/workspace-landmarks.css?v=20261201-admin-compact1">
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
+  <style>
+    [hidden]{display:none!important}
+    #csTeacherBatchDialog,#csAdviserDialog,#csSectionRosterDialog,#csReasonDialog{width:min(42rem,calc(100% - 1rem));max-width:calc(100% - 1rem);max-height:90dvh;overflow:auto}
+    #csSectionRosterList{max-height:min(48dvh,24rem);overflow:auto;overscroll-behavior:contain}
+    #csTeacherBatchDialog button,#csTeacherBatchDialog select,#csTeacherBatchDialog input:not([type=checkbox]),#csAdviserDialog button,#csAdviserDialog select,#csAdviserDialog input,#csSectionRosterDialog button,#csSectionRosterDialog select,#csSectionRosterDialog input:not([type=checkbox]){min-height:44px}
+    #csSectionRosterList a{min-width:0;overflow-wrap:anywhere}
+    #csWorkspaceGrid[data-detail-open="false"]{grid-template-columns:minmax(0,1fr)}
+    #csWorkspaceGrid[data-detail-open="false"] #csDetailPanel{display:none}
+    #csList summary{cursor:pointer;min-height:44px;align-content:center;overflow-wrap:anywhere}
+    #csDetailPanel summary{cursor:pointer;min-height:44px;align-content:center}
+    #csSectionRosterDialog summary{cursor:pointer;min-height:44px;align-content:center}
+    @media(max-width:480px){#csSectionRosterDialog{max-height:94dvh}#csSectionRosterList{max-height:36dvh}#csSectionRosterDialog .cs-roster-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto}#csSectionRosterDialog .cs-roster-toolbar label{grid-column:1/-1}#csSectionRosterDialog .cs-roster-toolbar button{width:100%}}
+  </style>
 </head>
 <body data-workspace-experience-role="admin" id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="classes-scheduling"></div>
@@ -21,20 +34,20 @@
       <div data-workspace-landmark="schedule">
         <p class="text-xs uppercase tracking-widest font-bold text-cyan-300">School Administration</p>
         <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Classes &amp; Scheduling</h1>
-        <p class="text-sm text-slate-200 mt-2 max-w-3xl">Class offerings, teacher assignments, schedules and rosters. People &amp; Access owns identities; Enrollment owns student placement.</p>
+        
       </div>
       <div id="csSchoolSwitcher" hidden class="w-full lg:w-auto lg:min-w-[260px]"></div>
     </div>
   </header>
 
-  <section class="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Scheduling summary">
+  <details class="rounded-xl border border-slate-200 bg-white px-3 py-1"><summary class="cursor-pointer py-2 text-sm font-bold">School-wide summary</summary><section class="grid grid-cols-2 lg:grid-cols-4 gap-2 pb-2" aria-label="Scheduling summary">
     <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Active classes</p><strong id="csClassCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
     <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Unstaffed</p><strong id="csUnstaffedCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
     <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Teachers</p><strong id="csTeacherCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
     <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Scheduled classes</p><strong id="csScheduledCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
-  </section>
+  </section></details>
 
-  <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4 sm:p-5">
+  <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-3 sm:p-4">
     <div class="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4">
       <div class="flex flex-wrap gap-2" role="tablist" aria-label="Class scheduling views">
         <button type="button" data-cs-view="classes" class="cs-view rounded-lg bg-blue-600 text-white px-4 py-2.5 text-sm font-extrabold">Classes</button>
@@ -49,32 +62,32 @@
       </div>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
+      <label class="flex items-center gap-2 text-sm font-bold"><input id="csAttentionOnly" type="checkbox" class="w-4 h-4"> Needs attention</label>
       <p id="csStatus" class="text-sm text-slate-600" role="status" aria-live="polite">Loading classes and teaching assignments…</p>
       <div class="flex flex-wrap gap-2">
         <a href="school-academic-configuration.html" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Create classes</a>
         <a href="school-enrollment.html" id="csEnrollmentLink" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Student placement</a>
+        <button id="csPopulationLoad" type="button" hidden class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Compare populations</button>
         <button id="csRefresh" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Refresh</button>
       </div>
     </div>
   </section>
 
-  <div class="grid xl:grid-cols-[minmax(0,1.45fr)_minmax(330px,.8fr)] gap-5 items-start">
+  <div id="csWorkspaceGrid" data-detail-open="false" class="grid xl:grid-cols-[minmax(0,1.45fr)_minmax(330px,.8fr)] gap-4 items-start">
     <section class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
       <div class="border-b border-slate-200 p-4 sm:p-5">
-        <p id="csViewEyebrow" class="text-xs uppercase tracking-wider font-bold text-blue-700">Class offerings</p>
-        <h2 id="csViewTitle" class="text-xl font-extrabold mt-1">Classes</h2>
-        <p id="csViewHelp" class="text-sm text-slate-600 mt-1">Each row is one subject taught to one section in one academic period.</p>
+        <h2 id="csViewTitle" class="text-lg font-extrabold">Classes</h2>
+        <p id="csViewEyebrow" hidden></p><p id="csViewHelp" hidden></p>
       </div>
       <div id="csList" class="p-4 sm:p-5"></div>
     </section>
 
     <aside id="csDetailPanel" class="rounded-2xl border border-slate-200 bg-white shadow-sm xl:sticky xl:top-20 overflow-hidden scroll-mt-24">
       <div class="bg-slate-50 border-b border-slate-200 p-4 sm:p-5">
-        <p class="text-xs uppercase tracking-wider font-bold text-slate-500">Selected class</p>
-        <h2 id="csDetailTitle" class="text-xl font-extrabold mt-1">Choose a class</h2>
+        <div class="flex items-start justify-between gap-2"><h2 id="csDetailTitle" class="text-lg font-extrabold break-words min-w-0">Choose a class</h2><button id="csDetailClose" type="button" class="shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold">Close</button></div>
         <p id="csDetailMeta" class="text-sm text-slate-600 mt-1">Open a class to manage its teachers and inspect its roster.</p>
       </div>
-      <div id="csDetailEmpty" class="p-5 text-sm text-slate-600">Teaching load and section handling are derived from active class assignments. There is no separate load record to maintain.</div>
+      <div id="csDetailEmpty" class="p-4 text-sm text-slate-600"><p id="csDetailLoadMessage" role="status">Loading class roster…</p><button id="csDetailRetry" hidden type="button" class="mt-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Retry</button></div>
       <div id="csDetail" hidden class="p-4 sm:p-5 space-y-5">
         <div class="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Selected class controls">
           <button type="button" data-cs-detail-tab="team" class="rounded-lg bg-slate-900 text-white px-3 py-2 text-sm font-extrabold whitespace-nowrap" aria-selected="true">Teaching team</button>
@@ -82,17 +95,7 @@
           <button type="button" data-cs-detail-tab="roster" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold whitespace-nowrap" aria-selected="false">Roster</button>
         </div>
         <div data-cs-detail-panel="team" class="space-y-5">
-        <section class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-          <div><p class="text-xs uppercase tracking-wider font-bold text-emerald-800">Section responsibility</p><h3 class="font-extrabold text-emerald-950 mt-1">Adviser / Homeroom</h3><p class="text-xs text-emerald-900 mt-1">Separate from subject teaching. This assignment applies to the selected section for the school year, not to every subject taught in it.</p></div>
-          <p id="csAdviserCurrent" class="text-sm font-bold text-emerald-950 mt-3">No adviser assigned.</p>
-          <form id="csAdviserForm" class="grid gap-2 mt-3">
-            <select id="csAdviserTeacher" class="w-full rounded-lg border border-emerald-300 bg-white px-3 py-2.5 text-sm" required></select>
-            <div class="grid sm:grid-cols-2 gap-2">
-              <button type="submit" class="rounded-lg bg-emerald-700 text-white px-3 py-2.5 text-sm font-extrabold">Set adviser</button>
-              <button id="csAdviserRemove" type="button" class="rounded-lg border border-emerald-300 bg-white text-emerald-900 px-3 py-2.5 text-sm font-bold">Remove adviser</button>
-            </div>
-          </form>
-        </section>
+        <div class="flex flex-wrap items-center justify-between gap-2"><p id="csAdviserCurrent" class="text-xs text-slate-600"></p><button id="csAdviserOpen" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Manage adviser</button></div>
         <section>
           <div class="flex items-center justify-between gap-3"><h3 class="font-extrabold">Subject teachers</h3><span id="csStaffCount" class="text-xs text-slate-500"></span></div>
           <div id="csStaffList" class="mt-2 space-y-2"></div>
@@ -102,13 +105,14 @@
           <select id="csAssignTeacher" class="w-full rounded-lg border border-blue-300 bg-white px-3 py-2.5 text-sm" required></select>
           <button type="submit" class="w-full rounded-lg bg-blue-700 text-white px-4 py-2.5 text-sm font-extrabold">Add to class</button>
         </form>
-        <form id="csHandoverForm" class="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3">
-          <div><h3 class="font-extrabold text-amber-950">Teacher handover</h3><p class="text-xs text-amber-900 mt-1">Ends the outgoing assignment, transfers only assessments that teacher currently reviews, and transfers Primary Teacher leadership only when the outgoing teacher is the class lead.</p></div>
+        <details id="csHandoverDetails" class="rounded-xl border border-slate-200 p-3"><summary class="text-sm font-bold">Transfer teaching responsibility</summary>
+        <form id="csHandoverForm" class="space-y-3">
+          <p class="text-xs text-slate-600">Reassigns the outgoing teacher’s active responsibility and assessment-review ownership. Existing work is retained.</p>
           <select id="csHandoverFrom" class="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm" required></select>
           <select id="csHandoverTo" class="w-full rounded-lg border border-amber-300 bg-white px-3 py-2.5 text-sm" required></select>
           <textarea id="csHandoverReason" rows="2" maxlength="500" class="w-full rounded-lg border border-amber-300 bg-white p-3 text-sm" placeholder="Reason for teacher change (at least 12 characters)" required></textarea>
           <button type="submit" class="w-full rounded-lg bg-amber-700 text-white px-4 py-2.5 text-sm font-extrabold">Handover responsibility</button>
-        </form>
+        </form></details>
         </div>
         <section data-cs-detail-panel="schedule" class="rounded-xl border border-violet-200 bg-violet-50 p-4">
           <div class="flex items-start justify-between gap-3">
@@ -132,8 +136,7 @@
           <p id="csScheduleStatus" class="text-xs text-violet-900 mt-2" role="status"></p>
         </section>
         <div data-cs-detail-panel="roster" class="space-y-5" hidden>
-        <section class="rounded-xl border border-cyan-200 bg-cyan-50 p-4">
-          <div><p class="text-xs uppercase tracking-wider font-bold text-cyan-800">Roster authority</p><h3 class="font-extrabold text-cyan-950 mt-1">Roster source</h3><p class="text-xs text-cyan-900 mt-1">Normal classes should follow official section placement. Selective mode is reserved for electives, irregular learners, and intentional exceptions.</p></div>
+        <details id="csRosterSourceDetails" class="rounded-xl border border-slate-200 p-3"><summary class="text-sm font-bold">Roster source &amp; synchronization</summary>
           <p id="csRosterModeCurrent" class="text-sm font-bold text-cyan-950 mt-3"></p>
           <form id="csRosterModeForm" class="grid gap-2 mt-3">
             <select id="csRosterMode" class="w-full rounded-lg border border-cyan-300 bg-white px-3 py-2.5 text-sm" required>
@@ -143,8 +146,8 @@
             <textarea id="csRosterModeReason" rows="2" minlength="12" maxlength="500" class="w-full rounded-lg border border-cyan-300 bg-white p-3 text-sm" placeholder="Reason for roster-source change or synchronization" required></textarea>
             <button id="csRosterModeSave" type="submit" class="w-full rounded-lg bg-cyan-800 text-white px-4 py-2.5 text-sm font-extrabold">Apply roster source</button>
           </form>
-          <p id="csRosterModeHelp" class="text-xs text-cyan-900 mt-2"></p>
-        </section>
+          <p id="csRosterModeHelp" class="text-xs text-slate-600 mt-2"></p>
+        </details>
         <section>
           <div class="flex items-center justify-between gap-3"><h3 class="font-extrabold">Students</h3><span id="csStudentCount" class="text-xs text-slate-500"></span></div>
           <p id="csRosterAuthorityHelp" class="text-xs text-slate-500 mt-1">Roster is read-only here. Change official placement through Enrollment.</p>
@@ -168,6 +171,61 @@
     </aside>
   </div>
 </main>
+<dialog id="csTeacherBatchDialog" aria-labelledby="csTeacherBatchTitle" class="rounded-2xl p-0 backdrop:bg-slate-900/50">
+  <div class="p-4 sm:p-5 bg-white">
+    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><h2 id="csTeacherBatchTitle" class="font-extrabold text-lg break-words">Assign classes</h2><p id="csTeacherBatchName" class="text-sm text-slate-600 break-words"></p></div><button id="csTeacherBatchClose" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold">Close</button></div>
+    <form id="csTeacherBatchForm" class="grid gap-3 mt-3">
+      <label class="text-sm font-bold">Academic period<select id="csTeacherBatchPeriod" required class="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"></select></label>
+      <label class="text-sm font-bold">Find classes<input id="csTeacherBatchSearch" type="search" placeholder="Subject or section" class="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"></label>
+      <div class="flex flex-wrap gap-2 items-center justify-between"><span id="csTeacherBatchCount" class="text-xs font-bold"></span><button id="csTeacherBatchSelect" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold">Select visible</button><button id="csTeacherBatchClear" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold">Clear</button></div>
+      <div id="csTeacherBatchList" class="divide-y border rounded-lg max-h-[36dvh] overflow-auto"></div>
+      <div id="csTeacherBatchCommit" hidden class="grid gap-2"><label class="text-sm font-bold">Reason<input id="csTeacherBatchReason" required minlength="12" maxlength="140" value="Teaching assignments updated" class="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"></label><p class="text-xs text-slate-600">Existing teachers and assessment reviewers stay assigned. Schedule conflicts block the affected section batch.</p><button id="csTeacherBatchSave" class="rounded-lg bg-blue-700 text-white p-3 font-bold text-sm" type="submit" disabled>Assign selected classes</button></div>
+    </form>
+    <p id="csTeacherBatchStatus" role="status" class="text-sm mt-3 break-words" aria-live="polite"></p><div id="csTeacherBatchResults" class="mt-2 text-sm space-y-1"></div>
+  </div>
+</dialog>
+<dialog id="csAdviserDialog" aria-labelledby="csAdviserTitle" class="rounded-2xl p-0 w-[min(480px,calc(100%-1rem))] max-h-[90dvh] backdrop:bg-slate-900/50">
+  <div class="p-4 sm:p-5 bg-white rounded-2xl">
+    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><h2 id="csAdviserTitle" class="font-extrabold text-lg">Section adviser</h2><p id="csAdviserContext" class="text-sm text-slate-600 break-words"></p></div><button id="csAdviserClose" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Close</button></div>
+    <p id="csAdviserStatus" role="status" aria-live="polite" class="mt-3 text-sm break-words"></p>
+    <form id="csAdviserForm" hidden class="grid gap-3 mt-3">
+      <p id="csAdviserAssigned" class="text-sm font-bold"></p>
+      <label class="text-sm font-bold">Adviser<select id="csAdviserTeacher" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm" required></select></label>
+      <label class="text-sm font-bold">Reason<input id="csAdviserReason" required minlength="12" maxlength="140" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"></label>
+      <div class="flex flex-wrap gap-2"><button id="csAdviserSave" type="submit" class="rounded-lg bg-blue-700 text-white px-3 py-2.5 text-sm font-bold">Save adviser</button><button id="csAdviserRemove" type="button" class="rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-bold">Remove adviser</button></div>
+    </form>
+    <button id="csAdviserRetry" type="button" hidden class="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Refresh</button>
+  </div>
+</dialog>
+<dialog id="csSectionRosterDialog" aria-labelledby="csSectionRosterTitle" class="rounded-2xl p-0 w-[min(880px,calc(100%-1rem))] max-h-[90dvh] backdrop:bg-slate-900/50">
+  <div class="bg-white rounded-2xl p-4 sm:p-5">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0"><h2 id="csSectionRosterTitle" class="text-lg font-extrabold">Section roster</h2><p id="csSectionRosterMeta" class="text-sm text-slate-600 mt-1"></p></div>
+      <button id="csSectionRosterClose" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Close</button>
+    </div>
+    <label id="csSectionRosterPeriodWrap" class="block text-sm font-bold mt-3">Academic period<select id="csSectionRosterPeriod" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></select></label>
+    <p id="csSectionRosterStatus" class="mt-3 text-sm text-slate-700 break-words" role="status" aria-live="polite"></p>
+    <div id="csSectionRosterContent" hidden>
+      <div class="cs-roster-toolbar flex flex-wrap gap-2 items-end mt-3">
+        <label class="flex-1 min-w-[120px] text-sm font-bold">Find student<input id="csSectionRosterSearch" type="search" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Name or student number"></label>
+        <button id="csSectionSelectMode" type="button" class="rounded-lg bg-blue-700 text-white px-3 py-2 text-sm font-bold">Move students</button>
+        <button id="csSectionRosterRefresh" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Refresh</button>
+      </div>
+      <div id="csSectionSelectionTools" hidden class="flex flex-wrap items-center justify-between gap-2 mt-2"><button id="csSectionRosterSelect" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Select visible (up to 20)</button><button id="csSectionRosterClear" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Clear</button></div>
+      <p id="csSectionRosterCount" class="mt-2 text-xs font-bold text-slate-600"></p>
+      <div id="csSectionRosterList" class="mt-2 divide-y divide-slate-200 border rounded-xl max-h-[38dvh] overflow-y-auto"></div>
+      <form id="csSectionMoveForm" hidden class="mt-3 grid gap-2 rounded-xl border border-slate-200 p-3">
+        <div class="flex items-center justify-between gap-2"><label for="csSectionMoveTarget" class="text-sm font-bold">Destination section</label><button id="csSectionPopulationLoad" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Compare populations</button></div><label class="block"><select aria-label="Destination section" id="csSectionMoveTarget" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></select></label>
+        <label class="text-sm font-bold">Reason<input id="csSectionMoveReason" required minlength="12" maxlength="140" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
+        <details id="csSectionMoveReturnWrap" hidden><summary class="text-sm font-bold">Returning to a previous section?</summary><label class="text-xs text-slate-700"><input id="csSectionMoveReturn" type="checkbox"> Restore only eligible unchanged placements ended by a verified section transfer.</label></details>
+        <p id="csSectionMovePreview" class="text-xs text-slate-700">Select students and a destination.</p>
+        <button id="csSectionMoveSubmit" type="submit" class="rounded-lg bg-blue-700 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-50" disabled>Move selected students</button>
+      </form>
+    </div>
+    <div id="csSectionMoveResults" class="mt-3 space-y-1 break-words" aria-live="polite"></div>
+    <button id="csSectionRosterRetry" type="button" hidden class="mt-3 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Retry roster</button>
+  </div>
+</dialog>
 <dialog id="csReasonDialog" class="rounded-2xl p-0 w-[min(560px,calc(100%-1rem))] max-h-[90dvh] backdrop:bg-slate-900/50">
   <form id="csReasonForm" class="bg-white rounded-2xl p-4 sm:p-5">
     <div class="flex items-start justify-between gap-3">
@@ -193,7 +251,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261121-teaching-team1"></script>
+<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-population-return2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

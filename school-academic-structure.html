@@ -127,6 +127,7 @@
           <label class="text-sm font-bold">Program / division<select name="sectionProgramId" class="as-input mt-1"></select></label>
           <label class="text-sm font-bold">Grade / school level<select name="gradeLevel" class="as-input mt-1"></select></label>
         </div>
+        <label class="text-sm font-bold">Planned student capacity (optional)<input name="plannedCapacity" type="number" min="1" max="1000" step="1" class="as-input mt-1" placeholder="Not set"><span class="as-muted block mt-1">Planning target only; does not block enrollment or transfers.</span></label>
         <label id="as-pathway-wrap" class="text-sm font-bold" hidden>Track / Strand / Pathway
           <input name="pathway" maxlength="80" class="as-input mt-1" placeholder="e.g. ICT, STEM, HUMSS, ABM, TVL-ICT">
           <span class="as-muted block mt-1">Available only for Senior High School sections.</span>
@@ -142,7 +143,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/academic-structure.mjs?v=20261121-pr215-merge1"></script>
+<script type="module" src="js/school-admin/academic-structure.mjs?v=20261203-capacity1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

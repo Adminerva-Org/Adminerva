@@ -54,6 +54,7 @@
   </section>
 
   <p id="en-status" class="en-muted" role="status" aria-live="polite">Checking school enrollment access…</p>
+    <a id="en-compatibility-directory" href="people-access.html?kind=student#people" class="en-btn secondary" hidden>Open student directory</a>
 
   <section id="en-workspace" hidden class="space-y-4">
     <div class="en-grid">
@@ -285,6 +286,7 @@
           <select name="sectionId" class="en-input mt-1"></select>
         </label>
         <p id="en-registration-change-preview" class="en-muted mt-2">Choose a new section to preview its automatic class roster.</p>
+        <details class="mt-2"><summary class="text-sm font-bold cursor-pointer">Returning to the previous section?</summary><label class="en-muted"><input type="checkbox" name="allowReturn"> Restore only an unchanged placement ended by the immediately preceding verified section move.</label></details>
       </section>
       <section id="en-registration-end-type" class="en-summary mt-4" hidden>
         <label class="text-sm font-bold">Registration end type
@@ -403,7 +405,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261121-recovery-reconcile2"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261203-return1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

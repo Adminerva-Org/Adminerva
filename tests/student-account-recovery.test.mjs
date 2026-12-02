@@ -84,7 +84,7 @@ test("blocked recovery deep-links the exact replacement person into enrollment r
 });
 
 
-test("People & Access can safely end a compatibility placement before reassignment",async()=>{
+test("People & Access moves compatibility placement atomically and retains explicit reconciliation",async()=>{
   const [html,ui,academics]=await Promise.all([
     readFile(new URL("../people-access.html",import.meta.url),"utf8"),
     readFile(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8"),
@@ -98,7 +98,10 @@ test("People & Access can safely end a compatibility placement before reassignme
   assert.match(ui,/activeLegacyEnrollments/);
   assert.match(ui,/people-access\.html\?personId=/);
   assert.match(ui,/Current placement could not be verified\. Placement changes are disabled/);
-  assert.match(ui,/End the current placement before assigning the student to another section/);
+  assert.match(ui,/move_student_section_placement/);
+  assert.match(ui,/Existing non-selective class enrollments will end only if the new placement succeeds/);
+  assert.match(academics,/input\.action==="move_student_section_placement"/);
+  assert.match(academics,/student_section_placement_moved/);
   assert.match(academics,/input\.action==="review_student_section_placement"/);
   assert.match(academics,/input\.action==="end_student_section_placement"/);
   assert.match(academics,/student_section_placement_ended/);
