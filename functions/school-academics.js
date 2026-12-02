@@ -126,7 +126,7 @@ function teachingLead(configured,teacherUids){
   primaryNeedsReview:ids.length>0||Boolean(configuredUid)};
 }
 /** Pure compatibility placement plan: never touch selective classes or another period. */
-function planCompatibilitySectionMove({schoolId,personId,sourceSectionId,sectionId,yearId,termId,programId,enrollments,offerings,expected}){
+function planCompatibilitySectionMove({schoolId,personId,sourceSectionId,sectionId,yearId,termId,programId,enrollments,offerings,expected,allowReturn=false}){
  const matchesPeriod=row=>row.yearId===yearId&&row.termId===termId;
  const byId=new Map(offerings.map(doc=>[doc.id,doc]));
  const active=enrollments.filter(doc=>doc.data().status==="active"&&matchesPeriod(doc.data()));
@@ -149,13 +149,24 @@ function planCompatibilitySectionMove({schoolId,personId,sourceSectionId,section
   row.sectionId===sectionId&&matchesPeriod(row)&&row.programId===programId&&row.rosterMode!=="selective";});
  if(!targets.length||targets.length>60)deny("failed-precondition","Choose a section with 1–60 active non-selective classes.");
  const existing=new Map(enrollments.map(doc=>[doc.id,doc]));
- const creates=targets.map(offering=>{
-  const key=rowKey(personId,offering.id);
-  if(existing.has(key)||enrollments.some(doc=>doc.data().offeringId===offering.id))
+ const creates=[],restores=[];
+ for(const offering of targets){
+  const key=rowKey(personId,offering.id),matches=enrollments.filter(doc=>doc.data().offeringId===offering.id);
+  const prior=existing.get(key),row=prior?.data(),course=offering.data();
+  if(!prior&&!matches.length){creates.push({key,offering});continue;}
+  // Only a record ended by the immediately preceding audited move lifecycle
+  // is restorable. Manual withdrawal, reconciliation, selective or official
+  // history, alternate document keys and later revisions are never reopened.
+  if(!allowReturn||!prior||matches.length!==1||matches[0].id!==key||row.status!=="ended"||
+     row.schoolId!==schoolId||row.personId!==personId||row.offeringId!==offering.id||
+     row.registrationId||row.sectionId!==sectionId||!matchesPeriod(row)||row.programId!==programId||
+     row.subjectId!==course.subjectId||row.reconciliationType!=="compatibility_section_move"||
+     row.endedByReconciliation!==true||!Number.isSafeInteger(row.sectionMoveEndedRevision)||
+     row.sectionMoveEndedRevision!==Number(row.revision))
    deny("failed-precondition","The destination contains existing enrollment history. Review restoration before moving.");
-  return {key,offering};
- });
- return {source,creates};
+  restores.push({key,offering,prior});
+ }
+ return {source,creates,restores};
 }
 
 function createSchoolAcademicsService({db}) {
@@ -1422,7 +1433,7 @@ function createSchoolAcademicsService({db}) {
      tx.get(schoolRoot.doc("academic_years/"+yearId)),tx.get(schoolRoot.doc("terms/"+termId)),
      tx.get(db.collection(base+"student_registrations").where("personId","==",personId).limit(51)),
      tx.get(db.collection(base+"enrollments").where("personId","==",personId).limit(251)),
-     tx.get(db.collection(base+"course_offerings").limit(251))
+     tx.get(db.collection(base+"course_offerings").where("termId","==",termId).limit(1001))
     ]);
     if(!school.exists||(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
      deny("failed-precondition","This school now uses official registration. Reopen Enrollment.");
@@ -1435,24 +1446,27 @@ function createSchoolAcademicsService({db}) {
        term.data().yearId!==yearId||!sourceSection.data().gradeLevel||
        String(sourceSection.data().gradeLevel)!==String(targetSection.data().gradeLevel))
      deny("failed-precondition","Choose another section in the same grade, program and period.");
-    if(registrations.size===51||enrollments.size===251||offerings.size===251)
+    if(registrations.size===51||enrollments.size===251||offerings.size===1001)
      deny("resource-exhausted","The placement review exceeds the bounded transaction size.");
     if(registrations.docs.some(doc=>doc.data().schoolId===ctx.schoolId&&(doc.data().status||"active")==="active"))
      deny("failed-precondition","An active official registration exists. Use Enrollment.");
     const plan=planCompatibilitySectionMove({schoolId:ctx.schoolId,personId,sourceSectionId,sectionId,yearId,termId,programId,
-      enrollments:enrollments.docs,offerings:offerings.docs,expected});
+      enrollments:enrollments.docs,offerings:offerings.docs,expected,allowReturn:input.allowReturn===true});
     const now=FieldValue.serverTimestamp();
     for(const doc of plan.source)tx.update(doc.ref,{status:"ended",endedByUid:uid,endedAt:now,endReason:reason,
-      revision:(Number(doc.data().revision)||1)+1,endedByReconciliation:true,reconciliationType:"compatibility_section_move"});
+      revision:(Number(doc.data().revision)||1)+1,sectionMoveEndedRevision:(Number(doc.data().revision)||1)+1,
+      endedByReconciliation:true,reconciliationType:"compatibility_section_move"});
     for(const {key,offering} of plan.creates){
      const row=offering.data();
      tx.create(schoolRoot.doc("enrollments/"+key),{schoolId:ctx.schoolId,personId,offeringId:offering.id,
       programId,yearId,termId,sectionId,subjectId:row.subjectId,
       status:"active",revision:1,createdByUid:uid,createdAt:now});
     }
+    for(const {prior} of plan.restores)tx.update(prior.ref,{status:"active",restoredAt:now,restoredByUid:uid,restoreReason:reason,
+      revision:Number(prior.data().revision)+1});
     tx.create(auditRef,audit("student_section_placement_moved",{personId,sourceSectionId,sectionId,yearId,termId,reason,
-     endedEnrollmentIds:plan.source.map(doc=>doc.id),createdEnrollmentIds:plan.creates.map(row=>row.key)}));
-    result={personId,sectionId,created:plan.creates.length,ended:plan.source.length,alreadyActive:0};
+     endedEnrollmentIds:plan.source.map(doc=>doc.id),createdEnrollmentIds:plan.creates.map(row=>row.key),restoredEnrollmentIds:plan.restores.map(row=>row.key)}));
+    result={personId,sectionId,created:plan.creates.length,restored:plan.restores.length,ended:plan.source.length,alreadyActive:0};
    });
    return result;
   }
