@@ -17,3 +17,24 @@ test("eligible students get automatic classroom fallback without any stored acti
 test("migrated enrollment document keys and reopened ordinary assignments use the verified canonical offering",async()=>{const {call,rows}=setup();const original="schools/school-a/enrollments/"+rowKey("person-a","class-a");rows.set("schools/school-a/enrollments/migrated-enrollment",rows.get(original));rows.delete(original);assert.equal((await call("student",{action:"read",schoolId:"school-a"})).enabled,true);rows.set("schools/school-a/assessments/task-a",{schoolId:"school-a",offeringId:"class-a",published:true,status:"deployed",submissionSource:"studio"});const result=await call("student",{action:"read",schoolId:"school-a",assessmentId:"task-a"});assert.equal(result.ordinaryAssessment,true);assert.equal(result.enabled,true);rows.set("schools/school-a/assessments/task-a",{...rows.get("schools/school-a/assessments/task-a"),manualSessionEpoch:1});assert.equal((await call("student",{action:"read",schoolId:"school-a",assessmentId:"task-a"})).enabled,false);});
 
 test("classroom policy does not compare a student UID to instructor pilot UIDs",async()=>{const {evaluateBrowserJavaAccess}=await import("../js/student/cheerpj-studio-rollout.mjs");const policy={mode:"classroom",classroomEligible:true,allowGeneralAssessments:true};assert.equal(evaluateBrowserJavaAccess({policy,uid:"student",runnerReady:true}).enabled,true);assert.equal(evaluateBrowserJavaAccess({policy:{...policy,classroomEligible:false},uid:"student",runnerReady:true}).enabled,false);assert.equal(evaluateBrowserJavaAccess({policy,uid:"student",runnerReady:true,assessmentId:"x",assessmentContext:{assessmentId:"x",status:"not-personalized"},practicalExam:true}).enabled,false);});
+
+test("ordinary runtime requires no compiler identity or Firebase eligibility, but preserves task boundaries",async()=>{
+ const {ordinaryJavaAccess}=await import("../js/student/studio-java-routing.mjs");
+ const basic={runnerReady:true};
+ assert.equal(ordinaryJavaAccess(basic).enabled,true);
+ assert.equal(ordinaryJavaAccess({...basic,guest:true}).enabled,false);
+ assert.equal(ordinaryJavaAccess({...basic,examRestricted:true}).enabled,false);
+ assert.equal(ordinaryJavaAccess({...basic,assessmentId:"a"}).enabled,false);
+ const task={...basic,assessmentId:"a",verifiedAssessment:{assessmentId:"a"}};
+ assert.equal(ordinaryJavaAccess(task).enabled,true);
+ assert.equal(ordinaryJavaAccess({...task,verifiedAssessment:{assessmentId:"a",manualOpenRequired:true}}).enabled,false);
+ assert.equal(ordinaryJavaAccess({...task,projectAssessment:{personalized:true}}).enabled,false);
+});
+test("actual synthetic submission detects outage without calling Firebase and caches result",async()=>{
+ const {createJudge0Availability}=await import("../js/student/studio-java-routing.mjs");
+ let count=0;
+ const failed=createJudge0Availability({fetcher:async(url,opts)=>{count++;assert.match(url,/ce\.judge0\.com\/submissions/);assert.match(JSON.parse(opts.body).source_code,/println\(42\)/);return {ok:false,status:530};}});
+ assert.equal(await failed.check(),false);assert.equal(await failed.check(),false);assert.equal(count,1);
+ const healthy=createJudge0Availability({fetcher:async(url,opts)=>({ok:true,json:async()=>opts.method==="POST"?{token:"synthetic"}:{status:{id:3},stdout:"42\n"}})});
+ assert.equal(await healthy.check(),true);healthy.markUnavailable();assert.equal(await healthy.check(),false);
+});
