@@ -86,3 +86,19 @@ test('heartbeats keep a waiting Java process alive; finish disposes the frame',(
   assert.equal(client.session,null);
   assert.deepEqual(events,[{type:'finished',code:0,compileFailed:false}]);
 });
+
+ test('prepared frame receives no source until explicit run and is still single-use',()=>{
+ globalThis.location={origin:site};globalThis.window={addEventListener(){},removeEventListener(){}};
+ const sent=[];const client=new CheerpjStudioClient({runnerUrl:runner});const child={postMessage(m){sent.push(m);}};
+ client.frame={contentWindow:child,remove(){}};client.session='warm';client.state='connecting';client.warming=true;
+ const envelope=(type,extra={})=>({source:child,origin:'https://adminerva-java-runner.example.com',data:{channel:'adminerva-cheerpj-studio-v1',session:'warm',type,...extra}});
+ client.receive(envelope('ready',{prepareSupported:true}));assert.equal(sent[0].type,'prepare');assert.equal(Object.hasOwn(sent[0],'files'),false);
+ client.receive(envelope('prepared'));assert.equal(client.state,'prepared');
+ client.start({files:{'Main.java':'class Main {}'},entry:'Main.java'});assert.equal(sent[1].type,'run');assert.equal(client.warming,false);
+ assert.throws(()=>client.start({files:{'Main.java':'class Main {}'},entry:'Main.java'}),/already running/);client.dispose();
+ });
+ test('old runner declines background preparation without sending source',()=>{
+ globalThis.location={origin:site};globalThis.window={addEventListener(){},removeEventListener(){}};let sent=0;
+ const client=new CheerpjStudioClient({runnerUrl:runner});const child={postMessage(){sent++;}};client.frame={contentWindow:child,remove(){}};client.session='old';client.state='connecting';client.warming=true;
+ client.receive({source:child,origin:'https://adminerva-java-runner.example.com',data:{channel:'adminerva-cheerpj-studio-v1',session:'old',type:'ready'}});assert.equal(sent,0);assert.equal(client.frame,null);
+ });

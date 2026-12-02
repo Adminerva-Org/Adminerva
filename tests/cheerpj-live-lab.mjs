@@ -16,7 +16,7 @@ try{
   return route.fulfill({contentType:"text/html",body:"<!doctype html><title>Isolated synthetic runner smoke</title>"});
  });
  await page.goto("https://adminerva-org.github.io/Adminerva/__runtime_smoke__/");
- for(const id of ["hello","scanner"]){
+ for(const id of ["hello","scanner","multifile","compile_error"]){
   const result=await page.evaluate(async ({id,files})=>{
    const {CheerpjStudioClient}=await import("./client.mjs");
    return new Promise(resolve=>{
@@ -33,6 +33,6 @@ try{
     client.start({files,entry:"Main.java"});
    });
   },{id,files:FIXTURES[id].files});
-  console.log(id,JSON.stringify(result));assert.equal(result.error,undefined);assert.equal(result.code,0);assert.equal(result.compileFailed,false);assert.equal(result.output.trim(),"42");if(id==="scanner")assert.equal(result.sent,true);
+  console.log(id,JSON.stringify(result));assert.equal(result.error,undefined);if(id==="compile_error"){assert.equal(result.compileFailed,true);assert.notEqual(result.code,0);}else{assert.equal(result.code,0);assert.equal(result.compileFailed,false);assert.equal(result.output.trim(),"42");if(id==="scanner")assert.equal(result.sent,true);}
  }
 }finally{await browser.close();}

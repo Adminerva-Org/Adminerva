@@ -67,13 +67,32 @@ export class CheerpjStudioClient {
     this.watchdog = null;
     this.lastActivity = 0;
     this.listener = this.receive.bind(this);
+    this.warming = false;
+    this.prepareTimer = null;
+  }
+
+  prepare() {
+    if(this.frame)return false;
+    this.warming=true;
+    this.openFrame();
+    return true;
   }
 
   start({ files, entry }) {
-    if (this.frame) throw new Error('A Java program is already running. Stop it before starting another.');
     const frozenFiles = validateBrowserJavaFiles(files, entry);
+    if(this.frame){
+      if(!this.warming||this.files||!['connecting','preparing','prepared'].includes(this.state))throw new Error('A Java program is already running. Stop it before starting another.');
+      this.files=frozenFiles;this.entry=entry;
+      if(this.state==='prepared')this.dispatchRun();
+      else this.onEvent({type:'status',state:'loading',message:'Preparing Java runtime…'});
+      return this.session;
+    }
     this.files = frozenFiles;
     this.entry = entry;
+    return this.openFrame();
+  }
+
+  openFrame() {
     this.session = crypto.randomUUID();
     this.state = 'connecting';
     this.lastActivity = Date.now();
@@ -105,7 +124,7 @@ export class CheerpjStudioClient {
       if (this.frame) this.fail('Browser Java reached the 8-minute session limit. Your project is unchanged; run it again.');
     }, MAX_SESSION_MS);
     this.watchdog = setInterval(() => {
-      if (this.frame && this.state !== 'connecting' &&
+      if (this.frame && ['loading','compiling','running'].includes(this.state) &&
           Date.now() - this.lastActivity > IDLE_TIMEOUT_MS) {
         this.fail('Browser Java stopped responding. The isolated process has been reset; your project is unchanged.');
       }
@@ -128,6 +147,14 @@ export class CheerpjStudioClient {
     );
   }
 
+  dispatchRun(){
+    clearTimeout(this.prepareTimer);this.prepareTimer=null;
+    clearTimeout(this.sessionTimer);
+    this.sessionTimer=setTimeout(()=>{if(this.frame)this.fail('Browser Java reached the 8-minute session limit. Run again.');},MAX_SESSION_MS);
+    this.warming=false;this.state='loading';this.lastActivity=Date.now();
+    this.post('run',{files:this.files,entry:this.entry});this.files=null;this.entry=null;
+  }
+
   receive(event) {
     if (!this.frame || event.source !== this.frame.contentWindow ||
         event.origin !== this.url.origin) return;
@@ -138,11 +165,18 @@ export class CheerpjStudioClient {
       clearTimeout(this.connectTimer);
       this.connectTimer = null;
       this.lastActivity = Date.now();
-      this.state = 'loading';
-      this.post('run', { files: this.files, entry: this.entry });
-      this.files = null;
-      this.entry = null;
+      if(this.files){this.dispatchRun();return;}
+      // Old deployed runners have no prepare capability; never send source as a probe.
+      if(!this.warming||data.prepareSupported!==true){this.fail('Background preparation is unavailable on this runtime version.');return;}
+      this.state='preparing';this.post('prepare');
+      this.prepareTimer=setTimeout(()=>{if(this.state==='preparing')this.fail('Java preparation timed out. Retry Run.');},120000);
       return;
+    }
+    if(data.type==='prepared'&&this.state==='preparing'&&this.warming){
+      clearTimeout(this.prepareTimer);this.prepareTimer=null;this.state='prepared';
+      if(this.files){this.dispatchRun();return;}
+      this.prepareTimer=setTimeout(()=>{if(this.state==='prepared')this.dispose();},180000);
+      this.onEvent({type:'prepared'});return;
     }
     if (data.type === 'heartbeat' && ['loading', 'compiling', 'running'].includes(this.state)) {
       this.lastActivity = Date.now();
@@ -199,6 +233,7 @@ export class CheerpjStudioClient {
   dispose() {
     clearTimeout(this.connectTimer);
     clearTimeout(this.sessionTimer);
+    clearTimeout(this.prepareTimer);this.prepareTimer=null;this.warming=false;
     clearInterval(this.watchdog);
     this.connectTimer = null;
     this.sessionTimer = null;
