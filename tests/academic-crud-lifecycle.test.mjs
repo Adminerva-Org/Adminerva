@@ -343,3 +343,45 @@ test("multi-section offering selection excludes existing and archived records an
   assert.match(ui,/notAttempted=eligible\.length-index-1/);
   assert.match(html,/<div id="ac-batch-sections" hidden/);
 });
+
+
+test("period population counts distinct placement references and marks conflicts instead of summing subject rosters",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  const source=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+  const block=source.slice(source.indexOf("function sectionCapacity("),source.indexOf("function optionalShortText("));
+  const scope={schoolId:"s",yearId:"y",termId:"t",programId:"p"},active={schoolId:"s",status:"active"};
+  const sections=[{...active,id:"a",programId:"p",plannedCapacity:2},{...active,id:"b",programId:"p",plannedCapacity:1},{...active,id:"empty",programId:"p"},{...active,id:"foreign",schoolId:"other",programId:"p"}];
+  const offerings=[{...scope,id:"a1",sectionId:"a",status:"active",rosterMode:"section"},{...scope,id:"a2",sectionId:"a",status:"active",rosterMode:"legacy"},{...scope,id:"b1",sectionId:"b",status:"active",rosterMode:"section"},{...scope,id:"elective",sectionId:"b",status:"active",rosterMode:"selective"}];
+  const row=(personId,sectionId,offeringId,extra={})=>({...scope,status:"active",personId,sectionId,offeringId,...extra});
+  const aggregate=(canonical,relationships)=>JSON.parse(JSON.stringify(runInNewContext(block+"\nsummarizeSectionPopulation(input);",{input:{...scope,canonical,sections,offerings,relationships}})));
+  const compat=aggregate(false,[row("one","a","a1"),row("one","a","a2"),row("two","a","a1"),row("two","b","b1"),row("three","b","elective"),row("four","a","a1",{status:"ended"}),row("five","a","a1",{schoolId:"other"}),row("six","a","a1",{termId:"other"})]);
+  assert.deepEqual(compat.map(x=>[x.sectionId,x.population,x.reviewCount]),[["a",2,1],["b",1,1],["empty",null,0]]);
+  const official=aggregate(true,[row("one","a"),row("one","a"),row("two","a"),row("two","b"),row("three","b")]);
+  assert.deepEqual(official.map(x=>[x.sectionId,x.population,x.reviewCount]),[["a",2,2],["b",2,1],["empty",0,0]]);
+  const capacity=value=>runInNewContext(block+"\nsectionCapacity(value);",{value,deny:(code,message)=>{throw Error(message);}});
+  for(const [v,expected] of [[null,null],["",null],[40,40],["45",45]])assert.equal(capacity(v),expected);
+  for(const v of [0,-1,2.5,1001,true,"12x"])assert.throws(()=>capacity(v),/whole number/);
+  assert.doesNotMatch(source,/schoolRoot\.collection\(/,"schoolRoot exposes doc(), not collection()");
+});
+
+test("canonical section return requires the immediately preceding unchanged marked transition",()=>{
+  const {canReturnRegistration,canReturnSectionEnrollment}=require("../functions/school-enrollment.js");
+  const scope={schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"a",gradeLevel:"10",currentRegistrationId:"b",targetRegistrationId:"a",applicationId:"app",offeringId:"class",subjectId:"math"};
+  const registration={...scope,status:"ended",endReasonType:"section_change",replacedByRegistrationId:"b",revision:3,sectionMoveEndedRevision:3};
+  const enrollment={...scope,status:"ended",endReasonType:"section_change",endedByRegistrationId:"a",registrationId:"a",replacedByRegistrationId:"b",revision:4,sectionMoveEndedRevision:4};
+  assert.equal(canReturnRegistration(registration,scope),true);
+  for(const change of [{schoolId:"other"},{personId:"other"},{termId:"other"},{gradeLevel:"11"},{status:"active"},{endReasonType:"withdrawal"},{progressionType:"promotion"},{progressedToRegistrationId:"later"},{replacedByRegistrationId:"other"},{applicationId:"other"},{revision:4},{sectionMoveEndedRevision:undefined}])
+    assert.equal(canReturnRegistration({...registration,...change},scope),false);
+  assert.equal(canReturnSectionEnrollment(enrollment,scope),true);
+  for(const change of [{schoolId:"other"},{offeringId:"other"},{subjectId:"other"},{registrationId:"other"},{endedByRegistrationId:"other"},{replacedByRegistrationId:"other"},{status:"active"},{revision:5},{sectionMoveEndedRevision:undefined}])
+    assert.equal(canReturnSectionEnrollment({...enrollment,...change},scope),false);
+  const source=readFileSync(new URL("../functions/school-enrollment.js",import.meta.url),"utf8");
+  const move=source.slice(source.indexOf('if(input.action==="change_registration_section")'),source.indexOf('if(input.action==="preview_progression")'));
+  assert.match(move,/allowReturn=input\.allowReturn===true/);
+  assert.match(move,/slot\.data\(\)\.registrationId!==registrationId/);
+  assert.match(move,/tx\.update\(newRegistrationRef,\{status:"active"/);
+  assert.match(move,/lastSectionReturnFromRegistrationId:registrationId/);
+  assert.match(move,/replacedByRegistrationId:null,endReasonType:null,sectionMoveEndedRevision:null/);
+  assert.match(move,/returnedToPreviousSection:returning/);
+  assert.doesNotMatch(move,/tx\.delete\(/);
+});
