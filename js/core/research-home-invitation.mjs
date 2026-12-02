@@ -47,7 +47,10 @@ if(panel&&home){
   if(!current()||!schoolId||busy)return;
   const id=++epoch;busy=true;controls(true,action);
   let followup=false;
-  if(action==="status")status.textContent="Checking research invitation…";
+  if(action==="status"){
+   status.textContent="Checking research invitation…";
+   if(manual){normal(true,"Checking research invitation…",true);resume.disabled=true;}
+  }
   else status.textContent=action==="open"?"Preparing your private survey link…":action==="reopen"?"Opening research invitation…":"Checking submitted responses…";
   function unavailable(){
    if(action==="status"||action==="reopen"){admissionUnavailable();return;}
@@ -64,6 +67,9 @@ if(panel&&home){
     if(manual)admissionUnavailable("No active research invitation was found for this account. If you belong to an invited class, ask your teacher to verify your enrollment.");
     else normal();
     return;
+   }
+   if(data.state==="unavailable"&&data.reason==="enrollment_lookup"){
+    eligible=false;admissionUnavailable("Your enrollment could not be verified. Ask School Administration to check your current class enrollment, then retry.");return;
    }
    if(data.state==="unavailable"&&data.reason==="student_record"){
     eligible=false;admissionUnavailable("Your school student record could not be verified. Ask School Administration to check your account link, then retry.");return;
