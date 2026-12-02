@@ -223,9 +223,110 @@ function renderTeachers(rows){
       const role=row.primaryTeacherUid===item.teacher.uid?"Primary Teacher":"Co-teacher";
       link.append(make("strong","block",classLabel(row)),make("span","block text-xs text-slate-500",role+" · "+classMeta(row)));link.addEventListener("click",()=>void openClass(row.offeringId));list.append(link);
     }
-    details.append(list);card.append(details);grid.append(card);
+    details.append(list);card.append(details,button("Assign classes",()=>openTeacherBatch(item.teacher.uid),"border border-slate-300 bg-white text-blue-800"));grid.append(card);
   }host.append(grid);
 }
+// Use the existing section batch transaction, grouped by exact period and
+// section. A failed/uncertain group stops later writes; no blind retry.
+const TEACHER_BATCH_LIMIT=20;
+let teacherBatchUid="",teacherBatchSelected=new Set(),teacherBatchWriting=false,teacherBatchLocked=false;
+function teacherBatchRows(){
+ const period=el("csTeacherBatchPeriod").value;
+ return model.offerings.filter(row=>JSON.stringify([row.yearId,row.termId])===period&&!(row.teacherUids||[]).includes(teacherBatchUid));
+}
+function visibleTeacherBatchRows(){
+ const q=el("csTeacherBatchSearch").value.trim().toLowerCase();
+ return teacherBatchRows().filter(row=>!q||[row.subjectName,row.sectionName,row.programName].some(value=>String(value||"").toLowerCase().includes(q)));
+}
+function teacherBatchSelection(){return teacherBatchRows().filter(row=>teacherBatchSelected.has(row.offeringId));}
+function updateTeacherBatchControls(){
+ const selected=teacherBatchSelection(),locked=teacherBatchWriting||teacherBatchLocked;
+ el("csTeacherBatchCount").textContent=selected.length+" selected · max "+TEACHER_BATCH_LIMIT;
+ el("csTeacherBatchCommit").hidden=!selected.length;
+ el("csTeacherBatchSave").disabled=locked||!selected.length||el("csTeacherBatchReason").value.trim().length<12;
+ el("csTeacherBatchClear").disabled=locked||!selected.length;
+ el("csTeacherBatchSelect").disabled=locked||!visibleTeacherBatchRows().length;
+}
+function renderTeacherBatch(){
+ const host=el("csTeacherBatchList"),rows=visibleTeacherBatchRows();host.replaceChildren();
+ if(!rows.length)host.append(make("p","p-3 text-sm text-slate-600",el("csTeacherBatchPeriod").value?"No additional classes match.":"Choose an academic period."));
+ for(const row of rows){
+  const label=make("label","flex gap-3 items-center p-3 cursor-pointer"),check=make("input","shrink-0");
+  check.type="checkbox";check.checked=teacherBatchSelected.has(row.offeringId);check.disabled=teacherBatchWriting||teacherBatchLocked;
+  check.addEventListener("change",()=>{
+   if(check.checked&&teacherBatchSelected.size>=TEACHER_BATCH_LIMIT){check.checked=false;el("csTeacherBatchStatus").textContent="Select at most "+TEACHER_BATCH_LIMIT+" classes.";return;}
+   if(check.checked)teacherBatchSelected.add(row.offeringId);else teacherBatchSelected.delete(row.offeringId);updateTeacherBatchControls();
+  });
+  const info=make("span","min-w-0 break-words");info.append(make("strong","block text-sm",classLabel(row)),make("span","block text-xs text-slate-600",[(row.teacherUids||[]).length?"Add as co-teacher":"No current teacher",row.programName].filter(Boolean).join(" · ")));
+  label.append(check,info);host.append(label);
+ }
+ updateTeacherBatchControls();
+}
+function openTeacherBatch(uid){
+ if(busy||sectionWriting||adviserWriting||teacherBatchWriting||!picker?.scope.current)return;
+ if(scheduleDirty){say("Save or discard the open schedule before assigning classes.",true);return;}
+ const teacher=teacherMap().get(uid);if(!teacher)return;
+ teacherBatchUid=uid;teacherBatchSelected.clear();teacherBatchLocked=false;
+ el("csTeacherBatchForm").reset();el("csTeacherBatchName").textContent=teacher.name;el("csTeacherBatchResults").replaceChildren();el("csTeacherBatchStatus").textContent="";
+ const select=el("csTeacherBatchPeriod");select.replaceChildren(new Option("Choose period",""));
+ const periods=new Map(model.offerings.map(row=>[JSON.stringify([row.yearId,row.termId]),[row.yearName,row.termName,row.programName].filter(Boolean).join(" · ")]));
+ for(const [value,label] of [...periods].sort((a,b)=>a[1].localeCompare(b[1])))select.add(new Option(label,value));
+ const preferred=[...periods.keys()].filter(value=>{const [year,term]=JSON.parse(value);return (!el("csYearFilter").value||year===el("csYearFilter").value)&&(!el("csTermFilter").value||term===el("csTermFilter").value)});
+ if(preferred.length===1)select.value=preferred[0];
+ for(const node of el("csTeacherBatchDialog").querySelectorAll("input,select,button"))node.disabled=false;
+ el("csTeacherBatchDialog").showModal();renderTeacherBatch();
+}
+async function saveTeacherBatch(event){
+ event.preventDefault();if(teacherBatchWriting||teacherBatchLocked||busy||!teacherBatchUid||!event.currentTarget.reportValidity())return;
+ const selected=teacherBatchSelection(),reason=el("csTeacherBatchReason").value.trim();
+ if(!selected.length||selected.length>TEACHER_BATCH_LIMIT||reason.length<12||reason.length>140)return;
+ const teacherUid=teacherBatchUid,[yearId,termId]=JSON.parse(el("csTeacherBatchPeriod").value),groups=new Map();
+ for(const row of selected){if(!groups.has(row.sectionId))groups.set(row.sectionId,[]);groups.get(row.sectionId).push(row);}
+ if(!confirm("Assign "+selected.length+" class(es) to "+(teacherMap().get(teacherUid)?.name||"this teacher")+"? Each section is saved separately; a failure stops the batch."))return;
+ teacherBatchWriting=true;teacherBatchLocked=true;const dialog=el("csTeacherBatchDialog"),status=el("csTeacherBatchStatus"),results=el("csTeacherBatchResults");
+ const controls=[...dialog.querySelectorAll("input,select,button")];controls.forEach(node=>node.disabled=true);results.replaceChildren();
+ let added=0,existing=0,history=0,unconfirmed=0,notAttempted=0,processed=0;
+ try{
+  for(const [sectionId,rows] of groups){
+   status.textContent="Saving "+(processed+1)+"–"+(processed+rows.length)+" of "+selected.length+"…";
+   try{
+    const result=await scoped("assign_teacher_section",{teacherUid,sectionId,yearId,termId,reason,offeringIds:rows.map(row=>row.offeringId),reviewedOfferings:rows.map(row=>({offeringId:row.offeringId,expectedRevision:Number(row.revision)||1}))});
+    if(!Array.isArray(result.outcomes)||result.outcomes.length!==rows.length||rows.some(row=>result.outcomes.filter(item=>item.offeringId===row.offeringId).length!==1))throw Error("Incomplete confirmation; refresh before retrying.");
+    for(const row of rows){
+     const outcome=result.outcomes.find(item=>item.offeringId===row.offeringId);
+     if(!["created","already_active","history_exists"].includes(outcome.status))throw Error("Unknown assignment outcome.");
+    }
+    for(const row of rows){
+     const outcome=result.outcomes.find(item=>item.offeringId===row.offeringId);
+     if(outcome.status==="created")added++;else if(outcome.status==="already_active")existing++;else history++;
+     results.append(make("p","break-words text-sm "+(outcome.status==="history_exists"?"text-amber-800":"text-slate-700"),classLabel(row)+" — "+(outcome.status==="created"?"assigned":outcome.status==="already_active"?"already assigned":"ended history; restore from the class")));
+    }
+    processed+=rows.length;
+   }catch(error){
+    unconfirmed=rows.length;notAttempted=selected.length-processed-rows.length;
+    for(const row of rows)results.append(make("p","text-sm text-rose-800 break-words",classLabel(row)+" — not confirmed"));
+    results.append(make("p","text-sm text-rose-800 break-words",error?.message||"Assignment not confirmed."));
+    break;
+   }
+  }
+ }finally{
+  teacherBatchWriting=false;teacherBatchSelected.clear();
+  status.textContent=added+" assigned · "+existing+" already assigned · "+history+" history requires review"+(unconfirmed?" · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted":"");
+  el("csTeacherBatchClose").disabled=false;el("csTeacherBatchCommit").hidden=true;
+  await loadOverview({preserveSelection:true});
+  status.textContent+=". Close and reopen to review current assignments before another batch.";
+ }
+}
+el("csTeacherBatchClose").addEventListener("click",()=>{if(!teacherBatchWriting)el("csTeacherBatchDialog").close();});
+el("csTeacherBatchDialog").addEventListener("cancel",event=>{if(teacherBatchWriting)event.preventDefault();});
+el("csTeacherBatchDialog").addEventListener("close",()=>{if(!el("csTeacherBatchDialog").open){teacherBatchUid="";teacherBatchSelected.clear();}});
+el("csTeacherBatchPeriod").addEventListener("change",()=>{teacherBatchSelected.clear();renderTeacherBatch();});
+el("csTeacherBatchSearch").addEventListener("input",renderTeacherBatch);
+el("csTeacherBatchReason").addEventListener("input",updateTeacherBatchControls);
+el("csTeacherBatchSelect").addEventListener("click",()=>{if(teacherBatchWriting||teacherBatchLocked)return;for(const row of visibleTeacherBatchRows()){if(teacherBatchSelected.size>=TEACHER_BATCH_LIMIT)break;teacherBatchSelected.add(row.offeringId);}renderTeacherBatch();});
+el("csTeacherBatchClear").addEventListener("click",()=>{if(teacherBatchWriting||teacherBatchLocked)return;teacherBatchSelected.clear();renderTeacherBatch();});
+el("csTeacherBatchForm").addEventListener("submit",event=>void saveTeacherBatch(event));
+
 function renderSections(rows){
   const host=el("csList"),groups=new Map(),teachers=teacherMap();host.replaceChildren();
   for(const row of rows){const key=JSON.stringify([row.sectionId,row.yearId]),entry=groups.get(key)||{name:row.sectionName||"Unspecified section",yearName:row.yearName||"",sectionId:row.sectionId,yearId:row.yearId,classes:[]};entry.classes.push(row);groups.set(key,entry);}
@@ -875,16 +976,17 @@ window.addEventListener("popstate",()=>{
 });
 
 picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBeforeChange:async()=>{
-  if(busy||sectionWriting||adviserWriting||scheduleDirty)throw Error("Finish the current administrative change or discard unsaved schedule changes before switching schools.");
+  if(busy||sectionWriting||adviserWriting||teacherBatchWriting||scheduleDirty)throw Error("Finish the current administrative change or discard unsaved schedule changes before switching schools.");
   if(el("csSectionRosterDialog").open)el("csSectionRosterDialog").close();clearSectionRoster();sectionScope=null;
   if(el("csAdviserDialog").open)el("csAdviserDialog").close();++adviserRun;adviserScope=null;adviserContext=null;
+  if(el("csTeacherBatchDialog").open)el("csTeacherBatchDialog").close();teacherBatchUid="";teacherBatchSelected.clear();
   ++epoch;focusedTeacherUid="";el("csAttentionOnly").checked=false;el("csSearch").value="";el("csYearFilter").value="";el("csTermFilter").value="";model={teachers:[],offerings:[],advisories:[],sectionCatalog:null,schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
 },onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist"){
   const url=new URL(location.href),requestedSchool=url.searchParams.get("schoolId");
   if(requestedSchool&&requestedSchool!==scope.current.schoolId){selectedId="";focusedTeacherUid="";url.searchParams.delete("offeringId");url.searchParams.delete("teacherUid");url.searchParams.delete("panel");}
   url.searchParams.set("schoolId",scope.current.schoolId);history.replaceState({},"",url);void loadOverview();
 }else say("School Administrator access is required.",true);}});
-window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting||adviserWriting){event.preventDefault();event.returnValue="";}});
+window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting||adviserWriting||teacherBatchWriting){event.preventDefault();event.returnValue="";}});
 setView(view,{replace:true});renderSummary();renderDetail();
 await auth.authStateReady();
 try{const state=await picker.load();if(!auth.currentUser)say("Sign in with a verified School Administrator account.",true);else if(state?.state==="choose_school")say("Choose the school whose classes you want to manage.");}
