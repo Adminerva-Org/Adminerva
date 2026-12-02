@@ -158,7 +158,7 @@ test("student placement transfer writes only after live school-admin, catalog an
 test("section cards render separate school years and expose the correct adviser",async()=>{
   const {runInNewContext}=await import("node:vm");
   const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
-  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("function renderSchedules("));
+  const block=source.slice(source.indexOf("function renderSections("),source.indexOf("// A batch is a bounded sequence"));
   const make=(tag,cls,text="")=>({tag,cls,text,children:[],append(...children){this.children.push(...children);},replaceChildren(){this.children=[];},addEventListener(){},classList:{add(){}}});
   const host=make("div","");
   const model={advisories:[{sectionId:"s1",yearId:"y1",teacherUid:"u1",status:"active"},{sectionId:"s1",yearId:"y2",teacherUid:"u2",status:"active"}]};
@@ -174,4 +174,49 @@ test("section cards render separate school years and expose the correct adviser"
   assert.match(source,/filter\(teacher=>!focusedTeacherUid\|\|teacher\.uid===focusedTeacherUid\)/);
   assert.doesNotMatch(source,/item\.classes\.slice\(0,8\)/);
   assert.match(source,/personRoute\(row\.personId\)/);
+});
+
+
+test("compatibility section returns restore only a move-ended record at the exact revision",()=>{
+  const {planCompatibilitySectionMove,rowKey}=require("../functions/school-academics.js");
+  const doc=(id,row)=>({id,data:()=>row});
+  const common={schoolId:"school",personId:"person",yearId:"year",termId:"term",programId:"program"};
+  const course=(id,sectionId)=>doc(id,{...common,sectionId,subjectId:"subject",status:"active",rosterMode:"legacy"});
+  const source=doc("source",{...common,sectionId:"first",offeringId:"a",status:"active",revision:2});
+  const targetKey=rowKey("person","b"),history={...common,sectionId:"second",offeringId:"b",subjectId:"subject",status:"ended",revision:4,
+    endedByReconciliation:true,reconciliationType:"compatibility_section_move",sectionMoveEndedRevision:4};
+  const fixture={...common,sourceSectionId:"first",sectionId:"second",offerings:[course("a","first"),course("b","second")],
+    enrollments:[source,doc(targetKey,history)],expected:[{enrollmentId:"source",expectedRevision:2}]};
+  assert.throws(()=>planCompatibilitySectionMove(fixture),/existing enrollment history/);
+  const plan=planCompatibilitySectionMove({...fixture,allowReturn:true});
+  assert.equal(plan.creates.length,0);assert.equal(plan.restores.length,1);assert.equal(plan.restores[0].prior.id,targetKey);
+  for(const change of [{revision:5},{registrationId:"official"},{schoolId:"other"},{sectionMoveEndedRevision:3},
+    {reconciliationType:"compatibility_section_placement"},{subjectId:"other"},{status:"active"}]){
+    assert.throws(()=>planCompatibilitySectionMove({...fixture,allowReturn:true,enrollments:[source,doc(targetKey,{...history,...change})]}));
+  }
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,allowReturn:true,enrollments:[source,doc("alternate",history)]}),/existing enrollment history/);
+});
+
+test("section roster and batch use existing authorities, stop at uncertainty and refresh",()=>{
+  const source=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+  const ui=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const roster=source.slice(source.indexOf('if(input.action==="section_placement_roster")'),source.indexOf('if(input.action==="move_student_section_placement")'));
+  assert.match(roster,/requireAdmin\(\)/);
+  assert.match(roster,/row\.rosterMode!=="selective"/);
+  assert.match(roster,/ctx\.enrollmentMode==="canonical"/);
+  assert.match(roster,/row\.yearId!==yearId\|\|row\.termId!==termId/);
+  assert.match(roster,/registration\.gradeLevel!==gradeLevel/);
+  assert.match(ui,/SECTION_BATCH_LIMIT=20/);
+  assert.match(ui,/action:"change_registration_section",registrationId:row\.registrationId/);
+  assert.match(ui,/scoped\("move_student_section_placement"/);
+  assert.match(ui,/notAttempted=students\.length-index-1/);
+  assert.match(ui,/await loadSectionRoster\(\)/);
+  const canonical=readFileSync(new URL("../functions/school-enrollment.js",import.meta.url),"utf8");
+  const move=canonical.slice(canonical.indexOf('if(input.action==="change_registration_section")'),canonical.indexOf('if(input.action==="preview_progression")'));
+  assert.match(move,/await requireCurrentAdmin\(tx\)/);
+  assert.match(move,/tx\.get\(db\.collection\(root\+"student_registrations"\)\.where\("personId","==",personId\)/);
+  assert.match(move,/tx\.get\(db\.collection\(root\+"course_offerings"\)\.where\("sectionId","==",sectionId\)/);
+  assert.match(move,/sourceGrade!==destinationGrade/);
+  assert.match(move,/Another active official registration exists/);
+  assert.doesNotMatch(move,/tx\.delete\(/);
 });
