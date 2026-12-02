@@ -476,6 +476,27 @@ function createSchoolAcademicsService({db}) {
    return result;
   }
 
+  if(input.action==="section_adviser_context"){
+   requireAdmin();
+   const sectionId=checkId(input.sectionId,"Section ID"),yearId=checkId(input.yearId,"Academic year ID");
+   const [section,year,assignments,members]=await Promise.all([
+    schoolRoot.doc("sections/"+sectionId).get(),schoolRoot.doc("academic_years/"+yearId).get(),
+    schoolRoot.collection("section_advisers").where("sectionId","==",sectionId).limit(101).get(),
+    schoolRoot.collection("memberships").where("roles","array-contains","teacher").limit(501).get()
+   ]);
+   if([section,year].some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||doc.data().status!=="active"))
+    deny("failed-precondition","Choose an active section and school year.");
+   if(assignments.size===101||members.size===501)deny("resource-exhausted","Adviser management needs a paginated review.");
+   const active=assignments.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId&&doc.data().status==="active");
+   if(active.length>1)deny("failed-precondition","Multiple active advisers require reconciliation before editing.");
+   const memberDocs=members.docs.filter(doc=>doc.data().schoolId===ctx.schoolId);
+   const teachers=memberDocs.filter(doc=>doc.data().status==="active").map(doc=>({uid:doc.id,name:String(doc.data().displayName||"Teacher")}));
+   const current=active[0],teacher=current?memberDocs.find(doc=>doc.id===current.data().teacherUid):null;
+   return {sectionId,yearId,sectionName:String(section.data().name||sectionId),yearName:String(year.data().name||yearId),teachers,
+    adviser:current?{teacherUid:current.data().teacherUid,revision:Number(current.data().revision)||1,
+      name:String(teacher?.data().displayName||"Account unavailable"),active:Boolean(teacher&&teacher.data().status==="active")}:null};
+  }
+
   if(["set_section_adviser","end_section_adviser"].includes(input.action)){
    requireAdmin();
    const sectionId=checkId(input.sectionId,"Section ID"),
@@ -508,8 +529,9 @@ function createSchoolAcademicsService({db}) {
        !teacherMember.data().roles.includes("teacher")))
      deny("permission-denied","The adviser must be an active teacher in this school.");
     const sameYear=assignments.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId);
-    const active=sameYear.find(doc=>doc.data().status==="active")||null,
-     currentRevision=active?(Number(active.data().revision)||1):0;
+    const activeRows=sameYear.filter(doc=>doc.data().status==="active");
+    if(activeRows.length>1)deny("failed-precondition","Multiple active advisers require reconciliation before editing.");
+    const active=activeRows[0]||null,currentRevision=active?(Number(active.data().revision)||1):0;
     if(currentRevision!==expectedRevision)
      deny("failed-precondition","The section adviser changed after you opened this class. Refresh before changing the adviser.");
     const now=FieldValue.serverTimestamp();
