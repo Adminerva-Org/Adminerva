@@ -4,6 +4,7 @@ import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
 const require=createRequire(import.meta.url);
+const {rowKey}=require("../functions/school-academics.js");
 const {createSchoolResearchInvitationService,validatedConfig,validPrefill,queryBridge,bridgeFailureMessage}=require("../functions/school-research-invitation.js");
 const SCHOOL="research-school",ROOT="schools/"+SCHOOL+"/",UID="student-1",PERSON="person-1",OFFERING="java-11-a",NOW=Date.UTC(2026,11,2),CODE="ADM-1234ABCD";
 const config={enabled:true,authorizationConfirmed:true,studyId:"research-study",waveId:"initial",startsAt:NOW-1,endsAt:NOW+86400000,offeringIds:[OFFERING],bridgeUrl:"https://script.google.com/macros/s/example/exec",bridgeSecret:"a".repeat(64)};
@@ -161,7 +162,7 @@ test("student UI checks slow external receipts separately from initial Home admi
  assert.match(source,/\+\+epoch;busy=false;normal\(true\)/);
 });
 
-function mountResearchHome(handler){
+function mountResearchHome(handler,{schools=["research-school"],tenantSchools=[{schoolId:"research-school",roles:["student"]}],href="https://example.test/student-home.html"}={}){
  const events=new Map(),requests=[],nodes=new Map();
  function element(hidden=false){
   const listeners=new Map();
@@ -172,15 +173,16 @@ function mountResearchHome(handler){
    removeAttribute(key){this.attrs.delete(key);delete this[key];},
    focus(){}};
  }
- for(const name of ["research-invitation","student-regular-home","adminerva-nav","research-reopen","status","open","skip","check","code","link"])nodes.set(name,element(["research-invitation","research-reopen","open","check","code","link"].includes(name)));
+ for(const name of ["research-invitation","student-regular-home","adminerva-nav","research-reopen","research-recovery","research-recovery-note","status","open","skip","check","code","link"])nodes.set(name,element(["research-invitation","research-reopen","open","check","code","link"].includes(name)));
  const get=name=>nodes.get(name),panel=get("research-invitation"),nav=get("adminerva-nav");
  panel.querySelector=selector=>get(selector==="[role=status]"?"status":selector.slice(15,-1));
- nav.dataset={verifiedRole:"student",platformAdmin:"false",verifiedStudentSchools:'["research-school"]'};
+ nav.dataset={verifiedRole:"student",platformAdmin:"false",verifiedStudentSchools:JSON.stringify(schools)};
  const auth={currentUser:{uid:"student-1"},onAuthStateChanged(callback){this.callback=callback;}};
  const document={getElementById:get,hidden:false,addEventListener:(name,callback)=>events.set(name,callback),dispatchEvent:event=>events.get(event.type)?.(event)};
- const api=async input=>{requests.push(input.action);return {data:await handler(input.action)};};
+ const api=async input=>{requests.push(input.action);return {data:await handler(input.action,input.schoolId)};};
+ const tenantApi=async()=>{requests.push("tenantSchools");return {data:{schools:tenantSchools}};};
  const source=readFileSync("js/core/research-home-invitation.mjs","utf8").replace(/^import .*;$/gm,"");
- vm.runInNewContext(source,{document,auth,app:{},getFunctions:()=>{},httpsCallable:()=>api,sessionStorage:{getItem:()=>null},URL,CustomEvent:class{constructor(type){this.type=type;}},setTimeout:()=>1,clearTimeout:()=>{}});
+ vm.runInNewContext(source,{document,auth,app:{},getFunctions:()=>{},httpsCallable:(_fn,name)=>name==="tenantSchools"?tenantApi:api,location:{href},history:{state:null,replaceState(){}},sessionStorage:{getItem:()=>null},URL,CustomEvent:class{constructor(type){this.type=type;}},setTimeout:()=>1,clearTimeout:()=>{}});
  return {get,requests,auth,document,events,flush:()=>new Promise(resolve=>setImmediate(resolve))};
 }
 test("research Home progresses from prepare to open to check, then restores Home without duplicate controls",async()=>{
@@ -228,4 +230,53 @@ test("research styles stay scoped to the two research surfaces and preserve resp
  assert.match(css,/@media\(max-width:480px\)/);
  for(const page of ["student-home.html","school-admin.html"])assert.match(readFileSync(page,"utf8"),/css\/research-invitation\.css/);
  assert.doesNotMatch(css,/^body\b|^main\b|^\.av-panel\b/m);
+});
+
+test("canonical selected enrollment remains visible even when earlier enrollment history exceeds the old limit",async()=>{
+ const f=fixture(),key=ROOT+"enrollments/"+rowKey(PERSON,OFFERING);
+ const current=f.records.get(ROOT+"enrollments/e1");f.records.delete(ROOT+"enrollments/e1");
+ for(let i=0;i<120;i++)f.records.set(ROOT+"enrollments/history-"+i,{...current,status:"ended",offeringId:"old-"+i});
+ f.records.set(key,current);
+ assert.deepEqual(await f.api(request("status")),{state:"invited"});
+ f.records.set(key,{...current,schoolId:"other-school"});
+ assert.deepEqual(await f.api(request("status")),{state:"unavailable",reason:"enrollment_lookup"});
+ assert.equal(f.records.has(participant),false);
+});
+test("unlinked student record does not get a research code and reports actionable state",async()=>{
+ const f=fixture();
+ f.records.get(ROOT+"memberships/"+UID).personId=null;
+ assert.deepEqual(await f.api(request("status")),{state:"unavailable",reason:"student_record"});
+ assert.deepEqual(await f.api(request("open")),{state:"unavailable",reason:"student_record"});
+ assert.equal(f.records.has(participant),false);
+});
+test("failed Home admission is retryable without leaving regular Home",async()=>{
+ let attempt=0;
+ const f=mountResearchHome(()=>{if(++attempt===1)throw Error("temporary unavailable");return {state:"invited"};});
+ await f.flush();
+ assert.equal(f.get("student-regular-home").hidden,false);
+ assert.equal(f.get("research-reopen").hidden,false);
+ assert.equal(f.get("research-reopen").textContent,"Check research invitation");
+ f.get("research-reopen").emit("click");await f.flush();
+ assert.equal(f.get("research-invitation").hidden,false);
+ assert.deepEqual(f.requests,["status","tenantSchools","status"]);
+});
+test("fresh school lookup recovers a missing admission list",async()=>{
+ const f=mountResearchHome(()=>({state:"invited"}),{schools:[]});await f.flush();
+ assert.equal(f.get("research-invitation").hidden,false);
+ assert.deepEqual(f.requests,["tenantSchools","status"]);
+});
+test("explicit school-specific entry delegates eligibility to server, never issues a code by itself",async()=>{
+ const f=mountResearchHome((action,schoolId)=>{assert.equal(schoolId,"research-school");assert.equal(action,"status");return {state:"inactive"};},{schools:[],href:"https://example.test/student-home.html?research=1&schoolId=research-school"});
+ await f.flush();
+ assert.deepEqual(f.requests,["status"]);
+ assert.equal(f.get("student-regular-home").hidden,false);
+ assert.match(f.get("research-recovery-note").textContent,/No active research invitation/);
+ assert.equal(f.get("code").textContent,"");
+});
+test("missing canonical account link remains retryable and does not expose survey code",async()=>{
+ const f=mountResearchHome(()=>({state:"unavailable",reason:"student_record"}));await f.flush();
+ assert.equal(f.get("student-regular-home").hidden,false);
+ assert.equal(f.get("research-reopen").hidden,false);
+ assert.match(f.get("research-recovery-note").textContent,/school student record could not be verified/);
+ assert.equal(f.get("code").textContent,"");
 });
