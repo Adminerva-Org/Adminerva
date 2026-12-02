@@ -12,6 +12,9 @@ const progressionTypeLabel=value=>({
 })[value]||"Progression";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolEnrollment");
 const status=get("en-status"),workspace=get("en-workspace"),form=get("en-register-form");
+const routeParams=new URL(location.href).searchParams;
+const requestedMove=routeParams.get("action")==="move";
+let consumedPersonLink=false;
 const requestedPersonId=(()=>{try{
   const value=new URL(location.href).searchParams.get("personId")||"";
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)?value:"";
@@ -229,7 +232,7 @@ function renderRegistrations(){
     if(item.status==="active"){
       const progress=document.createElement("button");progress.type="button";progress.className="en-btn";progress.textContent="Progress student";
       progress.addEventListener("click",()=>openProgression(item));actions.append(progress);
-      const move=document.createElement("button");move.type="button";move.className="en-btn";move.textContent="Change section";
+      const move=document.createElement("button");move.type="button";move.className="en-btn";move.textContent="Move to section";
       move.addEventListener("click",()=>openRegistrationChange(item,"move"));actions.append(move);
       const end=document.createElement("button");end.type="button";end.className="en-btn secondary";end.textContent="End registration";
       end.addEventListener("click",()=>openRegistrationChange(item,"end"));actions.append(end);
@@ -702,7 +705,7 @@ function openRegistrationChange(item,mode){
   endTypeSelect.disabled=mode!=="end";
   confirmButton.disabled=false;
   get("en-registration-change-title").textContent=mode==="restore"?"Restore registration":
-    mode==="move"?"Change official section":"End registration";
+    mode==="move"?"Move student to section":"End registration";
   get("en-registration-change-target").textContent=item.displayName+" · "+registrationLabel(item);
   get("en-registration-change-help").textContent=mode==="restore"
     ?"Restore only the subject enrollments that were ended with this registration. Restoration is blocked if another active official placement exists or required course offerings are no longer active."
@@ -926,6 +929,11 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
       status.textContent=person.displayName+" already has an active official registration"+(section?" · "+section:"")+
         ". Use the Current registrations controls to correct or end that placement.";
       if(scroll)get("en-registration-list").scrollIntoView({behavior:"smooth",block:"start"});
+      if(requestedMove&&personId===requestedPersonId){
+        const active=registrations.filter(row=>row.personId===personId&&row.status==="active");
+        if(result.activeRegistrations.length===1&&active.length===1&&active[0].registrationId===current.registrationId)openRegistrationChange(active[0],"move");
+        else status.textContent="Choose the exact active registration below before moving this student.";
+      }
       return false;
     }
     if(result.activeLegacyEnrollments?.length){
@@ -1047,8 +1055,11 @@ async function refreshAll(){
   if(version!==refreshVersion)return;
   const unavailable=["Online applications","Current registrations"].filter((_,index)=>outcomes[index].status==="rejected");
   status.textContent=unavailable.length?unavailable.join(" and ")+" could not refresh. Available results remain usable; use Refresh to retry.":"";
-  if(requestedPersonId&&!loadedApplication&&!loadedPerson&&version===refreshVersion)
+  if(requestedPersonId&&!consumedPersonLink&&!loadedApplication&&!loadedPerson&&version===refreshVersion&&
+    (!routeParams.get("schoolId")||routeParams.get("schoolId")===picker.scope.current?.schoolId)){
+    consumedPersonLink=true;
     await loadStudentCandidate(requestedPersonId);
+  }
 }
 let activation="";
 function renderActivation(schoolId){
@@ -1161,9 +1172,11 @@ picker=createTenantSchoolPicker({
     }
     if(current.enrollmentMode!=="canonical"){
       workspace.hidden=true;
-      status.textContent="This school is still using its reviewed compatibility enrollment workflow. Use People & Access for legacy class relationships until the school adopts the canonical workflow.";
+      status.textContent="This school uses compatibility placement. Open the student directory to move or place students.";
+      const link=get("en-compatibility-directory");if(link){const url=new URL("people-access.html?kind=student#people",location.href);url.searchParams.set("schoolId",current.schoolId);if(requestedPersonId)url.searchParams.set("personId",requestedPersonId);link.href=url.pathname.split("/").pop()+url.search+url.hash;link.hidden=!current.roles.includes("school_admin");}
       return;
     }
+    if(get("en-compatibility-directory"))get("en-compatibility-directory").hidden=true;
     renderActivation(current.schoolId);workspace.hidden=false;
     void refreshAll().catch(error=>{status.textContent=error?.message||"Enrollment data could not be loaded.";});
   }
