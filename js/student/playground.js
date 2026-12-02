@@ -11,7 +11,7 @@ import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
-import {ordinaryJavaAccess,preferredJavaRoute} from "./studio-java-routing.mjs?v=4";
+import {ordinaryJavaAccess,preferredJavaRoute,createJavaCloudCircuit,javaCloudFailure} from "./studio-java-routing.mjs?v=5";
 import {terminalHistoryLines,echoBatchInputs,echoLiveInput} from "./studio-terminal-echo.mjs?v=1";
 import {
   collection,
@@ -88,7 +88,7 @@ const studioCompilerRelay=httpsCallable(getFunctions(app,'asia-southeast1'),'sch
 let cheerpjClient=null;
 let preparedJavaClient=null,preparedJavaTimer=null;
 function discardPreparedJava(){clearTimeout(preparedJavaTimer);preparedJavaTimer=null;preparedJavaClient?.dispose();preparedJavaClient=null;}
-function canPrepareJava(){return !guestMode&&!examPolicyPending&&!examSessionClosing&&!examMonitorPaused&&(isLiveBrowserJava()||browserAutoEligible())&&!activeAssessmentId()&&!studioRuntimeIntegration?.locked?.()&&!executionController&&!document.getElementById('studioShell')?.classList.contains('hidden')&&document.visibilityState==='visible';}
+function canPrepareJava(){return !guestMode&&!examPolicyPending&&!examSessionClosing&&!examMonitorPaused&&(isLiveBrowserJava()||browserFallbackReady())&&!activeAssessmentId()&&!studioRuntimeIntegration?.locked?.()&&!executionController&&!document.getElementById('studioShell')?.classList.contains('hidden')&&document.visibilityState==='visible';}
 function scheduleJavaPreparation(){
   clearTimeout(preparedJavaTimer);preparedJavaTimer=null;
   if(!canPrepareJava()){discardPreparedJava();return;}
@@ -108,7 +108,9 @@ let batchInputAnchors=[];
 const CHEERPJ_STUDIO_ENABLED=Boolean(validateCheerpjRunnerUrl(CHEERPJ_STUDIO_RUNNER_URL));
 // Execution availability is independent of school membership and cloud storage.
 let javaEngine="auto",browserTerminalSession=false,javaRoutePending=false;
+const javaCloudCircuit=createJavaCloudCircuit();
 const browserAutoEligible=()=>javaEngine==="auto"&&currentLang==="java"&&!isJavaDesktopMode()&&currentBrowserJavaAccess().enabled;
+const browserFallbackReady=()=>browserAutoEligible()&&javaCloudCircuit.unavailable();
 let loadedOwnerUid=null;
 let projectStudio=null;
 let studioRuntimeIntegration=null;
@@ -1932,7 +1934,7 @@ function isLiveBrowserJava(){
 function browserJavaNotice(){
   const note=document.getElementById('studioBrowserJavaNotice');
   if(!note)return;
-  const active=isLiveBrowserJava()||browserAutoEligible()||Boolean(cheerpjClient);
+  const active=isLiveBrowserJava()||Boolean(cheerpjClient);
   note.classList.toggle('hidden',!active);
   note.textContent=!active?'':examLinkId?
     'Browser Java runs a copy of your current Java files for practice. Terminal input/output is not graded. Submit for assessment freezes your saved project revision; teacher grading follows the published rubric. Built with CheerpJ.':
@@ -1969,7 +1971,7 @@ function stopLiveBrowserJava(quiet=false){
     if(output)output.textContent+='\n[Browser Java stopped. Your project files are unchanged.]\n';
   }
 }
-function beginLiveBrowserJava({fallback=false}={}){
+function beginLiveBrowserJava({fallback=false,snapshot=null}={}){
   if(cheerpjClient||executionController||studioRuntimeIntegration?.locked())return;
   const output=document.getElementById('consoleOutput');
   if(!output)return;
@@ -1980,11 +1982,11 @@ function beginLiveBrowserJava({fallback=false}={}){
     return;
   }
   const saved=persistWorkspace();
-  const files=currentState().files,entry=compilerEntry();
+  const files=snapshot?.files||currentState().files,entry=snapshot?.entry||compilerEntry();
   browserTerminalSession=true;browserJavaNotice();
-  batchWaitingStdout="";batchInputAnchors=[];const history=document.getElementById("stdinInput");if(history)history.value="";
+  batchWaitingStdout="";batchInputAnchors=[];const history=document.getElementById("stdinInput");const hadBatchInput=Boolean(history?.value);if(history)history.value="";
   document.getElementById('consoleTab')?.click();
-  output.textContent=(fallback?'Cloud compiler unavailable · switched to Browser Java automatically\n':'Browser Java · interactive execution\n')+'Preparing a frozen copy of this Java project…\n'+(saved?'':'[Workspace save unavailable; running the in-memory snapshot. Export your work before closing Studio.]\n');
+  output.textContent=(fallback?'Cloud compiler unavailable · switched to Browser Java automatically\n':'Browser Java · interactive execution\n')+'Preparing a frozen copy of this Java project…\n'+(fallback&&hadBatchInput?'[Previous batch inputs are not replayed. Enter inputs again when prompted.]\n':'')+(saved?'':'[Workspace save unavailable; running the in-memory snapshot. Export your work before closing Studio.]\n');
   document.getElementById('stdinLineInput').value='';
   document.getElementById('stdinHistoryDisclosure')?.classList.add('hidden');
   browserJavaControls(true,false);
@@ -2095,8 +2097,7 @@ async function executeCode(options={}) {
   const boundTask=verifiedLaunchContext,projectBinding=projectStudio?.getActiveProject?.()?.assessment;
   const verifiedPersonalized=boundTask?.assessmentId===activeAssessmentId()&&
     (boundTask?.personalizedTask?.enabled===true||boundTask?.assessmentMode==='personalized'||projectBinding?.personalized===true);
-  // Automatic must not send a personalized project's source to the failed cloud
-  // compiler just because the existing variant is still being reconciled.
+  // Keep the assigned variant and open-session checks intact for either route.
   if(currentLang==='java'&&!isJavaDesktopMode()&&javaEngine==='auto'&&verifiedPersonalized&&!browserAccess.enabled&&!studioRuntimeIntegration?.enabled){
     document.getElementById('consoleTab')?.click();
     const terminal=document.getElementById('consoleOutput');
@@ -2104,9 +2105,9 @@ async function executeCode(options={}) {
     updateStudioTerminalStatus('error');return;
   }
   if(currentLang==='java'&&!isJavaDesktopMode()&&!studioRuntimeIntegration?.locked?.()&&preferredJavaRoute({
-    eligible:browserAccess.enabled,engine:javaEngine,managedRuntime:studioRuntimeIntegration?.enabled,terminalContinuation:options?.terminalContinuation
+    eligible:browserAccess.enabled,engine:javaEngine,managedRuntime:studioRuntimeIntegration?.enabled,terminalContinuation:options?.terminalContinuation,cloudUnavailable:javaCloudCircuit.unavailable()
   })==='cheerpj'){
-    beginLiveBrowserJava();return;
+    beginLiveBrowserJava({fallback:javaEngine==='auto'});return;
   }
   if(javaEngine==='cheerpj'&&currentLang==='java'&&!isJavaDesktopMode()){
     const access=currentBrowserJavaAccess();
@@ -2132,6 +2133,11 @@ async function executeCode(options={}) {
   }
   const runBtn=document.getElementById('runBtn'),overlay=document.getElementById('executionOverlay'),consoleOut=document.getElementById('consoleOutput'),label=document.getElementById('executionStage'),sendInputBtn=document.getElementById('sendStdinBtn');
   const sequence=++executionSequence,controller=new AbortController(),entry=compilerEntry(),runLanguage=currentLang,desktopMode=isJavaDesktopMode(),runOwner=auth.currentUser?.uid||null;executionController=controller;
+  const autoJava=runLanguage==='java'&&!desktopMode&&!guestMode&&javaEngine==='auto'&&browserAccess.enabled;
+  const runProject=projectStudio?.getActiveProject?.()?.id||null,runAssessment=activeAssessmentId();
+  const sourceSnapshot=autoJava?{files:currentState().files,entry}:null;
+  const runInput=document.getElementById('stdinInput')?.value||'';
+  let cloudAccepted=false,cloudAttempted=false,cloudFailure=null,switchToBrowser=false;
   const end=continuation?(()=>{}):(window.beginLoading?.(desktopMode?'Compiling Java desktop app…':'Running your code…')||(()=>{}));
   const start=Date.now();let stage=desktopMode?'Preparing desktop package':'Preparing project';
   const update=()=>{if(label)label.textContent=stage+' · '+Math.floor((Date.now()-start)/1000)+'s';};
@@ -2152,17 +2158,20 @@ async function executeCode(options={}) {
       try{response=await fetch(url,{...options,signal:controller.signal});}
       catch(error){
         if(controller.signal.aborted)throw error;
+        cloudFailure=javaCloudFailure({transport:true,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});
+        if(autoJava)throw Error('Judge0 connection unavailable.');
         if(!guestMode&&runOwner&&auth.currentUser?.uid===runOwner){
           compilerRelayOwner=runOwner;
           throw Error('Compiler connection unavailable. Click Run again to try Adminerva’s fallback connection.');
         }
         throw Error('Compiler connection unavailable. Check your connection and retry Run.');
       }
+      if(!response.ok)cloudFailure=javaCloudFailure({status:response.status,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});
       if(!response.ok)throw Error(response.status===429?'Compiler is busy. Please retry shortly.':response.status===401||response.status===403?'The compiler service is not accepting public requests. Export your project or try again later.':'Compiler service returned status '+response.status+'.');
-      return response.json();
+      try{return await response.json();}catch(error){if(!controller.signal.aborted)cloudFailure=javaCloudFailure({transport:true,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});throw error;}
     };
     let result;
-    const school=(!guestMode&&runOwner&&compilerRelayOwner===runOwner)?await currentV4StudioSchool():null;
+    const school=(!autoJava&&!guestMode&&runOwner&&compilerRelayOwner===runOwner)?await currentV4StudioSchool():null;
     if(controller.signal.aborted||(!guestMode&&auth.currentUser?.uid!==runOwner))throw new DOMException('Cancelled','AbortError');
     if(school?.schoolId&&school.uid===runOwner){
       stage=desktopMode?'Building via fallback connection':'Running via fallback connection';update();
@@ -2179,8 +2188,10 @@ async function executeCode(options={}) {
       if(!Number.isInteger(result?.status?.id)||result.status.id<=2)throw Error('The fallback compiler did not return a completed run. Retry shortly.');
     }else{
       stage=desktopMode?'Sending desktop build to compiler':'Sending to compiler';update();
+      cloudAttempted=true;
       result=await request('https://ce.judge0.com/submissions?base64_encoded=false&wait=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if(!result.token)throw Error('The compiler did not return a run token. Retry shortly.');
+      if(!result.token){cloudFailure=javaCloudFailure({transport:true,continuation,hasInput:Boolean(runInput)});throw Error('The compiler did not return a run token. Retry shortly.');}
+      cloudAccepted=true;
       const token=result.token;
       while(!result.status||result.status.id<=2){
         stage=result.status?.id===2?(desktopMode?'Compiling desktop application':'Compiling and running'):'Waiting in compiler queue';update();
@@ -2190,6 +2201,7 @@ async function executeCode(options={}) {
     }
     if(sequence!==executionSequence||(!guestMode&&auth.currentUser?.uid!==runOwner))return;
     if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
+    if(autoJava&&cloudAttempted){if([13,14].includes(Number(result.status?.id)))javaCloudCircuit.markUnavailable();else javaCloudCircuit.markAvailable();}
     const error=result.compile_output||result.stderr;
     if(desktopMode){
       if(error||result.status.id>3){
@@ -2256,6 +2268,7 @@ async function executeCode(options={}) {
     if(error&&currentLang===runLanguage)applyVisualDiagnostics(error,entry);
     if(error&&currentLang==='java'&&/HeadlessException|No X11 DISPLAY|headless/i.test(error))consoleOut.textContent+='\n\nThis program appears to open a desktop window. Change Run as to “Desktop GUI (Swing) · Beta” and run it again.';
     if(result.status.id>3&&!error)consoleOut.textContent+='\n'+String(result.message||'Review the execution status above.');
+    if(autoJava&&[13,14].includes(Number(result.status?.id)))consoleOut.textContent+='\nJudge0 is unavailable. Click Run to start a new Browser Java session.';
     projectStudio?.recordRun({
       mode:"console",engine:"judge0",entry,status:result.status?.description||"finished",
       statusId:Number(result.status?.id||0),compileSucceeded:Number(result.status?.id)!==6,
@@ -2268,6 +2281,11 @@ async function executeCode(options={}) {
     notePracticeExecution();
   }catch(error){
     if(sequence!==executionSequence||(!guestMode&&auth.currentUser?.uid!==runOwner))return;
+    if(autoJava&&cloudAttempted){
+      if(stage==='Compiler timed out')cloudFailure=javaCloudFailure({timeout:true,accepted:cloudAccepted,continuation,hasInput:Boolean(runInput)});
+      if(cloudFailure?.unavailable)javaCloudCircuit.markUnavailable();
+      switchToBrowser=Boolean(cloudFailure?.retryLocally&&!controller.signal.aborted);
+    }
     projectStudio?.recordRun({
       mode:desktopMode?"desktop":"console",engine:"judge0",entry,
       status:controller.signal.aborted?"cancelled":"error",
@@ -2276,8 +2294,13 @@ async function executeCode(options={}) {
       message:controller.signal.aborted?(stage==='Compiler timed out'?"Compiler timed out":"Run cancelled"):String(error?.message||error)
     });
     updateStudioTerminalStatus(controller.signal.aborted?'cancelled':'error');
-    consoleOut.textContent=controller.signal.aborted?(stage==='Compiler timed out'?'The compiler did not finish within 45 seconds. Your code is saved. Retry, or export the project to run locally.':'Run cancelled. Your code is unchanged. The remote service may finish the already submitted job.'):'Execution unavailable: '+error.message+'\nYour code is saved on this device when browser storage is available.'+(runLanguage==='java'&&!desktopMode&&!guestMode?'\n'+(currentBrowserJavaAccess().enabled?'Select Automatic or Browser Java to run locally without Judge0.':'Browser Java unavailable: '+currentBrowserJavaAccess().reason+' Your project is unchanged.'):'');
-  }finally{clearTimeout(timeout);clearInterval(clock);executionController=null;runBtn.disabled=false;if(sendInputBtn)sendInputBtn.disabled=false;overlay?.classList.add('hidden');end();}
+    consoleOut.textContent=controller.signal.aborted?(stage==='Compiler timed out'?(autoJava&&cloudFailure?.unavailable?'Judge0 did not finish within 45 seconds. Click Run to start a new Browser Java session; the earlier cloud job may still finish.':'The compiler did not finish within 45 seconds. Your code is saved. Retry, or export the project to run locally.'):'Run cancelled. Your code is unchanged. The remote service may finish the already submitted job.'):'Execution unavailable: '+error.message+'\nYour code is saved on this device when browser storage is available.'+(runLanguage==='java'&&!desktopMode&&!guestMode?'\n'+(currentBrowserJavaAccess().enabled?(autoJava&&cloudFailure?.unavailable?'Click Run to start a new Browser Java session. An uncertain cloud job will not be replayed.':'Select Browser Java to run locally without Judge0.'):'Browser Java unavailable: '+currentBrowserJavaAccess().reason+' Your project is unchanged.'):'');
+  }finally{
+    clearTimeout(timeout);clearInterval(clock);executionController=null;runBtn.disabled=false;if(sendInputBtn)sendInputBtn.disabled=false;overlay?.classList.add('hidden');end();
+    if(switchToBrowser&&sequence===executionSequence&&auth.currentUser?.uid===runOwner&&runProject===(projectStudio?.getActiveProject?.()?.id||null)&&runAssessment===activeAssessmentId()&&javaEngine==='auto'&&currentLang==='java'&&!isJavaDesktopMode()&&!examSessionClosing&&!examMonitorPaused&&!examPolicyPending&&currentBrowserJavaAccess().enabled&&!studioRuntimeIntegration?.locked?.()&&!document.getElementById('studioShell')?.classList.contains('hidden')&&JSON.stringify(sourceSnapshot.files)===JSON.stringify(currentState().files)&&sourceSnapshot.entry===compilerEntry()){
+      beginLiveBrowserJava({fallback:true,snapshot:sourceSnapshot});
+    }
+  }
 }
 
 function applyVisualDiagnostics(errorText, defaultFile) {
@@ -3361,7 +3384,7 @@ function updateOutputView() {
   scheduleJavaPreparation();
   document.getElementById('stdinHistoryDisclosure')?.classList.toggle('hidden',showEngine&&(javaEngine==='cheerpj'||browserTerminalSession));
   if(!cheerpjClient&&!executionController&&!javaRoutePending){
-    const liveReady=showEngine&&(javaEngine==='auto'||javaEngine==='cheerpj'||browserTerminalSession)&&!studioRuntimeIntegration?.enabled;
+    const liveReady=showEngine&&(javaEngine==='cheerpj'||browserTerminalSession)&&!studioRuntimeIntegration?.enabled;
     const send=document.getElementById('sendStdinBtn'),line=document.getElementById('stdinLineInput');
     if(send)send.disabled=liveReady;
     if(line){

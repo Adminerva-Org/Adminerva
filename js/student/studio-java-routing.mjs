@@ -81,8 +81,25 @@ export function createJudge0Availability({fetcher=(...args)=>fetch(...args),now=
 }
 
 // Choose before sending any student code; never replay a submitted batch job.
-export function preferredJavaRoute({eligible=false,engine="auto",managedRuntime=false,terminalContinuation=false}={}){
+export function preferredJavaRoute({eligible=false,engine="auto",managedRuntime=false,terminalContinuation=false,cloudUnavailable=false}={}){
  if(terminalContinuation||!eligible)return "existing";
  if(engine==="cheerpj")return "cheerpj";
- return engine==="auto"&&!managedRuntime?"cheerpj":"existing";
+ return engine==="auto"&&!managedRuntime&&cloudUnavailable?"cheerpj":"existing";
+}
+
+// The real cloud run is the health check; no extra submission per student.
+export function createJavaCloudCircuit({now=Date.now,ttl=60000}={}){
+ let unavailableUntil=0;
+ return {
+  unavailable:()=>now()<unavailableUntil,
+  markUnavailable:()=>{unavailableUntil=now()+ttl;},
+  markAvailable:()=>{unavailableUntil=0;}
+ };
+}
+// Only definitive pre-admission refusals can automatically switch this Run.
+// A lost response, gateway failure or accepted job may still execute remotely.
+export function javaCloudFailure({status,transport=false,timeout=false,accepted=false,continuation=false,hasInput=false}={}){
+ const unavailable=transport||timeout||compilerUnavailableStatus(status);
+ const rejected=!accepted&&!transport&&!timeout&&[401,403,429,530].includes(status);
+ return {unavailable,retryLocally:unavailable&&rejected&&!continuation&&!hasInput};
 }
