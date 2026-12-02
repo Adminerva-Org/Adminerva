@@ -71,3 +71,12 @@ test("real installed JDK compiles and executes all four synthetic fixtures", {sk
 import {FIXTURES as nativeFixtures} from "../runtime/local-java/lab-bridge.mjs";
 import {FIXTURES as displayedFixtures} from "../js/core/platform-runtime-lab-fixtures.mjs";
 test("Studio-like lab previews exactly the fixed programs executed natively",()=>{assert.deepEqual(displayedFixtures,nativeFixtures);const page=readFileSync(new URL("../platform-runtime-lab.html",import.meta.url),"utf8");assert.match(page,/playground-workspace\.css/);assert.match(page,/id="rtl-source"/);assert.match(page,/id="rtl-output"/);assert.doesNotMatch(page,/student\/playground\.js/);});
+
+import {evaluateLabBrowserAccess} from "../js/core/platform-runtime-lab-policy.mjs";
+test("lab developer-only browser eligibility uses verified platform callable response, not Student Studio UID allowlist",async()=>{
+ const f=fixture();const approval=await f.api.service(f.req({action:"status"}));
+ assert.equal(evaluateLabBrowserAccess({approval,mode:"developer_evaluation",runnerReady:true}).enabled,true);
+ for(const input of [{approval:null},{approval:{enabled:true}},{mode:"off"},{runnerReady:false}])assert.equal(evaluateLabBrowserAccess({approval,mode:"developer_evaluation",runnerReady:true,...input}).enabled,false);
+ await assert.rejects(f.api.service(f.req({action:"status"},"teacher")),e=>e.code==="permission-denied");
+ const source=readFileSync(new URL("../js/core/platform-runtime-lab.mjs",import.meta.url),"utf8");assert.doesNotMatch(source,/evaluateBrowserJavaAccess/);assert.match(source,/approval=\(await api\(\{action:"status"\}\)\)\.data/);
+});
