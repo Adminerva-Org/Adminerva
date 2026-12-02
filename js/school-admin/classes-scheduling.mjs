@@ -209,7 +209,7 @@ function renderTeachers(rows){
     const advisories=(model.advisories||[]).filter(row=>row.teacherUid===item.teacher.uid);
     for(const advisory of advisories){
       const course=(model.offerings||[]).find(row=>row.sectionId===advisory.sectionId&&row.yearId===advisory.yearId);
-      if(course){const link=button("Adviser · "+course.sectionName+" · "+course.yearName,()=>{setDetailTab("team");void openClass(course.offeringId);});link.classList.add("w-full","text-left","border-emerald-200","text-emerald-800");list.append(link);}
+      if(course){const link=button("Adviser · "+course.sectionName+" · "+course.yearName,()=>void openAdviser(advisory.sectionId,advisory.yearId));link.classList.add("w-full","text-left","border-emerald-200","text-emerald-800");list.append(link);}
     }
     for(const row of item.classes){
       const link=make("button","block w-full text-left rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm","");link.type="button";
@@ -230,7 +230,7 @@ function renderSections(rows){
     const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||"Assigned adviser"):"Not assigned";
     card.append(make("p","mt-2 text-xs font-bold text-slate-700",entry.yearName+" · Adviser: "+adviserName));
     const controls=make("div","mt-3 flex flex-wrap gap-2");
-    controls.append(button("Students",()=>void openSectionRoster(entry.sectionId,entry.yearId),"bg-blue-700 text-white"),button("Adviser",()=>{setDetailTab("team");void openClass(entry.classes[0].offeringId);el("csAdviserDetails").open=true;}));
+    controls.append(button("Students",()=>void openSectionRoster(entry.sectionId,entry.yearId),"bg-blue-700 text-white"),button("Adviser",()=>void openAdviser(entry.sectionId,entry.yearId)));
     const catalogLink=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Edit section details");catalogLink.href=adminLink("school-academic-structure.html?kind=sections&recordId="+encodeURIComponent(entry.sectionId));controls.append(catalogLink);card.append(controls);
     const details=make("details","mt-2");details.append(make("summary","text-sm font-bold","Subject classes ("+entry.classes.length+")"));
     const list=make("div","mt-1 divide-y divide-slate-100");
@@ -571,16 +571,8 @@ function renderDetail(){
   }
   renderStudentSearchResults();
   renderTeacherSelectors();
-  const adviser=currentAdviser(item),teacherById=teacherMap(),adviserSelect=el("csAdviserTeacher");
-  adviserSelect.replaceChildren(new Option("Choose adviser…",""));
-  for(const teacher of (model.teachers||[]).sort((a,b)=>a.name.localeCompare(b.name)))
-    adviserSelect.add(new Option(teacher.name,teacher.uid));
-  if(adviser&&[...adviserSelect.options].some(option=>option.value===adviser.teacherUid))
-    adviserSelect.value=adviser.teacherUid;
-  el("csAdviserCurrent").textContent=adviser?
-    "Current adviser: "+(teacherById.get(adviser.teacherUid)?.name||("Teacher "+adviser.teacherUid.slice(0,8)))+" · "+(item.yearName||"school year"):
-    "No adviser assigned for "+(item.yearName||"this school year")+".";
-  el("csAdviserRemove").disabled=!adviser||busy;
+  const adviser=currentAdviser(item),teacherById=teacherMap();
+  el("csAdviserCurrent").textContent=adviser?"Adviser: "+(teacherById.get(adviser.teacherUid)?.name||"Assigned"):"Section adviser";
   renderScheduleEditor();
   const rosterMode=item.rosterMode||"legacy",modeSelect=el("csRosterMode"),modeButton=el("csRosterModeSave");
   if(rosterMode==="selective")modeSelect.value="selective";else modeSelect.value="section";
@@ -599,7 +591,7 @@ function renderDetail(){
 }
 async function openClass(offeringId){
   if(scheduleDirty&&offeringId!==selectedId&&!confirm("Discard unsaved official schedule changes before opening another class?"))return;
-  if(offeringId!==selectedId)for(const id of ["csAdviserDetails","csHandoverDetails","csRosterSourceDetails"])el(id).open=false;
+  if(offeringId!==selectedId)for(const id of ["csHandoverDetails","csRosterSourceDetails"])el(id).open=false;
   selectedId=offeringId;roster=null;studentSearchResults=[];if(el("csStudentSearchQuery"))el("csStudentSearchQuery").value="";if(el("csStudentSearchStatus"))el("csStudentSearchStatus").textContent="";
   resetScheduleDraft();renderDetail();say("Loading class roster…");
   if(window.matchMedia("(max-width:1279px)").matches)requestAnimationFrame(()=>{
@@ -728,31 +720,53 @@ el("csRosterModeForm").addEventListener("submit",event=>{
     finally{setBusy(false);}
   })();
 });
-el("csAdviserForm").addEventListener("submit",async event=>{
-  event.preventDefault();const item=selected(),teacherUid=el("csAdviserTeacher").value;if(!item||!teacherUid)return;
-  const existing=currentAdviser(item),name=teacherMap().get(teacherUid)?.name||"selected teacher";
-  const reason=await askReason({
-    title:existing?"Change section adviser":"Assign section adviser",
-    help:(existing?"Change":"Assign")+" the official adviser for "+item.sectionName+". Subject teaching assignments are separate.",
-    defaultValue:existing?"Section adviser reassignment":"Official homeroom/advisory assignment"
-  });
-  if(reason===null)return;
-  void mutate("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,
-    expectedRevision:Number(existing?.revision)||0,reason},
-    name+" is now the adviser for "+item.sectionName+" in "+item.yearName+".");
-});
-el("csAdviserRemove").addEventListener("click",async()=>{
-  const item=selected(),adviser=currentAdviser(item);if(!item||!adviser||busy)return;
-  const reason=await askReason({
-    title:"End adviser assignment",
-    help:"End this section adviser relationship without changing any subject teaching assignments.",
-    defaultValue:"Advisory responsibility ended"
-  });
-  if(reason===null)return;
-  void mutate("end_section_adviser",{sectionId:item.sectionId,yearId:item.yearId,
-    expectedRevision:Number(adviser.revision)||1,reason},
-    "Section adviser assignment ended. Subject teaching assignments were not changed.");
-});
+let adviserScope=null,adviserContext=null,adviserRun=0,adviserWriting=false;
+function adviserStatus(text,error=false){const node=el("csAdviserStatus");node.textContent=text;node.className="mt-3 text-sm break-words "+(error?"text-rose-700":"text-slate-600");}
+async function loadAdviser(){
+  if(!adviserScope||adviserWriting||!el("csAdviserDialog").open)return;
+  const turn=++adviserRun,scope={...adviserScope};
+  adviserContext=null;el("csAdviserForm").hidden=true;el("csAdviserRetry").hidden=true;adviserStatus("Loading adviser…");
+  try{
+    const context=await scoped("section_adviser_context",scope);
+    if(turn!==adviserRun||!el("csAdviserDialog").open)return;
+    if(context.sectionId!==scope.sectionId||context.yearId!==scope.yearId)throw Error("Adviser context changed.");
+    adviserContext=context;el("csAdviserContext").textContent=context.sectionName+" · "+context.yearName;
+    const select=el("csAdviserTeacher");select.replaceChildren(new Option("Choose teacher",""));
+    for(const teacher of context.teachers.sort((a,b)=>a.name.localeCompare(b.name)))select.add(new Option(teacher.name,teacher.uid));
+    if(context.adviser?.active)select.value=context.adviser.teacherUid;
+    el("csAdviserAssigned").textContent=context.adviser?"Current: "+context.adviser.name+(context.adviser.active?"":" (access inactive)"):"No adviser assigned";
+    el("csAdviserRemove").hidden=!context.adviser;el("csAdviserSave").disabled=!context.teachers.length;
+    el("csAdviserForm").hidden=false;adviserStatus("");
+  }catch(error){if(turn===adviserRun){adviserStatus(error?.message||"Adviser unavailable.",true);el("csAdviserRetry").hidden=false;}}
+}
+async function openAdviser(sectionId,yearId){
+  if(busy||adviserWriting||sectionWriting||!picker?.scope.current)return;
+  adviserScope={sectionId,yearId};el("csAdviserForm").reset();el("csAdviserContext").textContent="";
+  if(!el("csAdviserDialog").open)el("csAdviserDialog").showModal();
+  await loadAdviser();
+}
+async function saveAdviser(ending=false){
+  const item=adviserContext,existing=item?.adviser,adviser=existing;
+  if(adviserWriting||busy||!item||(!ending&&!el("csAdviserTeacher").value)||(ending&&!adviser))return;
+  const teacherUid=el("csAdviserTeacher").value,reason=el("csAdviserReason").value.trim();
+  if(reason.length<12||reason.length>140){adviserStatus("Enter a reason of 12–140 characters.",true);el("csAdviserReason").focus();return;}
+  if(!confirm(ending?"Remove this section adviser? Subject teachers remain unchanged.":"Save this section adviser for "+item.yearName+"?"))return;
+  adviserWriting=true;const controls=[...el("csAdviserDialog").querySelectorAll("button,input,select")],disabled=controls.map(node=>node.disabled);controls.forEach(node=>node.disabled=true);adviserStatus("Saving…");
+  try{
+    if(ending)await scoped("end_section_adviser",{sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(adviser.revision)||1,reason});
+    else await scoped("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(existing?.revision)||0,reason});
+    el("csAdviserDialog").close();adviserScope=null;adviserContext=null;el("csAdviserForm").reset();
+    await loadOverview({preserveSelection:true});say(ending?"Section adviser removed.":"Section adviser saved.");
+  }catch(error){adviserStatus(error?.message||"Adviser change not confirmed. Refresh before retrying.",true);adviserContext=null;el("csAdviserRetry").hidden=false;}
+  finally{adviserWriting=false;controls.forEach((node,index)=>node.disabled=disabled[index]);if(!adviserContext){el("csAdviserSave").disabled=true;el("csAdviserRemove").disabled=true;}}
+}
+el("csAdviserOpen").addEventListener("click",()=>{const item=selected();if(item)void openAdviser(item.sectionId,item.yearId);});
+el("csAdviserClose").addEventListener("click",()=>{if(!adviserWriting)el("csAdviserDialog").close();});
+el("csAdviserDialog").addEventListener("cancel",event=>{if(adviserWriting)event.preventDefault();});
+el("csAdviserDialog").addEventListener("close",()=>{if(!el("csAdviserDialog").open){++adviserRun;adviserScope=null;adviserContext=null;}});
+el("csAdviserRetry").addEventListener("click",()=>void loadAdviser());
+el("csAdviserForm").addEventListener("submit",event=>{event.preventDefault();if(event.currentTarget.reportValidity())void saveAdviser();});
+el("csAdviserRemove").addEventListener("click",()=>void saveAdviser(true));
 el("csAssignForm").addEventListener("submit",event=>{
   event.preventDefault();const teacherUid=el("csAssignTeacher").value;if(!teacherUid||!selectedId)return;
   void (async()=>{
@@ -808,11 +822,12 @@ window.addEventListener("popstate",()=>{
 });
 
 picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBeforeChange:async()=>{
-  if(busy||sectionWriting||scheduleDirty)throw Error("Finish the current administrative change or discard unsaved schedule changes before switching schools.");
+  if(busy||sectionWriting||adviserWriting||scheduleDirty)throw Error("Finish the current administrative change or discard unsaved schedule changes before switching schools.");
   if(el("csSectionRosterDialog").open)el("csSectionRosterDialog").close();clearSectionRoster();sectionScope=null;
+  if(el("csAdviserDialog").open)el("csAdviserDialog").close();++adviserRun;adviserScope=null;adviserContext=null;
   ++epoch;focusedTeacherUid="";model={teachers:[],offerings:[],advisories:[],schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
 },onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist")void loadOverview();else say("School Administrator access is required.",true);}});
-window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting){event.preventDefault();event.returnValue="";}});
+window.addEventListener("beforeunload",event=>{if(scheduleDirty||sectionWriting||adviserWriting){event.preventDefault();event.returnValue="";}});
 setView(view,{replace:true});renderSummary();renderDetail();
 await auth.authStateReady();
 try{const state=await picker.load();if(!auth.currentUser)say("Sign in with a verified School Administrator account.",true);else if(state?.state==="choose_school")say("Choose the school whose classes you want to manage.");}
