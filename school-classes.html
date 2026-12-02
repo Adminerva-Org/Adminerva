@@ -67,6 +67,7 @@
       <div class="flex flex-wrap gap-2">
         <a href="school-academic-configuration.html" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Create classes</a>
         <a href="school-enrollment.html" id="csEnrollmentLink" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Student placement</a>
+        <button id="csPopulationLoad" type="button" hidden class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Compare populations</button>
         <button id="csRefresh" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Refresh</button>
       </div>
     </div>
@@ -214,7 +215,7 @@
       <p id="csSectionRosterCount" class="mt-2 text-xs font-bold text-slate-600"></p>
       <div id="csSectionRosterList" class="mt-2 divide-y divide-slate-200 border rounded-xl max-h-[38dvh] overflow-y-auto"></div>
       <form id="csSectionMoveForm" hidden class="mt-3 grid gap-2 rounded-xl border border-slate-200 p-3">
-        <label class="text-sm font-bold">Destination section<select id="csSectionMoveTarget" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></select></label>
+        <div class="flex items-center justify-between gap-2"><label for="csSectionMoveTarget" class="text-sm font-bold">Destination section</label><button id="csSectionPopulationLoad" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Compare populations</button></div><label class="block"><select aria-label="Destination section" id="csSectionMoveTarget" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></select></label>
         <label class="text-sm font-bold">Reason<input id="csSectionMoveReason" required minlength="12" maxlength="140" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"></label>
         <details id="csSectionMoveReturnWrap" hidden><summary class="text-sm font-bold">Returning to a previous section?</summary><label class="text-xs text-slate-700"><input id="csSectionMoveReturn" type="checkbox"> Restore eligible prior enrollments ended by a section transfer.</label></details>
         <p id="csSectionMovePreview" class="text-xs text-slate-700">Select students and a destination.</p>
@@ -250,7 +251,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-batch-teaching2"></script>
+<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-population1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
