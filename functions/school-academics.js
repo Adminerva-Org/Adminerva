@@ -430,10 +430,10 @@ function createSchoolAcademicsService({db}) {
    for(const row of classes)for(const [collection,field,label] of catalogFields)row[label]=labels.get(collection+"/"+row[field])||row[field]||"Unspecified";
    const advisories=adviserGrants.docs.filter(doc=>{
     const row=doc.data();
-    return row.schoolId===ctx.schoolId&&teacherIds.has(row.teacherUid)&&row.sectionId&&row.yearId;
+    return row.schoolId===ctx.schoolId&&row.teacherUid&&row.sectionId&&row.yearId;
    }).map(doc=>({
     advisoryId:doc.id,teacherUid:doc.data().teacherUid,sectionId:doc.data().sectionId,
-    yearId:doc.data().yearId,status:"active",revision:Number(doc.data().revision)||1
+    yearId:doc.data().yearId,status:"active",teacherActive:teacherIds.has(doc.data().teacherUid),revision:Number(doc.data().revision)||1
    }));
    return {schoolId:ctx.schoolId,teachers,offerings:classes,advisories,unmatchedGrants};
   }
@@ -493,7 +493,7 @@ function createSchoolAcademicsService({db}) {
    const teachers=memberDocs.filter(doc=>doc.data().status==="active").map(doc=>({uid:doc.id,name:String(doc.data().displayName||"Teacher")}));
    const current=active[0],teacher=current?memberDocs.find(doc=>doc.id===current.data().teacherUid):null;
    return {sectionId,yearId,sectionName:String(section.data().name||sectionId),yearName:String(year.data().name||yearId),teachers,
-    adviser:current?{teacherUid:current.data().teacherUid,revision:Number(current.data().revision)||1,
+    adviser:current?{advisoryId:current.id,teacherUid:current.data().teacherUid,revision:Number(current.data().revision)||1,
       name:String(teacher?.data().displayName||"Account unavailable"),active:Boolean(teacher&&teacher.data().status==="active")}:null};
   }
 
@@ -532,6 +532,8 @@ function createSchoolAcademicsService({db}) {
     const activeRows=sameYear.filter(doc=>doc.data().status==="active");
     if(activeRows.length>1)deny("failed-precondition","Multiple active advisers require reconciliation before editing.");
     const active=activeRows[0]||null,currentRevision=active?(Number(active.data().revision)||1):0;
+    if(input.expectedAdvisoryId!==undefined&&input.expectedAdvisoryId!==(active?.id||null))
+     deny("failed-precondition","The section adviser changed after you opened this record. Refresh before changing the adviser.");
     if(currentRevision!==expectedRevision)
      deny("failed-precondition","The section adviser changed after you opened this class. Refresh before changing the adviser.");
     const now=FieldValue.serverTimestamp();
