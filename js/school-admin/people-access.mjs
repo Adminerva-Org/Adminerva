@@ -15,17 +15,28 @@ let accessChange=null,personChange=null,lifecycleChange=null,invitationChange=nu
 function say(message){status.textContent=message;}
 const tabNames=new Set(["overview","people","import","invites","classes","access"]);
 const TAB_STATE_KEY="Adminerva_people_access_active_tab";
-const requestedPersonId=String(new URL(location.href).searchParams.get("personId")||"");
+const directoryParams=new URL(location.href).searchParams;
+const requestedPersonId=String(directoryParams.get("personId")||"");
+const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
+const requestedMove=directoryParams.get("action")==="move";
+function schoolLink(route,personId,action){
+  const url=new URL(route,location.href);
+  if(picker?.scope?.current?.schoolId)url.searchParams.set("schoolId",picker.scope.current.schoolId);
+  if(personId)url.searchParams.set("personId",personId);
+  if(action)url.searchParams.set("action",action);
+  return url.pathname.split("/").pop()+url.search+url.hash;
+}
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false;
 function rememberedTab(){
   const hash=location.hash.slice(1);
   if(tabNames.has(hash))return hash;
+  if(requestedKind||requestedPersonId)return "people";
   try{
     const saved=sessionStorage.getItem(TAB_STATE_KEY);
     if(tabNames.has(saved))return saved;
   }catch{}
-  return "overview";
+  return "people";
 }
 function rememberTab(name){
   try{sessionStorage.setItem(TAB_STATE_KEY,name);}catch{}
@@ -89,6 +100,11 @@ document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
 });
 // Use the URL hash only as an initial deep-link hint. Internal tab changes stay
 // entirely in-page so the Adminerva shell/navigation never remounts.
+if(requestedKind){
+  get("pa-person-search").elements.kind.value=requestedKind;
+  get("pa-add-person").elements.kind.value=requestedKind;
+  get("pa-directory-title").textContent=requestedKind==="student"?"Students":"Teachers & staff";
+}
 setTab(rememberedTab(),{remember:false});
 const picker=createTenantSchoolPicker({
   host:get("school-picker-host"),status,
@@ -139,7 +155,7 @@ const picker=createTenantSchoolPicker({
       ?'For this canonical school, roster import prepares identity records only. Complete official academic placement in <a href="school-enrollment.html" style="font-weight:800;text-decoration:underline">Enrollment &amp; Registration</a>.'
       :"Section values from the roster are hints only. After the people import is committed, review each matched section, choose the exact active course offering, and explicitly enroll the listed students.";
     workspace.hidden=false;schoolReady=true;
-    if(requestedPersonId&&requestedPersonSchoolId!==scope.current.schoolId){
+    if(requestedPersonId&&requestedPersonSchoolId===null){
       requestedPersonSchoolId=scope.current.schoolId;
       setTab("people",{remember:false});
       void openPersonDetail({personId:requestedPersonId,displayName:"Student record"});
@@ -1270,16 +1286,19 @@ async function openPersonDetail(person){
       recordsAction=get("pa-person-detail-records-action");
     if(p.kind==="student"&&standardEnrollmentMode){
       classesAction.hidden=true;
-      enrollmentAction.href="school-enrollment.html?personId="+encodeURIComponent(p.personId);
+      enrollmentAction.href=schoolLink("school-enrollment.html",p.personId);
       enrollmentAction.style.display="inline-flex";
-      recordsAction.href="school-student-records.html?personId="+encodeURIComponent(p.personId);
+      recordsAction.href=schoolLink("school-student-records.html",p.personId);
       recordsAction.style.display="inline-flex";
     }else{
       classesAction.hidden=false;classesAction.textContent=p.kind==="student"?"Enrollment relationships":"Teaching & classes";
       enrollmentAction.style.display="none";
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
-      if(p.kind==="student")recordsAction.href="school-student-records.html?personId="+encodeURIComponent(p.personId);
+      if(p.kind==="student")recordsAction.href=schoolLink("school-student-records.html",p.personId);
     }
+    const moveLink=get("pa-person-detail-move-action");
+    moveLink.hidden=p.kind!=="student"||!standardEnrollmentMode||p.status!=="active";
+    if(!moveLink.hidden)moveLink.href=schoolLink("school-enrollment.html",p.personId,"move");
     const recoveryCard=get("pa-account-recovery-card");
     recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
     recoveryPreview=null;recoveryCanonicalPersonId=recoveryCard.hidden?null:p.personId;
@@ -1541,9 +1560,23 @@ async function loadPlacementCatalog(){
     years:(years.items||[]).filter(r=>r.status==="active"),
     terms:(terms.items||[]).filter(r=>r.status==="active"),
     sections:(sections.items||[]).filter(r=>r.status==="active"),
-    offerings:(offers.offerings||[]).filter(r=>r.status==="active")
+    // planning_options is active-only; tolerate pre-release responses without status.
+    offerings:(offers.offerings||[]).filter(r=>r.status===undefined||r.status==="active")
   };
   return directoryPlacementCatalog;
+}
+function compatibilityMoveSource(){
+  const review=legacyPlacementReview,catalog=directoryPlacementCatalog;
+  if(!review||review.unavailable||review.activeRegistrations?.length||!catalog)return null;
+  const all=review.activeLegacyEnrollments||[];
+  if(all.some(row=>row.registrationId||!catalog.offerings.some(course=>course.offeringId===row.offeringId)))return null;
+  const rows=all.filter(row=>catalog.offerings.find(course=>course.offeringId===row.offeringId)?.rosterMode!=="selective");
+  if(!rows.length)return null;
+  const first=rows[0];
+  if(!first.sectionId||!first.yearId||!first.termId||rows.some(row=>row.sectionId!==first.sectionId||row.yearId!==first.yearId||row.termId!==first.termId))return null;
+  const section=catalog.sections.find(row=>row.id===first.sectionId);
+  if(!section?.gradeLevel)return null;
+  return {sectionId:first.sectionId,yearId:first.yearId,termId:first.termId,section,rows};
 }
 function renderDetailPlacementState(){
   const box=get("pa-detail-current-placement"),summary=get("pa-detail-current-placement-summary"),
@@ -1576,9 +1609,13 @@ function renderDetailPlacementState(){
     (registrationLinked?" · linked registration history requires registrar review":"");
   endButton.hidden=false;endButton.disabled=registrationLinked;
   endReason.parentElement.hidden=false;
+  const source=compatibilityMoveSource();
   get("pa-detail-placement-preview").textContent=registrationLinked
-    ?"This placement is linked to registration history. Open Enrollment & Registration instead of changing it here."
-    :"End the current placement before assigning the student to another section.";
+    ?"This placement is linked to registration history. Use Enrollment."
+    :source?"Choose the destination section. Existing non-selective class enrollments will end only if the new placement succeeds.":"The current placement is ambiguous. Review class relationships before moving.";
+  // A transfer must not be implemented by ending the current placement first.
+  endButton.hidden=Boolean(source);endReason.parentElement.hidden=Boolean(source);
+  get("pa-detail-placement-end-note").hidden=Boolean(source);
 }
 function updateDetailPlacementPicker(stage="year"){
   const catalog=directoryPlacementCatalog,form=get("pa-detail-placement-form");
@@ -1589,24 +1626,33 @@ function updateDetailPlacementPicker(stage="year"){
     for(const row of rows)control.add(new Option(row.name,row.id));
     if(rows.some(row=>row.id===previous))control.value=previous;
   };
+  const source=compatibilityMoveSource();
+  if(source){form.elements.yearId.value=source.yearId;form.elements.termId.value=source.termId;}
   if(stage==="year")select(form.elements.yearId,catalog.years,"Choose academic year");
+  if(source)form.elements.yearId.value=source.yearId;
   if(stage!=="section"){
     select(form.elements.termId,catalog.terms.filter(row=>row.yearId===form.elements.yearId.value),"Choose academic period");
+    if(source)form.elements.termId.value=source.termId;
     const term=catalog.terms.find(row=>row.id===form.elements.termId.value);
-    select(form.elements.sectionId,catalog.sections.filter(row=>!term||row.programId===term.programId),"Choose section");
+    select(form.elements.sectionId,catalog.sections.filter(row=>(!term||row.programId===term.programId)&&(!source||(row.id!==source.sectionId&&String(row.gradeLevel)===String(source.section.gradeLevel)))),"Choose section");
   }
   const {yearId,termId,sectionId}=form.elements;
-  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value),
+  yearId.disabled=Boolean(source);termId.disabled=Boolean(source);
+  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&(!source||row.rosterMode!=="selective")),
     activeLegacy=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),
     placementUnavailable=Boolean(legacyPlacementReview?.unavailable);
   get("pa-detail-placement-preview").textContent=placementUnavailable
     ?"Current placement could not be verified. Refresh the student before changing placement."
-    :activeLegacy
-      ?"End the current placement before assigning the student to another section."
+    :activeLegacy&&!source
+      ?"Placement is ambiguous or linked to registration history. Review before moving."
+    :source&&offerings.length
+      ?source.rows.length+" current class enrollment(s) will end and "+offerings.length+" destination class enrollment(s) will be created together. Selective classes and history stay unchanged."
     :offerings.length
       ?offerings.length+" active subject offering(s) will be added to the student's class roster."
       :"Choose a section with active subjects in the selected academic year and period.";
-  form.querySelector('button[type="submit"]').disabled=placementUnavailable||activeLegacy||!offerings.length;
+  const submit=form.querySelector('button[type="submit"]');
+  submit.textContent=source?"Move student to section":"Assign section & update rosters";
+  submit.disabled=placementUnavailable||(activeLegacy&&!source)||!offerings.length;
 }
 get("pa-detail-placement-end")?.addEventListener("click",()=>{
   if(pendingWrite||!legacyPlacementReview?.person?.personId)return;
@@ -1644,16 +1690,20 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   const form=event.currentTarget,d=new FormData(form);
   const data=Object.fromEntries(["personId","yearId","termId","sectionId","reason"].map(name=>[name,String(d.get(name)||"").trim()]));
   if(!form.reportValidity()||pendingWrite)return;
-  if(!confirm("Assign this existing student to the selected section and enroll the matching active subjects?"))return;
+  const source=compatibilityMoveSource();
+  if(source){data.yearId=source.yearId;data.termId=source.termId;data.sourceSectionId=source.sectionId;data.enrollments=source.rows.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:Number(row.expectedRevision)||1}));}
+  if(!confirm(source?"Move this student to the selected section? Current non-selective rosters change only if the destination is valid.":"Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');
   pendingWrite=true;button.disabled=true;
   get("pa-detail-placement-status").textContent="Saving section and subject enrollments…";
-  void performAcademic("enroll_student_section",data).then(async result=>{
-    get("pa-detail-placement-status").textContent="Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
+  void performAcademic(source?"move_student_section_placement":"enroll_student_section",data).then(async result=>{
+    get("pa-detail-placement-status").textContent=source?"Moved · "+result.ended+" prior enrollments ended; "+result.created+" new enrollments created. History preserved.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
+    const message=get("pa-detail-placement-status").textContent;
+    directoryPlacementCatalog=null;
+    await Promise.allSettled([loadPeople(false),loadOverview()]);
+    say(message);
     ++detailRun;
     get("pa-person-detail-dialog").close();
-    await Promise.allSettled([loadPeople(false),loadOverview()]);
-    directoryPlacementCatalog=null;
   }).catch(error=>{
     get("pa-detail-placement-status").textContent=error?.message||"Section assignment failed.";
   }).finally(()=>{pendingWrite=false;button.disabled=false;});
@@ -1721,6 +1771,11 @@ async function loadPeople(append) {
       const view=document.createElement("button");view.type="button";view.className="pa-action";view.style.background="#0f766e";view.textContent="View details";
       view.addEventListener("click",()=>void openPersonDetail(person));
       actions.append(view);
+      if(person.kind==="student"&&person.status==="active"){
+        const move=document.createElement("button");move.type="button";move.className="pa-action";move.textContent="Move / place";
+        move.addEventListener("click",()=>{if(standardEnrollmentMode)location.href=schoolLink("school-enrollment.html",person.personId,"move");else void openPersonDetail(person);});
+        actions.append(move);
+      }
       if(person.status==="active"){
         const edit=document.createElement("button");edit.type="button";edit.className="pa-action";edit.textContent="Edit";
         edit.addEventListener("click",()=>void editPersonProfile(person));
