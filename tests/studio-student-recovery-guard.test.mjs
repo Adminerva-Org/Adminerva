@@ -9,14 +9,15 @@ const SCHOOL="school-one",TASK="assessment-one",OFFERING="course-one",STUDENT="s
 const submissionId=uid=>createHash("sha256").update(JSON.stringify([SCHOOL,TASK,uid])).digest("hex");
 const files=[{path:"Main.java",content:"class Main { static void main(String[] args) {} }"}];
 
-function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT}={}){
+function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exam=true,personalized=false,gradeStatus=null,headStatus="submitted",previousGrade=false}={}){
   const records=new Map();
   const put=(path,value)=>records.set(path,value);
   const subPath="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT);
   put("platform_schools/"+SCHOOL,{state:"active"});
   put("schools/"+SCHOOL+"/assessments/"+TASK,{
     schoolId:SCHOOL,offeringId:OFFERING,submissionSource:"studio",status:"deployed",
-    published:true,manualOpenRequired:true,manualAccessState:locked?"closed":"open",lifecycle:"active"
+    published:true,manualOpenRequired:exam,manualAccessState:locked?"closed":"open",lifecycle:"active",
+    opensAt:{toMillis:()=>0},dueAt:{toMillis:()=>Date.now()+86400000},personalizedTask:{enabled:personalized}
   });
   for(const [student,person] of [[STUDENT,PERSON],["student-two","person-two"]]){
     put("schools/"+SCHOOL+"/memberships/"+student,{schoolId:SCHOOL,status:"active",roles:["student"],personId:person});
@@ -25,13 +26,21 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT}={}
   }
   if(!missing){
     put(subPath,{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,
-      personId:PERSON,currentVersion:1,projectId:"assessment-project",status:"submitted",contentDigest:"valid-digest"});
+      personId:PERSON,currentVersion:1,projectId:"assessment-project",projectRevision:1,status:headStatus,contentDigest:"valid-digest"});
     put(subPath+"/versions/1",{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,
       personId:PERSON,version:1,projectId:"assessment-project",sourceLanguage:"java",
       files,artifacts:{assessment:{taskId:TASK,provisionedBy:"assessment-launch"}},
       contentDigest:invalidDigest?"tampered":"valid-digest",variantEvaluationNotes:"PRIVATE CHECKER NOTES",
       submittedAt:{toMillis:()=>1000}});
   }
+  if(gradeStatus){
+    const gradeUid=previousGrade?"old-student-one":STUDENT;
+    if(previousGrade)records.get("schools/"+SCHOOL+"/people/"+PERSON).previousAuthUids=[gradeUid];
+    put("schools/"+SCHOOL+"/student_grades/"+createHash("sha256").update(JSON.stringify([TASK,gradeUid])).digest("hex"),{status:gradeStatus,awarded:0});
+  }
+  put("schools/"+SCHOOL+"/student_code_projects/"+STUDENT+"/projects/assessment-project",{
+    schoolId:SCHOOL,ownerUid:STUDENT,revision:2,language:"java",files,artifacts:{},contentDigest:"valid-digest"
+  });
   const ref=path=>({
     path,
     async get(){const data=records.get(path);return {exists:!!data,data:()=>data};},
@@ -39,14 +48,20 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT}={}
   });
   const db={
     doc:ref,
-    collection:path=>({doc:id=>ref(path+"/"+id)})
+    collection:path=>({doc:(id="generated-audit")=>ref(path+"/"+id)}),
+    async runTransaction(fn){
+      const writes=[];
+      await fn({get:r=>r.get(),create:(r,data)=>writes.push(()=>{assert.equal(records.has(r.path),false);put(r.path,data);}),
+        update:(r,data)=>writes.push(()=>put(r.path,{...records.get(r.path),...data}))});
+      writes.forEach(write=>write());
+    }
   };
   class AccessError extends Error{
     constructor(code,message){super(message);this.code=code;}
   }
   const mockedRequire=name=>{
     if(name==="node:crypto")return {createHash};
-    if(name==="firebase-admin/firestore")return {FieldValue:{},Timestamp:{}};
+    if(name==="firebase-admin/firestore")return {FieldValue:{serverTimestamp:()=>({toMillis:()=>2000})},Timestamp:{}};
     if(name==="./tenant-access.js")return {
       TenantAccessError:AccessError,
       getSchoolContext:async()=>({schoolId:SCHOOL,uid,roles:["student"],platformOverride:false})
@@ -67,7 +82,9 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT}={}
   };
   const module={exports:{}};
   vm.runInNewContext(source,{module,require:mockedRequire,console,Date,Buffer},{filename:"school-studio-submissions.js"});
-  return module.exports.createSchoolStudioSubmissionService({db});
+  const service=module.exports.createSchoolStudioSubmissionService({db});
+  service.records=records;
+  return service;
 }
 const request={data:{action:"my_snapshot",schoolId:SCHOOL,taskId:TASK}};
 
@@ -94,4 +111,33 @@ test("tampered frozen source is not returned",async()=>{
 test("missing submission does not fabricate a recovery source",async()=>{
   const result=await harness({missing:true})(request);
   assert.equal(result.found,false);
+});
+
+const statusRequest={data:{...request.data,action:"my_status"}};
+const submitRequest={data:{...request.data,action:"submit",projectId:"assessment-project",projectRevision:2}};
+test("ordinary ungraded Studio resubmission appends a frozen version without changing version one",async()=>{
+  const service=harness({exam:false});
+  const before=await service(statusRequest);
+  assert.equal(before.canResubmit,true);
+  const head="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT);
+  const original=service.records.get(head+"/versions/1");
+  const result=await service(submitRequest);
+  assert.equal(result.version,2);
+  assert.equal(service.records.get(head+"/versions/1"),original);
+  assert.equal(service.records.get(head+"/versions/2").version,2);
+  assert.equal(service.records.get(head).currentVersion,2);
+});
+for(const options of [{gradeStatus:"draft"},{gradeStatus:"published"},{gradeStatus:"draft",previousGrade:true},{headStatus:"reviewed"},{personalized:true}]){
+  test("submitted Studio evidence is locked: "+JSON.stringify(options),async()=>{
+    const service=harness({exam:false,...options});
+    assert.equal((await service(statusRequest)).canResubmit,false);
+    await assert.rejects(service(submitRequest),/teacher must reopen/i);
+  });
+}
+test("an explicit teacher reopen allows a draft-graded ordinary submission",async()=>{
+  const service=harness({exam:false,gradeStatus:"draft",headStatus:"reopened"});
+  assert.equal((await service(submitRequest)).version,2);
+});
+test("manual practical examination retains the original submission policy",async()=>{
+  assert.equal((await harness()(statusRequest)).canResubmit,false);
 });
