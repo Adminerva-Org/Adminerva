@@ -14,9 +14,9 @@
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
   <style>
     [hidden]{display:none!important}
-    #csAdviserDialog,#csSectionRosterDialog,#csReasonDialog{width:min(42rem,calc(100% - 1rem));max-width:calc(100% - 1rem);max-height:90dvh;overflow:auto}
+    #csTeacherBatchDialog,#csAdviserDialog,#csSectionRosterDialog,#csReasonDialog{width:min(42rem,calc(100% - 1rem));max-width:calc(100% - 1rem);max-height:90dvh;overflow:auto}
     #csSectionRosterList{max-height:min(48dvh,24rem);overflow:auto;overscroll-behavior:contain}
-    #csAdviserDialog button,#csAdviserDialog select,#csAdviserDialog input,#csSectionRosterDialog button,#csSectionRosterDialog select,#csSectionRosterDialog input:not([type=checkbox]){min-height:44px}
+    #csTeacherBatchDialog button,#csTeacherBatchDialog select,#csTeacherBatchDialog input:not([type=checkbox]),#csAdviserDialog button,#csAdviserDialog select,#csAdviserDialog input,#csSectionRosterDialog button,#csSectionRosterDialog select,#csSectionRosterDialog input:not([type=checkbox]){min-height:44px}
     #csSectionRosterList a{min-width:0;overflow-wrap:anywhere}
     #csWorkspaceGrid[data-detail-open="false"]{grid-template-columns:minmax(0,1fr)}
     #csWorkspaceGrid[data-detail-open="false"] #csDetailPanel{display:none}
@@ -170,6 +170,19 @@
     </aside>
   </div>
 </main>
+<dialog id="csTeacherBatchDialog" aria-labelledby="csTeacherBatchTitle" class="rounded-2xl p-0 backdrop:bg-slate-900/50">
+  <div class="p-4 sm:p-5 bg-white">
+    <div class="flex items-start justify-between gap-2"><div class="min-w-0"><h2 id="csTeacherBatchTitle" class="font-extrabold text-lg break-words">Assign classes</h2><p id="csTeacherBatchName" class="text-sm text-slate-600 break-words"></p></div><button id="csTeacherBatchClose" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold">Close</button></div>
+    <form id="csTeacherBatchForm" class="grid gap-3 mt-3">
+      <label class="text-sm font-bold">Academic period<select id="csTeacherBatchPeriod" required class="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"></select></label>
+      <label class="text-sm font-bold">Find classes<input id="csTeacherBatchSearch" type="search" placeholder="Subject or section" class="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"></label>
+      <div class="flex flex-wrap gap-2 items-center justify-between"><span id="csTeacherBatchCount" class="text-xs font-bold"></span><button id="csTeacherBatchSelect" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold">Select visible</button><button id="csTeacherBatchClear" type="button" class="rounded-lg border px-3 py-2 text-sm font-bold">Clear</button></div>
+      <div id="csTeacherBatchList" class="divide-y border rounded-lg max-h-[36dvh] overflow-auto"></div>
+      <div id="csTeacherBatchCommit" hidden class="grid gap-2"><label class="text-sm font-bold">Reason<input id="csTeacherBatchReason" required minlength="12" maxlength="140" value="Teaching assignments updated" class="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"></label><p class="text-xs text-slate-600">Existing teachers and assessment reviewers stay assigned. Schedule conflicts block the affected section batch.</p><button id="csTeacherBatchSave" class="rounded-lg bg-blue-700 text-white p-3 font-bold text-sm" type="submit" disabled>Assign selected classes</button></div>
+    </form>
+    <p id="csTeacherBatchStatus" role="status" class="text-sm mt-3 break-words" aria-live="polite"></p><div id="csTeacherBatchResults" class="mt-2 text-sm space-y-1"></div>
+  </div>
+</dialog>
 <dialog id="csAdviserDialog" aria-labelledby="csAdviserTitle" class="rounded-2xl p-0 w-[min(480px,calc(100%-1rem))] max-h-[90dvh] backdrop:bg-slate-900/50">
   <div class="p-4 sm:p-5 bg-white rounded-2xl">
     <div class="flex items-start justify-between gap-2"><div class="min-w-0"><h2 id="csAdviserTitle" class="font-extrabold text-lg">Section adviser</h2><p id="csAdviserContext" class="text-sm text-slate-600 break-words"></p></div><button id="csAdviserClose" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Close</button></div>
@@ -237,7 +250,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-section-coverage2"></script>
+<script type="module" src="js/school-admin/classes-scheduling.mjs?v=20261203-batch-teaching1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
