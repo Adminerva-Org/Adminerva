@@ -1,5 +1,5 @@
 /* Research-only presentation. Never change the canonical Home or shared form styles. */
-#research-invitation[hidden],#research-invitation [hidden],#student-regular-home[hidden],#research-reopen[hidden],
+#research-invitation[hidden],#research-invitation [hidden],#student-regular-home[hidden],#research-reopen[hidden],#research-recovery[hidden],#research-recovery-note[hidden],
 #school-research-setup[hidden],#school-research-setup [hidden]{display:none!important}
 #research-invitation{box-sizing:border-box;width:min(100%,48rem);min-width:0;margin-inline:auto;padding:clamp(.75rem,3vw,1.5rem)}
 #research-invitation .research-card{box-sizing:border-box;min-width:0;padding:clamp(1rem,3vw,1.75rem);overflow-wrap:anywhere}
