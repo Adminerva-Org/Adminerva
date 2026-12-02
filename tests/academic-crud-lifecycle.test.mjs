@@ -220,3 +220,73 @@ test("section roster and batch use existing authorities, stop at uncertainty and
   assert.match(move,/Another active official registration exists/);
   assert.doesNotMatch(move,/tx\.delete\(/);
 });
+
+
+test("section roster reveals transfer controls only after explicit selection",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  const ui=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../school-classes.html",import.meta.url),"utf8");
+  const block=ui.slice(ui.indexOf("function sectionMoveSelection()"),ui.indexOf("function renderSectionStudents()"));
+  const nodes=new Map(),el=id=>{if(!nodes.has(id))nodes.set(id,{value:"",hidden:false,disabled:false,textContent:""});return nodes.get(id);};
+  const students=[{personId:"one"},{personId:"blocked",blocker:"Review"}],
+    sectionRoster={students,destinations:[{sectionId:"target",name:"Target",courseCount:8}]};
+  const render=(sectionSelecting,selected=[],sectionWriting=false,roster=sectionRoster)=>runInNewContext(
+    block+"\nupdateSectionMovePreview();",{el,sectionSelecting,sectionRoster:roster,sectionSelected:new Set(selected),sectionWriting});
+  render(false);assert.equal(el("csSectionSelectionTools").hidden,true);assert.equal(el("csSectionMoveForm").hidden,true);
+  render(true);assert.equal(el("csSectionSelectionTools").hidden,false);assert.equal(el("csSectionMoveForm").hidden,true);
+  render(true,["one"]);assert.equal(el("csSectionMoveForm").hidden,false);assert.equal(el("csSectionMoveSubmit").disabled,true);
+  el("csSectionMoveTarget").value="target";el("csSectionMoveReason").value="Class balancing decision";
+  render(true,["one"]);assert.equal(el("csSectionMoveSubmit").disabled,false);
+  render(true,["blocked"]);assert.equal(el("csSectionMoveForm").hidden,true);assert.equal(el("csSectionMoveSubmit").disabled,true);
+  render(true,["one"],true);assert.equal(el("csSectionMoveSubmit").disabled,true);assert.equal(el("csSectionSelectMode").disabled,true);
+  render(false,[],false,{students,destinations:[]});assert.equal(el("csSectionSelectMode").disabled,true);
+  assert.match(html,/<form id="csSectionMoveForm" hidden/);
+  assert.match(html,/<details id="csSectionMoveReturnWrap" hidden/);
+  assert.match(ui,/check\.hidden=!sectionSelecting/);
+});
+
+test("class management remains hidden until a verified roster is available",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  const ui=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const start=ui.indexOf("function renderDetail(){");
+  const head=ui.slice(start,ui.indexOf("  const staff=el",start));
+  const nodes=new Map(),el=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},hidden:false,textContent:""});return nodes.get(id);};
+  runInNewContext(head+"\n}\nrenderDetail();",{el,selected:()=>({offeringId:"class"}),roster:null,classLabel:()=>"Math",classMeta:()=>"Term"});
+  assert.equal(el("csDetail").hidden,true);assert.equal(el("csDetailEmpty").hidden,false);
+  assert.match(ui,/const staff=el\("csStaffList"\),teacherRows=roster\.teachers/);
+  assert.match(ui,/csDetailRetry/);
+});
+
+test("adviser dialog uses exact school year and pins assignment identity as well as revision",()=>{
+  const backend=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+  const ui=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../school-classes.html",import.meta.url),"utf8");
+  const start=backend.indexOf('if(input.action==="section_adviser_context")');
+  const block=backend.slice(start,backend.indexOf('if(["set_section_adviser","end_section_adviser"]',start));
+  assert.match(block,/requireAdmin\(\)/);
+  assert.match(block,/doc\.data\(\)\.schoolId===ctx\.schoolId&&doc\.data\(\)\.yearId===yearId/);
+  assert.match(block,/advisoryId:current\.id/);
+  assert.match(backend,/input\.expectedAdvisoryId!==\(active\?\.id\|\|null\)/);
+  assert.match(ui,/openAdviser\(entry\.sectionId,entry\.yearId\)/);
+  assert.match(ui,/expectedAdvisoryId:existing\?\.advisoryId\|\|null/);
+  assert.match(ui,/expectedAdvisoryId:adviser\.advisoryId/);
+  assert.equal((html.match(/id="csAdviserForm"/g)||[]).length,1);
+});
+
+test("administrative UI element IDs resolve without duplicates and person actions are consolidated",()=>{
+  for(const [page,module,selector] of [["school-classes.html","classes-scheduling.mjs","el"],["people-access.html","people-access.mjs","get"]]){
+    const html=readFileSync(new URL("../"+page,import.meta.url),"utf8");
+    const ui=readFileSync(new URL("../js/school-admin/"+module,import.meta.url),"utf8");
+    const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1]);
+    assert.equal(new Set(ids).size,ids.length,page+" contains duplicate IDs");
+    const refs=[...ui.matchAll(new RegExp("(?<![.\\w])"+selector+'\\("([^"]+)"\\)',"g"))].map(match=>match[1]);
+    for(const id of refs)assert.ok(ids.includes(id),page+" missing "+id);
+    if(page==="people-access.html"){
+      assert.match(html,/<details id="pa-account-lifecycle"/);
+      assert.match(html,/<details id="pa-detail-placement-card"/);
+      assert.match(ui,/placementCard\.open=true/);
+      const directory=ui.slice(ui.indexOf("async function loadPeople("),ui.indexOf("async function submitForm("));
+      assert.doesNotMatch(directory,/lifecycle\.textContent=person\.status/);
+    }
+  }
+});
