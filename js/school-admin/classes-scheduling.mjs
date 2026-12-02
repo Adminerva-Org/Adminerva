@@ -6,6 +6,7 @@ const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
 const api=httpsCallable(functions,"schoolAcademics");
 const scheduleApi=httpsCallable(functions,"schoolSchedules");
+const enrollmentApi=httpsCallable(functions,"schoolEnrollment");
 const params=new URLSearchParams(location.search);
 let picker=null,busy=false,epoch=0,view=["classes","teachers","sections","schedule"].includes(params.get("view"))?params.get("view"):"classes";
 let model={teachers:[],offerings:[],advisories:[],schedules:new Map()},selectedId=String(params.get("offeringId")||""),roster=null;
@@ -228,7 +229,7 @@ function renderSections(rows){
     const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||"Assigned adviser"):"Not assigned";
     card.append(make("p","mt-2 text-xs font-bold text-slate-700",entry.yearName+" · Adviser: "+adviserName));
     const controls=make("div","mt-3 flex flex-wrap gap-2");
-    controls.append(button("Manage adviser",()=>{setDetailTab("team");void openClass(entry.classes[0].offeringId);}),button("Open first class roster",()=>{setDetailTab("roster");void openClass(entry.classes[0].offeringId);}));
+    controls.append(button("Students & transfers",()=>void openSectionRoster(entry.sectionId,entry.yearId)),button("Manage adviser",()=>{setDetailTab("team");void openClass(entry.classes[0].offeringId);}));
     const catalogLink=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Edit section details");catalogLink.href=adminLink("school-academic-structure.html?kind=sections&recordId="+encodeURIComponent(entry.sectionId));controls.append(catalogLink);card.append(controls);
     const list=make("div","mt-3 divide-y divide-slate-100");
     for(const row of entry.classes.sort((a,b)=>String(a.subjectName).localeCompare(String(b.subjectName)))){
@@ -242,6 +243,124 @@ function renderSections(rows){
     }card.append(list);grid.append(card);
   }host.append(grid);
 }
+// A batch is a bounded sequence of existing per-student atomic moves. Never
+// infer success from a timeout or retry a write automatically.
+const SECTION_BATCH_LIMIT=20;
+let sectionScope=null,sectionRoster=null,sectionSelected=new Set(),sectionRun=0,sectionWriting=false;
+function sectionStatus(message,error=false){
+ const node=el("csSectionRosterStatus");node.textContent=message;node.className="mt-3 text-sm break-words "+(error?"text-rose-700":"text-slate-700");
+}
+function sectionMoveSelection(){return (sectionRoster?.students||[]).filter(row=>!row.blocker&&sectionSelected.has(row.personId));}
+function visibleSectionStudents(){
+ const q=el("csSectionRosterSearch").value.trim().toLowerCase();
+ return (sectionRoster?.students||[]).filter(row=>!q||[row.name,row.studentNumber].some(value=>String(value||"").toLowerCase().includes(q)));
+}
+function updateSectionMovePreview(){
+ const selected=sectionMoveSelection(),target=sectionRoster?.destinations?.find(row=>row.sectionId===el("csSectionMoveTarget").value);
+ el("csSectionRosterCount").textContent=(sectionRoster?.students?.length||0)+" students · "+selected.length+" selected (maximum "+SECTION_BATCH_LIMIT+")";
+ el("csSectionMovePreview").textContent=target&&selected.length?selected.length+" student(s) → "+target.name+" · "+target.courseCount+" destination classes. Each move is atomic; the batch can partially complete. Selective classes and historical work are retained.":"Select students and a destination.";
+ el("csSectionMoveSubmit").disabled=sectionWriting||!selected.length||!target||el("csSectionMoveReason").value.trim().length<12;
+}
+function renderSectionStudents(){
+ const host=el("csSectionRosterList");host.replaceChildren();
+ const rows=visibleSectionStudents();
+ if(!rows.length)host.append(make("p","p-3 text-sm text-slate-500","No students match this roster."));
+ for(const row of rows){
+  const li=make("div","flex flex-wrap items-center justify-between gap-2 p-3"),label=make("label","flex items-center gap-2 min-w-0 flex-1"),check=make("input","");
+  check.type="checkbox";check.checked=sectionSelected.has(row.personId);check.disabled=sectionWriting||Boolean(row.blocker);
+  check.addEventListener("change",()=>{
+   if(check.checked&&sectionSelected.size>=SECTION_BATCH_LIMIT){check.checked=false;sectionStatus("Select at most "+SECTION_BATCH_LIMIT+" students per batch.");return;}
+   if(check.checked)sectionSelected.add(row.personId);else sectionSelected.delete(row.personId);
+   updateSectionMovePreview();
+  });
+  const info=make("span","min-w-0 break-words");info.append(make("strong","block text-sm",row.name),make("span","block text-xs text-slate-600",[row.studentNumber,row.blocker||(!row.accountLinked?"No linked account":"Account linked")].filter(Boolean).join(" · ")));
+  label.append(check,info);li.append(label);
+  const profile=make("a","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Open student");profile.href=personRoute(row.personId);li.append(profile);host.append(li);
+ }
+ updateSectionMovePreview();
+}
+function clearSectionRoster(){
+ ++sectionRun;sectionRoster=null;sectionSelected.clear();el("csSectionRosterContent").hidden=true;
+}
+async function loadSectionRoster(){
+ if(sectionWriting||!sectionScope||!el("csSectionRosterDialog").open)return;
+ clearSectionRoster();const turn=sectionRun,termId=el("csSectionRosterPeriod").value,scope={...sectionScope,termId};
+ if(!termId){sectionStatus("Choose an academic period.");return;}
+ sectionStatus("Loading the verified placement roster…");
+ try{
+  const result=await scoped("section_placement_roster",scope);
+  if(turn!==sectionRun||!el("csSectionRosterDialog").open)return;
+  if(result.sectionId!==scope.sectionId||result.yearId!==scope.yearId||result.termId!==scope.termId)throw Error("Roster context changed. Refresh and retry.");
+  sectionRoster=result;el("csSectionRosterMeta").textContent=[result.name,result.yearName,result.termName,result.mode==="canonical"?"Official registration":"Compatibility placement"].join(" · ");
+  const target=el("csSectionMoveTarget");target.replaceChildren(new Option("Choose a destination",""));
+  for(const row of result.destinations||[])target.add(new Option(row.name+" · "+row.courseCount+" classes",row.sectionId));
+  el("csSectionRosterContent").hidden=false;renderSectionStudents();
+  sectionStatus(result.mode==="canonical"?"Officially registered students for this period.":"Derived from active non-selective class enrollments. Conflicting placements are blocked during each move.");
+ }catch(error){if(turn===sectionRun)sectionStatus(error?.message||"Section roster unavailable.",true);}
+}
+async function openSectionRoster(sectionId,yearId){
+ if(busy||sectionWriting||!picker?.scope.current)return;
+ const matches=(model.offerings||[]).filter(row=>row.sectionId===sectionId&&row.yearId===yearId);
+ const periods=[...new Map(matches.filter(row=>row.termId).map(row=>[row.termId,row.termName||row.termId])).entries()];
+ sectionScope={sectionId,yearId};clearSectionRoster();el("csSectionMoveResults").replaceChildren();el("csSectionMoveForm").reset();el("csSectionRosterSearch").value="";
+ el("csSectionRosterTitle").textContent=(matches[0]?.sectionName||"Section")+" · Students";
+ el("csSectionRosterMeta").textContent=matches[0]?.yearName||"";
+ const select=el("csSectionRosterPeriod");select.replaceChildren(new Option("Choose academic period",""));
+ for(const [id,name] of periods)select.add(new Option(name,id));
+ const filtered=el("csTermFilter").value,matching=periods.filter(([,name])=>name===filtered);
+ if(matching.length===1)select.value=matching[0][0];else if(periods.length===1)select.value=periods[0][0];
+ if(!el("csSectionRosterDialog").open)el("csSectionRosterDialog").showModal();
+ await loadSectionRoster();
+}
+async function moveSectionStudents(event){
+ event.preventDefault();if(sectionWriting||busy||!sectionRoster||!event.currentTarget.reportValidity())return;
+ const roster=sectionRoster,students=sectionMoveSelection(),target=roster.destinations.find(row=>row.sectionId===el("csSectionMoveTarget").value),reason=el("csSectionMoveReason").value.trim();
+ if(!students.length||students.length>SECTION_BATCH_LIMIT||!target||reason.length<12||reason.length>140)return;
+ if(!confirm("Move "+students.length+" selected student(s) from "+roster.name+" to "+target.name+"? Each student's move is atomic. Some may fail independently; review the results before retrying."))return;
+ const lease=picker.scope.lease(),results=el("csSectionMoveResults");results.replaceChildren();
+ sectionWriting=true;const controls=[...el("csSectionRosterDialog").querySelectorAll("input,select,button")],disabled=controls.map(node=>node.disabled);
+ controls.forEach(node=>node.disabled=true);
+ let moved=0,unconfirmed=0,notAttempted=0;
+ try{
+  for(let index=0;index<students.length;index++){
+   const row=students[index];sectionStatus("Moving "+(index+1)+" of "+students.length+"…");
+   try{
+    picker.scope.assertLease(lease);
+    if(roster.mode==="canonical"){
+     const mode=platformMode();await enrollmentApi({schoolId:lease.schoolId,action:"change_registration_section",registrationId:row.registrationId,
+      expectedRevision:row.expectedRevision,sectionId:target.sectionId,reason,...(mode?{platformMode:mode}:{})});
+     picker.scope.assertLease(lease);
+    }else await scoped("move_student_section_placement",{personId:row.personId,sourceSectionId:roster.sectionId,sectionId:target.sectionId,
+      yearId:roster.yearId,termId:roster.termId,enrollments:row.enrollments,reason});
+    moved++;results.append(make("p","text-sm font-bold text-emerald-800",row.name+" — moved"));
+   }catch(error){
+    unconfirmed++;results.append(make("p","text-sm text-rose-800",row.name+" — not confirmed: "+(error?.message||"Review current placement.")));
+    // Stop after a failure. A transport failure may follow a committed write;
+    // remaining students are deliberately not attempted.
+    notAttempted=students.length-index-1;
+    for(const pending of students.slice(index+1))results.append(make("p","text-sm text-slate-600",pending.name+" — not attempted"));
+    break;
+   }
+  }
+ }finally{
+  sectionWriting=false;controls.forEach((node,index)=>node.disabled=disabled[index]);
+  sectionSelected.clear();el("csSectionMoveForm").reset();
+  await loadSectionRoster();
+  results.prepend(make("p","text-sm font-bold",moved+" confirmed moved · "+unconfirmed+" not confirmed · "+notAttempted+" not attempted. Refresh the current placement before retrying."));
+ }
+}
+el("csSectionRosterClose").addEventListener("click",()=>{if(!sectionWriting)el("csSectionRosterDialog").close();});
+el("csSectionRosterDialog").addEventListener("cancel",event=>{if(sectionWriting)event.preventDefault();});
+el("csSectionRosterDialog").addEventListener("close",()=>{if(!el("csSectionRosterDialog").open){clearSectionRoster();sectionScope=null;}});
+el("csSectionRosterPeriod").addEventListener("change",()=>{el("csSectionMoveResults").replaceChildren();void loadSectionRoster();});
+el("csSectionRosterRefresh").addEventListener("click",()=>void loadSectionRoster());
+el("csSectionRosterSearch").addEventListener("input",renderSectionStudents);
+el("csSectionRosterSelect").addEventListener("click",()=>{for(const row of visibleSectionStudents()){if(sectionSelected.size>=SECTION_BATCH_LIMIT)break;if(!row.blocker)sectionSelected.add(row.personId);}renderSectionStudents();});
+el("csSectionRosterClear").addEventListener("click",()=>{sectionSelected.clear();renderSectionStudents();});
+el("csSectionMoveTarget").addEventListener("change",updateSectionMovePreview);
+el("csSectionMoveReason").addEventListener("input",updateSectionMovePreview);
+el("csSectionMoveForm").addEventListener("submit",event=>void moveSectionStudents(event));
+
 function renderSchedules(rows){
   const host=el("csList");host.replaceChildren();
   if(!rows.length){host.append(empty("No classes match these schedule filters."));return;}
@@ -675,7 +794,8 @@ window.addEventListener("popstate",()=>{
 });
 
 picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBeforeChange:async()=>{
-  if(busy||scheduleDirty)throw Error("Save or discard the current official schedule changes before switching schools.");
+  if(busy||sectionWriting||scheduleDirty)throw Error("Finish the current administrative change or discard unsaved schedule changes before switching schools.");
+  if(el("csSectionRosterDialog").open)el("csSectionRosterDialog").close();clearSectionRoster();sectionScope=null;
   ++epoch;focusedTeacherUid="";model={teachers:[],offerings:[],advisories:[],schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
 },onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist")void loadOverview();else say("School Administrator access is required.",true);}});
 window.addEventListener("beforeunload",event=>{if(scheduleDirty){event.preventDefault();event.returnValue="";}});
