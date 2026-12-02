@@ -493,9 +493,12 @@ async function changeSelectiveEnrollment(row,action){
 }
 function renderDetail(){
   const item=selected();el("csWorkspaceGrid").dataset.detailOpen=String(Boolean(item));if(!item){el("csDetail").hidden=true;el("csDetailEmpty").hidden=false;return;}
-  el("csDetailEmpty").hidden=true;el("csDetail").hidden=false;el("csDetailTitle").textContent=classLabel(item);el("csDetailMeta").textContent=classMeta(item);
-  const staff=el("csStaffList");staff.replaceChildren(),teacherRows=roster?.teachers||[],
+  el("csDetailTitle").textContent=classLabel(item);el("csDetailMeta").textContent=classMeta(item);
+  el("csDetailEmpty").hidden=Boolean(roster);el("csDetail").hidden=!roster;
+  if(!roster)return;
+  const staff=el("csStaffList"),teacherRows=roster.teachers||[],
     active=teacherRows.filter(row=>row.status==="active"),endedTeachers=teacherRows.filter(row=>row.status==="ended");
+  staff.replaceChildren();
   el("csStaffCount").textContent=active.length+" active"+(roster?.primaryTeacherUid?" · Primary set":"")+
     (endedTeachers.length?" · "+endedTeachers.length+" ended":"");
   if(!active.length)staff.append(empty("No active teacher is assigned to this class."));
@@ -594,7 +597,7 @@ async function openClass(offeringId){
   if(scheduleDirty&&offeringId!==selectedId&&!confirm("Discard unsaved official schedule changes before opening another class?"))return;
   if(offeringId!==selectedId)for(const id of ["csHandoverDetails","csRosterSourceDetails"])el(id).open=false;
   selectedId=offeringId;roster=null;studentSearchResults=[];if(el("csStudentSearchQuery"))el("csStudentSearchQuery").value="";if(el("csStudentSearchStatus"))el("csStudentSearchStatus").textContent="";
-  resetScheduleDraft();renderDetail();say("Loading class roster…");
+  resetScheduleDraft();el("csDetailLoadMessage").textContent="Loading class roster…";el("csDetailRetry").hidden=true;renderDetail();say("Loading class roster…");
   if(window.matchMedia("(max-width:1279px)").matches)requestAnimationFrame(()=>{
     const behavior=window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth";
     el("csDetailPanel")?.scrollIntoView({behavior,block:"start"});
@@ -602,10 +605,10 @@ async function openClass(offeringId){
   const url=new URL(location.href);url.searchParams.set("offeringId",offeringId);history.replaceState({},"",url);
   const turn=++epoch;
   try{const result=await scoped("class_roster",{offeringId});if(turn!==epoch||selectedId!==offeringId)return;roster=result;renderDetail();say("Class ready: "+classLabel(selected())+".");}
-  catch(error){if(turn===epoch){say(error?.message||"Class roster could not load.",true);renderDetail();}}
+  catch(error){if(turn===epoch){const message=error?.message||"Class roster could not load.";say(message,true);el("csDetailLoadMessage").textContent=message;el("csDetailRetry").hidden=false;renderDetail();}}
 }
 async function mutate(action,details,success){
-  if(busy||!selected())return;setBusy(true);say("Saving class assignment…");
+  if(busy||!selected()||!roster)return;setBusy(true);say("Saving class assignment…");
   try{
     await scoped(action,details);
     await loadOverview({preserveSelection:true,force:true});
@@ -614,7 +617,7 @@ async function mutate(action,details,success){
   finally{setBusy(false);}
 }
 async function setPrimaryTeacher(row){
-  const item=selected();if(!item||busy||row.role==="primary")return;
+  const item=selected();if(!item||!roster||busy||row.role==="primary")return;
   const reason=await askReason({
     title:"Make Primary Teacher",
     help:"Make "+row.name+" the class lead. Existing assessment-review ownership will not be silently reassigned.",
@@ -823,6 +826,7 @@ for(const node of [el("csSearch"),el("csYearFilter"),el("csTermFilter")])node.ad
 for(const node of document.querySelectorAll("[data-cs-view]"))node.addEventListener("click",()=>setView(node.dataset.csView));
 for(const node of document.querySelectorAll("[data-cs-detail-tab]"))node.addEventListener("click",()=>setDetailTab(node.dataset.csDetailTab));
 el("csRefresh").addEventListener("click",()=>void loadOverview({preserveSelection:true}));
+el("csDetailRetry").addEventListener("click",()=>{if(selectedId&&!busy)void openClass(selectedId);});
 el("csDetailClose").addEventListener("click",()=>{if(busy)return;if(scheduleDirty&&!confirm("Discard unsaved schedule changes?"))return;++epoch;selectedId="";roster=null;resetScheduleDraft();const url=new URL(location.href);url.searchParams.delete("offeringId");url.searchParams.delete("panel");history.replaceState({},"",url);renderDetail();});
 window.addEventListener("popstate",()=>{
   const query=new URLSearchParams(location.search),next=query.get("view"),panel=query.get("panel");
