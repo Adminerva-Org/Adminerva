@@ -11,7 +11,7 @@ import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
-import {ordinaryJavaAccess,preferredJavaRoute} from "./studio-java-routing.mjs?v=3";
+import {ordinaryJavaAccess,preferredJavaRoute} from "./studio-java-routing.mjs?v=4";
 import {terminalHistoryLines,echoBatchInputs,echoLiveInput} from "./studio-terminal-echo.mjs?v=1";
 import {
   collection,
@@ -689,6 +689,10 @@ async function provisionAssessmentProject(assessmentId,studioSchool){
       assessmentId:context.assessmentId,projectId:result.projectId,created:result.created===true
     }}));
   }
+  // A variant may finish loading while the project is being provisioned. Reconcile the existing binding without replacing source.
+  const latestVariant=window.adminervaStudioAssessmentVariant;
+  if(result?.project&&latestVariant?.assessmentId===assessmentId)
+    await refreshAssignedVariantBinding(latestVariant).catch(error=>console.warn("Assessment variant binding pending:",error));
   return result;
 }
 
@@ -895,12 +899,13 @@ async function initializePlayground() {
   }, () => { end(); document.getElementById("editorLoading").textContent = "Editor could not load. Check your connection and reload; saved drafts are unchanged."; });
   } catch (error) { end(); document.getElementById("editorLoading").textContent = "Editor unavailable. Saved drafts are unchanged. Reload to retry."; }
 }
-window.addEventListener("adminerva:studio-variant-ready",event=>{
+async function refreshAssignedVariantBinding(variant){
   const assessmentId=new URLSearchParams(location.search).get("assessment");
-  if(!assessmentId||event.detail?.assessmentId!==assessmentId||!projectStudio)return;
+  if(!assessmentId||variant?.assessmentId!==assessmentId||!projectStudio||auth.currentUser?.uid!==loadedOwnerUid)return;
   const active=projectStudio.getActiveProject?.();
   if(!active?.assessment||active.assessment.assessmentId!==assessmentId)return;
-  void projectStudio.ensureAssessmentProject({
+  if(active.assessment.variantId===variant.variantId&&Number(active.assessment.attempt)===Number(variant.attempt)&&active.assessment.personalized===true){if(editorInstance)updateOutputView();return;}
+  await projectStudio.ensureAssessmentProject({
     assessmentId,taskId:assessmentId,title:active.assessment.title||active.title,
     assessmentType:active.assessment.assessmentType||"Assessment",
     subject:active.assessment.subject||"Computer Programming",
@@ -908,9 +913,13 @@ window.addEventListener("adminerva:studio-variant-ready",event=>{
     assessmentOrigin:active.assessment.assessmentOrigin|| (active.assessment.offeringId?"school":""),
     manualSessionEpoch:Number(active.assessment.sessionEpoch||0),
     studioProjectProfile:active.assessment.studioProjectProfile||"auto",
-    variantId:event.detail.variantId||"",attempt:event.detail.attempt,
+    variantId:variant.variantId||"",attempt:variant.attempt,
     templateId:active.template,config:active.config
-  }).catch(error=>console.warn("Assessment project variant metadata was not refreshed:",error));
+  });
+  if(editorInstance&&auth.currentUser?.uid===loadedOwnerUid&&projectStudio?.getActiveProject?.()?.id===active.id)updateOutputView();
+}
+window.addEventListener("adminerva:studio-variant-ready",event=>{
+  void refreshAssignedVariantBinding(event.detail).catch(error=>console.warn("Assessment project variant metadata was not refreshed:",error));
 });
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initializePlayground,{once:true});
 else void initializePlayground();
@@ -2082,8 +2091,20 @@ async function executeCode(options={}) {
     projectStudio?.switchStudioView?.('code');
     if(document.getElementById('studioPanelCode')?.classList.contains('hidden'))return;
   }
+  const browserAccess=currentBrowserJavaAccess();
+  const boundTask=verifiedLaunchContext,projectBinding=projectStudio?.getActiveProject?.()?.assessment;
+  const verifiedPersonalized=boundTask?.assessmentId===activeAssessmentId()&&
+    (boundTask?.personalizedTask?.enabled===true||boundTask?.assessmentMode==='personalized'||projectBinding?.personalized===true);
+  // Automatic must not send a personalized project's source to the failed cloud
+  // compiler just because the existing variant is still being reconciled.
+  if(currentLang==='java'&&!isJavaDesktopMode()&&javaEngine==='auto'&&verifiedPersonalized&&!browserAccess.enabled&&!studioRuntimeIntegration?.enabled){
+    document.getElementById('consoleTab')?.click();
+    const terminal=document.getElementById('consoleOutput');
+    if(terminal)terminal.textContent='Browser Java: '+browserAccess.reason+' Your project is unchanged. Retry Run once the assignment is ready.';
+    updateStudioTerminalStatus('error');return;
+  }
   if(currentLang==='java'&&!isJavaDesktopMode()&&!studioRuntimeIntegration?.locked?.()&&preferredJavaRoute({
-    eligible:currentBrowserJavaAccess().enabled,engine:javaEngine,managedRuntime:studioRuntimeIntegration?.enabled,terminalContinuation:options?.terminalContinuation
+    eligible:browserAccess.enabled,engine:javaEngine,managedRuntime:studioRuntimeIntegration?.enabled,terminalContinuation:options?.terminalContinuation
   })==='cheerpj'){
     beginLiveBrowserJava();return;
   }
