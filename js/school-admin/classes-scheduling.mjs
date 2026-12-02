@@ -227,7 +227,7 @@ function renderSections(rows){
   for(const entry of [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name))){
     const card=make("article","rounded-xl border border-slate-200 p-4");card.append(make("h3","font-extrabold",entry.name),make("p","text-xs text-slate-500 mt-1",entry.classes.length+" class"+(entry.classes.length===1?"":"es")+" in the selected scope"));
     const adviser=(model.advisories||[]).find(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active");
-    const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||"Assigned adviser"):"Not assigned";
+    const adviserName=adviser?(teachers.get(adviser.teacherUid)?.name||(adviser.teacherActive===false?"Assigned · access inactive":"Assigned adviser")):"Not assigned";
     card.append(make("p","mt-2 text-xs font-bold text-slate-700",entry.yearName+" · Adviser: "+adviserName));
     const controls=make("div","mt-3 flex flex-wrap gap-2");
     controls.append(button("Students",()=>void openSectionRoster(entry.sectionId,entry.yearId),"bg-blue-700 text-white"),button("Adviser",()=>void openAdviser(entry.sectionId,entry.yearId)));
@@ -590,6 +590,7 @@ function renderDetail(){
   setDetailTab(detailTab,{replace:true});
 }
 async function openClass(offeringId){
+  if(busy&&!roster&&offeringId!==selectedId)return;
   if(scheduleDirty&&offeringId!==selectedId&&!confirm("Discard unsaved official schedule changes before opening another class?"))return;
   if(offeringId!==selectedId)for(const id of ["csHandoverDetails","csRosterSourceDetails"])el(id).open=false;
   selectedId=offeringId;roster=null;studentSearchResults=[];if(el("csStudentSearchQuery"))el("csStudentSearchQuery").value="";if(el("csStudentSearchStatus"))el("csStudentSearchStatus").textContent="";
@@ -753,10 +754,19 @@ async function saveAdviser(ending=false){
   if(!confirm(ending?"Remove this section adviser? Subject teachers remain unchanged.":"Save this section adviser for "+item.yearName+"?"))return;
   adviserWriting=true;const controls=[...el("csAdviserDialog").querySelectorAll("button,input,select")],disabled=controls.map(node=>node.disabled);controls.forEach(node=>node.disabled=true);adviserStatus("Saving…");
   try{
-    if(ending)await scoped("end_section_adviser",{sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(adviser.revision)||1,reason});
-    else await scoped("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(existing?.revision)||0,reason});
-    el("csAdviserDialog").close();adviserScope=null;adviserContext=null;el("csAdviserForm").reset();
-    await loadOverview({preserveSelection:true});say(ending?"Section adviser removed.":"Section adviser saved.");
+    if(ending)await scoped("end_section_adviser",{sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(adviser.revision)||1,expectedAdvisoryId:adviser.advisoryId,reason});
+    else await scoped("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,expectedRevision:Number(existing?.revision)||0,expectedAdvisoryId:existing?.advisoryId||null,reason});
+    const changed={sectionId:item.sectionId,yearId:item.yearId};
+    // Refresh this relationship only. Do not discard another class's schedule draft.
+    let fresh=null;
+    try{fresh=await scoped("section_adviser_context",changed);}catch{}
+    model.advisories=(model.advisories||[]).filter(row=>row.sectionId!==item.sectionId||row.yearId!==item.yearId);
+    const current=fresh?.adviser||(!fresh&&!ending?{teacherUid,active:true}:null);
+    if(current)model.advisories.push({...changed,...current,status:"active",teacherActive:current.active});
+    const activeClass=selected();
+    if(activeClass){const active=currentAdviser(activeClass);el("csAdviserCurrent").textContent=active?"Adviser: "+(teacherMap().get(active.teacherUid)?.name||"Assigned"):"Section adviser";}
+    renderList();el("csAdviserDialog").close();adviserScope=null;adviserContext=null;el("csAdviserForm").reset();
+    say((ending?"Section adviser removed.":"Section adviser saved.")+(!fresh?" Refresh to verify the latest assignment.":""));
   }catch(error){adviserStatus(error?.message||"Adviser change not confirmed. Refresh before retrying.",true);adviserContext=null;el("csAdviserRetry").hidden=false;}
   finally{adviserWriting=false;controls.forEach((node,index)=>node.disabled=disabled[index]);if(!adviserContext){el("csAdviserSave").disabled=true;el("csAdviserRemove").disabled=true;}}
 }
