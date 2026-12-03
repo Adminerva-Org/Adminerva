@@ -244,3 +244,14 @@ test("legacy submission eligibility protects reviewed, recovered-account and pra
  assert.equal(allow({...choice,status:{...choice.status,status:"revision_requested"}}).allowed,true);
  assert.equal(allow({...choice,status:{error:"offline"}}).allowed,false);
 });
+
+
+test("teacher reopen before original due date requires no extension",()=>{
+ const source=read("js/student/studio-assessment-submit.mjs");
+ const start=source.indexOf("  function v4Allowed("),end=source.indexOf("  async function loadV4(",start);
+ const allowed=new Function(source.slice(start,end)+";return v4Allowed;")();
+ const choice={task:{dueAt:Date.now()+60000,lifecycle:"closed",windowStatus:"closed"},status:{status:"reopened",revisionDueAt:null,submitted:true}};
+ assert.equal(allowed(choice),true);
+ assert.equal(allowed({...choice,task:{...choice.task,dueAt:Date.now()-1,submissionDeadlinePassed:true}}),false);
+ assert.equal(allowed({...choice,task:{...choice.task,manualOpenRequired:true,manualAccessState:"closed"}}),false);
+});
