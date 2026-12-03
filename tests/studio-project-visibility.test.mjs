@@ -49,8 +49,8 @@ test("recovery never changes the original assessment or promotes a personal copy
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   assert.match(html,/css\/playground-workspace\.css\?v=20261130-compact-library1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-exact-recovery-1/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-exact-recovery-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261204-exact-discovery-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261204-exact-discovery-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -183,4 +183,39 @@ test("school submission recovery selects exact original, protects edits and rest
   }
   assert.ok(projects.includes('typeof submitted?.submitted!=="boolean"'));
   assert.ok(projects.includes('let project=(activeMatches?activeProject:null)||'));
+});
+
+
+test("assessment-specific discovery finds saved non-deterministic projects, preserves explicit selection and rejects mismatches",async()=>{
+  const start=projects.indexOf("  function exactSchoolAssessmentProject("),
+    end=projects.indexOf("  async function ensureAssessmentProject(",start);
+  assert.ok(start>=0&&end>start);
+  const factory=new Function("options","const uid=\"learner\",school={schoolId:\"school\"},auth={currentUser:{uid}};\nconst currentV4StudioSchool=async()=>school;\nconst cloudWrites=new Map(),cloudPending=new Map(),projectStorage={},restored=[],lookups=[];\nconst findCodeProject=()=>null;\nconst isUntouchedAssessmentStarter=project=>project?.starter===true;\nconst findV4StudioAssessmentProjects=async()=>options.rows;\nconst restoreV4StudioProject=async(id,revision)=>restored.push([id,revision]);\nconst resolveCloudProject=async(id,opts)=>{\n if(!opts.schoolOnly||opts.expectedSchoolId!==\"school\")throw Error(\"wrong scope\");\n lookups.push(id);\n return options.projects[id];\n};\n"+projects.slice(start,end)+"\nreturn {run:()=>discoverSchoolAssessmentProject({offeringId:\"course\",requestedProjectId:options.requested||\"\",manualSessionEpoch:options.epoch||0},\"task\",school,options.local||null),restored,lookups};");
+  const binding={provisionedBy:"assessment-launch",taskId:"task",offeringId:"course"};
+  const starter={id:"starter",starter:true,assessment:binding};
+  const old={id:"older-saved-project",assessment:binding};
+  const rows=[{projectId:starter.id,status:"active"},{projectId:old.id,status:"active"}];
+  let h=factory({rows,projects:{starter,[old.id]:old}});
+  assert.equal(await h.run(),old);assert.deepEqual(h.lookups,[starter.id,old.id]);
+  h=factory({rows,projects:{starter,[old.id]:old},requested:starter.id});
+  assert.equal(await h.run(),starter);assert.deepEqual(h.lookups,[starter.id]);
+  h=factory({rows,projects:{starter,[old.id]:old},requested:"missing"});
+  await assert.rejects(h.run(),/does not belong/);
+  h=factory({rows:[{projectId:old.id,status:"archived",revision:7}],projects:{[old.id]:old}});
+  assert.equal(await h.run(),old);assert.deepEqual(h.restored,[[old.id,7]]);
+  h=factory({rows:[{projectId:old.id,status:"archived",revision:7}],projects:{[old.id]:old},epoch:1});
+  await assert.rejects(h.run(),/exam project is archived/);assert.equal(h.restored.length,0);
+  h=factory({rows:[{projectId:old.id,status:"active"}],projects:{[old.id]:{...old,assessment:{...binding,offeringId:"other"}}}});
+  await assert.rejects(h.run(),/could not be verified/);
+});
+test("bound Studio flows resolve the exact assignment before loading variants or submitting",()=>{
+ const bridge=read("js/student/v4-studio-service.mjs"),submit=read("js/student/studio-assessment-submit.mjs"),
+ variant=read("js/student/studio-assessment-variant.mjs");
+ assert.ok(bridge.includes('scopedCall(assessmentsApi,"student_task",{taskId})'));
+ assert.ok(bridge.includes('scopedCall(projectsApi,"find_assessment",{taskId,offeringId})'));
+ assert.ok(ui.includes("listV4StudioAssignments(assessmentId)"));
+ assert.ok(ui.includes("listV4StudioAssignments(taskId)"));
+ assert.ok(submit.includes("listV4StudioAssignments(linked)"));
+ assert.ok(variant.includes("listV4StudioAssignments(assessmentId)"));
+ assert.ok(projects.includes('"&project="+encodeURIComponent(project.id)'));
 });

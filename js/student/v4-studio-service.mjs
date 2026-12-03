@@ -300,9 +300,23 @@ export async function archiveV4StudioProject(projectId){
 export async function getV4StudioExamSession(taskId){
   return scopedCall(assessmentsApi,"exam_session",{taskId});
 }
-export async function listV4StudioAssignments(){
+export async function listV4StudioAssignments(taskId=""){
+  if(taskId){
+    const result=await scopedCall(assessmentsApi,"student_task",{taskId});
+    if(!result||result.taskId!==taskId||!Object.hasOwn(result,"assignment")||
+       (result.assignment&&result.assignment.taskId!==taskId))
+      throw Error("The exact school assessment could not be verified.");
+    return result.assignment?[result.assignment]:[];
+  }
   const result=await scopedCall(assessmentsApi,"list_student");
   return result?result.assignments||[]:null;
+}
+export async function findV4StudioAssessmentProjects(taskId,offeringId){
+  const result=await scopedCall(projectsApi,"find_assessment",{taskId,offeringId});
+  if(!result||result.taskId!==taskId||result.offeringId!==offeringId||
+     !Array.isArray(result.projects))
+    throw Error("The school could not verify your previous assessment projects. No replacement was created.");
+  return result.projects;
 }
 export async function getV4StudioSubmissionStatus(taskId){
   return scopedCall(submissionsApi,"my_status",{taskId});
@@ -311,7 +325,7 @@ export async function getV4StudioSubmittedRecovery(taskId){
   return scopedCall(submissionsApi,"my_snapshot",{taskId});
 }
 export async function getV4StudioPersonalizedTask(taskId){
-  const tasks=await listV4StudioAssignments();
+  const tasks=await listV4StudioAssignments(taskId);
   const task=Array.isArray(tasks)?tasks.find(item=>item.taskId===taskId):null;
   if(!task)return null;
   if(task.personalizedTask?.enabled!==true)return {personalized:false,taskId};
@@ -319,7 +333,7 @@ export async function getV4StudioPersonalizedTask(taskId){
   return result?{...result,assessmentId:taskId,canonicalV4:true}:null;
 }
 export async function submitV4StudioProject({taskId,project,state}){
-  const tasks=await listV4StudioAssignments();
+  const tasks=await listV4StudioAssignments(taskId);
   const task=Array.isArray(tasks)?tasks.find(item=>item.taskId===taskId):null;
   if(!task)throw Error("This verified-school assessment is unavailable.");
   if(task.manualOpenRequired===true&&task.manualAccessState!=="open")

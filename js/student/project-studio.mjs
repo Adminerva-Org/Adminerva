@@ -14,9 +14,9 @@ import {prepareProjectImport} from "./project-import.mjs?v=3.0.0";
 import {analyzeProjectEvidence,evidenceSnippet} from "./project-competency-evidence.mjs?v=2.1.0";
 import {
   archiveV4StudioProject,currentV4StudioSchool,listArchivedV4StudioProjects,listV4StudioProjects,listV4StudioAssignments,loadV4StudioProject,
-  getV4StudioSubmissionStatus,getV4StudioSubmittedRecovery,
+  getV4StudioSubmissionStatus,getV4StudioSubmittedRecovery,findV4StudioAssessmentProjects,
   syncV4StudioProject,rememberV4StudioRevision,restoreV4StudioProject,retryV4StudioSchool
-} from "./v4-studio-service.mjs?v=20261126-rejection-1";
+} from "./v4-studio-service.mjs?v=20261204-exact-discovery-1";
 import {describeStudioCloudSaveError,studioCloudRetryDelay,studioAssessmentSaveBlock,studioAssessmentBlockLabel,studioLegacyBackupAllowed} from "./studio-cloud-save-recovery.mjs?v=20261129-studio-p0-1";
 
 const el=id=>document.getElementById(id);
@@ -1151,22 +1151,75 @@ export function createProjectStudio({
     return {project:restored,recoveredVersion:Number(frozen.version)||1};
   }
 
+  function exactSchoolAssessmentProject(project,context,assessmentId){
+    const binding=project?.assessment;
+    return binding?.provisionedBy==="assessment-launch"&&
+      (binding.taskId||binding.assessmentId)===assessmentId&&
+      binding.offeringId===context.offeringId&&binding.assessmentOrigin!=="legacy";
+  }
+
+  async function discoverSchoolAssessmentProject(context,assessmentId,school,project){
+    const rows=await findV4StudioAssessmentProjects(assessmentId,context.offeringId);
+    const requested=String(context.requestedProjectId||"");
+    if(auth.currentUser?.uid!==uid||(await currentV4StudioSchool())?.schoolId!==school.schoolId)
+      throw Error("Account or school changed before finding the assessment project.");
+    const active=rows.filter(row=>row.status!=="archived"),archived=rows.filter(row=>row.status==="archived");
+    if(requested&&!/^[A-Za-z0-9_-]{1,128}$/.test(requested))
+      throw Error("The requested assessment project ID is invalid.");
+    if(requested&&!rows.some(row=>row.projectId===requested)&&
+       !(project?.id===requested&&exactSchoolAssessmentProject(project,context,assessmentId)))
+      throw Error("This project does not belong to the selected assessment. Return to Projects and select the original.");
+    if(requested&&project?.id===requested&&!rows.some(row=>row.projectId===requested)){
+      // A device-only copy is allowed only when its exact task/class binding
+      // has already been verified against the enrolled assessment.
+      return project;
+    }
+    const candidates=requested?rows.filter(row=>row.projectId===requested):
+      active.length?active:archived.length===1?archived:[];
+    let starter=project;
+    for(const row of candidates){
+      const id=row.projectId;
+      if(row.status==="archived"){
+        if(context.manualSessionEpoch>0)
+          throw Error("Your exam project is archived. Ask your teacher for assistance; no replacement was created.");
+        await restoreV4StudioProject(id,row.revision);
+      }
+      if(cloudWrites.has(id))await cloudWrites.get(id);
+      const local=cloudPending.get(id)||findCodeProject(projectStorage,uid,id)||(project?.id===id?project:null);
+      const resolved=await resolveCloudProject(id,{local,schoolOnly:true,expectedSchoolId:school.schoolId});
+      if(!resolved||!exactSchoolAssessmentProject(resolved,context,assessmentId))
+        throw Error("A saved assessment project could not be verified. No replacement was created.");
+      if(requested||!isUntouchedAssessmentStarter(resolved))return resolved;
+      if(!starter)starter=resolved;
+    }
+    if(!active.length&&archived.length>1&&!requested&&!project)
+      throw Error("Several archived copies match this assessment. Restore the intended project from Projects before reopening it.");
+    return starter;
+  }
+
   async function ensureAssessmentProject(context={}){
     const assessmentId=String(context.assessmentId||"").trim();
     if(!assessmentId)throw Error("Assessment project provisioning requires an assessment ID.");
     const projectId=assessmentProjectId(assessmentId);
-    const activeBinding=activeProject?.assessment;
+    const activeBinding=activeProject?.assessment,requested=String(context.requestedProjectId||"");
+    if(requested&&!/^[A-Za-z0-9_-]{1,128}$/.test(requested))throw Error("The requested assessment project ID is invalid.");
     const activeMatches=activeBinding?.assessmentId===assessmentId&&
+      (!requested||activeProject.id===requested)&&
       (!context.offeringId||activeBinding.offeringId===context.offeringId)&&
       !(context.assessmentOrigin==="legacy"&&activeBinding.assessmentOrigin==="school");
-    let project=(activeMatches?activeProject:null)||cloudPending.get(projectId)||findCodeProject(projectStorage,uid,projectId)||
-      readCodeProjects(projectStorage,uid).find(item=>item.assessment?.assessmentId===assessmentId);
+    const localMatches=item=>context.offeringId?exactSchoolAssessmentProject(item,context,assessmentId):
+      item?.assessment?.assessmentId===assessmentId&&item.assessment.assessmentOrigin!=="school";
+    let project=(activeMatches?activeProject:null)||(requested?
+      (cloudPending.get(requested)||findCodeProject(projectStorage,uid,requested)):
+      (cloudPending.get(projectId)||findCodeProject(projectStorage,uid,projectId)||
+       readCodeProjects(projectStorage,uid).find(localMatches)));
+    if(project&&requested&&!localMatches(project))throw Error("This project does not belong to the selected assessment.");
+    if(project&&!requested&&!localMatches(project))project=null;
 
     // Personalized task metadata can arrive while the student is editing.
     // Do not replace the active Monaco workspace with an older local/cloud
     // snapshot: first capture the in-memory editor and keep that editor open.
-    const sameOpenAssessment=Boolean(activeProject&&project&&
-      activeProject.id===project.id&&activeProject.assessment?.assessmentId===assessmentId);
+    const sameOpenAssessment=Boolean(activeMatches&&activeProject&&project&&activeProject.id===project.id);
     if(sameOpenAssessment){
       const live=captureState();
       if(!live?.files||!Object.keys(live.files).length)
@@ -1175,7 +1228,7 @@ export function createProjectStudio({
     }
 
     if(cloudEnabled&&!sameOpenAssessment){
-      const lookupId=project?.id||projectId;
+      const lookupId=project?.id||requested||projectId;
       if(cloudWrites.has(lookupId))await cloudWrites.get(lookupId);
       project=cloudPending.get(lookupId)||project;
       try{
@@ -1183,7 +1236,8 @@ export function createProjectStudio({
       }catch(error){
         const message=String(error?.message||error||"");
         if(/archiv/i.test(message)){
-          const archived=await listArchivedV4StudioProjects(),match=archived?.find(item=>item.projectId===lookupId);
+          const archived=context.offeringId?await findV4StudioAssessmentProjects(assessmentId,context.offeringId):await listArchivedV4StudioProjects(),
+            match=archived?.find(item=>item.projectId===lookupId&&item.status==="archived");
           if(match){await restoreV4StudioProject(lookupId,match.revision);project=await resolveCloudProject(lookupId,{local:project});}
           else throw error;
         }else{
@@ -1194,7 +1248,12 @@ export function createProjectStudio({
     }
 
     let recoveredSubmittedVersion=0;
-    if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&(!project||isUntouchedAssessmentStarter(project))){
+    if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&(requested||!project||isUntouchedAssessmentStarter(project))){
+      const school=await currentV4StudioSchool();
+      if(!school)throw Error("Reconnect your verified school before locating this assessment project.");
+      project=await discoverSchoolAssessmentProject(context,assessmentId,school,project);
+    }
+    if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&!requested&&(!project||isUntouchedAssessmentStarter(project))){
       // A fresh device must not silently create an empty starter when the
       // student has already submitted this assessment. Recover from the
       // immutable submission only if the working school project is genuinely
@@ -1364,6 +1423,7 @@ export function createProjectStudio({
         recoveredSubmittedVersion,recoveredLegacyRevision};
     }
 
+    if(requested)throw Error("The selected project is no longer available. Return to Projects; no replacement was created.");
     if(context.allowCreate===false)return {project:null,created:false,projectId};
     validateProject({state:{files:{}},database:{tables:{}},design:{},evidence:{}},{creating:true});
     const projectTitle=String(context.projectTitle||context.title||"Studio Assessment").trim().slice(0,120)||"Studio Assessment";
@@ -1473,7 +1533,7 @@ export function createProjectStudio({
     const binding=project?.assessment;
     if(binding?.provisionedBy!=="assessment-launch")return;
     if(!binding.offeringId&&!resumeBlocked)return;
-    const tasks=await listV4StudioAssignments();
+    const tasks=await listV4StudioAssignments(binding.taskId||binding.assessmentId);
     if(!Array.isArray(tasks))
       throw Error("Your school exam access could not be checked. Reconnect and open the assessment from My Assessments.");
     const task=tasks.find(item=>item.taskId===(binding.taskId||binding.assessmentId));
@@ -1499,7 +1559,8 @@ export function createProjectStudio({
       const binding=project?.assessment;
       const taskId=binding?.taskId||binding?.assessmentId;
       if(!guest&&binding?.provisionedBy==="assessment-launch"&&taskId){
-        location.assign("student-playground.html?assessment="+encodeURIComponent(taskId));return true;
+        location.assign("student-playground.html?assessment="+encodeURIComponent(taskId)+
+          (binding.offeringId&&binding.assessmentOrigin!=="legacy"?"&project="+encodeURIComponent(project.id):""));return true;
       }
       return false;
     };

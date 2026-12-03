@@ -4,9 +4,9 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {playgroundWorkspaceKey,playgroundLanguageKey,playgroundUndoKey,validPlaygroundState,readPlaygroundDraft,PLAYGROUND_LANGUAGES} from "./playground-storage.mjs?v=1.3.10";
 import {readPracticeTransfer,practiceBridgeKey,recordPracticeRun,practiceReturnUrl} from "./practice-playground-bridge.mjs?v=1.3.0";
 import {projectPath,parentFolders,bundleWebProject} from "./playground-project.mjs?v=1.3.0";
-import {createProjectStudio} from "./project-studio.mjs?v=20261204-exact-recovery-1";
+import {createProjectStudio} from "./project-studio.mjs?v=20261204-exact-discovery-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
-import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261126-rejection-1";
+import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-exact-discovery-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
@@ -430,7 +430,7 @@ async function watchStudioExam(taskId){
   if(projectStudio?.getActiveProject?.()?.assessment?.taskId!==taskId)return;
   try{
     let assignments=null;
-    try{assignments=await listV4StudioAssignments();}
+    try{assignments=await listV4StudioAssignments(taskId);}
     catch(error){console.warn("Studio exam assignment check unavailable; verifying session directly:",error);}
     const task=Array.isArray(assignments)?assignments.find(item=>item.taskId===taskId):null;
     const binding=projectStudio?.getActiveProject?.()?.assessment;
@@ -632,7 +632,7 @@ async function resolveAssessmentProjectContext(assessmentId,studioSchool){
   if(!assessmentId)return null;
   if(studioSchool){
     try{
-      const tasks=await listV4StudioAssignments();
+      const tasks=await listV4StudioAssignments(assessmentId);
       if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable. Reconnect before opening an assessment.");
       const task=tasks.find(item=>item.taskId===assessmentId);
       if(task){
@@ -677,6 +677,7 @@ async function provisionAssessmentProject(assessmentId,studioSchool){
     projectTitle:context.title,description:context.description,instructions:context.instructions,
     assessmentType:context.assessmentType,subject:context.subject,offeringId:context.canonicalV4?context.offeringId||"":"",
     assessmentOrigin:context.canonicalV4?"school":"legacy",
+    requestedProjectId:context.canonicalV4?(new URL(location.href).searchParams.get("project")||""):"",
     manualSessionEpoch:Number(context.manualSessionEpoch||0),
     personalized:context.personalizedTask?.enabled===true||context.assessmentMode==="personalized",
     studioProjectProfile:context.studioProjectProfile||"auto",

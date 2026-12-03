@@ -5,7 +5,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {snapshotStudioProject,studioDigest,studioEvidenceId,studioSourceDigest,studioSubmissionAllowed} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {
   currentV4StudioSchool,getV4StudioSubmissionStatus,listV4StudioAssignments,submitV4StudioProject
-} from "./v4-studio-service.mjs?v=20261126-rejection-1";
+} from "./v4-studio-service.mjs?v=20261204-exact-discovery-1";
 
 import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261204-studio-continuity-1";
 
@@ -43,12 +43,12 @@ if(button){
       if(activeBinding()?.assessment?.assessmentOrigin==="school"||document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true")throw Error("Reconnect your verified school before submitting.");
       return false;
     }
-    const tasks=await listV4StudioAssignments();
-    if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable.");
     usingV4=true;
     const binding=activeBinding()?.assessment||null;
     if(binding?.assessmentOrigin==="legacy")return true;
-    const linked=linkedAssessmentId(),studioTasks=tasks.filter(item=>
+    const linked=linkedAssessmentId(),tasks=await listV4StudioAssignments(linked);
+    if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable.");
+    const studioTasks=tasks.filter(item=>
       item.submissionSource==="studio"&&(!linked||item.taskId===linked)&&
       (item.manualOpenRequired!==true||(
         binding?.provisionedBy==="assessment-launch"&&
