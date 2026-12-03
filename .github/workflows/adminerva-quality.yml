@@ -30,6 +30,9 @@ jobs:
       - name: Validate native-client preview security and shared compatibility
         run: node --test tests/cross-platform-client.test.mjs tests/native-app-updates.test.mjs
 
+      - name: Validate inactive Exam Integrity and cross-platform readiness contracts
+        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs
+
       - name: Test grading evidence and feedback regressions
         run: |
           node --test tests/google-docs-export.test.mjs
