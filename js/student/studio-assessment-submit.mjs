@@ -204,7 +204,7 @@ if(button){
   const load=async()=>{
     const user=auth.currentUser;
     if(!user?.uid)throw Error("Sign in with your school account.");
-    openedUser=user.uid;usingV4=false;schoolMode=null;submissionFailed=false;submissionComplete=false;
+    openedUser=user.uid;schoolMode=null;submissionFailed=false;submissionComplete=false;
     choices=new Map();choose.replaceChildren();setRetry(false);
     if(closeButton)closeButton.textContent="Close";
     confirmButton.textContent="Submit project";
