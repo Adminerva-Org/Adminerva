@@ -972,9 +972,9 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
     get("en-clear-application").hidden=false;
     get("en-clear-application").textContent="Clear loaded student";
     refreshPlacement();draftDirty=false;
-    status.textContent=person.activationReady
-      ?person.displayName+" loaded from the school directory. Their sign-in identity is already protected; confirm the student email only if the selected grade requires it."
-      :person.displayName+" loaded from the school directory. Complete the required contact and placement fields.";
+    const readinessLabels={school_access_active:"School access active",access_inactive:"School access inactive — review People & Access",recovery_required:"Account link needs recovery review",guardian_managed:"Guardian-managed registration",registration_required:"Official registration required before activation",verified_email_activation_pending:"Verified-email activation pending",email_review_required:"Review student email"};
+    status.textContent=person.displayName+" · "+(readinessLabels[person.accountReadiness]||"Review account readiness and placement")+".";
+
     if(scroll){
       form.scrollIntoView({behavior:"smooth",block:"start"});
       (form.elements.birthDate.value?form.elements.yearId:form.elements.birthDate).focus();

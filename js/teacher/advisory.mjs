@@ -94,7 +94,7 @@ async function loadAttendance({discard=false}={}){
    row.personId,{status:row.status||"unmarked",note:row.note||""}
   ]));attendanceDirty=false;renderAttendanceRows();setBusy(false);
   el("advisoryAttendanceSave").disabled=true;
-  el("advisoryAttendanceStatus").textContent=loadedAttendance.readOnly?"Read only: the saved day contains students no longer on this roster. Historical attendance is preserved. Contact School Administration.":attendanceRevision?
+  el("advisoryAttendanceStatus").textContent=loadedAttendance.readOnly?"Read only: the saved roster differs from current placement. Historical attendance is preserved. Contact School Administration.":attendanceRevision?
    "Loaded saved attendance revision "+attendanceRevision+".":"No saved attendance yet for this date.";
  }catch(error){if(token===epoch){loadedAttendance=null;attendanceRevision=0;attendanceRows=new Map();attendanceDirty=false;renderAttendanceRows();el("advisoryAttendanceStatus").textContent=error?.message||"Attendance could not load.";setBusy(false);}}
 }

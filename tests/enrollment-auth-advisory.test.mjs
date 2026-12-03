@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 const require=createRequire(import.meta.url);
-const {assertRosterForSave}=require("../functions/school-attendance.js");
+const {assertRosterForSave,savedAttendanceRows,savedRosterChanged}=require("../functions/school-attendance.js");
+const {hasEligibleRegistration}=require("../functions/school-roster-activation.js");
 const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
 
 test("attendance accepts a complete unchanged roster and rejects changed or partial rosters",()=>{
@@ -32,4 +33,19 @@ test("password sign-in uses the existing access resolver, session persistence an
  assert.match(settings,/linkWithCredential\(user,EmailAuthProvider\.credential\(email,password\)\)/);
  assert.doesNotMatch(login+settings,/createUserWithEmailAndPassword\(/);
  assert.doesNotMatch(login+settings,/unlink\(/);
+});
+
+test("saved attendance returns only saved learners after transfers, with frozen identities",()=>{
+ const day={entries:{old:{status:"absent"},same:{status:"present"}},rosterSnapshot:{old:{name:"Former student",studentNumber:"1"}}};
+ const current=[{personId:"same",name:"Same"},{personId:"new",name:"New"}];
+ assert.equal(savedRosterChanged(day.entries,current),true);
+ assert.deepEqual(savedAttendanceRows(day,current).map(row=>[row.personId,row.name,row.status]),[["old","Former student","absent"],["same","Same","present"]]);
+ assert.throws(()=>assertRosterForSave(new Set(["old","same","new"]),new Set(["old","same","new"]),{old:{},same:{},new:{}},day),/Historical attendance is preserved/);
+});
+test("first student activation requires eligible official registration in the same school",()=>{
+ const row={schoolId:"school",personId:"person",status:"active",accountResponsibility:"student",studentEmailRequired:true};
+ assert.equal(hasEligibleRegistration([row],"school","person"),true);
+ for(const changes of [{status:"ended"},{accountResponsibility:"guardian"},{schoolId:"other"},{personId:"other"},{studentEmailRequired:false}])
+  assert.equal(hasEligibleRegistration([{...row,...changes}],"school","person"),false);
+ assert.equal(hasEligibleRegistration([],"school","person"),false);
 });
