@@ -179,6 +179,9 @@ export function createProjectStudio({
   let activeContentBaseline=null;
   const cloudTimers=new Map(),cloudWrites=new Map(),deletedProjects=new Set(),cloudPending=new Map(),markerCache=new Map();
   const cloudRetryTimers=new Map(),cloudRetryAttempts=new Map();
+  // Verified school library summaries are not editable project snapshots.
+  // Keep them in memory only and load source through the existing open path.
+  let schoolLibrary=new Map();
   // Local-only lock observations. Never transmit a project ID.
   const cloudWriteObservations=new Map();
   function noteCloudWait(id){const observed=cloudWriteObservations.get(id);if(observed)observed.waitingRequests=Math.min(100,observed.waitingRequests+1);}
@@ -204,7 +207,9 @@ export function createProjectStudio({
     return true;
   }
   function quotaText(){
-    const count=readCodeProjects(projectStorage,uid).filter(item=>item.status!=="archived").length;
+    const local=readCodeProjects(projectStorage,uid).filter(item=>item.status!=="archived");
+    const localIds=new Set(local.map(item=>item.id));
+    const count=local.length+(auth.currentUser?.uid===uid?[...schoolLibrary.keys()].filter(id=>!localIds.has(id)&&!deletedProjects.has(id)).length:0);
     return Number.isFinite(policy.maxProjects)?count+" / "+policy.maxProjects+" local projects":count+" projects";
   }
 
@@ -650,10 +655,14 @@ export function createProjectStudio({
         if(school){
           const [remote,archived]=await Promise.all([listV4StudioProjects(),listArchivedV4StudioProjects()]);
           if(!Array.isArray(remote)||!Array.isArray(archived))throw Error("School project listing unavailable.");
+          if(auth.currentUser?.uid!==uid)throw Error("Account changed while loading projects.");
+          schoolLibrary=new Map(remote.map(row=>[row.projectId,{...row,schoolId:school.schoolId}]));
           for(const row of remote){ids.add(row.projectId);summaries.set(row.projectId,{kind:"school",schoolId:school.schoolId,revision:row.revision});}
           for(const row of archived||[])archivedIds.add(row.projectId);
           const archiveButton=el("archivedCodeProjectsBtn");if(archiveButton)archiveButton.classList.toggle("hidden",!archived?.length);
         }
+        if(!school)schoolLibrary.clear();
+        if(!activeProject&&auth.currentUser?.uid===uid)renderProjectHome();
         if(school?.compatibilityMode!=="v4_only"&&!scopeToken){
           try{const snap=await getDocsFromServer(collection(db,"student_code_projects",uid,"projects"));
           for(const row of snap.docs){const data=row.data();if(data.ownerUid!==uid||data.status==="archived"||archivedIds.has(row.id)||ids.has(row.id))continue;ids.add(row.id);summaries.set(row.id,{kind:"legacy",updatedAt:data.updatedAt});}}catch(error){if(!school)throw error;incomplete=true;console.warn("Legacy cloud listing unavailable",error);}
@@ -661,6 +670,9 @@ export function createProjectStudio({
         for(const id of ids){
           if(!available(id))continue;
           const local=findCodeProject(projectStorage,uid,id),summary=summaries.get(id),marker=readMarker(id);
+          // Cloud-only school cards can open on demand. Cached or pending
+          // projects still follow full conflict-aware reconciliation.
+          if(summary?.kind==="school"&&!local&&!marker.pending&&!cloudPending.has(id))continue;
           const sameRevision=summary?.kind==="school"?marker.kind==="school"&&marker.schoolId===summary.schoolId&&marker.revision===summary.revision:summary?.kind==="legacy"&&marker.kind==="legacy"&&marker.updatedAt===summary.updatedAt;
           if(local&&!marker.pending&&!marker.requiresCloudReload&&sameRevision&&!(school&&summary.kind==="legacy"))continue;
           try{await resolveCloudProject(id,{local,shouldApply:()=>available(id)});}catch(error){incomplete=true;console.warn("Cloud project could not be loaded",id,error);}
@@ -675,7 +687,7 @@ export function createProjectStudio({
           }
         }
         if(!activeProject&&auth.currentUser?.uid===uid){renderProjectHome();setCloudStatus(incomplete?"Some cloud projects could not refresh · device drafts retained":cloudPending.size?"Cloud sync pending":"Cloud projects up to date",incomplete?"error":"info");}
-      }catch(error){console.warn("Studio cloud list unavailable:",error);if(!activeProject)setCloudStatus("Cloud unavailable · device drafts retained","error");}
+      }catch(error){schoolLibrary.clear();console.warn("Studio cloud list unavailable:",error);if(!activeProject){renderProjectHome();setCloudStatus("Cloud unavailable · device drafts retained","error");}}
     })();
     try{await merging;}finally{merging=null;}
   }
@@ -956,7 +968,9 @@ export function createProjectStudio({
     const projects=readCodeProjects(projectStorage,uid).filter(project=>project.status!=="archived");
     updateQuotaUI();
     list.replaceChildren();
-    if(!projects.length){
+    const localIds=new Set(projects.map(project=>project.id));
+    const remote=auth.currentUser?.uid===uid?[...schoolLibrary.values()].filter(row=>!localIds.has(row.projectId)&&!deletedProjects.has(row.projectId)):[];
+    if(!projects.length&&!remote.length){
       list.innerHTML='<div class="studio-empty-card"><strong>No projects yet</strong><p>Create a Java Console, Desktop, or Information System project to begin.</p></div>';
     }else{
       for(const project of projects){
@@ -1018,6 +1032,14 @@ export function createProjectStudio({
         });
         list.append(card);
       }
+    }
+    for(const row of remote){
+      const card=document.createElement("article");card.className="code-project-card";
+      card.innerHTML='<div class="code-project-icon" aria-hidden="true">☁</div><div class="code-project-card-body"><div class="code-project-card-top"><h3>'+escapeHtml(row.title||"Untitled project")+'</h3></div><p>'+escapeHtml(String(row.language||"Project"))+' · School cloud · Not downloaded</p><div class="code-project-card-actions"><button type="button" data-open>Open project</button></div></div>';
+      const open=card.querySelector("[data-open]");
+      open.addEventListener("click",async()=>{if(open.disabled)return;open.disabled=true;open.textContent="Opening…";
+        try{await openProjectById(row.projectId);}finally{open.disabled=false;open.textContent="Open project";}});
+      list.append(card);
     }
     const legacy=el("legacyDraftProjectBtn");
     if(legacy)legacy.classList.toggle("hidden",!legacyDraftAvailable);
@@ -1575,7 +1597,10 @@ export function createProjectStudio({
         if(cloudWrites.has(id))await cloudWrites.get(id);
         if(cloudPending.has(id))await flushOne(id);
         if(!isCurrent())return;
-        project=await resolveCloudProject(id,{local:findCodeProject(projectStorage,uid,id)||project,shouldApply:isCurrent});
+        const summary=schoolLibrary.get(id);
+        project=await resolveCloudProject(id,{local:findCodeProject(projectStorage,uid,id)||project,shouldApply:isCurrent,
+          ...(summary?{schoolOnly:true,expectedSchoolId:summary.schoolId}:{})});
+        if(!isCurrent())return;
         if(redirectAssigned(project))return;
         if(project)await verifyAssessmentProjectOpen(project);
       }catch(error){
