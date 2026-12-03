@@ -41,7 +41,7 @@ jobs:
               scope=studio_browser_java
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research
-            elif [[ "$changes" == "$(printf '%s\n' functions/pilot-studio-research.js functions/platform-operations.js functions/school-academics.js functions/school-schedules.js)" ]]; then
+            elif [[ "$changes" == "$(printf '%s\n' functions/pilot-studio-research.js functions/platform-operations.js functions/school-academics.js functions/school-schedules.js functions/teacher-blueprints.js)" ]]; then
               scope=routine_actions
             fi
           fi
@@ -87,7 +87,7 @@ jobs:
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
       - name: Deploy routine workflow changes
         if: steps.deploy_scope.outputs.scope == 'routine_actions'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:schoolAcademics,functions:schoolSchedules --non-interactive
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:schoolAcademics,functions:schoolSchedules,functions:teacherBlueprints --non-interactive
       - name: Deploy Functions and Firestore indexes
         if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive

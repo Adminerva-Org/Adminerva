@@ -1642,7 +1642,7 @@ get("pa-detail-placement-form")?.elements.sectionId.addEventListener("change",()
 get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   event.preventDefault();
   const form=event.currentTarget,d=new FormData(form);
-  const data=Object.fromEntries(["personId","yearId","termId","sectionId","reason"].map(name=>[name,String(d.get(name)||"").trim()]));
+  const data={...Object.fromEntries(["personId","yearId","termId","sectionId"].map(name=>[name,String(d.get(name)||"").trim()])),reason:"Official section placement assigned"};
   if(!form.reportValidity()||pendingWrite)return;
   if(!confirm("Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');

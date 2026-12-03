@@ -190,7 +190,7 @@ function openLifecycle(task,action){
   blueprintLifecycle=null;lifecycleTask=task;lifecycleAction=action;
   const dialog=el("tl-lifecycle-dialog"),form=el("tl-lifecycle-form"),
     deadlineField=el("tl-lifecycle-deadline-field");
-  form.reset();deadlineField.hidden=action!=="reopen";
+  form.reset();form.elements.reason.required=true;form.elements.reason.parentElement.hidden=false;deadlineField.hidden=action!=="reopen";
   const labels={
     close:["Close assessment","Stops new first submissions. Existing teacher-requested revisions can still be resubmitted."],
     reopen:["Reopen assessment","Allows new submissions again. If the prior deadline passed, set a new deadline."],
@@ -214,13 +214,13 @@ function openBlueprintLifecycle(item,action){
        action==="archive"&&item.status==="draft"))return;
   lifecycleTask=null;lifecycleAction=null;blueprintLifecycle={item,action};
   const dialog=el("tl-lifecycle-dialog"),form=el("tl-lifecycle-form");
-  form.reset();form.elements.newDueAt.required=false;
+  form.reset();form.elements.newDueAt.required=false;form.elements.reason.required=false;form.elements.reason.parentElement.hidden=true;
   el("tl-lifecycle-deadline-field").hidden=true;
   el("tl-lifecycle-heading").textContent=action==="restore"?"Restore archived blueprint":"Archive blueprint";
   el("tl-lifecycle-task").textContent=item.title+" · revision "+item.contentRevision;
   el("tl-lifecycle-help").textContent=action==="restore"?
     "Restore this reusable assessment as your private draft. Its rubric, variant pool, independent deployments and academic evidence stay unchanged. Sharing must be deliberate.":
-    "Archive this reusable blueprint without deleting its original deployments, submitted evidence, rubric or grade history. Explain the reason for the audit record.";
+    "Archive this reusable blueprint without deleting its original deployments, submitted evidence, rubric or grade history.";
   dialog.showModal();
 }
 function openDeploymentSettings(task){
@@ -1481,8 +1481,7 @@ el("tl-lifecycle-form").addEventListener("submit",event=>{
   const form=event.currentTarget;if(!form.reportValidity())return;
   if(blueprintLifecycle){
     const {item,action}=blueprintLifecycle,
-      reason=String(new FormData(form).get("reason")||"").trim();
-    if(reason.length>500){say("Lifecycle reason must be 500 characters or fewer.");return;}
+      reason=action==="restore"?"Private draft blueprint restored":"Private draft blueprint archived";
     void (async()=>{
       pendingWrite=true;
       [...form.elements].forEach(control=>control.disabled=true);
