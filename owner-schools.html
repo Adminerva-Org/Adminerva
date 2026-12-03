@@ -6,9 +6,9 @@
   <title>School Registry · System Admin · Adminerva</title>
   
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
+  <link rel="stylesheet" href="css/first-paint.css?v=20261203-stable1">
   <script defer src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="css/adminerva-ui.css?v=71a3d7225f98"><link rel="stylesheet" href="css/home-activity.css?v=20261121-2"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=71a3d7225f98"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <style>
     .own-shell{max-width:1100px;margin:0 auto;padding:1rem}
     .own-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
@@ -36,14 +36,14 @@
     [hidden]{display:none!important}
     @media(max-width:740px){.own-grid{grid-template-columns:minmax(0,1fr)}.own-onboard-steps{grid-template-columns:1fr}.own-onboard-actions .own-button{width:100%}}
   </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=20261121-platform-flow1"><link rel="stylesheet" href="css/experience-mode.css?v=20261124-1"></head>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=20261121-platform-flow1"><link rel="stylesheet" href="css/home-layout.css?v=20261203-stable1"></head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="owner-schools"></div>
-<main class="own-shell" data-home-experience="platform">
- <header style="margin-bottom:1.25rem">
+<main class="own-shell" data-home-experience="platform" data-home-stable>
+ <header class="av-registry-heading">
   <p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0e7490">System Administration · Institutions</p>
   <h1 style="font-size:clamp(1.6rem,4vw,2rem);font-weight:800">School Registry</h1>
-  <p class="own-muted">Platform-level institution provisioning and lifecycle management. School student, grade and private teacher records are not exposed here; school-scoped changes require explicit Preview or Assist context.</p>
+  <p class="own-muted">Manage institutions, administrators and school lifecycle. Private school records remain school-scoped; changes require Preview or Assist.</p>
  </header>
  <p id="owner-status" role="status" aria-live="polite">Verifying System Administrator access…</p>
  <div class="own-grid" id="owner-content" hidden>
@@ -347,7 +347,7 @@
 <script defer src="js/core/adminerva-nav.js?v=71a3d7225f98"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=71a3d7225f98"></script>
 <script defer src="js/core/release-footer.js?v=71a3d7225f98"></script>
-<script src="js/core/adminerva-loader.js?v=71a3d7225f98"></script>
+<script src="js/core/adminerva-loader.js?v=20261203-stable1"></script>
 <script type="module" src="js/core/owner-school-registry.mjs?v=71a3d7225f98"></script>
-<script type="module" src="js/core/platform-admin-workflow.mjs?v=agency-1"></script><script type="module" src="js/core/home-activity.mjs?v=20261121-2"></script><script type="module" src="js/core/home-content.mjs?v=20261121-2"></script><script type="module" src="js/core/experience-mode.mjs?v=20261124-1"></script></body>
+<script type="module" src="js/core/platform-admin-workflow.mjs?v=agency-1"></script></body>
 </html>

@@ -32,7 +32,7 @@ if (home) {
     }
   };
   const flow = flows[role];
-  if (flow) {
+  if (flow && !home.hasAttribute('data-home-stable')) {
     const hero = home.querySelector(role === 'admin' ? '.av-admin-motion-hero' : '.av-home-hero');
     if (hero) {
       hero.classList.add('av-experience-hero');
@@ -82,7 +82,7 @@ if (home) {
     }
   }
 
-  if (role === 'public') {
+  if (role === 'public' && !home.hasAttribute('data-home-stable')) {
     const stages = [
       ['Prepare & assign', 'Create a task and connect it to a teaching section.'],
       ['Build & practise', 'Code in a playground, complete practice missions and prepare project evidence.'],
@@ -134,19 +134,21 @@ if (home) {
     if (typeof HTMLDialogElement === 'undefined') return;
     const target = home.querySelector('.av-experience-copy, .av-public-hero > div:first-child, .av-motion-hero-copy');
     if (!target) return;
-    const launcher = document.createElement('button');
+    const existing = target.querySelector('[data-home-jump]');
+    const launcher = existing || document.createElement('button');
     launcher.className = 'av-experience-launch';
     launcher.type = 'button';
     launcher.setAttribute('aria-haspopup', 'dialog');
     const launchLabel = document.createElement('span');
     launchLabel.className = 'av-experience-launch-label';
     launchLabel.textContent = 'Find a workspace tool';
-    launcher.append(launchLabel);
+    launcher.replaceChildren(launchLabel);
     const shortcut = document.createElement('kbd');
     shortcut.textContent = 'Ctrl K';
     shortcut.setAttribute('aria-hidden', 'true');
     launcher.append(shortcut);
-    target.append(launcher);
+    if(!existing)target.append(launcher);
+    launcher.disabled=false;
 
     const dialog = document.createElement('dialog');
     dialog.className = 'av-experience-dialog';

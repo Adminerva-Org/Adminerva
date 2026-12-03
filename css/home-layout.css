@@ -1,0 +1,57 @@
+/* Canonical stable Home layout: authored operational content is visible as soon
+   as admission succeeds. No scene assembly, hover previews or reveal animation. */
+[data-home-stable]{min-width:0;overflow-wrap:anywhere;color:#172b43}
+[data-home-stable].av-home,[data-home-stable].av-documentation{width:min(100%,1280px);margin:0 auto;padding:clamp(.8rem,2vw,1.5rem)}
+[data-home-stable] .av-home-hero,[data-home-stable] .av-registry-heading,[data-home-stable] .avx-explore-header{min-height:0;display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 1.2rem;background:#fff;border:1px solid #d6e2ef;border-radius:12px;box-shadow:none;color:#172b43}
+[data-home-stable] .avx-teaching-header{display:block}
+[data-home-stable] .av-registry-heading{display:block;margin-bottom:.85rem}
+[data-home-stable] .av-home-hero h1,[data-home-stable] .av-registry-heading h1,[data-home-stable] .avx-explore-header h1{font-size:clamp(1.4rem,2.5vw,1.95rem)!important;line-height:1.2;max-width:none;margin:.2rem 0 .35rem;letter-spacing:-.025em;color:#142f47;font-weight:800}
+[data-home-stable] .av-home-hero p:not(.av-eyebrow){margin:0;color:#475569;font-size:.9rem;line-height:1.5}
+[data-home-stable] .av-eyebrow{color:#11657a;font-size:.7rem}
+[data-home-stable] .av-motion-ambient,[data-home-stable] .av-motion-public-sparks{display:none}
+[data-home-stable] .av-home-mascot{width:76px;height:76px;flex:0 0 76px;object-fit:contain}
+[data-home-stable] .av-button-row{margin-top:.65rem;gap:.5rem;align-items:center}
+[data-home-stable] .av-experience-launch{color:#23475f;background:#fff;border:1px solid #b9cbd9;margin:0;min-height:44px}
+[data-home-stable] .av-experience-launch kbd{color:#475569;border-color:#cbd5e1}
+[data-home-stable] .av-experience-launch:disabled{opacity:.65;cursor:wait}
+[data-home-stable] .av-home-controls{margin:.25rem 0 .75rem;padding:0;border:0;background:none;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+[data-home-stable] .av-home-controls label{font-size:.8rem;color:#475569}
+[data-home-stable] .av-home-controls input{min-height:44px;width:min(100%,360px);max-width:100%;padding:.55rem .75rem}
+[data-home-stable] .av-home-search-status{flex-basis:100%;min-height:1em;font-size:.75rem;margin:0}
+[data-home-stable] .avx-world-destinations{margin-top:1rem}
+[data-home-stable] .avx-world-destinations>div:first-child{margin-bottom:.5rem}
+[data-home-stable] .avx-world-destination-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem}
+[data-home-stable] .avx-world-destination-grid>a.av-home-task{display:grid;grid-template-columns:56px minmax(0,1fr);grid-template-rows:auto auto auto;column-gap:.75rem;row-gap:.25rem;min-height:124px;padding:.85rem;align-content:start;border-radius:10px;box-shadow:none}
+[data-home-stable] .avx-world-destination-grid>a.av-home-task.hidden,[data-home-stable] .avx-world-destination-grid>a.av-home-task[hidden]{display:none!important}
+[data-home-stable] .av-home-tool-art{grid-row:1/4;grid-column:1;width:56px;height:56px;margin:0;align-self:start}
+[data-home-stable] .av-home-tool-art img{width:100%;height:100%;object-fit:contain}
+[data-home-stable] .avx-world-destination-grid>a.av-home-task>:not(.av-home-tool-art){grid-column:2;margin:0;min-width:0}
+[data-home-stable] .avx-world-destination-grid h3{font-size:1rem;line-height:1.25}
+[data-home-stable] .avx-world-destination-grid p{font-size:.82rem;line-height:1.4}
+[data-home-stable] .avx-world-destination-grid>a>span:last-child{padding:0;font-size:.78rem}
+[data-home-stable] .avx-world-destination-grid>a:is(:hover,:focus-visible){border-color:#16758a;background:#f4fafc}
+[data-home-stable] :is(.av-home-task,.av-learning-card,.av-home-editorial-card,.av-experience-launch,.av-setup-steps a){transition:none!important;transform:none!important;animation:none!important}
+[data-home-stable] :is(a,button,input):focus-visible{outline:2px solid #08788a;outline-offset:3px}
+[data-home-stable] .avx-teaching-workflow{margin-top:1rem;padding:1rem}
+[data-home-stable] .avx-teaching-workflow .av-setup-steps{grid-template-columns:repeat(4,minmax(0,1fr));margin:.6rem 0 0}
+[data-home-stable] .avx-teaching-workflow .av-setup-steps li{padding:.75rem}
+[data-home-stable] .avx-teaching-workflow .av-setup-steps a{min-height:44px}
+[data-home-stable] .avx-teaching-tools{margin-top:1rem}
+[data-home-stable] .av-home-quick-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:.6rem}
+[data-home-stable] .av-home-quick-grid a{display:grid;gap:.25rem;padding:.7rem;border:1px solid #d6e2ef;border-radius:8px;min-height:44px}
+[data-home-stable] .av-home-quick-grid a span{font-size:.8rem;color:#475569}
+[data-home-stable] .avx-operations-header{padding:.9rem 1rem}
+[data-home-stable] .avx-operations-header h1{font-size:1.6rem;line-height:1.2}
+[data-home-stable] .avx-operations-workflow>ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:.7rem}
+[data-home-stable] .avx-operations-workflow li>a{min-height:44px;display:inline-flex;align-items:center}
+[data-home-stable] .avx-explore-header{margin-bottom:1rem}
+[data-home-stable] #guest-content .av-learning-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:.75rem}
+[data-home-stable] #guest-content .av-learning-card{min-height:100px}
+[data-home-stable] .av-public-hero{padding:clamp(1rem,3vw,2rem);margin:0 0 1rem;gap:1.25rem;border-radius:12px}
+[data-home-stable] .av-public-hero::before{display:none}
+[data-home-stable] .av-public-hero h1{font-size:clamp(1.8rem,3.5vw,2.8rem);max-width:24ch}
+[data-home-stable] .av-public-preview{padding:.9rem}
+[data-home-stable] .av-public-preview .av-brand-intro img{width:64px;height:64px}
+[data-home-stable] [hidden],[data-home-stable] .hidden{display:none!important}
+@media(max-width:940px){[data-home-stable] .avx-world-destination-grid{grid-template-columns:repeat(2,minmax(0,1fr))}[data-home-stable] .avx-teaching-workflow .av-setup-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){[data-home-stable] .avx-world-destination-grid{grid-template-columns:minmax(0,1fr)}[data-home-stable] .av-home-hero,[data-home-stable] .avx-explore-header{padding:.8rem;gap:.5rem}[data-home-stable] .av-home-mascot{width:48px;height:48px;flex-basis:48px}[data-home-stable] .av-home-hero .av-button-row{flex-wrap:wrap}[data-home-stable] .av-public-hero{padding:1rem;grid-template-columns:minmax(0,1fr)}[data-home-stable] .avx-teaching-workflow .av-setup-steps{grid-template-columns:minmax(0,1fr)}}
