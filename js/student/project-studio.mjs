@@ -570,11 +570,12 @@ export function createProjectStudio({
     if(!verified||contentKey(verified)!==contentKey(recovered))throw Error("Recovery backup could not be verified. The original draft was not replaced. Free device storage or export your work.");
     return recovered.id;
   }
-  async function resolveCloudProject(id,{local=null,shouldApply=()=>true}={}){
+  async function resolveCloudProject(id,{local=null,shouldApply=()=>true,schoolOnly=false,schoolDetail=null}={}){
     local=local||findCodeProject(projectStorage,uid,id);
     if(!cloudEnabled)return local;
     if(auth.currentUser?.uid!==uid)throw Error("Sign in with your project account.");
     const school=await currentV4StudioSchool();
+    if(schoolOnly&&!school)throw Error("Reconnect your verified school before loading this project.");
     const priorMarker=readMarker(id);
     if((verifiedSchoolId&&school?.schoolId!==verifiedSchoolId)||
        (priorMarker.kind==="school"&&priorMarker.schoolId!==school?.schoolId))
@@ -582,7 +583,8 @@ export function createProjectStudio({
     let remote=null,base=null;
     if(school){
       try{
-        const detail=await loadV4StudioProject(id,{rememberRevision:false});
+        const detail=schoolDetail||await loadV4StudioProject(id,{rememberRevision:false});
+        if(schoolOnly&&!detail)throw Error("School project storage did not return a verified result.");
         if(detail){remote=v4ProjectToLocal(uid,detail);base={kind:"school",schoolId:school.schoolId,revision:detail.revision};}
       }catch(error){
         if(!String(error?.code||"").includes("not-found")){
@@ -594,7 +596,7 @@ export function createProjectStudio({
         }
       }
     }
-    if(!remote&&school?.compatibilityMode!=="v4_only"&&!scopeToken){
+    if(!remote&&!schoolOnly&&school?.compatibilityMode!=="v4_only"&&!scopeToken){
       const legacy=await getDocFromServer(doc(db,"student_code_projects",uid,"projects",id));
       if(legacy.exists()){
         const data=legacy.data();
@@ -1091,11 +1093,71 @@ export function createProjectStudio({
     return Boolean(template&&matchesTemplateStarter(project,template));
   }
 
+  async function recoverSchoolSubmittedProject(context,assessmentId,school,frozen,project){
+    if(!frozen?.found||typeof frozen.projectId!=="string"||!frozen.projectId||
+       !Array.isArray(frozen.files)||!frozen.files.length)
+      throw Error("Your previous submission exists, but its source could not be verified. No empty project was created. Contact your teacher to inspect the frozen submission.");
+    const bound=frozen.artifacts?.assessment;
+    if(bound?.provisionedBy==="assessment-launch"&&
+       ((bound.taskId||bound.assessmentId)!==assessmentId||
+        (bound.offeringId&&bound.offeringId!==context.offeringId)||
+        bound.assessmentOrigin==="legacy"))
+      throw Error("The submitted project belongs to another assessment. Recovery was stopped.");
+    const id=frozen.projectId;
+    if(auth.currentUser?.uid!==uid)throw Error("Account changed before recovering the assessment.");
+    if(cloudWrites.has(id))await cloudWrites.get(id);
+    let local=cloudPending.get(id)||findCodeProject(projectStorage,uid,id)||(project?.id===id?project:null);
+    let existing=null;
+    try{
+      existing=await loadV4StudioProject(id,{rememberRevision:false});
+      if(!existing||existing.projectId!==id)throw Error("School storage did not verify the original project.");
+    }catch(error){
+      if(!String(error?.code||"").includes("not-found"))throw error;
+    }
+    if(auth.currentUser?.uid!==uid)throw Error("Account changed before recovering the assessment.");
+    let selected=null;
+    if(existing){
+      // Use the normal conflict-aware resolver, not a direct cache replacement.
+      // This retains newer pending edits and verifies the exact cloud revision.
+      selected=await resolveCloudProject(id,{local,schoolOnly:true,schoolDetail:existing});
+      if(!selected)throw Error("The original project could not be opened. No new starter was created.");
+      if(!isUntouchedAssessmentStarter(selected))return {project:selected,recoveredVersion:0};
+    }else{
+      // A verified missing school record does not make a device draft disposable.
+      local=cloudPending.get(id)||local;
+      if(local&&!isUntouchedAssessmentStarter(local)){
+        if(readMarker(id).requiresCloudReload&&!cloudPending.has(id))recoverCopy(local);
+        else{
+          validateProject(local);
+          writeMarker(id,{pending:true},{requiresCloudReload:false});
+          return {project:local,recoveredVersion:0};
+        }
+      }
+    }
+    // The exact original is either missing or still an unchanged starter.
+    // Restore immutable source without deleting an older/different project.
+    const restored=v4ProjectToLocal(uid,{
+      projectId:id,title:selected?.title||String(context.projectTitle||context.title||"Recovered assessment").slice(0,120),
+      language:frozen.language,files:frozen.files,artifacts:frozen.artifacts||{},
+      createdAt:selected?.createdAt||frozen.submittedAt,updatedAt:frozen.submittedAt
+    });
+    validateProject(restored);
+    const base=existing?readMarker(id):{};
+    if(existing&&(base.kind!=="school"||base.schoolId!==school.schoolId||base.revision!==existing.revision))
+      throw Error("The original school revision changed during recovery. Reopen the assessment.");
+    writeMarker(id,{...base,pending:true},{requiresCloudReload:false});
+    return {project:restored,recoveredVersion:Number(frozen.version)||1};
+  }
+
   async function ensureAssessmentProject(context={}){
     const assessmentId=String(context.assessmentId||"").trim();
     if(!assessmentId)throw Error("Assessment project provisioning requires an assessment ID.");
     const projectId=assessmentProjectId(assessmentId);
-    let project=cloudPending.get(projectId)||findCodeProject(projectStorage,uid,projectId)||
+    const activeBinding=activeProject?.assessment;
+    const activeMatches=activeBinding?.assessmentId===assessmentId&&
+      (!context.offeringId||activeBinding.offeringId===context.offeringId)&&
+      !(context.assessmentOrigin==="legacy"&&activeBinding.assessmentOrigin==="school");
+    let project=(activeMatches?activeProject:null)||cloudPending.get(projectId)||findCodeProject(projectStorage,uid,projectId)||
       readCodeProjects(projectStorage,uid).find(item=>item.assessment?.assessmentId===assessmentId);
 
     // Personalized task metadata can arrive while the student is editing.
@@ -1138,35 +1200,13 @@ export function createProjectStudio({
       const school=await currentV4StudioSchool();
       if(!school)throw Error("Reconnect your verified school before restoring this assessment project.");
       const submitted=await getV4StudioSubmissionStatus(assessmentId);
-      if(submitted?.submitted){
-        const frozen=await getV4StudioSubmittedRecovery(assessmentId);
-        if(!frozen?.found||!frozen.projectId||!Array.isArray(frozen.files)||!frozen.files.length)
-          throw Error("Your previous submission exists, but its source could not be verified. No empty project was created. Contact your teacher to inspect the frozen submission.");
-        const bound=frozen.artifacts?.assessment;
-        if(bound?.provisionedBy==="assessment-launch"&&
-           (bound.taskId||bound.assessmentId)!==assessmentId)
-          throw Error("The submitted project belongs to another assessment. Recovery was stopped.");
-        const recoveredId=String(frozen.projectId);
-        // Older submissions may have used a non-deterministic project ID.
-        // Recheck that exact ID before restoring anything into school storage.
-        let existing=null;
-        try{existing=await loadV4StudioProject(recoveredId,{rememberRevision:false});}
-        catch(error){if(!String(error?.code||"").includes("not-found"))throw error;}
-        if(existing&&(!project||recoveredId!==project.id)){
-          project=v4ProjectToLocal(uid,existing);
-          rememberV4StudioRevision(recoveredId,existing.revision);
-          writeMarker(recoveredId,{kind:"school",schoolId:school.schoolId,
-            revision:existing.revision,pending:false});
-        }else if(!project){
-          project=v4ProjectToLocal(uid,{
-            projectId:recoveredId,title:String(context.projectTitle||context.title||"Recovered assessment").slice(0,120),
-            language:frozen.language,files:frozen.files,artifacts:frozen.artifacts||{},
-            createdAt:frozen.submittedAt,updatedAt:frozen.submittedAt
-          });
-          recoveredSubmittedVersion=Number(frozen.version)||1;
-          writeMarker(recoveredId,{pending:true});
-        }
-        validateProject(project);
+      if(typeof submitted?.submitted!=="boolean")
+        throw Error("Your previous submission status could not be verified. Reconnect before opening or creating an assessment project.");
+      if(submitted.submitted){
+        const recovered=await recoverSchoolSubmittedProject(context,assessmentId,school,
+          await getV4StudioSubmittedRecovery(assessmentId),project);
+        project=recovered.project;
+        recoveredSubmittedVersion=recovered.recoveredVersion;
       }
     }
 
@@ -1267,7 +1307,7 @@ export function createProjectStudio({
       const provisioningRefresh=
         project.assessment?.provisioningVersion!==ownership.provisioningVersion||
         project.assessment?.studioProjectProfile!==ownership.studioProjectProfile;
-      const preserveWorkspace=!isUntouchedAssessmentStarter(project);
+      const preserveWorkspace=!isUntouchedAssessmentStarter(project)||Boolean(recoveredSubmittedVersion);
       const nextConfig=preserveWorkspace?{...desiredConfig,...(project.config||{})}:{...(project.config||{}),...desiredConfig};
       // Correct older incorrectly inferred runtimes once. After the v2 migration,
       // preserve a learner's console/desktop execution choice across reopen/reload.
@@ -1287,7 +1327,7 @@ export function createProjectStudio({
           design:clone(template.design||{})
         }:{})
       };
-      const changed=untouchedStarter||
+      const changed=Boolean(recoveredSubmittedVersion)||untouchedStarter||
         JSON.stringify(project.assessment||{})!==JSON.stringify(ownership)||
         project.template!==next.template||project.lang!==next.lang||
         JSON.stringify(project.config||{})!==JSON.stringify(next.config||{});
