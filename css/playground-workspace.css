@@ -2738,3 +2738,12 @@ body[data-playground-access] #studioSubmitDialog button:focus-visible{outline:2p
 
 body[data-playground-access] #studioRetryTask[hidden]{display:none!important}
 body[data-playground-access] .studio-task-retry{min-height:42px;align-self:flex-start;margin:0 0 10px;padding:8px 12px;border:1px solid #94a3b8;border-radius:8px;background:white;color:#334155;font-size:13px;font-weight:600}
+
+/* Compact student project library controls; guest home unchanged. */
+.studio-library-tools,.studio-library-feedback{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;color:#475569;font-size:12px}
+.studio-library-tools input{min-width:0;flex:1 1 180px;max-width:360px;border:1px solid #a9bccb;border-radius:8px;padding:8px 10px;background:#fff;color:#17344c;min-height:40px;font-size:14px}
+.studio-library-feedback:has(> span:empty):has(> button[hidden]){display:none}
+.studio-library-feedback button,.studio-library-more{border:1px solid #a9bccb;border-radius:8px;padding:8px 12px;background:#fff;color:#17344c;font-size:13px;font-weight:700;min-height:40px}
+.studio-library-more{display:block;margin:12px auto 0}
+#studioLibraryMore[hidden],#studioLibraryRetry[hidden]{display:none!important}
+.studio-library-tools input:focus-visible,.studio-library-feedback button:focus-visible,.studio-library-more:focus-visible{outline:2px solid #007f73;outline-offset:2px}

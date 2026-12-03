@@ -48,9 +48,9 @@ test("recovery never changes the original assessment or promotes a personal copy
 });
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
-  assert.match(html,/css\/playground-workspace\.css\?v=20261204-submit-flow-1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-exact-discovery-1/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-exact-discovery-1/);
+  assert.match(html,/css\/playground-workspace\.css\?v=20261204-library-controls-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261204-lazy-library-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261204-lazy-library-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -254,4 +254,32 @@ test("teacher reopen before original due date requires no extension",()=>{
  assert.equal(allowed(choice),true);
  assert.equal(allowed({...choice,task:{...choice.task,dueAt:Date.now()-1,submissionDeadlinePassed:true}}),false);
  assert.equal(allowed({...choice,task:{...choice.task,manualOpenRequired:true,manualAccessState:"closed"}}),false);
+});
+
+
+test("cloud-only school project summaries stay separate from editable local drafts",()=>{
+ const merge=projects.slice(projects.indexOf("async function mergeCloudProjects"),projects.indexOf("async function showArchivedSchoolProjects"));
+ assert.match(merge,/schoolLibrary=new Map\(remote\.map/);
+ assert.match(merge,/summary\?\.kind==="school"&&!local&&!marker\.pending&&!cloudPending\.has\(id\)\)continue/);
+ assert.match(merge,/await resolveCloudProject\(id,\{local,shouldApply/);
+ const home=projects.slice(projects.indexOf("function renderProjectHome"),projects.indexOf("function showHome"));
+ assert.match(home,/!localIds\.has\(row\.projectId\)/);
+ assert.match(home,/openProjectById\(row\.projectId\)/);
+ assert.match(home,/School cloud · Not downloaded/);
+ const open=projects.slice(projects.indexOf("async function openProjectById"),projects.indexOf("function importLegacyState"));
+ assert.match(open,/schoolOnly:true,expectedSchoolId:summary\.schoolId/);
+ assert.match(open,/if\(!isCurrent\(\)\)return;\s*if\(redirectAssigned\(project\)\)return/);
+});
+
+
+test("student library filters metadata before rendering bounded cards and distinguishes cloud failure",()=>{
+ for(const id of ["studioLibrarySearch","studioLibraryCount","studioLibraryMore","studioLibraryRetry","studioLibraryStatus"])assert.ok(html.includes('id="'+id+'"'));
+ assert.match(projects,/libraryPageSize=24/);
+ assert.match(projects,/matchedLocal\.slice\(0,limit\)/);
+ assert.match(projects,/matchedRemote\.slice\(0,Math\.max\(0,limit-visibleLocal\.length\)\)/);
+ assert.match(projects,/libraryVisible\+=libraryPageSize/);
+ assert.match(projects,/No matching projects/);
+ assert.match(projects,/Cloud projects could not be checked/);
+ assert.match(projects,/setLibraryState\(incomplete\?"error":"ready"\)/);
+ assert.match(css,/#studioLibraryMore\[hidden\]/);
 });
