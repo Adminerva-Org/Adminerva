@@ -1229,16 +1229,18 @@ export function createProjectStudio({
 
     if(cloudEnabled&&!sameOpenAssessment){
       const lookupId=project?.id||requested||projectId;
+      // Canonical school work must not depend on the legacy account collection.
+      const lookupScope=context.offeringId?{schoolOnly:true,expectedSchoolId:verifiedSchoolId}:{};
       if(cloudWrites.has(lookupId))await cloudWrites.get(lookupId);
       project=cloudPending.get(lookupId)||project;
       try{
-        project=await resolveCloudProject(lookupId,{local:project});
+        project=await resolveCloudProject(lookupId,{local:project,...lookupScope});
       }catch(error){
         const message=String(error?.message||error||"");
         if(/archiv/i.test(message)){
           const archived=context.offeringId?await findV4StudioAssessmentProjects(assessmentId,context.offeringId):await listArchivedV4StudioProjects(),
             match=archived?.find(item=>item.projectId===lookupId&&item.status==="archived");
-          if(match){await restoreV4StudioProject(lookupId,match.revision);project=await resolveCloudProject(lookupId,{local:project});}
+          if(match){await restoreV4StudioProject(lookupId,match.revision);project=await resolveCloudProject(lookupId,{local:project,...lookupScope});}
           else throw error;
         }else{
           if(!project||readMarker(lookupId).requiresCloudReload)throw Error("Could not verify the latest cloud assessment project. Reconnect before opening or creating a project.");
