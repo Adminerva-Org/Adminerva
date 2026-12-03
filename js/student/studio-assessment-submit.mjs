@@ -77,6 +77,8 @@ if(button){
   function legacyAllowed(choice,variant=window.adminervaStudioAssessmentVariant){
     if(!choice?.status||choice.status.error)return {allowed:false,reason:"Submission status is unavailable. Check status again."};
     const {assessment,student,status}=choice;
+    if(assessment.personalizedTask?.enabled===true&&variant?.studentId&&variant.studentId!==student.id)
+      return {allowed:false,reason:"Choose the class associated with your assigned personalized task."};
     if(status.submitted&&status.ownerUid!==openedUser)
       return {allowed:false,reason:"This earlier submission belongs to your previous login. Your teacher can review it, but revision access needs account recovery."};
     if(status.submitted&&status.status!=="revision_requested"&&
@@ -188,7 +190,7 @@ if(button){
     }
     if(chosen.mode==="v4"){
       const task=chosen.task;
-      const deadline=Number(task.dueAt);
+      const deadline=Number(chosen.status?.status==="reopened"&&chosen.status.revisionDueAt?chosen.status.revisionDueAt:task.dueAt);
       const deadlineLabel=Number.isFinite(deadline)&&deadline>0
         ?new Date(deadline).toLocaleString():"Not provided";
       const type=task.personalizedTask?.enabled===true?"Personalized school task":"School Studio project";
@@ -209,7 +211,7 @@ if(button){
          (window.adminervaStudioAssessmentVariant?.assessmentId!==task.taskId||
           window.adminervaStudioAssessmentVariant?.canonicalV4!==true)){
         confirmButton.disabled=true;
-        notice("Your personalized school task is still loading. Wait for the task panel before submitting.");
+        notice(window.adminervaStudioAssessmentContext?.status==="unavailable"?"Your personalized task could not load. Open the Task panel and retry.":"Your personalized task is loading. Check the Task panel.");
         return;
       }
       const allowed=v4Allowed(chosen);
@@ -246,7 +248,7 @@ if(button){
     if(task?.personalizedTask?.enabled===true&&
       window.adminervaStudioAssessmentVariant?.assessmentId!==task.id){
       confirmButton.disabled=true;
-      notice("Your personalized task is still loading. Wait for the task panel before submitting.");
+      notice(window.adminervaStudioAssessmentContext?.status==="unavailable"?"Your personalized task could not load. Open the Task panel and retry.":"Your personalized task is loading. Check the Task panel.");
       return;
     }
     // Submission choices are not authoritative for the editor exam policy.
@@ -259,14 +261,18 @@ if(button){
       :eligibility.reason,eligibility.allowed?"info":"warning");
   }
   choose.addEventListener("change",syncExamChoice);
-  window.addEventListener("adminerva:studio-variant-ready",()=>{if(dialog.open&&!busy&&!loadingChoices)syncExamChoice();});
+  for(const event of ["adminerva:studio-variant-ready","adminerva:studio-assessment-context"])
+    window.addEventListener(event,()=>{if(dialog.open&&!busy&&!loadingChoices)syncExamChoice();});
   async function reloadChoices(){
     if(busy||loadingChoices)return;
     if(activeBinding()?.projectId!==dialogProjectId||activeBinding()?.policyPending){
       confirmButton.disabled=true;setRetry(false);notice("The active project changed. Close this form and open the intended project.","error");return;
     }
     loadingChoices=true;button.disabled=true;confirmButton.disabled=true;setBusy(true);
-    try{window.adminervaStudioSubmissionState();await load();}
+    try{const captured=window.adminervaStudioSubmissionState();
+      const projectName=document.getElementById("studioSubmitProjectName");
+      if(projectName)projectName.textContent="Project: "+captured.project.title+" · "+Object.keys(captured.state?.files||{}).length+" files";
+      await load();}
     catch(error){submissionFailed=true;choices.clear();choose.replaceChildren();setRetry(true);notice(error?.message||"Assignments could not load. Check status again.","error");}
     finally{loadingChoices=false;button.disabled=false;setBusy(false);syncExamChoice();}
   }
@@ -303,6 +309,7 @@ if(button){
     notice("Freezing the school-confirmed project revision for assessment…");
     const receipt=await submitV4StudioProject({taskId:task.taskId,
       project:confirmed.project,state:confirmed.state});
+    if(!Number.isInteger(receipt?.version)||receipt.version<1)throw Error("The server did not return a verified submission receipt.");
     document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
       assessmentId:task.taskId,taskId:task.taskId,version:receipt.version,schoolId:chosen.school.schoolId
     }}));
@@ -362,6 +369,10 @@ if(button){
         throw Error("Submission status changed. Close and reopen this form to verify your current revision.");
       if(head.exists()&&!personalized&&!["submitted","revision_requested"].includes(head.data().status))
         throw Error("Your previous submission is under review. Ask your instructor to request a revision first.");
+      if(head.exists()&&head.data().snapshotHash===hash&&head.data().status==="submitted"&&
+         head.data().ownerUid===uid&&head.data().studentId===student.id&&
+         head.data().assessmentId===assessment.id&&head.data().projectId===captured.project.id)
+        return {version:head.data().revision,alreadyExisted:true};
       if(head.exists()&&head.data().snapshotHash===hash)
         throw Error("This exact project revision was already submitted. Make changes before submitting again.");
       const next=head.exists()?head.data().revision+1:1;
@@ -380,12 +391,12 @@ if(button){
         ownerUid:uid,section:student.section,revision:next,projectId:captured.project.id,
         projectTitle:captured.project.title.slice(0,120),variantId,snapshotHash:hash,
         status:"submitted",reviewNote:"",reviewedBy:"",submittedAt});
-      return next;
+      return {version:next,alreadyExisted:false};
     });
     document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
-      assessmentId:assessment.id,studentId:student.id,revision
+      assessmentId:assessment.id,studentId:student.id,revision:revision.version
     }}));
-    return {version:revision,status:"submitted",legacy:true};
+    return {...revision,status:"submitted",legacy:true};
   }
   confirmButton.addEventListener("click",async()=>{
     if(busy||loadingChoices||submissionFailed||submissionComplete||auth.currentUser?.uid!==openedUser)return;
@@ -411,6 +422,7 @@ if(button){
         ?"Version "+receipt.version+" was already submitted. No duplicate was created."
         :"Version "+receipt.version+" submitted successfully. Your working project remains separate.","success");
     }catch(error){
+      if(auth.currentUser?.uid!==uid)return;
       submissionFailed=true;
       setRetry(true);confirmButton.textContent="Submit project";
       notice("Submission not confirmed: "+String(error?.message||"Submission failed")+
