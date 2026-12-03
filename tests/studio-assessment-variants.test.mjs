@@ -7,7 +7,8 @@ const {
   validPool,
   validVariant,
   PERSONALIZATION_MODE,
-  MAX_POOL_SIZE
+  MAX_POOL_SIZE,
+  legacyStudioResubmissionEligible
 }=require("../functions/studio-assessment-variants.js");
 
 const ids=[
@@ -81,4 +82,15 @@ test("private variant document validates prompt and fingerprint independently",(
     ()=>validVariant(variant(ids[0],"old"),{variantId:ids[0],fingerprint:"abc123"}),
     /record is invalid/
   );
+});
+
+
+test("legacy personalized ordinary work may be resubmitted only before any saved grade",()=>{
+  const head={status:"submitted"};
+  assert.equal(legacyStudioResubmissionEligible({},head,false),true);
+  assert.equal(legacyStudioResubmissionEligible({},head,true),false);
+  assert.equal(legacyStudioResubmissionEligible({practicalExam:true},head,false),false);
+  assert.equal(legacyStudioResubmissionEligible({manualOpenRequired:true},head,false),false);
+  assert.equal(legacyStudioResubmissionEligible({},{status:"reviewed"},false),false);
+  assert.equal(legacyStudioResubmissionEligible({},null,false),false);
 });
