@@ -17,15 +17,18 @@ function fixture(){
   [prefix+"course_offerings/"+offeringId,{schoolId,status:"active"}],
   [prefix+"assessments/"+taskId,{schoolId,offeringId,ownerUid:teacher,published:true,lifecycle:"active",submissionSource:"studio",manualOpenRequired:true,manualSessionEpoch:3,manualAccessState:"open"}]
  ]);
- const db={doc:path=>path,runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)})})};
- const service=createExamIntegrityStatusService({db});
+ const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size}),runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
+ const service=createExamIntegrityStatusService({db,serverTimestamp:()=>123});
  return {rows,call:(examRole="student",actor=uid,extra={})=>service({ctx:{schoolId,uid:actor,platformOverride:true},input:{taskId,offeringId,examRole,...extra}})};
 }
 test("enrolled student and responsible assigned teacher receive only disabled status",async()=>{
  const {call}=fixture();
  for(const [role,actor] of [["student",uid],["teacher",teacher]]){
   const result=await call(role,actor,{monitoringActive:true,sessionEpoch:99,policy:{enabled:true}});
-  assert.deepEqual(result,{session:{schoolId,offeringId,taskId,sessionEpoch:3,open:true},policy:{schoolId,offeringId,taskId,sessionEpoch:3,enabled:false},monitoringActive:false,companionAvailable:false,studioBlocked:false,reason:"policy-not-enabled"});
+  const {preparation,...status}=result;
+  assert.deepEqual(status,{session:{schoolId,offeringId,taskId,sessionEpoch:3,open:true},policy:{schoolId,offeringId,taskId,sessionEpoch:3,enabled:false},monitoringActive:false,companionAvailable:false,studioBlocked:false,reason:"policy-not-enabled"});
+  if(role==="student")assert.equal(preparation,undefined);
+  else assert.equal(preparation.canPrepare,false);
  }
 });
 test("close immediately removes open readiness even during final save grace",async()=>{
@@ -57,4 +60,44 @@ test("identity, school, enrollment and responsible teacher grants fail closed",a
  await assert.rejects(call("teacher",uid),{code:"permission-denied"});
  await assert.rejects(call("teacher","platform-only"),{code:"permission-denied"});
  await assert.rejects(call("student",uid,{offeringId:"../escape"}),{code:"invalid-argument"});
+});
+
+test("teacher prepares a frozen inactive draft for the next session, not a student notice",async()=>{
+ const {rows,call}=fixture();
+ const task=rows.get(prefix+"assessments/"+taskId);
+ task.manualAccessState="closed";task.revision=5;
+ const draft={schoolId,status:"draft",enabled:false,revision:2,notice:"Teacher preview only",retentionDays:7};
+ rows.set(prefix+"exam_integrity_config/policy_draft",draft);
+ const status=await call("teacher",teacher);
+ assert.equal(status.preparation.targetEpoch,4);
+ assert.equal(status.preparation.canPrepare,true);
+ const input={action:"exam_integrity_prepare_notice",expectedSessionEpoch:4,expectedAssessmentRevision:5,expectedDraftRevision:2};
+ await assert.rejects(call("student",uid,input),{code:"permission-denied"});
+ await assert.rejects(call("teacher",teacher,{...input,expectedDraftRevision:1}),{code:"failed-precondition"});
+ const saved=await call("teacher",teacher,input);
+ assert.equal(saved.monitoringActive,false);assert.equal(saved.preparation.prepared.notice,"Teacher preview only");
+ const path=prefix+"exam_integrity_preparations/"+taskId+"/sessions/4";
+ assert.equal(rows.get(path).enabled,false);
+ assert.equal([...rows.keys()].filter(p=>p.startsWith(prefix+"assessment_audit/")).length,1);
+ draft.notice="Changed";draft.revision=3;
+ assert.equal((await call("teacher",teacher)).preparation.prepared.notice,"Teacher preview only");
+ await assert.rejects(call("teacher",teacher,input),{code:"failed-precondition"});
+ task.manualSessionEpoch=4;task.manualAccessState="open";
+ const learner=await call();
+ assert.equal(learner.preparation,undefined);
+ assert.equal(learner.monitoringActive,false);
+ assert.equal((await call("teacher",teacher)).preparation.targetEpoch,4);
+ await assert.rejects(call("teacher",teacher,input),{code:"failed-precondition"});
+ task.manualAccessState="closed";
+ assert.equal((await call("teacher",teacher)).preparation.targetEpoch,5);
+ assert.equal(rows.get(path).notice,"Teacher preview only");
+});
+test("stale epoch and deployment revision prevent preparation",async()=>{
+ const {rows,call}=fixture();
+ const task=rows.get(prefix+"assessments/"+taskId);
+ task.manualAccessState="closed";task.revision=5;
+ rows.set(prefix+"exam_integrity_config/policy_draft",{schoolId,status:"draft",enabled:false,revision:1,notice:"Draft",retentionDays:7});
+ const input={action:"exam_integrity_prepare_notice",expectedSessionEpoch:4,expectedAssessmentRevision:5,expectedDraftRevision:1};
+ for(const change of [{expectedSessionEpoch:3},{expectedAssessmentRevision:4},{enabled:true}])await assert.rejects(call("teacher",teacher,{...input,...change}),{code:"failed-precondition"});
+ assert.equal([...rows.keys()].some(p=>p.includes("exam_integrity_preparations/")),false);
 });

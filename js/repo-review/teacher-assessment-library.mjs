@@ -531,8 +531,37 @@ function deploymentClassRow(task){
   more.append(extra,context);
   if(lifecycle==="active"&&task.published&&task.manualOpenRequired&&task.submissionSource==="studio"){
     const readiness=document.createElement("p");readiness.className="tl-muted";readiness.setAttribute("role","status");
+    const preparation=document.createElement("div");preparation.hidden=true;preparation.className="space-y-2";
+    function renderPreparation(result){
+      preparation.replaceChildren();preparation.hidden=false;
+      const info=result.preparation;
+      if(!info){preparation.hidden=true;return;}
+      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · teacher-only notice draft";preparation.append(heading);
+      const candidate=info.prepared||info.candidate;
+      const detail=document.createElement("p");detail.className="tl-muted";detail.textContent=info.prepared?"Prepared revision "+candidate.draftRevision+" · read-only, not approved or shown to students.":info.canPrepare?"Review the school draft before preparing it for the next session. Monitoring stays off.":result.session.open?"No draft was prepared before this session opened.":"No saved school draft is available. Prepare one in School Profile.";preparation.append(detail);
+      if(candidate){
+        const notice=document.createElement("p");notice.className="tl-muted";notice.style.whiteSpace="pre-wrap";notice.style.overflowWrap="anywhere";notice.textContent=candidate.notice;preparation.append(notice);
+        const retention=document.createElement("p");retention.className="tl-muted";retention.textContent="Proposed retention: "+candidate.retentionDays+" days · not enforced.";preparation.append(retention);
+      }
+      if(info.canPrepare&&candidate){
+        const prepare=actionButton("Prepare draft for next session",async()=>{
+          if(pendingWrite||prepare.disabled||!row.isConnected)return;
+          prepare.disabled=true;check.disabled=true;pendingWrite=true;
+          try{
+            const saved=await performScoped(scopedAssessmentApi,"exam_integrity_prepare_notice",{
+              taskId:task.taskId,offeringId:task.offeringId,examRole:"teacher",expectedSessionEpoch:info.targetEpoch,
+              expectedAssessmentRevision:info.assessmentRevision,expectedDraftRevision:candidate.draftRevision
+            });
+            if(row.isConnected&&saved?.session?.taskId===task.taskId&&saved.session.offeringId===task.offeringId&&saved.monitoringActive===false&&saved.preparation?.prepared){renderPreparation(saved);readiness.textContent="Notice draft prepared. Monitoring remains off.";}
+            else if(row.isConnected)readiness.textContent="Preparation could not be confirmed. Refresh readiness.";
+          }catch(error){if(row.isConnected)readiness.textContent=(error?.message||"Draft not prepared.")+" Refresh readiness before retrying.";}
+          finally{pendingWrite=false;check.disabled=false;prepare.disabled=false;}
+        },true);preparation.append(prepare);
+      }
+    }
     const check=actionButton("Check integrity readiness",async()=>{
-      if(check.disabled)return;
+      if(check.disabled||pendingWrite)return;
+      preparation.hidden=true;preparation.replaceChildren();
       check.disabled=true;readiness.textContent="Checking current class session…";
       try{
         const result=await performScoped(scopedAssessmentApi,"exam_integrity_status",{
@@ -542,10 +571,11 @@ function deploymentClassRow(task){
         if(result?.session?.taskId!==task.taskId||result.session.offeringId!==task.offeringId||result.monitoringActive!==false)
           throw Error("Integrity readiness could not be verified.");
         readiness.textContent=(result.session.open?"Open session "+result.session.sessionEpoch:"No open session")+" · Monitoring and Companion off.";
+        renderPreparation(result);
       }catch(error){if(row.isConnected)readiness.textContent="Integrity readiness unavailable. Exam controls and saving are unchanged.";}
       finally{check.disabled=false;}
     },true);
-    extra.append(check);more.append(readiness);
+    extra.append(check);more.append(readiness,preparation);
   }
   row.append(main,more);return row;
 }

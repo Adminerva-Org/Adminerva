@@ -5,11 +5,13 @@ const {checkId,rowKey}=require("./school-academics.js");
 const deny=()=>{throw new TenantAccessError("permission-denied","Your verified access to this examination is not active.");};
 const exists=(snapshot,predicate)=>snapshot.exists&&predicate(snapshot.data());
 const activeSchoolRecord=(data,schoolId)=>data.schoolId===schoolId&&data.status==="active";
-function createExamIntegrityStatusService({db}){
+function createExamIntegrityStatusService({db,serverTimestamp=()=>require("firebase-admin/firestore").FieldValue.serverTimestamp()}){
  return async ({ctx,input})=>{
   const taskId=checkId(input.taskId,"Assessment task",128);
   const offeringId=checkId(input.offeringId,"Course offering",330);
   const role=input.examRole;
+  const prepare=input.action==="exam_integrity_prepare_notice";
+  if(prepare&&role!=="teacher")deny();
   if(!["student","teacher"].includes(role))
    throw new TenantAccessError("invalid-argument","Choose an examination role.");
   const {schoolId,uid}=ctx,prefix="schools/"+schoolId+"/";
@@ -44,12 +46,34 @@ function createExamIntegrityStatusService({db}){
    const sessionEpoch=Number.isSafeInteger(data.manualSessionEpoch)&&data.manualSessionEpoch>0?
     data.manualSessionEpoch:0;
    const open=data.manualAccessState==="open"&&sessionEpoch>0;
-   return {
+   const result={
     session:{schoolId,offeringId,taskId,sessionEpoch,open},
     policy:{schoolId,offeringId,taskId,sessionEpoch,enabled:false},
     monitoringActive:false,companionAvailable:false,studioBlocked:false,
     reason:open?"policy-not-enabled":"no-open-exam"
    };
+   if(role!=="teacher")return result;
+   // Draft notice snapshots are for teachers only; never publish unapproved text to students.
+   const targetEpoch=open?sessionEpoch:sessionEpoch+1;
+   if(!Number.isSafeInteger(targetEpoch)||targetEpoch<1)throw new TenantAccessError("failed-precondition","Invalid examination session epoch.");
+   const assessmentRevision=data.revision||1;
+   const draftRef=db.doc(prefix+"exam_integrity_config/policy_draft");
+   const snapshotRef=db.doc(prefix+"exam_integrity_preparations/"+taskId+"/sessions/"+targetEpoch);
+   const [draftSnap,frozenSnap]=await Promise.all([tx.get(draftRef),tx.get(snapshotRef)]);
+   const draft=draftSnap.exists?draftSnap.data():null;
+   const frozen=frozenSnap.exists?frozenSnap.data():null;
+   const validDraft=draft&&draft.schoolId===schoolId&&draft.status==="draft"&&draft.enabled===false&&Number.isSafeInteger(draft.revision)&&draft.revision>0&&validNotice(draft);
+   if(frozen&&(!validNotice(frozen)||frozen.schoolId!==schoolId||frozen.offeringId!==offeringId||frozen.taskId!==taskId||frozen.sessionEpoch!==targetEpoch||frozen.enabled!==false||frozen.status!=="prepared_draft"||!Number.isSafeInteger(frozen.draftRevision)||frozen.draftRevision<1))
+    throw new TenantAccessError("failed-precondition","The prepared draft requires reconciliation.");
+   const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision}:null;
+   const preparation={targetEpoch,assessmentRevision,prepared:view(frozen),candidate:!open&&!frozen&&validDraft?view(draft):null,canPrepare:!open&&!frozen&&Boolean(validDraft)};
+   if(!prepare)return {...result,preparation};
+   if(open||frozen||!validDraft||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||input.enabled!==undefined&&input.enabled!==false)
+    throw new TenantAccessError("failed-precondition","The examination or school policy draft changed, or this session already has a prepared draft. Refresh readiness.");
+   const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:"prepared_draft",enabled:false,preparedByUid:uid,preparedAt:serverTimestamp()};
+   tx.create(snapshotRef,row);
+   tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,actorUid:uid,action:"exam_notice_draft_prepared",sessionEpoch:targetEpoch,draftRevision:draft.revision,createdAt:serverTimestamp()});
+   return {...result,preparation:{...preparation,prepared:view(row),candidate:null,canPrepare:false}};
   });
  };
 }
@@ -63,6 +87,7 @@ function validateExamPolicyDraft(input){
   throw new TenantAccessError("invalid-argument","Provide a draft notice and proposed retention of 1–30 days. Monitoring must remain disabled.");
  return {notice,retentionDays:input.retentionDays,status:"draft",enabled:false};
 }
+function validNotice(row){try{validateExamPolicyDraft(row);return true;}catch{return false;}}
 function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-admin/firestore").FieldValue.serverTimestamp()}){
  return async ({ctx,input})=>{
   const {schoolId,uid}=ctx,prefix="schools/"+schoolId+"/";
