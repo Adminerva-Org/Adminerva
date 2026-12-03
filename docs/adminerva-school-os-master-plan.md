@@ -608,3 +608,7 @@ When useful information from an older plan changes the product direction, move t
 5. Use the canonical school/person/class/enrollment model as the foundation for Finance, Clinic, Cafeteria, Uniforms and the remaining School OS modules.
 6. Keep this file updated whenever a major workstream is merged, deployed, superseded or newly prioritized.
 7. Start Adminerva AI Agency as a separate focused development conversation using the Priority 4 Agency section; verify current main and PR #338 before implementation. Begin with the Headquarters/task foundation and subscription-first, zero-additional-AI-spend constraint. Do not activate external execution or paid infrastructure as part of planning.
+
+
+### 2026-12-04 — P0 Studio project and submission continuity
+Focused branch changes repair legacy recovery/assignment discovery using the server-owned student access projection, unify the Studio school-service module used by editor/task/submission, preserve edited workspace language/config during assessment reopen, recheck immutable canonical submissions when a generated starter is untouched, and refresh submission eligibility after variant loading. No source evidence, grades, exam gates, or production records are changed. Legacy personalized resubmission and historical account write ownership remain governed by existing rules; authenticated acceptance, CI, merge and release remain pending.

@@ -8,6 +8,7 @@ import {
   projectTemplateLabel,readCodeProjects,saveCodeProject,writeCodeProjects,normalizeProject
 } from "./code-projects.mjs?v=2.1.0";
 import {databaseSummary,executeAdminervaSql} from "./adminerva-db.mjs?v=3.0.0";
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261204-studio-continuity-1";
 import {verifyLegacyStudioRecovery} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {prepareProjectImport} from "./project-import.mjs?v=3.0.0";
 import {analyzeProjectEvidence,evidenceSnippet} from "./project-competency-evidence.mjs?v=2.1.0";
@@ -1056,16 +1057,17 @@ export function createProjectStudio({
   async function submittedLegacyProject(assessmentId){
     const user=auth.currentUser;
     if(!user||user.uid!==uid||!user.emailVerified||!user.email)return null;
-    const profiles=await getDocsFromServer(query(
-      collection(db,"students"),where("email","==",user.email.toLowerCase()),limit(20)
-    ));
+    // The server-owned projection preserves exact legacy student IDs across account recovery.
+    const access=await ensureStudentAccessProjection();
+    if(auth.currentUser?.uid!==uid)throw Error("Student account changed during Studio recovery.");
+    const studentIds=[...new Set((access.studentIds||[]).filter(id=>typeof id==="string"&&id))];
     let matched=null;
-    for(const profile of profiles.docs){
-      const evidenceId=profile.id+"_"+assessmentId;
+    for(const studentId of studentIds){
+      const evidenceId=studentId+"_"+assessmentId;
       const headSnap=await getDocFromServer(doc(db,"studio_submissions",evidenceId));
       if(!headSnap.exists())continue;
       const head=headSnap.data();
-      if(head?.ownerUid!==uid||head?.studentId!==profile.id||
+      if(typeof head?.ownerUid!=="string"||!head.ownerUid||head?.studentId!==studentId||
          head?.assessmentId!==assessmentId||!Number.isInteger(head.revision)||
          head.revision<1||head.revision>30)
         throw Error("The historical submission cannot be verified for this student account.");
@@ -1076,7 +1078,7 @@ export function createProjectStudio({
       if(!versionSnap.exists())
         throw Error("Your submitted Studio revision exists, but its source copy is unavailable. No blank project was created.");
       matched=await verifyLegacyStudioRecovery(head,versionSnap.data(),{
-        uid,studentId:profile.id,assessmentId
+        uid:head.ownerUid,studentId,assessmentId
       });
     }
     if(auth.currentUser?.uid!==uid)throw Error("Student account changed during Studio recovery.");
@@ -1128,7 +1130,7 @@ export function createProjectStudio({
     }
 
     let recoveredSubmittedVersion=0;
-    if(!project&&cloudEnabled&&context.offeringId){
+    if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&(!project||isUntouchedAssessmentStarter(project))){
       // A fresh device must not silently create an empty starter when the
       // student has already submitted this assessment. Recover from the
       // immutable submission only if the working school project is genuinely
@@ -1150,12 +1152,12 @@ export function createProjectStudio({
         let existing=null;
         try{existing=await loadV4StudioProject(recoveredId,{rememberRevision:false});}
         catch(error){if(!String(error?.code||"").includes("not-found"))throw error;}
-        if(existing){
+        if(existing&&(!project||recoveredId!==project.id)){
           project=v4ProjectToLocal(uid,existing);
           rememberV4StudioRevision(recoveredId,existing.revision);
           writeMarker(recoveredId,{kind:"school",schoolId:school.schoolId,
             revision:existing.revision,pending:false});
-        }else{
+        }else if(!project){
           project=v4ProjectToLocal(uid,{
             projectId:recoveredId,title:String(context.projectTitle||context.title||"Recovered assessment").slice(0,120),
             language:frozen.language,files:frozen.files,artifacts:frozen.artifacts||{},
@@ -1169,7 +1171,7 @@ export function createProjectStudio({
     }
 
     let recoveredLegacyRevision=0;
-    if(!context.offeringId&&cloudEnabled){
+    if(!context.offeringId&&cloudEnabled&&!sameOpenAssessment&&(!project||isUntouchedAssessmentStarter(project))){
       const historical=await submittedLegacyProject(assessmentId);
       // Only replace a never-edited generated starter. A student might already
       // have changed a new assessment workspace since its creation.
@@ -1242,8 +1244,8 @@ export function createProjectStudio({
       offeringId:String(context.offeringId||"").slice(0,160),
       personalized:context.personalized===true,
       variantId:String(context.variantId||project?.assessment?.variantId||"").slice(0,160),
-      attempt:Number.isInteger(Number(context.attempt))?Number(context.attempt):
-        (Number.isInteger(Number(project?.assessment?.attempt))?Number(project.assessment.attempt):null),
+      attempt:context.attempt!=null&&Number.isInteger(Number(context.attempt))&&Number(context.attempt)>0?Number(context.attempt):
+        (project?.assessment?.attempt!=null&&Number.isInteger(Number(project.assessment.attempt))&&Number(project.assessment.attempt)>0?Number(project.assessment.attempt):null),
       studioProjectProfile:String(context.studioProjectProfile||context.projectProfile||"auto").slice(0,40),
       provisioningVersion:"runtime-profile-v2",
       provisionedBy:"assessment-launch"
@@ -1265,7 +1267,8 @@ export function createProjectStudio({
       const provisioningRefresh=
         project.assessment?.provisioningVersion!==ownership.provisioningVersion||
         project.assessment?.studioProjectProfile!==ownership.studioProjectProfile;
-      const nextConfig={...(project.config||{}),...desiredConfig};
+      const preserveWorkspace=!isUntouchedAssessmentStarter(project);
+      const nextConfig=preserveWorkspace?{...desiredConfig,...(project.config||{})}:{...(project.config||{}),...desiredConfig};
       // Correct older incorrectly inferred runtimes once. After the v2 migration,
       // preserve a learner's console/desktop execution choice across reopen/reload.
       if(!provisioningRefresh&&template.lang==="java"&&
@@ -1274,8 +1277,8 @@ export function createProjectStudio({
       }
       const next={
         ...project,
-        template:template.id,
-        lang:template.lang,
+        template:preserveWorkspace?project.template:template.id,
+        lang:preserveWorkspace?project.lang:template.lang,
         config:nextConfig,
         assessment:ownership,
         ...(untouchedStarter?{
