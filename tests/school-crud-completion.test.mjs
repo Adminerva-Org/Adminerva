@@ -35,6 +35,7 @@ test("restore keeps the same blueprint identity and requires school owner and re
   assert.match(restore,/data\.status!=="archived"/);
   assert.match(restore,/contentRevision\)\|\|1\)!==expectedRevision/);
   assert.match(restore,/Private draft blueprint restored/);
+  assert.match(restore,/cleanText\(input\.reason\?\?"",500,"Optional restore note"\)/);
   assert.doesNotMatch(restore,/reason\.length<12/);
   assert.match(restore,/status:"draft",visibility:"private",sharedWithUids:\[\]/);
   assert.match(restore,/aclRevision:\(Number\(data\.aclRevision\)\|\|1\)\+1/);
@@ -63,7 +64,8 @@ test("blueprint archival automatically audits the action and retains original hi
   assert.ok(start>0&&end>start);
   const archive=backend.slice(start,end);
   assert.match(archive,/Private draft blueprint archived/);
-  assert.match(archive,/reasonSource:suppliedReason\?"teacher_supplied":"automatic_action"/);
+  assert.match(archive,/reasonSource:suppliedReason&&suppliedReason!=="Private draft blueprint archived"\?"teacher_supplied":"automatic_action"/);
+  assert.match(archive,/cleanText\(input\.reason\?\?"",500,"Optional archive note"\)/);
   assert.doesNotMatch(archive,/reason.length<12/);
   assert.match(archive,/archivedByUid:ctx.uid,archivedAt:now,archiveReason:reason/);
   assert.match(archive,/action,contentRevision:expectedRevision\+1/);

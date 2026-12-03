@@ -310,7 +310,7 @@ function createTeacherBlueprintService({db}) {
       const checkingInstructions=action==="update"?privateCheckingContent(input.blueprint):null;
       // Private draft lifecycle preserves all academic evidence. Record the
       // action automatically; an optional teacher note adds context, not permission.
-      const suppliedReason=action==="archive"?cleanText(input.reason,500,"Optional archive note"):null;
+      const suppliedReason=action==="archive"?cleanText(input.reason??"",500,"Optional archive note"):null;
       const reason=action==="archive"?(suppliedReason||"Private draft blueprint archived"):null;
       const auditRef=db.collection("schools/"+ctx.schoolId+"/resource_audit").doc();
       await db.runTransaction(async tx=>{
@@ -330,14 +330,14 @@ function createTeacherBlueprintService({db}) {
             archivedByUid:ctx.uid,archivedAt:now,archiveReason:reason,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,resourceId:id,actorUid:ctx.uid,
           action,contentRevision:expectedRevision+1,...(reason?{reason,
-            reasonSource:suppliedReason?"teacher_supplied":"automatic_action"}:{}),createdAt:now});
+            reasonSource:suppliedReason&&suppliedReason!=="Private draft blueprint archived"?"teacher_supplied":"automatic_action"}:{}),createdAt:now});
       });
       return {id,status:action==="archive"?"archived":"draft",contentRevision:expectedRevision+1};
     }
     if(action==="restore") {
       const id=documentId(input.resourceId),ref=collection.doc(id),
         expectedRevision=Number(input.expectedRevision),
-        suppliedReason=cleanText(input.reason,500,"Optional restore note"),reason=suppliedReason||"Private draft blueprint restored";
+        suppliedReason=cleanText(input.reason??"",500,"Optional restore note"),reason=suppliedReason||"Private draft blueprint restored";
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)
         deny("invalid-argument","Refresh the archived blueprint before restoring it.");
       const auditRef=db.collection("schools/"+ctx.schoolId+"/resource_audit").doc();
@@ -363,7 +363,7 @@ function createTeacherBlueprintService({db}) {
           restoredByUid:ctx.uid,restoredAt:now,restoreReason:reason,
           updatedByUid:ctx.uid,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,resourceId:id,actorUid:ctx.uid,
-          action:"restore",reason,previousVisibility:data.visibility||"private",reasonSource:suppliedReason?"teacher_supplied":"automatic_action",
+          action:"restore",reason,previousVisibility:data.visibility||"private",reasonSource:suppliedReason&&suppliedReason!=="Private draft blueprint restored"?"teacher_supplied":"automatic_action",
           contentRevision:nextRevision,createdAt:now});
       });
       return {id,status:"draft",visibility:"private",contentRevision:nextRevision};
