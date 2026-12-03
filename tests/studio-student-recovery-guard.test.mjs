@@ -35,7 +35,7 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
       personId:PERSON,currentVersion:1,projectId:"assessment-project",projectRevision:1,status:headStatus,variantId:personalized?VARIANT:"",contentDigest:"valid-digest"});
     if(personalized)put("schools/"+SCHOOL+"/studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/1",{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,personId:PERSON,attempt:1,variantId:VARIANT,poolFingerprint:POOL,prompt:"Implement this unique assigned Java task.",evaluationNotes:"private criteria"});
     put(subPath+"/versions/1",{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,
-      personId:PERSON,version:1,projectId:"assessment-project",sourceLanguage:"java",
+      personId:PERSON,version:1,projectId:"assessment-project",projectRevision:1,sourceLanguage:"java",
       files,artifacts:{assessment:{taskId:TASK,provisionedBy:"assessment-launch"}},
       contentDigest:invalidDigest?"tampered":"valid-digest",variantEvaluationNotes:"PRIVATE CHECKER NOTES",
       submittedAt:{toMillis:()=>1000}});
@@ -181,4 +181,26 @@ test("teacher revision requests verify inspected version and historical publishe
  assert.equal((await allowed(request)).status,"reopened");
  assert.equal(allowed.records.get(path).currentVersion,1);
  assert.equal(allowed.records.get(path+"/versions/1").version,1);
+});
+
+
+test("exact receipt recovery is read-only, including after exam closure or grading",async()=>{
+ const receipt={data:{action:"my_receipt",schoolId:SCHOOL,taskId:TASK,projectId:"assessment-project",projectRevision:1,version:1}};
+ for(const opts of [{locked:true},{headStatus:"reviewed",gradeStatus:"published"},{headStatus:"reopened"}]){
+  const service=harness(opts),before=[...service.records];
+  const found=await service(receipt);
+  assert.equal(found.found,true);assert.equal(found.version,1);assert.equal(found.projectRevision,1);
+  assert.equal(found.files,undefined);assert.equal(found.artifacts,undefined);assert.equal(found.variantEvaluationNotes,undefined);
+  assert.deepEqual([...service.records],before);
+ }
+ assert.equal((await harness({missing:true})(receipt)).found,false);
+ assert.equal((await harness({uid:"student-two"})(receipt)).found,false);
+ assert.equal((await harness()( {data:{...receipt.data,projectRevision:2}} )).found,false);
+ assert.equal((await harness()( {data:{...receipt.data,version:2}} )).found,false);
+ await assert.rejects(harness({teacher:true})(receipt),/Student permission/);
+ await assert.rejects(harness()({data:{...receipt.data,version:31}}),/exact attempted/);
+ const inactive=harness();inactive.records.get("schools/"+SCHOOL+"/enrollments/"+PERSON+"_"+OFFERING).status="inactive";
+ await assert.rejects(inactive(receipt),/membership or enrollment/);
+ const corrupt=harness();corrupt.records.get("schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT)+"/versions/1").schoolId="other-school";
+ await assert.rejects(corrupt(receipt),/receipt could not be verified/);
 });

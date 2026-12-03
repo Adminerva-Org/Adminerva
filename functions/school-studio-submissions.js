@@ -35,7 +35,7 @@ function createSchoolStudioSubmissionService({db}){
      task.data().submissionSource!=="studio"||task.data().status!=="deployed")
    deny("not-found","This school's Studio assessment is unavailable.");
   const offeringId=task.data().offeringId;
-  if(["submit","my_status","my_snapshot"].includes(input.action)){
+  if(["submit","my_status","my_snapshot","my_receipt"].includes(input.action)){
    if(!ctx.roles.includes("student"))deny("permission-denied","Student permission is required.");
    if(task.data().published!==true)
     deny("not-found","This Studio assessment is not published to students.");
@@ -109,7 +109,7 @@ function createSchoolStudioSubmissionService({db}){
       revisionDueAt:submission.exists&&submission.data().status==="reopened"?
        submission.data().revisionDueAt?.toMillis?.()||null:null};
    }
-   if(input.action==="my_snapshot"){
+   if(input.action==="my_snapshot"||input.action==="my_receipt"){
     // A student may retrieve only their own latest immutable submission after
     // verifying current school membership and enrollment. This is a recovery
     // source, never a substitute for or mutation of the working project.
@@ -130,6 +130,25 @@ function createSchoolStudioSubmissionService({db}){
       deny("permission-denied","Student school membership or enrollment could not be verified for recovery.");
     const located=await resolveStudentSubmission(person.data()),submission=located.doc,
       submissionRef=located.ref;
+    if(input.action==="my_receipt"){
+     // Confirm only an exact immutable version. This is metadata, not exam
+     // source access, and cannot create or reopen any submission.
+     const projectId=checkId(input.projectId,"Studio project",128),
+       projectRevision=input.projectRevision,version=input.version;
+     if(!Number.isSafeInteger(projectRevision)||projectRevision<1||
+        !Number.isSafeInteger(version)||version<1||version>30)
+      deny("invalid-argument","Provide the exact attempted project revision and submission version.");
+     if(!submission.exists||submission.data().currentVersion<version)return {taskId,found:false};
+     const frozen=await submissionRef.collection("versions").doc(String(version)).get();
+     const data=frozen.exists?frozen.data():null;
+     if(!data||data.schoolId!==ctx.schoolId||data.personId!==personId||
+        data.taskId!==taskId||data.offeringId!==offeringId||
+        !studentRecordUidAllowed(person.data(),ctx.uid,data.studentUid)||data.version!==version)
+      deny("failed-precondition","The submission receipt could not be verified.");
+     if(data.projectId!==projectId||data.projectRevision!==projectRevision)return {taskId,found:false};
+     return {taskId,found:true,version,projectId,projectRevision,
+       submittedAt:data.submittedAt?.toMillis?.()||null};
+    }
     if(task.data().manualOpenRequired===true&&
        (task.data().manualAccessState!=="open"||
         (task.data().lifecycle||"active")!=="active"))
