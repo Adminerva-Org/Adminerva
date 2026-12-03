@@ -190,7 +190,7 @@ function openLifecycle(task,action){
   blueprintLifecycle=null;lifecycleTask=task;lifecycleAction=action;
   const dialog=el("tl-lifecycle-dialog"),form=el("tl-lifecycle-form"),
     deadlineField=el("tl-lifecycle-deadline-field");
-  form.reset();form.elements.reason.required=true;form.elements.reason.parentElement.hidden=false;deadlineField.hidden=action!=="reopen";
+  form.reset();form.elements.reason.required=action==="cancel";form.elements.reason.parentElement.hidden=action!=="cancel";deadlineField.hidden=action!=="reopen";
   const labels={
     close:["Close assessment","Stops new first submissions. Existing teacher-requested revisions can still be resubmitted."],
     reopen:["Reopen assessment","Allows new submissions again. If the prior deadline passed, set a new deadline."],
@@ -223,6 +223,11 @@ function openBlueprintLifecycle(item,action){
     "Archive this reusable blueprint without deleting its original deployments, submitted evidence, rubric or grade history.";
   dialog.showModal();
 }
+function updateDeploymentReason(){
+ const form=el("tl-deployment-settings-form"),note=form.elements.reason;
+ const changed=!!deploymentSettingsTask&&form.elements.manualOpenRequired.checked!==(deploymentSettingsTask.manualOpenRequired===true);
+ note.required=changed;note.parentElement.hidden=!changed;if(!changed)note.value="";
+}
 function openDeploymentSettings(task){
   deploymentSettingsTask=task;
   const dialog=el("tl-deployment-settings-dialog"),form=el("tl-deployment-settings-form");
@@ -235,6 +240,7 @@ function openDeploymentSettings(task){
   manual.hidden=task.submissionSource!=="studio";
   form.elements.manualOpenRequired.disabled=task.submissionSource!=="studio";
   form.elements.manualOpenRequired.checked=task.manualOpenRequired===true;
+  updateDeploymentReason();
   dialog.showModal();
 }
 
@@ -273,8 +279,8 @@ function bulkSettingsModal(){
             <span class="font-bold">Teacher-controlled Studio sessions</span></label>
           <label id="tl-bulk-manual" class="tl-bulk-setting-value" hidden><input type="checkbox" name="manualOpenRequired"> Require teacher to open/close exam sessions</label>
           <p id="tl-bulk-manual-hint" class="tl-muted mt-2"></p>
-          <label class="block text-sm font-bold mt-3">Reason for change
-            <textarea name="reason" rows="3" class="tl-input" minlength="12" maxlength="1000" required placeholder="Explain why these class deployments are being updated."></textarea>
+          <label class="block text-sm font-bold mt-3" hidden>Teacher-controlled access policy reason
+            <textarea name="reason" rows="2" class="tl-input" minlength="12" maxlength="1000" placeholder="Explain the change to teacher-controlled access."></textarea>
           </label>
         </section>
         <section class="tl-section">
@@ -326,6 +332,8 @@ function bulkSettingsModal(){
     }
     form.elements.opensAt.required=dates;
     form.elements.dueAt.required=dates;
+    const accessChanged=manual&&manualAllowed&&selected.some(task=>(task.manualOpenRequired===true)!==form.elements.manualOpenRequired.checked);
+    form.elements.reason.required=accessChanged;form.elements.reason.parentElement.hidden=!accessChanged;if(!accessChanged)form.elements.reason.value="";
     const button=el("tl-bulk-settings-save");
     button.disabled=pendingWrite||!selected.length||!actualChanges;
     button.textContent="Apply to "+selected.length+" class"+(selected.length===1?"":"es");
@@ -348,7 +356,7 @@ function bulkSettingsModal(){
       el("tl-bulk-settings-result").textContent="Choose a valid opening time and later deadline.";return;
     }
     const reason=String(form.elements.reason.value||"").trim();
-    if(reason.length<12){el("tl-bulk-settings-result").textContent="Provide at least 12 characters explaining the change.";return;}
+    if(form.elements.reason.required&&reason.length<12){el("tl-bulk-settings-result").textContent="Explain the teacher-controlled access policy change.";return;}
     if(!confirm("Apply these audited settings to "+selected.length+" independent class deployments? Each class is updated separately."))return;
     void (async()=>{
       pendingWrite=true;const button=el("tl-bulk-settings-save");
@@ -367,7 +375,7 @@ function bulkSettingsModal(){
               dueAt:dates?dueAt.toISOString():originalDue.toISOString(),
               allowLateSubmissions:late?form.elements.allowLateSubmissions.checked:task.allowLateSubmissions===true,
               manualOpenRequired:manual?form.elements.manualOpenRequired.checked:task.manualOpenRequired===true,
-              reason
+              reason:(manual&&(task.manualOpenRequired===true)!==form.elements.manualOpenRequired.checked)?reason:"Assessment deployment settings updated"
             };
             await performScoped(scopedAssessmentApi,"update_settings",details);
             bulkSettingsSucceeded.add(task.taskId);completed++;
@@ -1443,6 +1451,7 @@ async function prepareDeployment(item){
 el("tl-deployment-settings-cancel").addEventListener("click",()=>{
   deploymentSettingsTask=null;el("tl-deployment-settings-dialog").close();
 });
+el("tl-deployment-settings-form").elements.manualOpenRequired.addEventListener("change",updateDeploymentReason);
 el("tl-deployment-settings-form").addEventListener("submit",event=>{
   event.preventDefault();if(!deploymentSettingsTask||pendingWrite)return;
   const form=event.currentTarget;if(!form.reportValidity())return;
@@ -1456,7 +1465,7 @@ el("tl-deployment-settings-form").addEventListener("submit",event=>{
     opensAt:opensAt.toISOString(),dueAt:dueAt.toISOString(),
     allowLateSubmissions:form.elements.allowLateSubmissions.checked===true,
     manualOpenRequired:form.elements.manualOpenRequired.checked===true,
-    reason:String(form.elements.reason.value||"")
+    reason:String(form.elements.reason.value||"").trim()||"Assessment deployment settings updated"
   };
   void (async()=>{
     pendingWrite=true;[...form.elements].forEach(control=>control.disabled=true);
@@ -1499,7 +1508,7 @@ el("tl-lifecycle-form").addEventListener("submit",event=>{
   }
   const values=new FormData(form),details={
     taskId:lifecycleTask.taskId,expectedRevision:lifecycleTask.revision||1,
-    reason:String(values.get("reason")||"")
+    reason:String(values.get("reason")||"").trim()||({close:"Assessment closed",reopen:"Assessment reopened",archive:"Assessment archived",restore_archive:"Archived assessment restored"}[lifecycleAction]||"")
   };
   if(lifecycleAction==="reopen"){
     const raw=String(values.get("newDueAt")||"");

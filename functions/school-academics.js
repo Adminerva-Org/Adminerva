@@ -1137,10 +1137,9 @@ function createSchoolAcademicsService({db}) {
    const offeringId=checkId(input.offeringId,"Course offering ID",330),
     requestedMode=String(input.rosterMode||"").trim().toLowerCase(),
     expectedRevision=Number(input.expectedRevision),
-    reason=checkName(input.reason,"Roster source change reason");
+    suppliedReason=optionalShortText(input.reason,"Roster source change note",140);
    if(!ROSTER_MODES.has(requestedMode))deny("invalid-argument","Choose Official section placement or Selective/manual roster.");
    if(!Number.isInteger(expectedRevision)||expectedRevision<1)deny("invalid-argument","Current class revision is required.");
-   if(reason.length<12)deny("invalid-argument","Explain the roster-source change in at least 12 characters.");
    const offeringRef=schoolRoot.doc("course_offerings/"+offeringId),
     auditRef=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
    let result;
@@ -1151,6 +1150,9 @@ function createSchoolAcademicsService({db}) {
      deny("not-found","This active class offering is unavailable.");
     const data=offering.data(),revision=Number(data.revision)||1;
     if(revision!==expectedRevision)deny("failed-precondition","A newer class revision exists. Reload before changing its roster source.");
+    const currentMode=ROSTER_MODES.has(data.rosterMode)?data.rosterMode:"legacy";
+    if(currentMode!==requestedMode&&(!suppliedReason||suppliedReason.length<12))deny("invalid-argument","Explain the roster-source change in at least 12 characters.");
+    const reason=suppliedReason||"Official roster synchronized";
     let registrations=[],enrollmentRefs=[],existing=[];
     if(requestedMode==="section"){
      const registrationQuery=db.collection("schools/"+ctx.schoolId+"/student_registrations")
@@ -1192,8 +1194,7 @@ function createSchoolAcademicsService({db}) {
       updatedByUid:uid,updatedAt:now,revision:(Number(registrationData.revision)||1)+1
      });
     });
-    const currentMode=ROSTER_MODES.has(data.rosterMode)?data.rosterMode:"legacy",
-     changed=currentMode!==requestedMode||added>0,
+    const changed=currentMode!==requestedMode||added>0,
      nextRevision=changed?revision+1:revision;
     if(changed)tx.update(offeringRef,{rosterMode:requestedMode,revision:nextRevision,updatedByUid:uid,updatedAt:now});
     tx.create(auditRef,audit(currentMode===requestedMode?"class_roster_synchronized":"class_roster_mode_changed",{

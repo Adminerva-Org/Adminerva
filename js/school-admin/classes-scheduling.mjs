@@ -442,6 +442,7 @@ function renderDetail(){
       "New section registrations are not automatically added to this class. Switching modes does not remove current students.":
       "Existing classes keep their current behavior. Adopt Official section placement to reconcile the current official section roster, or choose Selective for an intentional exception.";
   modeButton.textContent=rosterMode==="section"&&modeSelect.value==="section"?"Synchronize official roster":"Apply roster source";
+  updateRosterModeReason(item);
   el("csRecordLink").href="school-class-records.html?offeringId="+encodeURIComponent(item.offeringId);
   el("csEnrollmentClassLink").href=enrollmentRoute();
   setDetailTab(detailTab,{replace:true});
@@ -546,15 +547,17 @@ el("csScheduleForm").addEventListener("submit",event=>{
     finally{setBusy(false);renderScheduleEditor();}
   })();
 });
+function updateRosterModeReason(item){const note=el("csRosterModeReason"),changed=(item.rosterMode||"legacy")!==el("csRosterMode").value;note.required=changed;note.hidden=!changed;if(!changed)note.value="";}
 el("csRosterMode").addEventListener("change",()=>{
   const item=selected();if(!item)return;
   el("csRosterModeSave").textContent=item.rosterMode==="section"&&el("csRosterMode").value==="section"?
     "Synchronize official roster":"Apply roster source";
+  updateRosterModeReason(item);
 });
 el("csRosterModeForm").addEventListener("submit",event=>{
   event.preventDefault();const item=selected(),rosterMode=el("csRosterMode").value,
-    reason=el("csRosterModeReason").value.trim();if(!item||busy)return;
-  if(reason.length<12){say("Explain the roster-source change or synchronization in at least 12 characters.",true);return;}
+    reason=el("csRosterModeReason").value.trim()||((item?.rosterMode||"legacy")===rosterMode?"Official roster synchronized":"");if(!item||busy)return;
+  if((item.rosterMode||"legacy")!==rosterMode&&reason.length<12){say("Explain the roster-source change in at least 12 characters.",true);return;}
   void (async()=>{
     setBusy(true);say(rosterMode==="section"?"Synchronizing official section placement with this class…":"Saving selective roster mode…");
     try{

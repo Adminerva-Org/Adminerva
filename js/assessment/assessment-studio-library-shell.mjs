@@ -353,8 +353,8 @@ if(host){
               <input name="manualOpenRequired" type="checkbox" class="mt-1 h-4 w-4 shrink-0">
               <span><strong>Teacher-controlled class sessions</strong><span class="mt-1 block text-xs">Available for Studio assessments. Open this section's exam during class; close it afterward to lock student editors and save their progress. Reopen for the next class session. Disabling this while a session is active is not permitted.</span></span>
             </label>
-            <label class="mt-3 block text-sm font-bold">Reason for change
-              <textarea name="reason" class="tl-input" minlength="12" maxlength="1000" rows="3" required placeholder="Explain the schedule or submission-policy change."></textarea>
+            <label class="mt-3 block text-sm font-bold" hidden>Teacher-controlled access policy reason
+              <textarea name="reason" class="tl-input" minlength="12" maxlength="1000" rows="2" placeholder="Explain the change to teacher-controlled access."></textarea>
             </label>
           </section>
         </div>
@@ -366,7 +366,7 @@ if(host){
       <form id="tl-lifecycle-form" class="tl-dialog-inner">
         <header class="bg-slate-800 px-5 py-5 text-white"><h2 id="tl-lifecycle-heading" class="text-xl font-extrabold">Update deployment</h2><p id="tl-lifecycle-task" class="mt-1 text-xs text-slate-300"></p></header>
         <div class="tl-dialog-body">
-          <section class="tl-section"><p id="tl-lifecycle-help" class="text-sm text-slate-700 mb-3"></p><label class="text-sm font-bold">Reason<textarea name="reason" class="tl-input" minlength="12" maxlength="1000" rows="3" required></textarea></label><label id="tl-lifecycle-deadline-field" hidden class="text-sm font-bold">New deadline<input name="newDueAt" type="datetime-local" class="tl-input"></label></section>
+          <section class="tl-section"><p id="tl-lifecycle-help" class="text-sm text-slate-700 mb-3"></p><label class="text-sm font-bold" hidden>Cancellation reason<textarea name="reason" class="tl-input" minlength="12" maxlength="1000" rows="2"></textarea></label><label id="tl-lifecycle-deadline-field" hidden class="text-sm font-bold">New deadline<input name="newDueAt" type="datetime-local" class="tl-input"></label></section>
         </div>
         <footer class="tl-dialog-footer"><button type="button" id="tl-lifecycle-cancel" class="tl-action alt">Cancel</button><button type="submit" class="tl-action">Save change</button></footer>
       </form>
@@ -375,5 +375,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261203-routine-actions");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261203-routine-assessments2");
 }
