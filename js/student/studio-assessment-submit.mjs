@@ -1,6 +1,7 @@
-import {auth,db} from "../core/firebase-core.js?v=1.3.0";
+import {app,auth,db} from "../core/firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
-import {collection,doc,getDocs,query,where,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {collection,doc,getDocFromServer,getDocs,query,where,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {snapshotStudioProject,studioDigest,studioEvidenceId,studioSourceDigest,studioSubmissionAllowed} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {
   currentV4StudioSchool,getV4StudioSubmissionStatus,listV4StudioAssignments,submitV4StudioProject
@@ -289,6 +290,27 @@ if(button){
       assessment.title+"\"? Future edits will not change this submitted revision."))return null;
     const evidenceId=studioEvidenceId(student.id,assessment.id);
     const headRef=doc(db,"studio_submissions",evidenceId);
+    if(assessment.personalizedTask?.enabled===true){
+      const prior=await getDocFromServer(headRef);
+      if(prior.exists()&&prior.data().status==="submitted"){
+        if(assessment.practicalExam===true||assessment.manualOpenRequired===true)
+          throw Error("Your teacher must reopen this practical examination before a new submission.");
+        const assigned=window.adminervaStudioAssessmentVariant;
+        if(auth.currentUser?.uid!==uid)throw Error("Account changed. No new submission was committed.");
+        const resubmit=httpsCallable(getFunctions(app,"asia-southeast1"),"studioAssessmentVariant");
+        notice("Freezing the next revision with your original personalized task…");
+        const receipt=(await resubmit({action:"resubmit",assessmentId:assessment.id,studentId:student.id,
+          expectedRevision:prior.data().revision,variantId:assigned?.variantId||"",
+          projectId:captured.project.id,projectTitle:captured.project.title,
+          snapshotHash:hash,snapshotJson:snapshot.json})).data;
+        if(!receipt||!Number.isInteger(receipt.version)||receipt.version!==prior.data().revision+1)
+          throw Error("The submission receipt could not be verified. Reopen the form to check its status.");
+        document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
+          assessmentId:assessment.id,studentId:student.id,revision:receipt.version
+        }}));
+        return receipt;
+      }
+    }
     const revision=await runTransaction(db,async tx=>{
       const [head,task]=await Promise.all([tx.get(headRef),tx.get(doc(db,"assessments",assessment.id))]);
       if(auth.currentUser?.uid!==uid)throw Error("Account changed. No new submission was committed.");
@@ -299,7 +321,7 @@ if(button){
         throw Error("This assessment no longer accepts Studio submissions.");
       const personalized=current.personalizedTask?.enabled===true;
       if(head.exists()&&personalized&&head.data().status!=="revision_requested")
-        throw Error("Your personalized attempt is already submitted. Your instructor must request a revision before you can submit a new attempt.");
+        throw Error("Submission status changed. Close and reopen this form to verify your current revision.");
       if(head.exists()&&!personalized&&!["submitted","revision_requested"].includes(head.data().status))
         throw Error("Your previous submission is under review. Ask your instructor to request a revision first.");
       if(head.exists()&&head.data().snapshotHash===hash)

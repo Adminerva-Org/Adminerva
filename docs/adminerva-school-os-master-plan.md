@@ -612,3 +612,7 @@ When useful information from an older plan changes the product direction, move t
 
 ### 2026-12-04 — P0 Studio project and submission continuity
 Focused branch changes repair legacy recovery/assignment discovery using the server-owned student access projection, unify the Studio school-service module used by editor/task/submission, preserve edited workspace language/config during assessment reopen, recheck immutable canonical submissions when a generated starter is untouched, and refresh submission eligibility after variant loading. No source evidence, grades, exam gates, or production records are changed. Legacy personalized resubmission and historical account write ownership remain governed by existing rules; authenticated acceptance, CI, merge and release remain pending.
+
+
+### 2026-12-04 — Legacy Studio ungraded personalized resubmissions
+Follow-up branch extends the ordinary ungraded-resubmission policy to historical personalized Studio assessments. The existing variant callable atomically commits the same-scenario next attempt, frozen evidence and new head only for the verified original owner, open ordinary task and unchanged submitted head with no grade record. The transaction checks exact source digest, student/school identity and grade absence; browser Firestore authorization is unchanged. No attempt is reserved separately from evidence. Reopened teacher-requested revisions keep the existing path; practical exams and grade locks remain unchanged. Backend/rules release, frontend release and authenticated acceptance pending.
