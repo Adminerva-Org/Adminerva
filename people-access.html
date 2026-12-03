@@ -180,7 +180,6 @@
               <label>Academic period<select class="pa-field" name="termId" required></select></label>
               <label>Section<select class="pa-field" name="sectionId" required></select></label>
               <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
-              <label>Reason<input class="pa-field" name="reason" minlength="12" maxlength="140" required placeholder="Newly accepted student assigned to an existing section"></label>
               <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
               <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
             </form>
@@ -402,7 +401,6 @@
             <label>Academic period<select class="pa-field" name="termId" id="pa-section-enrollment-term" required></select></label>
             <label>Existing section<select class="pa-field" name="sectionId" id="pa-section-enrollment-section" required></select></label>
             <p id="pa-section-enrollment-preview" class="pa-muted" role="status">Choose an academic year, period and section to preview the subjects.</p>
-            <label>Placement reason<input class="pa-field" name="reason" minlength="12" maxlength="140" required placeholder="Newly accepted student assigned to existing section"></label>
             <button class="pa-action" type="submit">Assign section and enroll subjects</button>
           </form>
         </details>
@@ -419,7 +417,6 @@
           <form id="pa-bulk-enrollment-form" style="padding-top:1rem">
             <label>Students<select class="pa-field" name="personIds" data-student-person-bulk multiple size="8" required></select></label>
             <label>Course offering<select class="pa-field" name="offeringId" data-offering required></select></label>
-            <label>Reason<input class="pa-field" name="reason" minlength="12" maxlength="140" required placeholder="Explain this reviewed bulk enrollment"></label>
             <button class="pa-action" type="submit">Enroll selected students</button>
             <p class="pa-muted">Existing active enrollments are skipped. Ended historical enrollments are not silently restored.</p>
           </form>
@@ -434,7 +431,6 @@
               <div id="pa-section-offering-list" style="display:grid;gap:.45rem"></div>
             </fieldset>
             <p id="pa-section-assignment-help" class="pa-muted">Choose a section to see its active subject offerings. Select only the classes this teacher actually handles.</p>
-            <label>Assignment reason<input class="pa-field" name="reason" minlength="12" maxlength="140" required placeholder="Example: Faculty load for the current academic period"></label>
             <button class="pa-action" type="submit">Assign selected classes</button>
             <p class="pa-muted">This creates course-scoped teacher access for the selected section. Existing active assignments are skipped; ended history is never silently restored.</p>
           </form>
@@ -444,7 +440,6 @@
           <form id="pa-bulk-assignment-form" style="padding-top:1rem">
             <label>Teachers<select class="pa-field" name="teacherUids" data-school-teacher-bulk multiple size="6" required></select></label>
             <label>Course offering<select class="pa-field" name="offeringId" data-offering required></select></label>
-            <label>Reason<input class="pa-field" name="reason" minlength="12" maxlength="140" required placeholder="Explain this reviewed bulk assignment"></label>
             <button class="pa-action" type="submit">Assign selected teachers</button>
             <p class="pa-muted">Existing active assignments are skipped. Ended assignment history must be restored explicitly.</p>
           </form>
@@ -498,7 +493,7 @@
 <script defer src="js/core/adminerva-nav.js?v=71a3d7225f98"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=71a3d7225f98"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=71a3d7225f98"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261203-routine-actions"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

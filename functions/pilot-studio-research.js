@@ -247,8 +247,7 @@ function operationalAccountCoverage(personIds,identities,diagnostics,preferences
 async function researchCoverage({db,request,authority,now}){
   const input=request.data||{};
   if(Object.keys(input).some(key=>!["action","schoolId","reason"].includes(key)))deny("invalid-argument","Choose one school for the coverage check.");
-  const schoolId=checkedSchoolId(input.schoolId),reason=String(input.reason||"").trim();
-  if(reason.length<12||reason.length>200)deny("invalid-argument","Enter an investigation reason (12–200 characters).");
+  const schoolId=checkedSchoolId(input.schoolId),reason="Routine cohort evidence availability review";
   const root="schools/"+schoolId+"/",school=await db.doc("platform_schools/"+schoolId).get();
   if(!school.exists||!["active","pilot"].includes(school.data().state))deny("not-found","Choose an active school.");
   const config=(await db.doc(root+"research_studies/home_invitation").get()).data();

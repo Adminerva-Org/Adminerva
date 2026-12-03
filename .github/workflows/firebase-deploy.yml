@@ -39,53 +39,10 @@ jobs:
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
             if [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
               scope=studio_browser_java
-            elif [[ "$changes" == "functions/pilot-studio-research.js" || "$changes" == 
-          fi
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: functions/package-lock.json
-      - name: Install backend dependencies
-        run: npm ci --prefix functions
-      - name: Prepare Firebase service account
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -z "${FIREBASE_SERVICE_ACCOUNT:-}" ]; then
-            echo "::error::Configure repository secret FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 before deploying."
-            exit 1
-          fi
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
-      # Firebase CLI requires --force the first time a retry-enabled event trigger
-      # is created. Scope that approval to this single idempotent outbox worker;
-      # do NOT add --force to the sitewide Functions/Firestore deployment.
-      - name: Initialize retryable exam session event trigger if missing
-        if: steps.deploy_scope.outputs.scope == 'full'
-        shell: bash
-        run: |
-          set -euo pipefail
-          installed="$(npx -y firebase-tools@14 functions:list --project reporeview-e7ca4)"
-          if [[ "$installed" != *"schoolStudioExamSessionFanout"* ]]; then
-            npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolStudioExamSessionFanout --non-interactive --force
-          else
-            echo "Retryable exam fanout already installed; normal deployment can proceed."
-          fi
-      - name: Deploy classroom Java hotfix only
-        if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
-      - name: Deploy research module consumers only
-        if: steps.deploy_scope.outputs.scope == 'operations_research'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
-      - name: Deploy Functions and Firestore indexes
-        if: steps.deploy_scope.outputs.scope == 'full'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive
-.github/workflows/firebase-deploy.yml\nfunctions/pilot-studio-research.js' ]]; then
+            elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research
+            elif [[ "$changes" == "$(printf '%s\n' functions/pilot-studio-research.js functions/platform-operations.js functions/school-academics.js functions/school-schedules.js)" ]]; then
+              scope=routine_actions
             fi
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
@@ -125,6 +82,12 @@ jobs:
       - name: Deploy classroom Java hotfix only
         if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
+      - name: Deploy research module consumers
+        if: steps.deploy_scope.outputs.scope == 'operations_research'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
+      - name: Deploy routine workflow changes
+        if: steps.deploy_scope.outputs.scope == 'routine_actions'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:schoolAcademics,functions:schoolSchedules --non-interactive
       - name: Deploy Functions and Firestore indexes
         if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive

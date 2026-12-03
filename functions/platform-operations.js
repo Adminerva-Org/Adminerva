@@ -7,13 +7,15 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const INCIDENTS="platform_operations_incidents";
+// Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
+const ROUTINE_PURPOSE="Routine platform operations review";
 const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
 function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now}){
  const audit=({action,uid,schoolId="",resourceId="",reason=""})=>({action,actorUid:uid,schoolId,resourceId,reason,createdAt:FieldValue.serverTimestamp()});
  const assertRevision=(expected,actual)=>{if(!Number.isInteger(expected)||expected!==actual)fail("failed-precondition","Incident changed; refresh before saving.");};
  async function assertSchool(id){const doc=await db.doc("platform_schools/"+checkedSchoolId(id)).get();if(!doc.exists)fail("not-found","School is not registered.");return doc;}
  async function overview(request,input,uid){
-   const purpose=required(input.reason,"Investigation reason",12,300);
+   const purpose=ROUTINE_PURPOSE;
    const windowHours=input.windowHours??24;
    const [impact,trends,incidents,health,jobs,monitoring]=await Promise.all([
      diagnostics.service({...request,data:{action:"global_impact",reason:purpose,windowHours}}),
@@ -35,7 +37,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     let evidence=null;
     if(input.fingerprint){
       if(typeof input.fingerprint!=="string"||!/^[a-f0-9]{20}$/.test(input.fingerprint))fail("invalid-argument","Invalid diagnostic signature.");
-      const sample=await diagnostics.service({...request,data:{action:"global_impact",reason:required(input.reason,"Investigation reason",12,300),windowHours:input.windowHours??24}});
+      const sample=await diagnostics.service({...request,data:{action:"global_impact",reason:"Incident evidence verification",windowHours:input.windowHours??24}});
       const cluster=sample.clusters.find(item=>item.key===input.fingerprint);
       if(!cluster)fail("failed-precondition","Pattern is no longer in the bounded sample. Refresh before creating an incident.");
       evidence={fingerprint:cluster.key,module:cluster.module,action:cluster.action,errorCode:cluster.errorCode,severity:cluster.severity,observedAccounts:cluster.observedAccounts,observedEvents:cluster.observedEvents,firstAt:cluster.firstAt,lastAt:cluster.lastAt,windowHours:sample.windowHours,truncated:sample.truncated,eventsSampled:sample.eventsSampled};
@@ -59,7 +61,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   async function changeIncident(uid,input){
     const id=docId(input.incidentId),transition=String(input.transition||"");
     if(!Object.hasOwn(ACTIONS,transition))fail("invalid-argument","Unknown incident transition.");
-    const ref=db.doc(INCIDENTS+"/"+id),at=now(),note=required(input.note,"Change note",12,500);
+    const ref=db.doc(INCIDENTS+"/"+id),at=now(),note=["acknowledge","investigate"].includes(transition)?(transition==="acknowledge"?"Incident acknowledged":"Investigation started"):required(input.note,"Resolution or reopening note",12,500);
     let changed;
     await db.runTransaction(async tx=>{
       const record=await tx.get(ref);
@@ -87,7 +89,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
     return {incident:incidentSummary({id,data:()=>changed})};
   }
   async function incidentHistory(uid,input){
-    const purpose=required(input.reason,"Investigation reason",12,300);
+    const purpose="Routine incident history review";
     const id=docId(input.incidentId),incident=await db.doc(INCIDENTS+"/"+id).get();
     if(!incident.exists)fail("not-found","The incident no longer exists.");
     const snapshot=await db.collection(INCIDENTS+"/"+id+"/history").orderBy("at","desc").limit(30).get();
@@ -100,7 +102,7 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
   }
 
  async function runProbes(uid,input){
-   const purpose=required(input.reason,"Investigation reason",12,300);
+   const purpose="Manual platform service check";
    const lease=db.doc("platform_operations/probe_lease"),at=now();
    await db.runTransaction(async tx=>{
      const old=await tx.get(lease);

@@ -204,9 +204,8 @@ function createSchoolScheduleService({db}){
      revision:schedule.exists&&schedule.data().schoolId===ctx.schoolId?Number(schedule.data().revision)||1:0};
    }
    if(!admin)deny("permission-denied","Only School Administration may change the official class schedule.");
-   const expected=Number(input.expectedRevision),reason=short(input.reason,500,"Schedule change reason",{required:true});
+   const expected=Number(input.expectedRevision),reason=short(input.reason,500,"Optional schedule change note")||"Official class schedule saved";
    if(!Number.isInteger(expected)||expected<0)deny("invalid-argument","Current class schedule revision is required.");
-   if(reason.length<12)deny("invalid-argument","Explain the official schedule change in at least 12 characters.");
    const meetings=normalizeClassMeetings(input.meetings);
    let result,notifyTeacherUids=[];
    await db.runTransaction(async tx=>{
