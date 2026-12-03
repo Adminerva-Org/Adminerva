@@ -1141,7 +1141,7 @@ export function createProjectStudio({
     const restored=v4ProjectToLocal(uid,{
       projectId:id,title:selected?.title||String(context.projectTitle||context.title||"Recovered assessment").slice(0,120),
       language:frozen.language,files:frozen.files,artifacts:frozen.artifacts||{},
-      createdAt:selected?.createdAt||frozen.submittedAt,updatedAt:frozen.submittedAt
+      createdAt:Date.parse(selected?.createdAt||"")||frozen.submittedAt,updatedAt:frozen.submittedAt
     });
     validateProject(restored);
     const base=existing?readMarker(id):{};
@@ -1304,7 +1304,7 @@ export function createProjectStudio({
       // has not changed that starter at all, replace only that untouched scaffold.
       // Any edited source/database/design data is preserved.
       const priorTemplate=CODE_PROJECT_TEMPLATES[project.template];
-      const untouchedStarter=project.assessment?.provisionedBy==="assessment-launch" &&
+      const untouchedStarter=!recoveredSubmittedVersion&&project.assessment?.provisionedBy==="assessment-launch" &&
         project.template!==template.id && matchesTemplateStarter(project,priorTemplate);
       const provisioningRefresh=
         project.assessment?.provisioningVersion!==ownership.provisioningVersion||
