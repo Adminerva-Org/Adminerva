@@ -14,6 +14,7 @@ import {
   GithubAuthProvider,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserSessionPersistence, browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
 const errBox = document.getElementById("loginErrorBox");
@@ -79,10 +80,10 @@ const showError = (title, message) => {
 // ==========================================
 // THE LOGIN ENGINE
 // ==========================================
-const handleOAuthLogin = async (provider, providerType) => {
+const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
   if (signingIn) return;
   signingIn = true;
-  const buttons = ["googleLoginBtn", "githubLoginBtn"].map(id => document.getElementById(id)).filter(Boolean);
+  const buttons = ["googleLoginBtn", "githubLoginBtn", "passwordLoginBtn", "passwordResetBtn"].map(id => document.getElementById(id)).filter(Boolean);
   buttons.forEach(button => button.disabled = true);
   document.getElementById("loginForm")?.setAttribute("aria-busy", "true");
   if (errBox) errBox.classList.add("hidden");
@@ -99,7 +100,13 @@ const handleOAuthLogin = async (provider, providerType) => {
     }
 
     // 1. INSTANT POPUP
-    const result = await signInWithPopup(auth, provider);
+    if(passwordLogin){
+      if(auth.currentUser)throw Error("Sign out of the current account before switching.");
+      await setPersistence(auth,passwordLogin.remember?browserLocalPersistence:browserSessionPersistence);
+    }
+    const result = passwordLogin
+      ? await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password)
+      : await signInWithPopup(auth, provider);
     activateConnectionOwner(result.user?.uid||null);
     const email = result.user.email?.toLowerCase().trim();
 
@@ -190,7 +197,12 @@ const handleOAuthLogin = async (provider, providerType) => {
     let errorTitle = "Login Failed";
     let errorMessage = String(error.message || "Please try signing in again.").replace("Firebase:", "").trim();
 
-    if (error.message === "teacher-approval-required") {
+    if(providerType==="password"&&String(error.code||"").startsWith("auth/")){
+      errorMessage=error.code==="auth/network-request-failed"?"Check your internet connection and try again."
+        :error.code==="auth/operation-not-allowed"?"Password sign-in is not available yet. Use your existing sign-in method."
+        :error.code==="auth/too-many-requests"?"Too many attempts. Try again later or use your existing sign-in method."
+        :"Could not sign in. Check your email and password, or use password recovery.";
+    } else if (error.message === "teacher-approval-required") {
       errorTitle="Teacher approval required";
       errorMessage="Your teacher profile exists, but staff access is not active. Ask an administrator to authorize your verified email in Teacher Accounts. A directory entry alone does not grant staff permissions.";
     } else if (error.message === "no-email") {
@@ -233,7 +245,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     catch{showError("Couldn’t switch accounts","Please retry signing out before choosing another account.");}
   });
   const urlParams = new URLSearchParams(window.location.search);
-  if(urlParams.get("error")==="verified-email-required")showError("Verified email required","Use a Google or GitHub account with a verified email. No school access was granted.");
+  if(urlParams.get("error")==="verified-email-required")showError("Verified email required","Use an account with a verified email. No school access was granted.");
   if(urlParams.get("error")==="teacher-approval-required")showError("Teacher approval required","Ask an administrator to activate your verified email in Teacher Accounts. Your teacher directory profile is preserved.");
   if(urlParams.get("error")==="account-changed")showError("Account changed","Sign in with the account you want to use. Your saved work stays with its original account.");
   if(urlParams.get("error")==="server")showError("Could not check your access","Check your connection and try signing in again. If it keeps happening, contact your school administrator.");
@@ -242,6 +254,35 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
 
+  const passwordForm=document.getElementById("passwordLoginForm");
+  const emailField=document.getElementById("passwordLoginEmail");
+  const passwordField=document.getElementById("passwordLoginPassword");
+  const resetButton=document.getElementById("passwordResetBtn");
+  const resetStatus=document.getElementById("passwordResetStatus");
+  passwordForm?.addEventListener("submit",event=>{
+    event.preventDefault();
+    if(signingIn)return;
+    const credentials={email:emailField.value.trim(),password:passwordField.value,remember:document.getElementById("passwordRemember").checked};
+    passwordField.value="";
+    resetStatus.textContent="";
+    void handleOAuthLogin(null,"password",credentials);
+  });
+  resetButton?.addEventListener("click",async()=>{
+    if(signingIn)return;
+    if(!emailField.value.trim()||!emailField.checkValidity()){emailField.focus();resetStatus.textContent="Enter your account email first.";return;}
+    signingIn=true;
+    const controls=[resetButton,document.getElementById("passwordLoginBtn"),document.getElementById("googleLoginBtn"),document.getElementById("githubLoginBtn")];
+    controls.forEach(button=>button.disabled=true);
+    try{
+      await sendPasswordResetEmail(auth,emailField.value.trim());
+      resetStatus.textContent="If password recovery is available for this address, check your inbox and spam folder.";
+    }catch(error){
+      resetStatus.textContent=error.code==="auth/network-request-failed"?"Check your connection and try again."
+        :error.code==="auth/operation-not-allowed"?"Password recovery is not available yet. Use your existing sign-in method."
+        :error.code==="auth/too-many-requests"?"Too many requests. Try again later."
+        :"If password recovery is available for this address, check your inbox and spam folder.";
+    }finally{signingIn=false;controls.forEach(button=>button.disabled=false);}
+  });
   const googleBtn = document.getElementById("googleLoginBtn");
   if (googleBtn) {
     googleBtn.addEventListener("click", () =>

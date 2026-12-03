@@ -104,6 +104,15 @@ function guardianPersonId({displayName,birthDate,guardianEmail}){
     .digest("hex").slice(0,40);
 }
 
+function accountReadiness(person,registrations,membership,schoolId,personId){
+ if(person.authUid){
+  if(!membership||membership.schoolId!==schoolId||membership.personId!==personId||!Array.isArray(membership.roles)||!membership.roles.includes("student"))return "recovery_required";
+  return membership.status==="active"?"school_access_active":"access_inactive";
+ }
+ if(person.accountResponsibility==="guardian")return "guardian_managed";
+ if(!registrations.some(row=>row.accountResponsibility==="student"&&row.studentEmailRequired===true))return "registration_required";
+ return person.activationEmailHash?"verified_email_activation_pending":"email_review_required";
+}
 function createSchoolEnrollmentService({db}){
   return async request=>{
     const input=request.data||{};
@@ -383,9 +392,11 @@ function createSchoolEnrollmentService({db}){
         termId:doc.data().termId||null,sectionId:doc.data().sectionId||null,
         gradeLevel:doc.data().gradeLevel||null,revision:Number(doc.data().revision)||1
       }));
+      const membership=data.authUid?await db.doc(root+"memberships/"+checkId(data.authUid,"Account UID",128)).get():null;
+      const readiness=accountReadiness(data,registrations.docs.map(doc=>doc.data()).filter(row=>row.schoolId===ctx.schoolId&&row.personId===personId&&row.status==="active"),membership?.exists?membership.data():null,ctx.schoolId,personId);
       return {
         person:{
-          personId,displayName:data.displayName||"Student",birthDate:data.birthDate||"",
+          personId,accountReadiness:readiness,displayName:data.displayName||"Student",birthDate:data.birthDate||"",
           studentNumber:data.studentNumber||"",
           guardianName:data.primaryGuardianName||"",
           guardianRelationship:data.primaryGuardianRelationship||"",

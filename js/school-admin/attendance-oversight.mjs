@@ -6,7 +6,7 @@ const functions=getFunctions(app,"asia-southeast1"),
   el=id=>document.getElementById(id),
   api=httpsCallable(functions,"schoolAttendance"),
   profileApi=httpsCallable(functions,"schoolProfile");
-let picker=null,rows=[],busy=false,epoch=0,dateTouched=false;
+let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null;
 function localDate(){const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);return local.toISOString().slice(0,10);}
 function dateInTimeZone(timeZone){
   const parts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"})
@@ -97,13 +97,13 @@ function renderTable(){
  }
 }
 async function openDetail(row){
- if(busy||!row.submitted)return;
+ if(busy||!row.submitted||!loadedDate||loadedDate!==el("attendanceDate").value)return;
  const dialog=el("attendanceDetailDialog"),host=el("attendanceDetailRows");
  host.replaceChildren();el("attendanceDetailTitle").textContent=row.sectionName;
- el("attendanceDetailMeta").textContent=row.teacherName+" · "+row.yearName+" · "+el("attendanceDate").value;
+ el("attendanceDetailMeta").textContent=row.teacherName+" · "+row.yearName+" · "+loadedDate;
  el("attendanceDetailStatus").textContent="Loading exact saved roster…";dialog.showModal();
  try{
-  const result=await scoped("section_day",{sectionId:row.sectionId,yearId:row.yearId,date:el("attendanceDate").value});
+  const result=await scoped("section_day",{sectionId:row.sectionId,yearId:row.yearId,date:loadedDate});
   el("attendanceDetailStatus").textContent="Revision "+result.revision+" · read-only School Admin oversight";
   for(const student of result.students||[]){
    const item=make("div","grid sm:grid-cols-[minmax(0,1fr)_120px] gap-2 rounded-xl border border-slate-200 p-3");
@@ -119,18 +119,19 @@ async function openDetail(row){
 }
 async function load(){
  if(!picker?.scope.current||busy)return;const turn=++epoch,date=el("attendanceDate").value;if(!date)return;
- busy=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
+ loadedDate=null;rows=[];renderSummary();renderTable();busy=true;el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
  try{
   const result=await scoped("admin_overview",{date});if(turn!==epoch)return;
-  rows=result.sections||[];renderSummary();renderTable();
+  if(result.date!==date)throw Error("Attendance date changed. Reload the selected day.");
+  loadedDate=date;rows=result.sections||[];renderSummary();renderTable();
   const c=counts();say(c.sections?
    c.submitted+" of "+c.sections+" advisory section"+(c.sections===1?"":"s")+" submitted attendance for "+date+".":
    "No active advisory sections apply to this date.");
  }catch(error){if(turn===epoch){rows=[];renderSummary();renderTable();say(error?.message||"Attendance oversight could not load.",true);}}
- finally{if(turn===epoch){busy=false;el("attendanceRefresh").disabled=false;}}
+ finally{if(turn===epoch){busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;}}
 }
 el("attendanceDate").value=localDate();
-el("attendanceDate").addEventListener("change",()=>{dateTouched=true;});
+el("attendanceDate").addEventListener("change",()=>{dateTouched=true;void load();});
 el("attendanceRefresh").addEventListener("click",()=>void load());
 el("attendanceSearch").addEventListener("input",renderTable);
 el("attendanceDetailClose").addEventListener("click",()=>el("attendanceDetailDialog").close());
@@ -139,7 +140,7 @@ picker=createTenantSchoolPicker({
  host:el("attendanceSchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
   if(busy)throw Error("Finish the attendance refresh before switching schools.");
-  ++epoch;rows=[];dateTouched=false;renderSummary();renderTable();
+  ++epoch;rows=[];loadedDate=null;dateTouched=false;renderSummary();renderTable();
   el("attendanceTimezone").textContent="Loading school timezone…";
  },
  onReady:scope=>{

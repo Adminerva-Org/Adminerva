@@ -22,6 +22,12 @@ jobs:
         run: npm ci --prefix functions --no-audit --no-fund
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
+      - name: Check enrollment sign-in and advisory attendance integrity
+        run: |
+          node --check js/teacher/advisory.mjs
+          node --check functions/school-attendance.js
+          node --input-type=module --check < js/core/login.js
+          node --test tests/enrollment-auth-advisory.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs
