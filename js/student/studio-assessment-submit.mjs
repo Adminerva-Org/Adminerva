@@ -28,30 +28,31 @@ if(button){
   const setBusy=working=>{if(closeButton)closeButton.disabled=working;if(retryButton)retryButton.disabled=working;dialog.setAttribute("aria-busy",String(working));};
   const activeBinding=()=>window.adminervaStudioActiveBinding?.()||null;
   const linkedAssessmentId=()=>String(activeBinding()?.assessment?.assessmentId||"");
-  let dialogProjectId=null,receiptWarning=false;
+  let dialogProjectId=null,dialogScope="",receiptWarning=false;
   // Only the attempted revision reference is retained, never source or grades.
   const pendingMemory=new Map();
-  const pendingKey=(uid,projectId)=>"Adminerva_Studio_Pending_Receipt_"+JSON.stringify([uid,projectId]);
+  const pendingKey=(uid,projectId,scopeId)=>"Adminerva_Studio_Pending_Receipt_"+JSON.stringify([uid,scopeId,projectId]);
   function pendingReceipt(uid,projectId){
-    const key=pendingKey(uid,projectId);
+    const key=pendingKey(uid,projectId,dialogScope);
     let value=pendingMemory.get(key);
     if(!value)try{value=JSON.parse(sessionStorage.getItem(key)||"null");}catch{}
-    if(!value||value.uid!==uid||value.projectId!==projectId||
+    if(!value||value.uid!==uid||value.projectId!==projectId||value.scopeId!==dialogScope||
        !Number.isInteger(value.version)||value.version<1||value.version>30)return null;
-    if(value.mode==="v4"&&typeof value.schoolId==="string"&&typeof value.taskId==="string"&&
+    if(value.mode==="v4"&&value.schoolId===dialogScope&&typeof value.taskId==="string"&&
        Number.isInteger(value.projectRevision)&&value.projectRevision>0)return value;
     if(value.mode==="legacy"&&typeof value.studentId==="string"&&typeof value.taskId==="string"&&
        /^[a-f0-9]{64}$/.test(value.snapshotHash||""))return value;
     return null;
   }
   function rememberAttempt(value){
-    const key=pendingKey(value.uid,value.projectId);
+    value={...value,scopeId:dialogScope};
+    const key=pendingKey(value.uid,value.projectId,value.scopeId);
     pendingMemory.set(key,value);
     try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}
   }
   function clearAttempt(value){
     if(!value)return;
-    const key=pendingKey(value.uid,value.projectId);
+    const key=pendingKey(value.uid,value.projectId,value.scopeId);
     pendingMemory.delete(key);
     try{sessionStorage.removeItem(key);}catch{}
   }
@@ -348,6 +349,8 @@ if(button){
     try{
       const uid=auth.currentUser?.uid;
       openedUser=uid;
+      dialogScope=(await currentV4StudioSchool())?.schoolId||"legacy";
+      if(auth.currentUser?.uid!==uid)throw Error("The submission account changed.");
       const attempt=pendingReceipt(uid,dialogProjectId);
       let unconfirmed=false;
       if(attempt){
