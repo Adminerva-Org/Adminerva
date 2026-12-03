@@ -49,8 +49,8 @@ test("recovery never changes the original assessment or promotes a personal copy
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   assert.match(html,/css\/playground-workspace\.css\?v=20261130-compact-library1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261203-practice-run2/);
-  assert.match(ui,/project-studio\.mjs\?v=20261130-studio-workspace-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261204-studio-continuity-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261204-studio-continuity-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -143,4 +143,17 @@ test("closed manual exam cannot submit through a reopened ordinary revision",()=
   assert.doesNotMatch(source,/adminervaSetStudioExamPolicy\?\./);
   assert.match(ui,/if\(examRestrictionsActive\(\)\)return alert\('Import is unavailable/);
   assert.match(projects,/if\(!canTransferCode\(\)\)return alert\("Submitted source restoration is unavailable/);
+});
+
+
+test("Studio project, variant and submission share the same school service and verified legacy identity",()=>{
+  const submit=read("js/student/studio-assessment-submit.mjs"),variant=read("js/student/studio-assessment-variant.mjs");
+  const version=source=>source.match(/v4-studio-service\.mjs\?v=([^"]+)/)?.[1];
+  assert.ok(version(ui));for(const source of [projects,submit,variant])assert.equal(version(source),version(ui));
+  assert.match(projects,/const access=await ensureStudentAccessProjection\(\)/);
+  assert.match(projects,/uid:head\.ownerUid,studentId,assessmentId/);
+  assert.match(submit,/const ids=new Set\(access\.studentIds\|\|\[\]\)/);
+  assert.match(submit,/adminerva:studio-variant-ready/);
+  assert.match(projects,/template:preserveWorkspace\?project\.template:template\.id/);
+  assert.match(projects,/lang:preserveWorkspace\?project\.lang:template\.lang/);
 });
