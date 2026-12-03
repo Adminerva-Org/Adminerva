@@ -4,7 +4,9 @@ import {collection,doc,getDocs,query,where,runTransaction,serverTimestamp} from 
 import {snapshotStudioProject,studioDigest,studioEvidenceId,studioSourceDigest,studioSubmissionAllowed} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {
   currentV4StudioSchool,getV4StudioSubmissionStatus,listV4StudioAssignments,submitV4StudioProject
-} from "./v4-studio-service.mjs?v=20261123-cloud-recovery-1";
+} from "./v4-studio-service.mjs?v=20261126-rejection-1";
+
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261204-studio-continuity-1";
 
 const button=document.getElementById("studioSubmitAssessment");
 if(button){
@@ -29,7 +31,7 @@ if(button){
     if(choice.status.status==="reopened"&&Number(choice.status.revisionDueAt||0)>Date.now())return true;
     if(choice.status.submitted&&choice.status.status!=="reopened"&&choice.status.canResubmit!==true)return false;
     if(choice.task.submissionDeadlinePassed===true||
-       (Number(choice.task.dueAt||0)<Date.now()&&choice.task.allowLateSubmissions!==true))
+       (Number(choice.task.dueAt)>0&&Number(choice.task.dueAt)<Date.now()&&choice.task.allowLateSubmissions!==true))
       return false;
     return choice.task.windowStatus==="open";
   }
@@ -67,12 +69,13 @@ if(button){
     return true;
   }
   async function loadLegacy(user){
-    const students=await getDocs(query(collection(db,"students"),where("email","==",user.email.toLowerCase())));
+    if(!user.emailVerified||!user.email)throw Error("Sign in with a verified school account for historical assignments.");
+    const access=await ensureStudentAccessProjection();
     if(auth.currentUser?.uid!==openedUser)throw Error("Account changed while loading.");
-    if(students.empty)return 0;
+    const ids=new Set(access.studentIds||[]);
+    const students=(access.profiles||[]).filter(profile=>ids.has(profile.id));
     let count=0;
-    for(const record of students.docs){
-      const student={id:record.id,...record.data()};
+    for(const student of students){
       const tasks=await getDocs(query(collection(db,"assessments"),where("sectionIds","array-contains",student.section)));
       if(auth.currentUser?.uid!==openedUser)throw Error("Account changed while loading.");
       for(const taskDoc of tasks.docs){
@@ -88,7 +91,7 @@ if(button){
   }
   const load=async()=>{
     const user=auth.currentUser;
-    if(!user?.emailVerified||!user.email)throw Error("Sign in with a verified school email.");
+    if(!user?.uid)throw Error("Sign in with your school account.");
     openedUser=user.uid;usingV4=false;schoolMode=null;submissionFailed=false;submissionComplete=false;
     choices=new Map();choose.replaceChildren();
     if(details)details.textContent="Checking assigned assessments and submission windows…";
@@ -107,6 +110,7 @@ if(button){
     }
     if(auth.currentUser?.uid!==openedUser)throw Error("Account changed while loading.");
     if(!choices.size){
+      if(v4Error)throw Error("School assignments could not be checked. Your project remains saved; retry when connected.");
       if(v4Known)throw Error("No Studio assessments are assigned to your verified school classes.");
       if(v4Error)throw Error("School assignments could not be checked. Your project remains saved; retry when connected.");
       throw Error("No Studio assessments are assigned to your classes. Check My Assessments or ask your teacher.");
@@ -221,6 +225,7 @@ if(button){
       :eligibility.reason);
   }
   choose.addEventListener("change",syncExamChoice);
+  window.addEventListener("adminerva:studio-variant-ready",()=>{if(dialog.open&&!busy&&!loadingChoices)syncExamChoice();});
   button.addEventListener("click",async()=>{
     if(busy||loadingChoices||dialog.open)return;
     const current=activeBinding();
