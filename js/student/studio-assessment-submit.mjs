@@ -34,7 +34,12 @@ if(button){
     if(!choice?.task||!choice.status||choice.status.error)return false;
     if(["archived","cancelled"].includes(choice.task.lifecycle))return false;
     if(choice.task.manualOpenRequired===true&&choice.task.manualAccessState!=="open")return false;
-    if(choice.status.status==="reopened"&&Number(choice.status.revisionDueAt||0)>Date.now())return choice.task.windowStatus!=="upcoming";
+    if(choice.status.status==="reopened"){
+      if(choice.task.windowStatus==="upcoming")return false;
+      if(Number(choice.status.revisionDueAt||0)>Date.now())return true;
+      if(choice.task.allowLateSubmissions===true)return true;
+      return !choice.task.submissionDeadlinePassed&&Number(choice.task.dueAt||0)>Date.now();
+    }
     if(choice.status.submitted&&choice.status.status!=="reopened"&&choice.status.canResubmit!==true)return false;
     if(choice.task.submissionDeadlinePassed===true||
        (Number(choice.task.dueAt)>0&&Number(choice.task.dueAt)<Date.now()&&choice.task.allowLateSubmissions!==true))
@@ -218,8 +223,8 @@ if(button){
       confirmButton.disabled=!allowed;
       if(allowed&&chosen.status.submitted)confirmButton.textContent="Submit new revision";
       if(allowed&&chosen.status.canResubmit===true){notice("Version "+chosen.status.version+" is submitted. You may send an improved version before grading.");return;}
-      if(chosen.status?.status==="reopened"&&Number(chosen.status.revisionDueAt)>Date.now())
-        notice("Revision requested by your teacher. This submission creates a new immutable project version with its issued personalized task.");
+      if(allowed&&chosen.status?.status==="reopened")
+        notice("Your teacher reopened this submission. Send a new version when your changes are ready.");
       else notice(allowed
         ?"Ready to submit: your saved project files, diagrams and database will be frozen as a revision."
         :task.windowStatus==="upcoming"?"This school assessment has not opened yet.":"The school submission window is closed.");
@@ -338,6 +343,10 @@ if(button){
     if(assessment.personalizedTask?.enabled===true){
       const prior=await getDocFromServer(headRef);
       if(prior.exists()&&prior.data().status==="submitted"){
+        const previous=prior.data();
+        if(previous.ownerUid===uid&&previous.studentId===student.id&&previous.assessmentId===assessment.id&&
+           previous.projectId===captured.project.id&&previous.snapshotHash===hash)
+          return {version:previous.revision,status:"submitted",legacy:true,alreadyExisted:true};
         if(assessment.practicalExam===true||assessment.manualOpenRequired===true)
           throw Error("Your teacher must reopen this practical examination before a new submission.");
         const assigned=window.adminervaStudioAssessmentVariant;
