@@ -1,7 +1,7 @@
 /** Presentation-only exam readiness; never authorizes monitoring, pairing, or grading. */
 import {describeAppClient,CLIENT_PROTOCOL} from "./app-compatibility.mjs";
-const id=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
-const validScope=value=>Boolean(value&&id(value.schoolId)&&id(value.offeringId)&&id(value.taskId)&&
+const id=(value,max=128)=>typeof value==="string"&&value.length<=max&&/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value);
+const validScope=value=>Boolean(value&&id(value.schoolId)&&id(value.offeringId,330)&&id(value.taskId)&&
  Number.isSafeInteger(value.sessionEpoch)&&value.sessionEpoch>0);
 const sameScope=(a,b)=>validScope(a)&&validScope(b)&&["schoolId","offeringId","taskId","sessionEpoch"].every(key=>a[key]===b[key]);
 /**

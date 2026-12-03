@@ -12,6 +12,7 @@ const {digestProject,digestSource}=require("./school-studio-projects.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
+const {createExamIntegrityStatusService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
  if(typeof value!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)||
@@ -57,8 +58,10 @@ async function activeOfferingPeople(db,prefix,offeringId){
 }
 
 function createSchoolAssessmentService({db}){
+ const examIntegrityStatus=createExamIntegrityStatusService({db});
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
+  if(input.action==="exam_integrity_status")return examIntegrityStatus({ctx,input});
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);

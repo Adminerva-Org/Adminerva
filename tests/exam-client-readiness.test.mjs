@@ -33,3 +33,8 @@ test("web, preview, mobile and native capability claims never authorize Companio
   assert.equal(status.studioBlocked,false);
  }
 });
+
+test("canonical offering IDs may exceed 128 characters",()=>{
+ const long={...scope,offeringId:"offering-"+ "a".repeat(250)};
+ assert.equal(readiness({session:{...long,open:true},policy:{...long,enabled:true,noticeRevision:"rev-a"},notice:{...long,acknowledged:true,noticeRevision:"rev-a"}}).reason,"browser-foundation-only");
+});

@@ -31,7 +31,7 @@ jobs:
         run: node --test tests/cross-platform-client.test.mjs tests/native-app-updates.test.mjs
 
       - name: Validate inactive Exam Integrity and cross-platform readiness contracts
-        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs
+        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs
 
       - name: Test grading evidence and feedback regressions
         run: |
