@@ -829,18 +829,40 @@ function createSchoolAssessmentService({db}){
      }
     }
    }else{
-    const enrollments=await db.collection(prefix+"enrollments")
-      .where("personId","==",personId).limit(101).get();
-    if(enrollments.size===101)deny("resource-exhausted","Your enrollment history needs pagination.");
-    offered=[...new Set(enrollments.docs.filter(doc=>
-      doc.data().schoolId===ctx.schoolId&&doc.data().status==="active")
-      .map(doc=>doc.data().offeringId))];
+    // Page by document ID so concurrent edits to task titles or deadlines
+    // cannot move records across the cursor. Keep the existing response shape
+    // for all assignment consumers; exact deep links remain independent.
+    const enrollmentQuery=db.collection(prefix+"enrollments")
+      .where("personId","==",personId).orderBy(FieldPath.documentId());
+    const offeringIds=new Set();let cursor=null,scanned=0;
+    for(;;){
+     let query=enrollmentQuery.limit(100);
+     if(cursor)query=query.startAfter(cursor);
+     const page=await query.get();scanned+=page.size;
+     if(scanned>1000)deny("resource-exhausted","Your enrollment history exceeds the current listing capacity. Open the exact assignment or contact support.");
+     for(const doc of page.docs){
+      const enrollment=doc.data();
+      if(enrollment.schoolId!==ctx.schoolId||enrollment.personId!==personId||enrollment.status!=="active")continue;
+      const offeringId=checkId(enrollment.offeringId,"Course offering ID",330);
+      if(doc.id===rowKey(personId,offeringId))offeringIds.add(offeringId);
+     }
+     if(page.size<100)break;
+     cursor=page.docs[page.docs.length-1];
+    }
+    offered=[...offeringIds];scanned=0;
     for(let offset=0;offset<offered.length;offset+=30){
      const ids=offered.slice(offset,offset+30);
-     if(!ids.length)continue;
-     const snap=await tasks.where("offeringId","in",ids).limit(100).get();
-     if(snap.size===100)deny("resource-exhausted","Too many assigned assessments. A paginated class view is required.");
-     pages.push(snap);
+     const base=tasks.where("offeringId","in",ids).orderBy(FieldPath.documentId());
+     cursor=null;
+     for(;;){
+      let query=base.limit(100);
+      if(cursor)query=query.startAfter(cursor);
+      const snap=await query.get();scanned+=snap.size;
+      if(scanned>1000)deny("resource-exhausted","Your assessment catalog exceeds the current listing capacity. Open the exact assignment or contact support.");
+      pages.push(snap);
+      if(snap.size<100)break;
+      cursor=snap.docs[snap.docs.length-1];
+     }
     }
    }
    const results=[];
