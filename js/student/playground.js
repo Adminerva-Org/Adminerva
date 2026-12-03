@@ -1578,12 +1578,12 @@ window.adminervaStudioActiveBinding=()=>{
   const project=projectStudio?.getActiveProject?.();
   return !guestMode&&!practiceMode&&project?{projectId:project.id,assessment:project.assessment||null,policyPending:examPolicyPending}:null;
 };
-window.adminervaStudioSubmissionState=()=>{
+window.adminervaStudioSubmissionState=({persist=true}={})=>{
   if(guestMode||practiceMode)throw Error("Sign in and open a named project. Practice experiments cannot be submitted.");
   if(examPolicyPending||examSessionClosing||examMonitorPaused)throw Error('Assessment access is not verified. Reopen from My Assessments.');
   const project=projectStudio?.getActiveProject();
   if(!project)throw Error("Open an Adminerva Studio project before submitting.");
-  if(!persistWorkspace())throw Error("Your latest edits could not be saved locally. Export a ZIP and check storage before submitting.");
+  if(persist&&!persistWorkspace())throw Error("Your latest edits could not be saved locally. Export a ZIP and check storage before submitting.");
   return {project:projectStudio.getActiveProject(),state:currentState()};
 };
 window.adminervaFlushStudioSubmission=async expectedProjectId=>{
