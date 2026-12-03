@@ -66,6 +66,14 @@
           <div><span>Signed-in email</span><strong id="studentSettingsAccountEmail">—</strong></div>
           <div><span>Sign-in methods</span><strong id="studentSettingsProviders">—</strong></div>
         </dl>
+        <form id="studentPasswordSetup" hidden class="av-settings-card mt-4 space-y-3">
+          <h3 class="font-bold">Add an Adminerva password</h3>
+          <p class="text-sm">Keep your existing login and school records. Confirm your linked account to add a password.</p>
+          <label class="block text-sm font-semibold">New password<input id="studentNewPassword" type="password" autocomplete="new-password" minlength="12" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <label class="block text-sm font-semibold">Confirm password<input id="studentConfirmPassword" type="password" autocomplete="new-password" minlength="12" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <button type="submit" class="av-primary-button">Confirm and add password</button>
+        </form>
+        <p id="studentPasswordStatus" role="status" class="text-sm mt-3"></p>
       </section>
 
       <section id="connected-services" class="av-settings-panel">
@@ -108,7 +116,7 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/student/school-student-settings.mjs?v=81fe3db0a85c"></script>
+<script type="module" src="js/student/school-student-settings.mjs?v=20261203"></script>
 <script type="module" src="js/settings/account-preferences.mjs?v=81fe3db0a85c"></script>
 </body>
 </html>

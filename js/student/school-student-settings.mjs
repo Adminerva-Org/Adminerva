@@ -3,6 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=81fe3db0a85c";
 
+import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentProfile");
 const el=id=>document.getElementById(id);
 let busy=false,epoch=0,profile=null;
@@ -40,6 +41,8 @@ function renderAccount(){
   el("studentSettingsAccountBadge").textContent=user?.emailVerified===false?"Email verification needed":"Verified sign-in";
   el("studentSettingsAccountBadge").className="av-settings-role-chip";
   el("studentSettingsAccountBadge").dataset.primary=String(user?.emailVerified!==false);
+  const ids=(user?.providerData||[]).map(item=>item.providerId);
+  el("studentPasswordSetup").hidden=!(user?.emailVerified&&user.email&&!ids.includes("password")&&ids.some(id=>id==="google.com"||id==="github.com"));
   renderGithub();
 }
 function renderGithub(){
@@ -154,6 +157,30 @@ async function clearRepository(item){
   }catch(error){say(error?.message||"Repository configuration was not cleared.",true);}
   finally{setBusy(false);}
 }
+el("studentPasswordSetup").addEventListener("submit",async event=>{
+  event.preventDefault();if(busy)return;
+  const user=auth.currentUser,uid=user?.uid,email=user?.email,providers=(user?.providerData||[]).map(item=>item.providerId);
+  const status=el("studentPasswordStatus"),password=el("studentNewPassword").value,confirmation=el("studentConfirmPassword").value;
+  el("studentNewPassword").value="";el("studentConfirmPassword").value="";
+  if(!uid||!email||!user.emailVerified||providers.includes("password")){status.textContent="Reload your verified account before adding a password.";return;}
+  if(password!==confirmation||password.length<12){status.textContent="Use matching passwords of at least 12 characters.";return;}
+  const provider=providers.includes("google.com")?new GoogleAuthProvider():providers.includes("github.com")?new GithubAuthProvider():null;
+  if(!provider){status.textContent="A supported existing sign-in method is required.";return;}
+  setBusy(true);status.textContent="Confirm your existing account in the sign-in window…";
+  try{
+    const verified=await reauthenticateWithPopup(user,provider);
+    if(verified.user.uid!==uid||auth.currentUser?.uid!==uid||user.email!==email||!user.emailVerified)throw Error("Account changed");
+    const result=await linkWithCredential(user,EmailAuthProvider.credential(email,password));
+    if(result.user.uid!==uid||auth.currentUser?.uid!==uid)throw Error("Account changed");
+    await reload(user);
+    if(auth.currentUser?.uid!==uid||!user.emailVerified)throw Error("Account needs verification");
+    status.textContent="Password added to your existing account. You can now use email and password to sign in.";
+  }catch(error){
+    status.textContent=error.code==="auth/operation-not-allowed"?"Password sign-in is not enabled yet. Keep using your existing login."
+      :error.code==="auth/credential-already-in-use"||error.code==="auth/email-already-in-use"?"This email needs account reconciliation. Contact your school; no accounts will be merged here."
+      :"Password setup could not be confirmed. Check your sign-in methods, or retry using your existing account.";
+  }finally{renderAccount();setBusy(false);}
+});
 el("studentSettingsGithubConnect")?.addEventListener("click",()=>void connectGithub());
 document.addEventListener("adminerva:github-session",()=>{renderAccount();render();});
 
