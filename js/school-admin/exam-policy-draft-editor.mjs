@@ -1,0 +1,55 @@
+/** Lazy, school-scoped draft editor. No activation, consent or monitoring operations. */
+export function createExamPolicyDraftEditor({panel,form,status,reload,call,confirmDiscard=()=>globalThis.confirm("Discard the unsaved examination policy draft?")}){
+ const notice=form.elements.notice,retention=form.elements.retentionDays,save=form.querySelector('[type="submit"]');
+ let schoolId=null,revision=null,generation=0,busy=false,dirty=false;
+ const say=message=>{status.textContent=message;};
+ function controls(){
+  notice.disabled=retention.disabled=save.disabled=busy||revision===null;
+  reload.disabled=busy;
+ }
+ function reset(){
+  generation++;schoolId=null;revision=null;busy=false;dirty=false;panel.open=false;panel.hidden=true;
+  form.reset();say("Open to load the draft.");controls();
+ }
+ function show(id){
+  if(schoolId===id)return;
+  reset();schoolId=id;panel.hidden=false;
+ }
+ function canDiscard(){return !dirty||confirmDiscard();}
+ async function load(){
+  if(!schoolId||busy||!canDiscard())return;
+  const turn=++generation,scope=schoolId;busy=true;controls();say("Loading draft…");
+  try{
+   const data=await call("exam_policy_draft_get");
+   if(turn!==generation||scope!==schoolId)return;
+   if(data?.schoolId!==scope||data.enabled!==false||data.status!=="draft"||!Number.isSafeInteger(data.revision)||data.revision<0)
+    throw Error("The school policy draft could not be verified.");
+   revision=data.revision;notice.value=data.notice||"";retention.value=String(data.retentionDays||7);dirty=false;
+   say(revision?"Draft revision "+revision+" · monitoring off":"No draft saved · monitoring off");
+  }catch(error){
+   if(turn===generation){revision=null;say(error?.message||"Draft unavailable. Reload to retry.");}
+  }finally{if(turn===generation){busy=false;controls();}}
+ }
+ panel.addEventListener("toggle",()=>{if(panel.open&&schoolId&&revision===null&&!busy)void load();});
+ reload.addEventListener("click",()=>void load());
+ form.addEventListener("input",()=>{dirty=true;});
+ form.addEventListener("submit",event=>{
+  event.preventDefault();
+  if(busy||revision===null||!schoolId||!form.reportValidity())return;
+  const turn=++generation,scope=schoolId,payload={notice:notice.value,retentionDays:Number(retention.value),expectedRevision:revision};
+  busy=true;controls();say("Saving draft…");
+  void (async()=>{
+   try{
+    const data=await call("exam_policy_draft_save",payload);
+    if(turn!==generation||scope!==schoolId)return;
+    if(data?.schoolId!==scope||data.enabled!==false||data.status!=="draft"||data.revision!==payload.expectedRevision+1)
+     throw Error("Save could not be confirmed. Reload before editing again.");
+    revision=data.revision;notice.value=data.notice;retention.value=String(data.retentionDays);dirty=false;
+    say("Draft saved · revision "+revision+" · monitoring off");
+   }catch(error){if(turn===generation)say((error?.message||"Draft not saved.")+" Your edits are retained.");}
+   finally{if(turn===generation){busy=false;controls();}}
+  })();
+ });
+ controls();
+ return {show,reset,canDiscard,get busy(){return busy;}};
+}

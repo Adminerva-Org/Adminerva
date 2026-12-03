@@ -520,7 +520,7 @@ function refreshExamControls(){
     document.getElementById("studioExamNotice").textContent=pending
       ?"Checking this assessment. Code import and clipboard actions are temporarily restricted."
       :practical
-        ?"Practical exam restrictions are active. Code copying/pasting, imports, previous versions and AI helper are disabled. This is not a proctored exam."
+        ?"Practical exam restrictions are active. Code copying/pasting, imports, previous versions and AI helper are disabled. No Exam Integrity observation or Companion monitoring is active."
         :"This assessment does not use practical-exam restrictions.";
   }
   if(indicator){
@@ -536,7 +536,7 @@ function refreshExamControls(){
   if(indicatorTitle)indicatorTitle.textContent=pending?"Checking exam restrictions…":"Exam restrictions active";
   if(indicatorText)indicatorText.textContent=pending
     ?"Adminerva is checking this assessment. Imports, clipboard actions, previous versions and AI help stay temporarily restricted until the check completes."
-    :"Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam. This limits transfer tools but does not make the assessment proctored.";
+    :"Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam. These are editor restrictions only. Exam Integrity observation and Companion monitoring are off; no screen or application capture is active.";
   if(assessmentTab){
     if(active)assessmentTab.dataset.examState=pending?"pending":"active";
     else delete assessmentTab.dataset.examState;

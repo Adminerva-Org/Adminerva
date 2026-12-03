@@ -38,3 +38,9 @@ test("canonical offering IDs may exceed 128 characters",()=>{
  const long={...scope,offeringId:"offering-"+ "a".repeat(250)};
  assert.equal(readiness({session:{...long,open:true},policy:{...long,enabled:true,noticeRevision:"rev-a"},notice:{...long,acknowledged:true,noticeRevision:"rev-a"}}).reason,"browser-foundation-only");
 });
+
+test("restricted pilot capability claims are not released Companion authority",()=>{
+ const client={...desktop,channel:"restricted-pilot"};
+ assert.equal(readiness({...ready,client}).reason,"preview-or-unreleased-client");
+ assert.equal(readiness({...ready,client}).monitoringActive,false);
+});

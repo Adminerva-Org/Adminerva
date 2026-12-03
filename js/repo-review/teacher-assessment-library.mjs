@@ -529,6 +529,24 @@ function deploymentClassRow(task){
     " · Revision "+(task.revision||1)+
     (handedOver?" · Review responsibility transferred; blueprint ownership retained.":"");
   more.append(extra,context);
+  if(lifecycle==="active"&&task.published&&task.manualOpenRequired&&task.submissionSource==="studio"){
+    const readiness=document.createElement("p");readiness.className="tl-muted";readiness.setAttribute("role","status");
+    const check=actionButton("Check integrity readiness",async()=>{
+      if(check.disabled)return;
+      check.disabled=true;readiness.textContent="Checking current class session…";
+      try{
+        const result=await performScoped(scopedAssessmentApi,"exam_integrity_status",{
+          taskId:task.taskId,offeringId:task.offeringId,examRole:"teacher"
+        });
+        if(!row.isConnected)return;
+        if(result?.session?.taskId!==task.taskId||result.session.offeringId!==task.offeringId||result.monitoringActive!==false)
+          throw Error("Integrity readiness could not be verified.");
+        readiness.textContent=(result.session.open?"Open session "+result.session.sessionEpoch:"No open session")+" · Monitoring and Companion off.";
+      }catch(error){if(row.isConnected)readiness.textContent="Integrity readiness unavailable. Exam controls and saving are unchanged.";}
+      finally{check.disabled=false;}
+    },true);
+    extra.append(check);more.append(readiness);
+  }
   row.append(main,more);return row;
 }
 function renderDeployedTasks(){
