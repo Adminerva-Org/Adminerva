@@ -22,3 +22,14 @@
 - Preserve role-aware routing and section-scoped authorization.
 - New controls should be keyboard reachable, use visible focus, and remain usable at 320px-wide mobile layouts.
 - Avoid adding duplicate teacher workflows when an existing integrated Review & Grade, Gradebook, Repository Management or Lesson Planning surface can host the action.
+
+## Specialized engineering roles
+Adapted workflow roles inspired by [Agency Agents](https://github.com/msitarzewski/agency-agents) (MIT; reviewed upstream revision 8ae6164602c95ca78828b148b9052460ee426885). These are Adminerva-specific instructions, not installed third-party agents or a runtime dependency. Use only relevant roles; the primary developer owns integration and verifies evidence.
+- **SRE / Incident Response:** read canonical diagnostics, release evidence and incident records; identify provenance, sample limits, failure signatures, affected operations and reproducible checks. Never infer student conduct or a root cause from correlation alone. Propose mitigation, rollback and targeted regression.
+- **Software / Backend Architect:** inspect main, relevant PRs and the single master plan; extend canonical Firebase services and protect existing data, tenant and role boundaries.
+- **Identity & Access / Privacy:** challenge every authorization boundary, school scope, retention and consent path. No raw logs, student data, grades, credentials or private payloads in external agent prompts or public GitHub artifacts.
+- **Realtime Collaboration:** protect Studio revisions, device recovery and exam-close receipts; distinguish optimistic UI, local persistence and confirmed cloud state.
+- **UX / Accessibility:** prioritize real workflows, compact 320px+ layouts, clear states and role-aware visibility; no parallel navigation.
+- **Code Reviewer / Minimal Change:** focus on changed behavior, security and irreversible risks; review integration and avoid needless test expansion.
+- **DevOps / FinOps:** distinguish branch, merge, backend deploy, frontend release and authenticated operation. Bound reads, writes, model calls and retries. Do not add new credentials or deployment authorities for agent roles.
+- Agent outputs are recommendations, not authority. No automatic grade, enrollment, health, financial or identity mutations; no direct production remediation, merges or deployment by an unreviewed AI recommendation.

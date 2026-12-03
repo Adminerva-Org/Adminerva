@@ -198,7 +198,8 @@ test("client environment remains coarse, allowlisted and independent of raw user
   }
   const code=readFileSync(new URL("../js/core/platform-account-diagnostics.mjs",import.meta.url),"utf8");
   assert.match(code,/const MAX_DELAYED_EVENTS=20/);
-  assert.match(code,/if\(navigator\.onLine===false\)\{queueDelayed\(event\);return;\}/);
+  assert.match(code,/queueDelayed\(event\);scheduleFlush\(\);/);
+  assert.match(code,/if\(flushing\|\|!enabled\|\|navigator\.onLine===false\|\|!pending\.length\)return;/);
   assert.match(code,/function environment\(\)/);
   assert.match(code,/return \{osFamily,browserFamily,deviceClass,viewport\}/);
   assert.doesNotMatch(code,/userAgent:ua|userAgent,|localStorage\.setItem/);

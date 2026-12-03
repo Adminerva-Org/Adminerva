@@ -21,6 +21,17 @@
           <th class="text-left p-2">All 30-day events</th><th class="text-left p-2">Sample coverage</th><th class="text-left p-2">Sampled accounts</th><th class="text-left p-2">Sampled sessions</th><th class="text-left p-2">Sampled projects</th><th class="text-left p-2">Editor bursts</th><th class="text-left p-2">Editor changes</th><th class="text-left p-2">Runs</th><th class="text-left p-2">Cloud saves</th>
         </tr></thead><tbody id="pilot-research-rows"></tbody></table></div>
         <div id="pilot-research-breakdowns" class="space-y-2" aria-label="Detailed sampled Studio research breakdowns"></div>
+        <section class="border rounded p-3 space-y-3">
+          <h3 class="font-bold">Classroom study · evidence coverage</h3>
+          <p class="text-sm">Check the configured invitation cohort against existing Studio test-account observations. This does not confirm study consent or measure learning outcomes.</p>
+          <form id="research-coverage-form" class="grid gap-2 sm:grid-cols-2">
+            <label class="text-sm font-semibold">School<select id="research-coverage-school" required class="w-full border rounded p-2"><option value="">Refresh research aggregates first</option></select></label>
+            <label class="text-sm font-semibold">Investigation reason<input id="research-coverage-reason" required minlength="12" maxlength="200" class="w-full border rounded p-2" placeholder="Check study evidence availability"></label>
+            <button id="research-coverage-run" disabled type="submit" class="border rounded p-2 font-semibold">Check coverage</button>
+          </form>
+          <p id="research-coverage-status" role="status" class="text-sm"></p>
+          <div id="research-coverage-result" class="space-y-2"></div>
+        </section>
       </section>
     <div id="operations" hidden class="space-y-6 av-operations-dashboard">
       <button id="refresh-analytics" class="bg-cyan-800 text-white p-3 rounded">Refresh monitoring</button>
@@ -39,4 +50,4 @@
   </main>
   <script defer src="js/core/release-footer.js?v=81fe3db0a85c"></script>
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script><script src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script><script type="module" src="js/analytics/admin-analytics.mjs?v=e9b95b055852"></script>
-<script type="module" src="js/analytics/platform-pilot-research.mjs?v=20261124-pilot-health-1"></script><script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script><script type="module" src="js/core/platform-admin-workflow.mjs?v=20261124-platform-logs-1"></script></body></html>
+<script type="module" src="js/analytics/platform-pilot-research.mjs?v=20261203-coverage"></script><script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script><script type="module" src="js/core/platform-admin-workflow.mjs?v=20261124-platform-logs-1"></script></body></html>

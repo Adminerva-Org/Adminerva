@@ -10,7 +10,36 @@ const details=document.getElementById("pilot-research-breakdowns");
 const legacy=document.getElementById("pilot-research-legacy");
 const button=document.getElementById("pilot-research-refresh");
 const exportButton=document.getElementById("pilot-research-export");
-let generation=0,loading=false,overview=null;
+let generation=0,loading=false,overview=null,coverageTurn=0,coverageBusy=false;
+const coverageSchool=document.getElementById("research-coverage-school"),coverageReason=document.getElementById("research-coverage-reason"),coverageRun=document.getElementById("research-coverage-run"),coverageStatus=document.getElementById("research-coverage-status"),coverageResult=document.getElementById("research-coverage-result");
+function invalidateCoverage(){
+  ++coverageTurn;coverageBusy=false;coverageResult.replaceChildren();coverageStatus.textContent="";
+  coverageRun.disabled=!overview||!coverageSchool.value;
+}
+function coverageText(label,row){
+  const card=document.createElement("p");card.className="border rounded p-3 text-sm";
+  card.textContent=label+" · "+row.rosterPeople+" current roster people · "+row.linkedActiveAccounts+" linked active accounts · "+row.designatedEnabled+" enabled designated accounts · "+row.designatedOptedOut+" designated opted out · "+row.designatedObservedInSample+" eligible accounts observed in the sample";
+  return card;
+}
+async function checkCoverage(event){
+  event.preventDefault();if(coverageBusy||!overview||!auth.currentUser||!coverageSchool.value)return;
+  const uid=auth.currentUser.uid,turn=++coverageTurn,schoolId=coverageSchool.value,reason=coverageReason.value.trim();
+  coverageBusy=true;coverageRun.disabled=true;coverageResult.replaceChildren();coverageStatus.textContent="Checking current invitation and evidence availability…";
+  try{
+    const result=(await endpoint({action:"research_coverage",schoolId,reason})).data;
+    if(turn!==coverageTurn||auth.currentUser?.uid!==uid||coverageSchool.value!==schoolId||coverageReason.value.trim()!==reason)return;
+    if(result.state==="not_configured"){coverageStatus.textContent="No authorized study invitation is configured for this school.";return;}
+    if(result.state!=="available"||result.schoolId!==schoolId)throw Error("Invalid coverage result");
+    coverageStatus.textContent="30-day school-level sample: "+result.sampleEvents+" events"+(result.sampleTruncated?" (capped; incomplete)":" (not capped)")+". No observation is not proof of inactivity.";
+    coverageResult.append(coverageText("Unique cohort total",result.cohort));
+    for(const row of result.offerings||[])coverageResult.append(coverageText(row.label+(row.active?"":" (inactive offering)"),row));
+    const note=document.createElement("p");note.className="text-sm";note.textContent=result.note;coverageResult.append(note);
+  }catch(error){if(turn===coverageTurn)coverageStatus.textContent="Coverage unavailable: check school access, deployment or audit limits. Do not interpret this as zero.";}
+  finally{if(turn===coverageTurn){coverageBusy=false;coverageRun.disabled=!coverageSchool.value||!overview;}}
+}
+document.getElementById("research-coverage-form").addEventListener("submit",checkCoverage);
+coverageSchool.addEventListener("change",invalidateCoverage);
+coverageReason.addEventListener("input",invalidateCoverage);
 const outcomes=["success","compile_error","runtime_error","cancelled","unknown"];
 const eventTypes=["project_open","editor_activity","run_finished","cloud_saved"];
 const columns=[
@@ -86,7 +115,7 @@ async function refresh(){
   if(loading||!auth.currentUser)return;
   const actor=auth.currentUser.uid,epoch=++generation;
   loading=true;button.disabled=true;exportButton.disabled=true;
-  overview=null;rows.replaceChildren();details.replaceChildren();
+  overview=null;invalidateCoverage();coverageSchool.replaceChildren(new Option("Select school",""));rows.replaceChildren();details.replaceChildren();
   status.textContent="Loading platform totals and pilot research coverage…";
   try{
     const response=(await endpoint({action:"overview"})).data;
@@ -105,6 +134,8 @@ async function refresh(){
       details.appendChild(breakdown(school));
     }
     overview=response;exportButton.disabled=false;
+    for(const school of schools.filter(row=>["active","pilot"].includes(row.schoolState)))coverageSchool.add(new Option(school.schoolName||school.schoolId,school.schoolId));
+    coverageRun.disabled=!coverageSchool.value;
     status.textContent=schools.length
       ? "Loaded "+schools.length+" schools. The 30-day event totals are exact; process breakdowns and observed accounts/sessions are recent samples capped at 500 events per school. Coverage shows how representative that sample is by event count, not by learner. Historical legacy and V4 totals may overlap. No code, identities or raw grades are exported."
       : "No active, pilot or draft schools are available in the bounded overview.";
@@ -120,7 +151,7 @@ async function refresh(){
 button?.addEventListener("click",()=>void refresh());
 exportButton?.addEventListener("click",exportAggregates);
 onAuthStateChanged(auth,()=>{
-  generation++;loading=false;overview=null;
+  generation++;loading=false;overview=null;invalidateCoverage();coverageSchool.replaceChildren(new Option("Select school",""));coverageReason.value="";
   if(button)button.disabled=false;
   if(exportButton)exportButton.disabled=true;
   rows?.replaceChildren();details?.replaceChildren();

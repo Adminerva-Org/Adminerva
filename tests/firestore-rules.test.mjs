@@ -1165,3 +1165,13 @@ test("Agency tasks, revisions and control are server-only for every browser iden
  await env.withSecurityRulesDisabled(async c=>{for(const p of paths)await setDoc(doc(c.firestore(),...p),{revision:1});});
  for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const p of paths){const ref=doc(db,...p);await assertFails(getDoc(ref));await assertFails(setDoc(ref,{revision:2}));await assertFails(deleteDoc(ref));}
 });
+
+
+test("operations incidents, audit and probe state are backend-only, including legacy administrators",async()=>{
+ const paths=[["platform_operations","latest_probe"],["platform_operations_incidents","incident"],["platform_operations_incidents","incident","history","change"],["platform_operations_audit","entry"]];
+ await env.withSecurityRulesDisabled(async ctx=>Promise.all(paths.map(parts=>setDoc(doc(ctx.firestore(),...parts),{state:"recorded"}))));
+ for(const database of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const parts of paths){
+   const target=doc(database,...parts);
+   await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
+ }
+});
