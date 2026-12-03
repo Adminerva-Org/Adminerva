@@ -204,3 +204,15 @@ test("exact receipt recovery is read-only, including after exam closure or gradi
  const corrupt=harness();corrupt.records.get("schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT)+"/versions/1").schoolId="other-school";
  await assert.rejects(corrupt(receipt),/receipt could not be verified/);
 });
+
+
+test("stale inspected version cannot create another Studio revision",async()=>{
+ const service=harness({exam:false}),path="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT);
+ await assert.rejects(service({data:{...submitRequest.data,expectedVersion:0}}),/Another submission version/);
+ assert.equal(service.records.get(path).currentVersion,1);
+ assert.equal((await service({data:{...submitRequest.data,expectedVersion:1}})).version,2);
+ assert.equal((await service({data:{...submitRequest.data,expectedVersion:1}})).alreadyExisted,true);
+ const empty=harness({exam:false,missing:true});
+ await assert.rejects(empty({data:{...submitRequest.data,expectedVersion:1}}),/history changed/);
+ assert.equal(empty.records.has(path),false);
+});
