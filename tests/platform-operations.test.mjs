@@ -22,12 +22,11 @@ function fixture(){
 test("operations reads use the canonical reason-audited queries and reject non-platform accounts",async()=>{
  const {api,reads}=fixture();
  await assert.rejects(api(request("overview",{},"teacher")),/System Administrator/);
- await assert.rejects(api(request("overview",{reason:"short"})),/Investigation reason/);
  assert.equal(reads.length,0);
- const result=await api(request("overview"));
+ const result=await api(request("overview",{reason:undefined}));
  assert.equal(result.incidents.length,0);
  assert.deepEqual(reads.map(r=>r.data.action),["global_impact","global_trends"]);
- assert.ok(reads.every(r=>r.data.reason===REASON&&r.auth.uid==="owner"));
+ assert.ok(reads.every(r=>r.data.reason==="Routine platform operations review"&&r.auth.uid==="owner"));
 });
 test("pattern incidents use server evidence, deduplicate, revision-check and retain history",async()=>{
  const {api,docs}=fixture();
@@ -135,3 +134,5 @@ test("compiler health requires a real matching synthetic result; upstream reject
  assert.equal(good.state,"healthy");assert.match(JSON.parse(requests[0].options.body).source_code,/System.out.println\(42\)/);assert.equal(requests.length,2);
  assert.doesNotMatch(JSON.stringify(good),/synthetic.*token|public class Main/);
 });
+
+test("routine incident acknowledgement needs no typed note, but resolution remains justified",async()=>{const {api}=fixture();const row=(await api(request("create_incident",{title:"Service failure",description:"Repeated service outage.",severity:"high"}))).incident;const ack=await api(request("change_incident",{incidentId:row.id,revision:1,transition:"acknowledge"}));assert.equal(ack.incident.status,"acknowledged");await assert.rejects(api(request("change_incident",{incidentId:row.id,revision:2,transition:"resolve"})),/Resolution or reopening note/);});

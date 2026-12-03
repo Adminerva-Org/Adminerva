@@ -25,7 +25,7 @@ test("archived assessment blueprints are owner-private and indexed",()=>{
     item.fields?.[1]?.fieldPath==="status"));
 });
 
-test("restore keeps the same blueprint identity and requires school owner, revision, and reason",()=>{
+test("restore keeps the same blueprint identity and requires school owner and revision with automatic audit context",()=>{
   const start=backend.indexOf('if(action==="restore")'),end=backend.indexOf('if(action==="share")',start);
   assert.ok(start>0&&end>start);
   const restore=backend.slice(start,end);
@@ -34,7 +34,9 @@ test("restore keeps the same blueprint identity and requires school owner, revis
   assert.match(restore,/original\.data\(\)\.ownerUid!==ctx\.uid/);
   assert.match(restore,/data\.status!=="archived"/);
   assert.match(restore,/contentRevision\)\|\|1\)!==expectedRevision/);
-  assert.match(restore,/reason\.length<12/);
+  assert.match(restore,/Private draft blueprint restored/);
+  assert.match(restore,/cleanText\(input\.reason\?\?"",500,"Optional restore note"\)/);
+  assert.doesNotMatch(restore,/reason\.length<12/);
   assert.match(restore,/status:"draft",visibility:"private",sharedWithUids:\[\]/);
   assert.match(restore,/aclRevision:\(Number\(data\.aclRevision\)\|\|1\)\+1/);
   assert.match(restore,/action:"restore",reason,previousVisibility/);
@@ -53,18 +55,18 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261123-exam-finalize1/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261203-routine-actions/);
 });
 
-test("blueprint archival requires a reason and retains original history",()=>{
+test("blueprint archival automatically audits the action and retains original history",()=>{
   const start=backend.indexOf('if(action==="update" || action==="archive")');
   const end=backend.indexOf('if(action==="restore")',start);
   assert.ok(start>0&&end>start);
   const archive=backend.slice(start,end);
-  assert.match(archive,/Archive reason/);
-  assert.match(archive,/legacyArchive=action==="archive"&&input.reason===undefined/);
-  assert.match(archive,/reasonSource:legacyArchive\?"legacy_client":"teacher_supplied"/);
-  assert.match(archive,/reason.length<12/);
+  assert.match(archive,/Private draft blueprint archived/);
+  assert.match(archive,/reasonSource:suppliedReason&&suppliedReason!=="Private draft blueprint archived"\?"teacher_supplied":"automatic_action"/);
+  assert.match(archive,/cleanText\(input\.reason\?\?"",500,"Optional archive note"\)/);
+  assert.doesNotMatch(archive,/reason.length<12/);
   assert.match(archive,/archivedByUid:ctx.uid,archivedAt:now,archiveReason:reason/);
   assert.match(archive,/action,contentRevision:expectedRevision\+1/);
   assert.doesNotMatch(archive,/tx.delete\(/);

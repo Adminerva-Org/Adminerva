@@ -11,7 +11,7 @@ const legacy=document.getElementById("pilot-research-legacy");
 const button=document.getElementById("pilot-research-refresh");
 const exportButton=document.getElementById("pilot-research-export");
 let generation=0,loading=false,overview=null,coverageTurn=0,coverageBusy=false,coverageReport=null;
-const coverageSchool=document.getElementById("research-coverage-school"),coverageReason=document.getElementById("research-coverage-reason"),coverageRun=document.getElementById("research-coverage-run"),coverageStatus=document.getElementById("research-coverage-status"),coverageResult=document.getElementById("research-coverage-result");
+const coverageSchool=document.getElementById("research-coverage-school"),coverageRun=document.getElementById("research-coverage-run"),coverageStatus=document.getElementById("research-coverage-status"),coverageResult=document.getElementById("research-coverage-result");
 const coverageExport=document.getElementById("research-coverage-export");
 function invalidateCoverage(){
   coverageReport=null;coverageExport.disabled=true;
@@ -34,11 +34,11 @@ function coverageText(label,row){
 }
 async function checkCoverage(event){
   event.preventDefault();if(coverageBusy||!overview||!auth.currentUser||!coverageSchool.value)return;
-  const uid=auth.currentUser.uid,turn=++coverageTurn,schoolId=coverageSchool.value,reason=coverageReason.value.trim();
+  const uid=auth.currentUser.uid,turn=++coverageTurn,schoolId=coverageSchool.value,reason="Routine cohort evidence availability review";
   coverageBusy=true;coverageRun.disabled=true;coverageReport=null;coverageExport.disabled=true;coverageResult.replaceChildren();coverageStatus.textContent="Checking current invitation and evidence availability…";
   try{
     const result=(await endpoint({action:"research_coverage",schoolId,reason})).data;
-    if(turn!==coverageTurn||auth.currentUser?.uid!==uid||coverageSchool.value!==schoolId||coverageReason.value.trim()!==reason)return;
+    if(turn!==coverageTurn||auth.currentUser?.uid!==uid||coverageSchool.value!==schoolId)return;
     if(result.state==="not_configured"){coverageStatus.textContent="No authorized study invitation is configured for this school.";return;}
     if(result.state!=="available"||result.schoolId!==schoolId)throw Error("Invalid coverage result");
     coverageStatus.textContent="Current cohort and canonical record availability. Platform diagnostic availability uses a 30-day window; no observation is not proof of inactivity.";
@@ -63,7 +63,7 @@ coverageExport.addEventListener("click",()=>{
 });
 document.getElementById("research-coverage-form").addEventListener("submit",checkCoverage);
 coverageSchool.addEventListener("change",invalidateCoverage);
-coverageReason.addEventListener("input",invalidateCoverage);
+
 const outcomes=["success","compile_error","runtime_error","cancelled","unknown"];
 const eventTypes=["project_open","editor_activity","run_finished","cloud_saved"];
 const columns=[
@@ -175,7 +175,7 @@ async function refresh(){
 button?.addEventListener("click",()=>void refresh());
 exportButton?.addEventListener("click",exportAggregates);
 onAuthStateChanged(auth,()=>{
-  generation++;loading=false;overview=null;invalidateCoverage();coverageSchool.replaceChildren(new Option("Select school",""));coverageReason.value="";
+  generation++;loading=false;overview=null;invalidateCoverage();coverageSchool.replaceChildren(new Option("Select school",""));
   if(button)button.disabled=false;
   if(exportButton)exportButton.disabled=true;
   rows?.replaceChildren();details?.replaceChildren();
