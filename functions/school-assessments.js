@@ -13,6 +13,15 @@ const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
+function deploymentAuditReason(value,action,{accessChanged=false}={}){
+ if(value!=null&&typeof value!=="string")deny("invalid-argument","The optional audit note must be text.");
+ const note=(value||"").trim();
+ if(note.length>1000)deny("invalid-argument","The audit note cannot exceed 1,000 characters.");
+ if((action==="cancel"||accessChanged)&&note.length<12)
+  deny("invalid-argument",action==="cancel"?"Explain the assessment cancellation in at least 12 characters.":"Explain the teacher-controlled access policy change in at least 12 characters.");
+ const automatic={update_settings:"Assessment deployment settings updated",close:"Assessment closed",reopen:"Assessment reopened",archive:"Assessment archived",restore_archive:"Archived assessment restored"};
+ return note||automatic[action]||"Assessment lifecycle updated";
+}
 function timestamp(value,label){
  if(typeof value!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)||
    !/(Z|[+-]\d\d:\d\d)$/.test(value))deny("invalid-argument",label+" must include a timezone.");
@@ -511,14 +520,11 @@ function createSchoolAssessmentService({db}){
     deny("permission-denied","Only an authorized teacher may update assessment deployment settings.");
    const taskId=checkId(input.taskId,"Assessment task",128),
     taskRef=tasks.doc(taskId),expectedRevision=Number(input.expectedRevision),
-    reason=String(input.reason||"").trim(),
     start=timestamp(input.opensAt,"Opening time"),end=timestamp(input.dueAt,"Deadline"),
     allowLateSubmissions=input.allowLateSubmissions===true,
     manualOpenRequired=input.manualOpenRequired===true;
    if(!Number.isInteger(expectedRevision)||expectedRevision<1)
     deny("invalid-argument","The current assessment revision is required.");
-   if(reason.length<12||reason.length>1000)
-    deny("invalid-argument","Explain the deployment change in 12–1,000 characters.");
    if(end.toMillis()<=start.toMillis())
     deny("invalid-argument","The deadline must follow the opening time.");
    const auditRef=db.collection(prefix+"assessment_audit").doc();
@@ -552,6 +558,7 @@ function createSchoolAssessmentService({db}){
        (data.manualAccessState==="open"||Date.now()<(data.manualCloseGraceUntil?.toMillis?.()||0)))
       deny("failed-precondition","Close the current exam session and allow its final saves to finish before disabling manual opening.");
     const accessChanged=(data.manualOpenRequired===true)!==manualOpenRequired;
+    const reason=deploymentAuditReason(input.reason,"update_settings",{accessChanged});
     const now=FieldValue.serverTimestamp(),nextRevision=revision+1;
     tx.update(taskRef,{opensAt:start,dueAt:end,allowLateSubmissions,manualOpenRequired,
       ...(accessChanged?{manualAccessState:manualOpenRequired?"waiting":"scheduled"}:{}),
@@ -574,10 +581,8 @@ function createSchoolAssessmentService({db}){
    if(!ctx.roles.includes("teacher"))
     deny("permission-denied","Only an authorized teacher may change an assessment lifecycle.");
    const taskId=checkId(input.taskId,"Assessment task",128),
-    taskRef=tasks.doc(taskId),reason=String(input.reason||"").trim(),
+    taskRef=tasks.doc(taskId),reason=deploymentAuditReason(input.reason,input.action),
     expectedRevision=Number(input.expectedRevision);
-   if(reason.length<12||reason.length>1000)
-    deny("invalid-argument","Explain the assessment lifecycle change in 12–1,000 characters.");
    if(!Number.isInteger(expectedRevision)||expectedRevision<1)
     deny("invalid-argument","The current assessment revision is required.");
    let newDueAt=null;
@@ -861,4 +866,4 @@ function createSchoolAssessmentService({db}){
   deny("invalid-argument","Unknown school assessment operation.");
  };
 }
-module.exports={createSchoolAssessmentService,timestamp,activeOfferingPeople};
+module.exports={createSchoolAssessmentService,timestamp,activeOfferingPeople,deploymentAuditReason};
