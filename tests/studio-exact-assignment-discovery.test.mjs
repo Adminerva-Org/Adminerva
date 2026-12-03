@@ -30,23 +30,40 @@ function harness({enrolled=true,examClosed=false,inactive=false,duplicate=false,
  set(projectPath(uid,"wrong-school"),{...project(uid),schoolId:"foreign"});
  if(duplicate)set(projectPath(uid,"old-project"),project(uid));
  const doc=path=>({path,id:path.split("/").at(-1),async get(){return {id:path.split("/").at(-1),exists:records.has(path),data:()=>records.get(path)};}});
- const db={doc,collection:path=>({
-   doc:id=>doc(path+"/"+id),
-   where(field,op,value){
-    queries.push({path,field,op,value});
-    let cap=Infinity;
-    const query={select(){return query;},limit(n){cap=n;return query;},async get(){
-      const rows=[...records].filter(([key,data])=>key.startsWith(path+"/")&&key.slice(path.length+1).indexOf("/")<0&&
-        field.split(".").reduce((v,k)=>v?.[k],data)===value).slice(0,cap);
-      return {size:rows.length,docs:rows.map(([key,data])=>({id:key.split("/").at(-1),data:()=>data}))};
-    }};
+ function collection(path){
+   const makeQuery=(field=null,op=null,value=null)=>{
+    let cap=Infinity,cursor=null,ordered=false,fields=null;
+    const query={
+      select(...names){fields=names;return query;},
+      orderBy(){ordered=true;return query;},
+      limit(n){cap=n;return query;},
+      startAfter(doc){cursor=doc.id;return query;},
+      async get(){
+       let rows=[...records].filter(([key,data])=>{
+        if(!key.startsWith(path+"/")||key.slice(path.length+1).includes("/"))return false;
+        if(!field)return true;
+        const actual=field.split(".").reduce((v,k)=>v?.[k],data);
+        return op==="in"?value.includes(actual):actual===value;
+       });
+       const id=key=>key.split("/").at(-1);
+       if(ordered)rows.sort(([a],[b])=>id(a)<id(b)?-1:id(a)>id(b)?1:0);
+       if(cursor!==null)rows=rows.filter(([key])=>id(key)>cursor);
+       rows=rows.slice(0,cap);
+       return {size:rows.length,docs:rows.map(([key,data])=>({id:id(key),data:()=>fields?Object.fromEntries([...new Set(fields.map(k=>k.split(".")[0]))].filter(k=>k in data).map(k=>[k,data[k]])):data}))};
+      }
+    };
     return query;
-   }
- })};
+   };
+   return {doc:id=>doc(path+"/"+id),select:(...fields)=>makeQuery().select(...fields),where(field,op,value){
+    queries.push({path,field,op,value});
+    return makeQuery(field,op,value);
+   }};
+ }
+ const db={doc,collection};
  class AccessError extends Error{constructor(code,message){super(message);this.code=code;}}
  const mockedRequire=name=>{
    if(name==="node:crypto")return {createHash};
-   if(name==="firebase-admin/firestore")return {};
+   if(name==="firebase-admin/firestore")return {FieldPath:{documentId:()=> "__name__"}};
    if(name==="./tenant-access.js")return {TenantAccessError:AccessError,getSchoolContext:async()=>({schoolId,uid,roles:["student"]})};
    if(name==="./school-academics.js")return {checkId:value=>{if(typeof value!=="string"||!value)throw Error("Invalid ID");return value;},rowKey:(a,b)=>a+"_"+b};
    if(name==="./student-account-history.js")return {studentAccountUids:(p,u)=>[u,...p.previousAuthUids],
@@ -56,7 +73,7 @@ function harness({enrolled=true,examClosed=false,inactive=false,duplicate=false,
  const load=file=>{const module={exports:{}};vm.runInNewContext(readFileSync(new URL("../functions/"+file,import.meta.url),"utf8"),
    {module,require:mockedRequire,Date,Buffer,console},{filename:file});return module.exports;};
  return {projects:load("school-studio-projects.js").createSchoolStudioProjectService({db}),
-   assessments:load("school-assessments.js").createSchoolAssessmentService({db}),queries};
+   assessments:load("school-assessments.js").createSchoolAssessmentService({db}),queries,records};
 }
 const projectRequest={data:{action:"find_assessment",schoolId,taskId,offeringId}};
 const taskRequest={data:{action:"student_task",schoolId,taskId}};
@@ -84,4 +101,36 @@ test("exact assigned task lookup bypasses full catalog and exposes no closed-exa
  await assert.rejects(harness({inactive:true}).assessments(taskRequest));
  const closed=(await harness({examClosed:true}).assessments(taskRequest)).assignment;
  assert.equal(closed.instructions,"");assert.equal(closed.description,"");assert.equal(closed.windowStatus,"waiting_for_teacher");
+});
+
+
+test("project library pages metadata across accounts and keeps archived projects separate",async()=>{
+ const h=harness();
+ const path=projectPath(previousUid,"old-project"),old=h.records.get(path);
+ h.records.set(path,{...old,status:"archived"});
+ const active=await h.projects({data:{action:"list",schoolId}});
+ assert.equal(active.projects.length,112);
+ assert.ok(active.projects.some(p=>p.projectId==="unrelated-109"));
+ assert.ok(active.projects.some(p=>p.projectId==="new-project"));
+ assert.equal(active.projects.some(p=>p.ownerUid||p.files||p.artifacts||p.projectId==="wrong-owner"||p.projectId==="wrong-school"),false);
+ const archived=await h.projects({data:{action:"list_archived",schoolId}});
+ assert.deepEqual(Array.from(archived.projects,p=>p.projectId),["old-project"]);
+ await assert.rejects(harness({duplicate:true}).projects({data:{action:"list",schoolId}}),/Multiple cloud projects/);
+});
+
+test("general assignment discovery pages enrollment history and assessments without disclosing unauthorized tasks",async()=>{
+ const h=harness(),original=h.records.get(prefix+"assessments/"+taskId);
+ for(let i=0;i<110;i++){
+  h.records.set(prefix+"enrollments/archive-"+i,{schoolId,personId,offeringId:"old-"+i,status:"inactive"});
+  h.records.set(prefix+"assessments/task-"+i,{...original,title:"Task "+i});
+ }
+ h.records.set(prefix+"assessments/foreign-task",{...original,schoolId:"foreign"});
+ h.records.set(prefix+"assessments/archived-task",{...original,lifecycle:"archived"});
+ h.records.set(prefix+"assessments/unpublished-task",{...original,published:false});
+ h.records.set(prefix+"enrollments/forged-link",{schoolId,personId,offeringId:"unassigned",status:"active"});
+ h.records.set(prefix+"assessments/unassigned-task",{...original,offeringId:"unassigned"});
+ const result=await h.assessments({data:{action:"list_student",schoolId}});
+ assert.equal(result.assignments.length,111);
+ assert.ok(result.assignments.some(a=>a.taskId==="task-109"));
+ assert.equal(result.assignments.some(a=>["foreign-task","archived-task","unpublished-task","unassigned-task"].includes(a.taskId)),false);
 });
