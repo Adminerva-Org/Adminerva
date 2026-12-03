@@ -110,7 +110,7 @@ if(panel&&list&&status&&schoolHost){
         className:"bg-amber-100 text-amber-900"};
     }
     if(submission?.submitted)return {
-      label:submission.status==="reviewed"?"Reviewed":
+      label:task.submissionSource==="studio"&&submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":
         submission.status==="approved"?"Evidence approved":"Submitted",
       className:"bg-blue-100 text-blue-800"
     };
@@ -247,7 +247,8 @@ if(panel&&list&&status&&schoolHost){
           const studioSubmitted=submission?.submitted&&submission.status!=="reopened";
           const link=node("a","rounded-lg px-4 py-2.5 text-sm font-bold "+(studioSubmitted?"border border-emerald-200 bg-emerald-50 text-emerald-800":"bg-indigo-700 text-white"),
             submission?.status==="reopened"?"Open Studio to revise":
-              studioSubmitted?"✓ Submitted · Open Studio":
+              studioSubmitted&&submission.canResubmit===true?"Continue or improve project":
+              studioSubmitted?"Open submitted project":
               task.personalizedTask?.enabled===true?"Open my personalized Studio task":"Open Adminerva Studio");
           link.href="student-playground.html?assessment="+encodeURIComponent(task.taskId);
           actions.append(link);
