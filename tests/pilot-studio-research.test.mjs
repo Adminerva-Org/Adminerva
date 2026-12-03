@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const {
-  checkedEvent,summarizePilotEvents,createPilotStudioResearchService,platformPilotResearchOverview,RETENTION_DAYS,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage
+  checkedEvent,summarizePilotEvents,createPilotStudioResearchService,platformPilotResearchOverview,RETENTION_DAYS,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage
 }=require("../functions/pilot-studio-research.js");
 
 const UID="test_user_001",SCHOOL="pilot-school";
@@ -185,4 +185,11 @@ test("operational availability counts ordinary accounts separately from test sta
  const identities=new Map([["a",{uid:"a",designated:false}],["b",{uid:"b",designated:false}]]);
  const result=operationalAccountCoverage(["a","a","b"],identities,new Map([["a",{ownerUid:"a",updatedAt:ts(FIXED-1000)}],["b",{ownerUid:"b",browserCollectionEnabled:false}]]),new Map([["a",{ownerUid:"a",enabled:true}]]),FIXED);
  assert.deepEqual(result,{linkedAccounts:2,diagnosticAccounts:1,browserDiagnosticsOff:1,optionalActivityEnabled:1});
+});
+
+test("released period grade coverage follows the immutable released revision, not latest draft finalization",()=>{
+ const row={schoolId:"school",offeringId:"class",personId:"learner",finalizationRevision:2,status:"finalized"};
+ const scope={schoolId:"school",offeringId:"class",personIds:["learner"],revision:2};
+ assert.equal(releasedGradeCoverage([row,{...row,finalizationRevision:3},{...row,schoolId:"other"}],scope).records,1);
+ assert.equal(releasedGradeCoverage([row],{...scope,revision:0}).records,0);
 });

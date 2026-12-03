@@ -6,6 +6,7 @@
  * are never accepted. Events are observational and never grading evidence.
  */
 const {getSchoolContext,platformAuthority,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
+const {createHash}=require("node:crypto");
 
 const EVENT_TYPES=Object.freeze(["project_open","editor_activity","run_finished","cloud_saved"]);
 const RUN_MODES=Object.freeze(["console","desktop","web","python","other"]);
@@ -182,7 +183,7 @@ function ordinaryRecordCoverage(rows,{schoolId,offeringId,personIds,source,trunc
  for(const row of rows){
   if(row.schoolId!==schoolId||row.offeringId!==offeringId||!people.has(row.personId))continue;
   if(source==="student_grades"&&row.status!=="published")continue;
-  if(source==="class_record_period_grades"&&!(Number(row.releasedRevision)>0))continue;
+  if(source==="class_record_period_grades"&&!(Number(row.finalizationRevision)>0))continue;
   if(!["student_grades","class_record_period_grades"].includes(source)&&
     (!(Number(row.currentVersion)>0)||!["submitted","reviewed","approved","reopened"].includes(row.status)))continue;
   records++;seen.add(row.personId);
@@ -190,10 +191,40 @@ function ordinaryRecordCoverage(rows,{schoolId,offeringId,personIds,source,trunc
  }
  return {state:"available",limit:RECORD_LIMIT,records,learners:seen.size,revisedRecords:["student_grades","class_record_period_grades"].includes(source)?null:revisedRecords};
 }
+function releasedGradeCoverage(rows,{schoolId,offeringId,personIds,revision}){
+ if(!Number.isSafeInteger(revision)||revision<0)return {state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};
+ if(revision===0)return {state:"available",limit:RECORD_LIMIT,records:0,learners:0,revisedRecords:null};
+ return ordinaryRecordCoverage(rows.filter(row=>Number(row.finalizationRevision)===revision),{schoolId,offeringId,personIds,source:"class_record_period_grades"});
+}
+async function readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds){
+ const unavailable={state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};
+ const ref=db.doc(root+"class_record_finalizations/"+offeringId),current=await ref.get();
+ if(!current.exists)return releasedGradeCoverage([],{schoolId,offeringId,personIds,revision:0});
+ const header=current.data();
+ if(header.schoolId!==schoolId||header.offeringId!==offeringId)return unavailable;
+ const revision=Number(header.releasedRevision||0);
+ if(!Number.isSafeInteger(revision)||revision<0)return unavailable;
+ if(!revision)return releasedGradeCoverage([],{schoolId,offeringId,personIds,revision});
+ const frozen=await ref.collection("revisions").doc(String(revision)).get();
+ const data=frozen.data();
+ if(!frozen.exists||data.schoolId!==schoolId||data.offeringId!==offeringId||Number(data.revision)!==revision||!Array.isArray(data.personIds)||data.personIds.length!==Number(data.studentCount)||data.personIds.some(id=>!safeId(id)))return unavailable;
+ const eligible=[...new Set(data.personIds)].filter(id=>personIds.includes(id));
+ if(eligible.length>RECORD_LIMIT)return {...unavailable,state:"capped"};
+ const refs=eligible.map(id=>db.doc(root+"class_record_period_grades/"+createHash("sha256").update(JSON.stringify([offeringId,id])).digest("hex")+"/revisions/"+revision));
+ const rows=[];
+ for(let i=0;i<refs.length;i+=50){
+  const docs=await db.getAll(...refs.slice(i,i+50),{fieldMask:["schoolId","offeringId","personId","finalizationRevision"]});
+  for(const doc of docs){if(!doc.exists)return unavailable;rows.push(doc.data());}
+ }
+ const result=releasedGradeCoverage(rows,{schoolId,offeringId,personIds:eligible,revision});
+ if(result.learners!==eligible.length)return unavailable;
+ return result;
+}
 async function ordinaryOfferingCoverage(db,root,schoolId,offeringId,personIds){
  const result={};
  for(const source of ORDINARY_SOURCES){
   try{
+   if(source==="class_record_period_grades"){result[source]=await readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds);continue;}
    const snap=await db.collection(root+source).where("offeringId","==",offeringId)
     .select("schoolId","offeringId","personId","status","currentVersion","releasedRevision").limit(RECORD_LIMIT+1).get();
    result[source]=ordinaryRecordCoverage(snap.docs.map(doc=>doc.data()),{schoolId,offeringId,personIds,source,truncated:snap.size>RECORD_LIMIT});
@@ -350,5 +381,5 @@ async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400}
 
 module.exports={
   EVENT_TYPES,RUN_MODES,RUN_OUTCOMES,MAX_EVENTS_PER_DAY,RETENTION_DAYS,checkedEvent,summarizePilotEvents,
-  createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage
+  createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage
 };
