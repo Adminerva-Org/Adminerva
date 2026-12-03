@@ -198,6 +198,56 @@ function createSchoolStudioProjectService({db}){
    return loadStudentIdentity(tx);
   }
   const action=input.action;
+  if(action==="find_assessment"){
+   // Exact lookup is independent of the size of the student's project library.
+   // Never trust a title, current login alone, or a caller-supplied owner UID.
+   const taskId=checkId(input.taskId,"Assessment task",128),
+     offeringId=checkId(input.offeringId,"Course offering",330);
+   const identity=await loadStudentIdentity();
+   const [task,enrollment]=await Promise.all([
+     db.doc(prefix+"assessments/"+taskId).get(),
+     db.doc(prefix+"enrollments/"+rowKey(identity.personId,offeringId)).get()
+   ]);
+   const data=task.data(),placement=enrollment.data();
+   if(!task.exists||data.schoolId!==ctx.schoolId||data.offeringId!==offeringId||
+      data.submissionSource!=="studio"||data.status!=="deployed"||data.published!==true||
+      ["archived","cancelled"].includes(data.lifecycle))
+    deny("permission-denied","This Studio assessment is unavailable for the selected school and class.");
+   if(!enrollment.exists||placement.schoolId!==ctx.schoolId||placement.personId!==identity.personId||
+      placement.offeringId!==offeringId||placement.status!=="active")
+    deny("permission-denied","Your enrollment in this Studio assessment is no longer active.");
+   if(data.manualOpenRequired===true&&(data.manualAccessState!=="open"||
+      (data.lifecycle||"active")!=="active"))
+    deny("failed-precondition","Your teacher has not opened this section's Studio exam.","STUDIO_EXAM_CLOSED");
+   const matches=new Map();
+   // Older bindings used assessmentId only; both queries use exact IDs.
+   for(const ownerUid of identity.accountUids){
+    const collection=db.collection(prefix+"student_code_projects/"+ownerUid+"/projects");
+    for(const field of ["taskId","assessmentId"]){
+     const page=await collection.where("artifacts.assessment."+field,"==",taskId)
+       .select("schoolId","ownerUid","status","title","revision","language","updatedAt","artifacts.assessment")
+       .limit(21).get();
+     if(page.size>20)
+      deny("resource-exhausted","Several historical project copies match this assessment. Ask your teacher to help resolve them.");
+     for(const doc of page.docs){
+      const project=doc.data(),binding=project.artifacts?.assessment;
+      if(project.schoolId!==ctx.schoolId||project.ownerUid!==ownerUid||
+         !studentRecordUidAllowed(identity.person,ctx.uid,ownerUid)||
+         binding?.provisionedBy!=="assessment-launch"||
+         (binding.taskId||binding.assessmentId)!==taskId||
+         binding.offeringId!==offeringId||binding.assessmentOrigin==="legacy")continue;
+      const previous=matches.get(doc.id);
+      if(previous&&previous.ownerUid!==ownerUid)
+       deny("data-loss","Multiple cloud projects share this assessment project ID across recovered account history.");
+      matches.set(doc.id,{ownerUid,projectId:doc.id,title:project.title,language:project.language,
+        revision:project.revision,status:project.status||"active",updatedAt:project.updatedAt?.toMillis?.()||null});
+     }
+    }
+   }
+   if(matches.size>20)deny("resource-exhausted","Several historical project copies match this assessment. Ask your teacher to help resolve them.");
+   return {taskId,offeringId,projects:[...matches.values()].map(({ownerUid,...project})=>project)
+     .sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))};
+  }
   if(action==="list"||action==="list_archived"){
    const identity=await loadStudentIdentity(),docs=await listProjectHistory(identity),
      archived=action==="list_archived";

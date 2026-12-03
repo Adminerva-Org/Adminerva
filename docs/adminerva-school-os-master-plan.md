@@ -619,4 +619,8 @@ Follow-up branch extends the ordinary ungraded-resubmission policy to historical
 
 
 ### 2026-12-04 — Exact canonical Studio source recovery follow-up
-Branch repair prevents a generated starter or delayed variant metadata from hiding an already active assessment workspace. The original submitted project ID is resolved in the same verified school using conflict-aware loading; only an unchanged starter or verified missing source is recovered from immutable evidence. Pending device work and stale-device backups are preserved, unavailable status fails closed, and no submitted record is rewritten. CI, merge, release and authenticated acceptance pending.
+Branch repair prevents a generated starter or delayed variant metadata from hiding an already active assessment workspace. The original submitted project ID is resolved in the same verified school using conflict-aware loading; only an unchanged starter or verified missing source is recovered from immutable evidence. Pending device work and stale-device backups are preserved, unavailable status fails closed, and no submitted record is rewritten. PR #421 merged at 87f6c268dafe236098e1f54637c89fdb7cce5538 after all five validation workflows passed; Pages release and authenticated acceptance require verification.
+
+
+### 2026-12-04 — Studio exact assignment and project discovery
+Backend branch adds exact, enrolled-student lookup of an assigned assessment and of matching assessment-bound projects across verified account history, independent of general project-library and assessment-catalog limits. Queries use exact task and offering IDs, with closed examination controls, identity checks, bounded ambiguity detection and no source/owner fields in discovery results. Deploy backend before enabling frontend consumption. No academic records are modified by discovery. CI, merge, backend release, frontend integration and authenticated acceptance pending.
