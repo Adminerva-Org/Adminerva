@@ -4,8 +4,8 @@ import {collection,doc,getDocFromServer,getDocs,query,where,runTransaction,serve
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {snapshotStudioProject,studioDigest,studioEvidenceId,studioSourceDigest,studioSubmissionAllowed} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {
-  currentV4StudioSchool,getV4StudioSubmissionStatus,listV4StudioAssignments,submitV4StudioProject
-} from "./v4-studio-service.mjs?v=20261204-exact-discovery-1";
+  currentV4StudioSchool,getV4StudioSubmissionStatus,getV4StudioSubmissionReceipt,listV4StudioAssignments,submitV4StudioProject
+} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 
 import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261204-studio-continuity-1";
 
@@ -29,6 +29,77 @@ if(button){
   const activeBinding=()=>window.adminervaStudioActiveBinding?.()||null;
   const linkedAssessmentId=()=>String(activeBinding()?.assessment?.assessmentId||"");
   let dialogProjectId=null;
+  // Only the attempted revision reference is retained, never source or grades.
+  const pendingMemory=new Map();
+  const pendingKey=(uid,projectId)=>"Adminerva_Studio_Pending_Receipt_"+JSON.stringify([uid,projectId]);
+  function pendingReceipt(uid,projectId){
+    const key=pendingKey(uid,projectId);
+    let value=pendingMemory.get(key);
+    if(!value)try{value=JSON.parse(sessionStorage.getItem(key)||"null");}catch{}
+    if(!value||value.uid!==uid||value.projectId!==projectId||
+       !Number.isInteger(value.version)||value.version<1||value.version>30)return null;
+    if(value.mode==="v4"&&typeof value.schoolId==="string"&&typeof value.taskId==="string"&&
+       Number.isInteger(value.projectRevision)&&value.projectRevision>0)return value;
+    if(value.mode==="legacy"&&typeof value.studentId==="string"&&typeof value.taskId==="string"&&
+       /^[a-f0-9]{64}$/.test(value.snapshotHash||""))return value;
+    return null;
+  }
+  function rememberAttempt(value){
+    const key=pendingKey(value.uid,value.projectId);
+    pendingMemory.set(key,value);
+    try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}
+  }
+  function clearAttempt(value){
+    if(!value)return;
+    const key=pendingKey(value.uid,value.projectId);
+    pendingMemory.delete(key);
+    try{sessionStorage.removeItem(key);}catch{}
+  }
+  async function checkAttempt(attempt){
+    if(auth.currentUser?.uid!==attempt.uid)throw Error("The submission account changed.");
+    // Check the requested version first, then an already-recorded identical
+    // version when the original status permitted an idempotent submission.
+    const versions=[attempt.version];
+    if(Number.isInteger(attempt.previousVersion)&&attempt.previousVersion>0&&
+       attempt.previousVersion!==attempt.version)versions.push(attempt.previousVersion);
+    for(const version of versions){
+      if(attempt.mode==="v4"){
+        const receipt=await getV4StudioSubmissionReceipt({...attempt,version});
+        if(receipt?.found===true&&receipt.version===version&&receipt.taskId===attempt.taskId&&
+           receipt.projectId===attempt.projectId&&receipt.projectRevision===attempt.projectRevision)
+          return {...receipt,alreadyExisted:true};
+        if(receipt?.found!==false)throw Error("The school receipt could not be checked.");
+      }else{
+        const headRef=doc(db,"studio_submissions",studioEvidenceId(attempt.studentId,attempt.taskId));
+        const head=await getDocFromServer(headRef);
+        if(!head.exists())return null;
+        const data=head.data();
+        if(data.ownerUid!==attempt.uid||data.studentId!==attempt.studentId||data.assessmentId!==attempt.taskId||
+           !Number.isInteger(data.revision))throw Error("The historical receipt identity could not be verified.");
+        if(data.revision<version)continue;
+        const frozen=await getDocFromServer(doc(db,"studio_submissions",studioEvidenceId(attempt.studentId,attempt.taskId),"versions",String(version)));
+        const row=frozen.exists()?frozen.data():null;
+        if(row&&row.ownerUid===attempt.uid&&row.studentId===attempt.studentId&&row.assessmentId===attempt.taskId&&
+           row.projectId===attempt.projectId&&row.revision===version&&row.snapshotHash===attempt.snapshotHash)
+          return {version,alreadyExisted:true,legacy:true};
+      }
+      if(auth.currentUser?.uid!==attempt.uid)throw Error("The submission account changed.");
+    }
+    return null;
+  }
+  function finishReceipt(receipt,attempt=null){
+    if(!Number.isInteger(receipt?.version)||receipt.version<1)throw Error("The server did not return a verified submission receipt.");
+    clearAttempt(attempt);submissionComplete=true;submissionFailed=false;setRetry(false);
+    if(closeButton)closeButton.textContent="Done";
+    confirmButton.textContent="Submitted";
+    notice(receipt.alreadyExisted
+      ?"Version "+receipt.version+" is confirmed. No additional submission was sent."
+      :"Version "+receipt.version+" submitted successfully. Your working project remains separate.","success");
+    if(attempt)document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
+      assessmentId:attempt.taskId,taskId:attempt.taskId,version:receipt.version,
+      ...(attempt.mode==="v4"?{schoolId:attempt.schoolId}:{studentId:attempt.studentId,revision:receipt.version})
+    }}));
+  }
 
   function v4Allowed(choice){
     if(!choice?.task||!choice.status||choice.status.error)return false;
@@ -274,11 +345,24 @@ if(button){
       confirmButton.disabled=true;setRetry(false);notice("The active project changed. Close this form and open the intended project.","error");return;
     }
     loadingChoices=true;button.disabled=true;confirmButton.disabled=true;setBusy(true);
-    try{const captured=window.adminervaStudioSubmissionState();
+    try{
+      const uid=auth.currentUser?.uid;
+      const attempt=pendingReceipt(uid,dialogProjectId);
+      let unconfirmed=false;
+      if(attempt){
+        notice("Checking the previous submission receipt…");
+        const receipt=await checkAttempt(attempt);
+        if(auth.currentUser?.uid!==uid)throw Error("The submission account changed.");
+        if(receipt){finishReceipt(receipt,attempt);return;}
+        clearAttempt(attempt);unconfirmed=true;
+      }
+      const captured=window.adminervaStudioSubmissionState();
       const projectName=document.getElementById("studioSubmitProjectName");
       if(projectName)projectName.textContent="Project: "+captured.project.title+" · "+Object.keys(captured.state?.files||{}).length+" files";
-      await load();}
-    catch(error){submissionFailed=true;choices.clear();choose.replaceChildren();setRetry(true);notice(error?.message||"Assignments could not load. Check status again.","error");}
+      await load();
+      if(unconfirmed)notice("No matching receipt was found. Review the current assessment status before submitting again.","warning");
+    }
+    catch(error){submissionFailed=true;choices.clear();choose.replaceChildren();setRetry(true);notice(error?.message||"Assignments or receipt could not load. Check status again.","error");}
     finally{loadingChoices=false;button.disabled=false;setBusy(false);syncExamChoice();}
   }
   button.addEventListener("click",()=>{
@@ -309,11 +393,15 @@ if(button){
     // canonical project save first so both paths agree on the cloud revision.
     const confirmed=await window.adminervaFlushStudioSubmission?.(captured.project.id);
     if(!confirmed)throw Error("School cloud saving is not ready. Keep your project open and retry.");
-    if(confirmed.project.id!==captured.project.id)
-      throw Error("The active project changed. Reopen this assignment before submitting.");
+    const uid=auth.currentUser?.uid;
+    if(!uid||uid!==openedUser||confirmed.projectId!==captured.project.id||confirmed.schoolId!==chosen.school.schoolId)
+      throw Error("The active project or school changed. Reopen this assignment before submitting.");
+    const version=(chosen.status.version||0)+1;
+    rememberAttempt({mode:"v4",uid,schoolId:confirmed.schoolId,taskId:task.taskId,
+      projectId:confirmed.projectId,projectRevision:confirmed.revision,version,
+      previousVersion:chosen.status.status==="submitted"?version-1:0});
     notice("Freezing the school-confirmed project revision for assessment…");
-    const receipt=await submitV4StudioProject({taskId:task.taskId,
-      project:confirmed.project,state:confirmed.state});
+    const receipt=await submitV4StudioProject({task,saved:confirmed,uid});
     if(!Number.isInteger(receipt?.version)||receipt.version<1)throw Error("The server did not return a verified submission receipt.");
     document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
       assessmentId:task.taskId,taskId:task.taskId,version:receipt.version,schoolId:chosen.school.schoolId
@@ -340,6 +428,10 @@ if(button){
     // The submission dialog is the confirmation; no second browser prompt.
     const evidenceId=studioEvidenceId(student.id,assessment.id);
     const headRef=doc(db,"studio_submissions",evidenceId);
+    const baseVersion=chosen.status.version||0;
+    const attempt={mode:"legacy",uid,studentId:student.id,taskId:assessment.id,
+      projectId:captured.project.id,snapshotHash:hash,version:baseVersion+1,
+      previousVersion:chosen.status.status==="submitted"?baseVersion:0};
     if(assessment.personalizedTask?.enabled===true){
       const prior=await getDocFromServer(headRef);
       if(prior.exists()&&prior.data().status==="submitted"){
@@ -353,6 +445,7 @@ if(button){
         if(auth.currentUser?.uid!==uid)throw Error("Account changed. No new submission was committed.");
         const resubmit=httpsCallable(getFunctions(app,"asia-southeast1"),"studioAssessmentVariant");
         notice("Freezing the next revision with your original personalized task…");
+        rememberAttempt({...attempt,version:prior.data().revision+1,previousVersion:prior.data().revision});
         const receipt=(await resubmit({action:"resubmit",assessmentId:assessment.id,studentId:student.id,
           expectedRevision:prior.data().revision,variantId:assigned?.variantId||"",
           projectId:captured.project.id,projectTitle:captured.project.title,
@@ -365,6 +458,7 @@ if(button){
         return receipt;
       }
     }
+    rememberAttempt(attempt);
     const revision=await runTransaction(db,async tx=>{
       const [head,task]=await Promise.all([tx.get(headRef),tx.get(doc(db,"assessments",assessment.id))]);
       if(auth.currentUser?.uid!==uid)throw Error("Account changed. No new submission was committed.");
@@ -385,6 +479,7 @@ if(button){
       if(head.exists()&&head.data().snapshotHash===hash)
         throw Error("This exact project revision was already submitted. Make changes before submitting again.");
       const next=head.exists()?head.data().revision+1:1;
+      if(next!==attempt.version)throw Error("Another revision was recorded. Check status before submitting again.");
       if(next>30)throw Error("The revision limit was reached. Ask your instructor for assistance.");
       const assigned=window.adminervaStudioAssessmentVariant;
       if(personalized&&(!assigned||assigned.assessmentId!==assessment.id||
@@ -424,13 +519,18 @@ if(button){
       const receipt=chosen.mode==="v4"?await submitV4(chosen,captured):await submitLegacy(chosen,captured,uid);
       if(auth.currentUser?.uid!==uid)return;
       if(!Number.isInteger(receipt?.version)||receipt.version<1)throw Error("The server did not return a verified submission receipt.");
-      submissionComplete=true;setRetry(false);
-      if(closeButton)closeButton.textContent="Done";
-      confirmButton.textContent="Submitted";
-      notice(receipt.alreadyExisted
-        ?"Version "+receipt.version+" was already submitted. No duplicate was created."
-        :"Version "+receipt.version+" submitted successfully. Your working project remains separate.","success");
+      finishReceipt(receipt,pendingReceipt(uid,dialogProjectId));
     }catch(error){
+      if(auth.currentUser?.uid!==uid)return;
+      const attempt=pendingReceipt(uid,dialogProjectId);
+      if(attempt){
+        notice("Checking whether the server recorded your submission…");
+        try{
+          const receipt=await checkAttempt(attempt);
+          if(auth.currentUser?.uid!==uid)return;
+          if(receipt){finishReceipt(receipt,attempt);return;}
+        }catch{/* Keep the reference for the existing retry action. */}
+      }
       if(auth.currentUser?.uid!==uid)return;
       submissionFailed=true;
       setRetry(true);confirmButton.textContent="Submit project";
