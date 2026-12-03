@@ -22,7 +22,7 @@ if(button){
   const closeButton=dialog.querySelector("[data-close-studio]"),retryButton=document.getElementById("studioRetrySubmit");
   const choiceField=document.getElementById("studioSubmitChoiceField");
   const close=()=>{if(!busy&&!loadingChoices)dialog.close();};
-  let choices=new Map(),busy=false,loadingChoices=false,openedUser=null,usingV4=false,schoolMode=null,submissionFailed=false,submissionComplete=false;
+  let choices=new Map(),busy=false,loadingChoices=false,openedUser=null,schoolMode=null,submissionFailed=false,submissionComplete=false;
   const notice=(text,tone="info")=>{state.textContent=receiptWarning&&tone!=="success"?"No matching receipt was found. Review the current status before submitting again. "+text:text;state.dataset.tone=receiptWarning&&tone==="info"?"warning":tone;};
   const setRetry=visible=>{if(retryButton)retryButton.hidden=!visible;};
   const setBusy=working=>{if(closeButton)closeButton.disabled=working;if(retryButton)retryButton.disabled=working;dialog.setAttribute("aria-busy",String(working));};
@@ -125,7 +125,6 @@ if(button){
       if(activeBinding()?.assessment?.assessmentOrigin==="school"||document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true")throw Error("Reconnect your verified school before submitting.");
       return false;
     }
-    usingV4=true;
     const binding=activeBinding()?.assessment||null;
     if(binding?.assessmentOrigin==="legacy")return true;
     const linked=linkedAssessmentId(),tasks=await listV4StudioAssignments(linked);
@@ -360,7 +359,7 @@ if(button){
         if(receipt){finishReceipt(receipt,attempt);return;}
         clearAttempt(attempt);unconfirmed=true;
       }
-      const captured=window.adminervaStudioSubmissionState();
+      const captured=window.adminervaStudioSubmissionState({persist:false});
       const projectName=document.getElementById("studioSubmitProjectName");
       if(projectName)projectName.textContent="Project: "+captured.project.title+" · "+Object.keys(captured.state?.files||{}).length+" files";
       await load();
@@ -392,9 +391,7 @@ if(button){
     if(!v4Allowed(chosen))throw Error("This school submission window is not open.");
     if(!Object.keys(captured.state?.files||{}).length)throw Error("The project has no files to submit.");
     notice("Confirming the latest project files in school cloud storage…");
-    // The submission callable otherwise advances a separate revision marker
-    // while Code Studio still has an older autosave revision queued. Flush the
-    // canonical project save first so both paths agree on the cloud revision.
+    // The editor owns saving; submit only the single confirmed cloud revision.
     const confirmed=await window.adminervaFlushStudioSubmission?.(captured.project.id);
     if(!confirmed)throw Error("School cloud saving is not ready. Keep your project open and retry.");
     const uid=auth.currentUser?.uid;
@@ -505,7 +502,7 @@ if(button){
     const chosen=choices.get(choose.value),uid=auth.currentUser?.uid;
     if(!chosen||!uid)return notice("Choose an available assessment first.");
     let captured;
-    try{captured=window.adminervaStudioSubmissionState();
+    try{captured=window.adminervaStudioSubmissionState({persist:chosen.mode==="legacy"});
       if(captured.project.id!==dialogProjectId)throw Error("The active project changed. Close and reopen submission.");}
     catch(error){return notice(error.message);}
     if(chosen.mode==="v4"&&!v4Allowed(chosen))return notice("This assessment is not available for submission.","warning");
