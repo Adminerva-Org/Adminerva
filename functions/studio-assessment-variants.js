@@ -44,6 +44,11 @@ function validVariant(data,{variantId,fingerprint}){
   return data;
 }
 
+// Same-scenario resubmission is only for ordinary, still-ungraded coursework.
+function legacyStudioResubmissionEligible(assessment,head,gradeExists){
+  return assessment?.practicalExam!==true&&assessment?.manualOpenRequired!==true&&
+    head?.status==="submitted"&&!gradeExists;
+}
 function createStudioAssessmentVariantService({db,Timestamp,resolveUser=null}){
   async function assessmentRecord(assessmentId,{requireCurrentPool=true}={}){
     const record=await db.doc("assessments/"+assessmentId).get();
@@ -214,6 +219,53 @@ function createStudioAssessmentVariantService({db,Timestamp,resolveUser=null}){
     const student=await studentFor(actor,assessment),now=Date.now(),
       headRef=db.doc("studio_submissions/"+student.id+"_"+assessmentId),
       head=await headRef.get(),headData=head.exists?head.data():null;
+    if(input.action==="prepare_resubmission"){
+      const expectedRevision=Number(input.expectedRevision),variantId=String(input.variantId||"");
+      if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1||expectedRevision>=30||
+         !/^[a-f0-9]{16,64}$/.test(variantId))
+        deny("invalid-argument","The current submitted revision and exact assigned variant are required.");
+      const gradeRef=db.doc("student_grades/"+student.id+"_"+assessmentId),
+        root="studio_assessment_variants/"+student.id+"_"+assessmentId+"/attempts/",
+        priorRef=db.doc(root+expectedRevision),nextRef=db.doc(root+(expectedRevision+1)),
+        taskRef=db.doc("assessments/"+assessmentId),studentRef=db.doc("students/"+student.id);
+      let issued;
+      await db.runTransaction(async tx=>{
+        const [latest,grade,prior,next,task,profile]=await Promise.all([
+          tx.get(headRef),tx.get(gradeRef),tx.get(priorRef),tx.get(nextRef),tx.get(taskRef),tx.get(studentRef)
+        ]);
+        const current=latest.exists?latest.data():null,
+          currentTask=task.exists?task.data():null,source=prior.exists?prior.data():null,
+          learner=profile.exists?profile.data():null;
+        if(!currentTask||currentTask.published===false||currentTask.submissionSource!=="studio"||
+           currentTask.personalizedTask?.enabled!==true||
+           !activeStudent(learner)||learner.section!==student.section||
+           !Array.isArray(currentTask.sectionIds)||!currentTask.sectionIds.includes(student.section)||
+           !windowOpen(currentTask,student.section,Date.now()))
+          deny("failed-precondition","The assessment is no longer accepting your Studio work.");
+        if(!legacyStudioResubmissionEligible(currentTask,current,grade.exists)||
+           current.ownerUid!==actor.uid||current.studentId!==student.id||
+           current.assessmentId!==assessmentId||current.section!==student.section||
+           current.revision!==expectedRevision||current.variantId!==variantId)
+          deny("failed-precondition","This submitted revision is locked or changed. Ask your teacher to reopen it if graded.");
+        if(!source||source.ownerUid!==actor.uid||source.studentId!==student.id||
+           source.assessmentId!==assessmentId||source.attempt!==expectedRevision||
+           source.variantId!==variantId||source.poolFingerprint!==currentTask.personalizedTask.poolFingerprint||
+           typeof source.prompt!=="string"||source.prompt.trim().length<20)
+          deny("failed-precondition","The exact submitted personalized task cannot be verified.");
+        const alias={...source,attempt:expectedRevision+1};
+        if(next.exists){
+          const existing=next.data();
+          if(existing.ownerUid!==alias.ownerUid||existing.studentId!==alias.studentId||
+             existing.assessmentId!==alias.assessmentId||existing.attempt!==alias.attempt||
+             existing.variantId!==alias.variantId||existing.poolFingerprint!==alias.poolFingerprint||
+             existing.prompt!==alias.prompt||existing.evaluationNotes!==alias.evaluationNotes)
+            deny("failed-precondition","A different task is already assigned for this revision. Reopen My Assessments.");
+          issued=existing;
+        }else{tx.create(nextRef,alias);issued=alias;}
+      });
+      return {assessmentId,studentId:student.id,attempt:issued.attempt,variantId:issued.variantId,
+        prompt:issued.prompt,createdAt:millis(issued.createdAt),readOnly:false};
+    }
     let attempt=1,readOnly=false;
     if(headData){
       const revision=Number(headData.revision)||1;
@@ -229,8 +281,12 @@ function createStudioAssessmentVariantService({db,Timestamp,resolveUser=null}){
       const data=existing.data();
       if(data.poolFingerprint!==assessment.personalizedTask.poolFingerprint)
         deny("failed-precondition","The task pool changed after this attempt was issued. Ask your teacher to review the assessment.");
+      const canResubmit=headData?.status==="submitted"&&headData.ownerUid===actor.uid&&
+        headData.variantId===data.variantId&&windowOpen(assessment,student.section,now)&&
+        legacyStudioResubmissionEligible(assessment,headData,
+          (await db.doc("student_grades/"+student.id+"_"+assessmentId).get()).exists);
       return {assessmentId,studentId:student.id,attempt,variantId:data.variantId,prompt:data.prompt,
-        createdAt:millis(data.createdAt),readOnly};
+        createdAt:millis(data.createdAt),readOnly:readOnly&&!canResubmit};
     }
     if(readOnly)deny("failed-precondition","The submitted revision has no recorded personalized task.");
     if(!windowOpen(assessment,student.section,now))
@@ -286,4 +342,4 @@ function createStudioAssessmentVariantService({db,Timestamp,resolveUser=null}){
   };
 }
 
-module.exports={createStudioAssessmentVariantService,PERSONALIZATION_MODE,MAX_POOL_SIZE,validPool,validVariant};
+module.exports={createStudioAssessmentVariantService,PERSONALIZATION_MODE,MAX_POOL_SIZE,validPool,validVariant,legacyStudioResubmissionEligible};
