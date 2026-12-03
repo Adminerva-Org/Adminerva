@@ -1483,6 +1483,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         "Historical revisions remain managed by the original Studio submission workflow. Existing source and grades are unchanged.";
       return;
     }
+    if(currentTask.submissionSource==="studio"&&!Number.isInteger(currentSnapshot?.version)){
+      document.getElementById("gbV4ReviewStatus").textContent="Reload the frozen submission before requesting a revision.";return;
+    }
     const reason=document.getElementById("gbV4RevisionReason").value.trim();
 
     const dueField=document.getElementById("gbV4RevisionDue");
@@ -1506,7 +1509,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const identity=currentTask.submissionSource==="github"?
         {evidenceId:currentRow.recordId}:{submissionId:currentRow.recordId};
       await scoped(evidenceApi,"request_revision",{
-        taskId:currentTask.taskId,...identity,reason,extensionDueAt
+        taskId:currentTask.taskId,...identity,reason,extensionDueAt,
+        ...(currentTask.submissionSource==="studio"?{expectedVersion:currentSnapshot?.version}: {})
       });
       currentRow={...currentRow,status:"reopened"};
       currentSnapshot={...(currentSnapshot||{}),status:"reopened"};
