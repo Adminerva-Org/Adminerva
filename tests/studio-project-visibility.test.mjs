@@ -49,8 +49,8 @@ test("recovery never changes the original assessment or promotes a personal copy
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   assert.match(html,/css\/playground-workspace\.css\?v=20261130-compact-library1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-studio-continuity-1/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-studio-continuity-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261204-exact-recovery-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261204-exact-recovery-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -156,4 +156,31 @@ test("Studio project, variant and submission share the same school service and v
   assert.match(submit,/adminerva:studio-variant-ready/);
   assert.match(projects,/template:preserveWorkspace\?project\.template:template\.id/);
   assert.match(projects,/lang:preserveWorkspace\?project\.lang:template\.lang/);
+});
+
+
+test("school submission recovery selects exact original, protects edits and restores only untouched starters",async()=>{
+  const start=projects.indexOf("  async function recoverSchoolSubmittedProject("),
+    end=projects.indexOf("  async function ensureAssessmentProject(",start);
+  assert.ok(start>=0&&end>start);
+  const factory=new Function("options","const uid=\"learner\",school={schoolId:\"school\"},auth={currentUser:{uid}};\nconst currentV4StudioSchool=async()=>school;\nconst cloudWrites=new Map(),cloudPending=new Map(),projectStorage={};\nconst markers=new Map(),backups=[],writes=[];\nconst readMarker=id=>markers.get(id)||{};\nconst writeMarker=(id,value)=>{markers.set(id,value);writes.push([id,value]);};\nconst findCodeProject=(storage,uid,id)=>options.local?.id===id?options.local:null;\nconst isUntouchedAssessmentStarter=project=>project?.starter===true;\nconst validateProject=project=>{if(!project?.id)throw Error(\"invalid\");};\nconst recoverCopy=project=>backups.push(project);\nif(options.stale)markers.set(\"original\",{requiresCloudReload:true});\nconst loadV4StudioProject=async id=>{\n  if(options.error)throw Object.assign(Error(\"lookup failed\"),{code:options.error});\n  return options.remote===undefined?{projectId:id,revision:5}:options.remote;\n};\nconst resolveCloudProject=async(id,opts)=>{\n  if(!opts.schoolOnly||opts.expectedSchoolId!==school.schoolId)throw Error(\"wrong school\");\n  writeMarker(id,{kind:\"school\",schoolId:school.schoolId,revision:5});\n  return options.selected||{id,starter:true,title:\"Original\"};\n};\nconst v4ProjectToLocal=(uid,remote)=>({id:remote.projectId,files:remote.files,starter:false});\n"+projects.slice(start,end)+"\nconst frozen={found:true,projectId:\"original\",version:3,files:[{path:\"Main.java\",content:\"student work\"}],language:\"java\"};\nreturn {run:()=>recoverSchoolSubmittedProject({offeringId:\"course\"},\"task\",school,\n {...frozen,...options.frozen},{id:\"different-starter\",starter:true}),markers,backups,writes};");
+  const edited={id:"original",starter:false,state:{files:{"Main.java":"newer edits"}}};
+  let h=factory({selected:edited}),r=await h.run();
+  assert.equal(r.project,edited);assert.equal(r.recoveredVersion,0);
+  h=factory({});r=await h.run();
+  assert.equal(r.project.id,"original");assert.equal(r.project.files[0].content,"student work");
+  assert.equal(r.recoveredVersion,3);assert.equal(h.markers.get("original").revision,5);
+  assert.equal(h.markers.get("original").pending,true);
+  h=factory({error:"functions/not-found",local:edited});r=await h.run();
+  assert.equal(r.project,edited);assert.equal(r.recoveredVersion,0);
+  h=factory({error:"functions/not-found",local:edited,stale:true});r=await h.run();
+  assert.equal(h.backups[0],edited);assert.equal(r.recoveredVersion,3);
+  h=factory({error:"functions/not-found"});r=await h.run();
+  assert.equal(r.project.id,"original");assert.equal(r.recoveredVersion,3);
+  for(const option of [{remote:null},{error:"functions/permission-denied"},
+    {frozen:{artifacts:{assessment:{provisionedBy:"assessment-launch",taskId:"other"}}}}]){
+    h=factory(option);await assert.rejects(h.run());assert.equal(h.writes.length,0);
+  }
+  assert.ok(projects.includes('typeof submitted?.submitted!=="boolean"'));
+  assert.ok(projects.includes('let project=(activeMatches?activeProject:null)||'));
 });
