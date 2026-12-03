@@ -380,6 +380,9 @@ function createSchoolStudioSubmissionService({db}){
      automaticVerification:snapshot.data().verification||null};
   }
   if(input.action==="request_revision"){
+   const expectedVersion=input.expectedVersion;
+   if(expectedVersion!==undefined&&(!Number.isInteger(expectedVersion)||expectedVersion<1||expectedVersion>30))
+    deny("invalid-argument","Provide the version currently being reviewed.");
    const reason=String(input.reason||"").trim();
    if(reason.length>2000)deny("invalid-argument","Revision feedback is too long.");
    let extensionDueAt=null;
@@ -405,17 +408,24 @@ function createSchoolStudioSubmissionService({db}){
        submission.data().taskId!==taskId||submission.data().offeringId!==offeringId||
        !["submitted","reviewed"].includes(submission.data().status))
      deny("failed-precondition","Only a submitted, unpublished revision can be reopened.");
+    if(expectedVersion!==undefined&&submission.data().currentVersion!==expectedVersion)
+     deny("failed-precondition","The student submitted a newer version. Refresh the review before requesting a revision.");
+    if(Date.now()>currentTask.dueAt.toMillis()&&!extensionDueAt)
+     deny("failed-precondition","The original deadline passed. Set an explicit revision extension before reopening.");
     // Grade publication is a separate guarded service; if a published grade
     // exists, this operation must fail closed and require formal correction.
     revisionStudentUid=submission.data().studentUid;
-    const gradeRef=db.doc(prefix+"student_grades/"+hash(taskId,submission.data().studentUid)),
-      studentPersonRef=db.doc(prefix+"people/"+checkId(submission.data().personId,"Student person",128)),
-      [grade,studentPerson]=await Promise.all([tx.get(gradeRef),tx.get(studentPersonRef)]);
-    if(studentPerson.exists&&studentPerson.data().schoolId===ctx.schoolId&&
-       studentPerson.data().kind==="student"&&studentPerson.data().status==="active"&&
-       typeof studentPerson.data().authUid==="string")
-      revisionNotificationUid=studentPerson.data().authUid;
-    if(grade.exists&&grade.data().status==="published")
+    const studentPersonRef=db.doc(prefix+"people/"+checkId(submission.data().personId,"Student person",128)),
+      studentPerson=await tx.get(studentPersonRef);
+    const person=studentPerson.exists?studentPerson.data():null;
+    if(!person||person.schoolId!==ctx.schoolId||person.kind!=="student"||
+       typeof person.authUid!=="string"||
+       !studentRecordUidAllowed(person,person.authUid,revisionStudentUid))
+     deny("failed-precondition","The canonical student identity could not be verified. Refresh the review.");
+    if(person.status==="active")revisionNotificationUid=person.authUid;
+    const gradeUids=studentAccountUids(person,person.authUid),
+      grades=await Promise.all(gradeUids.map(uid=>tx.get(db.doc(prefix+"student_grades/"+hash(taskId,uid)))));
+    if(grades.some(grade=>grade.exists&&grade.data().status==="published"))
      deny("failed-precondition","Published grades cannot be reopened without the correction workflow.");
     const now=FieldValue.serverTimestamp();
     tx.update(submissionRef,{status:"reopened",revisionRequestMessage:reason,
