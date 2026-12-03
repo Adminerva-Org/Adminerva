@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const {
-  checkedEvent,summarizePilotEvents,createPilotStudioResearchService,platformPilotResearchOverview,RETENTION_DAYS
+  checkedEvent,summarizePilotEvents,createPilotStudioResearchService,platformPilotResearchOverview,RETENTION_DAYS,coverageCounts
 }=require("../functions/pilot-studio-research.js");
 
 const UID="test_user_001",SCHOOL="pilot-school";
@@ -161,4 +161,14 @@ test("research opt-out is self-service, persistent and cannot confer test design
  assert.equal(db.records.get(ref).researchOptOut,true);
  assert.deepEqual(await api(request(UID,{action:"set_research_collection",enabled:true})),{designated:true,enabled:true});
  assert.equal((await api(request(UID,{action:"record",schoolId:SCHOOL,event}))).recorded,true);
+});
+
+test("coverage counts unique current roster accounts and excludes opted-out and non-designated observations",()=>{
+ const identities=new Map([["a",{uid:"uid_a",designated:true,optedOut:false}],["b",{uid:"uid_b",designated:true,optedOut:true}],["c",{uid:"uid_c",designated:false}],["d",{uid:"uid_d",designated:true,optedOut:false}]]);
+ const result=coverageCounts(["a","a","b","c","d","e"],identities,new Set(["uid_a","uid_b","uid_c","unrelated"]));
+ assert.deepEqual(result,{rosterPeople:5,linkedActiveAccounts:4,designatedEnabled:2,designatedOptedOut:1,designatedObservedInSample:1});
+ assert.equal(JSON.stringify(result).includes("uid_"),false);
+});
+test("coverage action denies non-platform readers before accessing school data",async()=>{
+ await assert.rejects(platformPilotResearchOverview({db:database(),request:request(UID,{action:"research_coverage",schoolId:SCHOOL,reason:"Check evidence availability"}),now:()=>FIXED}),/Platform Administrator access is required/);
 });
