@@ -51,5 +51,8 @@
       "width": 384,
       "height": 384
     }
-  ]
+  ],
+  "canonicalMascot": "assets/immersive/guide.webp",
+  "legacyCompatibilityAsset": "assets/adminerva-owl.png",
+  "usage": "Use canonicalMascot for the neutral character in all live mascot slots. Use the matching pose assets only for existing contextual interactions. Official brand, badge and notification artwork remain separate. Legacy compatibility asset is not for new interfaces."
 }

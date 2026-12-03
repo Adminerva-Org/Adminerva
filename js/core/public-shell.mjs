@@ -24,7 +24,7 @@ if(root){
     <header class="av-public-shell">
       <div class="av-public-shell__inner">
         <a class="av-public-shell__brand" href="index.html" aria-label="Adminerva home">
-          <img src="assets/adminerva-owl.png" width="34" height="34" alt="">
+          <img src="assets/immersive/guide.webp" width="34" height="34" alt="">
           <span><span class="av-public-shell__wordmark">ADMINERVA</span><small>Learning workspace</small></span>
         </a>
         <nav class="av-public-shell__links" aria-label="Public navigation">${linkMarkup}</nav>

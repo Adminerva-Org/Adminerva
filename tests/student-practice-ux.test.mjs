@@ -98,3 +98,19 @@ test("guest practice distinguishes incorrect answers, marks completion and canno
   assert.match(field("guest-status").textContent,/Account access changed/);
   assert.deepEqual(JSON.parse(storage.get("alice-practice")),[COURSES[0].modules[0].missions[0].id]);
 });
+
+// One character across public and signed-in surfaces. Retain historical files
+// for old cached clients; never ship a new runtime reference to that artwork.
+test("live mascot surfaces reuse the canonical immersive owl",()=>{
+  const canonical="assets/immersive/guide.webp";
+  for(const path of ["index.html","js/core/public-universe.mjs","js/core/public-shell.mjs","js/core/adminerva-nav.js","js/core/experience-mode.mjs","js/student/practice-game.mjs"]){
+    const source=readFileSync(path,"utf8");
+    assert.ok(source.includes(canonical),path+" must reuse the canonical mascot");
+    assert.ok(!source.includes("assets/adminerva-owl.png"),path+" must not use the older owl");
+  }
+  const manifest=JSON.parse(readFileSync("assets/immersive/characters/owl/manifest.json","utf8"));
+  assert.equal(manifest.originalGuide,canonical);
+  const guide=readFileSync(canonical);
+  assert.equal(guide.toString("ascii",0,4),"RIFF");
+  assert.equal(guide.toString("ascii",8,12),"WEBP");
+});
