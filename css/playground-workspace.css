@@ -2735,3 +2735,6 @@ body[data-playground-access] .studio-submit-state[data-tone="success"]{border-le
 body[data-playground-access] .studio-submit-state[data-tone="warning"]{border-left-color:#b45309;background:#fffbeb;color:#92400e}
 body[data-playground-access] .studio-submit-state[data-tone="error"]{border-left-color:#b91c1c;background:#fef2f2;color:#991b1b}
 body[data-playground-access] #studioSubmitDialog button:focus-visible{outline:2px solid #0f766e;outline-offset:2px}
+
+body[data-playground-access] #studioRetryTask[hidden]{display:none!important}
+body[data-playground-access] .studio-task-retry{min-height:42px;align-self:flex-start;margin:0 0 10px;padding:8px 12px;border:1px solid #94a3b8;border-radius:8px;background:white;color:#334155;font-size:13px;font-weight:600}
