@@ -36,7 +36,7 @@ if(home){
     const inner=document.createElement('div');inner.className='av-universe-ring av-universe-ring--inner';
     const halo=document.createElement('div');halo.className='av-universe-halo';halo.setAttribute('aria-hidden','true');
     const core=document.createElement('div');core.className='av-universe-core';
-    const owl=document.createElement('img');owl.src='assets/adminerva-owl.png';owl.width=84;owl.height=84;owl.alt='';owl.loading='eager';
+    const owl=document.createElement('img');owl.src='assets/immersive/guide.webp';owl.width=84;owl.height=84;owl.alt='';owl.loading='eager';
     const coreText=document.createElement('span');coreText.textContent='ADMINERVA / EXPLORE';
     core.append(owl,coreText);
     const nodeLayer=document.createElement('div');nodeLayer.className='av-universe-nodes';

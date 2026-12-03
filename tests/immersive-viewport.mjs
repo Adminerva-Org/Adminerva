@@ -41,7 +41,7 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   assert.ok(source.includes('js/core/student-workspace-experience.mjs'));
   const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
   assert.ok(main,'Use actual internal main markup: '+kind);
-  const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/adminerva-owl.png" alt=""><span class="games-orb one"></span></div></header></main>':main;
+  const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/immersive/guide.webp" alt=""><span class="games-orb one"></span></div></header></main>':main;
   internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
 const teacherInternalPages=new Map();
