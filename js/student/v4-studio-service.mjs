@@ -337,7 +337,7 @@ export async function getV4StudioPersonalizedTask(taskId){
 export async function getV4StudioSubmissionReceipt({schoolId,taskId,projectId,projectRevision,version,uid}){
   return scopedCall(submissionsApi,"my_receipt",{taskId,projectId,projectRevision,version},"",{schoolId,uid});
 }
-export async function submitV4StudioProject({task,saved,uid}){
+export async function submitV4StudioProject({task,saved,uid,expectedVersion}){
   if(!task?.taskId||!saved?.projectId||!saved.schoolId||
      !Number.isInteger(saved.revision)||saved.revision<1)
     throw Error("The exact school project revision is not confirmed.");
@@ -356,7 +356,7 @@ export async function submitV4StudioProject({task,saved,uid}){
   // revision and authoritative assessment policy transactionally on submit.
   return scopedCall(submissionsApi,"submit",{
     taskId,projectId:saved.projectId,projectRevision:saved.revision,
-    variantId,variantAttempt
+    variantId,variantAttempt,expectedVersion
   },"",{schoolId:saved.schoolId,uid});
 }
 export function v4StudioBridgeState(){
