@@ -14,8 +14,8 @@ function say(message,error=false){status.textContent=message;status.className="t
 function setBusy(value){
  busy=value;select.disabled=value||!sections.length;el("advisoryRefresh").disabled=value;
  for(const id of ["advisoryAttendanceDate","advisoryAttendanceLoad","advisoryAttendanceAllPresent","advisoryAttendanceClear","advisoryAttendanceSave"])
-  el(id).disabled=value||(["advisoryAttendanceAllPresent","advisoryAttendanceClear","advisoryAttendanceSave"].includes(id)&&(!loadedAttendance||!loadedAttendance.students.length||loadedAttendance.date!==el("advisoryAttendanceDate").value))||(id==="advisoryAttendanceSave"&&!attendanceDirty);
- for(const control of el("advisoryAttendanceRows").querySelectorAll("input,select"))control.disabled=value||!loadedAttendance;
+  el(id).disabled=value||(["advisoryAttendanceAllPresent","advisoryAttendanceClear","advisoryAttendanceSave"].includes(id)&&(!loadedAttendance||loadedAttendance.readOnly||!loadedAttendance.students.length||loadedAttendance.date!==el("advisoryAttendanceDate").value))||(id==="advisoryAttendanceSave"&&!attendanceDirty);
+ for(const control of el("advisoryAttendanceRows").querySelectorAll("input,select"))control.disabled=value||!loadedAttendance||loadedAttendance.readOnly;
 }
 async function scoped(action,details={}){
   if(!picker?.scope.current)throw Error("Choose a verified school first.");
@@ -89,17 +89,17 @@ async function loadAttendance({discard=false}={}){
   const result=await scopedAttendance("section_day",{sectionId:current.sectionId,yearId:current.yearId,date});
   if(token!==epoch)return;
   if(result.date!==date||result.sectionId!==current.sectionId||result.yearId!==current.yearId)throw Error("Attendance scope changed. Reload the day.");
-  loadedAttendance={date,sectionId:result.sectionId,yearId:result.yearId,students:result.students||[]};
+  loadedAttendance={date,sectionId:result.sectionId,yearId:result.yearId,students:result.students||[],readOnly:Boolean(result.rosterChanged)};
   attendanceRevision=Number(result.revision)||0;attendanceRows=new Map((result.students||[]).map(row=>[
    row.personId,{status:row.status||"unmarked",note:row.note||""}
   ]));attendanceDirty=false;renderAttendanceRows();setBusy(false);
   el("advisoryAttendanceSave").disabled=true;
-  el("advisoryAttendanceStatus").textContent=attendanceRevision?
+  el("advisoryAttendanceStatus").textContent=loadedAttendance.readOnly?"Read only: the saved day contains students no longer on this roster. Historical attendance is preserved. Contact School Administration.":attendanceRevision?
    "Loaded saved attendance revision "+attendanceRevision+".":"No saved attendance yet for this date.";
  }catch(error){if(token===epoch){loadedAttendance=null;attendanceRevision=0;attendanceRows=new Map();attendanceDirty=false;renderAttendanceRows();el("advisoryAttendanceStatus").textContent=error?.message||"Attendance could not load.";setBusy(false);}}
 }
 async function saveAttendance(){
- if(!current||busy||!attendanceDirty||!loadedAttendance)return;
+ if(!current||busy||!attendanceDirty||!loadedAttendance||loadedAttendance.readOnly)return;
  if(loadedAttendance.date!==el("advisoryAttendanceDate").value||loadedAttendance.sectionId!==current.sectionId||loadedAttendance.yearId!==current.yearId)return;
  const date=loadedAttendance.date,entries=loadedAttendance.students.map(student=>{
   const row=attendanceRows.get(student.personId)||{status:"unmarked",note:""};
@@ -193,12 +193,12 @@ el("advisoryAttendanceDate").value=localDate();
 el("advisoryAttendanceLoad").addEventListener("click",()=>void loadAttendance());
 el("advisoryAttendanceDate").addEventListener("change",()=>void loadAttendance());
 el("advisoryAttendanceAllPresent").addEventListener("click",()=>{
- if(!current||busy||!loadedAttendance)return;
+ if(!current||busy||!loadedAttendance||loadedAttendance.readOnly)return;
  for(const student of loadedAttendance.students){const row=attendanceRows.get(student.personId)||{status:"unmarked",note:""};row.status="present";attendanceRows.set(student.personId,row);}
  markAttendanceDirty();renderAttendanceRows();el("advisoryAttendanceStatus").textContent="All students marked present locally. Save to commit the attendance revision.";
 });
 el("advisoryAttendanceClear").addEventListener("click",()=>{
- if(!current||busy||!loadedAttendance)return;
+ if(!current||busy||!loadedAttendance||loadedAttendance.readOnly)return;
  for(const student of loadedAttendance.students){const row=attendanceRows.get(student.personId)||{status:"unmarked",note:""};row.status="unmarked";row.note="";attendanceRows.set(student.personId,row);}
  markAttendanceDirty();renderAttendanceRows();el("advisoryAttendanceStatus").textContent="Attendance reset locally. Save to commit this revision.";
 });
