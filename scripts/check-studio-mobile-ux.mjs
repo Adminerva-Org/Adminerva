@@ -87,7 +87,8 @@ assert.match(variant,/showOverview\(task\.data\(\)\)/);
 assert.match(variant,/adminerva:studio-task-overview/);
 assert.match(variant,/overview\.dataset\.taskKind/);
 assert.match(variant,/overviewText\.textContent/);
-assert.match(submit,/const eligibility=studioSubmissionAllowed\(task,chosen\.student\.section\)/);
+assert.match(submit,/const eligibility=legacyAllowed\(chosen\)/);
+assert.match(submit,/return studioSubmissionAllowed\(assessment,student\.section\)/);
 assert.match(submit,/if\(typeField\)typeField\.textContent=(?:kind|type)/);
 assert.match(submit,/if\(dueField\)dueField\.textContent=(?:due|deadline)/);
 assert.ok(!/window\.addEventListener\("adminerva:studio-ready",\(\)=>\{\s*button\.click\(\)/.test(submit),

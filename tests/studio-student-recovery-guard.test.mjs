@@ -10,13 +10,13 @@ const submissionId=uid=>createHash("sha256").update(JSON.stringify([SCHOOL,TASK,
 const VARIANT="a".repeat(24),POOL="b".repeat(64);
 const files=[{path:"Main.java",content:"class Main { static void main(String[] args) {} }"}];
 
-function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exam=true,personalized=false,gradeStatus=null,headStatus="submitted",previousGrade=false}={}){
+function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exam=true,personalized=false,gradeStatus=null,headStatus="submitted",previousGrade=false,teacher=false}={}){
   const records=new Map();
   const put=(path,value)=>records.set(path,value);
   const subPath="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT);
   put("platform_schools/"+SCHOOL,{state:"active"});
   put("schools/"+SCHOOL+"/assessments/"+TASK,{
-    schoolId:SCHOOL,offeringId:OFFERING,submissionSource:"studio",status:"deployed",
+    schoolId:SCHOOL,offeringId:OFFERING,submissionSource:"studio",status:"deployed",ownerUid:"teacher-one",
     published:true,manualOpenRequired:exam,manualAccessState:locked?"closed":"open",lifecycle:"active",
     opensAt:{toMillis:()=>0},dueAt:{toMillis:()=>Date.now()+86400000},personalizedTask:{enabled:personalized,variantIds:[VARIANT],poolFingerprint:POOL}
   });
@@ -24,6 +24,11 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
     put("schools/"+SCHOOL+"/memberships/"+student,{schoolId:SCHOOL,status:"active",roles:["student"],personId:person});
     put("schools/"+SCHOOL+"/people/"+person,{schoolId:SCHOOL,status:"active",kind:"student",authUid:student});
     put("schools/"+SCHOOL+"/enrollments/"+person+"_"+OFFERING,{schoolId:SCHOOL,status:"active",personId:person,offeringId:OFFERING});
+  }
+  if(teacher){
+    uid="teacher-one";
+    put("schools/"+SCHOOL+"/memberships/"+uid,{schoolId:SCHOOL,status:"active",roles:["teacher"]});
+    put("schools/"+SCHOOL+"/staff_assignments/"+uid+"_"+OFFERING,{schoolId:SCHOOL,status:"active",teacherUid:uid,offeringId:OFFERING});
   }
   if(!missing){
     put(subPath,{schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,studentUid:STUDENT,
@@ -66,7 +71,7 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
     if(name==="firebase-admin/firestore")return {FieldValue:{serverTimestamp:()=>({toMillis:()=>2000})},Timestamp:{}};
     if(name==="./tenant-access.js")return {
       TenantAccessError:AccessError,
-      getSchoolContext:async()=>({schoolId:SCHOOL,uid,roles:["student"],platformOverride:false})
+      getSchoolContext:async()=>({schoolId:SCHOOL,uid,roles:[teacher?"teacher":"student"],platformOverride:false})
     };
     if(name==="./school-academics.js")return {rowKey:(person,offering)=>person+"_"+offering,
       checkId:value=>{if(typeof value!=="string"||!value)throw Error("Invalid ID");return value;}};
@@ -147,3 +152,33 @@ test("manual practical examination retains the original submission policy",async
 const personalizedSubmit={data:{...submitRequest.data,variantId:VARIANT,variantAttempt:1}};
 test("ungraded personalized resubmission freezes new evidence with the same assigned variant",async()=>{const service=harness({exam:false,personalized:true});const head="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT),assignment="schools/"+SCHOOL+"/studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/";const original=service.records.get(head+"/versions/1"),assigned=service.records.get(assignment+"1");assert.equal((await service(statusRequest)).canResubmit,true);await assert.rejects(service({data:{...personalizedSubmit.data,variantId:"c".repeat(24)}}),/personalized task/i);assert.equal((await service(personalizedSubmit)).version,2);assert.equal(service.records.get(head+"/versions/1"),original);assert.equal(service.records.get(assignment+"1"),assigned);assert.equal(service.records.get(assignment+"2").variantId,VARIANT);assert.equal(service.records.get(assignment+"2").attempt,2);assert.equal(service.records.get(head+"/versions/2").variantPrompt,assigned.prompt);assert.equal((await service(statusRequest)).canResubmit,true);});
 test("personalized same-variant resubmission cannot bypass draft or exam locks",async()=>{for(const options of [{exam:false,gradeStatus:"draft"},{exam:false,gradeStatus:"published"},{exam:false,gradeStatus:"draft",previousGrade:true},{exam:true}]){const service=harness({personalized:true,...options});assert.equal((await service(statusRequest)).canResubmit,false);await assert.rejects(service(personalizedSubmit),/teacher must reopen|examination/i);}});
+
+
+test("canonical Studio submission rejects wrong assessment binding, archived project and empty source",async()=>{
+ for(const patch of [{artifacts:{assessment:{provisionedBy:"assessment-launch",taskId:"different-task",offeringId:OFFERING}}},{artifacts:{assessment:{provisionedBy:"assessment-launch",taskId:TASK,offeringId:"different-class"}}},{status:"archived"},{files:[]}]){
+  const service=harness({exam:false});
+  const path="schools/"+SCHOOL+"/student_code_projects/"+STUDENT+"/projects/assessment-project";
+  service.records.set(path,{...service.records.get(path),...patch});
+  await assert.rejects(service(submitRequest),/different assessment|archived|no source content/i);
+  assert.equal(service.records.get("schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT)).currentVersion,1);
+ }
+});
+
+
+test("teacher revision requests verify inspected version and historical published grades",async()=>{
+ const request={data:{action:"request_revision",schoolId:SCHOOL,taskId:TASK,submissionId:submissionId(STUDENT),expectedVersion:1}};
+ const path="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT);
+ const stale=harness({teacher:true,exam:false});
+ stale.records.set(path,{...stale.records.get(path),currentVersion:2});
+ await assert.rejects(stale(request),/newer version/i);
+ assert.equal(stale.records.get(path).status,"submitted");
+ for(const previousGrade of [false,true]){
+  const graded=harness({teacher:true,exam:false,gradeStatus:"published",previousGrade});
+  await assert.rejects(graded(request),/published grades/i);
+  assert.equal(graded.records.get(path).status,"submitted");
+ }
+ const allowed=harness({teacher:true,exam:false,gradeStatus:"draft",previousGrade:true});
+ assert.equal((await allowed(request)).status,"reopened");
+ assert.equal(allowed.records.get(path).currentVersion,1);
+ assert.equal(allowed.records.get(path+"/versions/1").version,1);
+});
