@@ -49,8 +49,8 @@ test("recovery never changes the original assessment or promotes a personal copy
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   assert.match(html,/css\/playground-workspace\.css\?v=20261204-library-controls-1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-lazy-library-1/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-lazy-library-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261204-receipt-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261204-receipt-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -282,4 +282,21 @@ test("student library filters metadata before rendering bounded cards and distin
  assert.match(projects,/Cloud projects could not be checked/);
  assert.match(projects,/setLibraryState\(incomplete\?"error":"ready"\)/);
  assert.match(css,/#studioLibraryMore\[hidden\]/);
+});
+
+
+test("submission uses one confirmed save and an exact scoped receipt rather than repeating a write",()=>{
+ const bridge=read("js/student/v4-studio-service.mjs"),submit=read("js/student/studio-assessment-submit.mjs");
+ const start=bridge.indexOf("export async function submitV4StudioProject("),end=bridge.indexOf("export function v4StudioBridgeState",start);
+ const body=bridge.slice(start,end);
+ assert.doesNotMatch(body,/syncV4StudioProject\(|listV4StudioAssignments\(/);
+ assert.match(body,/projectRevision:saved.revision/);
+ assert.match(body,/expectedVersion/);
+ assert.match(projects,/confirmedSchoolRevision:projectId=>/);
+ assert.match(submit,/pendingKey\(uid,projectId,dialogScope\)/);
+ assert.match(submit,/sessionStorage\.setItem\(key,JSON\.stringify\(value\)\)/);
+ assert.match(submit,/getV4StudioSubmissionReceipt\(\{\.\.\.attempt,version\}\)/);
+ assert.match(submit,/row\.snapshotHash===attempt\.snapshotHash/);
+ assert.match(submit,/if\(receipt\)\{finishReceipt\(receipt,attempt\);return;\}/);
+ assert.equal((submit.match(/new CustomEvent\("adminerva:studio-submitted"/g)||[]).length,1);
 });

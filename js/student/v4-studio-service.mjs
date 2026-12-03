@@ -171,10 +171,12 @@ function isStudioRevisionRecovery(error){
   const message=callableMessage(error,"");
   return ["This project already exists in school storage. Reload its school revision before saving.","Project changed in school storage. Reload before overwriting it."].includes(message);
 }
-async function scopedCall(api,action,details={},parentOperationId=""){
+async function scopedCall(api,action,details={},parentOperationId="",expectedScope=null){
   await init();
   if(!picker?.scope.current)return null;
   const lease=picker.scope.lease();
+  if(expectedScope&&(expectedScope.schoolId!==lease.schoolId||expectedScope.uid!==auth.currentUser?.uid))
+    throw Error("The verified submission account or school changed. Reopen the assignment.");
   // Only fixed, known write callables; no request fields or project data enter diagnostics.
   const processName=api===projectsApi&&["sync","archive","restore"].includes(action)||api===projectsApi&&action==="get"&&parentOperationId?"studio_api_"+action:
     api===submissionsApi&&action==="submit"?"studio_api_submit":api===variantApi&&action==="assign"?"studio_api_variant_assign":"";
@@ -332,10 +334,14 @@ export async function getV4StudioPersonalizedTask(taskId){
   const result=await scopedCall(variantApi,"assign",{taskId});
   return result?{...result,assessmentId:taskId,canonicalV4:true}:null;
 }
-export async function submitV4StudioProject({taskId,project,state}){
-  const tasks=await listV4StudioAssignments(taskId);
-  const task=Array.isArray(tasks)?tasks.find(item=>item.taskId===taskId):null;
-  if(!task)throw Error("This verified-school assessment is unavailable.");
+export async function getV4StudioSubmissionReceipt({schoolId,taskId,projectId,projectRevision,version,uid}){
+  return scopedCall(submissionsApi,"my_receipt",{taskId,projectId,projectRevision,version},"",{schoolId,uid});
+}
+export async function submitV4StudioProject({task,saved,uid,expectedVersion}){
+  if(!task?.taskId||!saved?.projectId||!saved.schoolId||
+     !Number.isInteger(saved.revision)||saved.revision<1)
+    throw Error("The exact school project revision is not confirmed.");
+  const taskId=task.taskId;
   if(task.manualOpenRequired===true&&task.manualAccessState!=="open")
     throw Error("This section's Studio exam session is not open. Ask your teacher when the next class session begins.");
   let variantId="",variantAttempt=null;
@@ -346,12 +352,12 @@ export async function submitV4StudioProject({taskId,project,state}){
       throw Error("Your personalized task is still loading. Reopen this assignment before submitting.");
     variantId=String(assigned.variantId);variantAttempt=Number(assigned.attempt);
   }
-  const saved=await syncV4StudioProject(project,state);
-  if(!saved)throw Error("Verified school project storage is not available.");
+  // The editor already flushed this precise revision. The server checks the
+  // revision and authoritative assessment policy transactionally on submit.
   return scopedCall(submissionsApi,"submit",{
     taskId,projectId:saved.projectId,projectRevision:saved.revision,
-    variantId,variantAttempt
-  });
+    variantId,variantAttempt,expectedVersion
+  },"",{schoolId:saved.schoolId,uid});
 }
 export function v4StudioBridgeState(){
   return {school:activeSchool,lastError,available:Boolean(activeSchool)};

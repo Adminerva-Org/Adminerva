@@ -16,7 +16,7 @@ import {
   archiveV4StudioProject,currentV4StudioSchool,listArchivedV4StudioProjects,listV4StudioProjects,listV4StudioAssignments,loadV4StudioProject,
   getV4StudioSubmissionStatus,getV4StudioSubmittedRecovery,findV4StudioAssessmentProjects,
   syncV4StudioProject,rememberV4StudioRevision,restoreV4StudioProject,retryV4StudioSchool
-} from "./v4-studio-service.mjs?v=20261204-exact-discovery-1";
+} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {describeStudioCloudSaveError,studioCloudRetryDelay,studioAssessmentSaveBlock,studioAssessmentBlockLabel,studioLegacyBackupAllowed} from "./studio-cloud-save-recovery.mjs?v=20261129-studio-p0-1";
 
 const el=id=>document.getElementById(id);
@@ -232,6 +232,14 @@ export function createProjectStudio({
     },
     hasUnbackedActiveProject:()=>Boolean(activeProject&&unbackedProjectIds.has(activeProject.id)),
     flushCloudSaves,
+    confirmedSchoolRevision:projectId=>{
+      const marker=readMarker(projectId);
+      if(activeProject?.id!==projectId||auth.currentUser?.uid!==uid||
+         cloudPending.has(projectId)||cloudWrites.has(projectId)||marker.pending||
+         marker.kind!=="school"||!marker.schoolId||!Number.isInteger(marker.revision)||marker.revision<1)
+        return null;
+      return {schoolId:marker.schoolId,projectId,revision:marker.revision};
+    },
     hasPendingCloudSaves:()=>cloudEnabled&&cloudPending.size>0,
     recordRun,
     updateConfig,
