@@ -203,8 +203,14 @@ function createSchoolStudioSubmissionService({db}){
     if(!project?.exists||project.data().schoolId!==ctx.schoolId||
        !studentRecordUidAllowed(person.data(),ctx.uid,project.data().ownerUid))
      deny("permission-denied","Choose a saved Studio project owned by your canonical student identity.");
+    if(project.data().status==="archived")
+     deny("failed-precondition","Restore the archived project before submitting.");
+    const binding=project.data().artifacts?.assessment;
+    if(binding?.provisionedBy==="assessment-launch"&&
+       ((binding.taskId||binding.assessmentId)!==taskId||binding.offeringId!==offeringId||
+        binding.assessmentOrigin==="legacy"))
+     deny("permission-denied","This saved project belongs to a different assessment or class.");
     if(assessment.manualOpenRequired===true){
-     const binding=project.data().artifacts?.assessment;
      if(binding?.provisionedBy!=="assessment-launch"||
         (binding.taskId||binding.assessmentId)!==taskId||
         binding.offeringId!==offeringId||
@@ -214,7 +220,9 @@ function createSchoolStudioSubmissionService({db}){
     if(project.data().revision!==revision)
      deny("failed-precondition","Project changed. Save the latest revision before submitting.");
     const files=project.data().files;
-    if(!Array.isArray(files)||project.data().contentDigest!==digestProject(files,project.data().artifacts||{}))
+    if(!Array.isArray(files)||!files.length||!files.some(file=>typeof file.content==="string"&&file.content.trim()))
+     deny("failed-precondition","The saved project has no source content to submit. Open your working files and save again.");
+    if(project.data().contentDigest!==digestProject(files,project.data().artifacts||{}))
      deny("failed-precondition","The saved project checksum could not be verified.");
     let version=1;
     if(submission.exists){
