@@ -23,12 +23,12 @@ if(button){
   const choiceField=document.getElementById("studioSubmitChoiceField");
   const close=()=>{if(!busy&&!loadingChoices)dialog.close();};
   let choices=new Map(),busy=false,loadingChoices=false,openedUser=null,usingV4=false,schoolMode=null,submissionFailed=false,submissionComplete=false;
-  const notice=(text,tone="info")=>{state.textContent=text;state.dataset.tone=tone;};
+  const notice=(text,tone="info")=>{state.textContent=receiptWarning&&tone!=="success"?"No matching receipt was found. Review the current status before submitting again. "+text:text;state.dataset.tone=receiptWarning&&tone==="info"?"warning":tone;};
   const setRetry=visible=>{if(retryButton)retryButton.hidden=!visible;};
   const setBusy=working=>{if(closeButton)closeButton.disabled=working;if(retryButton)retryButton.disabled=working;dialog.setAttribute("aria-busy",String(working));};
   const activeBinding=()=>window.adminervaStudioActiveBinding?.()||null;
   const linkedAssessmentId=()=>String(activeBinding()?.assessment?.assessmentId||"");
-  let dialogProjectId=null;
+  let dialogProjectId=null,receiptWarning=false;
   // Only the attempted revision reference is retained, never source or grades.
   const pendingMemory=new Map();
   const pendingKey=(uid,projectId)=>"Adminerva_Studio_Pending_Receipt_"+JSON.stringify([uid,projectId]);
@@ -347,6 +347,7 @@ if(button){
     loadingChoices=true;button.disabled=true;confirmButton.disabled=true;setBusy(true);
     try{
       const uid=auth.currentUser?.uid;
+      openedUser=uid;
       const attempt=pendingReceipt(uid,dialogProjectId);
       let unconfirmed=false;
       if(attempt){
@@ -360,7 +361,7 @@ if(button){
       const projectName=document.getElementById("studioSubmitProjectName");
       if(projectName)projectName.textContent="Project: "+captured.project.title+" · "+Object.keys(captured.state?.files||{}).length+" files";
       await load();
-      if(unconfirmed)notice("No matching receipt was found. Review the current assessment status before submitting again.","warning");
+      if(unconfirmed)receiptWarning=true;
     }
     catch(error){submissionFailed=true;choices.clear();choose.replaceChildren();setRetry(true);notice(error?.message||"Assignments or receipt could not load. Check status again.","error");}
     finally{loadingChoices=false;button.disabled=false;setBusy(false);syncExamChoice();}
@@ -369,7 +370,7 @@ if(button){
     if(busy||loadingChoices||dialog.open)return;
     const current=activeBinding();
     if(!current||current.policyPending)return alert("Open a verified project before submitting.");
-    dialogProjectId=current.projectId;
+    dialogProjectId=current.projectId;receiptWarning=false;
     if(!window.adminervaStudioSubmissionState)return alert("The project editor is still initializing.");
     if(choiceField)choiceField.hidden=false;
     dialog.showModal();void reloadChoices();
@@ -401,11 +402,8 @@ if(button){
       projectId:confirmed.projectId,projectRevision:confirmed.revision,version,
       previousVersion:chosen.status.status==="submitted"?version-1:0});
     notice("Freezing the school-confirmed project revision for assessment…");
-    const receipt=await submitV4StudioProject({task,saved:confirmed,uid});
+    const receipt=await submitV4StudioProject({task,saved:confirmed,uid,expectedVersion:version-1});
     if(!Number.isInteger(receipt?.version)||receipt.version<1)throw Error("The server did not return a verified submission receipt.");
-    document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
-      assessmentId:task.taskId,taskId:task.taskId,version:receipt.version,schoolId:chosen.school.schoolId
-    }}));
     return receipt;
   }
   async function submitLegacy(chosen,captured,uid){
@@ -437,8 +435,10 @@ if(button){
       if(prior.exists()&&prior.data().status==="submitted"){
         const previous=prior.data();
         if(previous.ownerUid===uid&&previous.studentId===student.id&&previous.assessmentId===assessment.id&&
-           previous.projectId===captured.project.id&&previous.snapshotHash===hash)
+           previous.projectId===captured.project.id&&previous.snapshotHash===hash){
+          rememberAttempt({...attempt,version:previous.revision,previousVersion:0});
           return {version:previous.revision,status:"submitted",legacy:true,alreadyExisted:true};
+        }
         if(assessment.practicalExam===true||assessment.manualOpenRequired===true)
           throw Error("Your teacher must reopen this practical examination before a new submission.");
         const assigned=window.adminervaStudioAssessmentVariant;
@@ -452,9 +452,6 @@ if(button){
           snapshotHash:hash,snapshotJson:snapshot.json})).data;
         if(!receipt||!Number.isInteger(receipt.version)||receipt.version!==prior.data().revision+1)
           throw Error("The submission receipt could not be verified. Reopen the form to check its status.");
-        document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
-          assessmentId:assessment.id,studentId:student.id,revision:receipt.version
-        }}));
         return receipt;
       }
     }
@@ -497,9 +494,6 @@ if(button){
         status:"submitted",reviewNote:"",reviewedBy:"",submittedAt});
       return {version:next,alreadyExisted:false};
     });
-    document.dispatchEvent(new CustomEvent("adminerva:studio-submitted",{detail:{
-      assessmentId:assessment.id,studentId:student.id,revision:revision.version
-    }}));
     return {...revision,status:"submitted",legacy:true};
   }
   confirmButton.addEventListener("click",async()=>{
@@ -513,7 +507,7 @@ if(button){
     catch(error){return notice(error.message);}
     if(chosen.mode==="v4"&&!v4Allowed(chosen))return notice("This assessment is not available for submission.","warning");
     if(chosen.mode==="legacy"&&!legacyAllowed(chosen).allowed)return syncExamChoice();
-    busy=true;confirmButton.disabled=true;choose.disabled=true;setBusy(true);setRetry(false);
+    receiptWarning=false;busy=true;confirmButton.disabled=true;choose.disabled=true;setBusy(true);setRetry(false);
     confirmButton.textContent="Submitting…";
     try{
       const receipt=chosen.mode==="v4"?await submitV4(chosen,captured):await submitLegacy(chosen,captured,uid);
