@@ -570,12 +570,12 @@ export function createProjectStudio({
     if(!verified||contentKey(verified)!==contentKey(recovered))throw Error("Recovery backup could not be verified. The original draft was not replaced. Free device storage or export your work.");
     return recovered.id;
   }
-  async function resolveCloudProject(id,{local=null,shouldApply=()=>true,schoolOnly=false,schoolDetail=null}={}){
+  async function resolveCloudProject(id,{local=null,shouldApply=()=>true,schoolOnly=false,schoolDetail=null,expectedSchoolId=""}={}){
     local=local||findCodeProject(projectStorage,uid,id);
     if(!cloudEnabled)return local;
     if(auth.currentUser?.uid!==uid)throw Error("Sign in with your project account.");
     const school=await currentV4StudioSchool();
-    if(schoolOnly&&!school)throw Error("Reconnect your verified school before loading this project.");
+    if(schoolOnly&&(!school||(expectedSchoolId&&school.schoolId!==expectedSchoolId)))throw Error("Reconnect your verified school before loading this project.");
     const priorMarker=readMarker(id);
     if((verifiedSchoolId&&school?.schoolId!==verifiedSchoolId)||
        (priorMarker.kind==="school"&&priorMarker.schoolId!==school?.schoolId))
@@ -1104,7 +1104,8 @@ export function createProjectStudio({
         bound.assessmentOrigin==="legacy"))
       throw Error("The submitted project belongs to another assessment. Recovery was stopped.");
     const id=frozen.projectId;
-    if(auth.currentUser?.uid!==uid)throw Error("Account changed before recovering the assessment.");
+    if(auth.currentUser?.uid!==uid||(await currentV4StudioSchool())?.schoolId!==school.schoolId)
+      throw Error("Account or school changed before recovering the assessment.");
     if(cloudWrites.has(id))await cloudWrites.get(id);
     let local=cloudPending.get(id)||findCodeProject(projectStorage,uid,id)||(project?.id===id?project:null);
     let existing=null;
@@ -1114,12 +1115,13 @@ export function createProjectStudio({
     }catch(error){
       if(!String(error?.code||"").includes("not-found"))throw error;
     }
-    if(auth.currentUser?.uid!==uid)throw Error("Account changed before recovering the assessment.");
+    if(auth.currentUser?.uid!==uid||(await currentV4StudioSchool())?.schoolId!==school.schoolId)
+      throw Error("Account or school changed before recovering the assessment.");
     let selected=null;
     if(existing){
       // Use the normal conflict-aware resolver, not a direct cache replacement.
       // This retains newer pending edits and verifies the exact cloud revision.
-      selected=await resolveCloudProject(id,{local,schoolOnly:true,schoolDetail:existing});
+      selected=await resolveCloudProject(id,{local,schoolOnly:true,schoolDetail:existing,expectedSchoolId:school.schoolId});
       if(!selected)throw Error("The original project could not be opened. No new starter was created.");
       if(!isUntouchedAssessmentStarter(selected))return {project:selected,recoveredVersion:0};
     }else{
