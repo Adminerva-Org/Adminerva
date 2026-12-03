@@ -142,11 +142,11 @@ if (home) {
     const launchLabel = document.createElement('span');
     launchLabel.className = 'av-experience-launch-label';
     launchLabel.textContent = 'Find a workspace tool';
-    launcher.replaceChildren(launchLabel);
+    if(!existing)launcher.replaceChildren(launchLabel);
     const shortcut = document.createElement('kbd');
     shortcut.textContent = 'Ctrl K';
     shortcut.setAttribute('aria-hidden', 'true');
-    launcher.append(shortcut);
+    if(!existing)launcher.append(shortcut);
     if(!existing)target.append(launcher);
     launcher.disabled=false;
 

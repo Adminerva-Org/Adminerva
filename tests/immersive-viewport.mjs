@@ -9,28 +9,29 @@ import {chromium} from 'playwright';
 const root=resolve('.');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2'};
 const roles=new Set(['student','teacher','admin','platform']);
-const studentSource=await readFile(resolve(root,'student-home.html'),'utf8');
-const studentHero=studentSource.match(/<section aria-labelledby="welcomeTitle"[\s\S]*?<\/section>/)?.[0];
-const studentTools=studentSource.match(/<section[^>]*class="[^"]*avx-world-destinations[^"]*"[^>]*>[\s\S]*?<\/section>/)?.[0];
-assert.ok(studentHero&&studentTools,'Student Home fixture must use real hero and tool markup');
-const teacherSource=await readFile(resolve(root,'teacher-home.html'),'utf8');
-const adminSource=await readFile(resolve(root,'school-admin.html'),'utf8');
-const teacherHero=teacherSource.match(/<header[^>]*avx-teaching-header[^>]*>[\s\S]*?<\/header>/)?.[0];
-const teacherWorkflow=teacherSource.match(/<section[^>]*avx-teaching-workflow[^>]*>[\s\S]*?<\/section>/)?.[0];
-const adminHero=adminSource.match(/<header[^>]*avx-operations-header[^>]*>[\s\S]*?<\/header>/)?.[0];
-const adminWorkflow=adminSource.match(/<section[^>]*class="[^"]*avx-operations-workflow[^"]*"[^>]*>[\s\S]*?<\/section>/)?.[0];
-const adminShortcuts=adminSource.match(/<section[^>]*aria-label="School directory and workflow shortcuts"[^>]*>[\s\S]*?<\/section>/)?.[0];
-assert.ok(adminWorkflow&&adminShortcuts,'Use actual operations workflow and records shortcuts');
-assert.ok(teacherHero&&teacherWorkflow&&adminHero,'Use actual teaching and school operations headers');
-for(const source of [studentSource,teacherSource,adminSource])assert.ok(!source.includes('js/core/home-activity.mjs'),'Signed-in Home must not load illustrative activity theater');
-assert.match(teacherWorkflow,/<li data-school-teacher-only class="hidden"><a href="class-record.html"/);
+const roleFiles={student:'student-home.html',teacher:'teacher-home.html',admin:'school-admin.html',platform:'owner-schools.html'};
+const roleSources=new Map();
+for(const role of roles){
+  const source=await readFile(resolve(root,roleFiles[role]),'utf8');
+  assert.match(source,/data-home-stable/);
+  assert.doesNotMatch(source,/js\/core\/(experience-mode|home-motion|home-activity)\.mjs/);
+  roleSources.set(role,source);
+}
+const studentSource=roleSources.get('student'),teacherSource=roleSources.get('teacher'),adminSource=roleSources.get('admin');
+assert.match(studentSource,/id="research-invitation"/);
+assert.match(studentSource,/js\/core\/research-home-invitation\.mjs/);
+assert.ok(studentSource.indexOf('id="areasHeading"')<studentSource.indexOf('data-student-home-slot="progress"'));
+assert.match(teacherSource,/<li data-school-teacher-only class="hidden"><a href="class-record.html"/);
 assert.match(teacherSource,/<a data-school-teacher-only class="hidden" href="school-gradebook.html\?view=results"/);
-assert.match(adminHero,/id="sa-school-picker"/);
-assert.match(adminHero,/id="adminRefresh"/);
-assert.ok(adminSource.indexOf('id="adminAttentionList"')<adminSource.indexOf('id="adminWorkflowHeading"'),'Operational exceptions precede setup workspaces');
-assert.ok(!adminShortcuts.includes('href="school-enrollment.html"'),'Use the existing school-mode-aware enrollment links');
-for(const id of ['adminWorkflowEnrollmentLink','adminEnrollmentShortcut','adminAttentionMore','adminRecordMore','adminActivityList'])assert.equal(adminSource.split('id="'+id+'"').length,2,'Retain one dashboard binding: '+id);
-const fixture=role=>`<!doctype html><html lang="en"><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/home-experience.css"><link rel="stylesheet" href="/css/home-motion.css"><link rel="stylesheet" href="/css/experience-mode.css"><style>.hidden,[hidden]{display:none!important}</style></head><body><main data-home-experience="${role}" class="${['student','teacher'].includes(role)?'av-home av-home-motion':''}" style="max-width:1100px;margin:auto;padding:1rem">${role==='student'?studentHero+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>'+studentTools:role==='teacher'?teacherHero+teacherWorkflow+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>':role==='admin'?adminHero+'<section id="real-dashboard"><h2>Operational dashboard fixture</h2></section>'+adminWorkflow+adminShortcuts:'<header class="av-home-hero"><p>Canonical '+role+' home</p><h1>One home. One navigation.</h1><p>Operational work starts on this page.</p></header><section id="real-dashboard"><h2>Operational dashboard fixture</h2><p>This is visible without crossing a second homepage.</p></section>'}</main>${['student','teacher'].includes(role)?'<script type="module" src="/js/core/home-experience.mjs"></script>':''}<script type="module" src="/js/core/experience-mode.mjs"></script></body></html>`;
+assert.ok(adminSource.indexOf('id="adminAttentionList"')<adminSource.indexOf('id="adminWorkflowHeading"'));
+for(const id of ['adminWorkflowEnrollmentLink','adminEnrollmentShortcut','adminAttentionMore','adminRecordMore','adminActivityList','adminRefresh','sa-school-picker'])assert.equal(adminSource.split('id="'+id+'"').length,2,'Retain one dashboard binding: '+id);
+const fixture=role=>{
+  const source=roleSources.get(role),main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
+  assert.ok(main,'Use real authored home: '+role);
+  const styles=[...source.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g)].map(match=>'<link rel="stylesheet" href="/'+match[1]+'">').join('');
+  const inline=[...source.matchAll(/<style>[\s\S]*?<\/style>/g)].map(match=>match[0]).join('');
+  return `<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1">${styles}${inline}<style>body{margin:0}.hidden,[hidden]{display:none!important}*{box-sizing:border-box}</style></head><body>${main}${['student','teacher'].includes(role)?'<script type="module" src="/js/core/home-experience.mjs"></script>':''}</body></html>`;
+};
 // Exercise the actual internal-page main markup without starting Firebase or
 // submitting student data. The Games hub is generated by its existing engine;
 // this small presentation fixture preserves the relevant hub class contract.
@@ -142,68 +143,28 @@ async function assess(page,label,viewport){
   console.log(JSON.stringify({event:'viewport',label,viewport:viewport.name,docWidth:metrics.docWidth,headings:metrics.headings.map(h=>h.text.slice(0,50)),errors:errs}));
 }
 try{
-  // One desktop interaction case is enough for pointer-depth lifecycle.
-  const motionContext=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference',hasTouch:false});
+  // The rejected hover-driven scene is retired. Verify the real static layout
+  // keeps its dimensions and destinations when imagery fails or the pointer moves.
+  const motionContext=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference'});
   try{
-    await motionContext.addInitScript(()=>localStorage.setItem('adminerva:experience-mode:student','full'));
-    const motionPage=await motionContext.newPage();
-    await motionPage.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
-    const campus=motionPage.locator('.avx-campus-shell');
-    await campus.locator('.avx-canonical-art').waitFor();
-    const guide=motionPage.locator('.avx-guide-launcher');
-    await guide.waitFor();
-    const original=guide.locator('.avx-canonical-guide');
-    await original.waitFor({state:'visible'});
-    const before=await original.boundingBox();
-    await guide.hover();
-    await motionPage.waitForFunction(()=>document.querySelector('.avx-guide-launcher')?.dataset.guidePose==='welcome');
-    assert.equal(await guide.locator('.avx-guide-pose:visible').count(),1);
-    assert.equal(await original.isVisible(),false);
-    const poseBox=await guide.locator('.avx-guide-pose:visible').boundingBox();
-    assert.ok(Math.abs(before.width-poseBox.width)<=1&&Math.abs(before.height-poseBox.height)<=1,'Pose reuses original guide dimensions');
-    await motionPage.locator('[data-world-destination="classroom"]').hover();
-    await motionPage.waitForFunction(()=>document.querySelector('.avx-guide-launcher')?.dataset.guidePose==='point');
-    await motionPage.evaluate(()=>document.documentElement.dataset.motion='reduce');
-    await motionPage.waitForFunction(()=>!document.querySelector('.avx-guide-launcher')?.dataset.guidePose);
-    assert.equal(await original.isVisible(),true);
-    assert.equal(await guide.locator('.avx-guide-pose:visible').count(),0);
-    await motionPage.evaluate(()=>delete document.documentElement.dataset.motion);
-    await motionPage.mouse.move(1,1);
-    const bounds=await campus.boundingBox();
-    await motionPage.mouse.move(bounds.x+bounds.width*.72,bounds.y+40);
-    await motionPage.waitForFunction(()=>document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px')!=='');
-    assert.equal(await campus.evaluate(n=>Math.abs(Number(n.style.getPropertyValue('--avx-px')))<=.5),true);
-    await motionPage.evaluate(()=>document.documentElement.dataset.motion='reduce');
-    await motionPage.waitForFunction(()=>!document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px'));
-    await motionPage.mouse.move(bounds.x+bounds.width*.78,bounds.y+44);
-    assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
-    await motionPage.evaluate(()=>delete document.documentElement.dataset.motion);
-    await motionPage.mouse.move(bounds.x+bounds.width*.65,bounds.y+48);
-    await motionPage.waitForFunction(()=>document.querySelector('.avx-campus-shell').style.getPropertyValue('--avx-px')!=='');
-    await motionPage.locator('.avx-view-trigger').click();
-    await motionPage.getByRole('button',{name:'Quick Mode'}).click();
-    assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
-    assert.equal(await campus.locator('.avx-canonical-art').isVisible(),false);
-    await motionPage.locator('.avx-view-trigger').click();
-    await motionPage.getByRole('button',{name:'Full Experience'}).click();
-    await motionPage.emulateMedia({reducedMotion:'reduce'});
-    await motionPage.mouse.move(bounds.x+bounds.width*.7,bounds.y+42);
-    assert.equal(await campus.evaluate(n=>n.style.getPropertyValue('--avx-px')),'');
-    assert.equal(await campus.locator('[data-world-destination="classroom"]').isVisible(),true);
+    const page=await motionContext.newPage();
+    await page.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
+    const cards=page.locator('[data-world-destination]:visible');
+    const boxList=()=>cards.evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height];}));
+    const before=await boxList();
+    await cards.first().hover();
+    assert.deepEqual(await boxList(),before,'Hover must not move or resize destinations');
+    assert.equal(await page.locator('.avx-world-preview,.avx-mode-dialog,.avx-canonical-art').count(),0);
+    const launcher=page.locator('[data-home-jump]');
+    await launcher.click();
+    await page.locator('.av-experience-dialog').waitFor({state:'visible'});
+    await page.keyboard.press('Escape');
+    await page.locator('.av-experience-dialog').waitFor({state:'hidden'});
     const fallback=await motionContext.newPage();
-    await fallback.route('**/assets/immersive/characters/owl/welcome.webp',route=>route.abort());
+    await fallback.route('**/assets/immersive/**',route=>route.abort());
     await fallback.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
-    await fallback.locator('.avx-guide-launcher').waitFor();
-    const failed=fallback.waitForEvent('requestfailed',{predicate:r=>r.url().endsWith('/owl/welcome.webp')});
-    await fallback.locator('.avx-guide-launcher').hover();
-    await failed;
-    assert.equal(await fallback.locator('.avx-guide-launcher>.avx-canonical-guide').isVisible(),true);
-    assert.equal(await fallback.locator('.avx-guide-pose:visible').count(),0);
-    await fallback.locator('.avx-guide-launcher').click();
-    await fallback.locator('.av-experience-dialog').waitFor({state:'visible'});
-    await fallback.keyboard.press('Escape');
-    await fallback.locator('.av-experience-dialog').waitFor({state:'hidden'});
-    await fallback.close();
+    assert.equal(await fallback.locator('[data-world-destination="classroom"]').isVisible(),true);
+    assert.equal(await fallback.locator('[data-world-destination="grades"]').isVisible(),false);
   }finally{await motionContext.close();}
   // Use the same stored Student Home choice across internal workspaces.
   for(const width of [320,1280]){
@@ -309,49 +270,23 @@ try{
       const errors=[];
       page.on('pageerror',e=>errors.push(e.message));
       await page.goto(origin+'/'+path,{waitUntil:'domcontentloaded',timeout:30000});
-      await page.locator('.avx-view-trigger').waitFor({timeout:12000});
+      if(name==='public'||name==='guest')await page.locator('[data-home-stable]').waitFor({timeout:12000});
+      else await page.locator('.avx-view-trigger').waitFor({timeout:12000});
       await page.waitForTimeout(350);
       await assess(page,name,viewport);
       if(errors.some(e=>/experience|undefined|null|syntaxerror/i.test(e)))failures.push({label:name,viewport:viewport.name,errors});
       if(viewport.name==='mobile-320'||viewport.name==='tablet-landscape'){
-        const stage=page.locator(name==='public'?'.avx-world-shell':name==='guest'?'.avx-explore-home':'.avx-editorial-world');
+        const stage=page.locator(name==='public'?'.av-public-hero':name==='guest'?'.avx-explore-home':'.avx-editorial-world');
         await stage.screenshot({path:`/tmp/adminerva-${name}-${viewport.name}.png`,animations:'disabled'});
       }
-      if(name==='public'){
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Quick Mode'}).click();
-        assert.equal(await page.locator('html').getAttribute('data-adminerva-experience'),'quick');
-        assert.equal(await page.locator('.avx-world-shell').isVisible(),false);
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Full Experience'}).click();
-        assert.equal(await page.locator('.avx-world-shell').isVisible(),true);
-      }
-      if(name==='guest'){
-        const destinations=page.locator('#guest-content a.av-learning-card');
-        const routes=['guest-playground.html','guest-practice.html','guest-xml-lab.html','opportunities.html','pulse.html'];
-        assert.equal(await page.locator('.avx-world-shell').count(),0,'No second Explore world');
-        assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),routes);
-        await page.waitForFunction(()=>[...document.querySelectorAll('#guest-content a.av-learning-card')].every(n=>n.dataset.landmarkState==='ready'));
-        assert.equal(await page.locator('#guest-status').isVisible(),true);
-        assert.equal(await page.locator('#guest-content img.avx-explore-landmark:visible').count(),5);
-        await page.locator('#guest-approved').evaluate(n=>{n.href='student-home.html';n.hidden=false;});
-        assert.equal(await page.locator('#guest-approved').isVisible(),true,'Existing approved-workspace action is accessible in Full Experience');
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Quick Mode'}).click();
-        assert.equal(await page.locator('#guest-approved').isVisible(),true);
-        assert.equal(await page.locator('#guest-content img.avx-explore-landmark:visible').count(),0);
-        assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),routes);
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Full Experience'}).click();
-        assert.equal(await page.locator('#guest-content img.avx-explore-landmark:visible').count(),5);
-        assert.equal(await page.locator('#guest-content img.avx-explore-landmark').count(),5);
-        if(viewport.name==='mobile-320'){
-          const fallback=await context.newPage();
-          await fallback.route('**/assets/immersive/landmarks/studio.webp',route=>route.abort());
-          await fallback.goto(origin+'/guest-home.html',{waitUntil:'domcontentloaded'});
-          await fallback.waitForFunction(()=>document.querySelector('#guest-content a[href="guest-playground.html"]')?.dataset.landmarkState==='unavailable');
-          assert.equal(await fallback.locator('#guest-content a[href="guest-playground.html"]').isVisible(),true);
-          await fallback.close();
+      if(name==='public'||name==='guest'){
+        assert.equal(await page.locator('.avx-world-shell,.avx-mode-dialog,.avx-view-trigger').count(),0,'No first-entry mode prompt or generated journey');
+        if(name==='guest'){
+          const destinations=page.locator('#guest-content a.av-learning-card');
+          assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['guest-playground.html','guest-practice.html','guest-xml-lab.html','opportunities.html','pulse.html']);
+          assert.equal(await page.locator('#guest-status').isVisible(),true);
+          await page.locator('#guest-approved').evaluate(n=>{n.href='student-home.html';n.hidden=false;});
+          assert.equal(await page.locator('#guest-approved').isVisible(),true);
         }
       }
       if(name==='opportunities'){
@@ -364,246 +299,37 @@ try{
       }
       await page.close();
     }
-    for(const role of ['student','teacher','admin','platform']){
+    for(const role of roles){
       const page=await context.newPage();
       await page.goto(origin+'/__role/'+role+'.html',{waitUntil:'domcontentloaded'});
-      await page.locator('.avx-canonical-home-hero[data-avx-canonical-home="true"]').waitFor({timeout:10000});
-      await assess(page,role,viewport);
-      assert.equal(await page.locator('.avx-role-runway').count(),0,'separate signed-in runway must not return');
-      assert.equal(await page.locator('.avx-dashboard-entry').count(),0,'dashboard continuation gate must not return');
-      assert.equal(await page.locator('#real-dashboard').isVisible(),true,'operational dashboard must already be on the canonical Home');
-      if(role==='teacher'){
-        const workflow=page.locator('.avx-teaching-workflow');
-        assert.equal(await workflow.isVisible(),true);
-        assert.equal(await workflow.locator('a[href="class-record.html"]').isVisible(),false);
-        assert.equal(await page.locator('.av-experience-board').count(),0);
-        assert.equal(await workflow.locator('a[href="assessment-studio.html"]').isVisible(),true);
-        const teacherLandmarks=page.locator('a[data-teaching-landmark]');
-        const images=teacherLandmarks.locator('img.avx-teaching-landmark-image');
-        assert.equal(await teacherLandmarks.count(),7);
-        await page.waitForFunction(()=>[...document.querySelectorAll('a[data-teaching-landmark]')].every(a=>['ready','unavailable'].includes(a.dataset.landmarkState)));
-        assert.equal(await teacherLandmarks.locator('img.avx-teaching-landmark-image').count(),7);
-        assert.deepEqual(await teacherLandmarks.evaluateAll(nodes=>nodes.filter(a=>a.dataset.landmarkState!=='ready').map(a=>a.dataset.teachingLandmark)),[],'All teaching art must load');
-        assert.equal(await page.locator('img.avx-teaching-landmark-image:visible').count(),5,'School-only Classroom and Class Record remain hidden');
-        const original=await teacherLandmarks.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
-        if(['desktop-wide','tablet-landscape','mobile-320'].includes(viewport.name)){
-          await workflow.screenshot({path:`/tmp/adminerva-teaching-landmarks-${viewport.name}.png`,animations:'disabled'});
-        }
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Quick Mode'}).click();
-        assert.equal(await page.locator('img.avx-teaching-landmark-image:visible').count(),0);
-        assert.deepEqual(await teacherLandmarks.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),original);
-        assert.equal(await workflow.locator('a[href="class-record.html"]').isVisible(),false);
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Full Experience'}).click();
-        assert.equal(await page.locator('img.avx-teaching-landmark-image:visible').count(),5);
-        assert.equal(await teacherLandmarks.count(),7,'Mode changes must not duplicate anchors or images');
-        assert.equal(await images.count(),7);
-        if(viewport.name==='mobile-320'){
-          const fallback=await context.newPage();
-          await fallback.route('**/assets/immersive/landmarks/teaching/lesson-planner.webp',route=>route.abort());
-          await fallback.goto(origin+'/__role/teacher.html',{waitUntil:'domcontentloaded'});
-          const lesson=fallback.locator('a[data-teaching-landmark="lesson-planner"]');
-          await fallback.waitForFunction(()=>document.querySelector('a[data-teaching-landmark="lesson-planner"]')?.dataset.landmarkState==='unavailable');
-          assert.equal(await lesson.isVisible(),true);
-          assert.equal(await lesson.getAttribute('href'),'lesson-planner.html');
-          assert.equal(await lesson.locator('img').isVisible(),false);
-          await fallback.close();
-        }
-      }
-      if(role==='admin'){
-        assert.equal(await page.locator('#adminRefresh').isVisible(),true);
-        assert.equal(await page.locator('#sa-school-picker').isVisible(),false);
-        assert.equal(await page.locator('.avx-canonical-guide').count(),0);
-        const links=page.locator('a[data-operations-landmark]');
-        assert.equal(await links.count(),9);
-        await page.waitForFunction(()=>[...document.querySelectorAll('a[data-operations-landmark]')].every(a=>['ready','unavailable'].includes(a.dataset.landmarkState)));
-        assert.deepEqual(await links.evaluateAll(nodes=>nodes.filter(a=>a.dataset.landmarkState!=='ready').map(a=>a.dataset.operationsLandmark)),[],'All operations artwork must load');
-        assert.equal(await page.locator('img.avx-operations-landmark-image:visible').count(),9);
-        const workflowArt=page.locator('.avx-operations-workflow img.avx-operations-landmark-image:visible');
-        assert.equal(await workflowArt.count(),8);
-        for(const box of await workflowArt.evaluateAll(nodes=>nodes.map(n=>({width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height}))))assert.ok(box.width<=49&&box.height<=49,'Compact artwork');
-        const enrollment=page.locator('#adminWorkflowEnrollmentLink');
-        await enrollment.evaluate(a=>{a.href='school-enrollment.html';a.textContent='Open Enrollment & Registration →';});
-        assert.equal(await enrollment.getAttribute('href'),'school-enrollment.html');
-        assert.equal(await page.locator('li:has(#adminWorkflowEnrollmentLink) > img.avx-operations-landmark-image').isVisible(),true,'Live enrollment label updates must not remove its image');
-        const routes=await links.evaluateAll(nodes=>nodes.map(a=>a.getAttribute('href')));
-        if(['desktop-wide','tablet-landscape','mobile-320'].includes(viewport.name)){
-          await page.locator('.avx-operations-workflow').screenshot({path:`/tmp/adminerva-operations-landmarks-${viewport.name}.png`,animations:'disabled'});
-        }
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Quick Mode'}).click();
-        assert.equal(await page.locator('img.avx-operations-landmark-image:visible').count(),0);
-        assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(a=>a.getAttribute('href'))),routes);
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Full Experience'}).click();
-        assert.equal(await page.locator('img.avx-operations-landmark-image:visible').count(),9);
-        assert.equal(await page.locator('img.avx-operations-landmark-image').count(),9);
-        assert.equal(await page.locator('#adminRefresh').isVisible(),true);
-        assert.equal(await page.locator('#sa-school-picker').isVisible(),false);
-        if(viewport.name==='mobile-320'){
-          const fallback=await context.newPage();
-          await fallback.route('**/assets/immersive/landmarks/operations/enrollment.webp',route=>route.abort());
-          await fallback.goto(origin+'/__role/admin.html',{waitUntil:'domcontentloaded'});
-          await fallback.waitForFunction(()=>document.querySelector('#adminWorkflowEnrollmentLink')?.dataset.landmarkState==='unavailable');
-          assert.equal(await fallback.locator('#adminWorkflowEnrollmentLink').isVisible(),true);
-          assert.equal(await fallback.locator('li:has(#adminWorkflowEnrollmentLink) > img.avx-operations-landmark-image').isVisible(),false);
-          await fallback.close();
-        }
-      }
-      if(role==='student'&&viewport.name==='desktop-wide'){
-        for(const scenario of ['empty','error','attention','ready']){
-          const editorialContext=await browser.newContext({viewport:{width:viewport.width,height:viewport.height},reducedMotion:'reduce'});
-          const editorialPage=await editorialContext.newPage();
-          await editorialPage.route('**/content/*.json',async route=>{
-            const channel=new URL(route.request().url()).pathname.split('/').pop().replace('.json','');
-            if(scenario==='error'||(scenario==='attention'&&channel==='announcements')){
-              await route.fulfill({status:503,body:'Unavailable'});return;
-            }
-            const items=scenario==='ready'&&channel==='announcements'?[{
-              id:'qa-published-item',title:'Verified test publication',summary:'Fixture only',
-              status:'published',audience:['all'],url:'patch-notes.html',sourceUrl:'patch-notes.html',
-              publishedAt:new Date(Date.now()-86400000).toISOString().replace(/\.\d{3}Z$/,'Z'),
-              expiresAt:new Date(Date.now()+86400000).toISOString().replace(/\.\d{3}Z$/,'Z')
-            }]:[];
-            await route.fulfill({json:{schemaVersion:1,channel,items}});
-          });
-          await editorialPage.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
-          await editorialPage.locator('.avx-view-trigger').waitFor();
-          if(await editorialPage.locator('html').getAttribute('data-adminerva-experience')!=='full'){
-            await editorialPage.locator('.avx-view-trigger').click();
-            await editorialPage.getByRole('button',{name:'Full Experience'}).click();
-          }
-          await editorialPage.locator('.avx-canonical-home-hero').waitFor();
-          await editorialPage.evaluate(async()=>{await import('/js/core/home-content.mjs');});
-          const status=editorialPage.locator('.av-home-editorial-empty');
-          await editorialPage.waitForFunction(expected=>document.querySelector('.av-home-editorial-empty')?.dataset.avState===expected,scenario);
-          assert.equal(await status.getAttribute('data-av-state'),scenario);
-          assert.equal(await status.isVisible(),scenario!=='ready');
-          if(scenario!=='ready'){
-            await editorialPage.waitForFunction(expected=>{const n=document.querySelector('.av-home-editorial-empty');return n?.dataset.avState===expected&&getComputedStyle(n,'::before').backgroundImage.includes('/states/'+expected+'.svg');},scenario);
-            assert.match(await status.evaluate(n=>getComputedStyle(n,'::before').backgroundImage),new RegExp('/states/'+scenario+'\\.svg'));
-            await editorialPage.locator('.avx-view-trigger').click();
-            await editorialPage.getByRole('button',{name:'Quick Mode'}).click();
-            assert.equal(await status.isVisible(),true);
-            assert.match(await status.evaluate(n=>getComputedStyle(n,'::before').content),/^(none|normal)$/);
-          }
-          await editorialContext.close();
-        }
-        const decoded=await page.evaluate(async()=>{
-          return Promise.all(['loading','empty','ready','attention','error','saving','saved','offline','maintenance'].map(async state=>{
-            const image=new Image();image.src='assets/immersive/states/'+state+'.svg';
-            try{await image.decode();return image.naturalWidth>0;}catch{return false;}
-          }));
-        });
-        assert.equal(decoded.length,9);
-        assert.ok(decoded.every(Boolean),'All nine state illustrations decode');
-      }
+      const main=page.locator('[data-home-stable]');
+      await main.waitFor();
+      assert.equal(await page.locator('.avx-role-runway,.avx-dashboard-entry,.avx-canonical-art,.avx-world-preview,.avx-mode-dialog').count(),0);
+      assert.ok(await main.evaluate(n=>n.getBoundingClientRect().width<=innerWidth+3));
+      const heading=main.locator('h1').first();assert.ok(await heading.isVisible());
+      const header=main.locator(':scope > header, :scope > section[aria-labelledby="welcomeTitle"]').first();
+      assert.ok((await header.boundingBox()).height< (viewport.width<=560?360:240),'Compact role header: '+role);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),'No horizontal overflow: '+role);
       if(role==='student'){
-        const tools=page.locator('.avx-world-destinations');
-        const destinations=tools.locator('[data-world-destination]');
-        const floor=tools.locator('.avx-scene-floor');
-        assert.equal(await floor.count(),1);
-        assert.equal(await floor.evaluate(n=>getComputedStyle(n).display),'grid');
-        assert.match(await floor.evaluate(n=>getComputedStyle(n).backgroundImage),/repeating-linear-gradient/,'Floor uses reusable material layers');
-        assert.equal(await floor.evaluate(n=>getComputedStyle(n).backgroundImage.includes('url(')),false);
+        const destinations=main.locator('[data-world-destination]');
         assert.equal(await destinations.count(),6);
-        await page.waitForFunction(()=>[...document.querySelectorAll('[data-world-destination]')].every(n=>['ready','unavailable'].includes(n.dataset.landmarkState)));
-        const artStates=await destinations.evaluateAll(nodes=>nodes.map(n=>({destination:n.dataset.worldDestination,state:n.dataset.landmarkState})));
-        assert.ok(artStates.every(n=>n.state==='ready'),'All six landmark WebP files must be present before release: '+JSON.stringify(artStates));
-        assert.equal(await destinations.locator('img.avx-world-landmark-image').count(),6);
         assert.equal(await destinations.filter({hasText:'My Grades'}).isVisible(),false);
-        assert.equal(await tools.evaluate(n=>n.parentElement.classList.contains('avx-learning-world')),true);
-        assert.equal(await destinations.filter({hasText:'My Grades'}).isVisible(),false,'restricted grades must remain hidden');
-        const world=page.locator('.avx-learning-world');
-        assert.equal(await world.locator('.avx-canonical-art').count(),1);
-        assert.match(await world.locator('.avx-canonical-art').evaluate(n=>getComputedStyle(n).backgroundImage),/architecture\/window\.svg/);
-        assert.doesNotMatch(await world.evaluate(n=>getComputedStyle(n).backgroundImage),/world-arrival\.webp/);
-        if(viewport.name==='desktop-wide'){
-          const loaded=await page.evaluate(async()=>{
-            const names=['window','column','bench','planter'];
-            return Promise.all(names.map(async name=>{
-              const img=new Image();
-              img.src='assets/immersive/architecture/'+name+'.svg';
-              try{await img.decode();return img.naturalWidth>0;}catch{return false;}
-            }));
-          });
-          assert.deepEqual(loaded,[true,true,true,true],'All architecture components must decode');
-        }
-        const studio=tools.locator('[data-world-destination="studio"]');
-        const classroom=tools.locator('[data-world-destination="classroom"]');
-        const grades=tools.locator('[data-world-destination="grades"]');
-        await studio.focus();
-        assert.equal(await world.getAttribute('data-world-focus'),'studio');
-        assert.equal(await world.getAttribute('data-world-landmark-ready'),'true');
-        assert.equal(await page.locator('.avx-world-preview-caption strong').textContent(),'Adminerva Studio');
-        await studio.evaluate(n=>{n.style.display='none';});
-        await page.waitForFunction(()=>!document.querySelector('.avx-learning-world').hasAttribute('data-world-focus'));
-        await studio.evaluate(n=>{n.style.display='';});
-        await classroom.focus();
-        assert.equal(await world.getAttribute('data-world-focus'),'classroom');
-        assert.equal(await grades.isVisible(),false);
-        const launcher=page.locator('.av-experience-launch');
-        await page.waitForFunction(()=>document.querySelector('.avx-guide-launcher > .avx-canonical-guide')?.naturalWidth>0);
-        assert.equal(await launcher.count(),1,'The original launcher is reused');
-        assert.equal(await launcher.getAttribute('aria-haspopup'),'dialog');
-        await launcher.focus();
-        assert.equal(await world.getAttribute('data-world-focus'),null);
-        await launcher.click();
-        const searchDialog=page.locator('.av-experience-dialog');
-        await searchDialog.waitFor({state:'visible'});
-        assert.equal(await searchDialog.locator('a[href*="school-student-grades.html"]').count(),0);
-        await searchDialog.locator('input[type="search"]').fill('Adminerva Studio');
-        assert.equal(await searchDialog.locator('a[href$="student-playground.html"]').count(),1);
-        await page.keyboard.press('Escape');
-        await searchDialog.waitFor({state:'hidden'});
-        assert.equal(await launcher.evaluate(n=>n===document.activeElement),true);
-        await launcher.click();
-        await searchDialog.waitFor({state:'visible'});
-        await searchDialog.getByRole('button',{name:'Close workspace search'}).click();
-        await searchDialog.waitFor({state:'hidden'});
-        assert.equal(await launcher.evaluate(n=>n===document.activeElement),true);
-        await launcher.evaluate(n=>n.dataset.qaLauncherIdentity='original');
-        const original=await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
-        await tools.evaluate(n=>{n.dataset.qaIdentity='original';});
-        if(['desktop-wide','tablet-landscape','mobile-320'].includes(viewport.name)){
-          await page.locator('.avx-learning-world').screenshot({path:`/tmp/adminerva-student-world-${viewport.name}.png`,animations:'disabled'});
-        }
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Quick Mode'}).click();
-        assert.equal(await tools.evaluate(n=>n.parentElement.tagName),'MAIN');
-        assert.equal(await tools.getAttribute('data-qa-identity'),'original');
-        assert.equal(await world.getAttribute('data-world-focus'),null);
-        assert.equal(await world.getAttribute('data-world-landmark-ready'),null);
-        assert.equal(await destinations.locator('img.avx-world-landmark-image:visible').count(),0);
-        assert.equal(await launcher.locator('.avx-canonical-guide').count(),0);
-        assert.equal(await floor.evaluate(n=>getComputedStyle(n).backgroundImage.includes('repeating-linear-gradient')),false,'Quick Mode does not render the modular scene');
-        assert.equal(await world.locator('.avx-canonical-art').isVisible(),false,'Quick Mode must not show campus scenery');
-        assert.equal(await launcher.evaluate(n=>n.parentElement.classList.contains('av-experience-copy')),true);
-        assert.equal(await launcher.getAttribute('data-qa-launcher-identity'),'original');
-        assert.equal(await destinations.filter({hasText:'My Grades'}).isVisible(),false);
-        assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),original);
-        await page.locator('.avx-view-trigger').click();
-        await page.getByRole('button',{name:'Full Experience'}).click();
-        assert.equal(await tools.evaluate(n=>n.parentElement.classList.contains('avx-learning-world')),true);
-        assert.equal(await tools.getAttribute('data-qa-identity'),'original');
-        assert.equal(await launcher.locator('.avx-canonical-guide').count(),1);
-        assert.equal(await launcher.getAttribute('data-qa-launcher-identity'),'original');
-        if(viewport.name==='mobile-320'){
-          const fallback=await context.newPage();
-          await fallback.route('**/assets/immersive/guide.webp',route=>route.abort());
-          await fallback.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
-          await fallback.waitForFunction(()=>{const img=document.querySelector('.avx-canonical-guide');return img&&img.complete&&!img.naturalWidth});
-          const textLauncher=fallback.locator('.av-experience-launch');
-          assert.equal(await textLauncher.isVisible(),true);
-          assert.equal(await textLauncher.locator('.avx-canonical-guide').count(),0);
-          await textLauncher.click();
-          await fallback.locator('.av-experience-dialog').waitFor({state:'visible'});
-          await fallback.keyboard.press('Escape');
-          await fallback.locator('.av-experience-dialog').waitFor({state:'hidden'});
-          await fallback.close();
-        }
+        assert.equal(await main.locator('#home-tool-search').isVisible(),true);
+        assert.equal(await main.locator('[data-world-destination="classroom"]').isVisible(),true);
+      }else if(role==='teacher'){
+        assert.equal(await main.locator('.avx-teaching-workflow a[href="class-record.html"]').isVisible(),false);
+        assert.equal(await main.locator('.avx-teaching-workflow a[href="assessment-studio.html"]').isVisible(),true);
+      }else if(role==='admin'){
+        assert.equal(await main.locator('#adminRefresh').isVisible(),true);
+        assert.equal(await main.locator('#sa-school-picker').isVisible(),false);
+        const enrollment=main.locator('#adminWorkflowEnrollmentLink');
+        await enrollment.evaluate(a=>{a.href='school-enrollment.html';a.textContent='Open Enrollment & Registration';});
+        assert.equal(await enrollment.getAttribute('href'),'school-enrollment.html');
+      }else{
+        assert.equal(await main.locator('#owner-status').isVisible(),true);
+        assert.equal(await main.locator('#owner-content').isVisible(),false);
       }
+      if(viewport.name==='desktop-wide'||viewport.name==='mobile-320')await main.screenshot({path:`/tmp/adminerva-stable-${role}-${viewport.name}.png`,animations:'disabled'});
       await page.close();
     }
     await context.close();

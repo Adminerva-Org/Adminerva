@@ -55,3 +55,8 @@
 [data-home-stable] [hidden],[data-home-stable] .hidden{display:none!important}
 @media(max-width:940px){[data-home-stable] .avx-world-destination-grid{grid-template-columns:repeat(2,minmax(0,1fr))}[data-home-stable] .avx-teaching-workflow .av-setup-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){[data-home-stable] .avx-world-destination-grid{grid-template-columns:minmax(0,1fr)}[data-home-stable] .av-home-hero,[data-home-stable] .avx-explore-header{padding:.8rem;gap:.5rem}[data-home-stable] .av-home-mascot{width:48px;height:48px;flex-basis:48px}[data-home-stable] .av-home-hero .av-button-row{flex-wrap:wrap}[data-home-stable] .av-public-hero{padding:1rem;grid-template-columns:minmax(0,1fr)}[data-home-stable] .avx-teaching-workflow .av-setup-steps{grid-template-columns:minmax(0,1fr)}}
+
+/* Keep loading feedback visually quiet. No pulsing emblem or progress sweep. */
+html:has(main[data-home-stable]) #subtleLoader{min-height:40px!important;padding:.5rem .75rem!important;border-radius:8px!important;max-width:min(560px,calc(100vw - 24px))!important;box-shadow:0 3px 12px #14243c15!important;text-align:left;overflow-wrap:anywhere}
+html:has(main[data-home-stable]) #subtleLoader .av-loader-mark,html:has(main[data-home-stable]) #subtleLoader::after{display:none!important}
+html:has(main[data-home-stable]) #subtleLoaderText{min-width:0;white-space:normal}
