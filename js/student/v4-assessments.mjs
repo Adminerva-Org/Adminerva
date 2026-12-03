@@ -105,8 +105,8 @@ if(panel&&list&&status&&schoolHost){
     if(grade)return {label:"Graded",className:"bg-emerald-100 text-emerald-800"};
     if(submission?.error)return {label:"Status unavailable",className:"bg-slate-100 text-slate-700"};
     if(submission?.status==="reopened"){
-      const due=Number(submission.revisionDueAt||0);
-      return {label:due>Date.now()?"Revision requested":"Revision extension expired",
+      const due=Number(submission.revisionDueAt||task.dueAt||0);
+      return {label:due>Date.now()||task.allowLateSubmissions===true?"Revision requested":"Revision window closed",
         className:"bg-amber-100 text-amber-900"};
     }
     if(submission?.submitted)return {
