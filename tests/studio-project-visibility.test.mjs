@@ -48,7 +48,7 @@ test("recovery never changes the original assessment or promotes a personal copy
 });
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
-  assert.match(html,/css\/playground-workspace\.css\?v=20261130-compact-library1/);
+  assert.match(html,/css\/playground-workspace\.css\?v=20261204-submit-flow-1/);
   assert.match(html,/js\/student\/playground\.js\?v=20261204-exact-discovery-1/);
   assert.match(ui,/project-studio\.mjs\?v=20261204-exact-discovery-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
@@ -218,4 +218,29 @@ test("bound Studio flows resolve the exact assignment before loading variants or
  assert.ok(submit.includes("listV4StudioAssignments(linked)"));
  assert.ok(variant.includes("listV4StudioAssignments(assessmentId)"));
  assert.ok(projects.includes('"&project="+encodeURIComponent(project.id)'));
+});
+
+
+test("submission sheet uses one confirmation and exposes retry, locked and receipt states",()=>{
+ const submit=read("js/student/studio-assessment-submit.mjs"),variant=read("js/student/studio-assessment-variant.mjs");
+ assert.doesNotMatch(submit,/\bconfirm\(/);
+ for(const id of ["studioSubmitChoiceField","studioSubmitProjectName","studioRetrySubmit","studioRetryTask"])assert.ok(html.includes('id="'+id+'"'));
+ assert.match(submit,/matching.length===1/);assert.match(submit,/setRetry\(true\)/);
+ assert.match(submit,/receipt\.alreadyExisted/);assert.match(submit,/submissionComplete=true/);
+ assert.match(submit,/legacyStatus\(student,assessment\)/);
+ assert.match(variant,/retryTask\?\.addEventListener/);
+ assert.match(css,/#studioSubmitDialog \[hidden\]/);
+});
+test("legacy submission eligibility protects reviewed, recovered-account and practical-exam evidence",()=>{
+ const source=read("js/student/studio-assessment-submit.mjs");
+ const start=source.indexOf("  function legacyAllowed("),end=source.indexOf("  async function legacyStatus(",start);
+ const allow=new Function("studioSubmissionAllowed", "const openedUser='learner',window={};"+source.slice(start,end)+";return legacyAllowed;")(()=>({allowed:true}));
+ const choice={assessment:{},student:{id:"student"},status:{submitted:true,version:1,status:"submitted",ownerUid:"learner"}};
+ assert.equal(allow(choice).allowed,true);
+ for(const patch of [{status:"reviewed"},{ownerUid:"old-login"},{version:30}])assert.equal(allow({...choice,status:{...choice.status,...patch}}).allowed,false);
+ assert.equal(allow({...choice,assessment:{practicalExam:true}}).allowed,false);
+ assert.equal(allow({...choice,assessment:{personalizedTask:{enabled:true}}},{readOnly:true}).allowed,false);
+ assert.equal(allow({...choice,assessment:{personalizedTask:{enabled:true}}},{studentId:"other"}).allowed,false);
+ assert.equal(allow({...choice,status:{...choice.status,status:"revision_requested"}}).allowed,true);
+ assert.equal(allow({...choice,status:{error:"offline"}}).allowed,false);
 });
