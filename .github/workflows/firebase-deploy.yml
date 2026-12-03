@@ -39,6 +39,8 @@ jobs:
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
             if [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
               scope=studio_browser_java
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-projects.js)" ]]; then
+              scope=studio_assignment_discovery
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
@@ -84,6 +86,9 @@ jobs:
       - name: Deploy classroom Java hotfix only
         if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
+      - name: Deploy exact Studio project and assignment lookup
+        if: steps.deploy_scope.outputs.scope == 'studio_assignment_discovery'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolStudioProjects,functions:schoolAssessments --non-interactive
       - name: Deploy legacy Studio revision service
         if: steps.deploy_scope.outputs.scope == 'legacy_studio_resubmit'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioAssessmentVariant --non-interactive
