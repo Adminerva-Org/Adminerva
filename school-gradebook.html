@@ -12,7 +12,7 @@
     #gbV4ReviewDialog header>div:first-child{min-width:0;overflow-wrap:anywhere;flex:1 1 160px}
     #gbV4ReviewDialog button:disabled{opacity:.45;cursor:not-allowed}
     #gbV4ReviewDialog textarea,#gbV4ReviewDialog input,#gbV4ReviewDialog select{max-width:100%;min-width:0}
-    #gbV4ReviewDialog [hidden],#gbV4QueueTools[hidden],#gbV4ClassRecordHandoff[hidden]{display:none!important}
+    #gbV4ReviewDialog [hidden],#gbV4QueueTools[hidden],#gbV4ClassRecordHandoff[hidden],#gbV4BulkPanel[hidden],#gbV4BulkPanel [hidden]{display:none!important}
     #gbV4ReviewDialog footer{position:relative;z-index:1}
     @media(min-width:1024px){#gbV4ReviewDialog>div{height:94dvh}#gbV4ReviewBody{overflow:hidden;grid-template-rows:minmax(0,1fr)}#gbV4EvidenceColumn,#gbV4GradeColumn{min-height:0;overflow:auto;overscroll-behavior:contain}}
     @media(max-width:480px){#gbV4ReviewDialog footer>div{width:100%;justify-content:space-between;gap:.25rem}#gbV4ReviewDialog footer button{font-size:.75rem;padding:.6rem .55rem}#gbV4ReviewDialog header h2{font-size:1rem}}
@@ -50,7 +50,8 @@
       </div>
       <section id="gbV4BulkPanel" hidden class="mt-4 rounded-xl border border-indigo-200 bg-white p-3 sm:p-4" aria-label="Bulk assessment evaluation">
         <details id="gbV4BulkDetails">
-          <summary class="cursor-pointer text-base font-extrabold text-indigo-950">Bulk evaluation</summary>
+          <summary id="gbV4BulkSummary" class="cursor-pointer text-base font-extrabold text-indigo-950">Bulk evaluation</summary>
+          <p id="gbV4BulkAvailability" class="mt-1 text-xs text-amber-800" role="status"></p>
           <p class="mt-1 text-xs text-slate-600">Up to 10 GitHub or 20 other learners per batch. Save drafts, then publish.</p>
           <p id="gbV4BulkCounts" class="mt-2 text-sm font-semibold text-indigo-800"></p>
           <div class="mt-3 flex flex-wrap gap-2">
@@ -78,7 +79,7 @@
             <label class="mt-3 block text-xs font-bold text-slate-800">Paste evaluated batch response JSON
               <textarea id="gbV4BulkResponse" rows="7" class="mt-1 w-full rounded-lg border border-sky-300 bg-white p-2 font-mono text-xs" placeholder='{"format":"adminerva-v4-bulk-evaluation-response-v1","batchId":"...","results":[{"ref":"...","response":{"format":"adminerva-general-external-evaluation-response-v1","criteria":[],"feedback":"...","limitations":""}}]}'></textarea>
             </label>
-            <button id="gbV4BulkImport" type="button" class="mt-2 rounded-lg bg-sky-800 text-white px-3 py-2 text-sm font-bold disabled:opacity-50">Import evaluated batch</button>
+            <div class="mt-2 flex flex-wrap gap-2"><button id="gbV4BulkImport" type="button" class="rounded-lg bg-sky-800 text-white px-3 py-2 text-sm font-bold disabled:opacity-50">Import evaluated batch</button><button id="gbV4BulkDiscard" type="button" hidden class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50">Discard exchange</button></div>
           </details>
           <div id="gbV4BulkStaged" class="mt-3 grid gap-1 max-h-56 overflow-y-auto" aria-label="Private staged evaluation summaries"></div>
           <div id="gbV4BulkExceptions" class="mt-3 grid gap-1 max-h-40 overflow-y-auto" aria-label="Evaluation exceptions"></div>
@@ -256,5 +257,5 @@
 <script src="js/core/adminerva-loader.js?v=81fe3db0a85c"></script>
 <script defer src="js/core/adminerva-nav.js?v=81fe3db0a85c"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=81fe3db0a85c"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261201-manual-roster-score"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261203-repo-bulk1"></script>
 </body></html>

@@ -10,7 +10,7 @@ import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResp
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261129-bulk-checkpoint";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261203-repo-bulk1";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -387,7 +387,10 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const heading=make("div","flex flex-wrap items-center justify-between gap-2");
         heading.append(make("h3","font-bold text-sm break-words",(task.legacyCompatibility?"Historical · ":"")+task.title+" · "+assessmentClassLabel(task)));
         const open=make("button","text-xs font-bold text-indigo-700 underline","Open assessment");open.type="button";
-        open.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox();});heading.append(open);group.append(heading);
+        open.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox();});
+        const actions=make("div","flex flex-wrap items-center gap-3");actions.append(open);
+        if(task.submissionSource==="github"&&!error){const bulk=make("button","rounded border border-indigo-300 px-3 py-2 text-xs font-bold text-indigo-800","Bulk evaluation");bulk.type="button";bulk.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox({openBulk:true});});actions.append(bulk);}
+        heading.append(actions);group.append(heading);
         if(error)group.append(make("p","text-xs text-amber-800",error));
         else if(!rows.length)group.append(make("p","text-xs text-slate-500","No recorded submissions"));
         else for(const row of rows){
@@ -407,7 +410,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     status.textContent=allOffset+" / "+allTasks.length+" assessments loaded";
     if(allOffset<allTasks.length){const button=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Load more assessments");button.id="gbV4MoreAssessments";button.type="button";button.addEventListener("click",()=>{button.disabled=true;void loadAllAssessmentQueue(true);});inbox.append(button);}
   }
-  async function loadInbox(){
+  async function loadInbox({openBulk=false}={}){
     if(taskSelect.value===ALL_TASKS){await loadAllAssessmentQueue();return;}
     queueSearch.placeholder="Search learner or section";
     const token=++generation;
@@ -476,6 +479,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         task:currentTask,rows,gradeMap,
         schoolId:picker.scope.current?.schoolId||picker.scope.lease().schoolId
       });
+      if(openBulk){const details=document.getElementById("gbV4BulkDetails");if(details){details.open=true;details.scrollIntoView({block:"nearest"});details.querySelector("summary")?.focus({preventScroll:true});}}
       if(historicalGithub&&result.coverage){
         const c=result.coverage,notice=make("details","rounded-lg border border-violet-200 bg-violet-50 p-2 text-xs text-violet-950");
         notice.append(make("summary","cursor-pointer font-bold","Historical sources · "+c.gradeCount+" grades · "+(c.originalReceiptCount||0)+" earlier receipts"),
