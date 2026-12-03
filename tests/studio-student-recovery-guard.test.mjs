@@ -147,3 +147,14 @@ test("manual practical examination retains the original submission policy",async
 const personalizedSubmit={data:{...submitRequest.data,variantId:VARIANT,variantAttempt:1}};
 test("ungraded personalized resubmission freezes new evidence with the same assigned variant",async()=>{const service=harness({exam:false,personalized:true});const head="schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT),assignment="schools/"+SCHOOL+"/studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/";const original=service.records.get(head+"/versions/1"),assigned=service.records.get(assignment+"1");assert.equal((await service(statusRequest)).canResubmit,true);await assert.rejects(service({data:{...personalizedSubmit.data,variantId:"c".repeat(24)}}),/personalized task/i);assert.equal((await service(personalizedSubmit)).version,2);assert.equal(service.records.get(head+"/versions/1"),original);assert.equal(service.records.get(assignment+"1"),assigned);assert.equal(service.records.get(assignment+"2").variantId,VARIANT);assert.equal(service.records.get(assignment+"2").attempt,2);assert.equal(service.records.get(head+"/versions/2").variantPrompt,assigned.prompt);assert.equal((await service(statusRequest)).canResubmit,true);});
 test("personalized same-variant resubmission cannot bypass draft or exam locks",async()=>{for(const options of [{exam:false,gradeStatus:"draft"},{exam:false,gradeStatus:"published"},{exam:false,gradeStatus:"draft",previousGrade:true},{exam:true}]){const service=harness({personalized:true,...options});assert.equal((await service(statusRequest)).canResubmit,false);await assert.rejects(service(personalizedSubmit),/teacher must reopen|examination/i);}});
+
+
+test("canonical Studio submission rejects wrong assessment binding, archived project and empty source",async()=>{
+ for(const patch of [{artifacts:{assessment:{provisionedBy:"assessment-launch",taskId:"different-task",offeringId:OFFERING}}},{artifacts:{assessment:{provisionedBy:"assessment-launch",taskId:TASK,offeringId:"different-class"}}},{status:"archived"},{files:[]}]){
+  const service=harness({exam:false});
+  const path="schools/"+SCHOOL+"/student_code_projects/"+STUDENT+"/projects/assessment-project";
+  service.records.set(path,{...service.records.get(path),...patch});
+  await assert.rejects(service(submitRequest),/different assessment|archived|no source content/i);
+  assert.equal(service.records.get("schools/"+SCHOOL+"/studio_submissions/"+submissionId(STUDENT)).currentVersion,1);
+ }
+});
