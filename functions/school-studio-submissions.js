@@ -180,6 +180,9 @@ function createSchoolStudioSubmissionService({db}){
    const revision=input.projectRevision;
    if(!Number.isInteger(revision)||revision<1)
     deny("invalid-argument","Save the current project revision before submitting.");
+   const expectedVersion=input.expectedVersion;
+   if(expectedVersion!==undefined&&(!Number.isInteger(expectedVersion)||expectedVersion<0||expectedVersion>30))
+    deny("invalid-argument","Provide the last inspected submission version.");
    const auditRef=db.collection(prefix+"submission_audit").doc();
    let receipt;
    await db.runTransaction(async tx=>{
@@ -254,12 +257,16 @@ function createSchoolStudioSubmissionService({db}){
        prior.projectRevision===revision){
       receipt={submissionId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
      }
+     if(expectedVersion!==undefined&&prior.currentVersion!==expectedVersion)
+      deny("failed-precondition","Another submission version was recorded. Check status before submitting again.");
      if(prior.status!=="reopened"&&!ungradedResubmissionAllowed(assessment,prior,
        await hasSavedGrade(person.data(),ref=>tx.get(ref))))
       deny("failed-precondition","This submission is locked. Your teacher must reopen it before a new submission.");
      version=prior.currentVersion+1;
      if(version>30)deny("failed-precondition","The Studio revision limit was reached. Ask your teacher for assistance.");
     }
+    if(!submission.exists&&expectedVersion!==undefined&&expectedVersion!==0)
+     deny("failed-precondition","The submission history changed. Check status before submitting again.");
     let variantId="",variantPrompt="",variantEvaluationNotes="",variantAlias=null;
     if(assessment.personalizedTask?.enabled===true){
       variantId=String(input.variantId||"");
