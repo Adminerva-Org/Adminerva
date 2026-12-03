@@ -1,6 +1,7 @@
-import {auth,db} from "../core/firebase-core.js?v=1.3.0";
+import {app,auth,db} from "../core/firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
-import {collection,doc,getDocs,query,where,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {collection,doc,getDocFromServer,getDocs,query,where,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {snapshotStudioProject,studioDigest,studioEvidenceId,studioSourceDigest,studioSubmissionAllowed} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {
   currentV4StudioSchool,getV4StudioSubmissionStatus,listV4StudioAssignments,submitV4StudioProject
@@ -289,6 +290,21 @@ if(button){
       assessment.title+"\"? Future edits will not change this submitted revision."))return null;
     const evidenceId=studioEvidenceId(student.id,assessment.id);
     const headRef=doc(db,"studio_submissions",evidenceId);
+    let preparedVariant=null;
+    if(assessment.personalizedTask?.enabled===true){
+      const prior=await getDocFromServer(headRef);
+      if(prior.exists()&&prior.data().status==="submitted"){
+        if(assessment.practicalExam===true||assessment.manualOpenRequired===true)
+          throw Error("Your teacher must reopen this practical examination before a new submission.");
+        const assigned=window.adminervaStudioAssessmentVariant;
+        const prepare=httpsCallable(getFunctions(app,"asia-southeast1"),"studioAssessmentVariant");
+        notice("Verifying the same personalized task for your next ungraded revision…");
+        preparedVariant=(await prepare({action:"prepare_resubmission",assessmentId:assessment.id,
+          expectedRevision:prior.data().revision,variantId:assigned?.variantId||""})).data;
+        if(!preparedVariant||preparedVariant.studentId!==student.id||preparedVariant.variantId!==assigned?.variantId)
+          throw Error("The original personalized task could not be verified. No new submission was made.");
+      }
+    }
     const revision=await runTransaction(db,async tx=>{
       const [head,task]=await Promise.all([tx.get(headRef),tx.get(doc(db,"assessments",assessment.id))]);
       if(auth.currentUser?.uid!==uid)throw Error("Account changed. No new submission was committed.");
@@ -298,15 +314,17 @@ if(button){
       if(current.schemaVersion!==3||current.submissionSource!=="studio")
         throw Error("This assessment no longer accepts Studio submissions.");
       const personalized=current.personalizedTask?.enabled===true;
-      if(head.exists()&&personalized&&head.data().status!=="revision_requested")
-        throw Error("Your personalized attempt is already submitted. Your instructor must request a revision before you can submit a new attempt.");
+      if(head.exists()&&personalized&&head.data().status!=="revision_requested"&&
+         !(head.data().status==="submitted"&&current.practicalExam!==true&&current.manualOpenRequired!==true&&
+           preparedVariant?.attempt===head.data().revision+1&&preparedVariant.variantId===head.data().variantId))
+        throw Error("Your personalized revision is locked or changed. Your instructor must reopen it before a new submission.");
       if(head.exists()&&!personalized&&!["submitted","revision_requested"].includes(head.data().status))
         throw Error("Your previous submission is under review. Ask your instructor to request a revision first.");
       if(head.exists()&&head.data().snapshotHash===hash)
         throw Error("This exact project revision was already submitted. Make changes before submitting again.");
       const next=head.exists()?head.data().revision+1:1;
       if(next>30)throw Error("The revision limit was reached. Ask your instructor for assistance.");
-      const assigned=window.adminervaStudioAssessmentVariant;
+      const assigned=preparedVariant||window.adminervaStudioAssessmentVariant;
       if(personalized&&(!assigned||assigned.assessmentId!==assessment.id||
         assigned.studentId!==student.id||assigned.attempt!==next||!assigned.variantId))
         throw Error("Your personalized task does not match this submission attempt. Reopen the assessment before submitting.");
