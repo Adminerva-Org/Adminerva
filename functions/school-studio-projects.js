@@ -1,6 +1,6 @@
 "use strict";
 /** School-owned Adminerva Studio project persistence for V4 students. */
-const {FieldValue}=require("firebase-admin/firestore");
+const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {checkId,rowKey}=require("./school-academics.js");
@@ -125,20 +125,33 @@ function createSchoolStudioProjectService({db}){
    return matches[0]||{...current,doc:docs[currentIndex]};
   }
   async function listProjectHistory(identity){
-   const pages=await Promise.all(identity.accountUids.map(uid=>
-     db.collection(prefix+"student_code_projects/"+uid+"/projects").limit(101).get()));
-   const rows=[];
-   for(let index=0;index<pages.length;index++){
-    const uid=identity.accountUids[index],page=pages[index];
-    for(const doc of page.docs){
+   // Read only library metadata. A document-ID cursor remains stable even
+   // when an unrelated project is being autosaved during the listing.
+   const rows=[],seen=new Set();let scanned=0;
+   for(const uid of identity.accountUids){
+    const base=db.collection(prefix+"student_code_projects/"+uid+"/projects")
+      .select("schoolId","ownerUid","status","title","revision","language","updatedAt","archivedAt")
+      .orderBy(FieldPath.documentId());
+    let cursor=null;
+    for(;;){
+     let query=base.limit(100);
+     if(cursor)query=query.startAfter(cursor);
+     const page=await query.get();
+     scanned+=page.size;
+     if(scanned>1000)
+      deny("resource-exhausted","Your project library exceeds the current 1,000-record listing capacity. Open the exact project from My Assessments or contact support.");
+     for(const doc of page.docs){
       const data=doc.data();
-      if(data.schoolId===ctx.schoolId&&data.ownerUid===uid&&
-         studentRecordUidAllowed(identity.person,ctx.uid,data.ownerUid))
-        rows.push(doc);
+      if(data.schoolId!==ctx.schoolId||data.ownerUid!==uid||
+         !studentRecordUidAllowed(identity.person,ctx.uid,data.ownerUid))continue;
+      if(seen.has(doc.id))
+       deny("data-loss","Multiple cloud projects share this project ID across recovered account history.");
+      seen.add(doc.id);rows.push(doc);
+     }
+     if(page.size<100)break;
+     cursor=page.docs[page.docs.length-1];
     }
    }
-   if(rows.length>100)
-    deny("resource-exhausted","Project history requires pagination after account recovery.");
    return rows;
   }
 
