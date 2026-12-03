@@ -35,7 +35,7 @@ function createSchoolStudioSubmissionService({db}){
      task.data().submissionSource!=="studio"||task.data().status!=="deployed")
    deny("not-found","This school's Studio assessment is unavailable.");
   const offeringId=task.data().offeringId;
-  if(["submit","my_status","my_snapshot"].includes(input.action)){
+  if(["submit","my_status","my_snapshot","my_receipt"].includes(input.action)){
    if(!ctx.roles.includes("student"))deny("permission-denied","Student permission is required.");
    if(task.data().published!==true)
     deny("not-found","This Studio assessment is not published to students.");
@@ -109,7 +109,7 @@ function createSchoolStudioSubmissionService({db}){
       revisionDueAt:submission.exists&&submission.data().status==="reopened"?
        submission.data().revisionDueAt?.toMillis?.()||null:null};
    }
-   if(input.action==="my_snapshot"){
+   if(input.action==="my_snapshot"||input.action==="my_receipt"){
     // A student may retrieve only their own latest immutable submission after
     // verifying current school membership and enrollment. This is a recovery
     // source, never a substitute for or mutation of the working project.
@@ -130,6 +130,25 @@ function createSchoolStudioSubmissionService({db}){
       deny("permission-denied","Student school membership or enrollment could not be verified for recovery.");
     const located=await resolveStudentSubmission(person.data()),submission=located.doc,
       submissionRef=located.ref;
+    if(input.action==="my_receipt"){
+     // Confirm only an exact immutable version. This is metadata, not exam
+     // source access, and cannot create or reopen any submission.
+     const projectId=checkId(input.projectId,"Studio project",128),
+       projectRevision=input.projectRevision,version=input.version;
+     if(!Number.isSafeInteger(projectRevision)||projectRevision<1||
+        !Number.isSafeInteger(version)||version<1||version>30)
+      deny("invalid-argument","Provide the exact attempted project revision and submission version.");
+     if(!submission.exists||submission.data().currentVersion<version)return {taskId,found:false};
+     const frozen=await submissionRef.collection("versions").doc(String(version)).get();
+     const data=frozen.exists?frozen.data():null;
+     if(!data||data.schoolId!==ctx.schoolId||data.personId!==personId||
+        data.taskId!==taskId||data.offeringId!==offeringId||
+        !studentRecordUidAllowed(person.data(),ctx.uid,data.studentUid)||data.version!==version)
+      deny("failed-precondition","The submission receipt could not be verified.");
+     if(data.projectId!==projectId||data.projectRevision!==projectRevision)return {taskId,found:false};
+     return {taskId,found:true,version,projectId,projectRevision,
+       submittedAt:data.submittedAt?.toMillis?.()||null};
+    }
     if(task.data().manualOpenRequired===true&&
        (task.data().manualAccessState!=="open"||
         (task.data().lifecycle||"active")!=="active"))
@@ -161,6 +180,9 @@ function createSchoolStudioSubmissionService({db}){
    const revision=input.projectRevision;
    if(!Number.isInteger(revision)||revision<1)
     deny("invalid-argument","Save the current project revision before submitting.");
+   const expectedVersion=input.expectedVersion;
+   if(expectedVersion!==undefined&&(!Number.isInteger(expectedVersion)||expectedVersion<0||expectedVersion>30))
+    deny("invalid-argument","Provide the last inspected submission version.");
    const auditRef=db.collection(prefix+"submission_audit").doc();
    let receipt;
    await db.runTransaction(async tx=>{
@@ -203,8 +225,14 @@ function createSchoolStudioSubmissionService({db}){
     if(!project?.exists||project.data().schoolId!==ctx.schoolId||
        !studentRecordUidAllowed(person.data(),ctx.uid,project.data().ownerUid))
      deny("permission-denied","Choose a saved Studio project owned by your canonical student identity.");
+    if(project.data().status==="archived")
+     deny("failed-precondition","Restore the archived project before submitting.");
+    const binding=project.data().artifacts?.assessment;
+    if(binding?.provisionedBy==="assessment-launch"&&
+       ((binding.taskId||binding.assessmentId)!==taskId||binding.offeringId!==offeringId||
+        binding.assessmentOrigin==="legacy"))
+     deny("permission-denied","This saved project belongs to a different assessment or class.");
     if(assessment.manualOpenRequired===true){
-     const binding=project.data().artifacts?.assessment;
      if(binding?.provisionedBy!=="assessment-launch"||
         (binding.taskId||binding.assessmentId)!==taskId||
         binding.offeringId!==offeringId||
@@ -214,7 +242,9 @@ function createSchoolStudioSubmissionService({db}){
     if(project.data().revision!==revision)
      deny("failed-precondition","Project changed. Save the latest revision before submitting.");
     const files=project.data().files;
-    if(!Array.isArray(files)||project.data().contentDigest!==digestProject(files,project.data().artifacts||{}))
+    if(!Array.isArray(files)||!files.length||!files.some(file=>typeof file.content==="string"&&file.content.trim()))
+     deny("failed-precondition","The saved project has no source content to submit. Open your working files and save again.");
+    if(project.data().contentDigest!==digestProject(files,project.data().artifacts||{}))
      deny("failed-precondition","The saved project checksum could not be verified.");
     let version=1;
     if(submission.exists){
@@ -227,12 +257,16 @@ function createSchoolStudioSubmissionService({db}){
        prior.projectRevision===revision){
       receipt={submissionId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
      }
+     if(expectedVersion!==undefined&&prior.currentVersion!==expectedVersion)
+      deny("failed-precondition","Another submission version was recorded. Check status before submitting again.");
      if(prior.status!=="reopened"&&!ungradedResubmissionAllowed(assessment,prior,
        await hasSavedGrade(person.data(),ref=>tx.get(ref))))
       deny("failed-precondition","This submission is locked. Your teacher must reopen it before a new submission.");
      version=prior.currentVersion+1;
      if(version>30)deny("failed-precondition","The Studio revision limit was reached. Ask your teacher for assistance.");
     }
+    if(!submission.exists&&expectedVersion!==undefined&&expectedVersion!==0)
+     deny("failed-precondition","The submission history changed. Check status before submitting again.");
     let variantId="",variantPrompt="",variantEvaluationNotes="",variantAlias=null;
     if(assessment.personalizedTask?.enabled===true){
       variantId=String(input.variantId||"");
@@ -372,6 +406,9 @@ function createSchoolStudioSubmissionService({db}){
      automaticVerification:snapshot.data().verification||null};
   }
   if(input.action==="request_revision"){
+   const expectedVersion=input.expectedVersion;
+   if(expectedVersion!==undefined&&(!Number.isInteger(expectedVersion)||expectedVersion<1||expectedVersion>30))
+    deny("invalid-argument","Provide the version currently being reviewed.");
    const reason=String(input.reason||"").trim();
    if(reason.length>2000)deny("invalid-argument","Revision feedback is too long.");
    let extensionDueAt=null;
@@ -397,17 +434,24 @@ function createSchoolStudioSubmissionService({db}){
        submission.data().taskId!==taskId||submission.data().offeringId!==offeringId||
        !["submitted","reviewed"].includes(submission.data().status))
      deny("failed-precondition","Only a submitted, unpublished revision can be reopened.");
+    if(expectedVersion!==undefined&&submission.data().currentVersion!==expectedVersion)
+     deny("failed-precondition","The student submitted a newer version. Refresh the review before requesting a revision.");
+    if(Date.now()>currentTask.dueAt.toMillis()&&!extensionDueAt)
+     deny("failed-precondition","The original deadline passed. Set an explicit revision extension before reopening.");
     // Grade publication is a separate guarded service; if a published grade
     // exists, this operation must fail closed and require formal correction.
     revisionStudentUid=submission.data().studentUid;
-    const gradeRef=db.doc(prefix+"student_grades/"+hash(taskId,submission.data().studentUid)),
-      studentPersonRef=db.doc(prefix+"people/"+checkId(submission.data().personId,"Student person",128)),
-      [grade,studentPerson]=await Promise.all([tx.get(gradeRef),tx.get(studentPersonRef)]);
-    if(studentPerson.exists&&studentPerson.data().schoolId===ctx.schoolId&&
-       studentPerson.data().kind==="student"&&studentPerson.data().status==="active"&&
-       typeof studentPerson.data().authUid==="string")
-      revisionNotificationUid=studentPerson.data().authUid;
-    if(grade.exists&&grade.data().status==="published")
+    const studentPersonRef=db.doc(prefix+"people/"+checkId(submission.data().personId,"Student person",128)),
+      studentPerson=await tx.get(studentPersonRef);
+    const person=studentPerson.exists?studentPerson.data():null;
+    if(!person||person.schoolId!==ctx.schoolId||person.kind!=="student"||
+       typeof person.authUid!=="string"||
+       !studentRecordUidAllowed(person,person.authUid,revisionStudentUid))
+     deny("failed-precondition","The canonical student identity could not be verified. Refresh the review.");
+    if(person.status==="active")revisionNotificationUid=person.authUid;
+    const gradeUids=studentAccountUids(person,person.authUid),
+      grades=await Promise.all(gradeUids.map(uid=>tx.get(db.doc(prefix+"student_grades/"+hash(taskId,uid)))));
+    if(grades.some(grade=>grade.exists&&grade.data().status==="published"))
      deny("failed-precondition","Published grades cannot be reopened without the correction workflow.");
     const now=FieldValue.serverTimestamp();
     tx.update(submissionRef,{status:"reopened",revisionRequestMessage:reason,

@@ -3,7 +3,7 @@ import {app,auth,db} from "../core/firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {doc,getDocFromServer} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {getV4StudioPersonalizedTask,listV4StudioAssignments,currentV4StudioSchool} from "./v4-studio-service.mjs?v=20261123-cloud-recovery-1";
+import {getV4StudioPersonalizedTask,listV4StudioAssignments,currentV4StudioSchool} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 
 const assessmentId=new URL(location.href).searchParams.get("assessment");
 const panel=document.getElementById("studioPersonalizedTask");
@@ -70,7 +70,7 @@ function showVariant(variant){
     status:"ready",personalized:true,variantId:variant.variantId,
     attempt:variant.attempt,readOnly:variant.readOnly===true
   });
-  if(meta)meta.textContent=" · Attempt "+variant.attempt+" · Variant "+variant.variantId;
+  if(meta)meta.textContent=" · Attempt "+variant.attempt;
   if(prompt)prompt.textContent=variant.prompt||"";
   showStatus(variant.readOnly
     ?"This is the task attached to your submitted revision. It is shown for reference and will not be regenerated."
@@ -90,7 +90,7 @@ async function load(user){
   let matchedSchoolAssessment=false,school=null;
   try{
     school=await currentV4StudioSchool();
-    const tasks=school?await listV4StudioAssignments():[];
+    const tasks=school?await listV4StudioAssignments(assessmentId):[];
     if(!Array.isArray(tasks))throw Error("Verified school assignments are unavailable.");
     if(stamp!==generation||auth.currentUser?.uid!==user.uid)return;
     const task=tasks.find(item=>item.taskId===assessmentId);
@@ -119,6 +119,7 @@ async function load(user){
       showVariant(schoolVariant);return;
     }
   }catch(error){canonicalError=error;}
+  if(stamp!==generation||auth.currentUser?.uid!==user.uid)return;
   // A failed canonical task must never silently become a legacy attempt.
   const v4Only=document.getElementById("adminerva-nav")?.dataset.v4OnlyStudent==="true";
   if(canonicalError||matchedSchoolAssessment||v4Only||school?.compatibilityMode==="v4_only"){
@@ -166,4 +167,8 @@ async function load(user){
       ". Do not begin a substitute task; return to My Assessments and retry.");
   }
 }
+const retryTask=document.getElementById("studioRetryTask");
+function syncTaskRetry(){if(retryTask)retryTask.hidden=!["unavailable","waiting_for_teacher"].includes(window.adminervaStudioAssessmentContext?.status);}
+window.addEventListener("adminerva:studio-assessment-context",syncTaskRetry);
+retryTask?.addEventListener("click",()=>{if(auth.currentUser?.uid)void load(auth.currentUser);});
 onAuthStateChanged(auth,user=>void load(user));

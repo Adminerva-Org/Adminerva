@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const {
-  checkedEvent,summarizePilotEvents,createPilotStudioResearchService,platformPilotResearchOverview,RETENTION_DAYS
+  checkedEvent,summarizePilotEvents,createPilotStudioResearchService,platformPilotResearchOverview,RETENTION_DAYS,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage
 }=require("../functions/pilot-studio-research.js");
 
 const UID="test_user_001",SCHOOL="pilot-school";
@@ -161,4 +161,35 @@ test("research opt-out is self-service, persistent and cannot confer test design
  assert.equal(db.records.get(ref).researchOptOut,true);
  assert.deepEqual(await api(request(UID,{action:"set_research_collection",enabled:true})),{designated:true,enabled:true});
  assert.equal((await api(request(UID,{action:"record",schoolId:SCHOOL,event}))).recorded,true);
+});
+
+test("coverage counts unique current roster accounts and excludes opted-out and non-designated observations",()=>{
+ const identities=new Map([["a",{uid:"uid_a",designated:true,optedOut:false}],["b",{uid:"uid_b",designated:true,optedOut:true}],["c",{uid:"uid_c",designated:false}],["d",{uid:"uid_d",designated:true,optedOut:false}]]);
+ const result=coverageCounts(["a","a","b","c","d","e"],identities,new Set(["uid_a","uid_b","uid_c","unrelated"]));
+ assert.deepEqual(result,{rosterPeople:5,linkedActiveAccounts:4,designatedEnabled:2,designatedOptedOut:1,designatedObservedInSample:1});
+ assert.equal(JSON.stringify(result).includes("uid_"),false);
+});
+test("coverage action denies non-platform readers before accessing school data",async()=>{
+ await assert.rejects(platformPilotResearchOverview({db:database(),request:request(UID,{action:"research_coverage",schoolId:SCHOOL,reason:"Check evidence availability"}),now:()=>FIXED}),/Platform Administrator access is required/);
+});
+
+test("ordinary record coverage uses canonical school offering and person scope without requiring test designation",()=>{
+ const base={schoolId:"school",offeringId:"class",personId:"learner",status:"submitted",currentVersion:2};
+ const scope={schoolId:"school",offeringId:"class",personIds:["learner"],source:"studio_submissions"};
+ const result=ordinaryRecordCoverage([base,{...base,schoolId:"elsewhere"},{...base,offeringId:"other"},{...base,personId:"outsider"},{...base,currentVersion:0}],scope);
+ assert.deepEqual(result,{state:"available",limit:1000,records:1,learners:1,revisedRecords:1});
+ assert.equal(ordinaryRecordCoverage([base],{...scope,truncated:true}).records,null);
+ assert.equal(ordinaryRecordCoverage([{...base,status:"draft"},{...base,status:"published"}],{...scope,source:"student_grades"}).records,1);
+});
+test("operational availability counts ordinary accounts separately from test status and study consent",()=>{
+ const identities=new Map([["a",{uid:"a",designated:false}],["b",{uid:"b",designated:false}]]);
+ const result=operationalAccountCoverage(["a","a","b"],identities,new Map([["a",{ownerUid:"a",updatedAt:ts(FIXED-1000)}],["b",{ownerUid:"b",browserCollectionEnabled:false}]]),new Map([["a",{ownerUid:"a",enabled:true}]]),FIXED);
+ assert.deepEqual(result,{linkedAccounts:2,diagnosticAccounts:1,browserDiagnosticsOff:1,optionalActivityEnabled:1});
+});
+
+test("released period grade coverage follows the immutable released revision, not latest draft finalization",()=>{
+ const row={schoolId:"school",offeringId:"class",personId:"learner",finalizationRevision:2,status:"finalized"};
+ const scope={schoolId:"school",offeringId:"class",personIds:["learner"],revision:2};
+ assert.equal(releasedGradeCoverage([row,{...row,finalizationRevision:3},{...row,schoolId:"other"}],scope).records,1);
+ assert.equal(releasedGradeCoverage([row],{...scope,revision:0}).records,0);
 });

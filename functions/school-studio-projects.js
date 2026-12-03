@@ -1,6 +1,6 @@
 "use strict";
 /** School-owned Adminerva Studio project persistence for V4 students. */
-const {FieldValue}=require("firebase-admin/firestore");
+const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {checkId,rowKey}=require("./school-academics.js");
@@ -125,20 +125,33 @@ function createSchoolStudioProjectService({db}){
    return matches[0]||{...current,doc:docs[currentIndex]};
   }
   async function listProjectHistory(identity){
-   const pages=await Promise.all(identity.accountUids.map(uid=>
-     db.collection(prefix+"student_code_projects/"+uid+"/projects").limit(101).get()));
-   const rows=[];
-   for(let index=0;index<pages.length;index++){
-    const uid=identity.accountUids[index],page=pages[index];
-    for(const doc of page.docs){
+   // Read only library metadata. A document-ID cursor remains stable even
+   // when an unrelated project is being autosaved during the listing.
+   const rows=[],seen=new Set();let scanned=0;
+   for(const uid of identity.accountUids){
+    const base=db.collection(prefix+"student_code_projects/"+uid+"/projects")
+      .select("schoolId","ownerUid","status","title","revision","language","updatedAt","archivedAt")
+      .orderBy(FieldPath.documentId());
+    let cursor=null;
+    for(;;){
+     let query=base.limit(100);
+     if(cursor)query=query.startAfter(cursor);
+     const page=await query.get();
+     scanned+=page.size;
+     if(scanned>1000)
+      deny("resource-exhausted","Your project library exceeds the current 1,000-record listing capacity. Open the exact project from My Assessments or contact support.");
+     for(const doc of page.docs){
       const data=doc.data();
-      if(data.schoolId===ctx.schoolId&&data.ownerUid===uid&&
-         studentRecordUidAllowed(identity.person,ctx.uid,data.ownerUid))
-        rows.push(doc);
+      if(data.schoolId!==ctx.schoolId||data.ownerUid!==uid||
+         !studentRecordUidAllowed(identity.person,ctx.uid,data.ownerUid))continue;
+      if(seen.has(doc.id))
+       deny("data-loss","Multiple cloud projects share this project ID across recovered account history.");
+      seen.add(doc.id);rows.push(doc);
+     }
+     if(page.size<100)break;
+     cursor=page.docs[page.docs.length-1];
     }
    }
-   if(rows.length>100)
-    deny("resource-exhausted","Project history requires pagination after account recovery.");
    return rows;
   }
 
@@ -198,6 +211,56 @@ function createSchoolStudioProjectService({db}){
    return loadStudentIdentity(tx);
   }
   const action=input.action;
+  if(action==="find_assessment"){
+   // Exact lookup is independent of the size of the student's project library.
+   // Never trust a title, current login alone, or a caller-supplied owner UID.
+   const taskId=checkId(input.taskId,"Assessment task",128),
+     offeringId=checkId(input.offeringId,"Course offering",330);
+   const identity=await loadStudentIdentity();
+   const [task,enrollment]=await Promise.all([
+     db.doc(prefix+"assessments/"+taskId).get(),
+     db.doc(prefix+"enrollments/"+rowKey(identity.personId,offeringId)).get()
+   ]);
+   const data=task.data(),placement=enrollment.data();
+   if(!task.exists||data.schoolId!==ctx.schoolId||data.offeringId!==offeringId||
+      data.submissionSource!=="studio"||data.status!=="deployed"||data.published!==true||
+      ["archived","cancelled"].includes(data.lifecycle))
+    deny("permission-denied","This Studio assessment is unavailable for the selected school and class.");
+   if(!enrollment.exists||placement.schoolId!==ctx.schoolId||placement.personId!==identity.personId||
+      placement.offeringId!==offeringId||placement.status!=="active")
+    deny("permission-denied","Your enrollment in this Studio assessment is no longer active.");
+   if(data.manualOpenRequired===true&&(data.manualAccessState!=="open"||
+      (data.lifecycle||"active")!=="active"))
+    deny("failed-precondition","Your teacher has not opened this section's Studio exam.","STUDIO_EXAM_CLOSED");
+   const matches=new Map();
+   // Older bindings used assessmentId only; both queries use exact IDs.
+   for(const ownerUid of identity.accountUids){
+    const collection=db.collection(prefix+"student_code_projects/"+ownerUid+"/projects");
+    for(const field of ["taskId","assessmentId"]){
+     const page=await collection.where("artifacts.assessment."+field,"==",taskId)
+       .select("schoolId","ownerUid","status","title","revision","language","updatedAt","artifacts.assessment")
+       .limit(21).get();
+     if(page.size>20)
+      deny("resource-exhausted","Several historical project copies match this assessment. Ask your teacher to help resolve them.");
+     for(const doc of page.docs){
+      const project=doc.data(),binding=project.artifacts?.assessment;
+      if(project.schoolId!==ctx.schoolId||project.ownerUid!==ownerUid||
+         !studentRecordUidAllowed(identity.person,ctx.uid,ownerUid)||
+         binding?.provisionedBy!=="assessment-launch"||
+         (binding.taskId||binding.assessmentId)!==taskId||
+         binding.offeringId!==offeringId||binding.assessmentOrigin==="legacy")continue;
+      const previous=matches.get(doc.id);
+      if(previous&&previous.ownerUid!==ownerUid)
+       deny("data-loss","Multiple cloud projects share this assessment project ID across recovered account history.");
+      matches.set(doc.id,{ownerUid,projectId:doc.id,title:project.title,language:project.language,
+        revision:project.revision,status:project.status||"active",updatedAt:project.updatedAt?.toMillis?.()||null});
+     }
+    }
+   }
+   if(matches.size>20)deny("resource-exhausted","Several historical project copies match this assessment. Ask your teacher to help resolve them.");
+   return {taskId,offeringId,projects:[...matches.values()].map(({ownerUid,...project})=>project)
+     .sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))};
+  }
   if(action==="list"||action==="list_archived"){
    const identity=await loadStudentIdentity(),docs=await listProjectHistory(identity),
      archived=action==="list_archived";

@@ -7,6 +7,8 @@ const {getMessaging}=require("firebase-admin/messaging");
 const {getStorage}=require("firebase-admin/storage");
 const {onDocumentCreated,onDocumentUpdated,onDocumentWritten}=require("firebase-functions/v2/firestore");
 const {onSchedule}=require("firebase-functions/v2/scheduler");
+const {recordJob}=require("./platform-operations-insights.js");
+const {runMonitoring:runPlatformOperationsMonitoring}=require("./platform-operations-monitor.js");
 const {onCall,HttpsError}=require("firebase-functions/v2/https");
 const {setGlobalOptions}=require("firebase-functions/v2");
 setGlobalOptions({region:"asia-southeast1"});
@@ -234,6 +236,8 @@ const {createPlatformUserService}=require("./platform-users.js");
 exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService({db,auth:getAuth()}),{diagnosticsService:"platformUsers"}));
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
+const {createPlatformOperationsService}=require("./platform-operations.js");
+exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue})));
 const {createPlatformAgency}=require("./platform-agency.js");
 exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
 const {createRuntimeLab}=require("./platform-runtime-lab.js");
@@ -280,7 +284,7 @@ const schoolFileRetention=createSchoolFileRetentionJob({db,bucket:storageBucket,
 exports.schoolFileRetentionCleanup=onSchedule({
   schedule:"every 6 hours",timeZone:"Asia/Manila",region:"asia-southeast1",
   maxInstances:1,timeoutSeconds:300
-},schoolFileRetention);
+},event=>recordJob({db,name:"schoolFileRetentionCleanup",run:()=>schoolFileRetention(event)}));
 const {createSchoolPlanningService}=require("./school-planning.js");
 exports.schoolPlanning=onCall(callOptions,safeCallable(createSchoolPlanningService({db})));
 const {createSchoolPilotSandboxService}=require("./school-pilot-sandbox.js");
@@ -467,15 +471,16 @@ exports.practicePlatformLeaderboard=onCall(practiceOptions,async()=>{
   }
 });
 // Dedicated test-only observational data has independent, bounded retention.
+exports.platformOperationsMonitoring=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:180,maxInstances:1,concurrency:1,retryCount:0},async()=>runPlatformOperationsMonitoring({db,FieldValue,diagnostics:platformAccountDiagnostics}));
 exports.platformDiagnosticRetention=onSchedule({
   region:"asia-southeast1",schedule:"20 3 * * *",timeZone:"Etc/UTC",timeoutSeconds:300,maxInstances:1,concurrency:1,retryCount:0
-},async()=>platformAccountDiagnostics.cleanup());
-exports.pilotResearchRetention=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>cleanupPilotResearch({db,Timestamp}));
+},async()=>recordJob({db,name:"platformDiagnosticRetention",run:()=>platformAccountDiagnostics.cleanup()}));
+exports.pilotResearchRetention=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"pilotResearchRetention",run:()=>cleanupPilotResearch({db,Timestamp})}));
 const monitoring=createMonitoringService({db,Timestamp,FieldValue,resolveUsers:async uids=>(await getAuth().getUsers(uids.map(uid=>({uid})))).users});
-exports.monitoringMaintenance=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>{
-  if(!(await legacyMcsCompatibilityAllowed()))return;
+exports.monitoringMaintenance=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"monitoringMaintenance",run:async()=>{
+  if(!(await legacyMcsCompatibilityAllowed()))return "platform_job_skipped";
   return monitoring.runScheduled();
-});
+}}));
 exports.activityConsentChanged=onDocumentWritten({document:"activity_preferences/{ownerUid}",region:"asia-southeast1",maxInstances:1,concurrency:1,timeoutSeconds:120},async event=>{
   if(!(await legacyMcsCompatibilityAllowed()))return;
   return monitoring.applyConsentChange(event.params.ownerUid,event.data?.before.data()?.studentId);

@@ -53,4 +53,47 @@ function createExamIntegrityStatusService({db}){
   });
  };
 }
-module.exports={createExamIntegrityStatusService};
+
+/** Institutional draft only: not a monitoring policy or evidence of consent. */
+function validateExamPolicyDraft(input){
+ const notice=typeof input.notice==="string"?input.notice.trim():"";
+ if(!notice||notice.length>2000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(notice)||
+    !Number.isSafeInteger(input.retentionDays)||input.retentionDays<1||input.retentionDays>30||
+    input.enabled!==undefined&&input.enabled!==false)
+  throw new TenantAccessError("invalid-argument","Provide a draft notice and proposed retention of 1–30 days. Monitoring must remain disabled.");
+ return {notice,retentionDays:input.retentionDays,status:"draft",enabled:false};
+}
+function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-admin/firestore").FieldValue.serverTimestamp()}){
+ return async ({ctx,input})=>{
+  const {schoolId,uid}=ctx,prefix="schools/"+schoolId+"/";
+  if(!["exam_policy_draft_get","exam_policy_draft_save"].includes(input.action))
+   throw new TenantAccessError("invalid-argument","Unsupported policy action.");
+  const saving=input.action==="exam_policy_draft_save";
+  const ref=db.doc(prefix+"exam_integrity_config/policy_draft");
+  return db.runTransaction(async tx=>{
+   const [school,member,current]=await Promise.all([
+    tx.get(db.doc("platform_schools/"+schoolId)),tx.get(db.doc(prefix+"memberships/"+uid)),tx.get(ref)
+   ]);
+   if(!exists(school,row=>["active","pilot"].includes(row.state))||
+      !exists(member,row=>activeSchoolRecord(row,schoolId)&&Array.isArray(row.roles)&&row.roles.includes("school_admin")))deny();
+   const previous=current.exists?current.data():null;
+   if(previous&&(previous.schoolId!==schoolId||previous.status!=="draft"||previous.enabled!==false||
+      !Number.isSafeInteger(previous.revision)||previous.revision<1))
+    throw new TenantAccessError("failed-precondition","The policy draft requires administrative reconciliation.");
+   const revision=previous?.revision||0;
+   const view=row=>({schoolId,revision:row?.revision||0,notice:row?.notice||"",
+     retentionDays:row?.retentionDays||7,status:"draft",enabled:false,monitoringActive:false});
+   if(!saving)return view(previous);
+   if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==revision)
+    throw new TenantAccessError("failed-precondition","The policy draft changed. Reload before saving.");
+   const draft=validateExamPolicyDraft(input);
+   const row={...draft,schoolId,revision:revision+1,updatedByUid:uid,updatedAt:serverTimestamp()};
+   tx.set(ref,row);
+   tx.create(db.collection(prefix+"directory_audit").doc(),{schoolId,actorUid:uid,
+    action:"exam_policy_draft_saved",revision:row.revision,createdAt:serverTimestamp()});
+   return view(row);
+  });
+ };
+}
+
+module.exports={createExamIntegrityStatusService,createExamPolicyDraftService,validateExamPolicyDraft};

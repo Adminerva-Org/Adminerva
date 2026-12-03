@@ -470,12 +470,8 @@ async function mutate(action,details,success){
 }
 async function setPrimaryTeacher(row){
   const item=selected();if(!item||busy||row.role==="primary")return;
-  const reason=await askReason({
-    title:"Make Primary Teacher",
-    help:"Make "+row.name+" the class lead. Existing assessment-review ownership will not be silently reassigned.",
-    defaultValue:"Primary teaching responsibility updated"
-  });
-  if(reason===null)return;
+  if(!confirm("Make "+row.name+" the class lead? Existing assessment review ownership will not change."))return;
+  const reason="Primary teaching responsibility updated";
   setBusy(true);say("Updating class primary teacher…");
   try{
     const result=await scoped("set_primary_teacher",{
@@ -536,8 +532,7 @@ el("csScheduleAdd").addEventListener("click",()=>{
   scheduleDirty=true;el("csScheduleRoom").value="";renderScheduleEditor();say("Meeting added locally. Save the official schedule to commit it.");
 });
 el("csScheduleForm").addEventListener("submit",event=>{
-  event.preventDefault();const item=selected(),reason=el("csScheduleReason").value.trim();if(!item||busy)return;
-  if(reason.length<12){say("Explain the official schedule change in at least 12 characters.",true);return;}
+  event.preventDefault();const item=selected(),reason="Official class schedule saved";if(!item||busy)return;
   void (async()=>{
     setBusy(true);say("Checking conflicts and saving the official class schedule…");
     try{
@@ -545,7 +540,7 @@ el("csScheduleForm").addEventListener("submit",event=>{
         expectedRevision:scheduleRevision,reason});
       model.schedules.set(item.offeringId,{...saved,yearId:item.yearId,termId:item.termId,programId:item.programId,
         sectionId:item.sectionId,subjectId:item.subjectId});
-      scheduleRevision=saved.revision;scheduleDirty=false;el("csScheduleReason").value="";
+      scheduleRevision=saved.revision;scheduleDirty=false;
       renderSummary();renderList();renderScheduleEditor();say("Official class schedule saved. Teacher, section and room conflicts were checked.");
     }catch(error){say(error?.message||"The official class schedule could not be saved.",true);}
     finally{setBusy(false);renderScheduleEditor();}
@@ -579,12 +574,8 @@ el("csRosterModeForm").addEventListener("submit",event=>{
 el("csAdviserForm").addEventListener("submit",async event=>{
   event.preventDefault();const item=selected(),teacherUid=el("csAdviserTeacher").value;if(!item||!teacherUid)return;
   const existing=currentAdviser(item),name=teacherMap().get(teacherUid)?.name||"selected teacher";
-  const reason=await askReason({
-    title:existing?"Change section adviser":"Assign section adviser",
-    help:(existing?"Change":"Assign")+" the official adviser for "+item.sectionName+". Subject teaching assignments are separate.",
-    defaultValue:existing?"Section adviser reassignment":"Official homeroom/advisory assignment"
-  });
-  if(reason===null)return;
+  if(existing&&!confirm("Change the official adviser for "+item.sectionName+"? Subject teaching assignments remain separate."))return;
+  const reason=existing?"Section adviser reassignment":"Official homeroom/advisory assignment";
   void mutate("set_section_adviser",{teacherUid,sectionId:item.sectionId,yearId:item.yearId,
     expectedRevision:Number(existing?.revision)||0,reason},
     name+" is now the adviser for "+item.sectionName+" in "+item.yearName+".");

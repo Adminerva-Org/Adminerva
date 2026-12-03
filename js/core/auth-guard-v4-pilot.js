@@ -187,7 +187,7 @@ async function checkAccess(user){
     replacePage("owner-schools.html");return;
   }
   if(/\/(agency-headquarters|platform-runtime-lab)\.html$/.test(currentPath)&&(!access.platformAdmin||platformSchoolView||!["platformowner","superadmin"].includes(activeRole))){replacePage(roleHome(actualRole));return;}
-  if(/\/(owner-schools|system-users|platform-logs)\.html$/.test(currentPath)&&
+  if(/\/(owner-schools|system-users|platform-logs|platform-operations)\.html$/.test(currentPath)&&
      !(access.platformAdmin||admittedRole==="admin")){
     replacePage(roleHome(actualRole));return;
   }

@@ -48,9 +48,9 @@ test("recovery never changes the original assessment or promotes a personal copy
 });
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
-  assert.match(html,/css\/playground-workspace\.css\?v=20261130-compact-library1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261203-practice-run2/);
-  assert.match(ui,/project-studio\.mjs\?v=20261130-studio-workspace-1/);
+  assert.match(html,/css\/playground-workspace\.css\?v=20261204-library-controls-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261204-receipt-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261204-receipt-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -143,4 +143,160 @@ test("closed manual exam cannot submit through a reopened ordinary revision",()=
   assert.doesNotMatch(source,/adminervaSetStudioExamPolicy\?\./);
   assert.match(ui,/if\(examRestrictionsActive\(\)\)return alert\('Import is unavailable/);
   assert.match(projects,/if\(!canTransferCode\(\)\)return alert\("Submitted source restoration is unavailable/);
+});
+
+
+test("Studio project, variant and submission share the same school service and verified legacy identity",()=>{
+  const submit=read("js/student/studio-assessment-submit.mjs"),variant=read("js/student/studio-assessment-variant.mjs");
+  const version=source=>source.match(/v4-studio-service\.mjs\?v=([^"]+)/)?.[1];
+  assert.ok(version(ui));for(const source of [projects,submit,variant])assert.equal(version(source),version(ui));
+  assert.match(projects,/const access=await ensureStudentAccessProjection\(\)/);
+  assert.match(projects,/uid:head\.ownerUid,studentId,assessmentId/);
+  assert.match(submit,/const ids=new Set\(access\.studentIds\|\|\[\]\)/);
+  assert.match(submit,/adminerva:studio-variant-ready/);
+  assert.match(projects,/template:preserveWorkspace\?project\.template:template\.id/);
+  assert.match(projects,/lang:preserveWorkspace\?project\.lang:template\.lang/);
+});
+
+
+test("school submission recovery selects exact original, protects edits and restores only untouched starters",async()=>{
+  const start=projects.indexOf("  async function recoverSchoolSubmittedProject("),
+    end=projects.indexOf("  async function ensureAssessmentProject(",start);
+  assert.ok(start>=0&&end>start);
+  const factory=new Function("options","const uid=\"learner\",school={schoolId:\"school\"},auth={currentUser:{uid}};\nconst currentV4StudioSchool=async()=>school;\nconst cloudWrites=new Map(),cloudPending=new Map(),projectStorage={};\nconst markers=new Map(),backups=[],writes=[];\nconst readMarker=id=>markers.get(id)||{};\nconst writeMarker=(id,value)=>{markers.set(id,value);writes.push([id,value]);};\nconst findCodeProject=(storage,uid,id)=>options.local?.id===id?options.local:null;\nconst isUntouchedAssessmentStarter=project=>project?.starter===true;\nconst validateProject=project=>{if(!project?.id)throw Error(\"invalid\");};\nconst recoverCopy=project=>backups.push(project);\nif(options.stale)markers.set(\"original\",{requiresCloudReload:true});\nconst loadV4StudioProject=async id=>{\n  if(options.error)throw Object.assign(Error(\"lookup failed\"),{code:options.error});\n  return options.remote===undefined?{projectId:id,revision:5}:options.remote;\n};\nconst resolveCloudProject=async(id,opts)=>{\n  if(!opts.schoolOnly||opts.expectedSchoolId!==school.schoolId)throw Error(\"wrong school\");\n  writeMarker(id,{kind:\"school\",schoolId:school.schoolId,revision:5});\n  return options.selected||{id,starter:true,title:\"Original\"};\n};\nconst v4ProjectToLocal=(uid,remote)=>({id:remote.projectId,files:remote.files,starter:false});\n"+projects.slice(start,end)+"\nconst frozen={found:true,projectId:\"original\",version:3,files:[{path:\"Main.java\",content:\"student work\"}],language:\"java\"};\nreturn {run:()=>recoverSchoolSubmittedProject({offeringId:\"course\"},\"task\",school,\n {...frozen,...options.frozen},{id:\"different-starter\",starter:true}),markers,backups,writes};");
+  const edited={id:"original",starter:false,state:{files:{"Main.java":"newer edits"}}};
+  let h=factory({selected:edited}),r=await h.run();
+  assert.equal(r.project,edited);assert.equal(r.recoveredVersion,0);
+  h=factory({});r=await h.run();
+  assert.equal(r.project.id,"original");assert.equal(r.project.files[0].content,"student work");
+  assert.equal(r.recoveredVersion,3);assert.equal(h.markers.get("original").revision,5);
+  assert.equal(h.markers.get("original").pending,true);
+  h=factory({error:"functions/not-found",local:edited});r=await h.run();
+  assert.equal(r.project,edited);assert.equal(r.recoveredVersion,0);
+  h=factory({error:"functions/not-found",local:edited,stale:true});r=await h.run();
+  assert.equal(h.backups[0],edited);assert.equal(r.recoveredVersion,3);
+  h=factory({error:"functions/not-found"});r=await h.run();
+  assert.equal(r.project.id,"original");assert.equal(r.recoveredVersion,3);
+  for(const option of [{remote:null},{error:"functions/permission-denied"},
+    {frozen:{artifacts:{assessment:{provisionedBy:"assessment-launch",taskId:"other"}}}}]){
+    h=factory(option);await assert.rejects(h.run());assert.equal(h.writes.length,0);
+  }
+  assert.ok(projects.includes('typeof submitted?.submitted!=="boolean"'));
+  assert.ok(projects.includes('let project=(activeMatches?activeProject:null)||'));
+});
+
+
+test("assessment-specific discovery finds saved non-deterministic projects, preserves explicit selection and rejects mismatches",async()=>{
+  const start=projects.indexOf("  function exactSchoolAssessmentProject("),
+    end=projects.indexOf("  async function ensureAssessmentProject(",start);
+  assert.ok(start>=0&&end>start);
+  const factory=new Function("options","const uid=\"learner\",school={schoolId:\"school\"},auth={currentUser:{uid}};\nconst currentV4StudioSchool=async()=>school;\nconst cloudWrites=new Map(),cloudPending=new Map(),projectStorage={},restored=[],lookups=[];\nconst findCodeProject=()=>null;\nconst isUntouchedAssessmentStarter=project=>project?.starter===true;\nconst findV4StudioAssessmentProjects=async()=>options.rows;\nconst restoreV4StudioProject=async(id,revision)=>restored.push([id,revision]);\nconst resolveCloudProject=async(id,opts)=>{\n if(!opts.schoolOnly||opts.expectedSchoolId!==\"school\")throw Error(\"wrong scope\");\n lookups.push(id);\n return options.projects[id];\n};\n"+projects.slice(start,end)+"\nreturn {run:()=>discoverSchoolAssessmentProject({offeringId:\"course\",requestedProjectId:options.requested||\"\",manualSessionEpoch:options.epoch||0},\"task\",school,options.local||null),restored,lookups};");
+  const binding={provisionedBy:"assessment-launch",taskId:"task",offeringId:"course"};
+  const starter={id:"starter",starter:true,assessment:binding};
+  const old={id:"older-saved-project",assessment:binding};
+  const rows=[{projectId:starter.id,status:"active"},{projectId:old.id,status:"active"}];
+  let h=factory({rows,projects:{starter,[old.id]:old}});
+  assert.equal(await h.run(),old);assert.deepEqual(h.lookups,[starter.id,old.id]);
+  h=factory({rows,projects:{starter,[old.id]:old},requested:starter.id});
+  assert.equal(await h.run(),starter);assert.deepEqual(h.lookups,[starter.id]);
+  h=factory({rows,projects:{starter,[old.id]:old},requested:"missing"});
+  await assert.rejects(h.run(),/does not belong/);
+  h=factory({rows:[{projectId:old.id,status:"archived",revision:7}],projects:{[old.id]:old}});
+  assert.equal(await h.run(),old);assert.deepEqual(h.restored,[[old.id,7]]);
+  h=factory({rows:[{projectId:old.id,status:"archived",revision:7}],projects:{[old.id]:old},epoch:1});
+  await assert.rejects(h.run(),/exam project is archived/);assert.equal(h.restored.length,0);
+  h=factory({rows:[{projectId:old.id,status:"active"}],projects:{[old.id]:{...old,assessment:{...binding,offeringId:"other"}}}});
+  await assert.rejects(h.run(),/could not be verified/);
+});
+test("bound Studio flows resolve the exact assignment before loading variants or submitting",()=>{
+ const bridge=read("js/student/v4-studio-service.mjs"),submit=read("js/student/studio-assessment-submit.mjs"),
+ variant=read("js/student/studio-assessment-variant.mjs");
+ assert.ok(bridge.includes('scopedCall(assessmentsApi,"student_task",{taskId})'));
+ assert.ok(bridge.includes('scopedCall(projectsApi,"find_assessment",{taskId,offeringId})'));
+ assert.ok(ui.includes("listV4StudioAssignments(assessmentId)"));
+ assert.ok(ui.includes("listV4StudioAssignments(taskId)"));
+ assert.ok(submit.includes("listV4StudioAssignments(linked)"));
+ assert.ok(variant.includes("listV4StudioAssignments(assessmentId)"));
+ assert.ok(projects.includes('"&project="+encodeURIComponent(project.id)'));
+});
+
+
+test("submission sheet uses one confirmation and exposes retry, locked and receipt states",()=>{
+ const submit=read("js/student/studio-assessment-submit.mjs"),variant=read("js/student/studio-assessment-variant.mjs");
+ assert.doesNotMatch(submit,/\bconfirm\(/);
+ for(const id of ["studioSubmitChoiceField","studioSubmitProjectName","studioRetrySubmit","studioRetryTask"])assert.ok(html.includes('id="'+id+'"'));
+ assert.match(submit,/matching.length===1/);assert.match(submit,/setRetry\(true\)/);
+ assert.match(submit,/receipt\.alreadyExisted/);assert.match(submit,/submissionComplete=true/);
+ assert.match(submit,/legacyStatus\(student,assessment\)/);
+ assert.match(variant,/retryTask\?\.addEventListener/);
+ assert.match(css,/#studioSubmitDialog \[hidden\]/);
+});
+test("legacy submission eligibility protects reviewed, recovered-account and practical-exam evidence",()=>{
+ const source=read("js/student/studio-assessment-submit.mjs");
+ const start=source.indexOf("  function legacyAllowed("),end=source.indexOf("  async function legacyStatus(",start);
+ const allow=new Function("studioSubmissionAllowed", "const openedUser='learner',window={};"+source.slice(start,end)+";return legacyAllowed;")(()=>({allowed:true}));
+ const choice={assessment:{},student:{id:"student"},status:{submitted:true,version:1,status:"submitted",ownerUid:"learner"}};
+ assert.equal(allow(choice).allowed,true);
+ for(const patch of [{status:"reviewed"},{ownerUid:"old-login"},{version:30}])assert.equal(allow({...choice,status:{...choice.status,...patch}}).allowed,false);
+ assert.equal(allow({...choice,assessment:{practicalExam:true}}).allowed,false);
+ assert.equal(allow({...choice,assessment:{personalizedTask:{enabled:true}}},{readOnly:true}).allowed,false);
+ assert.equal(allow({...choice,assessment:{personalizedTask:{enabled:true}}},{studentId:"other"}).allowed,false);
+ assert.equal(allow({...choice,status:{...choice.status,status:"revision_requested"}}).allowed,true);
+ assert.equal(allow({...choice,status:{error:"offline"}}).allowed,false);
+});
+
+
+test("teacher reopen before original due date requires no extension",()=>{
+ const source=read("js/student/studio-assessment-submit.mjs");
+ const start=source.indexOf("  function v4Allowed("),end=source.indexOf("  async function loadV4(",start);
+ const allowed=new Function(source.slice(start,end)+";return v4Allowed;")();
+ const choice={task:{dueAt:Date.now()+60000,lifecycle:"closed",windowStatus:"closed"},status:{status:"reopened",revisionDueAt:null,submitted:true}};
+ assert.equal(allowed(choice),true);
+ assert.equal(allowed({...choice,task:{...choice.task,dueAt:Date.now()-1,submissionDeadlinePassed:true}}),false);
+ assert.equal(allowed({...choice,task:{...choice.task,manualOpenRequired:true,manualAccessState:"closed"}}),false);
+});
+
+
+test("cloud-only school project summaries stay separate from editable local drafts",()=>{
+ const merge=projects.slice(projects.indexOf("async function mergeCloudProjects"),projects.indexOf("async function showArchivedSchoolProjects"));
+ assert.match(merge,/schoolLibrary=new Map\(remote\.map/);
+ assert.match(merge,/summary\?\.kind==="school"&&!local&&!marker\.pending&&!cloudPending\.has\(id\)\)continue/);
+ assert.match(merge,/await resolveCloudProject\(id,\{local,shouldApply/);
+ const home=projects.slice(projects.indexOf("function renderProjectHome"),projects.indexOf("function showHome"));
+ assert.match(home,/!localIds\.has\(row\.projectId\)/);
+ assert.match(home,/openProjectById\(row\.projectId\)/);
+ assert.match(home,/School cloud · Not downloaded/);
+ const open=projects.slice(projects.indexOf("async function openProjectById"),projects.indexOf("function importLegacyState"));
+ assert.match(open,/schoolOnly:true,expectedSchoolId:summary\.schoolId/);
+ assert.match(open,/if\(!isCurrent\(\)\)return;\s*if\(redirectAssigned\(project\)\)return/);
+});
+
+
+test("student library filters metadata before rendering bounded cards and distinguishes cloud failure",()=>{
+ for(const id of ["studioLibrarySearch","studioLibraryCount","studioLibraryMore","studioLibraryRetry","studioLibraryStatus"])assert.ok(html.includes('id="'+id+'"'));
+ assert.match(projects,/libraryPageSize=24/);
+ assert.match(projects,/matchedLocal\.slice\(0,limit\)/);
+ assert.match(projects,/matchedRemote\.slice\(0,Math\.max\(0,limit-visibleLocal\.length\)\)/);
+ assert.match(projects,/libraryVisible\+=libraryPageSize/);
+ assert.match(projects,/No matching projects/);
+ assert.match(projects,/Cloud projects could not be checked/);
+ assert.match(projects,/setLibraryState\(incomplete\?"error":"ready"\)/);
+ assert.match(css,/#studioLibraryMore\[hidden\]/);
+});
+
+
+test("submission uses one confirmed save and an exact scoped receipt rather than repeating a write",()=>{
+ const bridge=read("js/student/v4-studio-service.mjs"),submit=read("js/student/studio-assessment-submit.mjs");
+ const start=bridge.indexOf("export async function submitV4StudioProject("),end=bridge.indexOf("export function v4StudioBridgeState",start);
+ const body=bridge.slice(start,end);
+ assert.doesNotMatch(body,/syncV4StudioProject\(|listV4StudioAssignments\(/);
+ assert.match(body,/projectRevision:saved.revision/);
+ assert.match(body,/expectedVersion/);
+ assert.match(projects,/confirmedSchoolRevision:projectId=>/);
+ assert.match(submit,/pendingKey\(uid,projectId,dialogScope\)/);
+ assert.match(submit,/sessionStorage\.setItem\(key,JSON\.stringify\(value\)\)/);
+ assert.match(submit,/getV4StudioSubmissionReceipt\(\{\.\.\.attempt,version\}\)/);
+ assert.match(submit,/row\.snapshotHash===attempt\.snapshotHash/);
+ assert.match(submit,/if\(receipt\)\{finishReceipt\(receipt,attempt\);return;\}/);
+ assert.equal((submit.match(/new CustomEvent\("adminerva:studio-submitted"/g)||[]).length,1);
 });

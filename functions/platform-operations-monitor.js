@@ -1,0 +1,86 @@
+"use strict";
+const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
+const {observeDeployments,correlateDeployments}=require("./platform-operations-deployments.js");
+const {asPolicy,fail}=require("./platform-operations-model.js");
+const POLICY="platform_operations/monitoring_policy",LEASE="platform_operations/monitoring_lease",LATEST="platform_operations/latest_monitoring",DIGEST="platform_operations/latest_digest";
+const ACTOR="system:operations_monitor",HOUR=3600000;
+async function readMonitoring(db){
+ const [policy,latest,digest]=await Promise.all([db.doc(POLICY).get(),db.doc(LATEST).get(),db.doc(DIGEST).get()]);
+ return {policy:asPolicy(policy.data()),latest:latest.data()||null,digest:digest.data()||null};
+}
+async function updateMonitoring({db,FieldValue,uid,input,purpose}){
+ if(typeof input.automatedChecks!=="boolean"||typeof input.automaticIncidents!=="boolean"||typeof input.dailyDigest!=="boolean"||
+    (!input.automatedChecks&&(input.automaticIncidents||input.dailyDigest)))fail("invalid-argument","Enable scheduled checks before enabling incidents or digests.");
+ const ref=db.doc(POLICY);let result;
+ await db.runTransaction(async tx=>{
+   const before=asPolicy((await tx.get(ref)).data());
+   if(input.revision!==before.revision)fail("failed-precondition","Monitoring policy changed; refresh first.");
+   result={...before,automatedChecks:input.automatedChecks,automaticIncidents:input.automaticIncidents,dailyDigest:input.dailyDigest,revision:before.revision+1};
+   tx.set(ref,result);
+   tx.create(db.collection("platform_operations_audit").doc(),{action:"monitoring_policy_changed",actorUid:uid,reason:purpose,revision:result.revision,automatedChecks:result.automatedChecks,automaticIncidents:result.automaticIncidents,dailyDigest:result.dailyDigest,createdAt:FieldValue.serverTimestamp()});
+ });
+ return {policy:result};
+}
+function eligible(c,p,at){
+ return /^[a-f0-9]{20}$/.test(c.key||"")&&c.serverFailures>=Math.max(3,p.failureThreshold)&&c.serverFailureAccounts>=2&&
+ Number.isFinite(c.serverFirstAt)&&c.serverFirstAt>0&&c.serverFirstAt<=c.serverLastAt&&c.serverLastAt>=at-HOUR&&c.serverLastAt<=at;
+}
+async function recordCandidate({db,FieldValue,cluster:c,impact,policy,at}){
+ if(!eligible(c,policy,at))return false;
+ const ref=db.doc("platform_operations_incidents/pattern_"+c.key);
+ return db.runTransaction(async tx=>{
+   const active=asPolicy((await tx.get(db.doc(POLICY))).data()),existing=await tx.get(ref);
+   if(!active.automatedChecks||!active.automaticIncidents||active.revision!==policy.revision)return false;
+   const old=existing.data()||{};
+   const reopen=existing.exists&&old.source==="automated"&&old.status==="resolved"&&Number.isFinite(old.resolvedAt)&&c.serverFirstAt>old.resolvedAt+active.cooldownMinutes*60000;
+   if(existing.exists&&!reopen)return false;
+   const evidence={fingerprint:c.key,module:c.module,action:c.action,errorCode:c.errorCode||"",severity:"failure",observedAccounts:c.observedAccounts,observedEvents:c.observedEvents,firstAt:c.firstAt,lastAt:c.lastAt,windowHours:impact.windowHours,truncated:impact.truncated,eventsSampled:impact.eventsSampled,serverFailures:c.serverFailures,serverFailureAccounts:c.serverFailureAccounts,serverFirstAt:c.serverFirstAt,serverLastAt:c.serverLastAt};
+   const revision=reopen?(old.revision||1)+1:1;
+   if(reopen)tx.update(ref,{status:"open",resolvedAt:null,acknowledgedAt:null,revision,updatedAt:at,lastDiagnosticEvidence:evidence});
+   else tx.create(ref,{title:("Recurring backend failure: "+c.module+" / "+c.action).slice(0,150),description:"Repeated server-confirmed failure; investigate related diagnostic records. Not proof of a shared root cause.",severity:"high",serviceId:"",schoolId:"",source:"automated",status:"open",revision,createdAt:at,updatedAt:at,createdByUid:ACTOR,diagnosticEvidence:evidence});
+   tx.create(db.collection("platform_operations_incidents/"+ref.id+"/history").doc(),{transition:reopen?"reopen":"created",from:reopen?"resolved":"",to:"open",note:"Automated recurrence threshold met.",at,actorUid:ACTOR,diagnosticEvidence:evidence});
+   tx.create(db.collection("platform_operations_audit").doc(),{action:reopen?"incident_auto_reopened":"incident_auto_created",actorUid:ACTOR,resourceId:ref.id,reason:"Server-confirmed recurrence policy",createdAt:FieldValue.serverTimestamp()});
+   return true;
+ });
+}
+async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fetch}){
+ const startedAt=now(),leaseRef=db.doc(LEASE);
+ const policy=await db.runTransaction(async tx=>{
+   const policy=asPolicy((await tx.get(db.doc(POLICY))).data()),lease=(await tx.get(leaseRef)).data()||{};
+   if(!policy.automatedChecks||Number(lease.nextAt||0)>startedAt)return null;
+   tx.set(leaseRef,{startedAt,nextAt:startedAt+55*60000});
+   tx.create(db.collection("platform_operations_audit").doc(),{action:"scheduled_monitoring_started",actorUid:ACTOR,policyRevision:policy.revision,createdAt:FieldValue.serverTimestamp()});
+   return policy;
+ });
+ if(!policy)return {skipped:true};
+ try{
+   const {impact,trends}=await diagnostics.operationalSample(),at=now(),insights=deriveInsights(impact,trends,at),jobs=await readJobs(db,at);
+   const deployments=await observeDeployments({fetcher,at});
+   const deploymentLeads=correlateDeployments(deployments,trends);
+   let created=0;
+   if(policy.automaticIncidents){
+     for(const cluster of (impact.clusters||[]).filter(c=>eligible(c,policy,at)).slice(0,12)){
+       if(await recordCandidate({db,FieldValue,cluster,impact,policy,at}))created++;
+       if(created>=3)break;
+     }
+   }
+   const day=new Date(at+8*HOUR).toISOString().slice(0,10);
+   const report={startedAt,finishedAt:now(),status:"returned",policyRevision:policy.revision,insights,deployments,deploymentLeads,incidentsCreatedOrReopened:created,
+     jobs:jobs.map(({name,status,stale,prolonged,consecutiveFailures})=>({name,status,stale,prolonged,consecutiveFailures})),
+     coverage:{impactEvents:impact.eventsSampled,trendsEvents:trends.eventsSampled,impactTruncated:impact.truncated,trendsTruncated:trends.truncated}};
+   await db.runTransaction(async tx=>{
+     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),last=await tx.get(db.doc(LATEST)),digest=await tx.get(db.doc(DIGEST));
+     if(active.revision!==policy.revision||!active.automatedChecks||Number(last.data()?.startedAt||0)>startedAt)return;
+     tx.set(db.doc(LATEST),report);
+     if(active.dailyDigest&&digest.data()?.day!==day)tx.set(db.doc(DIGEST),{day,...report});
+   });
+   return {created};
+ }catch(error){
+   await db.runTransaction(async tx=>{
+     const active=asPolicy((await tx.get(db.doc(POLICY))).data()),last=await tx.get(db.doc(LATEST));
+     if(active.revision===policy.revision&&Number(last.data()?.startedAt||0)<=startedAt)tx.set(db.doc(LATEST),{startedAt,finishedAt:now(),status:"failed",policyRevision:policy.revision});
+   }).catch(()=>{});
+   throw error;
+ }
+}
+module.exports={readMonitoring,updateMonitoring,runMonitoring,eligible,recordCandidate};
