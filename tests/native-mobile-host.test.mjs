@@ -284,3 +284,17 @@ test("mobile count-only badge sinks require confirmed workspace, exact UID and l
  assert.match(read("wire-native-pilot.mjs"),/POST_NOTIFICATIONS/);
  assert.match(read("school-entry.mjs"),/info.nativeBadgeSupported===true/);
 });
+
+test("mobile native Companion status uses confirmed Studio only and keeps capture permission denied",()=>{
+ const java=read("MobileGrantBridge.java"),swift=read("MobileGrantBridge.swift");
+ assert.match(java,/"companion-status"\.equals\(action\)/);
+ assert.match(java,/inWorkspace && !atBootstrap && .*student-playground\.html/);
+ assert.match(swift,/case "companion-status":[\s\S]*?!atBootstrap, confirmed,[\s\S]*?prefix \+ "student-playground\.html"/);
+ for(const source of [java,swift]){
+  assert.match(source,/monitoring-not-released/);
+  assert.match(source,/captureActive"[,\s:]+false/);
+  assert.match(source,/permissionsRequested"[,\s:]+false/);
+ }
+ assert.match(read("SchoolSessionOwner.java"),/onPermissionRequest\(PermissionRequest request\) \{ request\.deny\(\); \}/);
+ assert.match(read("SchoolSessionOwner.swift"),/requestMediaCapturePermissionFor[\s\S]{0,300}decisionHandler\(\.deny\)/);
+});

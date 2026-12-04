@@ -53,13 +53,25 @@ private final class MobileGrantBridge: NSObject, WKScriptMessageHandlerWithReply
         }
         let atBootstrap = address == bootstrap
         guard atBootstrap || (confirmed && allowsWorkspace(address)),
-              atBootstrap || action == "revoke" || action == "badge" else { replyHandler([String: Any](), nil); return }
+              atBootstrap || action == "revoke" || action == "badge" || action == "companion-status" else { replyHandler([String: Any](), nil); return }
         if !confirmed && ProcessInfo.processInfo.systemUptime >= deadline {
             invalidate(); replyHandler([String: Any](), nil)
             DispatchQueue.main.async(execute: onClose); return
         }
         var result: [String: Any] = [:]
         switch action {
+        case "companion-status":
+            // Only the confirmed Studio view receives the fixed disabled status.
+            if !atBootstrap, confirmed,
+               let parent = URLComponents(url: workspacePrefix, resolvingAgainstBaseURL: false),
+               let parts = URLComponents(url: address, resolvingAgainstBaseURL: false) {
+                let prefix = parent.percentEncodedPath.hasSuffix("/") ? parent.percentEncodedPath : parent.percentEncodedPath + "/"
+                if parts.percentEncodedPath == prefix + "student-playground.html" {
+                    result = ["protocol": 1, "connection": "unavailable",
+                              "reason": "monitoring-not-released", "monitoringActive": false,
+                              "captureActive": false, "permissionsRequested": false]
+                }
+            }
         case "badge":
             if !atBootstrap, confirmed, request["uid"] as? String == uid,
                let number = request["count"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),

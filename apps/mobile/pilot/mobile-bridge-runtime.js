@@ -54,6 +54,18 @@
    }).catch(error=>{closePromise=null;throw error;});
    return closePromise;
   }};
+ // Integrated, status-only exam module. Never requests OS access or sends identifiers.
+ if(!atBootstrap&&page==="student-playground.html"&&config.channel!=="engineering-test"){
+  api.getCompanionStatus=async()=>{
+   if(closed)return null;
+   const result=await send("companion-status");
+   if(closed||result?.protocol!==1||result.connection!=="unavailable"||
+      result.reason!=="monitoring-not-released"||result.monitoringActive!==false||
+      result.captureActive!==false||result.permissionsRequested!==false)return null;
+   return {protocol:1,connection:"unavailable",reason:"monitoring-not-released",
+    monitoringActive:false,captureActive:false,permissionsRequested:false};
+  };
+ }
  if(!atBootstrap&&config.badge==="true"&&config.channel!=="engineering-test"){
   api.setNotificationBadge=async(uid,count)=>{
    if(closed||uid!==config.uid||!Number.isSafeInteger(count)||count<0||count>99)return false;

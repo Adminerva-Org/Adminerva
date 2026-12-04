@@ -74,7 +74,16 @@ final class MobileGrantBridge {
             return result;
         }
         String action = request.optString("action", "");
-        if (!atBootstrap && !"revoke".equals(action) && !"badge".equals(action)) return result;
+        if (!atBootstrap && !"revoke".equals(action) && !"badge".equals(action) && !"companion-status".equals(action)) return result;
+        if ("companion-status".equals(action)) {
+            // Fixed status only. The current confirmed school view must be in Studio.
+            if (inWorkspace && !atBootstrap && (Uri.parse(workspacePrefix).getEncodedPath() + "student-playground.html").equals(Uri.parse(address).getEncodedPath())) {
+                result.put("protocol", 1).put("connection", "unavailable")
+                    .put("reason", "monitoring-not-released").put("monitoringActive", false)
+                    .put("captureActive", false).put("permissionsRequested", false);
+            }
+            return result;
+        }
         if ("badge".equals(action)) {
             Object raw=request.opt("count");
             if(inWorkspace && badgeSink!=null && uid.equals(request.optString("uid")) && raw instanceof Integer && (Integer)raw>=0 && (Integer)raw<=99)

@@ -66,3 +66,26 @@ test("count-only badge messages are available only in a configured private works
   assert.equal(await api.setNotificationBadge(uid,4),false);
  }
 });
+
+test("integrated mobile Companion is Studio-only, status-only, and unavailable after sign-out",async()=>{
+ const disabled={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ for(const kind of ["android","ios"]){
+  for(const options of [{},{page:"student-home.html"},{page:"student-playground.html",channel:"engineering-test"}])
+   assert.equal(load({kind,...options}).api.getCompanionStatus,undefined);
+  const {api,calls}=load({kind,page:"student-playground.html?assessment=task",respond:request=>request.action==="companion-status"?{...disabled,unexpected:"ignored"}:{accepted:true}});
+  const result=await api.getCompanionStatus();
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),disabled);
+  assert.equal(calls[0].uid,"");assert.deepEqual(Object.keys(calls[0]).sort(),["action","id","uid"]);
+  await api.reportSignedOut();assert.equal(await api.getCompanionStatus(),null);
+  const forged=load({kind,page:"student-playground.html",respond:()=>({...disabled,captureActive:true})});
+  assert.equal(await forged.api.getCompanionStatus(),null);
+ }
+});
+test("late mobile status response is discarded after sign-out begins",async()=>{
+ for(const kind of ["android","ios"]){
+  const disabled={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+  const {api}=load({kind,page:"student-playground.html",respond:request=>request.action==="companion-status"?disabled:{accepted:true}});
+  const pending=api.getCompanionStatus(),closing=api.reportSignedOut();
+  assert.equal(await pending,null);await closing;
+ }
+});
