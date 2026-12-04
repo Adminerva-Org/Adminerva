@@ -36,10 +36,12 @@ export function describeCompanionConnection({client,hostStatus}={}){
  if(descriptor.protocol!==CLIENT_PROTOCOL)return result("incompatible","Companion unavailable: incompatible app version.");
  if(descriptor.channel==="public-preview"||descriptor.channel==="unknown")
   return result("preview","Companion unavailable in this preview.");
- if(descriptor.kind!=="desktop")return result("mobile","Companion unavailable on mobile.");
+ const mobile=descriptor.kind==="android"||descriptor.kind==="ios";
  if(hostStatus?.protocol===CLIENT_PROTOCOL&&hostStatus.connection==="unavailable"&&
     hostStatus.reason==="monitoring-not-released"&&hostStatus.monitoringActive===false&&
     hostStatus.captureActive===false&&hostStatus.permissionsRequested===false)
-  return result("disabled","Desktop app reports Companion is not released; no capture is active.");
- return result("unavailable","Companion connection unavailable in this build.",true);
+  return mobile?result("mobile","Integrated mobile Companion is inactive; no capture is active. Mobile capabilities are limited."):
+   result("disabled","Desktop app reports Companion is not released; no capture is active.");
+ return mobile?result("mobile","Integrated mobile Companion is unavailable in this build; mobile capabilities are limited.",true):
+  result("unavailable","Companion connection unavailable in this build.",true);
 }

@@ -16,7 +16,7 @@ Teacher monitoring belongs with Deployed Tasks and Class save history, not a new
 ## Privacy, security and authorization contract
 - Default OFF, per-exam deployment policy; provide explicit examination notice, relevant consent/guardian authorization and school-approved retention before any observation or screen capture.
 - Browser getDisplayMedia requires a student action and selection. It cannot force entire-monitor sharing or persist that permission. Show unavailable or interrupted states honestly.
-- Companion is a separately installed, visible opt-in application; require an obvious recording indicator, Stop control, current school/student/exam and OS screen permissions. No stealth startup, hidden background capture, keylogging, clipboard monitoring, microphone, webcam, raw process paths, window titles, URL/query strings or screen-text extraction.
+- Companion is an internal module of the existing Adminerva native application on Windows, macOS, Android and iOS/iPadOS, not a separate installer; require an obvious recording indicator, Stop control, current school/student/exam and OS screen permissions. No stealth startup, hidden background capture, keylogging, clipboard monitoring, microphone, webcam, raw process paths, window titles, URL/query strings or screen-text extraction.
 - Server must bind auth UID to verified school person and active enrollment; validate school, roles, offering, published/open exam, exact session epoch, replay protection and bounded rate. Never trust client identity or timestamps. Separate teacher-only review from platform operations.
 - Pair Companion to an authenticated student browser using a short-lived one-session code, a per-device key and audited revocation. Never embed permanent user credentials in the desktop app.
 - Keep screenshot blobs in private school-owned object storage (not Firestore or immutable code checkpoints), with restricted grants, server timestamps, digests, access audit, size/retention limits and approved deletion governance.
@@ -27,7 +27,7 @@ Teacher monitoring belongs with Deployed Tasks and Class save history, not a new
 1. School-approved policy and retention model; tenant-scoped callables for get policy, submit activity, class status, student timeline, and private signed snapshot uploads.
 2. Student exam-entry notice and browser observer wired only after server-verification of an open session and appropriate authorization; stop on close, school switch or logout.
 3. Teacher per-class monitoring status/timeline integrated into Deployed Tasks and Class save history; activity evidence read lazily.
-4. Companion installer + explicit pairing + foreground-app reporting + limited process summary + permissioned screen snapshots, followed by device validation.
+4. Integrated Companion module with explicit session authorization and visible, platform-appropriate features, followed by signed application release and device validation. No standalone Companion installer. Mobile does not inherit desktop observation or capture permissions.
 
 Never mark the feature live merely because a PR, model contract or website asset exists. Preserve existing practical exam, assessment, Studio and Class Record workflows.
 
@@ -53,3 +53,6 @@ Student Studio retrieves the approved informational notice only when its existin
 
 ## Companion availability (not connected)
 Studio reads the optional native desktop `getCompanionStatus` only after the existing on-demand exam notice response is verified. It passes no identifiers or credentials. Browser, mobile, public preview and incompatible clients never request host status. An absent/invalid/late host response remains unavailable and does not delay the notice or block examination operations. The native IPC in #295 returns a fixed disabled state only to the current authenticated top-level Student Studio frame; logout/navigation invalidates access. Desktop public and restricted-pilot builds explicitly deny display-media requests. These are availability and permission-boundary checks, not pairing or monitoring. The ordinary native account handoff remains distinct from any future exam-specific Companion pairing.
+
+## Unified native product boundary (owner decision, Dec 4)
+One Adminerva installation per platform contains the internal Companion module. The same native account, application shell, update channel and canonical exam session are reused. Android/iOS use the same optional read-only Companion status contract as desktop, through their existing confirmed Studio bridge; public previews and engineering fixtures do not receive the feature bridge. Mobile is limited to supported and explicitly authorized in-app functions, not desktop-equivalent process or screen observation. Browser and PWA remain browser-limited. This revision adds status display only; no monitoring, capture, permissions, background agent, pairing or installation requirement is activated.

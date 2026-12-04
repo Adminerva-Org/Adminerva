@@ -34,10 +34,22 @@ test("native status is optional, on demand, and never delays approved notice ren
  view.clear();resolve({protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false});
  await pending;assert.equal(statuses.at(-1),"");
 });
-test("browser and mobile views never invoke native status IPC",async()=>{
- for(const client of [undefined,{kind:"android",protocol:1,channel:"restricted-pilot"},{kind:"desktop",protocol:1,channel:"public-preview"}]){
+test("browser and public preview views never invoke native status IPC",async()=>{
+ for(const client of [undefined,{kind:"android",protocol:1,channel:"public-preview"},{kind:"desktop",protocol:1,channel:"public-preview"}]){
   const statuses=[];let calls=0;
   const view=createExamNoticeView({scope:()=>scope,read:async()=>response,render:()=>{},client:()=>client,readHost:()=>{calls++;},renderCompanion:t=>statuses.push(t)});
   await view.open();assert.equal(calls,0);assert.match(statuses.at(-1),/unavailable/);
+ }
+});
+
+test("integrated Android and iOS Companion uses the same on-demand status contract without granting monitoring",async()=>{
+ for(const kind of ["android","ios"]){
+  let calls=0;const statuses=[];
+  const view=createExamNoticeView({scope:()=>scope,read:async()=>response,render:()=>{},
+   client:()=>({kind,protocol:1,channel:"restricted-pilot"}),
+   readHost:async()=>{calls++;return {protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};},
+   renderCompanion:t=>statuses.push(t)});
+  await view.open();assert.equal(calls,1);assert.match(statuses.at(-1),/inactive.*no capture.*limited/);
+  view.clear();assert.equal(statuses.at(-1),"");
  }
 });

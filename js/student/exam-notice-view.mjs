@@ -1,5 +1,5 @@
 /** Informational text only. Never starts observation or blocks Studio. */
-import {describeCompanionConnection} from "../core/exam-client-readiness.mjs?v=20261204-companion1";
+import {describeCompanionConnection} from "../core/exam-client-readiness.mjs?v=20261204-unified-companion1";
 const key=scope=>scope?JSON.stringify([scope.schoolId,scope.offeringId,scope.taskId,scope.sessionEpoch,scope.uid,scope.projectId]):"";
 export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{}}){
  let generation=0,activeKey="";

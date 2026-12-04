@@ -58,3 +58,16 @@ test("client compatibility and forged host claims never create a connection",()=
   assert.equal(result.companionAvailable,false);assert.equal(result.studioBlocked,false);
  }
 });
+
+test("mobile integration is availability only, never desktop-equivalent authorization",()=>{
+ const hostStatus={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ for(const kind of ["android","ios"]){
+  const client={kind,protocol:1,channel:"restricted-pilot"};
+  assert.equal(connection({client}).checkHost,true);
+  const status=connection({client,hostStatus});
+  assert.equal(status.state,"mobile");assert.equal(status.checkHost,false);
+  assert.equal(status.monitoringActive,false);assert.equal(status.companionAvailable,false);assert.equal(status.studioBlocked,false);
+  assert.match(status.label,/limited/);
+  assert.equal(connection({client,hostStatus:{...hostStatus,captureActive:true}}).checkHost,true);
+ }
+});
