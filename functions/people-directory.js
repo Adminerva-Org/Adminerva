@@ -4,6 +4,7 @@ const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
+const {readAccountReadiness}=require("./student-account-readiness.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
@@ -613,6 +614,14 @@ function createPeopleDirectoryService({db}) {
       if(relationships.size===101)
         throw new TenantAccessError("resource-exhausted","This person's academic relationship history requires pagination.");
       const membership=authUid?await db.doc("schools/"+ctx.schoolId+"/memberships/"+id(authUid)).get():null;
+      let accountReadiness=null;
+      if(data.kind==="student"){
+        accountReadiness="unavailable";
+        try{
+          const [school,regs]=await Promise.all([schoolRef.get(),db.collection("schools/"+ctx.schoolId+"/student_registrations").where("personId","==",personId).where("status","==","active").limit(101).get()]);
+          if(school.exists){const readiness=await readAccountReadiness({db,schoolId:ctx.schoolId,school:school.data(),personIds:[personId],registrations:regs.size===101?null:regs.docs.map(doc=>doc.data()),canonical:ctx.enrollmentMode==="canonical"});accountReadiness=readiness.get(personId)||"unavailable";}
+        }catch{/* Optional account review cannot block person details. */}
+      }
       const recentAudit=audits.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .sort((a,b)=>(b.data().createdAt?.toMillis?.()||0)-(a.data().createdAt?.toMillis?.()||0))
         .slice(0,20).map(doc=>({
@@ -620,8 +629,8 @@ function createPeopleDirectoryService({db}) {
           createdAt:doc.data().createdAt?.toMillis?.()||null,actorUid:doc.data().actorUid||""
         }));
       return {
-        person:{
-          personId,displayName:data.displayName,kind:data.kind,status:data.status,
+        schoolId:ctx.schoolId,person:{
+          personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,
           studentNumber:data.studentNumber||"",birthDate:data.birthDate||"",
           primaryGuardianName:data.primaryGuardianName||"",
           primaryGuardianEmail:data.primaryGuardianEmail||"",
@@ -631,7 +640,7 @@ function createPeopleDirectoryService({db}) {
           legacyStudentIds:Array.isArray(data.legacyStudentIds)?data.legacyStudentIds.slice(0,50):[],
           revision:data.revision||1
         },
-        membership:membership?.exists&&membership.data().schoolId===ctx.schoolId?{
+        membership:membership?.exists&&membership.data().schoolId===ctx.schoolId&&membership.data().personId===personId?{
           status:membership.data().status,
           roles:Array.isArray(membership.data().roles)?membership.data().roles:[],
           revision:membership.data().revision||1

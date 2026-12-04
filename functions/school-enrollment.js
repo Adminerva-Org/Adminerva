@@ -11,6 +11,7 @@ const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rosterEmailHash,normalizedRosterEmail}=require("./school-roster-identity.js");
 const {guardianContactIdForEmail,guardianRelationshipId}=require("./school-guardian-identity.js");
+const {readAccountReadiness}=require("./student-account-readiness.js");
 
 const EMAIL_TYPES=new Set(["personal","institutional"]);
 const APPLICATION_REVIEW_STATUSES=new Set(["needs_information","rejected"]);
@@ -408,15 +409,15 @@ function createSchoolEnrollmentService({db}){
         personRef=db.doc(root+"people/"+personId);
       const [person,registrations,enrollments]=await Promise.all([
         personRef.get(),
-        db.collection(root+"student_registrations").where("personId","==",personId).limit(51).get(),
-        db.collection(root+"enrollments").where("personId","==",personId).limit(101).get()
+        db.collection(root+"student_registrations").where("personId","==",personId).where("status","==","active").limit(51).get(),
+        db.collection(root+"enrollments").where("personId","==",personId).where("status","==","active").limit(251).get()
       ]);
       if(!person.exists||person.data().schoolId!==ctx.schoolId)
         deny("not-found","The student is not in this school directory.");
       const data=person.data();
       if(data.kind!=="student"||data.status!=="active")
         deny("failed-precondition","Only an active student directory record can be placed through Enrollment & Registration.");
-      if(registrations.size===51||enrollments.size===101)
+      if(registrations.size===51||enrollments.size===251)
         deny("resource-exhausted","This student has too much registration or class-enrollment history for a safe enrollment handoff.");
       const activeRegistrations=registrations.docs.filter(doc=>{
         const row=doc.data();
@@ -426,9 +427,10 @@ function createSchoolEnrollmentService({db}){
         termId:doc.data().termId||null,sectionId:doc.data().sectionId||null,
         gradeLevel:doc.data().gradeLevel||null,revision:Number(doc.data().revision)||1
       }));
+      const readiness=await readAccountReadiness({db,schoolId:ctx.schoolId,school:school.data(),personIds:[personId],registrations:registrations.docs.map(doc=>doc.data()),canonical:true});
       return {
-        person:{
-          personId,displayName:data.displayName||"Student",birthDate:data.birthDate||"",
+        schoolId:ctx.schoolId,person:{
+          personId,accountReadiness:readiness.get(personId),displayName:data.displayName||"Student",birthDate:data.birthDate||"",
           studentNumber:data.studentNumber||"",
           guardianName:data.primaryGuardianName||"",
           guardianRelationship:data.primaryGuardianRelationship||"",
@@ -503,15 +505,12 @@ function createSchoolEnrollmentService({db}){
     }
 
     if(input.action==="list_registrations"){
-      const [snap,enrollmentSnap]=await Promise.all([
-        db.collection(root+"student_registrations").orderBy("displayName").limit(201).get(),
-        db.collection(root+"enrollments").where("status","==","active").limit(501).get()
-      ]);
-      if(snap.size===201)deny("resource-exhausted","Enrollment list requires pagination.");
-      if(enrollmentSnap.size===501)deny("resource-exhausted",
-        "Pre-canonical enrollment reconciliation requires pagination before it can be reviewed safely.");
-      const registrationDocs=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId),
-        items=registrationDocs.map(doc=>({
+      // Complete bounded registration review; do not infer orphan rows from a partial page.
+      const snap=await db.collection(root+"student_registrations").limit(3001).get();
+      if(snap.size===3001)deny("resource-exhausted","Registration list requires pagination beyond 3,000 records. No partial list is displayed.");
+      const registrationDocs=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId);
+      const readiness=await readAccountReadiness({db,schoolId:ctx.schoolId,school:school.data(),personIds:registrationDocs.map(doc=>doc.data().personId),registrations:registrationDocs.map(doc=>doc.data()),canonical:true});
+      const items=registrationDocs.map(doc=>({
           registrationId:doc.id,personId:doc.data().personId,
           displayName:doc.data().displayName||"Student",
           studentNumber:doc.data().studentNumber||"",
@@ -521,6 +520,7 @@ function createSchoolEnrollmentService({db}){
           gradeLevel:doc.data().gradeLevel||null,
           courseCount:Number(doc.data().courseCount)||0,
           accountLinked:Boolean(doc.data().accountLinked),
+          accountReadiness:readiness.get(doc.data().personId)||"unavailable",
           accountResponsibility:doc.data().accountResponsibility||"student",
           guardianEmail:doc.data().guardianEmail||"",
           source:doc.data().source||"onsite",
@@ -529,8 +529,13 @@ function createSchoolEnrollmentService({db}){
           progressedToRegistrationId:doc.data().progressedToRegistrationId||null,
           previousRegistrationId:doc.data().previousRegistrationId||null,
           revision:Number(doc.data().revision)||1
-        })),
-        activelyRegisteredPeople=new Set(registrationDocs
+        }));
+      const unavailable=()=>({schoolId:ctx.schoolId,items,legacyItems:[],legacyState:"unavailable"});
+      let enrollmentSnap;
+      try{enrollmentSnap=await db.collection(root+"enrollments").where("status","==","active").limit(10001).get();}catch{return unavailable();}
+      if(enrollmentSnap.size===10001)return {...unavailable(),legacyState:"capped"};
+      try{
+      const activelyRegisteredPeople=new Set(registrationDocs
           .filter(doc=>(doc.data().status||"active")==="active")
           .map(doc=>doc.data().personId)),
         orphanEnrollments=enrollmentSnap.docs.filter(doc=>{
@@ -550,8 +555,7 @@ function createSchoolEnrollmentService({db}){
         grouped.set(row.personId,group);
       }
       const personIds=[...grouped.keys()];
-      if(personIds.length>100)deny("resource-exhausted",
-        "Too many students have pre-canonical active enrollments for one reconciliation page.");
+      if(personIds.length>250)return {...unavailable(),legacyState:"capped"};
       const people=await Promise.all(personIds.map(personId=>
         db.doc(root+"people/"+checkId(personId,"Person ID",128)).get()));
       const legacyItems=personIds.map((personId,index)=>{
@@ -569,7 +573,8 @@ function createSchoolEnrollmentService({db}){
           enrollments
         };
       }).filter(Boolean).sort((a,b)=>a.displayName.localeCompare(b.displayName));
-      return {items,legacyItems};
+      return {schoolId:ctx.schoolId,items,legacyItems,legacyState:"available"};
+      }catch{return unavailable();}
     }
 
     if(input.action==="end_orphan_enrollments"){

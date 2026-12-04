@@ -37,3 +37,28 @@ test("password login and setup reuse existing verified account and school access
  assert.match(settings,/linkWithCredential\(user,EmailAuthProvider.credential\(email,password\)\)/);
  assert.doesNotMatch(login+settings,/createUserWithEmailAndPassword\(|unlink\(/);
 });
+
+test("student readiness verifies current school membership and official activation separately",()=>{
+ const {studentAccountReadiness}=require("../functions/student-account-readiness.js");
+ const person={schoolId:"s",kind:"student",status:"active",activationEmailHash:"hash"};
+ const row={schoolId:"s",personId:"p",status:"active",accountResponsibility:"student",studentEmailRequired:true};
+ const scope={schoolId:"s",personId:"p",person,registrations:[row],canonical:true,rosterActivationEnabled:true};
+ assert.equal(studentAccountReadiness(scope),"verified_email_activation_pending");
+ assert.equal(studentAccountReadiness({...scope,rosterActivationEnabled:false}),"activation_not_enabled");
+ assert.equal(studentAccountReadiness({...scope,registrations:[]}),"registration_required");
+ assert.equal(studentAccountReadiness({...scope,registrations:null}),"unavailable");
+ assert.equal(studentAccountReadiness({...scope,canonical:false}),"compatibility_identity_review");
+ assert.equal(studentAccountReadiness({...scope,registrations:[{...row,accountResponsibility:"guardian",studentEmailRequired:false}]}),"guardian_managed");
+ const linked={...scope,person:{...person,authUid:"u"}},member={schoolId:"s",personId:"p",status:"active",roles:["student"]};
+ assert.equal(studentAccountReadiness(linked),"identity_review");
+ assert.equal(studentAccountReadiness({...linked,membership:member}),"school_access_active");
+ assert.equal(studentAccountReadiness({...linked,membership:{...member,personId:"other"}}),"identity_review");
+ assert.equal(studentAccountReadiness({...linked,membership:{...member,status:"suspended"}}),"school_access_inactive");
+});
+test("registration list isolates capped legacy review and directory placement binds reviewed person",()=>{
+ const enrollment=readFileSync(new URL("../functions/school-enrollment.js",import.meta.url),"utf8"),ui=readFileSync(new URL("../js/school-admin/people-access.mjs",import.meta.url),"utf8");
+ assert.match(enrollment,/limit\(3001\)/);
+ assert.match(enrollment,/legacyState:"capped"/);
+ assert.match(ui,/legacyPlacementReview.person\?\.personId!==data.personId/);
+ assert.match(ui,/legacyPlacementReview=reviewed/);
+});

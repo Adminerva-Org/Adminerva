@@ -3,6 +3,8 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 
 const get=id=>document.getElementById(id);
+const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
+
 const endTypeLabel=value=>({
   withdrawal:"Withdrawal",transfer_out:"Transfer out",
   registration_cancelled:"Registration cancelled",progression:"Progression",other:"Other"
@@ -16,6 +18,7 @@ const requestedPersonId=(()=>{try{
   const value=new URL(location.href).searchParams.get("personId")||"";
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)?value:"";
 }catch{return "";}})();
+let requestedPersonConsumed=false,legacyState="unavailable";
 let picker=null,catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]},
   saving=false,draftDirty=false,loadedApplication=null,loadedPerson=null,registrations=[],legacyRegistrations=[],
   registrationChange=null,legacyCleanup=null,progressionChange=null,cohortPreview=null;
@@ -207,9 +210,7 @@ function renderRegistrations(){
     const row=document.createElement("article");row.className="en-row";row.setAttribute("role","listitem");
     const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
     name.textContent=item.displayName;meta.className="en-muted";
-    const identityState=item.accountResponsibility==="guardian"
-      ?"guardian-managed · no student login required"
-      :(item.accountLinked?"student account linked":"student activation pending");
+    const identityState=accountReadinessLabel(item.accountReadiness);
     meta.textContent=registrationLabel(item)+" · "+item.courseCount+" subject"+(item.courseCount===1?"":"s")+
       (item.studentNumber?" · "+item.studentNumber:"")+" · "+identityState+" · "+(item.source==="online"?"online application":"onsite");
     info.append(name,meta);
@@ -221,9 +222,11 @@ function renderRegistrations(){
         ?"ended · "+endTypeLabel(item.endReasonType).toLowerCase()
         :(item.status||"active");actions.append(badge);
     const identityLink=document.createElement("a");identityLink.className="en-btn secondary";identityLink.style.cssText="display:inline-flex;align-items:center;text-decoration:none";
-    identityLink.textContent="Identity & access";identityLink.href="people-access.html?personId="+encodeURIComponent(item.personId)+"#people";actions.append(identityLink);
+    identityLink.textContent="Identity & access";identityLink.href="people-access.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:item.personId})+"#people";
+    if(picker.scope.current.roles.includes("school_admin"))actions.append(identityLink);
+    else if(item.accountReadiness!=="school_access_active"){const note=document.createElement("span");note.className="en-muted";note.textContent="School Admin handles identity recovery";actions.append(note);}
     const recordsLink=document.createElement("a");recordsLink.className="en-btn secondary";recordsLink.style.cssText="display:inline-flex;align-items:center;text-decoration:none";
-    recordsLink.textContent="201 file";recordsLink.href="school-student-records.html?personId="+encodeURIComponent(item.personId);actions.append(recordsLink);
+    recordsLink.textContent="201 file";recordsLink.href="school-student-records.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:item.personId});actions.append(recordsLink);
     const historyButton=document.createElement("button");historyButton.type="button";historyButton.className="en-btn secondary";historyButton.textContent="History";
     historyButton.addEventListener("click",()=>void openStudentHistory(item));actions.append(historyButton);
     if(item.status==="active"){
@@ -252,6 +255,7 @@ function renderLegacyRegistrations(){
   host.replaceChildren();
   const query=String(get("en-registration-search")?.value||"").trim().toLocaleLowerCase("en"),
     sectionId=String(get("en-registration-section")?.value||"");
+  if(legacyState!=="available"){const note=document.createElement("p");note.className="en-muted";note.textContent=legacyState==="capped"?"Legacy reconciliation exceeds its bounded review. No partial results or cleanup actions are shown.":"Legacy reconciliation unavailable. Refresh to retry; official registrations remain usable.";host.append(note);return;}
   const items=legacyRegistrations.filter(item=>{
     if(sectionId&&!(item.sectionIds||[]).includes(sectionId))return false;
     if(!query)return true;
@@ -292,6 +296,8 @@ function renderLegacyRegistrations(){
 async function loadRegistrations(){
   const result=await latest("registrations","list_registrations");
   if(!result)return;
+  if(result.schoolId!==picker.scope.current?.schoolId||!Array.isArray(result.items))throw Error("Registration scope could not be verified. Refresh to retry.");
+  legacyState=result.legacyState||"unavailable";
   registrations=(result.items||[]).slice().sort((a,b)=>
     registrationLabel(a).localeCompare(registrationLabel(b))||a.displayName.localeCompare(b.displayName));
   legacyRegistrations=(result.legacyItems||[]).slice().sort((a,b)=>a.displayName.localeCompare(b.displayName));
@@ -924,12 +930,13 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
   status.textContent="Loading the reviewed student directory record…";
   try{
     const result=await perform("student_candidate",{personId}),person=result.person;
+    if(result.schoolId!==picker.scope.current?.schoolId||person?.personId!==personId)throw Error("Student scope could not be verified.");
     if(result.activeRegistrations?.length){
       const current=result.activeRegistrations[0],section=catalog.sections.find(row=>row.id===current.sectionId)?.name||current.sectionId||"assigned section";
       get("en-registration-search").value=person.displayName||person.studentNumber||"";
       renderRegistrations();
       status.textContent=person.displayName+" already has an active official registration"+(section?" · "+section:"")+
-        ". Use the Current registrations controls to correct or end that placement.";
+        ". "+accountReadinessLabel(person.accountReadiness)+". Use the Current registrations controls to correct placement or request School Admin identity review.";
       if(scroll)get("en-registration-list").scrollIntoView({behavior:"smooth",block:"start"});
       return false;
     }
@@ -1052,8 +1059,10 @@ async function refreshAll(){
   if(version!==refreshVersion)return;
   const unavailable=["Online applications","Current registrations"].filter((_,index)=>outcomes[index].status==="rejected");
   status.textContent=unavailable.length?unavailable.join(" and ")+" could not refresh. Available results remain usable; use Refresh to retry.":"";
-  if(requestedPersonId&&!loadedApplication&&!loadedPerson&&version===refreshVersion)
-    await loadStudentCandidate(requestedPersonId);
+  const requestedSchool=new URLSearchParams(location.search).get("schoolId");
+  if(requestedPersonId&&!requestedPersonConsumed&&(!requestedSchool||requestedSchool===picker.scope.current?.schoolId)&&!loadedApplication&&!loadedPerson&&version===refreshVersion){
+    requestedPersonConsumed=true;await loadStudentCandidate(requestedPersonId);
+  }
 }
 let activation="";
 function renderActivation(schoolId){
@@ -1147,7 +1156,7 @@ picker=createTenantSchoolPicker({
     if(!discardDraft())throw new Error("Keep the current school open to finish the unsaved enrollment.");
     ++refreshVersion;
     for(const source of Object.keys(requestVersions))++requestVersions[source];
-    loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];
+    loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];legacyState="unavailable";
     ++progressionPreviewRun;++historyRun;++cohortRun;
     form.elements.displayName.readOnly=false;
     catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]};
@@ -1155,7 +1164,7 @@ picker=createTenantSchoolPicker({
     if(get("en-progression-dialog").open)get("en-progression-dialog").close();
     if(get("en-history-dialog").open)get("en-history-dialog").close();
     form.reset();cohortForm().reset();clearLoadedApplication({resetIdentity:true});
-    get("en-application-list").replaceChildren();get("en-registration-list").replaceChildren();
+    get("en-application-list").replaceChildren();get("en-registration-list").replaceChildren();get("en-legacy-registration-list").replaceChildren();
     get("en-cohort-results").replaceChildren();get("en-cohort-status").textContent="Choose a source cohort and decision.";
     renderActivation("");workspace.hidden=true;
   },
