@@ -87,3 +87,13 @@ test("a late connection response after closing is released and never rendered co
  resolve({...response,studioBlocked:false,connection:{state:"connected",connectionId:"late",nativeKind:"desktop",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000}});
  await pending;assert.equal(states.at(-1),null);assert.deepEqual(calls,["exam_companion_connect","exam_companion_disconnect"]);
 });
+
+test("dismissing the exam indicator preserves the current connection; reopening verifies it",async()=>{
+ const states=[],calls=[];
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>({...response,connectionPilot:{eligible:true,nativeKind:"desktop",monitoringAuthorized:false}}),render:()=>{},client:()=>({kind:"desktop",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),makeAttemptId:()=>"fixture",
+ connectionAction:async(s,action)=>{calls.push(action);return {...response,studioBlocked:false,connection:{state:"connected",connectionId:"id",nativeKind:"desktop",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000}};}});
+ await view.open();await view.toggleConnection();view.dismiss();assert.equal(states.at(-1).connected,true);
+ await view.open();assert.deepEqual(calls,["exam_companion_connect","exam_companion_connection_check"]);
+ view.clear();await Promise.resolve();assert.equal(calls.at(-1),"exam_companion_disconnect");
+});

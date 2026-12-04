@@ -8,7 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261204-receipt-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
-import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-companion-connect1";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-companion-stop1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -2742,13 +2742,13 @@ function initializeMobileStudio(){
       const open=!examIndicator.classList.contains('is-open');
       examIndicator.classList.toggle('is-open',open);
       examIndicatorButton.setAttribute('aria-expanded',String(open));
-      if(open)void studentExamNoticeView?.open();else studentExamNoticeView?.clear();
+      if(open)void studentExamNoticeView?.open();else studentExamNoticeView?.dismiss();
     });
     document.addEventListener('click',event=>{
       if(examIndicator.contains(event.target))return;
       examIndicator.classList.remove('is-open');
       examIndicatorButton.setAttribute('aria-expanded','false');
-      studentExamNoticeView?.clear();
+      studentExamNoticeView?.dismiss();
     });
     document.addEventListener('pointerdown',event=>{
       if(!focusRibbon()||ribbon.contains(event.target))return;

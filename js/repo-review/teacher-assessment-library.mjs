@@ -539,7 +539,19 @@ function deploymentClassRow(task){
       const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · examination readiness";preparation.append(heading);
       const gates=result.releaseReadiness;
       if(gates?.monitoringActive===false){
-        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" Native distribution and monitoring authorization are pending; student connection counts are not collected. Use Class save history for confirmed code checkpoints.";preparation.append(state);
+        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" Native distribution and monitoring authorization are pending; student connection counts are not collected. Use Class save history for confirmed code checkpoints."+(gates.connectionPilotStopped?" Connection-only pilot stopped for this session.":"");preparation.append(state);
+        if(gates.canStopConnectionPilot===true&&result.session.open){
+          const stop=actionButton("Stop Companion connections for this session",async()=>{
+            if(pendingWrite||stop.disabled||!row.isConnected)return;
+            stop.disabled=true;check.disabled=true;pendingWrite=true;
+            try{
+              const stopped=await performScoped(scopedAssessmentApi,"exam_companion_stop_session",{taskId:task.taskId,offeringId:task.offeringId,examRole:"teacher",expectedSessionEpoch:result.session.sessionEpoch});
+              if(row.isConnected&&stopped?.connectionPilotStopped===true&&stopped.session?.taskId===task.taskId&&stopped.session.offeringId===task.offeringId&&stopped.session.sessionEpoch===result.session.sessionEpoch){renderPreparation({...result,releaseReadiness:{...gates,connectionPilotStopped:true,canStopConnectionPilot:false}});readiness.textContent="Companion connections stopped for this session. Exam access and saving are unchanged.";}
+              else if(row.isConnected)readiness.textContent="Stop could not be confirmed. Refresh readiness.";
+            }catch(error){if(row.isConnected)readiness.textContent=error?.message||"Stop could not be confirmed. Refresh readiness.";}
+            finally{pendingWrite=false;check.disabled=false;stop.disabled=false;}
+          },true);preparation.append(stop);
+        }
       }
       const candidate=info.candidate||info.prepared;
       const detail=document.createElement("p");detail.className="tl-muted";detail.textContent=info.canPrepare?(info.prepared?"Review the replacement notice. The earlier preparation stays in history.":"Review the school notice before preparing the next session.")+" Monitoring stays off.":info.prepared?"Prepared revision "+info.prepared.draftRevision+(info.prepared.approvedNotice?" · approved informational notice":" · teacher-only draft or withdrawn approval"):"No saved notice was prepared. Monitoring is off.";preparation.append(detail);

@@ -62,7 +62,7 @@ function createSchoolAssessmentService({db}){
  const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
-  if(["exam_integrity_status","exam_integrity_prepare_notice","exam_companion_connect","exam_companion_connection_check","exam_companion_disconnect"].includes(input.action))return examIntegrityStatus({ctx,input,request});
+  if(["exam_integrity_status","exam_integrity_prepare_notice","exam_companion_connect","exam_companion_connection_check","exam_companion_disconnect","exam_companion_stop_session"].includes(input.action))return examIntegrityStatus({ctx,input,request});
   if(["exam_policy_draft_get","exam_policy_draft_save","exam_policy_notice_approve","exam_policy_notice_withdraw"].includes(input.action))return examPolicyDraft({ctx,input});
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);

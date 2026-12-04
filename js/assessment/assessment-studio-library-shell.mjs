@@ -375,5 +375,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261204-companion-lease1");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261204-companion-stop1");
 }

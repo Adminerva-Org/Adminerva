@@ -8,11 +8,13 @@ const exists=(snapshot,predicate)=>snapshot.exists&&predicate(snapshot.data());
 const activeSchoolRecord=(data,schoolId)=>data.schoolId===schoolId&&data.status==="active";
 const CONNECTION_ACTIONS=new Set(["exam_companion_connect","exam_companion_connection_check","exam_companion_disconnect"]);
 const CONNECTION_MS=60000;
+const STOP_ACTION="exam_companion_stop_session";
 const listed=(value,id)=>String(value||"").split(",").map(item=>item.trim()).filter(Boolean).includes(id);
+function schoolConnectionPilotEnabled(schoolId){
+ return process.env.ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED==="true"&&process.env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&listed(process.env.ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS,schoolId);
+}
 function pilotConnectionAllowed({schoolId,uid,kind}){
- return process.env.ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED==="true"&&
-  process.env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
-  listed(process.env.ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS,schoolId)&&
+ return schoolConnectionPilotEnabled(schoolId)&&
   listed(process.env.ADMINERVA_NATIVE_PILOT_UIDS,uid)&&
   (kind==="desktop"||kind==="android"&&process.env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true"||
    kind==="ios"&&process.env.ADMINERVA_NATIVE_IOS_PILOT_ENABLED==="true");
@@ -30,14 +32,14 @@ async function verifyNativeAccount(uid,login){
  return person.uid===uid&&person.disabled!==true&&person.emailVerified===true&&revoked<login.authTime*1000;
 }
 function createExamIntegrityStatusService({db,serverTimestamp=()=>require("firebase-admin/firestore").FieldValue.serverTimestamp(),
- now=()=>Date.now(),connectionAllowed=pilotConnectionAllowed,verifyAccount=verifyNativeAccount,newConnectionId=()=>randomBytes(16).toString("hex")}){
+ now=()=>Date.now(),connectionAllowed=pilotConnectionAllowed,schoolPilotEnabled=schoolConnectionPilotEnabled,verifyAccount=verifyNativeAccount,newConnectionId=()=>randomBytes(16).toString("hex")}){
  return async ({ctx,input,request})=>{
   const taskId=checkId(input.taskId,"Assessment task",128);
   const offeringId=checkId(input.offeringId,"Course offering",330);
   const role=input.examRole;
   const prepare=input.action==="exam_integrity_prepare_notice";
-  const connectionAction=CONNECTION_ACTIONS.has(input.action);
-  if(prepare&&role!=="teacher"||connectionAction&&role!=="student")deny();
+  const connectionAction=CONNECTION_ACTIONS.has(input.action),stopSession=input.action===STOP_ACTION;
+  if((prepare||stopSession)&&role!=="teacher"||connectionAction&&role!=="student")deny();
   if(!["student","teacher"].includes(role))
    throw new TenantAccessError("invalid-argument","Choose an examination role.");
   const {schoolId,uid}=ctx,prefix="schools/"+schoolId+"/";
@@ -45,8 +47,10 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
   const disconnect=input.action==="exam_companion_disconnect";
   if(connectionAction&&(!login||!disconnect&&(!connectionAllowed({schoolId,uid,kind:login.kind})||await verifyAccount(uid,login)!==true)))deny();
   if(connectionAction&&(!Number.isSafeInteger(input.expectedSessionEpoch)||input.expectedSessionEpoch<1))throw new TenantAccessError("invalid-argument","Choose the current exam session.");
-  if(connectionAction&&input.action==="exam_companion_connect"&&input.confirmConnectionOnly!==true)
-   throw new TenantAccessError("failed-precondition","Confirm the optional connection only; no observation is enabled.");
+  if(connectionAction&&input.action==="exam_companion_connect"){
+   if(input.confirmConnectionOnly!==true)throw new TenantAccessError("failed-precondition","Confirm the optional connection only; no observation is enabled.");
+   checkId(input.attemptId,"Connection attempt",64);
+  }
   return db.runTransaction(async tx=>{
    const read=path=>tx.get(db.doc(path));
    const [school,member,task,offering]=await Promise.all([
@@ -85,6 +89,18 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     reason:open?"policy-not-enabled":"no-open-exam"
    };
    const approvalRef=db.doc(prefix+"exam_integrity_config/approved_notice");
+   const stopRef=open?db.doc(prefix+"exam_integrity_preparations/"+taskId+"/sessions/"+sessionEpoch+"/connection_controls/stop"):null;
+   const stopSnap=stopRef?await tx.get(stopRef):null;
+   // Any existing stop marker fails closed. Only the next canonical exam epoch can start afresh.
+   const stopped=stopSnap?.exists===true;
+   if(stopSession){
+    if(!open||input.expectedSessionEpoch!==sessionEpoch)throw new TenantAccessError("failed-precondition","The examination session changed.");
+    if(!stopped){
+     tx.create(stopRef,{schoolId,offeringId,taskId,sessionEpoch,stoppedByUid:uid,stoppedAt:serverTimestamp(),monitoringActive:false});
+     tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,sessionEpoch,actorUid:uid,action:"exam_companion_session_stopped",createdAt:serverTimestamp()});
+    }
+    return {...result,connectionPilotStopped:true};
+   }
    // Student-facing notices are informational only and are not consent or monitoring permission.
    if(role==="student"){
     if(connectionAction&&input.expectedSessionEpoch!==sessionEpoch)throw new TenantAccessError("failed-precondition","The exam session changed.");
@@ -98,7 +114,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     if(open&&approvedNotice)result.notice={text:prepared.notice,draftRevision:prepared.draftRevision,sessionEpoch,informationalOnly:true};
     if(!connectionAction){
      const native=nativeLogin(request,uid);
-     if(open&&approvedNotice&&native&&connectionAllowed({schoolId,uid,kind:native.kind}))
+     if(open&&!stopped&&approvedNotice&&native&&connectionAllowed({schoolId,uid,kind:native.kind}))
       result.connectionPilot={eligible:true,nativeKind:native.kind,monitoringAuthorized:false};
      return result;
     }
@@ -118,16 +134,19 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
      if(matches)tx.delete(ref);
      return view("disconnected",null);
     }
-    if(!approvedNotice||!open||!connectionAllowed({schoolId,uid,kind:login.kind}))throw new TenantAccessError("failed-precondition","The connection pilot or prepared informational notice is not available.");
+    if(stopped||!approvedNotice||!open||!connectionAllowed({schoolId,uid,kind:login.kind}))throw new TenantAccessError("failed-precondition","The connection pilot or prepared informational notice is not available.");
     if(input.action==="exam_companion_connection_check"){
      if(!matches||previous.expiresAtMs<=clock||previous.noticeRevision!==prepared.draftRevision)return view("unavailable",null);
      return view("connected",previous);
     }
-    if(exact&&previous.expiresAtMs>clock&&previous.noticeRevision===prepared.draftRevision)return view("connected",previous);
+    if(previous&&Number.isSafeInteger(previous.expiresAtMs)&&previous.expiresAtMs>clock){
+     if(exact&&previous.noticeRevision===prepared.draftRevision&&previous.attemptId===input.attemptId)return view("connected",previous);
+     throw new TenantAccessError("failed-precondition","A previous connection is still active. Disconnect it or allow it to expire before trying again.");
+    }
     // Fixed short lifetime and one record per enrollment/session. No event history,
     // hardware identifier, foreground activity, grades or screenshot data.
     const row={schoolId,offeringId,taskId,sessionEpoch,uid,kind:login.kind,authTime:login.authTime,
-      noticeRevision:prepared.draftRevision,connectionId:newConnectionId(),expiresAtMs:clock+CONNECTION_MS,
+      noticeRevision:prepared.draftRevision,attemptId:input.attemptId,connectionId:newConnectionId(),expiresAtMs:clock+CONNECTION_MS,
       expiresAt:new Date(clock+CONNECTION_MS),monitoringActive:false};
     tx.set(ref,row);
     return view("connected",row);
@@ -153,7 +172,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision,
      approvedNotice:matchesApproval(approval,schoolId,row.draftRevision||row.revision,row)&&(row===draft||row.status==="prepared_notice")}:null;
    const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
-   if(!prepare)return {...result,preparation,releaseReadiness:teacherReleaseReadiness(preparation)};
+   if(!prepare)return {...result,preparation,releaseReadiness:teacherReleaseReadiness(preparation,{stopped,canStop:open&&!stopped&&schoolPilotEnabled(schoolId)})};
    if(!canPrepare||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||(input.expectedPreparationRevision??0)!==preparationRevision||input.enabled!==undefined&&input.enabled!==false)
     throw new TenantAccessError("failed-precondition","The examination or school notice changed. Refresh readiness before preparing or correcting the notice.");
    const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:nextStatus,enabled:false,preparationRevision:preparationRevision+1,preparedByUid:uid,preparedAt:serverTimestamp()};
@@ -169,11 +188,11 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
 }
 
 /** Teacher-facing release boundary: no client inventory or student observation. */
-function teacherReleaseReadiness(preparation){
+function teacherReleaseReadiness(preparation,{stopped=false,canStop=false}={}){
  return {informationalNoticePrepared:preparation.prepared?.approvedNotice===true,
   nativeDistribution:"not-released",monitoringAuthorization:"not-configured",
   companionConnection:"not-authorized",evidenceRetention:"not-enforced",
-  monitoringActive:false,studentConnectionCountsAvailable:false};
+  monitoringActive:false,studentConnectionCountsAvailable:false,connectionPilotStopped:stopped,canStopConnectionPilot:canStop};
 }
 
 /** Institutional draft only: not a monitoring policy or evidence of consent. */

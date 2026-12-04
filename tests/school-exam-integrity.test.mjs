@@ -140,7 +140,7 @@ function connectionFixture(options={}){
  return x;
 }
 const nativeRequest={auth:{uid,token:{firebase:{sign_in_provider:"custom"},adminerva_native_handoff:1,adminerva_native_kind:"android",auth_time:100}}};
-const connect={action:"exam_companion_connect",expectedSessionEpoch:3,confirmConnectionOnly:true};
+const connect={action:"exam_companion_connect",expectedSessionEpoch:3,confirmConnectionOnly:true,attemptId:"attempt-a"};
 test("connection pilot is default-denied and rejects renderer claims and ordinary browser sign-in",async()=>{
  const x=connectionFixture({verifyAccount:async()=>true});
  await assert.rejects(x.call("student",uid,connect,nativeRequest),{code:"permission-denied"});
@@ -191,4 +191,31 @@ test("connection controls are advertised only for a native pilot account in an a
  assert.equal((await x.call()).connectionPilot,undefined);
  assert.deepEqual((await x.call("student",uid,{},nativeRequest)).connectionPilot,{eligible:true,nativeKind:"android",monitoringAuthorized:false});
  allowed=false;assert.equal((await x.call("student",uid,{},nativeRequest)).connectionPilot,undefined);
+});
+
+test("a conflicting connection attempt cannot take over a live grant or be deleted by an earlier attempt",async()=>{
+ let clock=100000,id=0;
+ const x=connectionFixture({now:()=>clock,connectionAllowed:()=>true,verifyAccount:async()=>true,newConnectionId:()=>String(++id)});
+ const call=input=>x.call("student",uid,input,nativeRequest);
+ const first=await call(connect);
+ await assert.rejects(call({...connect,attemptId:"attempt-b"}),{code:"failed-precondition"});
+ clock=160000;
+ const next=await call({...connect,attemptId:"attempt-b"});
+ await call({action:"exam_companion_disconnect",expectedSessionEpoch:3,connectionId:first.connection.connectionId});
+ assert.equal((await call({action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:next.connection.connectionId})).connection.state,"connected");
+});
+test("responsible teacher can stop the entire connection-only pilot without closing the exam or touching saves",async()=>{
+ const x=connectionFixture({now:()=>100000,connectionAllowed:()=>true,schoolPilotEnabled:()=>true,verifyAccount:async()=>true});
+ const first=await x.call("student",uid,connect,nativeRequest);
+ const stop={action:"exam_companion_stop_session",expectedSessionEpoch:3};
+ const task=x.rows.get(prefix+"assessments/"+taskId);
+ assert.equal((await x.call("teacher",teacher)).releaseReadiness.canStopConnectionPilot,true);
+ await assert.rejects(x.call("student",uid,stop,nativeRequest),{code:"permission-denied"});
+ await assert.rejects(x.call("teacher",teacher,{...stop,expectedSessionEpoch:2}),{code:"failed-precondition"});
+ await x.call("teacher",teacher,stop);await x.call("teacher",teacher,stop);
+ assert.equal(task.manualAccessState,"open");assert.equal(task.manualSessionEpoch,3);
+ assert.equal((await x.call("teacher",teacher)).releaseReadiness.connectionPilotStopped,true);
+ assert.equal((await x.call("student",uid,{},nativeRequest)).connectionPilot,undefined);
+ await assert.rejects(x.call("student",uid,{action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:first.connection.connectionId},nativeRequest),{code:"failed-precondition"});
+ assert.equal([...x.rows.values()].filter(r=>r.action==="exam_companion_session_stopped").length,1);
 });
