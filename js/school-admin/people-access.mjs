@@ -1622,15 +1622,15 @@ function updateDetailPlacementPicker(stage="year"){
     select(form.elements.sectionId,catalog.sections.filter(row=>term&&row.programId===term.programId&&(!moving||review&&row.id!==review.sourceSection.id&&String(row.gradeLevel)===String(review.sourceSection.gradeLevel))),"Choose section");
   }
   const {yearId,termId,sectionId}=form.elements,review=reviewedMove(yearId.value,termId.value);
-  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&row.rosterMode!=="selective");
-  const unavailable=Boolean(legacyPlacementReview?.unavailable)||official;
+  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&(!moving||row.rosterMode!=="selective"));
+  const unavailable=!legacyPlacementReview||Boolean(legacyPlacementReview.unavailable)||official;
   const ready=!unavailable&&Boolean(offerings.length)&&(!moving||Boolean(review));
   const reasonWrap=get("pa-detail-placement-reason-wrap"),reason=form.elements.moveReason;
   reasonWrap.hidden=!moving;reason.required=moving;reason.disabled=!moving;
   get("pa-detail-placement-preview").textContent=unavailable?"Current placement could not be verified or is official. Review before changing placement.":
     moving&&!review?"Choose a reviewed period with one unambiguous automatic section placement.":
     offerings.length?(moving?review.source.length+" old class enrollment(s) will end only if all "+offerings.length+" destination classes are assigned. Selective classes and history are preserved.":offerings.length+" active subject offering(s) will be added."):
-    "Choose a section with active non-selective subjects in the selected academic year and period.";
+    "Choose a section with active subjects in the selected academic year and period.";
   const button=form.querySelector('button[type="submit"]');button.textContent=moving?"Move to section":"Assign section";button.disabled=!ready;
 }
 get("pa-detail-placement-end")?.addEventListener("click",()=>{
@@ -1668,7 +1668,7 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   event.preventDefault();
   const form=event.currentTarget,d=new FormData(form);
   const data={...Object.fromEntries(["personId","yearId","termId","sectionId"].map(name=>[name,String(d.get(name)||"").trim()])),reason:"Official section placement assigned"};
-  if(!form.reportValidity()||pendingWrite)return;
+  if(!form.reportValidity()||pendingWrite||!legacyPlacementReview||legacyPlacementReview.unavailable||legacyPlacementReview.activeRegistrations?.length)return;
   const moving=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),review=reviewedMove(data.yearId,data.termId);
   if(moving){
     if(!review||review.sourceSection.id===data.sectionId)return;
@@ -1687,7 +1687,8 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     directoryPlacementCatalog=null;
   }).catch(error=>{
-    get("pa-detail-placement-status").textContent=error?.message||"Section assignment failed.";
+    get("pa-detail-placement-status").textContent=(error?.message||"Section assignment failed.")+" Reopen the student to verify the latest placement before retrying.";
+    legacyPlacementReview={unavailable:true};
   }).finally(()=>{pendingWrite=false;updateDetailPlacementPicker("section");});
 });
 get("pa-invitation-lifecycle-cancel").addEventListener("click",()=>{
