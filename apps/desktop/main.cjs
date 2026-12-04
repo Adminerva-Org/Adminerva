@@ -325,6 +325,8 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   show:false,webPreferences:{
    preload:path.join(__dirname,AUTH_SIGNIN?"preload-auth-dev.cjs":"preload.cjs"),
    devTools:!PILOT_SIGNIN,
+   // Read-only display metadata from the installed package, never a permission grant.
+   additionalArguments:AUTH_SIGNIN?["--adminerva-shell-version="+app.getVersion()]:[],
    partition,
    sandbox:true,contextIsolation:true,nodeIntegration:false,
    webSecurity:true,allowRunningInsecureContent:false,webviewTag:false
