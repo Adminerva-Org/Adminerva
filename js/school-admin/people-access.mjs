@@ -19,7 +19,7 @@ const directoryParams=new URL(location.href).searchParams;
 const requestedPersonId=String(directoryParams.get("personId")||"");
 const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
 let requestedPersonSchoolId=null;
-let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false;
+let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false,reconciliationRun=0,overviewRun=0;
 function rememberedTab(){
   const hash=location.hash.slice(1);
   if(tabNames.has(hash))return hash;
@@ -99,7 +99,7 @@ const picker=createTenantSchoolPicker({
   host:get("school-picker-host"),status,
   onBeforeChange:async()=>{
     if(pendingWrite)throw new Error("Finish saving before switching schools.");
-    schoolReady=false;++peopleRun;peopleReloadQueued=false;clearTimeout(peopleSearchTimer);clearTimeout(recoverySearchTimer);++recoverySearchRun;recoveryPreview=null;recoveryCanonicalPersonId=null;++workloadRun;++rosterRun;++inviteRun;++staffSearchRun;++detailRun;++academicRun;++membershipRun;workload=null;resetWorkload();
+    schoolReady=false;++reconciliationRun;++overviewRun;++peopleRun;for(const id of ["pa-people-count","pa-enroll-count","pa-staff-count","pa-invite-count"]){get(id).textContent="—";}get("pa-reconcile-coverage").textContent="";peopleReloadQueued=false;clearTimeout(peopleSearchTimer);clearTimeout(recoverySearchTimer);++recoverySearchRun;recoveryPreview=null;recoveryCanonicalPersonId=null;++workloadRun;++rosterRun;++inviteRun;++staffSearchRun;++detailRun;++academicRun;++membershipRun;workload=null;resetWorkload();
     linkedStaffById=new Map();legacyPlacementReview=null;directoryPlacementCatalog=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
     get("pa-reconcile-results")?.replaceChildren();for(const id of ["pa-reconcile-integrity","pa-reconcile-attention","pa-reconcile-review","pa-reconcile-total"]){if(get(id))get(id).textContent="—";}if(get("pa-reconcile-status"))get("pa-reconcile-status").textContent="Loading school relationship checks…";
     get("pa-more").hidden=true;
@@ -1090,10 +1090,13 @@ function reconciliationTabLabel(tab){
 }
 function renderReconciliation(result){
   const counts=result?.counts||{},host=get("pa-reconcile-results");
-  get("pa-reconcile-integrity").textContent=counts.integrity??0;
-  get("pa-reconcile-attention").textContent=counts.attention??0;
-  get("pa-reconcile-review").textContent=counts.review??0;
-  get("pa-reconcile-total").textContent=counts.total??0;
+  get("pa-reconcile-integrity").textContent=Number.isFinite(counts.integrity)?counts.integrity:"—";
+  get("pa-reconcile-attention").textContent=Number.isFinite(counts.attention)?counts.attention:"—";
+  get("pa-reconcile-review").textContent=Number.isFinite(counts.review)?counts.review:"—";
+  get("pa-reconcile-total").textContent=Number.isFinite(counts.total)?counts.total:"—";
+  const coverage=result.coverage;
+  get("pa-reconcile-coverage").textContent=coverage?
+    coverage.activeDirectoryStudents+" active student person records · "+coverage.activeStudentMemberships+" active student memberships · "+coverage.placedDirectoryStudents+" distinct active directory students with "+(coverage.mode==="canonical"?"official registrations":"automatic class placements")+". These are school-wide, all-active-period coverage counts, not a current-period headcount. They exclude unverified legacy identities.":"Coverage breakdown unavailable.";
   host.replaceChildren();
   if(!(result?.issues||[]).length){
     const clear=document.createElement("p");clear.className="pa-muted";
@@ -1110,7 +1113,20 @@ function renderReconciliation(result){
       if(issue.targetTab&&tabNames.has(issue.targetTab)){
         const button=document.createElement("button");button.type="button";button.className="pa-action";
         button.style.background="#475569";button.textContent=reconciliationTabLabel(issue.targetTab);
-        button.addEventListener("click",()=>setTab(issue.targetTab));
+        button.addEventListener("click",()=>{
+          const schoolId=picker.scope.current?.schoolId;
+          if(!schoolId)return;
+          if(issue.targetTab==="classes"&&issue.offeringId){
+            location.href="school-classes.html?"+new URLSearchParams({schoolId,offeringId:issue.offeringId,panel:"roster"});return;
+          }
+          if(issue.personId){
+            if(standardEnrollmentMode&&["student_no_enrollment","student_registration_without_classes","duplicate_period_registration","registration_dependency"].includes(issue.type)){
+              location.href="school-enrollment.html?"+new URLSearchParams({schoolId,personId:issue.personId});return;
+            }
+            setTab("people");void openPersonDetail({personId:issue.personId,displayName:issue.label||"School record"});return;
+          }
+          setTab(issue.targetTab);
+        });
         row.append(button);
       }
       host.append(row);
@@ -1121,27 +1137,37 @@ function renderReconciliation(result){
     "")+(result.note||"");
 }
 async function loadReconciliation(){
-  const button=get("pa-reconcile-refresh");
+  const button=get("pa-reconcile-refresh"),run=++reconciliationRun;
   if(button)button.disabled=true;
   get("pa-reconcile-status").textContent="Checking school identity, access and active class relationships…";
+  get("pa-reconcile-coverage").textContent="";
+  get("pa-reconcile-results").replaceChildren();
+  for(const key of ["integrity","attention","review","total"])get("pa-reconcile-"+key).textContent="—";
   try{
     const result=await perform("reconcile_directory");
+    if(run!==reconciliationRun||!schoolReady)return;
+    if(result.schoolId!==picker.scope.current?.schoolId||!Array.isArray(result.issues)||!["integrity","attention","review","total"].every(key=>Number.isFinite(result.counts?.[key])))
+      throw Error("Directory review response could not be verified.");
     renderReconciliation(result);
     return result;
   }catch(error){
+    if(run!==reconciliationRun||!schoolReady)return;
     get("pa-reconcile-status").textContent=error?.message||"Directory reconciliation is unavailable.";
     throw error;
-  }finally{if(button)button.disabled=false;}
+  }finally{if(button&&run===reconciliationRun)button.disabled=false;}
 }
 get("pa-reconcile-refresh").addEventListener("click",()=>
   void loadReconciliation().catch(()=>{}));
 async function loadOverview(){
-  const response=await perform("overview");
-  get("pa-people-count").textContent=response.counts.people;
-  get("pa-enroll-count").textContent=response.counts.enrollments;
-  get("pa-staff-count").textContent=response.counts.staff_assignments;
-  get("pa-invite-count").textContent=response.counts.invitations;
-  await loadReconciliation().catch(()=>{});
+  const run=++overviewRun;
+  for(const id of ["pa-people-count","pa-enroll-count","pa-staff-count","pa-invite-count"])get(id).textContent="—";
+  const totals=perform("overview").then(response=>{
+    if(run!==overviewRun||!schoolReady)return;
+    if(response.schoolId!==picker.scope.current?.schoolId)throw Error("Directory total scope could not be verified.");
+    for(const [id,key] of [["pa-people-count","people"],["pa-enroll-count","enrollments"],["pa-staff-count","staff_assignments"],["pa-invite-count","invitations"]])
+      get(id).textContent=Number.isFinite(response.counts?.[key])?response.counts[key]:"—";
+  }).catch(error=>{if(run===overviewRun&&schoolReady)say(error?.message||"Directory totals unavailable.");});
+  await Promise.allSettled([totals,loadReconciliation()]);
 }
 async function editPersonProfile(person){
   try{

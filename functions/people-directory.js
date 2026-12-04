@@ -62,6 +62,69 @@ function normalizedImport(rows){
   return {rows:normalized,digest};
 }
 
+// A placement is an active automatic roster relationship, not an elective or an account.
+function reviewPlacementRelationships({people,offerings,activeEnrollments,activeRegistrations,canonical}){
+  const registrationById=new Map(activeRegistrations.map(doc=>[doc.id,doc.data()]));
+  const byPeriod=new Map(),validRegistrations=new Set(),matchedRegistrations=new Set(),
+    validPlacementPeople=new Set(),seenCourses=new Map(),issues=[];
+  const scopeKey=row=>JSON.stringify([row.personId,row.yearId,row.termId]);
+  const sameScope=(row,course)=>["yearId","termId","sectionId","programId"].every(key=>row[key]&&row[key]===course[key]);
+  const activeStudent=id=>people.get(id)?.kind==="student"&&people.get(id)?.status==="active";
+  const add=(type,detail,recordId,row,extra={})=>issues.push({type,severity:"integrity",label:people.get(row.personId)?.displayName||"Student relationship",detail,recordId,personId:row.personId||null,targetTab:"classes",...extra});
+  for(const doc of activeRegistrations){
+    const row=doc.data();
+    if(!activeStudent(row.personId)||!row.yearId||!row.termId||!row.programId||!row.sectionId){
+      add("registration_dependency","Active registration has a missing/inactive student or incomplete placement metadata.",doc.id,row);continue;
+    }
+    validRegistrations.add(doc.id);if(canonical)validPlacementPeople.add(row.personId);
+    const key=scopeKey(row),group=byPeriod.get(key)||[];
+    group.push(doc);byPeriod.set(key,group);
+  }
+  for(const group of byPeriod.values())if(group.length>1)
+    add("duplicate_period_registration","Multiple active official registrations exist for the same student, year and period.",group[0].id,group[0].data());
+  const placementGroups=new Map();
+  for(const doc of activeEnrollments){
+    const row=doc.data(),course=offerings.get(row.offeringId);
+    if(!course||!activeStudent(row.personId))continue; // Existing dependency check reports these.
+    if(!sameScope(row,course)||!row.subjectId||row.subjectId!==course.subjectId){
+      add("enrollment_scope_mismatch","Enrollment metadata does not match its active course offering.",doc.id,row,{offeringId:row.offeringId});continue;
+    }
+    const key=JSON.stringify([row.personId,row.offeringId]);
+    if(seenCourses.has(key))add("duplicate_active_class_enrollment","Multiple active enrollment records refer to the same student and class.",doc.id,row,{offeringId:row.offeringId});
+    else seenCourses.set(key,doc.id);
+    if(course.rosterMode==="selective"){
+      if(row.registrationId)add("selective_registration_link","Selective enrollment has official registration ownership; review before placement changes.",doc.id,row,{offeringId:row.offeringId});
+      continue;
+    }
+    const period=scopeKey(row),candidates=(byPeriod.get(period)||[]).filter(reg=>sameScope(row,reg.data()));
+    if(row.registrationId){
+      const registration=registrationById.get(row.registrationId);
+      if(!registration||!validRegistrations.has(row.registrationId)||registration.personId!==row.personId||!sameScope(row,registration)){
+        add("enrollment_registration_mismatch","Automatic class enrollment does not match its linked active registration.",doc.id,row,{offeringId:row.offeringId});continue;
+      }
+      matchedRegistrations.add(row.registrationId);
+    }else if(canonical){
+      if(candidates.length!==1){
+        add("automatic_class_without_registration","Automatic class enrollment has no unique matching official placement.",doc.id,row,{offeringId:row.offeringId});continue;
+      }
+      matchedRegistrations.add(candidates[0].id);
+    }
+    if(!canonical){
+      validPlacementPeople.add(row.personId);
+      const group=placementGroups.get(period)||new Map();group.set(row.sectionId,doc);placementGroups.set(period,group);
+    }
+  }
+  for(const group of placementGroups.values())if(group.size>1){
+    const doc=group.values().next().value;
+    add("conflicting_compatibility_sections","Active automatic classes place this student in multiple sections in the same academic period.",doc.id,doc.data());
+  }
+  if(canonical)for(const doc of activeRegistrations)if(validRegistrations.has(doc.id)&&!matchedRegistrations.has(doc.id)){
+    const row=doc.data();
+    issues.push({type:"student_registration_without_classes",severity:"attention",label:people.get(row.personId)?.displayName||"Student registration",
+      detail:"Active official registration has no matching automatic class enrollments in its own academic period and section.",recordId:doc.id,personId:row.personId,targetTab:"classes"});
+  }
+  return {validPlacementPeople,issues};
+}
 function createPeopleDirectoryService({db}) {
   return async request=>{
     const input=request.data||{};
@@ -195,11 +258,25 @@ function createPeopleDirectoryService({db}) {
     }
     if(input.action==="reconcile_directory") {
       const names=["people","memberships","enrollments","student_registrations","staff_assignments","section_advisers","course_offerings","invitations"];
-      const snapshots=await Promise.all(names.map(name=>
-        db.collection("schools/"+ctx.schoolId+"/"+name).limit(501).get()));
-      if(snapshots.some(snapshot=>snapshot.size===501))
+      // Archived relationship history does not consume the active review budget.
+      const limits={people:3001,memberships:3001,enrollments:10001,student_registrations:3001,staff_assignments:3001,section_advisers:1001,course_offerings:1001,invitations:1001};
+      const snapshots=await db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const school=await tx.get(schoolRef);
+        if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||
+           (ctx.enrollmentMode==="canonical")!==(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
+          throw new TenantAccessError("failed-precondition","School enrollment context changed. Refresh before reviewing.");
+        return Promise.all(names.map(name=>{
+          let query=db.collection("schools/"+ctx.schoolId+"/"+name);
+          if(name==="invitations")query=query.where("status","==","pending");
+          else if(name!=="people"&&name!=="memberships")query=query.where("status","==","active");
+          return tx.get(query.limit(limits[name]));
+        }));
+      },{readOnly:true});
+      const exceeded=names.filter((name,index)=>snapshots[index].size===limits[name]);
+      if(exceeded.length)
         throw new TenantAccessError("resource-exhausted",
-          "Directory reconciliation exceeded the 500-record pilot review limit for one or more school collections.");
+          "Directory reconciliation exceeded its bounded review for "+exceeded.join(", ")+". No partial counts are shown.");
       const byName=Object.fromEntries(names.map((name,index)=>[name,snapshots[index].docs]));
       const people=new Map(byName.people.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .map(doc=>[doc.id,doc.data()]));
@@ -225,7 +302,8 @@ function createPeopleDirectoryService({db}) {
         const linked=peopleByAuthUid.get(person.authUid)||[];
         linked.push(personId);peopleByAuthUid.set(person.authUid,linked);
       }
-      const issues=[];
+      const placement=reviewPlacementRelationships({people,offerings,activeEnrollments,activeRegistrations,canonical:ctx.enrollmentMode==="canonical"});
+      const issues=placement.issues.slice();
       const add=(type,severity,label,detail,extra={})=>issues.push({
         type,severity,label:String(label||"Record").slice(0,160),
         detail:String(detail||"").slice(0,300),...extra
@@ -276,17 +354,12 @@ function createPeopleDirectoryService({db}) {
               add("student_access_missing","integrity",label,
                 "Linked account does not have a matching active student membership.",{personId,targetUid:person.authUid,targetTab:"access"});
           }
-          const officiallyPlaced=ctx.enrollmentMode==="canonical"
-            ?registrationsByPerson.has(personId):enrollmentsByPerson.has(personId);
+          const officiallyPlaced=placement.validPlacementPeople.has(personId);
           if(!officiallyPlaced)
             add("student_no_enrollment","attention",label,
               ctx.enrollmentMode==="canonical"
                 ?"Active student has no active official registration or section placement."
-                :"Active student is not enrolled in any active course offering.",
-              {personId,targetTab:"classes"});
-          else if(ctx.enrollmentMode==="canonical"&&!enrollmentsByPerson.has(personId))
-            add("student_registration_without_classes","attention",label,
-              "Active official registration has no active class enrollments. Review the section's automatic roster configuration.",
+                :"Active student has no verified automatic class placement; selective classes alone do not establish a section.",
               {personId,targetTab:"classes"});
         }else if(person.kind==="staff"&&!person.authUid){
           add("staff_account_unlinked","review",label,
@@ -354,6 +427,13 @@ function createPeopleDirectoryService({db}) {
             {targetUid:data.teacherUid||null,recordId:assignment.id,targetTab:"classes"});
       }
 
+      for(const assignment of activeAdvisers){
+        const row=assignment.data(),member=members.get(row.teacherUid);
+        if(!member||member.status!=="active"||!Array.isArray(member.roles)||!member.roles.includes("teacher")||!row.sectionId||!row.yearId)
+          add("adviser_dependency","integrity","Adviser assignment "+assignment.id,
+            "Active adviser assignment lacks an active teacher membership or section/year reference.",
+            {targetUid:row.teacherUid||null,recordId:assignment.id,targetTab:"classes"});
+      }
       const now=Date.now();
       for(const invitation of byName.invitations){
         const data=invitation.data();
@@ -377,6 +457,13 @@ function createPeopleDirectoryService({db}) {
       for(const issue of issues)if(Object.hasOwn(counts,issue.severity))counts[issue.severity]++;
       return {
         schoolId:ctx.schoolId,counts,
+        coverage:{
+          activeDirectoryStudents:[...people.values()].filter(row=>row.kind==="student"&&row.status==="active").length,
+          activeStudentMemberships:[...members.values()].filter(row=>row.status==="active"&&Array.isArray(row.roles)&&row.roles.includes("student")).length,
+          placedDirectoryStudents:[...placement.validPlacementPeople].filter(personId=>people.get(personId)?.kind==="student"&&people.get(personId)?.status==="active").length,
+          activeEnrollmentRelationships:activeEnrollments.length,activeRegistrationRelationships:activeRegistrations.length,
+          mode:ctx.enrollmentMode
+        },
         issues:issues.slice(0,150),truncated:issues.length>150,
         note:"Reconciliation uses canonical student registrations for official placement in standard schools, plus directory, membership and active class relationships. Grades, evidence and private teacher resources are not inspected."
       };
