@@ -47,6 +47,8 @@ jobs:
               scope=legacy_studio_resubmit
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research
+            elif [[ "$changes" == "functions/people-directory.js" ]]; then
+              scope=school_directory
             elif [[ "$changes" == "$(printf '%s\n' functions/pilot-studio-research.js functions/platform-operations.js functions/school-academics.js functions/school-schedules.js functions/teacher-blueprints.js)" ]]; then
               scope=routine_actions
             fi
@@ -100,6 +102,9 @@ jobs:
       - name: Deploy research module consumers
         if: steps.deploy_scope.outputs.scope == 'operations_research'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
+      - name: Deploy school directory overview only
+        if: steps.deploy_scope.outputs.scope == 'school_directory'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory --non-interactive
       - name: Deploy routine workflow changes
         if: steps.deploy_scope.outputs.scope == 'routine_actions'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:schoolAcademics,functions:schoolSchedules,functions:teacherBlueprints --non-interactive

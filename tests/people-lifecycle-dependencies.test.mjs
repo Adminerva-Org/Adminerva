@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import vm from "node:vm";
 
 const source=readFileSync(new URL("../functions/people-directory.js",import.meta.url),"utf8");
 
@@ -44,4 +45,52 @@ test("both people list paths expose lifecycle revisions",()=>{
     source.indexOf('if(input.action==="activate_linked_staff")'));
   assert.match(listBlock,/revision:Number\(person\.data\(\)\.revision\)\|\|1/);
   assert.match(searchBlock,/revision:Number\(person\.data\(\)\.revision\)\|\|1/);
+});
+
+const dashboard=readFileSync(new URL("../js/school-admin/dashboard.mjs",import.meta.url),"utf8");
+function dashboardFixture(initial){
+  const elements=new Map(),document={getElementById(id){if(!elements.has(id))elements.set(id,{textContent:"",className:"",hidden:false});return elements.get(id);}};
+  const code=dashboard.replace(/^import .*;$/gm,"").split('refresh.addEventListener("click"')[0];
+  const context=vm.createContext({document,app:{},auth:{},getFunctions:()=>({}),httpsCallable:()=>()=>{},console,URLSearchParams,initial});
+  vm.runInContext(code+"\nmodel=initial;globalThis.fixture={gradingCoverage,issues,renderRecommendation,sourceFailure,recordState,setWorkflow};",context);
+  return {api:context.fixture,elements};
+}
+const healthy={profile:{profile:{revision:1}},academics:{offerings:[{offeringId:"a"}]},overview:{counts:{people:1,enrollments:1}},reconciliation:{issues:[]},classes:{offerings:[{offeringId:"a",teacherUids:["t"]}]},schedules:{schedules:[{offeringId:"a",meetings:[{}]}]},grading:{schemes:[{applicability:{}}]},records:[],support:{counts:{open:0,critical:0}}};
+test("unavailable grading or schedules do not manufacture missing policy or schedule issues",()=>{
+  const {api,elements}=dashboardFixture({...healthy,grading:null,schedules:null});
+  assert.equal(api.gradingCoverage(),null);
+  assert.equal(api.issues().length,0);
+  api.renderRecommendation({final:true});
+  assert.equal(elements.get("adminNextActionTitle").textContent,"School operations checks are incomplete");
+});
+test("verified empty schedules and policies remain actionable",()=>{
+  const {api,elements}=dashboardFixture({...healthy,schedules:{schedules:[]},grading:{schemes:[]}});
+  assert.equal(api.issues().length,1);
+  assert.equal(api.gradingCoverage().uncovered.length,1);
+  api.renderRecommendation({final:true});
+  assert.match(elements.get("adminNextActionTitle").textContent,/no official schedule/);
+});
+test("complete healthy sources are distinguished from partial results and null counts",()=>{
+  const {api,elements}=dashboardFixture(healthy);
+  api.renderRecommendation({final:true});
+  assert.equal(elements.get("adminNextActionTitle").textContent,"No blocking administrator issue found");
+  api.setWorkflow("test",null,"record");
+  assert.equal(elements.get("test").textContent,"Unavailable");
+  assert.match(api.sourceFailure({code:"functions/resource-exhausted"}),/limit reached/);
+  assert.doesNotMatch(api.sourceFailure({message:"private payload"}),/private payload/);
+  assert.equal(api.recordState({finalization:{revision:2,releasedRevision:1}}).key,"finalized");
+});
+test("dashboard retry is failed-source only and ignores stale school leases",()=>{
+  assert.match(dashboard,/retryOnly\?sources\.filter\(\(\[name\]\)=>sourceErrors\.has\(name\)\):sources/);
+  assert.match(dashboard,/generation!==loadGeneration\|\|auth\.currentUser\?\.uid!==lease\.uid/);
+  assert.match(dashboard,/picker\.scope\.assertLease\(lease\)/);
+  assert.match(dashboard,/data\?\.schoolId&&data\.schoolId!==lease\.schoolId/);
+});
+test("optional directory activity is bounded, scoped, minimal and cannot suppress counts",()=>{
+  assert.match(source,/if\(input\.includeRecentActivity===true\)/);
+  assert.match(source,/directory_audit"\)\.orderBy\("createdAt","desc"\)\.limit\(20\)/);
+  assert.match(source,/filter\(row=>row\.schoolId===ctx\.schoolId\)/);
+  assert.match(source,/catch\{result\.recentActivity=null;\}/);
+  const projection=source.slice(source.indexOf("if(input.includeRecentActivity===true)"),source.indexOf('if(input.action==="reconcile_directory")'));
+  assert.doesNotMatch(projection,/reason:|actorUid:|email:|tx\./);
 });
