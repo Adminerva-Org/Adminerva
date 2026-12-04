@@ -11,6 +11,7 @@ let picker=null,busy=false,epoch=0,view=["classes","teachers","sections","schedu
 let model={teachers:[],offerings:[],advisories:[],schedules:new Map()},selectedId=String(params.get("offeringId")||""),roster=null;
 let detailTab=["team","schedule","roster"].includes(params.get("panel"))?params.get("panel"):"team";
 let scheduleDraft=[],scheduleRevision=0,scheduleDirty=false,studentSearchResults=[];
+let population=null,populationRun=0,populationPending=false,populationError="",overviewReady=false;
 
 function platformMode(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?"assist":undefined;}catch{return undefined;}
@@ -55,23 +56,23 @@ async function scopedSchedule(action,details={}){
 function setBusy(value){
   busy=value;
   for(const node of document.querySelectorAll("button,select,input,textarea"))if(node.id!=="csSearch")node.disabled=value;
-}
-function uniqueValues(field){
-  return [...new Map((model.offerings||[]).map(row=>[row[field],row[field]]).filter(([value])=>value)).values()].sort((a,b)=>String(a).localeCompare(String(b)));
+  renderPopulationState();
 }
 function fillFilters(){
-  const pairs=[["csYearFilter","yearName"],["csTermFilter","termName"]];
-  for(const [id,field] of pairs){
+  const pairs=[["csYearFilter","yearId","yearName"],["csTermFilter","termId","termName"]];
+  for(const [id,field,label] of pairs){
     const node=el(id),current=node.value,first=node.options[0]?.textContent||"All";
+    const year=el("csYearFilter").value;
+    const entries=new Map((model.offerings||[]).filter(row=>field==="yearId"||!year||row.yearId===year).filter(row=>row[field]).map(row=>[row[field],row[label]||row[field]]));
     node.replaceChildren(new Option(first,""));
-    for(const value of uniqueValues(field))node.add(new Option(value,value));
-    if([...node.options].some(option=>option.value===current))node.value=current;
+    for(const [value,name] of [...entries].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))||a[0].localeCompare(b[0])))node.add(new Option(name,value));
+    if(entries.has(current))node.value=current;
   }
 }
 function filterOfferings(){
   const search=el("csSearch").value.trim().toLowerCase(),year=el("csYearFilter").value,term=el("csTermFilter").value,teachers=teacherMap();
   return (model.offerings||[]).filter(row=>{
-    if(year&&row.yearName!==year)return false;if(term&&row.termName!==term)return false;
+    if(year&&row.yearId!==year)return false;if(term&&row.termId!==term)return false;
     if(!search)return true;
     const staff=(row.teacherUids||[]).map(uid=>teachers.get(uid)?.name||uid).join(" ");
     return [row.subjectName,row.sectionName,row.termName,row.yearName,row.programName,staff].some(value=>String(value||"").toLowerCase().includes(search));
@@ -85,6 +86,7 @@ function renderSummary(){
   el("csScheduledCount").textContent=classes.filter(row=>(scheduleFor(row)?.meetings||[]).length).length.toLocaleString();
 }
 function setView(next,{replace=false}={}){
+  if(view!==next)clearPopulation();
   view=next;
   for(const button of document.querySelectorAll("[data-cs-view]")){
     const active=button.dataset.csView===view;
@@ -207,12 +209,26 @@ function renderTeachers(rows){
   }host.append(grid);
 }
 function renderSections(rows){
-  const host=el("csList");host.replaceChildren(),groups=new Map(),teachers=teacherMap();
-  for(const row of rows){const key=row.sectionId||row.sectionName||"unknown",entry=groups.get(key)||{name:row.sectionName||"Unspecified section",classes:[]};entry.classes.push(row);groups.set(key,entry);}
+  const host=el("csList");host.replaceChildren();const groups=new Map(),teachers=teacherMap();
+  for(const row of rows){
+    const key=JSON.stringify([row.sectionId,row.yearId,row.termId]),entry=groups.get(key)||{sectionId:row.sectionId,yearId:row.yearId,termId:row.termId,name:row.sectionName||"Unspecified section",period:[row.yearName,row.termName].filter(Boolean).join(" · "),classes:[]};
+    entry.classes.push(row);groups.set(key,entry);
+  }
+  if(population){
+    const search=el("csSearch").value.trim().toLowerCase();
+    for(const section of population.sections){
+      const key=JSON.stringify([section.sectionId,population.yearId,population.termId]);
+      if(!groups.has(key)&&(!search||String(section.name).toLowerCase().includes(search)))groups.set(key,{sectionId:section.sectionId,yearId:population.yearId,termId:population.termId,name:section.name,period:"Selected period",classes:[]});
+    }
+  }
   if(!groups.size){host.append(empty("No sections match these filters."));return;}
   const grid=make("div","grid lg:grid-cols-2 gap-3");
   for(const entry of [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name))){
-    const card=make("article","rounded-xl border border-slate-200 p-4");card.append(make("h3","font-extrabold",entry.name),make("p","text-xs text-slate-500 mt-1",entry.classes.length+" class"+(entry.classes.length===1?"":"es")+" in the selected scope"));
+    const card=make("article","rounded-xl border border-slate-200 p-4");card.append(make("h3","font-extrabold",entry.name),make("p","text-xs text-slate-500 mt-1",entry.period+" · "+entry.classes.length+" visible class"+(entry.classes.length===1?"":"es")));
+    const adviser=model.advisories.find(row=>row.sectionId===entry.sectionId&&row.yearId===entry.yearId&&row.status==="active");
+    card.append(make("p","text-sm mt-2",adviser?"Adviser: "+(teachers.get(adviser.teacherUid)?.name||"Review assignment"):"No verified adviser"));
+    const count=population?.sections.find(row=>row.sectionId===entry.sectionId&&population.yearId===entry.yearId&&population.termId===entry.termId);
+    if(count)card.append(make("p","text-sm font-bold mt-2",count.population===null?"Population not established — no automatic classes":count.population+" distinct student references · "+count.verifiedPeople+" active directory matches"),make("p","text-xs text-amber-800",count.reviewCount?count.reviewCount+" reference(s) need review":""));
     const list=make("div","mt-3 divide-y divide-slate-100");
     for(const row of entry.classes.sort((a,b)=>String(a.subjectName).localeCompare(String(b.subjectName)))){
       const line=make("button","w-full py-2 text-left text-sm","");line.type="button";
@@ -249,8 +265,27 @@ function renderSchedules(rows){
     grid.append(card);
   }host.append(grid);
 }
+function clearPopulation(){++populationRun;population=null;populationPending=false;populationError="";}
+function renderPopulationState(){
+  const host=el("csPopulationTools"),btn=el("csPopulationLoad"),status=el("csPopulationStatus");
+  host.hidden=view!=="sections";if(host.hidden)return;
+  btn.disabled=!overviewReady||busy||populationPending||!el("csYearFilter").value||!el("csTermFilter").value;
+  status.textContent=populationPending?"Checking official placement references…":populationError||(!population?"Choose a school year and period, then check population. Counts do not include login accounts.":(population.mode==="canonical"?"Official registrations":"Compatibility automatic class relationships")+" · "+population.distinctPlacedPeople+" distinct placed person references · "+population.verifiedPlacedPeople+" match active student records · "+population.activeDirectoryStudents+" active directory students school-wide (not a period headcount). "+population.conflictingPeople+" cross-section conflicts · "+population.invalidPeople+" missing/inactive student references · "+population.invalidRows+" inconsistent relationship rows. Do not sum section totals when conflicts exist.");
+}
+async function checkPopulation(){
+  const yearId=el("csYearFilter").value,termId=el("csTermFilter").value;
+  if(!overviewReady||busy||populationPending||view!=="sections"||!yearId||!termId)return;
+  clearPopulation();const turn=populationRun;populationPending=true;renderPopulationState();
+  try{
+    const result=await scoped("section_population",{yearId,termId});
+    if(turn!==populationRun)return;
+    if(result.schoolId!==picker.scope.current?.schoolId||result.yearId!==yearId||result.termId!==termId||!Array.isArray(result.sections))throw Error("Population scope could not be verified.");
+    population=result;
+  }catch(error){if(turn===populationRun)populationError=error?.message||"Population unavailable. Retry.";
+  }finally{if(turn===populationRun){populationPending=false;renderList();}}
+}
 function renderList(){
-  const rows=filterOfferings();if(view==="teachers")renderTeachers(rows);else if(view==="sections")renderSections(rows);else if(view==="schedule")renderSchedules(rows);else renderClasses(rows);
+  renderPopulationState();const rows=filterOfferings();if(view==="teachers")renderTeachers(rows);else if(view==="sections")renderSections(rows);else if(view==="schedule")renderSchedules(rows);else renderClasses(rows);
 }
 function renderTeacherSelectors(){
   const active=new Set((roster?.teachers||[]).filter(row=>row.status==="active").map(row=>row.teacherUid));
@@ -504,14 +539,14 @@ async function restoreAssignment(row){
     expectedRevision:Number(row.revision)||1,reason},"Teacher assignment restored. Current schedule conflicts were rechecked.");
 }
 async function loadOverview({preserveSelection=false,force=false}={}){
-  if(!picker?.scope.current||(busy&&!force))return;const turn=++epoch;say("Loading classes and teaching assignments…");
+  if(!picker?.scope.current||(busy&&!force))return;const turn=++epoch;clearPopulation();overviewReady=false;renderPopulationState();say("Loading classes and teaching assignments…");
   try{
     const [result,scheduleResult]=await Promise.all([
       scoped("faculty_workload"),scopedSchedule("admin_overview")
     ]);if(turn!==epoch)return;
     model={teachers:result.teachers||[],offerings:result.offerings||[],advisories:result.advisories||[],
       schedules:new Map((scheduleResult.schedules||[]).map(row=>[row.offeringId,row]))};
-    renderSummary();fillFilters();renderList();
+    overviewReady=true;renderSummary();fillFilters();renderList();
     const enroll=enrollmentRoute();el("csEnrollmentLink").href=enroll;el("csEnrollmentClassLink").href=enroll;
     const requested=preserveSelection?selectedId:(selectedId&&model.offerings.some(row=>row.offeringId===selectedId)?selectedId:"");
     selectedId=requested;roster=null;resetScheduleDraft();renderDetail();
@@ -634,7 +669,10 @@ el("csReasonForm").addEventListener("submit",event=>{
 });
 for(const id of ["csReasonClose","csReasonCancel"])el(id).addEventListener("click",()=>closeReasonDialog(null));
 el("csReasonDialog").addEventListener("cancel",event=>{event.preventDefault();closeReasonDialog(null);});
-for(const node of [el("csSearch"),el("csYearFilter"),el("csTermFilter")])node.addEventListener(node.tagName==="INPUT"?"input":"change",renderList);
+el("csSearch").addEventListener("input",renderList);
+el("csYearFilter").addEventListener("change",()=>{clearPopulation();fillFilters();renderList();});
+el("csTermFilter").addEventListener("change",()=>{clearPopulation();renderList();});
+el("csPopulationLoad").addEventListener("click",()=>void checkPopulation());
 for(const node of document.querySelectorAll("[data-cs-view]"))node.addEventListener("click",()=>setView(node.dataset.csView));
 for(const node of document.querySelectorAll("[data-cs-detail-tab]"))node.addEventListener("click",()=>setDetailTab(node.dataset.csDetailTab));
 el("csRefresh").addEventListener("click",()=>void loadOverview({preserveSelection:true}));
@@ -646,7 +684,7 @@ window.addEventListener("popstate",()=>{
 
 picker=createTenantSchoolPicker({host:el("csSchoolSwitcher"),status:null,onBeforeChange:async()=>{
   if(busy||scheduleDirty)throw Error("Save or discard the current official schedule changes before switching schools.");
-  ++epoch;model={teachers:[],offerings:[],advisories:[],schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
+  ++epoch;clearPopulation();overviewReady=false;model={teachers:[],offerings:[],advisories:[],schedules:new Map()};selectedId="";roster=null;studentSearchResults=[];resetScheduleDraft();renderSummary();renderList();renderDetail();
 },onReady:scope=>{if(scope.current?.roles.includes("school_admin")||platformMode()==="assist")void loadOverview();else say("School Administrator access is required.",true);}});
 window.addEventListener("beforeunload",event=>{if(scheduleDirty){event.preventDefault();event.returnValue="";}});
 setView(view,{replace:true});renderSummary();renderDetail();

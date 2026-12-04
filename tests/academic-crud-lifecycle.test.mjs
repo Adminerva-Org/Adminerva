@@ -151,3 +151,27 @@ test("compatibility move revalidates destination and authorization before ending
   assert.match(move,/destination classes changed after review/);assert.match(move,/tx.create\(auditRef,audit\("student_section_placement_moved"/);
   assert.doesNotMatch(move,/tx.delete\(/);
 });
+
+test("population counts distinct placement references, not subject rows or login accounts",()=>{
+ const {summarizeSectionPopulation}=require("../functions/school-academics.js");
+ const scope={schoolId:"s",yearId:"y",termId:"t",programId:"pr"};
+ const sections=["a","b","empty"].map(id=>({...scope,id,name:id,status:"active"}));
+ const offerings=[["x","a"],["y","a"],["z","b"],["e","b","selective"]].map(([id,sectionId,rosterMode="section"])=>({...scope,id,sectionId,rosterMode,status:"active"}));
+ const row=(personId,offeringId,sectionId,extra={})=>({...scope,personId,offeringId,sectionId,status:"active",...extra});
+ const people=["p","q","unplaced"].map(id=>({id,schoolId:"s",kind:"student",status:"active"}));
+ const result=summarizeSectionPopulation({...scope,canonical:false,sections,offerings,people,relationships:[row("p","x","a"),row("p","y","a"),row("p","z","b"),row("q","x","a"),row("missing","z","b"),row("unplaced","e","b"),row("q","z","b",{schoolId:"other"})]});
+ assert.equal(result.distinctPlacedPeople,3);assert.equal(result.verifiedPlacedPeople,2);
+ assert.equal(result.activeDirectoryStudents,3);assert.equal(result.conflictingPeople,1);assert.equal(result.invalidPeople,1);assert.equal(result.invalidRows,1);
+ assert.equal(result.sections.find(x=>x.sectionId==="a").population,2);
+ assert.equal(result.sections.find(x=>x.sectionId==="empty").population,null);
+ const canonical=summarizeSectionPopulation({...scope,canonical:true,sections,offerings,people,relationships:[row("p",null,"a"),row("p",null,"a"),row("q",null,"empty")]});
+ assert.equal(canonical.distinctPlacedPeople,2);assert.equal(canonical.sections.find(x=>x.sectionId==="a").reviewCount,1);
+ assert.equal(canonical.sections.find(x=>x.sectionId==="empty").population,1);
+});
+test("section coverage is keyed by section, year and period and population requests are scope-bound",()=>{
+ const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+ assert.match(source,/host\.replaceChildren\(\);const groups=new Map\(\),teachers=teacherMap\(\)/);
+ assert.match(source,/JSON\.stringify\(\[row\.sectionId,row\.yearId,row\.termId\]\)/);
+ assert.match(source,/if\(turn!==populationRun\)return/);
+ assert.match(source,/result\.schoolId!==picker\.scope\.current\?\.schoolId/);
+});
