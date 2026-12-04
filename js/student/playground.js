@@ -8,7 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261204-receipt-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
-import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-companion-lease1";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-companion-connect1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -2697,7 +2697,10 @@ function initializeMobileStudio(){
     approvedNotice.style.cssText='max-height:min(12rem,35dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
     const companionStatus=document.createElement("p");
     companionStatus.id="studioCompanionStatus";companionStatus.hidden=true;
-    examTooltip.append(approvedNotice,companionStatus);
+    const connectCompanion=document.createElement("button");connectCompanion.type="button";connectCompanion.hidden=true;
+    connectCompanion.style.cssText="width:100%;white-space:normal;min-height:36px;padding:.35rem .65rem;border:1px solid currentColor;border-radius:.5rem";
+    connectCompanion.addEventListener("click",event=>{event.stopPropagation();void studentExamNoticeView?.toggleConnection();});
+    examTooltip.append(approvedNotice,companionStatus,connectCompanion);
     const noticeApi=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolAssessments',{timeout:10000});
     studentExamNoticeView=createExamNoticeView({
       scope:()=>{
@@ -2720,7 +2723,13 @@ function initializeMobileStudio(){
       render:text=>{approvedNotice.textContent=text;approvedNotice.hidden=!text;},
       client:()=>window.adminervaClient,
       readHost:()=>window.adminervaClient?.getCompanionStatus?.(),
-      renderCompanion:text=>{companionStatus.textContent=text;companionStatus.hidden=!text;}
+      renderCompanion:text=>{companionStatus.textContent=text;companionStatus.hidden=!text;},
+      connectionAction:async(scope,action,details)=>{
+        const school=await currentV4StudioSchool();
+        if(school?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error("School context changed.");
+        return (await noticeApi({schoolId:scope.schoolId,offeringId:scope.offeringId,taskId:scope.taskId,examRole:"student",expectedSessionEpoch:scope.sessionEpoch,action,...details})).data;
+      },
+      renderConnection:state=>{connectCompanion.hidden=!state;connectCompanion.disabled=!state||state.busy;connectCompanion.textContent=state?.busy?"Checking connection…":state?.connected?"Disconnect":"Connect readiness only (no monitoring)";}
     });
     document.addEventListener('adminerva:school-ready',()=>studentExamNoticeView?.clear());
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')studentExamNoticeView?.clear();});

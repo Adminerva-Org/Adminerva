@@ -65,3 +65,25 @@ test("a stale native readiness display expires without polling or changing exam 
  clock+=30000;expire();assert.match(statuses.at(-1),/expired.*Monitoring is off/);
  assert.equal(calls,1);view.clear();assert.equal(statuses.at(-1),"");
 });
+
+test("explicit connection-only control is eligible only with verified native status and server pilot readiness",async()=>{
+ const states=[],calls=[];const pilot={...response,connectionPilot:{eligible:true,nativeKind:"ios",monitoringAuthorized:false}};
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>pilot,render:()=>{},client:()=>({kind:"ios",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),
+ connectionAction:async(s,action,details)=>{calls.push({s,action,details});return {...response,studioBlocked:false,connection:{state:"connected",connectionId:"id",nativeKind:"ios",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000}};}});
+ await view.open();assert.equal(states.at(-1).connected,false);assert.equal(calls.length,0);
+ await view.toggleConnection();assert.equal(states.at(-1).connected,true);assert.equal(calls[0].details.confirmConnectionOnly,true);
+ await view.toggleConnection();assert.equal(states.at(-1).connected,false);assert.equal(calls[1].action,"exam_companion_disconnect");
+ view.clear();
+ const browser=createExamNoticeView({scope:()=>scope,read:async()=>pilot,render:()=>{},renderConnection:s=>states.push(s),connectionAction:()=>{throw Error("must not call");}});
+ await browser.open();await browser.toggleConnection();assert.equal(states.at(-1),null);
+});
+test("a late connection response after closing is released and never rendered connected",async()=>{
+ let resolve;const states=[],calls=[];
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>({...response,connectionPilot:{eligible:true,nativeKind:"desktop",monitoringAuthorized:false}}),render:()=>{},client:()=>({kind:"desktop",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),
+ connectionAction:async(s,action,details)=>{calls.push(action);if(action==="exam_companion_connect")return new Promise(r=>{resolve=r;});}});
+ await view.open();const pending=view.toggleConnection();view.clear();
+ resolve({...response,studioBlocked:false,connection:{state:"connected",connectionId:"late",nativeKind:"desktop",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000}});
+ await pending;assert.equal(states.at(-1),null);assert.deepEqual(calls,["exam_companion_connect","exam_companion_disconnect"]);
+});

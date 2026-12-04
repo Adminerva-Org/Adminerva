@@ -1,15 +1,35 @@
 /** Informational text only. Never starts observation or blocks Studio. */
 import {describeCompanionConnection,createCompanionReadinessLease} from "../core/exam-client-readiness.mjs?v=20261204-companion-lease1";
 const key=scope=>scope?JSON.stringify([scope.schoolId,scope.offeringId,scope.taskId,scope.sessionEpoch,scope.uid,scope.projectId]):"";
-export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},leaseOptions={}}){
- let generation=0,activeKey="";
+export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},leaseOptions={},connectionAction,renderConnection=()=>{},now=()=>Date.now()}){
+ let generation=0,activeKey="",eligible=null,connected=null,busy=false,expiry=null;
+ const stopExpiry=()=>{if(expiry!==null)clearTimeout(expiry);expiry=null;};
+ function showConnection(){renderConnection(eligible?{connected:Boolean(connected),busy,kind:eligible.nativeKind}:null);}
+ function release(record){if(record&&typeof connectionAction==="function")Promise.resolve().then(()=>connectionAction(record.scope,"exam_companion_disconnect",{connectionId:record.id})).catch(()=>{});}
+ function resetConnection(){const old=connected;connected=null;eligible=null;busy=false;stopExpiry();showConnection();release(old);}
+ function validReply(reply,expected){const s=reply?.session;return reply?.monitoringActive===false&&reply?.studioBlocked===false&&s?.open===true&&s.schoolId===expected.schoolId&&s.offeringId===expected.offeringId&&s.taskId===expected.taskId&&s.sessionEpoch===expected.sessionEpoch;}
+ async function toggleConnection(){
+  if(!eligible||busy||typeof connectionAction!=="function"||key(scope())!==activeKey)return;
+  const turn=generation,current=scope(),old=connected;busy=true;showConnection();
+  try{
+   if(old){connected=null;stopExpiry();await connectionAction(current,"exam_companion_disconnect",{connectionId:old.id});if(turn===generation&&key(scope())===activeKey)renderCompanion("Disconnected. Monitoring is off.");return;}
+   const reply=await connectionAction(current,"exam_companion_connect",{confirmConnectionOnly:true});
+   const c=reply?.connection,record=typeof c?.connectionId==="string"&&c.connectionId?{scope:current,id:c.connectionId}:null;
+   if(turn!==generation||key(scope())!==activeKey){release(record);return;}
+   if(!validReply(reply,current)||c?.state!=="connected"||c.nativeKind!==eligible.nativeKind||c.nativeLoginVerified!==true||c.deviceAttested!==false||c.monitoringAuthorized!==false||!record||!Number.isSafeInteger(c.remainingMs)||c.remainingMs<1||c.remainingMs>60000){release(record);throw Error("Invalid connection response");}
+   connected={...record,expiresAt:now()+c.remainingMs};
+   expiry=setTimeout(()=>{if(turn!==generation)return;connected=null;expiry=null;renderCompanion("Connection expired. Monitoring is off.");showConnection();},c.remainingMs);
+   renderCompanion("Connected for exam readiness only. Monitoring is off.");
+  }catch{if(turn===generation&&key(scope())===activeKey){connected=null;stopExpiry();renderCompanion("Connection unavailable or could not be confirmed. Exam access and saving are unchanged.");}}
+  finally{if(turn===generation){busy=false;showConnection();}}
+ }
  const lease=createCompanionReadinessLease({...leaseOptions,onChange:state=>{
-  if(!state&&activeKey)renderCompanion("Native readiness check expired. Close and reopen to check again. Monitoring is off.");
+  if(!state&&activeKey&&!connected){eligible=null;showConnection();renderCompanion("Native readiness check expired. Close and reopen to check again. Monitoring is off.");}
  }});
- function clear(){generation++;activeKey="";lease.clear();render("");renderCompanion("");}
+ function clear(){generation++;activeKey="";resetConnection();lease.clear();render("");renderCompanion("");}
  function refreshScope(){
   if(activeKey&&activeKey!==key(scope()))clear();
-  else if(activeKey)lease.current(activeKey);
+  else if(activeKey){lease.current(activeKey);if(connected&&now()>=connected.expiresAt){connected=null;stopExpiry();renderCompanion("Connection expired. Monitoring is off.");showConnection();}}
  }
  async function open(){
   clear();
@@ -39,6 +59,7 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
       const status=describeCompanionConnection({client:local,hostStatus});
       const ready=lease.establish(activeKey,local,hostStatus);
       renderCompanion(ready?"Native app status checked · "+status.label:status.label);
+      if(ready&&result.connectionPilot?.eligible===true&&result.connectionPilot.monitoringAuthorized===false&&result.connectionPilot.nativeKind===ready.clientKind&&typeof connectionAction==="function"){eligible=result.connectionPilot;showConnection();}
      }
     }catch{/* An absent or failed host leaves the conservative unavailable state. */}
    }
@@ -46,5 +67,5 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
    if(turn===generation&&key(scope())===activeKey)render("School notice unavailable. Close and reopen to retry. Exam controls are unchanged.");
   }
  }
- return {open,clear,refreshScope};
+ return {open,clear,refreshScope,toggleConnection};
 }

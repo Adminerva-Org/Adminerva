@@ -184,3 +184,11 @@ test("teacher close, approval withdrawal and enrollment withdrawal invalidate a 
  x.rows.get(prefix+"enrollments/"+rowKey(personId,offeringId)).status="withdrawn";
  await assert.rejects(x.call("student",uid,check,nativeRequest),{code:"permission-denied"});
 });
+
+test("connection controls are advertised only for a native pilot account in an approved open exam",async()=>{
+ let allowed=true;
+ const x=connectionFixture({connectionAllowed:()=>allowed,verifyAccount:async()=>true});
+ assert.equal((await x.call()).connectionPilot,undefined);
+ assert.deepEqual((await x.call("student",uid,{},nativeRequest)).connectionPilot,{eligible:true,nativeKind:"android",monitoringAuthorized:false});
+ allowed=false;assert.equal((await x.call("student",uid,{},nativeRequest)).connectionPilot,undefined);
+});

@@ -96,7 +96,12 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     const approval=approvalSnap.exists?approvalSnap.data():null;
     const approvedNotice=prepared?.status==="prepared_notice"&&prepared.schoolId===schoolId&&prepared.offeringId===offeringId&&prepared.taskId===taskId&&prepared.sessionEpoch===sessionEpoch&&prepared.enabled===false&&validNotice(prepared)&&matchesApproval(approval,schoolId,prepared.draftRevision,prepared);
     if(open&&approvedNotice)result.notice={text:prepared.notice,draftRevision:prepared.draftRevision,sessionEpoch,informationalOnly:true};
-    if(!connectionAction)return result;
+    if(!connectionAction){
+     const native=nativeLogin(request,uid);
+     if(open&&approvedNotice&&native&&connectionAllowed({schoolId,uid,kind:native.kind}))
+      result.connectionPilot={eligible:true,nativeKind:native.kind,monitoringAuthorized:false};
+     return result;
+    }
     // An explicit, expiring connection-only pilot grant, not device attestation,
     // observation authorization or a token accepted by other services.
     // Canonical enrollment was checked above; never trust a renderer's UID/kind.
@@ -107,7 +112,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
       previous.sessionEpoch===sessionEpoch&&previous.uid===uid&&previous.kind===login.kind&&previous.authTime===login.authTime&&
       previous.monitoringActive===false&&typeof previous.connectionId==="string";
     const matches=exact&&input.connectionId===previous.connectionId;
-    const view=(state,row)=>({...result,connection:{state,connectionId:row?.connectionId||null,expiresAtMs:row?.expiresAtMs||null,
+    const view=(state,row)=>({...result,connection:{state,connectionId:row?.connectionId||null,expiresAtMs:row?.expiresAtMs||null,remainingMs:row?Math.max(0,row.expiresAtMs-clock):0,
       nativeKind:login.kind,nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false}});
     if(disconnect){
      if(matches)tx.delete(ref);
