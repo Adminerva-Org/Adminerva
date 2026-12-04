@@ -8,6 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261204-receipt-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -227,6 +228,7 @@ const activeAssessmentId=()=>String(projectStudio?.getActiveProject?.()?.assessm
 // disallow direct browser reads. Lock the editor before the final save begins.
 let watchedExamId="",examSessionTimer=null,examNotificationUnsub=null,examSessionChecking=false,examSessionClosing=false;
 let examLastContact=0,examSessionErrorCount=0,examMonitorPaused=false,verifiedBrowserExamSession=null;
+let studentExamNoticeView=null;
 function clearStudioExamConnectionPause(){
   document.getElementById("studioExamConnectionOverlay")?.remove();
   if(!examSessionClosing)document.getElementById("studioShell")?.removeAttribute("inert");
@@ -234,6 +236,7 @@ function clearStudioExamConnectionPause(){
 function pauseStudioExamEditing(message="Exam connection lost · editing paused until reconnected"){
   if(!watchedExamId||examSessionClosing)return;
   examMonitorPaused=true;verifiedBrowserExamSession=null;
+  studentExamNoticeView?.clear();
   editorInstance?.updateOptions({readOnly:true});
   document.getElementById("studioShell")?.setAttribute("inert","");
   executionSequence++;
@@ -264,6 +267,7 @@ function pauseStudioExamEditing(message="Exam connection lost · editing paused 
 }
 function stopStudioExamWatcher(){
   watchedExamId="";verifiedBrowserExamSession=null;
+  studentExamNoticeView?.clear();
   clearInterval(examSessionTimer);examSessionTimer=null;
   examNotificationUnsub?.();examNotificationUnsub=null;
   examSessionErrorCount=0;examMonitorPaused=false;
@@ -299,6 +303,7 @@ async function lockAndCloseStudioExam(taskId,sessionEpoch){
     stopStudioExamWatcher();return;
   }
   examSessionClosing=true;verifiedBrowserExamSession=null;
+  studentExamNoticeView?.clear();
   document.getElementById("studioExamConnectionOverlay")?.remove();
   clearInterval(examSessionTimer);examSessionTimer=null;
   editorInstance?.updateOptions({readOnly:true});
@@ -388,7 +393,7 @@ async function checkStudioExamSession(taskId=watchedExamId){
       editorInstance?.updateOptions({readOnly:Boolean(studioRuntimeIntegration?.locked?.())});
     }
     if(Number(state.sessionEpoch||0)!==openedEpoch){
-      verifiedBrowserExamSession=null;executionSequence++;executionController?.abort();if(cheerpjClient)stopLiveBrowserJava(true);
+      verifiedBrowserExamSession=null;studentExamNoticeView?.clear();executionSequence++;executionController?.abort();if(cheerpjClient)stopLiveBrowserJava(true);
       // Every editor belongs to exactly one teacher-opened class session.
       // An old tab (including older drafts without an epoch) must never
       // join the next session without reentering through My Assessments.
@@ -507,6 +512,7 @@ const examRestrictedActions=["importZipBtn","legacyImportBtn","undoRestoreBtn",
   "cloudLoadProjectBtn","loadProjectBtn","snapshotBtn","aiTutorBtn","resetBtn","restoreSubmittedSourceBtn","studioXmlLabLink"];
 function examRestrictionsActive(){return !guestMode&&(examPolicyPending||examPolicy?.practicalExam===true);}
 function refreshExamControls(){
+  studentExamNoticeView?.refreshScope();
   const active=examRestrictionsActive(),banner=document.getElementById("studioExamBanner");
   const indicator=document.getElementById("studioExamIndicator");
   const indicatorButton=document.getElementById("studioExamIndicatorButton");
@@ -803,6 +809,7 @@ async function initializePlayground() {
     auth.onAuthStateChanged(user=>{
       const nextOwner=user?.uid||(guestMode?"public-visitor-v1":null);
       if(nextOwner===loadedOwnerUid)return;
+      studentExamNoticeView?.clear();
       // Save only to the account that loaded this editor, then reopen cleanly.
       persistWorkspace();
       executionSequence++;
@@ -2683,6 +2690,32 @@ function initializeMobileStudio(){
     examTooltip.className='studio-exam-tooltip';
     examTooltip.setAttribute('role','tooltip');
     examTooltip.innerHTML='<strong id="studioExamIndicatorTitle">Exam restrictions active</strong><p id="studioExamIndicatorText">Code copying/pasting, imports, previous versions and the AI helper are disabled for this practical exam.</p><a href="student-assessments.html">Open My Assessments</a>';
+    const approvedNotice=document.createElement('p');
+    approvedNotice.id='studioApprovedExamNotice';approvedNotice.hidden=true;
+    approvedNotice.setAttribute('role','status');
+    approvedNotice.style.cssText='max-height:min(12rem,35dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
+    examTooltip.append(approvedNotice);
+    const noticeApi=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolAssessments',{timeout:10000});
+    studentExamNoticeView=createExamNoticeView({
+      scope:()=>{
+        const project=projectStudio?.getActiveProject?.(),binding=project?.assessment,context=verifiedLaunchContext;
+        const uid=auth.currentUser?.uid,epoch=Number(binding?.sessionEpoch||0);
+        if(guestMode||examPolicyPending||examSessionClosing||examMonitorPaused||!uid||!context?.canonicalV4||
+           !context.schoolId||!binding?.offeringId||context.offeringId!==binding.offeringId||context.assessmentId!==binding.taskId||
+           verifiedBrowserExamSession?.taskId!==binding.taskId||verifiedBrowserExamSession?.epoch!==epoch)return null;
+        return {schoolId:context.schoolId,offeringId:binding.offeringId,taskId:binding.taskId,sessionEpoch:epoch,uid,projectId:project.id};
+      },
+      read:async scope=>{
+        const school=await currentV4StudioSchool();
+        if(school?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error('School context changed.');
+        const result=(await noticeApi({schoolId:scope.schoolId,offeringId:scope.offeringId,taskId:scope.taskId,action:'exam_integrity_status',examRole:'student'})).data;
+        const current=await currentV4StudioSchool();
+        if(current?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error('School context changed.');
+        return result;
+      },
+      render:text=>{approvedNotice.textContent=text;approvedNotice.hidden=!text;}
+    });
+    document.addEventListener('adminerva:school-ready',()=>studentExamNoticeView?.clear());
     examIndicator.append(examIndicatorButton,examTooltip);
     // Keep the compact exam state with the task entry, not inside a hidden ribbon panel.
     primaryActions?.appendChild(examIndicator);
@@ -2691,11 +2724,13 @@ function initializeMobileStudio(){
       const open=!examIndicator.classList.contains('is-open');
       examIndicator.classList.toggle('is-open',open);
       examIndicatorButton.setAttribute('aria-expanded',String(open));
+      if(open)void studentExamNoticeView?.open();else studentExamNoticeView?.clear();
     });
     document.addEventListener('click',event=>{
       if(examIndicator.contains(event.target))return;
       examIndicator.classList.remove('is-open');
       examIndicatorButton.setAttribute('aria-expanded','false');
+      studentExamNoticeView?.clear();
     });
     document.addEventListener('pointerdown',event=>{
       if(!focusRibbon()||ribbon.contains(event.target))return;
