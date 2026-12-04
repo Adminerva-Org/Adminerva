@@ -3,6 +3,7 @@
 const {TenantAccessError}=require("./tenant-access.js");
 const {randomBytes}=require("node:crypto");
 const {checkId,rowKey}=require("./school-academics.js");
+const {validateObservationProfile}=require("./exam-monitoring-model.js");
 const deny=()=>{throw new TenantAccessError("permission-denied","Your verified access to this examination is not active.");};
 const exists=(snapshot,predicate)=>snapshot.exists&&predicate(snapshot.data());
 const activeSchoolRecord=(data,schoolId)=>data.schoolId===schoolId&&data.status==="active";
@@ -236,7 +237,9 @@ function validateExamPolicyDraft(input){
     !Number.isSafeInteger(input.retentionDays)||input.retentionDays<1||input.retentionDays>30||
     input.enabled!==undefined&&input.enabled!==false)
   throw new TenantAccessError("invalid-argument","Provide a draft notice and proposed retention of 1–30 days. Monitoring must remain disabled.");
- return {notice,retentionDays:input.retentionDays,status:"draft",enabled:false};
+ let observationProfile;
+ try{observationProfile=validateObservationProfile(input.observationProfile);}catch{throw new TenantAccessError("invalid-argument","Choose no observation or a proposed in-app status scope. Screen and other application observation are not available.");}
+ return {notice,retentionDays:input.retentionDays,observationProfile,status:"draft",enabled:false};
 }
 function validNotice(row){try{validateExamPolicyDraft(row);return true;}catch{return false;}}
 function matchesApproval(approval,schoolId,revision,row){
@@ -257,14 +260,14 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
       !exists(member,row=>activeSchoolRecord(row,schoolId)&&Array.isArray(row.roles)&&row.roles.includes("school_admin")))deny();
    const previous=current.exists?current.data():null;
    if(previous&&(previous.schoolId!==schoolId||previous.status!=="draft"||previous.enabled!==false||
-      !Number.isSafeInteger(previous.revision)||previous.revision<1))
+      !Number.isSafeInteger(previous.revision)||previous.revision<1||!validNotice(previous)))
     throw new TenantAccessError("failed-precondition","The policy draft requires administrative reconciliation.");
    const revision=previous?.revision||0;
    let approval=approved.exists?approved.data():null;
    if(approval&&(approval.schoolId!==schoolId||!["approved_notice","withdrawn_notice"].includes(approval.status)||approval.enabled!==false||approval.informationalOnly!==true||!Number.isSafeInteger(approval.draftRevision)||approval.draftRevision<1||!validNotice(approval)))
     throw new TenantAccessError("failed-precondition","The notice approval requires reconciliation.");
    const view=row=>({schoolId,revision:row?.revision||0,notice:row?.notice||"",
-     retentionDays:row?.retentionDays||7,status:"draft",enabled:false,monitoringActive:false,
+     retentionDays:row?.retentionDays||7,observationProfile:row?.observationProfile||"none",status:"draft",enabled:false,monitoringActive:false,
      approvedRevision:approval?.status==="approved_notice"?approval.draftRevision:0,
      lastApprovedRevision:approval?.draftRevision||0});
    if(approving||withdrawing){

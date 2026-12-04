@@ -1,10 +1,11 @@
 /** Lazy, school-scoped draft editor. No activation, consent or monitoring operations. */
 export function createExamPolicyDraftEditor({panel,form,status,reload,approve,withdraw,call,confirmDiscard=()=>globalThis.confirm("Discard the unsaved examination policy draft?")}){
- const notice=form.elements.notice,retention=form.elements.retentionDays,save=form.querySelector('[type="submit"]');
+ const notice=form.elements.notice,retention=form.elements.retentionDays,profile=form.elements.observationProfile,save=form.querySelector('[type="submit"]');
  let schoolId=null,revision=null,generation=0,busy=false,dirty=false,approvedRevision=0,lastApprovedRevision=0;
  const say=message=>{status.textContent=message;};
  function controls(){
   notice.disabled=retention.disabled=save.disabled=busy||revision===null;
+  if(profile)profile.disabled=busy||revision===null;
   reload.disabled=busy;
   if(approve)approve.disabled=busy||dirty||!revision||revision<=lastApprovedRevision;
   if(withdraw)withdraw.disabled=busy||dirty||!approvedRevision;
@@ -28,7 +29,7 @@ export function createExamPolicyDraftEditor({panel,form,status,reload,approve,wi
    if(turn!==generation||scope!==schoolId)return;
    if(data?.schoolId!==scope||data.enabled!==false||data.status!=="draft"||!Number.isSafeInteger(data.revision)||data.revision<0)
     throw Error("The school policy draft could not be verified.");
-   revision=data.revision;notice.value=data.notice||"";retention.value=String(data.retentionDays||7);dirty=false;applyApproval(data);
+   revision=data.revision;notice.value=data.notice||"";retention.value=String(data.retentionDays||7);if(profile)profile.value=data.observationProfile==="in_app_status"?"in_app_status":"none";dirty=false;applyApproval(data);
    say((revision?"Draft revision "+revision:"No draft saved")+approvalLabel()+" · monitoring off");
   }catch(error){
    if(turn===generation){revision=null;say(error?.message||"Draft unavailable. Reload to retry.");}
@@ -55,7 +56,7 @@ export function createExamPolicyDraftEditor({panel,form,status,reload,approve,wi
  form.addEventListener("submit",event=>{
   event.preventDefault();
   if(busy||revision===null||!schoolId||!form.reportValidity())return;
-  const turn=++generation,scope=schoolId,payload={notice:notice.value,retentionDays:Number(retention.value),expectedRevision:revision};
+  const turn=++generation,scope=schoolId,payload={notice:notice.value,retentionDays:Number(retention.value),observationProfile:profile?.value||"none",expectedRevision:revision};
   busy=true;controls();say("Saving draft…");
   void (async()=>{
    try{
@@ -63,7 +64,7 @@ export function createExamPolicyDraftEditor({panel,form,status,reload,approve,wi
     if(turn!==generation||scope!==schoolId)return;
     if(data?.schoolId!==scope||data.enabled!==false||data.status!=="draft"||data.revision!==payload.expectedRevision+1)
      throw Error("Save could not be confirmed. Reload before editing again.");
-    revision=data.revision;notice.value=data.notice;retention.value=String(data.retentionDays);dirty=false;applyApproval(data);
+    revision=data.revision;notice.value=data.notice;retention.value=String(data.retentionDays);if(profile)profile.value=data.observationProfile==="in_app_status"?"in_app_status":"none";dirty=false;applyApproval(data);
     say("Draft saved · revision "+revision+approvalLabel()+" · monitoring off");
    }catch(error){if(turn===generation)say((error?.message||"Draft not saved.")+" Your edits are retained.");}
    finally{if(turn===generation){busy=false;controls();}}

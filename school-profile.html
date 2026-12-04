@@ -126,6 +126,10 @@
       <label class="text-sm font-bold">Proposed examination notice
         <textarea name="notice" class="sp-input mt-1" maxlength="2000" required disabled></textarea>
       </label>
+      <label class="text-sm font-bold">Proposed observation scope (planning only)
+        <select name="observationProfile" class="sp-input mt-1" disabled><option value="none">None</option><option value="in_app_status">In-app visibility, focus and connectivity</option></select>
+        <span class="sp-muted">Saving this proposal or approving the notice does not authorize collection. Screen capture, other application inspection and background observation are excluded.</span>
+      </label>
       <label class="text-sm font-bold">Proposed retention (days)
         <input name="retentionDays" class="sp-input mt-1" type="number" min="1" max="30" step="1" value="7" required disabled>
       </label>
@@ -179,7 +183,7 @@
 <script src="js/core/adminerva-loader.js?v=2295e29c12ed"></script>
 <script defer src="js/core/adminerva-nav.js?v=2295e29c12ed"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=2295e29c12ed"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261204-exam-notice2"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261204-observation-proposal1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

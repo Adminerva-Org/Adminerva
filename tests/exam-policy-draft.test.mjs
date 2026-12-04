@@ -56,3 +56,17 @@ test("approval and withdrawal are exact, school-scoped, informational-only opera
  assert.equal(withdrawn.approvedRevision,0);assert.equal(withdrawn.lastApprovedRevision,1);
  assert.equal(rows.get(prefix+"exam_integrity_config/approved_notice/revisions/1").notice,"Exam instructions");
 });
+
+test("proposed in-app observation scope is revisioned and remains separate from notice approval",async()=>{
+ const {call,rows,path,prefix}=fixture();
+ assert.equal((await call("exam_policy_draft_get")).observationProfile,"none");
+ await assert.rejects(call("exam_policy_draft_save",{notice:"Notice",retentionDays:7,expectedRevision:0,observationProfile:"screen_capture"}),{code:"invalid-argument"});
+ const saved=await call("exam_policy_draft_save",{notice:"Notice",retentionDays:7,expectedRevision:0,observationProfile:"in_app_status"});
+ assert.equal(saved.observationProfile,"in_app_status");assert.equal(saved.monitoringActive,false);
+ assert.equal(rows.get(path).enabled,false);
+ const approved=await call("exam_policy_notice_approve",{expectedRevision:1,expectedApprovedRevision:0,confirmInformationalOnly:true});
+ assert.equal(approved.monitoringActive,false);
+ const record=rows.get(prefix+"exam_integrity_config/approved_notice");
+ assert.equal(record.informationalOnly,true);assert.equal(record.observationProfile,undefined);
+ assert.equal(record.enabled,false);
+});

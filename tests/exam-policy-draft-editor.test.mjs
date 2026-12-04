@@ -19,7 +19,7 @@ test("lazy load and revision-safe save without activation or extra prompts",asyn
  x.panel.open=true;x.panel.fire("toggle");await flush();
  assert.equal(x.save.disabled,false);
  x.notice.value="Notice";x.form.fire("input");x.form.fire("submit");await flush();
- assert.deepEqual(calls[1],{action:"exam_policy_draft_save",payload:{notice:"Notice",retentionDays:7,expectedRevision:0}});
+ assert.deepEqual(calls[1],{action:"exam_policy_draft_save",payload:{notice:"Notice",retentionDays:7,observationProfile:"none",expectedRevision:0}});
  assert.match(x.status.textContent,/Draft saved/);
 });
 test("stale school responses never populate a different school's form",async()=>{
