@@ -185,3 +185,25 @@ test("class workspace keeps roster controls hidden until verified and separates 
  assert.match(source,/if\(!item\|\|busy\|\|!scheduleAvailable\|\|!roster\)return/);
  assert.match(source,/overviewReady&&scheduleAvailable\?classes\.filter/);
 });
+
+test("saved attendance retains historical students and rejects partial or changed rosters",()=>{
+ const {assertRosterForSave,savedAttendanceRows,savedRosterChanged}=require("../functions/school-attendance.js");
+ const ids=new Set(["a","b"]);
+ assert.doesNotThrow(()=>assertRosterForSave(ids,ids,{a:{},b:{}},null));
+ assert.throws(()=>assertRosterForSave(ids,ids,{a:{}},null),/incomplete/);
+ assert.throws(()=>assertRosterForSave(ids,new Set(["a","c"]),{a:{},b:{}},null),/roster changed/);
+ const day={entries:{a:{status:"absent"},b:{status:"present"}},rosterSnapshot:{a:{name:"Former student"}}};
+ const current=[{personId:"b",name:"Remaining"},{personId:"c",name:"New"}];
+ assert.equal(savedRosterChanged(day.entries,current),true);
+ assert.deepEqual(savedAttendanceRows(day,current).map(row=>row.personId),["a","b"]);
+ assert.throws(()=>assertRosterForSave(new Set(["b","c"]),new Set(["b","c"]),{b:{},c:{}},day),/Historical attendance is preserved/);
+});
+test("attendance loads before editing and binds saves to the verified date and school context",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8"),server=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ assert.match(ui,/setBusy\(false\);await loadAttendance\(\{discard:true\}\)/);
+ assert.match(ui,/loadedAttendance\.date!==el\("advisoryAttendanceDate"\)\.value/);
+ assert.match(ui,/const date=loadedAttendance\.date,entries=loadedAttendance\.students\.map/);
+ assert.match(server,/const latest=await roster\(tx\)/);
+ assert.match(server,/Your school attendance authority changed/);
+ assert.match(server,/rosterBasis:data\?"saved_entries":"current_active_placement"/);
+});
