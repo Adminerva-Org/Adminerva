@@ -19,7 +19,8 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
    this.url="https://adminerva-org.github.io/Adminerva/guest-home.html";
    this.session={
     setPermissionRequestHandler:handler=>{this.requestPermission=handler;},
-    setPermissionCheckHandler:handler=>{this.checkPermission=handler;}
+    setPermissionCheckHandler:handler=>{this.checkPermission=handler;},
+    setDisplayMediaRequestHandler:handler=>{this.requestDisplayMedia=handler;}
    };
   }
   getURL(){return this.url;}
@@ -367,4 +368,40 @@ test("desktop notification badge is restricted to the confirmed current UID and 
  assert.equal(set(event,"badge-student",5),false);
  const preview=await bootDesktop({packaged:true});
  assert.equal(preview.ipc.get("adminerva:notification-badge")(preview.top,"badge-student",1),false);
+});
+
+test("Companion status is read-only, limited to the current authenticated Studio frame, and revoked with the native session",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"fixture-student"});
+ const status=h.ipc.get("adminerva:companion-status");
+ assert.equal(status(h.top),null);
+ await h.read("startDesktopSignIn()");
+ const win=h.windows.at(-1),event={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+ assert.ok(h.ipc.get("adminerva:consume-signin-token")(event));
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(event,"fixture-student"),true);
+ assert.equal(status(event),null,"bootstrap cannot read Companion status");
+ win.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";
+ assert.equal(status(event),null,"ordinary school pages are not the Studio exam surface");
+ win.webContents.url="https://adminerva-org.github.io/Adminerva/student-playground.html?assessment=fixture";
+ assert.equal(status({...event,senderFrame:{}}),null);
+ assert.equal(status(h.top),null);
+ assert.deepEqual(JSON.parse(JSON.stringify(status(event))),{protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false});
+ assert.equal(h.openCount,2,"status does not call the handoff backend");
+ win.webContents.url="https://untrusted.example/Adminerva/student-playground.html";
+ assert.equal(status(event),null);
+ win.webContents.url="https://adminerva-org.github.io/Adminerva/student-playground.html";
+ await h.ipc.get("adminerva:session-ended")(event);
+ assert.equal(status(event),null);
+ const preview=await bootDesktop({packaged:true});
+ assert.equal(preview.ipc.get("adminerva:companion-status")(preview.top),null);
+ const preload=readFileSync(new URL("../apps/desktop/preload.cjs",import.meta.url),"utf8");
+ assert.doesNotMatch(preload,/getCompanionStatus|companion-status/);
+});
+test("public and school-pilot desktop shells explicitly deny display-media requests",async()=>{
+ for(const options of [{packaged:true},{packaged:true,channel:"restricted-pilot"}]){
+  const h=await bootDesktop(options);
+  let result=null;
+  h.win.webContents.requestDisplayMedia({},value=>{result=value;});
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{});
+  assert.equal(h.win.webContents.checkPermission(),false);
+ }
 });

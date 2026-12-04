@@ -165,6 +165,16 @@ ipcMain.handle("adminerva:confirm-signin",(event,uid)=>{
  allowPrivate=true;
  return true;
 });
+// Status only: native sign-in never grants a Companion connection or capture.
+ipcMain.handle("adminerva:companion-status",event=>{
+ if(!officialRenderer(event)||!allowPrivate||!pendingUid||currentBootstrap(event.sender))return null;
+ try{
+  const url=new URL(event.sender.getURL());
+  if(url.pathname!==APP_PREFIX+"student-playground.html"||url.username||url.password)return null;
+ }catch{return null;}
+ return {protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,
+  captureActive:false,permissionsRequested:false};
+});
 ipcMain.handle("adminerva:notification-badge",(event,uid,count)=>{
  // Only the confirmed current account's top-level workspace may project a count.
  if(!badge||!allowPrivate||!pendingUid||uid!==pendingUid||!officialRenderer(event)||currentBootstrap(event.sender))return false;
@@ -338,6 +348,9 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  // No camera, microphone, desktop capture, notifications or other OS access.
  ses.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
  ses.setPermissionCheckHandler(()=>false);
+ // Electron display-media requests have a separate handler from ordinary permissions.
+ // Never invoke a source picker or enumerate a display in this unreleased build.
+ ses.setDisplayMediaRequestHandler((_request,callback)=>callback({}));
  contents.setWindowOpenHandler(({url})=>{
   if(!currentWindow(contents))return {action:"deny"};
   if(AUTH_SIGNIN&&isSchoolLogin(url)){if(!allowPrivate)void startDesktopSignIn();return {action:"deny"};}
