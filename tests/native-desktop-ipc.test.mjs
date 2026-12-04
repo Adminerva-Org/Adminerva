@@ -405,3 +405,17 @@ test("public and school-pilot desktop shells explicitly deny display-media reque
   assert.equal(h.win.webContents.checkPermission(),false);
  }
 });
+
+
+test("bundled Companion reports the actual installed desktop pilot version without granting capabilities",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot"});
+ const args=h.win.options.webPreferences.additionalArguments;
+ assert.equal(args.length,1);assert.equal(args[0],"--adminerva-shell-version=0.2.0");
+ const preload=readFileSync(new URL("../apps/desktop/preload-auth-dev.cjs",import.meta.url),"utf8");
+ const load=argv=>{let api;vm.runInNewContext(preload,{process:{argv},require:()=>({contextBridge:{exposeInMainWorld:(_name,value)=>{api=value;}},ipcRenderer:{invoke:()=>null}})});return api;};
+ const api=load(args);assert.equal(api.shellVersion,"0.2.0");assert.equal(api.channel,"restricted-pilot");assert.equal(api.capabilities.length,0);
+ assert.equal(typeof api.getCompanionStatus,"function");
+ for(const invalid of [[],["--adminerva-shell-version=invalid"],[...args,...args]])assert.equal(load(invalid).shellVersion,null);
+ const publicPreview=await bootDesktop({packaged:true});
+ assert.equal(publicPreview.win.options.webPreferences.additionalArguments.length,0);
+});
