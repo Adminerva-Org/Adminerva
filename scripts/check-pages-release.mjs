@@ -6,16 +6,17 @@ import {pathToFileURL} from "node:url";
 
 const base="https://adminerva-org.github.io/Adminerva/";
 const pages=[
-  ["index.html",["av-public-hero","wiki.html#school-setup"]],
+  ["index.html",["av-public-hero","wiki.html#school-setup","data-home-stable"]],
   ["login.html",['id="loginForm"','id="googleLoginBtn"']],
   ["enroll.html",['id="pe-form"','id="pe-student-email"']],
   ["wiki.html",['id="school-setup"',"teacher-accounts.html"]],
   ["school-academic-configuration.html",['data-page="academic-config"','id="ac-status"']],
   ["student-practice.html",['id="practiceApp"','js/student/practice-game.mjs']],
   ["guest-home.html",['data-home-experience="guest"','avx-explore-home','id="guest-account-request"','data-home-stable','css/home-layout.css']],
-  ["student-home.html",['data-home-experience="student"','js/core/home-pulse.mjs']],
-  ["teacher-home.html",['data-home-experience="teacher"','js/core/home-pulse.mjs']],
-  ["school-admin.html",['data-page="overview"','id="adminOverviewStatus"']],
+  ["student-home.html",['data-home-experience="student"','js/core/home-pulse.mjs','data-home-stable']],
+  ["teacher-home.html",['data-home-experience="teacher"','js/core/home-pulse.mjs','data-home-stable']],
+  ["school-admin.html",['data-page="overview"','id="adminOverviewStatus"','data-home-stable']],
+  ["owner-schools.html",['data-home-experience="platform"','data-home-stable','id="owner-content"','id="owner-status"']],
   ["school-enrollment.html",['data-page="enrollment"','id="en-register-form"']],
   ["reclaim-inbox.html",['id="reclaimRefresh"','js/repo-review/reclaim-inbox.mjs']]
 ];

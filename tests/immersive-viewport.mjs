@@ -75,6 +75,11 @@ for(const role of ['student','guest']){
 }
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname==='/__loader.html'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end('<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/first-paint.css"></head><body><main data-home-stable><h1>Loading fixture</h1><div id="region"></div><div id="globalLoader" hidden><span id="loaderMessage">Legacy operation</span></div></main><script src="/js/core/adminerva-loader.js"></script><script>window.originalLoadingNode=document.getElementById("subtleLoader");window.finishEarly=window.beginLoading("Early access check");</script></body></html>');
+    return;
+  }
   if(pathname.startsWith('/__studio/')){
     const role=pathname.slice('/__studio/'.length).replace(/\.html$/,'');
     if(!studioPages.has(role)){res.writeHead(404);res.end();return;}
@@ -143,6 +148,32 @@ async function assess(page,label,viewport){
   console.log(JSON.stringify({event:'viewport',label,viewport:viewport.name,docWidth:metrics.docWidth,headings:metrics.headings.map(h=>h.text.slice(0,50)),errors:errs}));
 }
 try{
+  // The one shared status node survives document readiness and concurrent jobs.
+  const loaderContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
+  try{
+    const page=await loaderContext.newPage();
+    await page.route('**/js/help/page-help.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'export function mountHelp(){}'}));
+    await page.route('**/js/core/release-footer.js*',route=>route.fulfill({contentType:'text/javascript',body:''}));
+    await page.goto(origin+'/__loader.html',{waitUntil:'domcontentloaded'});
+    const status=page.locator('#subtleLoader');
+    assert.equal(await status.count(),1);
+    assert.equal(await status.evaluate(n=>n===window.originalLoadingNode),true);
+    assert.match(await status.textContent(),/Early access check/);
+    await page.evaluate(()=>{window.finishEarly();window.endA=window.beginLoading('Checking access',document.getElementById('region'));window.endB=window.beginLoading('Reading assignments',document.getElementById('region'));});
+    assert.match(await status.textContent(),/Checking access.*Reading assignments/);
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>window.endA());
+    assert.match(await status.textContent(),/Reading assignments/);
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>window.endB());
+    await status.waitFor({state:'hidden'});
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),null);
+    await page.evaluate(()=>document.getElementById('globalLoader').hidden=false);
+    await page.waitForFunction(()=>document.getElementById('subtleLoaderText').textContent.includes('Legacy operation'));
+    await page.evaluate(()=>document.getElementById('globalLoader').remove());
+    await status.waitFor({state:'hidden'});
+    assert.equal(await status.count(),1);
+  }finally{await loaderContext.close();}
   // The rejected hover-driven scene is retired. Verify the real static layout
   // keeps its dimensions and destinations when imagery fails or the pointer moves.
   const motionContext=await browser.newContext({viewport:{width:1280,height:800},reducedMotion:'no-preference'});
