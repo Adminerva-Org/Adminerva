@@ -1283,7 +1283,8 @@ const accountReadinessLabel=value=>({school_access_active:"Active school members
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
-  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
+  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card","pa-activation-card"])get(id).hidden=true;
+  get("pa-activation-form").reset();get("pa-activation-status").textContent="";
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
   get("pa-person-detail-enrollment-action").style.display="none";get("pa-person-detail-records-action").style.display="none";get("pa-person-detail-classes-action").hidden=true;
   get("pa-person-detail-title").textContent=person.displayName;
@@ -1319,6 +1320,13 @@ async function openPersonDetail(person){
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
       if(p.kind==="student")recordsAction.href="school-student-records.html?"+personQuery;
     }
+    const activationCard=get("pa-activation-card"),activationForm=get("pa-activation-form"),activationLink=get("pa-activation-link");
+    const canPrepare=p.accountReadiness==="email_review_required",canShare=p.accountReadiness==="verified_email_activation_pending";
+    activationCard.hidden=!(p.kind==="student"&&p.status==="active"&&!p.accountLinked&&(canPrepare||canShare));
+    activationForm.hidden=!canPrepare;
+    activationLink.hidden=!canShare;
+    if(canShare)activationLink.href="join-school.html?"+new URLSearchParams({schoolId:lease.schoolId,mode:"roster"});
+    get("pa-activation-status").textContent=canShare?"Share the activation page with this student. They must sign in with the verified enrollment email. No access has been granted.":"";
     const recoveryCard=get("pa-account-recovery-card");
     recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
     recoveryPreview=null;recoveryCanonicalPersonId=recoveryCard.hidden?null:p.personId;
@@ -1389,6 +1397,25 @@ async function openPersonDetail(person){
   }
 }
 
+get("pa-activation-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,p=currentDetailPerson,run=detailRun,dialog=get("pa-person-detail-dialog");
+  if(pendingWrite||!dialog.open||!p||p.accountReadiness!=="email_review_required"||!form.reportValidity())return;
+  const lease=picker.scope.lease(),email=form.elements.email.value.trim(),button=form.querySelector('button[type="submit"]');
+  if(!confirm("Prepare the verified enrollment email for "+p.displayName+"? This does not create a login or grant access."))return;
+  pendingWrite=true;button.disabled=true;get("pa-activation-status").textContent="Preparing the reviewed enrollment email…";
+  try{
+    const result=await perform("prepare_student_activation_email",{personId:p.personId,expectedRevision:p.revision,email});
+    picker.scope.assertLease(lease);
+    if(run!==detailRun||!dialog.open)return;
+    if(result.schoolId!==lease.schoolId||result.personId!==p.personId||result.status!=="verified_email_activation_pending")throw Error("Activation preparation could not be verified.");
+    form.reset();
+    await openPersonDetail(p);
+    void loadPeople(false).catch(()=>{});
+  }catch(error){
+    if(run===detailRun&&dialog.open){get("pa-activation-status").textContent=(error?.message||"Activation preparation could not be confirmed.")+" Reopen the student before retrying.";form.reset();form.hidden=true;}
+  }finally{pendingWrite=false;button.disabled=false;}
+});
 function resetRecoveryPreview(message="Preview the account replacement before saving."){
   recoveryPreview=null;
   get("pa-account-recovery-summary").textContent=message;
