@@ -105,3 +105,16 @@ test("expired-in-transit grant is released without displaying connected",async()
  connectionAction:async(s,action)=>{calls.push(action);clock+=60000;return {...response,studioBlocked:false,connection:{state:"connected",connectionId:"id",nativeKind:"desktop",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000}};}});
  await view.open();await view.toggleConnection();assert.ok(states.every(s=>!s?.connected));assert.deepEqual(calls,["exam_companion_connect","exam_companion_disconnect"]);view.clear();
 });
+
+
+test("reopened native Companion rejects mismatched platform and expired status, without extending the grant",async()=>{
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ for(const kind of ["desktop","android","ios"]){
+  for(const failure of [{nativeKind:"other"},{deviceAttested:true},{nativeLoginVerified:false},{remainingMs:0}]){
+   const states=[],calls=[];const good={state:"connected",connectionId:"id",nativeKind:kind,nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000};
+   const view=createExamNoticeView({scope:()=>scope,read:async()=>({...response,connectionPilot:{eligible:true,nativeKind:kind,monitoringAuthorized:false}}),render:()=>{},client:()=>({kind,protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),makeAttemptId:()=>"fixture",connectionAction:async(s,action)=>{calls.push(action);return {...response,studioBlocked:false,connection:action==="exam_companion_connection_check"?{...good,...failure}:good};}});
+   await view.open();await view.toggleConnection();assert.equal(states.at(-1).connected,true);
+   view.dismiss();await view.open();await Promise.resolve();assert.equal(states.at(-1),null);assert.equal(calls.at(-1),"exam_companion_disconnect");view.clear();
+  }
+ }
+});
