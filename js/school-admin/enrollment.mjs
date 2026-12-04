@@ -233,7 +233,7 @@ function renderRegistrations(){
       move.addEventListener("click",()=>openRegistrationChange(item,"move"));actions.append(move);
       const end=document.createElement("button");end.type="button";end.className="en-btn secondary";end.textContent="End registration";
       end.addEventListener("click",()=>openRegistrationChange(item,"end"));actions.append(end);
-    }else if(item.status==="ended"&&!item.progressionType){
+    }else if(item.status==="ended"&&!item.progressionType&&item.endReasonType!=="section_change"){
       const restore=document.createElement("button");restore.type="button";restore.className="en-btn secondary";restore.textContent="Restore";
       restore.addEventListener("click",()=>openRegistrationChange(item,"restore"));actions.append(restore);
     }
@@ -693,7 +693,7 @@ function openRegistrationChange(item,mode){
     placement=get("en-registration-change-placement"),endTypeSection=get("en-registration-end-type"),
     sectionSelect=changeForm.elements.sectionId,endTypeSelect=changeForm.elements.endReasonType,
     confirmButton=get("en-registration-change-confirm");
-  changeForm.reset();
+  changeForm.reset();get("en-registration-change-error").textContent="";
   placement.hidden=mode!=="move";
   endTypeSection.hidden=mode!=="end";
   sectionSelect.required=mode==="move";
@@ -713,7 +713,7 @@ function openRegistrationChange(item,mode){
     sectionSelect.replaceChildren(new Option("Choose new section",""));
     const candidates=(catalog.sections||[]).filter(section=>section.id!==item.sectionId&&
       section.programId===item.programId&&
-      (!item.gradeLevel||!section.gradeLevel||String(section.gradeLevel)===String(item.gradeLevel))&&
+      (item.gradeLevel&&section.gradeLevel&&String(section.gradeLevel).trim().toLowerCase()===String(item.gradeLevel).trim().toLowerCase())&&
       automaticOfferings(item,section.id).length>0)
       .sort((a,b)=>a.name.localeCompare(b.name));
     for(const section of candidates)sectionSelect.append(new Option(section.name,section.id));
@@ -795,7 +795,7 @@ get("en-registration-change-form").addEventListener("submit",event=>{
       const result=await perform(action,{
         registrationId:item.registrationId,reason,
         expectedRevision:Number(item.revision)||1,
-        ...(mode==="move"?{sectionId}: {}),
+        ...(mode==="move"?{sectionId,targetOfferingIds:automaticOfferings(item,sectionId).map(row=>row.offeringId)}: {}),
         ...(mode==="end"?{endReasonType}: {})
       });
       const targetName=catalog.sections.find(row=>row.id===sectionId)?.name||sectionId;
@@ -809,8 +809,13 @@ get("en-registration-change-form").addEventListener("submit",event=>{
       registrationChange=null;get("en-registration-change-dialog").close();
       await loadRegistrations();
       status.textContent=message;
-    }catch(error){status.textContent=error?.message||"The registration change was not saved.";}
-    finally{setSaving(false);}
+    }catch(error){
+      const message=error?.message||"The registration change was not confirmed.";
+      status.textContent=message;
+      get("en-registration-change-error").textContent=message+" Close this dialog and refresh the registration before trying again.";
+      registrationChange=null;
+    }
+    finally{setSaving(false);if(!registrationChange)get("en-registration-change-confirm").disabled=true;}
   })();
 });
 
