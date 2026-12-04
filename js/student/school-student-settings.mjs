@@ -3,9 +3,10 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=526b37ec4f57";
 
+import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload,getIdToken} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentProfile");
 const el=id=>document.getElementById(id);
-let busy=false,epoch=0,profile=null;
+let busy=false,epoch=0,profile=null,profileUid=null;
 
 function say(message,error=false){
   el("studentSettingsStatus").textContent=message;
@@ -25,6 +26,7 @@ function setBusy(value){
   for(const control of document.querySelectorAll("#studentSettingsWorkspace input,#studentSettingsWorkspace button"))
     control.disabled=value;
   const github=el("studentSettingsGithubConnect");if(github)github.disabled=value;
+  if(!value)renderPasswordAvailability();
 }
 function classLabel(item){return [item.section,item.subject,item.term,item.year].filter(Boolean).join(" · ");}
 function providerLabel(providerId){
@@ -33,6 +35,11 @@ function providerLabel(providerId){
   if(providerId==="password")return "Email / password";
   return providerId||"Unknown";
 }
+function renderPasswordAvailability(){
+  const user=auth.currentUser,ids=(user?.providerData||[]).map(item=>item.providerId),verified=Boolean(profile?.personId&&profileUid===user?.uid&&profile.schoolId===picker?.scope.current?.schoolId&&user?.emailVerified&&user.email);
+  const form=el("studentPasswordSetup");form.hidden=!(verified&&!ids.includes("password")&&ids.some(id=>id==="google.com"||id==="github.com"));
+  for(const control of form.querySelectorAll("input,button"))control.disabled=busy||form.hidden;
+}
 function renderAccount(){
   const user=auth.currentUser,providers=[...new Set((user?.providerData||[]).map(item=>providerLabel(item.providerId)))];
   el("studentSettingsAccountEmail").textContent=user?.email||"Unavailable";
@@ -40,7 +47,7 @@ function renderAccount(){
   el("studentSettingsAccountBadge").textContent=user?.emailVerified===false?"Email verification needed":"Verified sign-in";
   el("studentSettingsAccountBadge").className="av-settings-role-chip";
   el("studentSettingsAccountBadge").dataset.primary=String(user?.emailVerified!==false);
-  renderGithub();
+  renderPasswordAvailability();renderGithub();
 }
 function renderGithub(){
   const user=auth.currentUser,session=getGithubSession(user?.uid),linked=firebaseGithubLinked(user),
@@ -124,10 +131,12 @@ function render(){
   for(const item of profile.classes)host.append(repositoryForm(item));
 }
 async function refresh(){
-  const sequence=++epoch;setBusy(true);say("Loading verified school profile…");
+  const sequence=++epoch,uid=auth.currentUser?.uid;profile=null;profileUid=null;setBusy(true);say("Loading verified school profile…");
   try{
-    profile=await call("my_profile");
-    if(sequence!==epoch)return;
+    const result=await call("my_profile");
+    if(sequence!==epoch||auth.currentUser?.uid!==uid)return;
+    if(!result?.personId||result.schoolId!==picker.scope.current?.schoolId)throw Error("Verified student profile scope changed.");
+    profile=result;profileUid=uid;
     render();el("studentSettingsWorkspace").hidden=false;
     say("Student settings loaded. Repository credentials are not stored in the school profile.");
   }catch(error){if(sequence===epoch)say(error?.message||"Student settings could not load.",true);}
@@ -154,6 +163,36 @@ async function clearRepository(item){
   }catch(error){say(error?.message||"Repository configuration was not cleared.",true);}
   finally{setBusy(false);}
 }
+el("studentPasswordSetup").addEventListener("submit",async event=>{
+  event.preventDefault();if(busy||el("studentPasswordSetup").hidden)return;
+  const user=auth.currentUser,uid=user?.uid,email=user?.email,providers=(user?.providerData||[]).map(item=>item.providerId);
+  const status=el("studentPasswordStatus"),password=el("studentNewPassword").value,confirmation=el("studentConfirmPassword").value;
+  el("studentNewPassword").value="";el("studentConfirmPassword").value="";
+  if(!uid||profileUid!==uid||!profile?.personId||!email||!user.emailVerified||providers.includes("password")){status.textContent="Reload your verified account before adding a password.";return;}
+  if(password!==confirmation||password.length<12||password.length>128){status.textContent="Use matching passwords of 12–128 characters.";return;}
+  const provider=providers.includes("google.com")?new GoogleAuthProvider():providers.includes("github.com")?new GithubAuthProvider():null;
+  if(!provider){status.textContent="A supported existing sign-in method is required.";return;}
+  const lease=picker.scope.lease(),personId=profile.personId;
+  setBusy(true);status.textContent="Confirm your existing account in the sign-in window…";
+  try{
+    const verified=await reauthenticateWithPopup(user,provider);
+    picker.scope.assertLease(lease);
+    if(verified.user.uid!==uid||auth.currentUser?.uid!==uid||user.email!==email||!user.emailVerified)throw Error("Account changed");
+    const fresh=await call("my_profile");
+    picker.scope.assertLease(lease);
+    if(fresh.personId!==personId||fresh.schoolId!==lease.schoolId||auth.currentUser?.uid!==uid||user.email!==email||!user.emailVerified)throw Error("School identity changed");
+    const result=await linkWithCredential(user,EmailAuthProvider.credential(email,password));
+    if(result.user.uid!==uid||auth.currentUser?.uid!==uid)throw Error("Account changed");
+    await reload(user);await getIdToken(user,true);
+    picker.scope.assertLease(lease);
+    if(auth.currentUser?.uid!==uid||!user.emailVerified||!user.providerData.some(row=>row.providerId==="password"))throw Error("Account setup not confirmed");
+    status.textContent="Password added to your existing account. Your Google/GitHub sign-in and school records are unchanged.";
+  }catch(error){
+    status.textContent=error.code==="auth/operation-not-allowed"?"Password sign-in is not enabled yet. Keep using your existing login."
+      :["auth/credential-already-in-use","auth/email-already-in-use"].includes(error.code)?"This email needs account reconciliation. Contact your school; no accounts will be merged here."
+      :"Password setup could not be confirmed. Check your sign-in methods before retrying.";
+  }finally{renderAccount();setBusy(false);}
+});
 el("studentSettingsGithubConnect")?.addEventListener("click",()=>void connectGithub());
 document.addEventListener("adminerva:github-session",()=>{renderAccount();render();});
 
@@ -178,7 +217,7 @@ const picker=createTenantSchoolPicker({
   host:el("studentSettingsSchoolSwitcher"),status:el("studentSettingsStatus"),
   onBeforeChange:async()=>{
     if(busy)throw new Error("Finish the current save before switching schools.");
-    ++epoch;profile=null;el("studentSettingsWorkspace").hidden=true;
+    ++epoch;profile=null;profileUid=null;el("studentPasswordSetup").reset();el("studentPasswordStatus").textContent="";el("studentSettingsWorkspace").hidden=true;
   },
   onReady:scope=>{if(scope.current)void refresh();}
 });
