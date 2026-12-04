@@ -8,6 +8,7 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
  function release(record){if(record&&typeof connectionAction==="function")Promise.resolve().then(()=>connectionAction(record.scope,"exam_companion_disconnect",{connectionId:record.id})).catch(()=>{});}
  function resetConnection(){const old=connected;connected=null;eligible=null;busy=false;stopExpiry();showConnection();release(old);}
  function validReply(reply,expected){const s=reply?.session;return reply?.monitoringActive===false&&reply?.studioBlocked===false&&s?.open===true&&s.schoolId===expected.schoolId&&s.offeringId===expected.offeringId&&s.taskId===expected.taskId&&s.sessionEpoch===expected.sessionEpoch;}
+ function validConnection(c,kind){return c?.state==="connected"&&c.nativeKind===kind&&c.nativeLoginVerified===true&&c.deviceAttested===false&&c.monitoringAuthorized===false&&typeof c.connectionId==="string"&&Boolean(c.connectionId)&&Number.isSafeInteger(c.remainingMs)&&c.remainingMs>0&&c.remainingMs<=60000;}
  async function toggleConnection(){
   if(!eligible||busy||typeof connectionAction!=="function"||key(scope())!==activeKey)return;
   const turn=generation,current=scope(),old=connected,startedAt=now();busy=true;showConnection();
@@ -16,7 +17,7 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
    const reply=await connectionAction(current,"exam_companion_connect",{confirmConnectionOnly:true,attemptId:makeAttemptId()});
    const c=reply?.connection,record=typeof c?.connectionId==="string"&&c.connectionId?{scope:current,id:c.connectionId}:null;
    if(turn!==generation||key(scope())!==activeKey){release(record);return;}
-   if(!validReply(reply,current)||c?.state!=="connected"||c.nativeKind!==eligible.nativeKind||c.nativeLoginVerified!==true||c.deviceAttested!==false||c.monitoringAuthorized!==false||!record||!Number.isSafeInteger(c.remainingMs)||c.remainingMs<1||c.remainingMs>60000){release(record);throw Error("Invalid connection response");}
+   if(!validReply(reply,current)||!validConnection(c,eligible.nativeKind)||!record){release(record);throw Error("Invalid connection response");}
    const remaining=Math.max(0,c.remainingMs-Math.max(0,now()-startedAt));
    if(!remaining){release(record);throw Error("Connection expired in transit");}
    connected={...record,expiresAt:now()+remaining};
@@ -38,11 +39,12 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
   refreshScope();
   if(busy)return;
   if(connected&&key(scope())===activeKey){
-   const current=scope(),old=connected,turn=generation;busy=true;showConnection();
+   const current=scope(),old=connected,turn=generation,startedAt=now();busy=true;showConnection();
    try{
     const reply=await connectionAction(current,"exam_companion_connection_check",{connectionId:old.id});
     if(turn!==generation||key(scope())!==activeKey||connected!==old)return;
-    if(!validReply(reply,current)||reply.connection?.state!=="connected"||reply.connection.connectionId!==old.id||reply.connection.monitoringAuthorized!==false)throw Error("Connection unavailable");
+    const c=reply?.connection;
+    if(!validReply(reply,current)||!validConnection(c,eligible?.nativeKind)||c.connectionId!==old.id||now()>=old.expiresAt||c.remainingMs<=Math.max(0,now()-startedAt))throw Error("Connection unavailable");
     renderCompanion("Connected for exam readiness only. Monitoring is off.");
    }catch{if(turn===generation&&connected===old){resetConnection();renderCompanion("Connection no longer verified. Close and reopen to check availability. Monitoring is off.");}}
    finally{if(turn===generation){busy=false;showConnection();}}
