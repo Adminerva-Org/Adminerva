@@ -25,6 +25,25 @@ jobs:
     environment: ios-school-pilot
     steps:
       - uses: actions/checkout@v4
+      - name: Check required signing configuration before building
+        env:
+          IOS_PILOT_CERTIFICATE_BASE64: ${{ secrets.IOS_PILOT_CERTIFICATE_BASE64 != '' }}
+          IOS_PILOT_CERTIFICATE_PASSWORD: ${{ secrets.IOS_PILOT_CERTIFICATE_PASSWORD != '' }}
+          IOS_PILOT_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PILOT_PROVISIONING_PROFILE_BASE64 != '' }}
+          IOS_PILOT_TEAM_ID: ${{ secrets.IOS_PILOT_TEAM_ID != '' }}
+          IOS_PILOT_CERT_SHA256: ${{ secrets.IOS_PILOT_CERT_SHA256 != '' }}
+          IOS_PILOT_ASC_KEY_BASE64: ${{ !inputs.upload_internal_testflight || secrets.IOS_PILOT_ASC_KEY_BASE64 != '' }}
+          IOS_PILOT_ASC_KEY_ID: ${{ !inputs.upload_internal_testflight || secrets.IOS_PILOT_ASC_KEY_ID != '' }}
+          IOS_PILOT_ASC_ISSUER_ID: ${{ !inputs.upload_internal_testflight || secrets.IOS_PILOT_ASC_ISSUER_ID != '' }}
+          IOS_PILOT_ASC_APP_ID: ${{ !inputs.upload_internal_testflight || vars.IOS_PILOT_ASC_APP_ID != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in IOS_PILOT_CERTIFICATE_BASE64 IOS_PILOT_CERTIFICATE_PASSWORD IOS_PILOT_PROVISIONING_PROFILE_BASE64 IOS_PILOT_TEAM_ID IOS_PILOT_CERT_SHA256 IOS_PILOT_ASC_KEY_BASE64 IOS_PILOT_ASC_KEY_ID IOS_PILOT_ASC_ISSUER_ID IOS_PILOT_ASC_APP_ID; do
+            [[ "${!name}" == true ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then printf 'Missing signing configuration: %s\n' "${missing[@]}"; exit 1; fi
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
