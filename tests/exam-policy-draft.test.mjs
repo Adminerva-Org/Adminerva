@@ -39,3 +39,20 @@ test("notice and proposed retention are bounded",()=>{
  for(const input of [{notice:"",retentionDays:7},{notice:"x".repeat(2001),retentionDays:7},{notice:"Notice",retentionDays:31},{notice:"Notice",retentionDays:0},{notice:"Notice",retentionDays:7,enabled:"false"}])
   assert.throws(()=>validateExamPolicyDraft(input),{code:"invalid-argument"});
 });
+
+test("approval and withdrawal are exact, school-scoped, informational-only operations",async()=>{
+ const {call,rows,prefix}=fixture();
+ await call("exam_policy_draft_save",{notice:"Exam instructions",retentionDays:7,expectedRevision:0});
+ const input={expectedRevision:1,expectedApprovedRevision:0,confirmInformationalOnly:true};
+ await assert.rejects(call("exam_policy_notice_approve",input,"platform-only"),{code:"permission-denied"});
+ await assert.rejects(call("exam_policy_notice_approve",{...input,enabled:true}),{code:"failed-precondition"});
+ await assert.rejects(call("exam_policy_notice_approve",{...input,expectedRevision:0}),{code:"failed-precondition"});
+ const approved=await call("exam_policy_notice_approve",input);
+ assert.equal(approved.approvedRevision,1);assert.equal(approved.monitoringActive,false);
+ assert.equal(rows.get(prefix+"exam_integrity_config/approved_notice/revisions/1").informationalOnly,true);
+ await call("exam_policy_draft_save",{notice:"New draft",retentionDays:7,expectedRevision:1});
+ assert.equal((await call("exam_policy_draft_get")).approvedRevision,1);
+ const withdrawn=await call("exam_policy_notice_withdraw",{expectedRevision:2,expectedApprovedRevision:1,confirmInformationalOnly:true});
+ assert.equal(withdrawn.approvedRevision,0);assert.equal(withdrawn.lastApprovedRevision,1);
+ assert.equal(rows.get(prefix+"exam_integrity_config/approved_notice/revisions/1").notice,"Exam instructions");
+});

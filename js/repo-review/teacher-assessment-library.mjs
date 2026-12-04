@@ -537,22 +537,23 @@ function deploymentClassRow(task){
       const info=result.preparation;
       if(!info){preparation.hidden=true;return;}
       const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · teacher-only notice draft";preparation.append(heading);
-      const candidate=info.prepared||info.candidate;
-      const detail=document.createElement("p");detail.className="tl-muted";detail.textContent=info.prepared?"Prepared revision "+candidate.draftRevision+" · read-only, not approved or shown to students.":info.canPrepare?"Review the school draft before preparing it for the next session. Monitoring stays off.":result.session.open?"No draft was prepared before this session opened.":"No saved school draft is available. Prepare one in School Profile.";preparation.append(detail);
+      const candidate=info.candidate||info.prepared;
+      const detail=document.createElement("p");detail.className="tl-muted";detail.textContent=info.canPrepare?(info.prepared?"Review the replacement notice. The earlier preparation stays in history.":"Review the school notice before preparing the next session.")+" Monitoring stays off.":info.prepared?"Prepared revision "+info.prepared.draftRevision+(info.prepared.approvedNotice?" · approved informational notice":" · teacher-only draft or withdrawn approval"):"No saved notice was prepared. Monitoring is off.";preparation.append(detail);
       if(candidate){
         const notice=document.createElement("p");notice.className="tl-muted";notice.style.whiteSpace="pre-wrap";notice.style.overflowWrap="anywhere";notice.textContent=candidate.notice;preparation.append(notice);
+        const approval=document.createElement("p");approval.className="tl-muted";approval.textContent=candidate.approvedNotice?"Approved for informational display only.":"Unapproved draft — not visible to students.";preparation.append(approval);
         const retention=document.createElement("p");retention.className="tl-muted";retention.textContent="Proposed retention: "+candidate.retentionDays+" days · not enforced.";preparation.append(retention);
       }
       if(info.canPrepare&&candidate){
-        const prepare=actionButton("Prepare draft for next session",async()=>{
+        const prepare=actionButton(info.prepared?"Correct preparation":"Prepare notice for next session",async()=>{
           if(pendingWrite||prepare.disabled||!row.isConnected)return;
           prepare.disabled=true;check.disabled=true;pendingWrite=true;
           try{
             const saved=await performScoped(scopedAssessmentApi,"exam_integrity_prepare_notice",{
               taskId:task.taskId,offeringId:task.offeringId,examRole:"teacher",expectedSessionEpoch:info.targetEpoch,
-              expectedAssessmentRevision:info.assessmentRevision,expectedDraftRevision:candidate.draftRevision
+              expectedAssessmentRevision:info.assessmentRevision,expectedDraftRevision:candidate.draftRevision,expectedPreparationRevision:info.preparationRevision
             });
-            if(row.isConnected&&saved?.session?.taskId===task.taskId&&saved.session.offeringId===task.offeringId&&saved.monitoringActive===false&&saved.preparation?.prepared){renderPreparation(saved);readiness.textContent="Notice draft prepared. Monitoring remains off.";}
+            if(row.isConnected&&saved?.session?.taskId===task.taskId&&saved.session.offeringId===task.offeringId&&saved.monitoringActive===false&&saved.preparation?.prepared){renderPreparation(saved);readiness.textContent="Notice preparation saved. Monitoring remains off.";}
             else if(row.isConnected)readiness.textContent="Preparation could not be confirmed. Refresh readiness.";
           }catch(error){if(row.isConnected)readiness.textContent=(error?.message||"Draft not prepared.")+" Refresh readiness before retrying.";}
           finally{pendingWrite=false;check.disabled=false;prepare.disabled=false;}

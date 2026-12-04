@@ -1,7 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261120";
-import {createExamPolicyDraftEditor} from "./exam-policy-draft-editor.mjs?v=20261204-1";
+import {createExamPolicyDraftEditor} from "./exam-policy-draft-editor.mjs?v=20261204-notice2";
 
 const el=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolProfile");
@@ -22,7 +22,7 @@ function scoped(action,details={}){
 }
 const examEditor=createExamPolicyDraftEditor({
   panel:el("sp-exam-policy"),form:el("sp-exam-policy-form"),
-  status:el("sp-exam-policy-status"),reload:el("sp-exam-policy-reload"),
+  status:el("sp-exam-policy-status"),reload:el("sp-exam-policy-reload"),approve:el("sp-exam-notice-approve"),withdraw:el("sp-exam-notice-withdraw"),
   call:async(action,details={})=>{
     const lease=picker.scope.lease();
     const result=(await examApi({schoolId:lease.schoolId,action,...details})).data;

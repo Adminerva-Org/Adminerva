@@ -375,5 +375,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261204-exam-preparation1");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261204-exam-notice2");
 }

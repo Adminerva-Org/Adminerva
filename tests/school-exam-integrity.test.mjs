@@ -17,7 +17,7 @@ function fixture(){
   [prefix+"course_offerings/"+offeringId,{schoolId,status:"active"}],
   [prefix+"assessments/"+taskId,{schoolId,offeringId,ownerUid:teacher,published:true,lifecycle:"active",submissionSource:"studio",manualOpenRequired:true,manualSessionEpoch:3,manualAccessState:"open"}]
  ]);
- const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size}),runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
+ const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size}),runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),set:(path,row)=>rows.set(path,row),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
  const service=createExamIntegrityStatusService({db,serverTimestamp:()=>123});
  return {rows,call:(examRole="student",actor=uid,extra={})=>service({ctx:{schoolId,uid:actor,platformOverride:true},input:{taskId,offeringId,examRole,...extra}})};
 }
@@ -100,4 +100,33 @@ test("stale epoch and deployment revision prevent preparation",async()=>{
  const input={action:"exam_integrity_prepare_notice",expectedSessionEpoch:4,expectedAssessmentRevision:5,expectedDraftRevision:1};
  for(const change of [{expectedSessionEpoch:3},{expectedAssessmentRevision:4},{enabled:true}])await assert.rejects(call("teacher",teacher,{...input,...change}),{code:"failed-precondition"});
  assert.equal([...rows.keys()].some(p=>p.includes("exam_integrity_preparations/")),false);
+});
+
+test("approved notice correction preserves history and displays only during its exact open session",async()=>{
+ const {rows,call}=fixture();
+ const task=rows.get(prefix+"assessments/"+taskId);
+ task.manualAccessState="closed";task.revision=5;
+ const draft={schoolId,status:"draft",enabled:false,revision:1,notice:"First draft",retentionDays:7};
+ rows.set(prefix+"exam_integrity_config/policy_draft",draft);
+ const input={action:"exam_integrity_prepare_notice",expectedSessionEpoch:4,expectedAssessmentRevision:5,expectedDraftRevision:1,expectedPreparationRevision:0};
+ await call("teacher",teacher,input);
+ const approved={schoolId,status:"approved_notice",enabled:false,informationalOnly:true,draftRevision:2,notice:"Approved instructions",retentionDays:7};
+ rows.set(prefix+"exam_integrity_config/approved_notice",approved);
+ Object.assign(draft,{revision:2,notice:approved.notice});
+ const check=await call("teacher",teacher);
+ assert.equal(check.preparation.canPrepare,true);
+ assert.equal(check.preparation.candidate.approvedNotice,true);
+ await assert.rejects(call("teacher",teacher,{...input,expectedDraftRevision:2}),{code:"failed-precondition"});
+ const corrected=await call("teacher",teacher,{...input,expectedDraftRevision:2,expectedPreparationRevision:1});
+ assert.equal(corrected.preparation.prepared.approvedNotice,true);
+ const path=prefix+"exam_integrity_preparations/"+taskId+"/sessions/4";
+ assert.equal(rows.get(path+"/revisions/1").notice,"First draft");
+ assert.equal((await call()).notice,undefined);
+ task.manualAccessState="open";task.manualSessionEpoch=4;
+ const status=await call();
+ assert.deepEqual(status.notice,{text:"Approved instructions",draftRevision:2,sessionEpoch:4,informationalOnly:true});
+ assert.equal(status.monitoringActive,false);
+ await assert.rejects(call("teacher",teacher,{...input,expectedDraftRevision:2,expectedPreparationRevision:2}),{code:"failed-precondition"});
+ approved.status="withdrawn_notice";
+ assert.equal((await call()).notice,undefined);
 });

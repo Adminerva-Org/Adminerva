@@ -52,28 +52,50 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     monitoringActive:false,companionAvailable:false,studioBlocked:false,
     reason:open?"policy-not-enabled":"no-open-exam"
    };
-   if(role!=="teacher")return result;
-   // Draft notice snapshots are for teachers only; never publish unapproved text to students.
+   const approvalRef=db.doc(prefix+"exam_integrity_config/approved_notice");
+   // Student-facing notices are informational only and are not consent or monitoring permission.
+   if(role==="student"){
+    if(!open)return result;
+    const [preparedSnap,approvalSnap]=await Promise.all([
+     tx.get(db.doc(prefix+"exam_integrity_preparations/"+taskId+"/sessions/"+sessionEpoch)),tx.get(approvalRef)
+    ]);
+    const prepared=preparedSnap.exists?preparedSnap.data():null;
+    const approval=approvalSnap.exists?approvalSnap.data():null;
+    if(prepared?.status==="prepared_notice"&&prepared.schoolId===schoolId&&prepared.offeringId===offeringId&&prepared.taskId===taskId&&prepared.sessionEpoch===sessionEpoch&&prepared.enabled===false&&validNotice(prepared)&&matchesApproval(approval,schoolId,prepared.draftRevision,prepared))
+     result.notice={text:prepared.notice,draftRevision:prepared.draftRevision,sessionEpoch,informationalOnly:true};
+    return result;
+   }
    const targetEpoch=open?sessionEpoch:sessionEpoch+1;
    if(!Number.isSafeInteger(targetEpoch)||targetEpoch<1)throw new TenantAccessError("failed-precondition","Invalid examination session epoch.");
    const assessmentRevision=data.revision||1;
    const draftRef=db.doc(prefix+"exam_integrity_config/policy_draft");
-   const snapshotRef=db.doc(prefix+"exam_integrity_preparations/"+taskId+"/sessions/"+targetEpoch);
-   const [draftSnap,frozenSnap]=await Promise.all([tx.get(draftRef),tx.get(snapshotRef)]);
+   const snapshotPath=prefix+"exam_integrity_preparations/"+taskId+"/sessions/"+targetEpoch;
+   const snapshotRef=db.doc(snapshotPath);
+   const [draftSnap,frozenSnap,approvalSnap]=await Promise.all([tx.get(draftRef),tx.get(snapshotRef),tx.get(approvalRef)]);
    const draft=draftSnap.exists?draftSnap.data():null;
    const frozen=frozenSnap.exists?frozenSnap.data():null;
+   const approval=approvalSnap.exists?approvalSnap.data():null;
    const validDraft=draft&&draft.schoolId===schoolId&&draft.status==="draft"&&draft.enabled===false&&Number.isSafeInteger(draft.revision)&&draft.revision>0&&validNotice(draft);
-   if(frozen&&(!validNotice(frozen)||frozen.schoolId!==schoolId||frozen.offeringId!==offeringId||frozen.taskId!==taskId||frozen.sessionEpoch!==targetEpoch||frozen.enabled!==false||frozen.status!=="prepared_draft"||!Number.isSafeInteger(frozen.draftRevision)||frozen.draftRevision<1))
+   if(frozen&&(!validNotice(frozen)||frozen.schoolId!==schoolId||frozen.offeringId!==offeringId||frozen.taskId!==taskId||frozen.sessionEpoch!==targetEpoch||frozen.enabled!==false||!["prepared_draft","prepared_notice"].includes(frozen.status)||!Number.isSafeInteger(frozen.draftRevision)||frozen.draftRevision<1||(frozen.preparationRevision!==undefined&&(!Number.isSafeInteger(frozen.preparationRevision)||frozen.preparationRevision<1))))
     throw new TenantAccessError("failed-precondition","The prepared draft requires reconciliation.");
-   const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision}:null;
-   const preparation={targetEpoch,assessmentRevision,prepared:view(frozen),candidate:!open&&!frozen&&validDraft?view(draft):null,canPrepare:!open&&!frozen&&Boolean(validDraft)};
+   const preparationRevision=frozen?(frozen.preparationRevision||1):0;
+   const approved=Boolean(validDraft&&matchesApproval(approval,schoolId,draft.revision,draft));
+   const nextStatus=approved?"prepared_notice":"prepared_draft";
+   const changed=!frozen||validDraft&&(frozen.draftRevision!==draft.revision||frozen.status!==nextStatus);
+   const canPrepare=!open&&Boolean(validDraft&&changed);
+   const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision,
+     approvedNotice:matchesApproval(approval,schoolId,row.draftRevision||row.revision,row)&&(row===draft||row.status==="prepared_notice")}:null;
+   const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
    if(!prepare)return {...result,preparation};
-   if(open||frozen||!validDraft||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||input.enabled!==undefined&&input.enabled!==false)
-    throw new TenantAccessError("failed-precondition","The examination or school policy draft changed, or this session already has a prepared draft. Refresh readiness.");
-   const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:"prepared_draft",enabled:false,preparedByUid:uid,preparedAt:serverTimestamp()};
-   tx.create(snapshotRef,row);
-   tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,actorUid:uid,action:"exam_notice_draft_prepared",sessionEpoch:targetEpoch,draftRevision:draft.revision,createdAt:serverTimestamp()});
-   return {...result,preparation:{...preparation,prepared:view(row),candidate:null,canPrepare:false}};
+   if(!canPrepare||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||(input.expectedPreparationRevision??0)!==preparationRevision||input.enabled!==undefined&&input.enabled!==false)
+    throw new TenantAccessError("failed-precondition","The examination or school notice changed. Refresh readiness before preparing or correcting the notice.");
+   const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:nextStatus,enabled:false,preparationRevision:preparationRevision+1,preparedByUid:uid,preparedAt:serverTimestamp()};
+   if(frozen){
+    tx.create(db.doc(snapshotPath+"/revisions/"+preparationRevision),{...frozen,preparationRevision,supersededAt:serverTimestamp()});
+    tx.set(snapshotRef,row);
+   }else tx.create(snapshotRef,row);
+   tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,actorUid:uid,action:frozen?"exam_notice_preparation_corrected":"exam_notice_draft_prepared",sessionEpoch:targetEpoch,draftRevision:draft.revision,preparationRevision:row.preparationRevision,createdAt:serverTimestamp()});
+   return {...result,preparation:{...preparation,preparationRevision:row.preparationRevision,prepared:view(row),candidate:null,canPrepare:false}};
   });
  };
 }
@@ -88,16 +110,19 @@ function validateExamPolicyDraft(input){
  return {notice,retentionDays:input.retentionDays,status:"draft",enabled:false};
 }
 function validNotice(row){try{validateExamPolicyDraft(row);return true;}catch{return false;}}
+function matchesApproval(approval,schoolId,revision,row){
+ return Boolean(approval&&approval.schoolId===schoolId&&approval.status==="approved_notice"&&approval.enabled===false&&approval.informationalOnly===true&&Number.isSafeInteger(revision)&&revision>0&&approval.draftRevision===revision&&approval.notice===row.notice&&approval.retentionDays===row.retentionDays&&validNotice(approval));
+}
 function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-admin/firestore").FieldValue.serverTimestamp()}){
  return async ({ctx,input})=>{
   const {schoolId,uid}=ctx,prefix="schools/"+schoolId+"/";
-  if(!["exam_policy_draft_get","exam_policy_draft_save"].includes(input.action))
+  if(!["exam_policy_draft_get","exam_policy_draft_save","exam_policy_notice_approve","exam_policy_notice_withdraw"].includes(input.action))
    throw new TenantAccessError("invalid-argument","Unsupported policy action.");
-  const saving=input.action==="exam_policy_draft_save";
-  const ref=db.doc(prefix+"exam_integrity_config/policy_draft");
+  const saving=input.action==="exam_policy_draft_save",approving=input.action==="exam_policy_notice_approve",withdrawing=input.action==="exam_policy_notice_withdraw";
+  const ref=db.doc(prefix+"exam_integrity_config/policy_draft"),approvalRef=db.doc(prefix+"exam_integrity_config/approved_notice");
   return db.runTransaction(async tx=>{
-   const [school,member,current]=await Promise.all([
-    tx.get(db.doc("platform_schools/"+schoolId)),tx.get(db.doc(prefix+"memberships/"+uid)),tx.get(ref)
+   const [school,member,current,approved]=await Promise.all([
+    tx.get(db.doc("platform_schools/"+schoolId)),tx.get(db.doc(prefix+"memberships/"+uid)),tx.get(ref),tx.get(approvalRef)
    ]);
    if(!exists(school,row=>["active","pilot"].includes(row.state))||
       !exists(member,row=>activeSchoolRecord(row,schoolId)&&Array.isArray(row.roles)&&row.roles.includes("school_admin")))deny();
@@ -106,8 +131,30 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
       !Number.isSafeInteger(previous.revision)||previous.revision<1))
     throw new TenantAccessError("failed-precondition","The policy draft requires administrative reconciliation.");
    const revision=previous?.revision||0;
+   let approval=approved.exists?approved.data():null;
+   if(approval&&(approval.schoolId!==schoolId||!["approved_notice","withdrawn_notice"].includes(approval.status)||approval.enabled!==false||approval.informationalOnly!==true||!Number.isSafeInteger(approval.draftRevision)||approval.draftRevision<1||!validNotice(approval)))
+    throw new TenantAccessError("failed-precondition","The notice approval requires reconciliation.");
    const view=row=>({schoolId,revision:row?.revision||0,notice:row?.notice||"",
-     retentionDays:row?.retentionDays||7,status:"draft",enabled:false,monitoringActive:false});
+     retentionDays:row?.retentionDays||7,status:"draft",enabled:false,monitoringActive:false,
+     approvedRevision:approval?.status==="approved_notice"?approval.draftRevision:0,
+     lastApprovedRevision:approval?.draftRevision||0});
+   if(approving||withdrawing){
+    if(input.confirmInformationalOnly!==true||input.enabled!==undefined&&input.enabled!==false||
+       input.expectedRevision!==revision||input.expectedApprovedRevision!==(approval?.draftRevision||0))
+     throw new TenantAccessError("failed-precondition","Refresh the current draft and confirm that this is informational only.");
+    if(approving){
+     if(!previous||!validNotice(previous)||revision<=(approval?.draftRevision||0))
+      throw new TenantAccessError("failed-precondition","Save a new draft revision before approving its notice.");
+     approval={schoolId,draftRevision:revision,notice:previous.notice,retentionDays:previous.retentionDays,status:"approved_notice",enabled:false,informationalOnly:true,approvedByUid:uid,approvedAt:serverTimestamp()};
+     tx.create(db.doc(prefix+"exam_integrity_config/approved_notice/revisions/"+revision),approval);
+    }else{
+     if(approval?.status!=="approved_notice")throw new TenantAccessError("failed-precondition","No current approved notice to withdraw.");
+     approval={...approval,status:"withdrawn_notice",withdrawnByUid:uid,withdrawnAt:serverTimestamp()};
+    }
+    tx.set(approvalRef,approval);
+    tx.create(db.collection(prefix+"directory_audit").doc(),{schoolId,actorUid:uid,action:approving?"exam_informational_notice_approved":"exam_informational_notice_withdrawn",revision:approval.draftRevision,createdAt:serverTimestamp()});
+    return view(previous);
+   }
    if(!saving)return view(previous);
    if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==revision)
     throw new TenantAccessError("failed-precondition","The policy draft changed. Reload before saving.");

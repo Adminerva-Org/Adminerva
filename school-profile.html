@@ -120,8 +120,8 @@
     </section>
   </section>
   <details id="sp-exam-policy" class="sp-card" hidden>
-    <summary class="font-extrabold cursor-pointer">Examination integrity policy <span class="sp-muted">· Draft only</span></summary>
-    <p class="sp-muted mt-2">Prepare a school notice and proposed retention. This cannot enable observation, recording or Companion. No student information is collected.</p>
+    <summary class="font-extrabold cursor-pointer">Examination integrity policy <span class="sp-muted">· Monitoring off</span></summary>
+    <p class="sp-muted mt-2">Prepare a school notice and proposed retention. Approval permits display of informational text only; it does not approve observation, recording, consent or Companion. Do not describe monitoring as active. No student activity is collected.</p>
     <form id="sp-exam-policy-form" class="grid gap-3 mt-3">
       <label class="text-sm font-bold">Proposed examination notice
         <textarea name="notice" class="sp-input mt-1" maxlength="2000" required disabled></textarea>
@@ -130,6 +130,7 @@
         <input name="retentionDays" class="sp-input mt-1" type="number" min="1" max="30" step="1" value="7" required disabled>
       </label>
       <div class="flex flex-wrap gap-2"><button class="sp-btn primary" type="submit" disabled>Save draft</button><button id="sp-exam-policy-reload" class="sp-btn" type="button">Reload draft</button></div>
+      <div class="flex flex-wrap gap-2"><button id="sp-exam-notice-approve" class="sp-btn" type="button" disabled>Approve saved notice for display</button><button id="sp-exam-notice-withdraw" class="sp-btn" type="button" disabled>Withdraw approved notice</button></div>
       <p id="sp-exam-policy-status" class="sp-muted" role="status" aria-live="polite">Open to load the draft.</p>
     </form>
   </details>
@@ -178,7 +179,7 @@
 <script src="js/core/adminerva-loader.js?v=2295e29c12ed"></script>
 <script defer src="js/core/adminerva-nav.js?v=2295e29c12ed"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=2295e29c12ed"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261204-exam-policy1"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261204-exam-notice2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>
