@@ -35,7 +35,12 @@ const Timestamp={fromMillis:ms=>({epochMillis:ms})};
 const users=new Map([["student-uid",{uid:"student-uid",email:"student@example.edu",emailVerified:true,disabled:false}]]);
 const auth={
  async getUser(uid){return users.get(uid)||{uid,disabled:true};},
- async createCustomToken(uid){return "private-custom-token-for-"+uid;}
+ async createCustomToken(uid,claims){
+  assert.equal(claims?.adminerva_native_handoff,1);
+  assert.ok(["desktop","android","ios"].includes(claims?.adminerva_native_kind));
+  assert.deepEqual(Object.keys(claims).sort(),["adminerva_native_handoff","adminerva_native_kind"]);
+  return "private-custom-token-for-"+uid;
+ }
 };
 let now=1700000000000;
 const clock=()=>now;
@@ -220,4 +225,10 @@ test("mobile pilot reuses canonical identity, challenge and one-use exchange, wi
  allowed=true;
  assert.deepEqual(await h(request(p,"redeem",{verifier:p.verifier})),{state:"authorized",uid:"student-uid",customToken:"private-custom-token-for-student-uid"});
  assert.deepEqual(await h(request(p,"redeem",{verifier:p.verifier})),{state:"unavailable"});
+});
+
+test("native provenance claims originate from the redeemed handoff and are not account-wide permissions",()=>{
+ const source=readFileSync(new URL("../functions/native-client-handoff.js",import.meta.url),"utf8");
+ assert.match(source,/auth\.createCustomToken\(outcome,\{adminerva_native_handoff:1,adminerva_native_kind:row\.clientKind\}\)/);
+ assert.doesNotMatch(source,/setCustomUserClaims/);
 });

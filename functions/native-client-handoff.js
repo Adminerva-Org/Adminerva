@@ -175,7 +175,9 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    return person.uid;
   });
   if(!outcome)return {state:"unavailable"};
-  const customToken=await auth.createCustomToken(outcome);
+  // Token-scoped provenance of the server-approved handoff, not device attestation,
+  // school membership, or an examination/monitoring permission. Never set account-wide claims.
+  const customToken=await auth.createCustomToken(outcome,{adminerva_native_handoff:1,adminerva_native_kind:row.clientKind});
   return {state:"authorized",uid:outcome,customToken};
  };
 }
