@@ -53,6 +53,8 @@ jobs:
               scope=school_academics
             elif [[ "$changes" == "functions/school-enrollment.js" ]]; then
               scope=school_enrollment
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-academics.js functions/school-attendance.js)" ]]; then
+              scope=advisory_attendance
             elif [[ "$changes" == "$(printf '%s\n' functions/pilot-studio-research.js functions/platform-operations.js functions/school-academics.js functions/school-schedules.js functions/teacher-blueprints.js)" ]]; then
               scope=routine_actions
             fi
@@ -115,6 +117,9 @@ jobs:
       - name: Deploy canonical enrollment only
         if: steps.deploy_scope.outputs.scope == 'school_enrollment'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolEnrollment --non-interactive
+      - name: Deploy advisory and attendance only
+        if: steps.deploy_scope.outputs.scope == 'advisory_attendance'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAcademics,functions:schoolAttendance --non-interactive
       - name: Deploy routine workflow changes
         if: steps.deploy_scope.outputs.scope == 'routine_actions'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:schoolAcademics,functions:schoolSchedules,functions:teacherBlueprints --non-interactive

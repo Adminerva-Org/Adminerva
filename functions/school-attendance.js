@@ -6,7 +6,7 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
-const {checkId,rowKey}=require("./school-academics.js");
+const {checkId,rowKey,resolveAdvisoryRoster}=require("./school-academics.js");
 
 const STATUSES=new Set(["unmarked","present","late","absent","excused"]);
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -24,7 +24,7 @@ function dayId(yearId,sectionId,date){
 }
 function cleanEntries(raw,allowed){
  if(!Array.isArray(raw)||raw.length>220)deny("invalid-argument","Attendance entries exceed the supported section size.");
- const seen=new Set(),out={};
+ const seen=new Set(),out=Object.create(null);
  for(const item of raw){
   const personId=checkId(String(item?.personId||""),"Student person ID",128);
   if(seen.has(personId))deny("invalid-argument","A student appears more than once in this attendance save.");
@@ -36,6 +36,24 @@ function cleanEntries(raw,allowed){
   out[personId]={status,note};
  }
  return out;
+}
+function savedRosterChanged(stored,students){
+ const ids=new Set(students.map(row=>row.personId)),saved=Object.keys(stored);
+ return saved.length!==ids.size||saved.some(id=>!ids.has(id));
+}
+function savedAttendanceRows(data,currentStudents,peopleById=new Map()){
+ const stored=data.entries||{},snapshot=data.rosterSnapshot||{},current=new Map(currentStudents.map(row=>[row.personId,row]));
+ return Object.keys(stored).map(personId=>{
+  const identity=Object.hasOwn(snapshot,personId)?snapshot[personId]:current.get(personId)||peopleById.get(personId)||{};
+  return {personId,name:short(identity.name,140)||"Student (historical identity unavailable)",studentNumber:short(identity.studentNumber,80),
+   status:STATUSES.has(stored[personId]?.status)?stored[personId].status:"unmarked",note:short(stored[personId]?.note,240)};
+ }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+}
+function assertRosterForSave(allowed,latestIds,entries,prior){
+ if(!latestIds.size||latestIds.size!==allowed.size||[...allowed].some(id=>!latestIds.has(id))||Object.keys(entries).length!==latestIds.size)
+  deny("failed-precondition","The official roster changed or attendance is incomplete. Reload the day before saving.");
+ if(prior?.entries&&(Object.keys(prior.entries).length!==latestIds.size||Object.keys(prior.entries).some(id=>!latestIds.has(id))))
+  deny("failed-precondition","This saved day includes students no longer on the current roster. Historical attendance is preserved; roster reconciliation is required before editing.");
 }
 function createSchoolAttendanceService({db}){
  return async request=>{
@@ -53,45 +71,56 @@ function createSchoolAttendanceService({db}){
    ]);
    if(adviserSnap.size===501||daySnap.size===501)
     deny("resource-exhausted","Attendance oversight requires pagination for this school.");
-   const advisers=adviserSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
-    doc.data().sectionId&&doc.data().yearId&&doc.data().teacherUid);
-   const sectionIds=[...new Set(advisers.map(doc=>doc.data().sectionId))],
-    yearIds=[...new Set(advisers.map(doc=>doc.data().yearId))],
-    teacherUids=[...new Set(advisers.map(doc=>doc.data().teacherUid))];
+   const key=(yearId,sectionId)=>JSON.stringify([yearId,sectionId]),groups=new Map();
+   const validId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
+   function group(row){
+    const id=key(row.yearId,row.sectionId);
+    if(!groups.has(id))groups.set(id,{yearId:row.yearId,sectionId:row.sectionId,advisers:[],day:null});
+    return groups.get(id);
+   }
+   for(const doc of adviserSnap.docs){
+    const row=doc.data();
+    if(row.schoolId===ctx.schoolId&&validId(row.sectionId)&&validId(row.yearId)&&validId(row.teacherUid))
+     group(row).advisers.push({id:doc.id,...row});
+   }
+   for(const doc of daySnap.docs){
+    const row=doc.data();
+    if(row.schoolId!==ctx.schoolId||row.status!=="active"||row.date!==date||!validId(row.sectionId)||!validId(row.yearId))continue;
+    if(doc.id!==dayId(row.yearId,row.sectionId,date))deny("failed-precondition","An inconsistent attendance day key requires institutional review.");
+    group(row).day=row;
+   }
+   const sectionIds=[...new Set([...groups.values()].map(row=>row.sectionId))],
+    yearIds=[...new Set([...groups.values()].map(row=>row.yearId))],
+    teacherUids=[...new Set([...groups.values()].flatMap(row=>row.advisers.map(a=>a.teacherUid)))];
    const [sections,years,members]=await Promise.all([
     Promise.all(sectionIds.map(id=>db.doc(prefix+"sections/"+id).get())),
     Promise.all(yearIds.map(id=>db.doc(prefix+"academic_years/"+id).get())),
     Promise.all(teacherUids.map(id=>db.doc(prefix+"memberships/"+id).get()))
    ]);
-   const sectionNames=new Map(sections.map((doc,index)=>[sectionIds[index],
-    doc.exists&&doc.data().schoolId===ctx.schoolId?String(doc.data().name||sectionIds[index]):sectionIds[index]])),
-    yearData=new Map(years.map((doc,index)=>[yearIds[index],doc.exists&&doc.data().schoolId===ctx.schoolId?doc.data():null])),
-    teacherNames=new Map(members.map((doc,index)=>[teacherUids[index],
-     doc.exists&&doc.data().schoolId===ctx.schoolId?String(doc.data().displayName||("Teacher "+teacherUids[index].slice(0,8))):"Teacher "+teacherUids[index].slice(0,8)])),
-    days=new Map(daySnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status==="active")
-     .map(doc=>[[doc.data().yearId,doc.data().sectionId].join("::"),doc.data()]));
+   const sameSchool=doc=>doc.exists&&doc.data().schoolId===ctx.schoolId?doc.data():null;
+   const sectionData=new Map(sections.map((doc,index)=>[sectionIds[index],sameSchool(doc)])),
+    yearData=new Map(years.map((doc,index)=>[yearIds[index],sameSchool(doc)])),
+    memberData=new Map(members.map((doc,index)=>[teacherUids[index],sameSchool(doc)]));
    const rows=[];
-   for(const adviser of advisers){
-    const data=adviser.data(),year=yearData.get(data.yearId);
-    if(!year)continue;
-    const start=String(year.startDate||""),end=String(year.endDate||"");
-    if(start&&date<start||end&&date>end)continue;
-    const day=days.get([data.yearId,data.sectionId].join("::"))||null,
-     counts={present:0,late:0,absent:0,excused:0,unmarked:0};
-    if(day?.entries&&typeof day.entries==="object")
-     for(const value of Object.values(day.entries)){
-      const state=STATUSES.has(value?.status)?value.status:"unmarked";counts[state]++;
-     }
-    rows.push({
-     advisoryId:adviser.id,sectionId:data.sectionId,sectionName:sectionNames.get(data.sectionId)||data.sectionId,
-     yearId:data.yearId,yearName:String(year.name||data.yearId),
-     teacherUid:data.teacherUid,teacherName:teacherNames.get(data.teacherUid)||"Teacher",
-     submitted:Boolean(day),revision:day?Number(day.revision)||1:0,counts,
-     updatedAt:day?.updatedAt?.toMillis?.()||null,updatedByUid:day?.updatedByUid||null
+   for(const group of groups.values()){
+    const {sectionId,yearId,advisers,day}=group,year=yearData.get(yearId),section=sectionData.get(sectionId);
+    const eligible=year?.status==="active"&&section?.status==="active"&&(!year.startDate||date>=year.startDate)&&(!year.endDate||date<=year.endDate);
+    const current=advisers.filter(row=>{
+     const member=memberData.get(row.teacherUid);
+     return member?.status==="active"&&Array.isArray(member.roles)&&member.roles.includes("teacher");
     });
+    if(!day&&(!eligible||!advisers.length))continue;
+    const assignmentConflict=advisers.length!==1||current.length!==1;
+    const validEntries=Boolean(day&&day.entries&&typeof day.entries==="object"&&!Array.isArray(day.entries)&&Object.keys(day.entries).length<=220);
+    const counts={present:0,late:0,absent:0,excused:0,unmarked:0};
+    if(validEntries)for(const value of Object.values(day.entries))counts[STATUSES.has(value?.status)?value.status:"unmarked"]++;
+    rows.push({sectionId,sectionName:String(section?.name||sectionId),yearId,yearName:String(year?.name||yearId),
+     teacherName:current.length===1&&!assignmentConflict?String(memberData.get(current[0].teacherUid)?.displayName||"Assigned adviser"):advisers.length>1?"Conflicting adviser assignments":"No verified current adviser",
+     assignmentConflict,historicalOnly:!eligible||!advisers.length,submitted:Boolean(day),dataUnavailable:Boolean(day&&!validEntries),
+     revision:day?Number(day.revision)||1:0,counts:day&&!validEntries?null:counts,updatedAt:day?.updatedAt?.toMillis?.()||null});
    }
    rows.sort((a,b)=>a.sectionName.localeCompare(b.sectionName)||a.yearName.localeCompare(b.yearName));
-   return {schoolId:ctx.schoolId,date,sections:rows};
+   return {schoolId:ctx.schoolId,date,sections:rows,coverage:"current_advisory_assignments_and_saved_days"};
   }
 
   const sectionId=checkId(String(input.sectionId||""),"Section ID"),
@@ -117,68 +146,79 @@ function createSchoolAttendanceService({db}){
    return {section:section.data(),year:year.data()};
   }
 
-  async function roster(){
-   const [registrationSnap,enrollmentSnap]=await Promise.all([
-    db.collection(prefix+"student_registrations").where("sectionId","==",sectionId).limit(201).get(),
-    db.collection(prefix+"enrollments").where("sectionId","==",sectionId).limit(501).get()
-   ]);
-   if(registrationSnap.size===201||enrollmentSnap.size===501)
-    deny("resource-exhausted","This advisory roster requires pagination before attendance can be saved.");
-   const registrations=registrationSnap.docs.filter(doc=>{
-    const row=doc.data();return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId;
-   });
-   const regByPerson=new Map(registrations.map(doc=>[doc.data().personId,doc.data()]));
-   const fallback=new Set(enrollmentSnap.docs.filter(doc=>{
-    const row=doc.data();return row.schoolId===ctx.schoolId&&row.status==="active"&&row.yearId===yearId;
-   }).map(doc=>doc.data().personId).filter(Boolean));
-   const ids=regByPerson.size?[...regByPerson.keys()]:[...fallback];
-   if(ids.length>200)deny("resource-exhausted","This advisory roster exceeds 200 students.");
-   const people=await Promise.all(ids.map(id=>db.doc(prefix+"people/"+checkId(id,"Person ID",128)).get()));
-   return people.map((person,index)=>{
-    const personId=ids[index],reg=regByPerson.get(personId)||{},data=person.exists?person.data():null;
-    return {
-     personId,name:data&&data.schoolId===ctx.schoolId?String(data.displayName||reg.displayName||"Student"):String(reg.displayName||"Student"),
-     studentNumber:String(reg.studentNumber||"")
-    };
-   }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+  async function roster(tx=null){
+   return resolveAdvisoryRoster({db,schoolId:ctx.schoolId,sectionId,yearId,enrollmentMode:ctx.enrollmentMode,tx});
   }
-
-  const scope=await authority(),students=await roster();
   if(input.action==="section_day"){
-   const day=await dayRef.get(),data=day.exists&&day.data().schoolId===ctx.schoolId?day.data():null,
-    stored=data&&data.entries&&typeof data.entries==="object"?data.entries:{};
+   const day=await dayRef.get(),data=day.exists?day.data():null;
+   if(data&&(data.schoolId!==ctx.schoolId||data.sectionId!==sectionId||data.yearId!==yearId||data.date!==date||data.status!=="active"))
+    deny("permission-denied","Attendance record ownership changed.");
+   if(data&&(!data.entries||typeof data.entries!=="object"||Array.isArray(data.entries)||Object.keys(data.entries).length>220))deny("failed-precondition","Saved attendance data requires institutional review.");
+   let scope,historicalOnly=false;
+   if(admin&&data){
+    const [section,year]=await Promise.all([sectionRef.get(),yearRef.get()]);
+    const sectionData=section.exists&&section.data().schoolId===ctx.schoolId?section.data():{},yearData=year.exists&&year.data().schoolId===ctx.schoolId?year.data():{};
+    scope={section:sectionData,year:yearData};
+    historicalOnly=sectionData.status!=="active"||yearData.status!=="active"||Boolean(yearData.startDate&&date<yearData.startDate||yearData.endDate&&date>yearData.endDate);
+   }else scope=await authority();
+   let students=[],rosterUnavailable=historicalOnly;
+   if(!historicalOnly)try{students=await roster();}catch(error){if(!data)throw error;rosterUnavailable=true;}
+   const stored=data?data.entries:{};
+   const historicalPeople=new Map();
+   if(data){
+    const ids=Object.keys(stored).filter(id=>!Object.hasOwn(data.rosterSnapshot||{},id)&&!students.some(row=>row.personId===id));
+    if(ids.length>220)deny("resource-exhausted","Saved attendance roster exceeds the supported size.");
+    const people=await Promise.all(ids.map(id=>db.doc(prefix+"people/"+checkId(id,"Person ID",128)).get()));
+    for(const person of people)if(person.exists&&person.data().schoolId===ctx.schoolId&&person.data().kind==="student")
+     historicalPeople.set(person.id,{name:person.data().displayName,studentNumber:person.data().studentNumber});
+   }
    return {
     schoolId:ctx.schoolId,sectionId,sectionName:String(scope.section.name||sectionId),
     yearId,yearName:String(scope.year.name||yearId),date,revision:data?Number(data.revision)||1:0,
-    students:students.map(student=>({
+    students:data?savedAttendanceRows(data,students,historicalPeople):students.map(student=>({
      ...student,status:STATUSES.has(stored[student.personId]?.status)?stored[student.personId].status:"unmarked",
      note:short(stored[student.personId]?.note,240)
     })),
+    rosterChanged:Boolean(data&&(rosterUnavailable||savedRosterChanged(stored,students))),rosterUnavailable,
+    rosterBasis:data?"saved_entries":"current_active_placement",
     updatedAt:data?.updatedAt?.toMillis?.()||null,updatedByUid:data?.updatedByUid||null
    };
   }
 
   if(input.action==="save_section_day"){
+   await authority();
    const expected=Number(input.expectedRevision);
    if(!Number.isInteger(expected)||expected<0)deny("invalid-argument","Current attendance revision is required.");
-   const allowed=new Set(students.map(row=>row.personId)),entries=cleanEntries(input.entries,allowed);
+   const students=await roster(),allowed=new Set(students.map(row=>row.personId)),entries=cleanEntries(input.entries,allowed);
    const auditRef=db.collection(prefix+"attendance_audit").doc();let result;
    await db.runTransaction(async tx=>{
     // Re-check institutional and adviser authority inside the write transaction.
-    const [section,year,current]=await Promise.all([tx.get(sectionRef),tx.get(yearRef),tx.get(dayRef)]);
+    const [section,year,current,school,member]=await Promise.all([tx.get(sectionRef),tx.get(yearRef),tx.get(dayRef),tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid))]);
+    if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||
+       (ctx.enrollmentMode==="canonical")!==(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
+      deny("failed-precondition","School enrollment context changed before attendance was saved.");
+    if(!ctx.platformOverride&&(!member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||!Array.isArray(member.data().roles)||!member.data().roles.includes(admin?"school_admin":"teacher")))
+      deny("permission-denied","Your school attendance authority changed before saving.");
     if(!section.exists||section.data().schoolId!==ctx.schoolId||section.data().status!=="active"||
        !year.exists||year.data().schoolId!==ctx.schoolId||year.data().status!=="active")
      deny("failed-precondition","The advisory section or school year changed before attendance was saved.");
     if(!admin){
      const adviser=await tx.get(db.doc(prefix+"section_advisers/"+rowKey(yearId,sectionId,ctx.uid)));
      if(!adviser.exists||adviser.data().schoolId!==ctx.schoolId||adviser.data().status!=="active"||
-        adviser.data().teacherUid!==ctx.uid)
+        adviser.data().teacherUid!==ctx.uid||adviser.data().sectionId!==sectionId||adviser.data().yearId!==yearId)
       deny("permission-denied","Your adviser assignment changed before attendance was saved.");
     }
+    const latest=await roster(tx),latestIds=new Set(latest.map(row=>row.personId));
+    const start=String(year.data().startDate||""),end=String(year.data().endDate||"");
+    if(start&&date<start||end&&date>end)deny("failed-precondition","Attendance date is outside this academic year.");
     const prior=current.exists?current.data():null,revision=prior?Number(prior.revision)||1:0;
+    if(prior&&(prior.schoolId!==ctx.schoolId||prior.sectionId!==sectionId||prior.yearId!==yearId||prior.date!==date||prior.status!=="active"))deny("permission-denied","Attendance record ownership or status changed.");
+    if(prior&&(!prior.entries||typeof prior.entries!=="object"||Array.isArray(prior.entries)))deny("failed-precondition","Saved attendance data requires institutional review.");
+    assertRosterForSave(allowed,latestIds,entries,prior);
     if(revision!==expected)deny("failed-precondition","A newer attendance revision exists. Reload the day before saving.");
     const now=FieldValue.serverTimestamp(),nextRevision=revision+1;
-    const values={schoolId:ctx.schoolId,sectionId,yearId,date,entries,revision:nextRevision,
+    const rosterSnapshot=Object.fromEntries(latest.map(row=>[row.personId,{name:short(row.name,140),studentNumber:short(row.studentNumber,80)}]));
+    const values={schoolId:ctx.schoolId,sectionId,yearId,date,entries,rosterSnapshot:prior?.rosterSnapshot||rosterSnapshot,rosterBasis:prior?.rosterBasis||"current_active_placement",revision:nextRevision,
      updatedByUid:ctx.uid,updatedAt:now,status:"active"};
     if(current.exists){
      if(prior.schoolId!==ctx.schoolId||prior.sectionId!==sectionId||prior.yearId!==yearId||prior.date!==date)
@@ -187,7 +227,7 @@ function createSchoolAttendanceService({db}){
      tx.update(dayRef,values);
     }else tx.create(dayRef,{...values,createdByUid:ctx.uid,createdAt:now});
     const counts={present:0,late:0,absent:0,excused:0,unmarked:0};
-    for(const student of students){
+    for(const student of latest){
      const state=entries[student.personId]?.status||"unmarked";counts[state]++;
     }
     tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,action:"advisory_attendance_saved",
@@ -200,4 +240,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={createSchoolAttendanceService};
+module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged};
