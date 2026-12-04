@@ -179,6 +179,7 @@
               <label>Academic year<select class="pa-field" name="yearId" required></select></label>
               <label>Academic period<select class="pa-field" name="termId" required></select></label>
               <label>Section<select class="pa-field" name="sectionId" required></select></label>
+              <label id="pa-detail-placement-reason-wrap" hidden>Reason for section move<input name="moveReason" class="pa-field" minlength="12" maxlength="140" placeholder="Explain the placement change"></label>
               <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
               <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
               <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
@@ -493,7 +494,7 @@
 <script defer src="js/core/adminerva-nav.js?v=4f1fda64ac2f"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=4f1fda64ac2f"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=4f1fda64ac2f"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261204-atomic-move1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

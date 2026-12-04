@@ -100,7 +100,7 @@ const picker=createTenantSchoolPicker({
   onBeforeChange:async()=>{
     if(pendingWrite)throw new Error("Finish saving before switching schools.");
     schoolReady=false;++peopleRun;peopleReloadQueued=false;clearTimeout(peopleSearchTimer);clearTimeout(recoverySearchTimer);++recoverySearchRun;recoveryPreview=null;recoveryCanonicalPersonId=null;++workloadRun;++rosterRun;++inviteRun;++staffSearchRun;++detailRun;++academicRun;++membershipRun;workload=null;resetWorkload();
-    linkedStaffById=new Map();legacyPlacementReview=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
+    linkedStaffById=new Map();legacyPlacementReview=null;directoryPlacementCatalog=null;workspace.hidden=true;list.replaceChildren();get("pa-invitation-result").replaceChildren();get("pa-class-roster").replaceChildren();get("pa-membership-list").replaceChildren();get("pa-invite-person").replaceChildren();get("pa-suspension-dialog").close?.();get("pa-person-dialog").close?.();get("pa-person-detail-dialog").close?.();get("pa-academic-lifecycle-dialog").close?.();accessChange=null;personChange=null;lifecycleChange=null;currentRosterOfferingId=null;after=null;importRows=[];importDigest=null;importPreview=null;importCommitted=false;schoolPrograms=[];schoolTerms=[];schoolSections=[];schoolOfferings=[];get("pa-import-results").replaceChildren();get("pa-import-summary").textContent="No file previewed.";get("pa-import-status").textContent="Choose a CSV with up to 200 people.";get("pa-import-file").value="";get("pa-import-preview").disabled=true;get("pa-import-commit").disabled=true;resetImportCourseMapping();
     get("pa-reconcile-results")?.replaceChildren();for(const id of ["pa-reconcile-integrity","pa-reconcile-attention","pa-reconcile-review","pa-reconcile-total"]){if(get(id))get(id).textContent="—";}if(get("pa-reconcile-status"))get("pa-reconcile-status").textContent="Loading school relationship checks…";
     get("pa-more").hidden=true;
   },
@@ -1319,10 +1319,11 @@ async function openPersonDetail(person){
     placementCard.hidden=p.kind!=="student"||standardEnrollmentMode;
     legacyPlacementReview=null;
     if(!placementCard.hidden){
+      directoryPlacementCatalog=null;
       await loadPlacementCatalog();
       if(!dialog.open||run!==detailRun)return;
       const placementForm=get("pa-detail-placement-form");
-      placementForm.elements.personId.value=p.personId;
+      placementForm.reset();placementForm.elements.personId.value=p.personId;
       get("pa-detail-placement-status").textContent="";
       try{
         legacyPlacementReview=await performAcademic("review_student_section_placement",{personId:p.personId});
@@ -1550,6 +1551,20 @@ async function loadPlacementCatalog(){
   };
   return directoryPlacementCatalog;
 }
+function reviewedMove(yearId,termId){
+  const catalog=directoryPlacementCatalog,review=legacyPlacementReview;
+  if(!catalog||!review||review.unavailable||review.activeRegistrations?.length)return null;
+  const active=(review.activeLegacyEnrollments||[]).filter(row=>row.yearId===yearId&&row.termId===termId);
+  if(!active.length)return null;
+  const byId=new Map(catalog.offerings.map(row=>[row.offeringId,row]));
+  if(active.some(row=>!byId.has(row.offeringId)||row.registrationId||byId.get(row.offeringId).sectionId!==row.sectionId))return null;
+  const source=active.filter(row=>byId.get(row.offeringId).rosterMode!=="selective");
+  const sectionIds=new Set(source.map(row=>row.sectionId));
+  if(!source.length||sectionIds.size!==1)return null;
+  const sourceSection=catalog.sections.find(row=>row.id===source[0].sectionId);
+  if(!sourceSection?.gradeLevel)return null;
+  return {source,sourceSection};
+}
 function renderDetailPlacementState(){
   const box=get("pa-detail-current-placement"),summary=get("pa-detail-current-placement-summary"),
     endButton=get("pa-detail-placement-end"),endReason=get("pa-detail-placement-end-reason"),
@@ -1579,39 +1594,44 @@ function renderDetailPlacementState(){
   summary.textContent=legacy.length+" active pre-canonical class enrollment"+(legacy.length===1?"":"s")+
     (sectionNames.length?" · "+sectionNames.join(", "):"")+
     (registrationLinked?" · linked registration history requires registrar review":"");
-  endButton.hidden=false;endButton.disabled=registrationLinked;
-  endReason.parentElement.hidden=false;
+  endButton.hidden=true;endReason.parentElement.hidden=true;
   get("pa-detail-placement-preview").textContent=registrationLinked
     ?"This placement is linked to registration history. Open Enrollment & Registration instead of changing it here."
-    :"End the current placement before assigning the student to another section.";
+    :"Choose the current academic period and a different section to move the student.";
+  const periods=new Map(legacy.filter(row=>row.yearId&&row.termId).map(row=>[row.yearId+"|"+row.termId,row]));
+  if(periods.size===1){const row=[...periods.values()][0];form.elements.yearId.value=row.yearId;form.elements.termId.value=row.termId;}
 }
 function updateDetailPlacementPicker(stage="year"){
   const catalog=directoryPlacementCatalog,form=get("pa-detail-placement-form");
   if(!catalog)return;
   const select=(control,rows,label)=>{
-    const previous=control.value;
-    control.replaceChildren(new Option(label,""));
+    const previous=control.value;control.replaceChildren(new Option(label,""));
     for(const row of rows)control.add(new Option(row.name,row.id));
     if(rows.some(row=>row.id===previous))control.value=previous;
   };
-  if(stage==="year")select(form.elements.yearId,catalog.years,"Choose academic year");
-  if(stage!=="section"){
-    select(form.elements.termId,catalog.terms.filter(row=>row.yearId===form.elements.yearId.value),"Choose academic period");
-    const term=catalog.terms.find(row=>row.id===form.elements.termId.value);
-    select(form.elements.sectionId,catalog.sections.filter(row=>!term||row.programId===term.programId),"Choose section");
+  const legacy=legacyPlacementReview?.activeLegacyEnrollments||[],moving=legacy.length>0;
+  const official=Boolean(legacyPlacementReview?.activeRegistrations?.length);
+  if(stage==="year"){
+    select(form.elements.yearId,catalog.years.filter(row=>!moving||legacy.some(item=>item.yearId===row.id)),"Choose academic year");
+    if(moving&&form.elements.yearId.options.length===2)form.elements.yearId.selectedIndex=1;
   }
-  const {yearId,termId,sectionId}=form.elements;
-  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value),
-    activeLegacy=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),
-    placementUnavailable=Boolean(legacyPlacementReview?.unavailable);
-  get("pa-detail-placement-preview").textContent=placementUnavailable
-    ?"Current placement could not be verified. Refresh the student before changing placement."
-    :activeLegacy
-      ?"End the current placement before assigning the student to another section."
-    :offerings.length
-      ?offerings.length+" active subject offering(s) will be added to the student's class roster."
-      :"Choose a section with active subjects in the selected academic year and period.";
-  form.querySelector('button[type="submit"]').disabled=placementUnavailable||activeLegacy||!offerings.length;
+  if(stage!=="section"){
+    select(form.elements.termId,catalog.terms.filter(row=>row.yearId===form.elements.yearId.value&&(!moving||legacy.some(item=>item.yearId===row.yearId&&item.termId===row.id))),"Choose academic period");
+    if(moving&&form.elements.termId.options.length===2)form.elements.termId.selectedIndex=1;
+    const term=catalog.terms.find(row=>row.id===form.elements.termId.value),review=reviewedMove(form.elements.yearId.value,form.elements.termId.value);
+    select(form.elements.sectionId,catalog.sections.filter(row=>term&&row.programId===term.programId&&(!moving||review&&row.id!==review.sourceSection.id&&String(row.gradeLevel)===String(review.sourceSection.gradeLevel))),"Choose section");
+  }
+  const {yearId,termId,sectionId}=form.elements,review=reviewedMove(yearId.value,termId.value);
+  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&row.rosterMode!=="selective");
+  const unavailable=Boolean(legacyPlacementReview?.unavailable)||official;
+  const ready=!unavailable&&Boolean(offerings.length)&&(!moving||Boolean(review));
+  const reasonWrap=get("pa-detail-placement-reason-wrap"),reason=form.elements.moveReason;
+  reasonWrap.hidden=!moving;reason.required=moving;reason.disabled=!moving;
+  get("pa-detail-placement-preview").textContent=unavailable?"Current placement could not be verified or is official. Review before changing placement.":
+    moving&&!review?"Choose a reviewed period with one unambiguous automatic section placement.":
+    offerings.length?(moving?review.source.length+" old class enrollment(s) will end only if all "+offerings.length+" destination classes are assigned. Selective classes and history are preserved.":offerings.length+" active subject offering(s) will be added."):
+    "Choose a section with active non-selective subjects in the selected academic year and period.";
+  const button=form.querySelector('button[type="submit"]');button.textContent=moving?"Move to section":"Assign section";button.disabled=!ready;
 }
 get("pa-detail-placement-end")?.addEventListener("click",()=>{
   if(pendingWrite||!legacyPlacementReview?.person?.personId)return;
@@ -1649,19 +1669,26 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   const form=event.currentTarget,d=new FormData(form);
   const data={...Object.fromEntries(["personId","yearId","termId","sectionId"].map(name=>[name,String(d.get(name)||"").trim()])),reason:"Official section placement assigned"};
   if(!form.reportValidity()||pendingWrite)return;
-  if(!confirm("Assign this existing student to the selected section and enroll the matching active subjects?"))return;
+  const moving=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),review=reviewedMove(data.yearId,data.termId);
+  if(moving){
+    if(!review||review.sourceSection.id===data.sectionId)return;
+    data.sourceSectionId=review.sourceSection.id;data.enrollments=review.source.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:row.expectedRevision}));
+    data.targetOfferingIds=directoryPlacementCatalog.offerings.filter(row=>row.yearId===data.yearId&&row.termId===data.termId&&row.sectionId===data.sectionId&&row.rosterMode!=="selective").map(row=>row.offeringId);
+    data.reason=String(d.get("moveReason")||"").trim();if(data.reason.length<12||!data.targetOfferingIds.length)return;
+  }
+  if(!confirm(moving?"Move the student and update the reviewed class enrollments together? Prior academic history is retained.":"Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');
   pendingWrite=true;button.disabled=true;
   get("pa-detail-placement-status").textContent="Saving section and subject enrollments…";
-  void performAcademic("enroll_student_section",data).then(async result=>{
-    get("pa-detail-placement-status").textContent="Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.";
+  void performAcademic(moving?"move_student_section_placement":"enroll_student_section",data).then(async result=>{
+    say(moving?"Moved · "+result.ended+" old class enrollments ended; "+result.created+" destination classes added.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.");
     ++detailRun;
     get("pa-person-detail-dialog").close();
     await Promise.allSettled([loadPeople(false),loadOverview()]);
     directoryPlacementCatalog=null;
   }).catch(error=>{
     get("pa-detail-placement-status").textContent=error?.message||"Section assignment failed.";
-  }).finally(()=>{pendingWrite=false;button.disabled=false;});
+  }).finally(()=>{pendingWrite=false;updateDetailPlacementPicker("section");});
 });
 get("pa-invitation-lifecycle-cancel").addEventListener("click",()=>{
   if(pendingWrite)return;invitationChange=null;get("pa-invitation-lifecycle-dialog").close();

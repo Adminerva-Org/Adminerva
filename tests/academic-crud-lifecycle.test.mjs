@@ -124,3 +124,30 @@ test("class restore clears current primary-teacher authority while preserving it
   assert.match(source,/status:"active",primaryTeacherUid:null/);
   assert.match(source,/previousPrimaryTeacherUid:typeof data\.primaryTeacherUid==="string"/);
 });
+
+test("atomic compatibility move preserves selective classes and earlier periods; rejects stale, conflicting or historic rows",()=>{
+  const {planCompatibilitySectionMove}=require("../functions/school-academics.js");
+  const doc=(id,row)=>({id,data:()=>row});
+  const scope={schoolId:"s1",personId:"p1",yearId:"y1",termId:"t1",programId:"pr1"};
+  const course=(id,sectionId,rosterMode="legacy",overrides={})=>doc(id,{...scope,sectionId,subjectId:id,status:"active",rosterMode,...overrides});
+  const enrollment=(id,offeringId,sectionId,overrides={})=>doc(id,{...scope,offeringId,sectionId,status:"active",revision:2,...overrides});
+  const source=enrollment("source","a","sec1"),selective=enrollment("elective","e","sec1"),old=enrollment("prior","old","sec1",{termId:"prior",status:"ended"});
+  const fixture={...scope,sourceSectionId:"sec1",sectionId:"sec2",enrollments:[source,selective,old],offerings:[course("a","sec1"),course("e","sec1","selective"),course("b","sec2","section"),course("c","sec2","selective")],expected:[{enrollmentId:"source",expectedRevision:2}]};
+  const result=planCompatibilitySectionMove(fixture);
+  assert.deepEqual(result.source.map(row=>row.id),["source"]);
+  assert.deepEqual(result.creates.map(row=>row.offering.id),["b"]);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,expected:[{enrollmentId:"source",expectedRevision:1}]}),/placement changed/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,enrollments:[source,selective,old,enrollment("historic","b","sec2",{status:"ended"})]}),/existing enrollment history/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,enrollments:[source,enrollment("wrong","a","sec1",{schoolId:"other"})]}),/ambiguous or official/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,enrollments:[source,enrollment("official","a","sec1",{registrationId:"registration"})]}),/ambiguous or official/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,offerings:[course("a","sec1"),course("e","sec1","selective"),course("c","sec2","selective")]}),/active non-selective classes/);
+});
+test("compatibility move revalidates destination and authorization before ending any reviewed row",()=>{
+  const source=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+  const move=source.slice(source.indexOf('if(input.action==="move_student_section_placement")'),source.indexOf('if(input.action==="enroll_student_section")'));
+  assert.match(move,/requireAdmin\(\)/);assert.match(move,/await checkWriteAuthority\(tx\)/);
+  assert.match(move,/ctx.enrollmentMode==="canonical"/);assert.match(move,/active official registration exists/i);
+  assert.ok(move.indexOf("const targetDocs=await")<move.indexOf("tx.update(doc.ref"));
+  assert.match(move,/destination classes changed after review/);assert.match(move,/tx.create\(auditRef,audit\("student_section_placement_moved"/);
+  assert.doesNotMatch(move,/tx.delete\(/);
+});
