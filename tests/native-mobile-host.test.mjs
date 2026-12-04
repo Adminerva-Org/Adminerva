@@ -286,6 +286,7 @@ test("mobile count-only badge sinks require confirmed workspace, exact UID and l
 });
 
 test("mobile native Companion status uses confirmed Studio only and keeps capture permission denied",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
  const java=read("MobileGrantBridge.java"),swift=read("MobileGrantBridge.swift");
  assert.match(java,/"companion-status"\.equals\(action\)/);
  assert.match(java,/inWorkspace && !atBootstrap && .*student-playground\.html/);
