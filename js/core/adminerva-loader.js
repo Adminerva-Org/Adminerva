@@ -116,7 +116,9 @@ const startLegacyLoaderBridge=()=>{
 };
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",startLegacyLoaderBridge,{once:true});else startLegacyLoaderBridge();
 
-const endPageLoading = window.beginLoading("Opening page…");
+// Authenticated workspaces already have the structural first-paint skeleton.
+// Do not show a second opening toast while their decorative assets finish.
+const endPageLoading = document.querySelector?.("body#pageBody.hidden") ? (()=>{}) : window.beginLoading("Opening page…");
 window.addEventListener("load", endPageLoading, {once:true});
 document.addEventListener("DOMContentLoaded", () => {
   if(!document.getElementById("adminerva-report-dialog-style")){
@@ -262,7 +264,7 @@ document.addEventListener("DOMContentLoaded", () => {
     skip.href = "#" + content.id; skip.textContent = "Skip to main content";
     document.body.prepend(skip);
   }
-  import("../help/page-help.mjs?v=998a21d2d890").then(module => module.mountHelp()).catch(() => {});
+  import("../help/page-help.mjs?v=2295e29c12ed").then(module => module.mountHelp()).catch(() => {});
   bindBugReporterLogic();
 });
 

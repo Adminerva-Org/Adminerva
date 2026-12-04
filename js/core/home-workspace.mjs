@@ -7,7 +7,7 @@ function mount(){
   const role=navigation?.dataset.verifiedRole,user=auth.currentUser;
   if(!main||!role||!user||mounted)return;mounted=true;
   if(role==="superadmin"){const title=document.getElementById("staffTitle");if(title)title.textContent="Your school workspace, organized.";}
-  const hero=main.querySelector(".av-home-hero");hero?.classList.add("av-home-entrance");
+  const hero=main.querySelector(".av-home-hero"); // Auth first paint already transitions to the verified workspace.
   // Students have a filterable tool gallery; teachers use the shared Ctrl/Cmd+K
   // finder rather than a search form that has no matching cards.
   const cards=[...main.querySelectorAll("a.av-home-task")];

@@ -14,7 +14,7 @@ const validSession=/^[a-f0-9-]{36}$/i.test(session);
 const validHost=location.protocol==='https:' && location.origin!=='https://adminerva-org.github.io';
 const encode=new TextEncoder();
 let parentOrigin=null,started=false,running=false,bridge=null;
-let library=null,runRoot=null,heartbeat=null;
+let library=null,runRoot=null,heartbeat=null,initialization=null;
 
 function send(type,data={}){
   if(parentOrigin)window.parent.postMessage({channel:CHANNEL,session,type,...data},parentOrigin);
@@ -80,16 +80,22 @@ async function removeTree(path){
   }
   await walk(await new File(path));
 }
+function initializeRuntime(){
+  if(!initialization)initialization=(async()=>{
+    if(typeof window.cheerpjInit!=='function')throw Error('CheerpJ loader unavailable.');
+    await window.cheerpjInit({version:17,status:'none',clipboardMode:'java'});
+    // No project files are written or executed during preparation.
+    // Console adapter and per-run directory are created only for an explicit Run.
+  })();
+  return initialization;
+}
 async function execute(files,entry){
   let completed=null,failed=null;
   heartbeat=setInterval(()=>send('heartbeat'),10000);
   try{
     const entries=validateRun(files,entry);
     status('loading','Loading CheerpJ 5 / Java 17…');
-    if(typeof window.cheerpjInit!=='function'){
-      throw Error('CheerpJ loader is unavailable. Check Internet access or the runtime host.');
-    }
-    await window.cheerpjInit({version:17,status:'none',clipboardMode:'java'});
+    await initializeRuntime();
     window.cheerpjCreateDisplay(-1,-1,document.getElementById('display'));
     bridge=createConsoleBridge(window,chunk=>send('output',{text:chunk}));
     runRoot='/files/adminerva_studio_'+session.replaceAll('-','');
@@ -139,7 +145,9 @@ if(!validSession||!validHost){
        data.channel!==CHANNEL||data.session!==session)return;
     if(data.type==='hello'&&!parentOrigin){
       parentOrigin=event.origin;
-      send('ready');
+      send('ready',{prepareSupported:true});
+    }else if(data.type==='prepare'&&parentOrigin===event.origin&&!started){
+      void initializeRuntime().then(()=>send('prepared'),fail);
     }else if(data.type==='run'&&parentOrigin===event.origin&&!started){
       started=true;
       void execute(data.files,data.entry);

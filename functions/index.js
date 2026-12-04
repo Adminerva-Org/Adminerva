@@ -7,6 +7,8 @@ const {getMessaging}=require("firebase-admin/messaging");
 const {getStorage}=require("firebase-admin/storage");
 const {onDocumentCreated,onDocumentUpdated,onDocumentWritten}=require("firebase-functions/v2/firestore");
 const {onSchedule}=require("firebase-functions/v2/scheduler");
+const {recordJob}=require("./platform-operations-insights.js");
+const {runMonitoring:runPlatformOperationsMonitoring}=require("./platform-operations-monitor.js");
 const {onCall,HttpsError}=require("firebase-functions/v2/https");
 const {setGlobalOptions}=require("firebase-functions/v2");
 setGlobalOptions({region:"asia-southeast1"});
@@ -254,8 +256,16 @@ const {createPlatformUserService}=require("./platform-users.js");
 exports.platformUsers=onCall(callOptions,safeCallable(createPlatformUserService({db,auth:getAuth()}),{diagnosticsService:"platformUsers"}));
 // Platform-only timeline reads; individual users may append bounded, code-free diagnostics.
 exports.platformAccountDiagnostics=onCall(callOptions,safeCallable(platformAccountDiagnostics.service));
+const {createPlatformOperationsService}=require("./platform-operations.js");
+exports.platformOperations=onCall(callOptions,safeCallable(createPlatformOperationsService({db,auth:getAuth(),diagnostics:platformAccountDiagnostics,FieldValue})));
 const {createPlatformAgency}=require("./platform-agency.js");
 exports.platformAgency=onCall(callOptions,safeCallable(createPlatformAgency({db,FieldValue})));
+const {createRuntimeLab}=require("./platform-runtime-lab.js");
+const runtimeLab=createRuntimeLab({db,resolveUser:uid=>getAuth().getUser(uid)});
+exports.platformRuntimeLab=onCall({...callOptions,maxInstances:1,timeoutSeconds:20},safeCallable(runtimeLab.service));
+exports.platformRuntimeLabRedeem=onCall({...callOptions,maxInstances:1,timeoutSeconds:20,cors:false},safeCallable(runtimeLab.redeem));
+const browserJavaRollout=require("./studio-browser-java-rollout.js").createStudioBrowserJavaRollout({db});
+exports.studioBrowserJavaRollout=onCall(callOptions,safeCallable(browserJavaRollout));
 const {createPlatformAgencyWorker}=require("./platform-agency-worker.js");
 // Capability-only, bounded one-shot endpoint; no Firebase Admin or provider credentials leave the backend.
 exports.platformAgencyWorker=onCall({...callOptions,maxInstances:1,concurrency:10,timeoutSeconds:20,cors:false},safeCallable(createPlatformAgencyWorker({db,FieldValue,resolveUser:uid=>getAuth().getUser(uid)})));
@@ -277,6 +287,8 @@ exports.schoolAnalytics=onCall(callOptions,safeCallable(createSchoolAnalyticsSer
 const {createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch}=require("./pilot-studio-research.js");
 exports.schoolPilotResearch=onCall(callOptions,safeCallable(createPilotStudioResearchService({db,FieldValue,Timestamp})));
 exports.platformPilotResearchOverview=onCall(callOptions,safeCallable(request=>platformPilotResearchOverview({db,request})));
+const {createSchoolResearchInvitationService}=require("./school-research-invitation.js");
+exports.schoolResearchInvitation=onCall({...callOptions,timeoutSeconds:50},safeCallable(createSchoolResearchInvitationService({db})));
 const {createSchoolPracticeAnalyticsService}=require("./school-practice-analytics.js");
 exports.schoolPracticeAnalytics=onCall(callOptions,safeCallable(createSchoolPracticeAnalyticsService({db})));
 const {createSchoolPracticePackService}=require("./school-practice-packs.js");
@@ -292,7 +304,7 @@ const schoolFileRetention=createSchoolFileRetentionJob({db,bucket:storageBucket,
 exports.schoolFileRetentionCleanup=onSchedule({
   schedule:"every 6 hours",timeZone:"Asia/Manila",region:"asia-southeast1",
   maxInstances:1,timeoutSeconds:300
-},schoolFileRetention);
+},event=>recordJob({db,name:"schoolFileRetentionCleanup",run:()=>schoolFileRetention(event)}));
 const {createSchoolPlanningService}=require("./school-planning.js");
 exports.schoolPlanning=onCall(callOptions,safeCallable(createSchoolPlanningService({db})));
 const {createSchoolPilotSandboxService}=require("./school-pilot-sandbox.js");
@@ -479,15 +491,16 @@ exports.practicePlatformLeaderboard=onCall(practiceOptions,async()=>{
   }
 });
 // Dedicated test-only observational data has independent, bounded retention.
+exports.platformOperationsMonitoring=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:180,maxInstances:1,concurrency:1,retryCount:0},async()=>runPlatformOperationsMonitoring({db,FieldValue,diagnostics:platformAccountDiagnostics}));
 exports.platformDiagnosticRetention=onSchedule({
   region:"asia-southeast1",schedule:"20 3 * * *",timeZone:"Etc/UTC",timeoutSeconds:300,maxInstances:1,concurrency:1,retryCount:0
-},async()=>platformAccountDiagnostics.cleanup());
-exports.pilotResearchRetention=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>cleanupPilotResearch({db,Timestamp}));
+},async()=>recordJob({db,name:"platformDiagnosticRetention",run:()=>platformAccountDiagnostics.cleanup()}));
+exports.pilotResearchRetention=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"pilotResearchRetention",run:()=>cleanupPilotResearch({db,Timestamp})}));
 const monitoring=createMonitoringService({db,Timestamp,FieldValue,resolveUsers:async uids=>(await getAuth().getUsers(uids.map(uid=>({uid})))).users});
-exports.monitoringMaintenance=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>{
-  if(!(await legacyMcsCompatibilityAllowed()))return;
+exports.monitoringMaintenance=onSchedule({region:"asia-southeast1",schedule:"every 60 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"monitoringMaintenance",run:async()=>{
+  if(!(await legacyMcsCompatibilityAllowed()))return "platform_job_skipped";
   return monitoring.runScheduled();
-});
+}}));
 exports.activityConsentChanged=onDocumentWritten({document:"activity_preferences/{ownerUid}",region:"asia-southeast1",maxInstances:1,concurrency:1,timeoutSeconds:120},async event=>{
   if(!(await legacyMcsCompatibilityAllowed()))return;
   return monitoring.applyConsentChange(event.params.ownerUid,event.data?.before.data()?.studentId);
@@ -890,4 +903,39 @@ exports.gradeCorrection=onDocumentUpdated("student_grades/{gradeId}",async event
     body:"Open Assessments to see the latest score and feedback.",
     sourceId:event.params.gradeId,target:"student-assessments.html"
   });
+});
+
+/** P0 Studio: authenticated same-Judge0 relay for browser transport failures.
+ * No academic record or source is stored here; existing exam/UI gates remain. */
+const {compilerPayload,runCompiler,CompilerRelayError}=require("./studio-compiler-relay.js");
+exports.schoolStudioCompilerRelay=onCall({...callOptions,maxInstances:6,concurrency:12,timeoutSeconds:50},async request=>{
+  let ctx;
+  try{ctx=await getSchoolContext({db,request,schoolId:request.data?.schoolId,roles:["student","teacher"]});}
+  catch(error){throw new HttpsError(["unauthenticated","invalid-argument","permission-denied"].includes(error.code)?error.code:"unavailable","Verified school access is required for fallback execution.");}
+  if(ctx.platformOverride)throw new HttpsError("permission-denied","Fallback execution requires a real school membership.");
+  let payload;
+  try{payload=compilerPayload(request.data?.payload);}
+  catch(error){throw new HttpsError(error.code||"invalid-argument",error.message);}
+  const {createHash,randomUUID}=require("node:crypto");
+  const key=createHash("sha256").update(JSON.stringify([ctx.schoolId,ctx.uid])).digest("hex");
+  const ref=db.doc("system_private/studio_compiler_relay_"+key),lease=randomUUID();
+  const now=Date.now();
+  await db.runTransaction(async tx=>{
+    const snap=await tx.get(ref),prior=snap.data()||{};
+    const recent=Array.isArray(prior.starts)?prior.starts.filter(t=>Number.isFinite(t)&&t>now-60000):[];
+    if(Number(prior.leaseUntil)>now)throw new HttpsError("resource-exhausted","A previous compiler request is still finishing. Retry Run shortly.");
+    if(recent.length>=10)throw new HttpsError("resource-exhausted","Compiler fallback limit reached. Retry Run shortly.");
+    tx.set(ref,{lease,leaseUntil:now+50000,starts:[...recent,now]});
+  });
+  try{return await runCompiler(payload);}
+  catch(error){
+    if(error instanceof CompilerRelayError)throw new HttpsError(error.code,error.message);
+    throw new HttpsError("unavailable","The compiler is temporarily unreachable. Retry Run shortly.");
+  }finally{
+    // A late completion must not unlock a newer lease. Expiry recovers failed cleanup.
+    try{await db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      if(snap.data()?.lease===lease)tx.update(ref,{leaseUntil:0});
+    });}catch{console.warn("Studio compiler lease cleanup unavailable");}
+  }
 });

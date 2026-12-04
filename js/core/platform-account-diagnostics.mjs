@@ -8,7 +8,7 @@ import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/fir
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const record=httpsCallable(getFunctions(app,"asia-southeast1"),"platformAccountDiagnostics");
 let activeUid="",sessionId="",enabled=false,eventsSent=0,epoch=0,pendingRunOperationId="";
-let pending=[],flushing=false;const MAX_DELAYED_EVENTS=20;
+let pending=[],flushing=false,flushTimer=null,blockedUntil=0,consecutiveThrottle=0;const MAX_DELAYED_EVENTS=20;
 let errors=new Map();
 const MAX_PAGE_EVENTS=90,MAX_PAGE_FAILURE_EVENTS=30;
 let failureEventsSent=0;
@@ -16,7 +16,7 @@ const ID=()=>crypto.randomUUID();
 let pageInstanceId="";
 const allowedRoutes=/(?:^\/$|^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,80}\.html$)/;
 const allowedCodes=/^[-a-zA-Z0-9_./]{1,64}$/;
-const release="v20261128-privacy-preferences"; // The emitter revision, not the full app release.
+const release="v20261202-diagnostic-backoff"; // The emitter revision, not the full app release.
 function environment(){
   // Convert the browser environment to coarse allowlisted categories; never
   // transmit a full user-agent string, fingerprint, IP address or screen size.
@@ -91,22 +91,55 @@ function beginProcess(name,metadata={}){
   return finish;
 }
 function queueDelayed(event){
-  if(pending.length<MAX_DELAYED_EVENTS)pending.push(event);
+  if(pending.length<MAX_DELAYED_EVENTS){pending.push(event);return;}
+  // Preserve limited error evidence over normal interaction events.
+  if(event.kind==="error"){
+    const index=pending.findIndex(item=>item.kind!=="error");
+    if(index>=0){pending.splice(index,1);pending.push(event);}
+  }
+}
+function throttleDelay(streak){
+  return Math.min(15*60000,60000*2**Math.min(4,Math.max(0,streak-1)));
+}
+function scheduleFlush(){
+  if(!enabled||!pending.length||navigator.onLine===false||flushTimer!==null||flushing)return;
+  const turn=epoch;
+  flushTimer=setTimeout(()=>{
+    if(turn!==epoch)return;
+    flushTimer=null;void flushPending();
+  },Math.max(0,blockedUntil-Date.now()));
 }
 async function flushPending(){
   if(flushing||!enabled||navigator.onLine===false||!pending.length)return;
-  flushing=true;const flushEpoch=epoch;
+  if(Date.now()<blockedUntil){scheduleFlush();return;}
+  flushing=true;const flushEpoch=epoch,uid=activeUid;
   try{
-    const batch=pending.splice(0,MAX_DELAYED_EVENTS);
-    for(let i=0;i<batch.length;i++){
-      if(!enabled||epoch!==flushEpoch)return;
-      if(navigator.onLine===false){
-        pending=batch.slice(i).concat(pending).slice(0,MAX_DELAYED_EVENTS);
+    while(pending.length&&enabled&&epoch===flushEpoch&&auth.currentUser?.uid===uid&&navigator.onLine!==false){
+      if(Date.now()<blockedUntil)break;
+      const event=pending.shift();
+      try{
+        const result=await record({action:"record",event});
+        if(epoch!==flushEpoch||auth.currentUser?.uid!==uid||!enabled)return;
+        if(result.data?.disabled===true){pauseCollection();return;}
+        consecutiveThrottle=0;
+      }catch(error){
+        if(epoch!==flushEpoch||auth.currentUser?.uid!==uid||!enabled)return;
+        const raw=String(error?.code||"");
+        if(/permission-denied|unauthenticated/.test(raw)){pauseCollection();return;}
+        if(/invalid-argument/.test(raw))continue;
+        // Drop a quota-rejected event; preserve future error slots and never
+        // hammer the endpoint. Transient failures keep the same event ID.
+        if(/resource-exhausted/.test(raw)){
+          consecutiveThrottle++;blockedUntil=Date.now()+throttleDelay(consecutiveThrottle);
+        }else{
+          queueDelayed(event);blockedUntil=Date.now()+30000;
+        }
         break;
       }
-      await send(batch[i],true);
     }
-  }finally{if(epoch===flushEpoch)flushing=false;}
+  }finally{
+    if(epoch===flushEpoch){flushing=false;scheduleFlush();}
+  }
 }
 function route(){
   const candidate=location.pathname||"/";
@@ -115,7 +148,7 @@ function route(){
 function moduleForRoute(){
   const path=route().toLowerCase();
   if(/login|register|auth/.test(path))return "auth";
-  if(/platform-logs/.test(path))return "platform";
+  if(/platform-logs|platform-operations/.test(path))return "platform";
   if(/studio|playground/.test(path))return "studio";
   if(/assessment|exam|quiz/.test(path))return "assessments";
   if(/classroom|subject|lesson/.test(path))return "classroom";
@@ -132,28 +165,10 @@ function code(value){
   const raw=String(value||"").replace(/^functions\//,"");
   return allowedCodes.test(raw)?raw:"";
 }
-async function send(event,replay=false){
-  if(!enabled||!activeUid||auth.currentUser?.uid!==activeUid||(!replay&&(event.kind==="error"?failureEventsSent>=MAX_PAGE_FAILURE_EVENTS:eventsSent>=MAX_PAGE_EVENTS)))return;
-  const uid=activeUid,turn=epoch;
-  if(!replay){if(event.kind==="error")failureEventsSent++;else eventsSent++;}
-  if(navigator.onLine===false){queueDelayed(event);return;}
-  for(let attempt=0;attempt<2;attempt++){
-    if(!enabled||auth.currentUser?.uid!==uid||turn!==epoch)return;
-    try{
-      const result=await record({action:"record",event});
-      if(turn!==epoch||auth.currentUser?.uid!==uid)return;
-      if(result.data?.disabled===true){pauseCollection();return;}
-      if(turn===epoch&&!flushing&&pending.length)void flushPending();
-      return;
-    }catch(error){
-      if(turn!==epoch||auth.currentUser?.uid!==uid)return;
-      const raw=String(error?.code||"");
-      if(/permission-denied|unauthenticated/.test(raw)){pauseCollection();return;}
-      if(/resource-exhausted|invalid-argument/.test(raw))return;
-      if(attempt===0)await new Promise(resolve=>setTimeout(resolve,600));
-      else queueDelayed(event);
-    }
-  }
+function send(event){
+  if(!enabled||!activeUid||auth.currentUser?.uid!==activeUid||(event.kind==="error"?failureEventsSent>=MAX_PAGE_FAILURE_EVENTS:eventsSent>=MAX_PAGE_EVENTS))return;
+  if(event.kind==="error")failureEventsSent++;else eventsSent++;
+  queueDelayed(event);scheduleFlush();
 }
 function emit(action,{kind="action",module=moduleForRoute(),state="info",errorCode="",operationId="",phase="",context={}}={}){
   if(!enabled||!activeUid||!sessionId||(kind==="error"?failureEventsSent>=MAX_PAGE_FAILURE_EVENTS:eventsSent>=MAX_PAGE_EVENTS))return;
@@ -183,9 +198,9 @@ function initializeSession(user){
   sessionId=id;
   if(fresh)emit("session_started",{kind:"session",state:"ok",phase:"observed"});
 }
-function pauseCollection(){enabled=false;pending=[];for(const p of processes.values())clearTimeout(p.timer);processes.clear();}
+function pauseCollection(){enabled=false;pending=[];clearTimeout(flushTimer);flushTimer=null;blockedUntil=0;consecutiveThrottle=0;for(const p of processes.values())clearTimeout(p.timer);processes.clear();}
 onAuthStateChanged(auth,async user=>{
-  epoch++;activeUid="";sessionId="";enabled=false;eventsSent=0;failureEventsSent=0;pendingRunOperationId="";pending=[];flushing=false;errors.clear();for(const p of processes.values())clearTimeout(p.timer);processes.clear();
+  epoch++;activeUid="";sessionId="";enabled=false;eventsSent=0;failureEventsSent=0;pendingRunOperationId="";pending=[];flushing=false;clearTimeout(flushTimer);flushTimer=null;blockedUntil=0;consecutiveThrottle=0;errors.clear();for(const p of processes.values())clearTimeout(p.timer);processes.clear();
   if(!user?.emailVerified)return;
   const turn=epoch;activeUid=user.uid;
   try{

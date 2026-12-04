@@ -1181,3 +1181,13 @@ test("native credential exchanges and request quotas remain server-only for ever
   await assertFails(deleteDoc(ref));
  }
 });
+
+
+test("operations incidents, audit and probe state are backend-only, including legacy administrators",async()=>{
+ const paths=[["platform_operations","latest_probe"],["platform_operations_incidents","incident"],["platform_operations_incidents","incident","history","change"],["platform_operations_audit","entry"]];
+ await env.withSecurityRulesDisabled(async ctx=>Promise.all(paths.map(parts=>setDoc(doc(ctx.firestore(),...parts),{state:"recorded"}))));
+ for(const database of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const parts of paths){
+   const target=doc(database,...parts);
+   await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
+ }
+});

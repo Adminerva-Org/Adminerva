@@ -786,8 +786,8 @@ get("pa-section-enrollment-form")?.addEventListener("submit",event=>{
   const form=event.currentTarget,d=new FormData(form);
   const personId=String(d.get("personId")||""),sectionId=String(d.get("sectionId")||""),
     yearId=String(d.get("yearId")||""),termId=String(d.get("termId")||""),
-    reason=String(d.get("reason")||"").trim();
-  if(!personId||!sectionId||!yearId||!termId||reason.length<12){say("Select a student and complete the section placement.");return;}
+    reason="Official section placement assigned";
+  if(!personId||!sectionId||!yearId||!termId){say("Select a student and complete the section placement.");return;}
   if(!confirm("Assign this existing student to the selected section and enroll all active subjects for the academic period?"))return;
   void submitAcademic(form,"enroll_student_section",{personId,sectionId,yearId,termId,reason},
     "Existing student assigned to section and matching active subjects. No new account was created.")
@@ -800,7 +800,7 @@ get("pa-bulk-enrollment-form").addEventListener("submit",event=>{
   event.preventDefault();const form=event.currentTarget;
   const personIds=[...form.elements.personIds.selectedOptions].map(option=>option.value);
   const offeringId=String(form.elements.offeringId.value||"");
-  const reason=String(form.elements.reason.value||"").trim();
+  const reason="Reviewed bulk student enrollment";
   if(!personIds.length){say("Select at least one student for bulk enrollment.");return;}
   if(!confirm("Enroll "+personIds.length+" selected student(s) into this course offering? Existing active enrollments will be skipped."))return;
   void submitAcademic(form,"bulk_enroll_students",{personIds,offeringId,reason},
@@ -812,7 +812,7 @@ get("pa-section-assignment-form")?.addEventListener("submit",event=>{
   const teacherUid=String(form.elements.teacherUid.value||""),
     sectionId=String(form.elements.sectionId.value||""),
     offeringIds=[...form.querySelectorAll('input[name="offeringIds"]:checked')].map(input=>input.value),
-    reason=String(form.elements.reason.value||"").trim();
+    reason="Official section teaching assignments";
   if(!teacherUid||!sectionId){say("Choose a verified teacher and section.");return;}
   if(!offeringIds.length){say("Select at least one class or subject offering in this section.");return;}
   if(!confirm("Assign this teacher to "+offeringIds.length+" selected class"+(offeringIds.length===1?"":"es")+" in the section? Existing active assignments will be skipped."))return;
@@ -827,7 +827,7 @@ get("pa-bulk-assignment-form").addEventListener("submit",event=>{
   event.preventDefault();const form=event.currentTarget;
   const teacherUids=[...form.elements.teacherUids.selectedOptions].map(option=>option.value);
   const offeringId=String(form.elements.offeringId.value||"");
-  const reason=String(form.elements.reason.value||"").trim();
+  const reason="Reviewed bulk teacher assignment";
   if(!teacherUids.length){say("Select at least one teacher for bulk assignment.");return;}
   if(!confirm("Assign "+teacherUids.length+" selected teacher(s) to this course offering? Existing active assignments will be skipped."))return;
   void submitAcademic(form,"bulk_assign_teachers",{teacherUids,offeringId,reason},
@@ -1642,7 +1642,7 @@ get("pa-detail-placement-form")?.elements.sectionId.addEventListener("change",()
 get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   event.preventDefault();
   const form=event.currentTarget,d=new FormData(form);
-  const data=Object.fromEntries(["personId","yearId","termId","sectionId","reason"].map(name=>[name,String(d.get(name)||"").trim()]));
+  const data={...Object.fromEntries(["personId","yearId","termId","sectionId"].map(name=>[name,String(d.get(name)||"").trim()])),reason:"Official section placement assigned"};
   if(!form.reportValidity()||pendingWrite)return;
   if(!confirm("Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');

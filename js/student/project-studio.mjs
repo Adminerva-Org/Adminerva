@@ -8,14 +8,15 @@ import {
   projectTemplateLabel,readCodeProjects,saveCodeProject,writeCodeProjects,normalizeProject
 } from "./code-projects.mjs?v=2.1.0";
 import {databaseSummary,executeAdminervaSql} from "./adminerva-db.mjs?v=3.0.0";
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261204-studio-continuity-1";
 import {verifyLegacyStudioRecovery} from "./studio-assessment-model.mjs?v=20261121-legacy-recovery";
 import {prepareProjectImport} from "./project-import.mjs?v=3.0.0";
 import {analyzeProjectEvidence,evidenceSnippet} from "./project-competency-evidence.mjs?v=2.1.0";
 import {
   archiveV4StudioProject,currentV4StudioSchool,listArchivedV4StudioProjects,listV4StudioProjects,listV4StudioAssignments,loadV4StudioProject,
-  getV4StudioSubmissionStatus,getV4StudioSubmittedRecovery,
+  getV4StudioSubmissionStatus,getV4StudioSubmittedRecovery,findV4StudioAssessmentProjects,
   syncV4StudioProject,rememberV4StudioRevision,restoreV4StudioProject,retryV4StudioSchool
-} from "./v4-studio-service.mjs?v=20261126-rejection-1";
+} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {describeStudioCloudSaveError,studioCloudRetryDelay,studioAssessmentSaveBlock,studioAssessmentBlockLabel,studioLegacyBackupAllowed} from "./studio-cloud-save-recovery.mjs?v=20261129-studio-p0-1";
 
 const el=id=>document.getElementById(id);
@@ -178,6 +179,18 @@ export function createProjectStudio({
   let activeContentBaseline=null;
   const cloudTimers=new Map(),cloudWrites=new Map(),deletedProjects=new Set(),cloudPending=new Map(),markerCache=new Map();
   const cloudRetryTimers=new Map(),cloudRetryAttempts=new Map();
+  // Verified school library summaries are not editable project snapshots.
+  // Keep them in memory only and load source through the existing open path.
+  let schoolLibrary=new Map();
+  const libraryPageSize=24;
+  let libraryVisible=libraryPageSize,libraryQuery="",libraryState=cloudEnabled?"idle":"local";
+  function setLibraryState(state){
+    libraryState=state;
+    const retry=el("studioLibraryRetry");
+    if(retry){retry.hidden=state!=="error";retry.disabled=state==="loading";}
+    const status=el("studioLibraryStatus");
+    if(status)status.textContent=state==="loading"?"Checking school cloud…":state==="error"?"Cloud unavailable or incomplete. Device drafts retained.":"";
+  }
   // Local-only lock observations. Never transmit a project ID.
   const cloudWriteObservations=new Map();
   function noteCloudWait(id){const observed=cloudWriteObservations.get(id);if(observed)observed.waitingRequests=Math.min(100,observed.waitingRequests+1);}
@@ -203,7 +216,9 @@ export function createProjectStudio({
     return true;
   }
   function quotaText(){
-    const count=readCodeProjects(projectStorage,uid).filter(item=>item.status!=="archived").length;
+    const local=readCodeProjects(projectStorage,uid).filter(item=>item.status!=="archived");
+    const localIds=new Set(local.map(item=>item.id));
+    const count=local.length+(auth.currentUser?.uid===uid?[...schoolLibrary.keys()].filter(id=>!localIds.has(id)&&!deletedProjects.has(id)).length:0);
     return Number.isFinite(policy.maxProjects)?count+" / "+policy.maxProjects+" local projects":count+" projects";
   }
 
@@ -217,6 +232,14 @@ export function createProjectStudio({
     },
     hasUnbackedActiveProject:()=>Boolean(activeProject&&unbackedProjectIds.has(activeProject.id)),
     flushCloudSaves,
+    confirmedSchoolRevision:projectId=>{
+      const marker=readMarker(projectId);
+      if(activeProject?.id!==projectId||auth.currentUser?.uid!==uid||
+         cloudPending.has(projectId)||cloudWrites.has(projectId)||marker.pending||
+         marker.kind!=="school"||!marker.schoolId||!Number.isInteger(marker.revision)||marker.revision<1)
+        return null;
+      return {schoolId:marker.schoolId,projectId,revision:marker.revision};
+    },
     hasPendingCloudSaves:()=>cloudEnabled&&
       (cloudPending.size>0||cloudWrites.size>0||unbackedProjectIds.size>0),
     recordRun,
@@ -570,11 +593,12 @@ export function createProjectStudio({
     if(!verified||contentKey(verified)!==contentKey(recovered))throw Error("Recovery backup could not be verified. The original draft was not replaced. Free device storage or export your work.");
     return recovered.id;
   }
-  async function resolveCloudProject(id,{local=null,shouldApply=()=>true}={}){
+  async function resolveCloudProject(id,{local=null,shouldApply=()=>true,schoolOnly=false,schoolDetail=null,expectedSchoolId=""}={}){
     local=local||findCodeProject(projectStorage,uid,id);
     if(!cloudEnabled)return local;
     if(auth.currentUser?.uid!==uid)throw Error("Sign in with your project account.");
     const school=await currentV4StudioSchool();
+    if(schoolOnly&&(!school||(expectedSchoolId&&school.schoolId!==expectedSchoolId)))throw Error("Reconnect your verified school before loading this project.");
     const priorMarker=readMarker(id);
     if((verifiedSchoolId&&school?.schoolId!==verifiedSchoolId)||
        (priorMarker.kind==="school"&&priorMarker.schoolId!==school?.schoolId))
@@ -582,7 +606,8 @@ export function createProjectStudio({
     let remote=null,base=null;
     if(school){
       try{
-        const detail=await loadV4StudioProject(id,{rememberRevision:false});
+        const detail=schoolDetail||await loadV4StudioProject(id,{rememberRevision:false});
+        if(schoolOnly&&!detail)throw Error("School project storage did not return a verified result.");
         if(detail){remote=v4ProjectToLocal(uid,detail);base={kind:"school",schoolId:school.schoolId,revision:detail.revision};}
       }catch(error){
         if(!String(error?.code||"").includes("not-found")){
@@ -594,7 +619,7 @@ export function createProjectStudio({
         }
       }
     }
-    if(!remote&&school?.compatibilityMode!=="v4_only"&&!scopeToken){
+    if(!remote&&!schoolOnly&&school?.compatibilityMode!=="v4_only"&&!scopeToken){
       const legacy=await getDocFromServer(doc(db,"student_code_projects",uid,"projects",id));
       if(legacy.exists()){
         const data=legacy.data();
@@ -638,6 +663,7 @@ export function createProjectStudio({
   async function mergeCloudProjects(){
     if(!cloudEnabled)return;
     if(merging)return merging;
+    setLibraryState("loading");
     merging=(async()=>{
       try{
         const school=await currentV4StudioSchool(),ids=new Set(),archivedIds=new Set(),summaries=new Map();
@@ -648,10 +674,14 @@ export function createProjectStudio({
         if(school){
           const [remote,archived]=await Promise.all([listV4StudioProjects(),listArchivedV4StudioProjects()]);
           if(!Array.isArray(remote)||!Array.isArray(archived))throw Error("School project listing unavailable.");
+          if(auth.currentUser?.uid!==uid)throw Error("Account changed while loading projects.");
+          schoolLibrary=new Map(remote.map(row=>[row.projectId,{...row,schoolId:school.schoolId}]));
           for(const row of remote){ids.add(row.projectId);summaries.set(row.projectId,{kind:"school",schoolId:school.schoolId,revision:row.revision});}
           for(const row of archived||[])archivedIds.add(row.projectId);
           const archiveButton=el("archivedCodeProjectsBtn");if(archiveButton)archiveButton.classList.toggle("hidden",!archived?.length);
         }
+        if(!school)schoolLibrary.clear();
+        if(!activeProject&&auth.currentUser?.uid===uid)renderProjectHome();
         if(school?.compatibilityMode!=="v4_only"&&!scopeToken){
           try{const snap=await getDocsFromServer(collection(db,"student_code_projects",uid,"projects"));
           for(const row of snap.docs){const data=row.data();if(data.ownerUid!==uid||data.status==="archived"||archivedIds.has(row.id)||ids.has(row.id))continue;ids.add(row.id);summaries.set(row.id,{kind:"legacy",updatedAt:data.updatedAt});}}catch(error){if(!school)throw error;incomplete=true;console.warn("Legacy cloud listing unavailable",error);}
@@ -659,6 +689,9 @@ export function createProjectStudio({
         for(const id of ids){
           if(!available(id))continue;
           const local=findCodeProject(projectStorage,uid,id),summary=summaries.get(id),marker=readMarker(id);
+          // Cloud-only school cards can open on demand. Cached or pending
+          // projects still follow full conflict-aware reconciliation.
+          if(summary?.kind==="school"&&!local&&!marker.pending&&!cloudPending.has(id))continue;
           const sameRevision=summary?.kind==="school"?marker.kind==="school"&&marker.schoolId===summary.schoolId&&marker.revision===summary.revision:summary?.kind==="legacy"&&marker.kind==="legacy"&&marker.updatedAt===summary.updatedAt;
           if(local&&!marker.pending&&!marker.requiresCloudReload&&sameRevision&&!(school&&summary.kind==="legacy"))continue;
           try{await resolveCloudProject(id,{local,shouldApply:()=>available(id)});}catch(error){incomplete=true;console.warn("Cloud project could not be loaded",id,error);}
@@ -672,8 +705,9 @@ export function createProjectStudio({
             try{const candidate=await resolveCloudProject(project.id,{local:project,shouldApply:()=>available(project.id)});if(candidate&&available(project.id)&&!readMarker(project.id).kind)scheduleCloudSave(candidate);}catch(error){incomplete=true;console.warn("Device draft retained",error);}
           }
         }
+        setLibraryState(incomplete?"error":"ready");
         if(!activeProject&&auth.currentUser?.uid===uid){renderProjectHome();setCloudStatus(incomplete?"Some cloud projects could not refresh · device drafts retained":cloudPending.size?"Cloud sync pending":"Cloud projects up to date",incomplete?"error":"info");}
-      }catch(error){console.warn("Studio cloud list unavailable:",error);if(!activeProject)setCloudStatus("Cloud unavailable · device drafts retained","error");}
+      }catch(error){schoolLibrary.clear();setLibraryState("error");console.warn("Studio cloud list unavailable:",error);if(!activeProject){renderProjectHome();setCloudStatus("Cloud unavailable · device drafts retained","error");}}
     })();
     try{await merging;}finally{merging=null;}
   }
@@ -743,6 +777,9 @@ export function createProjectStudio({
     if(initialized)return;
     initialized=true;
     el("newCodeProjectBtn")?.addEventListener("click",()=>openWizard());
+    el("studioLibrarySearch")?.addEventListener("input",event=>{libraryQuery=event.target.value.trim().toLowerCase();libraryVisible=libraryPageSize;renderProjectHome();});
+    el("studioLibraryMore")?.addEventListener("click",()=>{libraryVisible+=libraryPageSize;renderProjectHome();});
+    el("studioLibraryRetry")?.addEventListener("click",()=>void mergeCloudProjects());
     el("archivedCodeProjectsBtn")?.addEventListener("click",()=>void showArchivedSchoolProjects());
     el("refreshEarlierProjectsBtn")?.addEventListener("click",()=>void loadEarlierProjects());
     el("importCodeProjectBtn")?.addEventListener("click",()=>el("projectZipInput")?.click());
@@ -828,7 +865,7 @@ export function createProjectStudio({
     // Reuse the existing UID/school-scoped draft, marker and cloud queue;
     // never create an alternate recovery store or mark a queued write saved.
     const preserveBeforeLeave=()=>{
-      if(!activeProject)return;
+      if(!activeProject||!lifecycleAccountCurrent())return;
       try{flushDesignDraft();saveState(captureState());}
       catch(error){
         unbackedProjectIds.add(activeProject.id);
@@ -861,6 +898,7 @@ export function createProjectStudio({
     window.addEventListener("pagehide",checkpointLifecycle);
     window.addEventListener("pageshow",event=>{if(event.persisted)retryLifecycleSaves();});
     window.addEventListener("adminerva:before-signout",event=>{
+      if(!lifecycleAccountCurrent())return;
       preserveBeforeLeave();
       if(!unconfirmed())return;
       event.preventDefault();
@@ -868,6 +906,7 @@ export function createProjectStudio({
       void flushCloudSaves();
     });
     window.addEventListener("beforeunload",event=>{
+      if(!lifecycleAccountCurrent())return;
       preserveBeforeLeave();
       if(!unconfirmed())return;
       event.preventDefault();
@@ -997,10 +1036,24 @@ export function createProjectStudio({
     const projects=readCodeProjects(projectStorage,uid).filter(project=>project.status!=="archived");
     updateQuotaUI();
     list.replaceChildren();
-    if(!projects.length){
-      list.innerHTML='<div class="studio-empty-card"><strong>No projects yet</strong><p>Create a Java Console, Desktop, or Information System project to begin.</p></div>';
+    const localIds=new Set(projects.map(project=>project.id));
+    const remote=auth.currentUser?.uid===uid?[...schoolLibrary.values()].filter(row=>!localIds.has(row.projectId)&&!deletedProjects.has(row.projectId)):[];
+    const matches=(title,language)=>!libraryQuery||[title,language].some(value=>String(value||"").toLowerCase().includes(libraryQuery));
+    const matchedLocal=projects.filter(project=>matches(project.title,project.lang));
+    const matchedRemote=remote.filter(row=>matches(row.title,row.language));
+    const total=matchedLocal.length+matchedRemote.length;
+    const limit=el("studioLibraryMore")?libraryVisible:Infinity;
+    const visibleLocal=matchedLocal.slice(0,limit),visibleRemote=matchedRemote.slice(0,Math.max(0,limit-visibleLocal.length));
+    const count=el("studioLibraryCount"),more=el("studioLibraryMore");
+    if(count)count.textContent="Showing "+(visibleLocal.length+visibleRemote.length)+" of "+total+" projects";
+    if(more)more.hidden=total<=limit;
+    if(!total){
+      if(libraryQuery){list.innerHTML='<div class="studio-empty-card"><strong>No matching projects</strong><p>Try a different project name or language.</p></div>';}
+      else if(libraryState==="loading"||libraryState==="idle"&&cloudEnabled){list.innerHTML='<div class="studio-empty-card"><strong>Checking for projects</strong><p>Saved device projects will remain available.</p></div>';}
+      else if(libraryState==="error"){list.innerHTML='<div class="studio-empty-card"><strong>Cloud projects could not be checked</strong><p>Retry before creating a replacement for existing work.</p></div>';}
+      else list.innerHTML='<div class="studio-empty-card"><strong>No projects yet</strong><p>Create a Java Console, Desktop, or Information System project to begin.</p></div>';
     }else{
-      for(const project of projects){
+      for(const project of visibleLocal){
         const meta=projectTypeMeta(project),card=document.createElement("article");
         card.className="code-project-card";
         const size=Math.max(1,Math.ceil(projectSize(project)/1024));
@@ -1060,6 +1113,14 @@ export function createProjectStudio({
         list.append(card);
       }
     }
+    for(const row of visibleRemote){
+      const card=document.createElement("article");card.className="code-project-card";
+      card.innerHTML='<div class="code-project-icon" aria-hidden="true">☁</div><div class="code-project-card-body"><div class="code-project-card-top"><h3>'+escapeHtml(row.title||"Untitled project")+'</h3></div><p>'+escapeHtml(String(row.language||"Project"))+' · School cloud · Not downloaded</p><div class="code-project-card-actions"><button type="button" data-open>Open project</button></div></div>';
+      const open=card.querySelector("[data-open]");
+      open.addEventListener("click",async()=>{if(open.disabled)return;open.disabled=true;open.textContent="Opening…";
+        try{await openProjectById(row.projectId);}finally{open.disabled=false;open.textContent="Open project";}});
+      list.append(card);
+    }
     const legacy=el("legacyDraftProjectBtn");
     if(legacy)legacy.classList.toggle("hidden",!legacyDraftAvailable);
   }
@@ -1100,16 +1161,17 @@ export function createProjectStudio({
   async function submittedLegacyProject(assessmentId){
     const user=auth.currentUser;
     if(!user||user.uid!==uid||!user.emailVerified||!user.email)return null;
-    const profiles=await getDocsFromServer(query(
-      collection(db,"students"),where("email","==",user.email.toLowerCase()),limit(20)
-    ));
+    // The server-owned projection preserves exact legacy student IDs across account recovery.
+    const access=await ensureStudentAccessProjection();
+    if(auth.currentUser?.uid!==uid)throw Error("Student account changed during Studio recovery.");
+    const studentIds=[...new Set((access.studentIds||[]).filter(id=>typeof id==="string"&&id))];
     let matched=null;
-    for(const profile of profiles.docs){
-      const evidenceId=profile.id+"_"+assessmentId;
+    for(const studentId of studentIds){
+      const evidenceId=studentId+"_"+assessmentId;
       const headSnap=await getDocFromServer(doc(db,"studio_submissions",evidenceId));
       if(!headSnap.exists())continue;
       const head=headSnap.data();
-      if(head?.ownerUid!==uid||head?.studentId!==profile.id||
+      if(typeof head?.ownerUid!=="string"||!head.ownerUid||head?.studentId!==studentId||
          head?.assessmentId!==assessmentId||!Number.isInteger(head.revision)||
          head.revision<1||head.revision>30)
         throw Error("The historical submission cannot be verified for this student account.");
@@ -1120,7 +1182,7 @@ export function createProjectStudio({
       if(!versionSnap.exists())
         throw Error("Your submitted Studio revision exists, but its source copy is unavailable. No blank project was created.");
       matched=await verifyLegacyStudioRecovery(head,versionSnap.data(),{
-        uid,studentId:profile.id,assessmentId
+        uid:head.ownerUid,studentId,assessmentId
       });
     }
     if(auth.currentUser?.uid!==uid)throw Error("Student account changed during Studio recovery.");
@@ -1133,18 +1195,133 @@ export function createProjectStudio({
     return Boolean(template&&matchesTemplateStarter(project,template));
   }
 
+  async function recoverSchoolSubmittedProject(context,assessmentId,school,frozen,project){
+    if(!frozen?.found||typeof frozen.projectId!=="string"||!frozen.projectId||
+       !Array.isArray(frozen.files)||!frozen.files.length)
+      throw Error("Your previous submission exists, but its source could not be verified. No empty project was created. Contact your teacher to inspect the frozen submission.");
+    const bound=frozen.artifacts?.assessment;
+    if(bound?.provisionedBy==="assessment-launch"&&
+       ((bound.taskId||bound.assessmentId)!==assessmentId||
+        (bound.offeringId&&bound.offeringId!==context.offeringId)||
+        bound.assessmentOrigin==="legacy"))
+      throw Error("The submitted project belongs to another assessment. Recovery was stopped.");
+    const id=frozen.projectId;
+    if(auth.currentUser?.uid!==uid||(await currentV4StudioSchool())?.schoolId!==school.schoolId)
+      throw Error("Account or school changed before recovering the assessment.");
+    if(cloudWrites.has(id))await cloudWrites.get(id);
+    let local=cloudPending.get(id)||findCodeProject(projectStorage,uid,id)||(project?.id===id?project:null);
+    let existing=null;
+    try{
+      existing=await loadV4StudioProject(id,{rememberRevision:false});
+      if(!existing||existing.projectId!==id)throw Error("School storage did not verify the original project.");
+    }catch(error){
+      if(!String(error?.code||"").includes("not-found"))throw error;
+    }
+    if(auth.currentUser?.uid!==uid||(await currentV4StudioSchool())?.schoolId!==school.schoolId)
+      throw Error("Account or school changed before recovering the assessment.");
+    let selected=null;
+    if(existing){
+      // Use the normal conflict-aware resolver, not a direct cache replacement.
+      // This retains newer pending edits and verifies the exact cloud revision.
+      selected=await resolveCloudProject(id,{local,schoolOnly:true,schoolDetail:existing,expectedSchoolId:school.schoolId});
+      if(!selected)throw Error("The original project could not be opened. No new starter was created.");
+      if(!isUntouchedAssessmentStarter(selected))return {project:selected,recoveredVersion:0};
+    }else{
+      // A verified missing school record does not make a device draft disposable.
+      local=cloudPending.get(id)||local;
+      if(local&&!isUntouchedAssessmentStarter(local)){
+        if(readMarker(id).requiresCloudReload&&!cloudPending.has(id))recoverCopy(local);
+        else{
+          validateProject(local);
+          writeMarker(id,{pending:true},{requiresCloudReload:false});
+          return {project:local,recoveredVersion:0};
+        }
+      }
+    }
+    // The exact original is either missing or still an unchanged starter.
+    // Restore immutable source without deleting an older/different project.
+    const restored=v4ProjectToLocal(uid,{
+      projectId:id,title:selected?.title||String(context.projectTitle||context.title||"Recovered assessment").slice(0,120),
+      language:frozen.language,files:frozen.files,artifacts:frozen.artifacts||{},
+      createdAt:Date.parse(selected?.createdAt||"")||frozen.submittedAt,updatedAt:frozen.submittedAt
+    });
+    validateProject(restored);
+    const base=existing?readMarker(id):{};
+    if(existing&&(base.kind!=="school"||base.schoolId!==school.schoolId||base.revision!==existing.revision))
+      throw Error("The original school revision changed during recovery. Reopen the assessment.");
+    writeMarker(id,{...base,pending:true},{requiresCloudReload:false});
+    return {project:restored,recoveredVersion:Number(frozen.version)||1};
+  }
+
+  function exactSchoolAssessmentProject(project,context,assessmentId){
+    const binding=project?.assessment;
+    return binding?.provisionedBy==="assessment-launch"&&
+      (binding.taskId||binding.assessmentId)===assessmentId&&
+      binding.offeringId===context.offeringId&&binding.assessmentOrigin!=="legacy";
+  }
+
+  async function discoverSchoolAssessmentProject(context,assessmentId,school,project){
+    const rows=await findV4StudioAssessmentProjects(assessmentId,context.offeringId);
+    const requested=String(context.requestedProjectId||"");
+    if(auth.currentUser?.uid!==uid||(await currentV4StudioSchool())?.schoolId!==school.schoolId)
+      throw Error("Account or school changed before finding the assessment project.");
+    const active=rows.filter(row=>row.status!=="archived"),archived=rows.filter(row=>row.status==="archived");
+    if(requested&&!/^[A-Za-z0-9_-]{1,128}$/.test(requested))
+      throw Error("The requested assessment project ID is invalid.");
+    if(requested&&!rows.some(row=>row.projectId===requested)&&
+       !(project?.id===requested&&exactSchoolAssessmentProject(project,context,assessmentId)))
+      throw Error("This project does not belong to the selected assessment. Return to Projects and select the original.");
+    if(requested&&project?.id===requested&&!rows.some(row=>row.projectId===requested)){
+      // A device-only copy is allowed only when its exact task/class binding
+      // has already been verified against the enrolled assessment.
+      return project;
+    }
+    const candidates=requested?rows.filter(row=>row.projectId===requested):
+      active.length?active:archived.length===1?archived:[];
+    let starter=project;
+    for(const row of candidates){
+      const id=row.projectId;
+      if(row.status==="archived"){
+        if(context.manualSessionEpoch>0)
+          throw Error("Your exam project is archived. Ask your teacher for assistance; no replacement was created.");
+        await restoreV4StudioProject(id,row.revision);
+      }
+      if(cloudWrites.has(id))await cloudWrites.get(id);
+      const local=cloudPending.get(id)||findCodeProject(projectStorage,uid,id)||(project?.id===id?project:null);
+      const resolved=await resolveCloudProject(id,{local,schoolOnly:true,expectedSchoolId:school.schoolId});
+      if(!resolved||!exactSchoolAssessmentProject(resolved,context,assessmentId))
+        throw Error("A saved assessment project could not be verified. No replacement was created.");
+      if(requested||!isUntouchedAssessmentStarter(resolved))return resolved;
+      if(!starter)starter=resolved;
+    }
+    if(!active.length&&archived.length>1&&!requested&&!project)
+      throw Error("Several archived copies match this assessment. Restore the intended project from Projects before reopening it.");
+    return starter;
+  }
+
   async function ensureAssessmentProject(context={}){
     const assessmentId=String(context.assessmentId||"").trim();
     if(!assessmentId)throw Error("Assessment project provisioning requires an assessment ID.");
     const projectId=assessmentProjectId(assessmentId);
-    let project=cloudPending.get(projectId)||findCodeProject(projectStorage,uid,projectId)||
-      readCodeProjects(projectStorage,uid).find(item=>item.assessment?.assessmentId===assessmentId);
+    const activeBinding=activeProject?.assessment,requested=String(context.requestedProjectId||"");
+    if(requested&&!/^[A-Za-z0-9_-]{1,128}$/.test(requested))throw Error("The requested assessment project ID is invalid.");
+    const activeMatches=activeBinding?.assessmentId===assessmentId&&
+      (!requested||activeProject.id===requested)&&
+      (!context.offeringId||activeBinding.offeringId===context.offeringId)&&
+      !(context.assessmentOrigin==="legacy"&&activeBinding.assessmentOrigin==="school");
+    const localMatches=item=>context.offeringId?exactSchoolAssessmentProject(item,context,assessmentId):
+      item?.assessment?.assessmentId===assessmentId&&item.assessment.assessmentOrigin!=="school";
+    let project=(activeMatches?activeProject:null)||(requested?
+      (cloudPending.get(requested)||findCodeProject(projectStorage,uid,requested)):
+      (cloudPending.get(projectId)||findCodeProject(projectStorage,uid,projectId)||
+       readCodeProjects(projectStorage,uid).find(localMatches)));
+    if(project&&requested&&!localMatches(project))throw Error("This project does not belong to the selected assessment.");
+    if(project&&!requested&&!localMatches(project))project=null;
 
     // Personalized task metadata can arrive while the student is editing.
     // Do not replace the active Monaco workspace with an older local/cloud
     // snapshot: first capture the in-memory editor and keep that editor open.
-    const sameOpenAssessment=Boolean(activeProject&&project&&
-      activeProject.id===project.id&&activeProject.assessment?.assessmentId===assessmentId);
+    const sameOpenAssessment=Boolean(activeMatches&&activeProject&&project&&activeProject.id===project.id);
     if(sameOpenAssessment){
       const live=captureState();
       if(!live?.files||!Object.keys(live.files).length)
@@ -1153,16 +1330,19 @@ export function createProjectStudio({
     }
 
     if(cloudEnabled&&!sameOpenAssessment){
-      const lookupId=project?.id||projectId;
+      const lookupId=project?.id||requested||projectId;
+      // Canonical school work must not depend on the legacy account collection.
+      const lookupScope=context.offeringId?{schoolOnly:true,expectedSchoolId:verifiedSchoolId}:{};
       if(cloudWrites.has(lookupId))await cloudWrites.get(lookupId);
       project=cloudPending.get(lookupId)||project;
       try{
-        project=await resolveCloudProject(lookupId,{local:project});
+        project=await resolveCloudProject(lookupId,{local:project,...lookupScope});
       }catch(error){
         const message=String(error?.message||error||"");
         if(/archiv/i.test(message)){
-          const archived=await listArchivedV4StudioProjects(),match=archived?.find(item=>item.projectId===lookupId);
-          if(match){await restoreV4StudioProject(lookupId,match.revision);project=await resolveCloudProject(lookupId,{local:project});}
+          const archived=context.offeringId?await findV4StudioAssessmentProjects(assessmentId,context.offeringId):await listArchivedV4StudioProjects(),
+            match=archived?.find(item=>item.projectId===lookupId&&item.status==="archived");
+          if(match){await restoreV4StudioProject(lookupId,match.revision);project=await resolveCloudProject(lookupId,{local:project,...lookupScope});}
           else throw error;
         }else{
           if(!project||readMarker(lookupId).requiresCloudReload)throw Error("Could not verify the latest cloud assessment project. Reconnect before opening or creating a project.");
@@ -1172,7 +1352,12 @@ export function createProjectStudio({
     }
 
     let recoveredSubmittedVersion=0;
-    if(!project&&cloudEnabled&&context.offeringId){
+    if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&(requested||!project||isUntouchedAssessmentStarter(project))){
+      const school=await currentV4StudioSchool();
+      if(!school)throw Error("Reconnect your verified school before locating this assessment project.");
+      project=await discoverSchoolAssessmentProject(context,assessmentId,school,project);
+    }
+    if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&!requested&&(!project||isUntouchedAssessmentStarter(project))){
       // A fresh device must not silently create an empty starter when the
       // student has already submitted this assessment. Recover from the
       // immutable submission only if the working school project is genuinely
@@ -1180,40 +1365,18 @@ export function createProjectStudio({
       const school=await currentV4StudioSchool();
       if(!school)throw Error("Reconnect your verified school before restoring this assessment project.");
       const submitted=await getV4StudioSubmissionStatus(assessmentId);
-      if(submitted?.submitted){
-        const frozen=await getV4StudioSubmittedRecovery(assessmentId);
-        if(!frozen?.found||!frozen.projectId||!Array.isArray(frozen.files)||!frozen.files.length)
-          throw Error("Your previous submission exists, but its source could not be verified. No empty project was created. Contact your teacher to inspect the frozen submission.");
-        const bound=frozen.artifacts?.assessment;
-        if(bound?.provisionedBy==="assessment-launch"&&
-           (bound.taskId||bound.assessmentId)!==assessmentId)
-          throw Error("The submitted project belongs to another assessment. Recovery was stopped.");
-        const recoveredId=String(frozen.projectId);
-        // Older submissions may have used a non-deterministic project ID.
-        // Recheck that exact ID before restoring anything into school storage.
-        let existing=null;
-        try{existing=await loadV4StudioProject(recoveredId,{rememberRevision:false});}
-        catch(error){if(!String(error?.code||"").includes("not-found"))throw error;}
-        if(existing){
-          project=v4ProjectToLocal(uid,existing);
-          rememberV4StudioRevision(recoveredId,existing.revision);
-          writeMarker(recoveredId,{kind:"school",schoolId:school.schoolId,
-            revision:existing.revision,pending:false});
-        }else{
-          project=v4ProjectToLocal(uid,{
-            projectId:recoveredId,title:String(context.projectTitle||context.title||"Recovered assessment").slice(0,120),
-            language:frozen.language,files:frozen.files,artifacts:frozen.artifacts||{},
-            createdAt:frozen.submittedAt,updatedAt:frozen.submittedAt
-          });
-          recoveredSubmittedVersion=Number(frozen.version)||1;
-          writeMarker(recoveredId,{pending:true});
-        }
-        validateProject(project);
+      if(typeof submitted?.submitted!=="boolean")
+        throw Error("Your previous submission status could not be verified. Reconnect before opening or creating an assessment project.");
+      if(submitted.submitted){
+        const recovered=await recoverSchoolSubmittedProject(context,assessmentId,school,
+          await getV4StudioSubmittedRecovery(assessmentId),project);
+        project=recovered.project;
+        recoveredSubmittedVersion=recovered.recoveredVersion;
       }
     }
 
     let recoveredLegacyRevision=0;
-    if(!context.offeringId&&cloudEnabled){
+    if(!context.offeringId&&cloudEnabled&&!sameOpenAssessment&&(!project||isUntouchedAssessmentStarter(project))){
       const historical=await submittedLegacyProject(assessmentId);
       // Only replace a never-edited generated starter. A student might already
       // have changed a new assessment workspace since its creation.
@@ -1286,8 +1449,8 @@ export function createProjectStudio({
       offeringId:String(context.offeringId||"").slice(0,160),
       personalized:context.personalized===true,
       variantId:String(context.variantId||project?.assessment?.variantId||"").slice(0,160),
-      attempt:Number.isInteger(Number(context.attempt))?Number(context.attempt):
-        (Number.isInteger(Number(project?.assessment?.attempt))?Number(project.assessment.attempt):null),
+      attempt:context.attempt!=null&&Number.isInteger(Number(context.attempt))&&Number(context.attempt)>0?Number(context.attempt):
+        (project?.assessment?.attempt!=null&&Number.isInteger(Number(project.assessment.attempt))&&Number(project.assessment.attempt)>0?Number(project.assessment.attempt):null),
       studioProjectProfile:String(context.studioProjectProfile||context.projectProfile||"auto").slice(0,40),
       provisioningVersion:"runtime-profile-v2",
       provisionedBy:"assessment-launch"
@@ -1304,12 +1467,13 @@ export function createProjectStudio({
       // has not changed that starter at all, replace only that untouched scaffold.
       // Any edited source/database/design data is preserved.
       const priorTemplate=CODE_PROJECT_TEMPLATES[project.template];
-      const untouchedStarter=project.assessment?.provisionedBy==="assessment-launch" &&
+      const untouchedStarter=!recoveredSubmittedVersion&&project.assessment?.provisionedBy==="assessment-launch" &&
         project.template!==template.id && matchesTemplateStarter(project,priorTemplate);
       const provisioningRefresh=
         project.assessment?.provisioningVersion!==ownership.provisioningVersion||
         project.assessment?.studioProjectProfile!==ownership.studioProjectProfile;
-      const nextConfig={...(project.config||{}),...desiredConfig};
+      const preserveWorkspace=!isUntouchedAssessmentStarter(project)||Boolean(recoveredSubmittedVersion);
+      const nextConfig=preserveWorkspace?{...desiredConfig,...(project.config||{})}:{...(project.config||{}),...desiredConfig};
       // Correct older incorrectly inferred runtimes once. After the v2 migration,
       // preserve a learner's console/desktop execution choice across reopen/reload.
       if(!provisioningRefresh&&template.lang==="java"&&
@@ -1318,8 +1482,8 @@ export function createProjectStudio({
       }
       const next={
         ...project,
-        template:template.id,
-        lang:template.lang,
+        template:preserveWorkspace?project.template:template.id,
+        lang:preserveWorkspace?project.lang:template.lang,
         config:nextConfig,
         assessment:ownership,
         ...(untouchedStarter?{
@@ -1328,7 +1492,7 @@ export function createProjectStudio({
           design:clone(template.design||{})
         }:{})
       };
-      const changed=untouchedStarter||
+      const changed=Boolean(recoveredSubmittedVersion)||untouchedStarter||
         JSON.stringify(project.assessment||{})!==JSON.stringify(ownership)||
         project.template!==next.template||project.lang!==next.lang||
         JSON.stringify(project.config||{})!==JSON.stringify(next.config||{});
@@ -1363,6 +1527,7 @@ export function createProjectStudio({
         recoveredSubmittedVersion,recoveredLegacyRevision};
     }
 
+    if(requested)throw Error("The selected project is no longer available. Return to Projects; no replacement was created.");
     if(context.allowCreate===false)return {project:null,created:false,projectId};
     validateProject({state:{files:{}},database:{tables:{}},design:{},evidence:{}},{creating:true});
     const projectTitle=String(context.projectTitle||context.title||"Studio Assessment").trim().slice(0,120)||"Studio Assessment";
@@ -1472,7 +1637,7 @@ export function createProjectStudio({
     const binding=project?.assessment;
     if(binding?.provisionedBy!=="assessment-launch")return;
     if(!binding.offeringId&&!resumeBlocked)return;
-    const tasks=await listV4StudioAssignments();
+    const tasks=await listV4StudioAssignments(binding.taskId||binding.assessmentId);
     if(!Array.isArray(tasks))
       throw Error("Your school exam access could not be checked. Reconnect and open the assessment from My Assessments.");
     const task=tasks.find(item=>item.taskId===(binding.taskId||binding.assessmentId));
@@ -1498,7 +1663,8 @@ export function createProjectStudio({
       const binding=project?.assessment;
       const taskId=binding?.taskId||binding?.assessmentId;
       if(!guest&&binding?.provisionedBy==="assessment-launch"&&taskId){
-        location.assign("student-playground.html?assessment="+encodeURIComponent(taskId));return true;
+        location.assign("student-playground.html?assessment="+encodeURIComponent(taskId)+
+          (binding.offeringId&&binding.assessmentOrigin!=="legacy"?"&project="+encodeURIComponent(project.id):""));return true;
       }
       return false;
     };
@@ -1511,7 +1677,10 @@ export function createProjectStudio({
         if(cloudWrites.has(id))await cloudWrites.get(id);
         if(cloudPending.has(id))await flushOne(id);
         if(!isCurrent())return;
-        project=await resolveCloudProject(id,{local:findCodeProject(projectStorage,uid,id)||project,shouldApply:isCurrent});
+        const summary=schoolLibrary.get(id);
+        project=await resolveCloudProject(id,{local:findCodeProject(projectStorage,uid,id)||project,shouldApply:isCurrent,
+          ...(summary?{schoolOnly:true,expectedSchoolId:summary.schoolId}:{})});
+        if(!isCurrent())return;
         if(redirectAssigned(project))return;
         if(project)await verifyAssessmentProjectOpen(project);
       }catch(error){

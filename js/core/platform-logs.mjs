@@ -15,9 +15,11 @@ const LIMIT=35,LIVE_LIMIT=60,LIVE_INTERVAL_MS=3000,LIVE_MAX_LINES=240;
 const flags=["normal","warning","failure","unknown"];
 const deepLink=new URLSearchParams(location.search).get("uid")||"";
 const initialUid=/^[A-Za-z0-9_-]{1,128}$/.test(deepLink)?deepLink:"";
+const requestedPattern=new URLSearchParams(location.search).get("fingerprint")||"";
+const initialPattern=!initialUid&&/^[a-f0-9]{20}$/.test(requestedPattern)?requestedPattern:"";
 const state={
   inspected:null,inspectorTrigger:null,inspectorSignature:"",accounts:[],byUid:new Map(),directoryReady:false,eligible:false,selectedUid:initialUid,
-  view:initialUid?"user":"global",global:[],globalNext:null,fingerprint:"",
+  view:initialUid?"user":"global",global:[],globalNext:null,fingerprint:initialPattern,
   recent:[],events:[],audit:[],auditCapped:false,impact:null,impactBusy:false,trends:null,trendsBusy:false,loading:false,
   recentNext:null,eventNext:null,canMore:false,epoch:0,readEpoch:0,
   live:{running:false,paused:false,busy:false,reason:"",cursor:"",baseline:false,

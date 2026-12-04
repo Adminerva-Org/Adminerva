@@ -308,11 +308,12 @@ export function buildNavigationIA(ctx){
         live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls.")
       ]),
       group("Platform Operations",[
+        live("runtime-lab","Runtime Lab","platform-runtime-lab.html","Platform-only local and browser Java compatibility tests."),
         live("agency-headquarters","AI Agency Headquarters","agency-headquarters.html","Supervised development tasks, manual provider handoffs and executive decisions."),
         live("platform-logs","User Action & System Logs","platform-logs.html","Platform-only read-only log viewing with normal, warning and failure flags across user accounts."),
         needs("platform-monitoring","Monitoring & Maintenance","admin-analytics.html","Operational telemetry plus revisioned legacy monitoring-assignment and maintenance-policy lifecycle controls; not a school academic administration surface."),
         live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records."),
-        future("operations-center","Operations Center","Incidents, service health, observability, background jobs and controlled platform operations · In development separately.")
+        live("operations-center","Operations Center","platform-operations.html","Platform health, diagnostic patterns and incident investigation.")
       ])
     ]),
     ws("platform-governance","Governance & Security","future-workspace.html?workspace=platform-governance","Platform roles, permissions, privacy, audit and compliance",[

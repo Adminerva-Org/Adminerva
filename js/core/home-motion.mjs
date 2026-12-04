@@ -29,7 +29,7 @@ if (home) {
     home.style.removeProperty('--av-motion-scroll');
   };
   const setupReveal = () => {
-    if (reduceMotion() || !('IntersectionObserver' in window)) {
+    if (home.closest('body#pageBody') || reduceMotion() || !('IntersectionObserver' in window)) {
       showAll();
       return;
     }

@@ -399,10 +399,9 @@ function createSchoolAcademicsService({db}) {
    const offeringId=checkId(input.offeringId,"Course offering ID",330),
     teacherUid=checkId(input.teacherUid,"Primary teacher UID",128),
     expectedRevision=Number(input.expectedRevision),
-    reason=checkName(input.reason,"Primary teacher reason");
+    reason=optionalShortText(input.reason,"Optional change note",140)||"Primary teaching responsibility updated";
    if(!Number.isInteger(expectedRevision)||expectedRevision<1)
     deny("invalid-argument","Current class revision is required.");
-   if(reason.length<12)deny("invalid-argument","Explain the primary-teacher change in at least 12 characters.");
    const offeringRef=schoolRoot.doc("course_offerings/"+offeringId),
     assignmentRef=schoolRoot.doc("staff_assignments/"+rowKey(teacherUid,offeringId)),
     auditRef=db.collection("schools/"+ctx.schoolId+"/directory_audit").doc();
@@ -437,10 +436,10 @@ function createSchoolAcademicsService({db}) {
    const sectionId=checkId(input.sectionId,"Section ID"),
     yearId=checkId(input.yearId,"Academic year ID"),
     expectedRevision=Number(input.expectedRevision),
-    reason=checkName(input.reason,input.action==="set_section_adviser"?"Adviser assignment reason":"Adviser end reason");
+    reason=input.action==="set_section_adviser"?(optionalShortText(input.reason,"Optional assignment note",140)||"Official section adviser assigned"):checkName(input.reason,"Adviser end reason");
    if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)
     deny("invalid-argument","Refresh the current adviser assignment before changing it.");
-   if(reason.length<12)deny("invalid-argument","Explain the advisory assignment change in at least 12 characters.");
+   if(input.action==="end_section_adviser"&&reason.length<12)deny("invalid-argument","Explain the end of the advisory assignment in at least 12 characters.");
    const sectionRef=schoolRoot.doc("sections/"+sectionId),
     yearRef=schoolRoot.doc("academic_years/"+yearId),
     query=db.collection("schools/"+ctx.schoolId+"/section_advisers").where("sectionId","==",sectionId).limit(101),
@@ -1304,8 +1303,7 @@ function createSchoolAcademicsService({db}) {
    const sectionId=checkId(input.sectionId,"Section ID");
    const yearId=checkId(input.yearId,"Academic year ID");
    const termId=checkId(input.termId,"Academic period ID");
-   const reason=checkName(input.reason,"Section assignment reason");
-   if(reason.length<12)deny("invalid-argument","Explain the placement in at least 12 characters.");
+   const reason=optionalShortText(input.reason,"Optional placement note",140)||"Official section placement assigned";
    const base="schools/"+ctx.schoolId+"/";
    const [offeringsSnap,currentSnap]=await Promise.all([
      db.collection(base+"course_offerings").limit(251).get(),
@@ -1383,8 +1381,7 @@ function createSchoolAcademicsService({db}) {
    const personIds=Array.isArray(input.personIds)?[...new Set(input.personIds.map(value=>checkId(value,"Person ID",128)))]:[];
    if(!personIds.length||personIds.length>80)
     deny("invalid-argument","Select between 1 and 80 students for a bulk enrollment.");
-   const reason=checkName(input.reason,"Bulk enrollment reason");
-   if(reason.length<12)deny("invalid-argument","Explain the bulk enrollment in at least 12 characters.");
+   const reason=optionalShortText(input.reason,"Optional enrollment note",140)||"Reviewed bulk student enrollment";
    const offeringRef=schoolRoot.doc("course_offerings/"+offeringId);
    const personRefs=personIds.map(personId=>schoolRoot.doc("people/"+personId));
    const enrollmentRefs=personIds.map(personId=>schoolRoot.doc("enrollments/"+rowKey(personId,offeringId)));
@@ -1435,8 +1432,7 @@ function createSchoolAcademicsService({db}) {
      checkId(value,"Course offering ID",330)))]:[];
    if(!offeringIds.length||offeringIds.length>30)
     deny("invalid-argument","Select between 1 and 30 classes in the section.");
-   const reason=checkName(input.reason,"Section teaching assignment reason");
-   if(reason.length<12)deny("invalid-argument","Explain the section teaching assignment in at least 12 characters.");
+   const reason=optionalShortText(input.reason,"Optional assignment note",140)||"Official section teaching assignments";
    const sectionRef=schoolRoot.doc("sections/"+sectionId),
     memberRef=schoolRoot.doc("memberships/"+teacherUid),
     offeringRefs=offeringIds.map(offeringId=>schoolRoot.doc("course_offerings/"+offeringId)),
@@ -1503,8 +1499,7 @@ function createSchoolAcademicsService({db}) {
      checkId(value,"Teacher account UID",128)))]:[];
    if(!teacherUids.length||teacherUids.length>30)
     deny("invalid-argument","Select between 1 and 30 teachers for a bulk class assignment.");
-   const reason=checkName(input.reason,"Bulk teacher assignment reason");
-   if(reason.length<12)deny("invalid-argument","Explain the bulk teacher assignment in at least 12 characters.");
+   const reason=optionalShortText(input.reason,"Optional assignment note",140)||"Reviewed bulk teacher assignment";
    const offeringRef=schoolRoot.doc("course_offerings/"+offeringId);
    const memberRefs=teacherUids.map(teacherUid=>schoolRoot.doc("memberships/"+teacherUid));
    const assignmentRefs=teacherUids.map(teacherUid=>schoolRoot.doc("staff_assignments/"+rowKey(teacherUid,offeringId)));
