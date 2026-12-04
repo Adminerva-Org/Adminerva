@@ -6,7 +6,7 @@ const {rowKey}=require("../functions/school-academics.js");
 const {createExamIntegrityStatusService}=require("../functions/school-exam-integrity.js");
 const schoolId="school-a",offeringId="offering-a",taskId="task-a",uid="learner-a",personId="person-a",teacher="teacher-a";
 const prefix="schools/"+schoolId+"/";
-function fixture(){
+function fixture(options={}){
  const rows=new Map([
   ["platform_schools/"+schoolId,{state:"active"}],
   [prefix+"memberships/"+uid,{schoolId,status:"active",roles:["student"],personId}],
@@ -17,9 +17,9 @@ function fixture(){
   [prefix+"course_offerings/"+offeringId,{schoolId,status:"active"}],
   [prefix+"assessments/"+taskId,{schoolId,offeringId,ownerUid:teacher,published:true,lifecycle:"active",submissionSource:"studio",manualOpenRequired:true,manualSessionEpoch:3,manualAccessState:"open"}]
  ]);
- const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size}),runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),set:(path,row)=>rows.set(path,row),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
- const service=createExamIntegrityStatusService({db,serverTimestamp:()=>123});
- return {rows,call:(examRole="student",actor=uid,extra={})=>service({ctx:{schoolId,uid:actor,platformOverride:true},input:{taskId,offeringId,examRole,...extra}})};
+ const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size}),runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),set:(path,row)=>rows.set(path,row),delete:path=>rows.delete(path),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
+ const service=createExamIntegrityStatusService({db,serverTimestamp:()=>123,...options});
+ return {rows,call:(examRole="student",actor=uid,extra={},request)=>service({ctx:{schoolId,uid:actor,platformOverride:true},input:{taskId,offeringId,examRole,...extra},request})};
 }
 test("enrolled student and responsible assigned teacher receive only disabled status",async()=>{
  const {call}=fixture();
@@ -131,4 +131,56 @@ test("approved notice correction preserves history and displays only during its 
  await assert.rejects(call("teacher",teacher,{...input,expectedDraftRevision:2,expectedPreparationRevision:2}),{code:"failed-precondition"});
  approved.status="withdrawn_notice";
  assert.equal((await call()).notice,undefined);
+});
+
+function connectionFixture(options={}){
+ const x=fixture(options),notice={schoolId,draftRevision:1,notice:"Optional native connection; no monitoring.",retentionDays:7,enabled:false};
+ x.rows.set(prefix+"exam_integrity_config/approved_notice",{...notice,status:"approved_notice",informationalOnly:true});
+ x.rows.set(prefix+"exam_integrity_preparations/"+taskId+"/sessions/3",{...notice,offeringId,taskId,sessionEpoch:3,status:"prepared_notice"});
+ return x;
+}
+const nativeRequest={auth:{uid,token:{firebase:{sign_in_provider:"custom"},adminerva_native_handoff:1,adminerva_native_kind:"android",auth_time:100}}};
+const connect={action:"exam_companion_connect",expectedSessionEpoch:3,confirmConnectionOnly:true};
+test("connection pilot is default-denied and rejects renderer claims and ordinary browser sign-in",async()=>{
+ const x=connectionFixture({verifyAccount:async()=>true});
+ await assert.rejects(x.call("student",uid,connect,nativeRequest),{code:"permission-denied"});
+ const y=connectionFixture({connectionAllowed:()=>true,verifyAccount:async()=>true});
+ for(const request of [undefined,{auth:{uid,token:{...nativeRequest.auth.token,firebase:{sign_in_provider:"google.com"}}}},{auth:{uid:"other",token:nativeRequest.auth.token}}])
+  await assert.rejects(y.call("student",uid,{...connect,nativeKind:"android"},request),{code:"permission-denied"});
+ await assert.rejects(y.call("student",uid,{...connect,confirmConnectionOnly:false},nativeRequest),{code:"failed-precondition"});
+ assert.equal([...y.rows.keys()].some(k=>k.includes("/exam_companion_connections/")),false);
+});
+test("connection only is scoped, expires, can be revoked, and never authorizes observation",async()=>{
+ let clock=100000,enabled=true,verified=true,id=0;
+ const x=connectionFixture({now:()=>clock,connectionAllowed:()=>enabled,verifyAccount:async()=>verified,newConnectionId:()=>String(++id)});
+ const invoke=input=>x.call("student",uid,input,nativeRequest);
+ const first=await invoke(connect);
+ assert.equal(first.connection.state,"connected");assert.equal(first.connection.expiresAtMs,160000);
+ assert.equal(first.connection.deviceAttested,false);assert.equal(first.connection.monitoringAuthorized,false);
+ assert.equal(first.monitoringActive,false);assert.equal(first.studioBlocked,false);
+ assert.equal((await invoke(connect)).connection.connectionId,first.connection.connectionId,"idempotent, no automatic renewal");
+ const check={action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:first.connection.connectionId};
+ assert.equal((await invoke(check)).connection.state,"connected");
+ await assert.rejects(invoke({...check,expectedSessionEpoch:2}),{code:"failed-precondition"});
+ assert.equal((await invoke({...check,connectionId:"forged"})).connection.state,"unavailable");
+ verified=false;await assert.rejects(invoke(check),{code:"permission-denied"});verified=true;
+ clock=160000;assert.equal((await invoke(check)).connection.state,"unavailable");
+ const second=await invoke(connect);assert.notEqual(second.connection.connectionId,first.connection.connectionId);
+ enabled=false;await assert.rejects(invoke({...check,connectionId:second.connection.connectionId}),{code:"permission-denied"});
+ await invoke({...check,action:"exam_companion_disconnect",connectionId:second.connection.connectionId});
+ assert.equal([...x.rows.keys()].some(k=>k.includes("/exam_companion_connections/")),false);
+});
+test("teacher close, approval withdrawal and enrollment withdrawal invalidate a live grant",async()=>{
+ const x=connectionFixture({now:()=>100000,connectionAllowed:()=>true,verifyAccount:async()=>true,newConnectionId:()=>"fixture"});
+ const first=await x.call("student",uid,connect,nativeRequest);
+ const check={action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:first.connection.connectionId};
+ const task=x.rows.get(prefix+"assessments/"+taskId);
+ task.manualAccessState="closed";task.manualCloseGraceUntil={toMillis:()=>999999};
+ await assert.rejects(x.call("student",uid,check,nativeRequest),{code:"failed-precondition"});
+ task.manualAccessState="open";
+ const approval=x.rows.get(prefix+"exam_integrity_config/approved_notice");approval.status="withdrawn_notice";
+ await assert.rejects(x.call("student",uid,check,nativeRequest),{code:"failed-precondition"});
+ approval.status="approved_notice";
+ x.rows.get(prefix+"enrollments/"+rowKey(personId,offeringId)).status="withdrawn";
+ await assert.rejects(x.call("student",uid,check,nativeRequest),{code:"permission-denied"});
 });
