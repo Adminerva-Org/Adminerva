@@ -180,7 +180,18 @@ function createPeopleDirectoryService({db}) {
     if(input.action==="overview") {
       const scopes=["people","enrollments","staff_assignments","invitations"];
       const counts=await Promise.all(scopes.map(name=>db.collection("schools/"+ctx.schoolId+"/"+name).count().get()));
-      return {schoolId:ctx.schoolId,counts:Object.fromEntries(scopes.map((name,i)=>[name,counts[i].data().count]))};
+      const result={schoolId:ctx.schoolId,counts:Object.fromEntries(scopes.map((name,i)=>[name,counts[i].data().count]))};
+      if(input.includeRecentActivity===true){
+        // Optional, bounded directory audit projection. A failed audit read must not hide verified totals.
+        try{
+          const audit=await db.collection("schools/"+ctx.schoolId+"/directory_audit").orderBy("createdAt","desc").limit(20).get();
+          result.recentActivity=audit.docs.map(doc=>doc.data()).filter(row=>row.schoolId===ctx.schoolId).map(row=>({
+            action:String(row.action||"change").slice(0,100),createdAt:row.createdAt?.toMillis?.()||null,
+            personId:typeof row.personId==="string"?row.personId:null,offeringId:typeof row.offeringId==="string"?row.offeringId:null
+          }));
+        }catch{result.recentActivity=null;}
+      }
+      return result;
     }
     if(input.action==="reconcile_directory") {
       const names=["people","memberships","enrollments","student_registrations","staff_assignments","section_advisers","course_offerings","invitations"];
