@@ -2,6 +2,7 @@
 const loadingJobs = new Map();
 const earlyLoadingStatus = document.createElement("div");
 earlyLoadingStatus.id = "subtleLoader";
+earlyLoadingStatus.hidden = true;
 earlyLoadingStatus.setAttribute("role", "status");
 earlyLoadingStatus.setAttribute("aria-live", "polite");
 earlyLoadingStatus.style.cssText = "position:fixed;top:calc(12px + env(safe-area-inset-top, 0px));left:50%;transform:translateX(-50%);z-index:10050;background:#172b47;color:#fff;border:1px solid #496380;border-radius:0.875rem;padding:.8rem 1.2rem;width:max-content;max-width:calc(100vw - 24px);box-shadow:0 16px 46px rgba(9,20,36,.3);font:600 13px/1.4 system-ui,sans-serif";
@@ -47,7 +48,9 @@ function updateLoadingStatus() {
   const loader = document.getElementById("subtleLoader");
   if (!loader) return;
   const jobs = [...loadingJobs.values()];
-  const message = jobs.at(-1)?.message || legacyLoading;
+  const messages=[...new Set(jobs.map(job=>job.message).filter(Boolean))];
+  if(legacyLoading&&!messages.includes(legacyLoading))messages.push(legacyLoading);
+  const message=messages.length===1?messages[0]:messages.length>1?`In progress: ${messages.join(" · ")}`:null;
   loader.hidden = !message;
   loader.classList.toggle("hidden", !message);
   loader.style.display = message ? "flex" : "none";
@@ -61,7 +64,8 @@ function updateLoadingStatus() {
   loader.style.width = "max-content";
   loader.style.maxWidth = "calc(100vw - 24px)";
   loader.style.zIndex = "10050";
-  document.getElementById("subtleLoaderText").textContent = message || "Ready";
+  const label=document.getElementById("subtleLoaderText");
+  if(label&&label.textContent!==(message||"Ready"))label.textContent=message||"Ready";
 }
 /** Wrap explicit user work so feedback begins before the first await and always ends. */
 const processingControls = new WeakSet();
@@ -91,10 +95,12 @@ function legacyLoaderMessage(node){
   return values.join(" · ")||"Processing…";
 }
 function syncLegacyLoaders(){
-  for(const node of document.querySelectorAll("#globalLoader,#loaderOverlay,#loadingOverlay")){
+  const nodes=[...document.querySelectorAll("#globalLoader,#loaderOverlay,#loadingOverlay")];
+  for(const [node,job] of legacyLoaderJobs){if(!nodes.includes(node)){job.end?.();legacyLoaderJobs.delete(node);}}
+  for(const node of nodes){
     const requested=legacyLoaderRequested(node),existing=legacyLoaderJobs.get(node),message=legacyLoaderMessage(node);
-    node.classList.add("av-legacy-loader-suppressed");
-    node.setAttribute("aria-hidden","true");
+    if(!node.classList.contains("av-legacy-loader-suppressed"))node.classList.add("av-legacy-loader-suppressed");
+    if(node.getAttribute("aria-hidden")!=="true")node.setAttribute("aria-hidden","true");
     if(requested){
       if(existing?.message===message)continue;
       existing?.end?.();
@@ -118,8 +124,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 
 // Authenticated workspaces already have the structural first-paint skeleton.
 // Do not show a second opening toast while their decorative assets finish.
-const endPageLoading = document.querySelector?.("body#pageBody.hidden") ? (()=>{}) : window.beginLoading("Opening page…");
-window.addEventListener("load", endPageLoading, {once:true});
+// Page opening is not a tracked operation. Access checks and actual tasks register their own jobs.
 document.addEventListener("DOMContentLoaded", () => {
   if(!document.getElementById("adminerva-report-dialog-style")){
     const style=document.createElement("style");style.id="adminerva-report-dialog-style";
@@ -254,7 +259,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.insertAdjacentHTML("beforeend", loaderHTML);
   document.documentElement.append(document.getElementById("subtleLoader"));
   updateLoadingStatus();
-  if (document.readyState === "complete") endPageLoading();
   const content = document.querySelector("main") || document.querySelector("h1");
   if (content && !document.getElementById("av-skip-link")) {
     if (!content.id) content.id = "av-main-content";

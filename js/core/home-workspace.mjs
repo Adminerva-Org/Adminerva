@@ -13,6 +13,8 @@ function mount(){
   const cards=[...main.querySelectorAll("a.av-home-task")];
   let controls=null;
   if(cards.length){
+    controls=main.querySelector(".av-home-controls");
+    if(!controls){
     controls=document.createElement("section");controls.className="av-home-controls";controls.setAttribute("aria-label","Find a workspace tool");
     controls.innerHTML='<label for="home-tool-search">Filter your learning tools</label><input id="home-tool-search" type="search" placeholder="Search projects, assignments, practice…" autocomplete="off"><p class="av-home-search-status" role="status" aria-live="polite">Search your learning workspace cards or use Ctrl + K to jump to any linked tool.</p>';
     const destinationGrid=main.querySelector(".avx-world-destination-grid");
@@ -23,12 +25,14 @@ function mount(){
       controls.querySelector("input").placeholder="Search tools";
       controls.querySelector("[role=status]").textContent="";
     }else hero?.after(controls);
+    }
+    const destinationGrid=main.querySelector(".avx-world-destination-grid");
     const search=controls.querySelector("input"),status=controls.querySelector("[role=status]");
     search.addEventListener("input",()=>{
       const terms=search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
       let shown=0;
       for(const card of cards){const matches=terms.every(term=>card.textContent.toLowerCase().includes(term));card.style.display=matches?"":"none";if(matches&&!card.hidden&&!card.classList.contains("hidden"))shown++;}
-      status.textContent=terms.length?shown+" matching tools. Clear search to see all tools.":destinationGrid?"":"Search your learning workspace cards or use Ctrl + K to jump to any linked tool.";
+      status.textContent=terms.length?shown+" matching tools. Clear search to see all tools.":"";
     });
   }
   let candidate;try{candidate=sessionStorage.getItem("Adminerva_last_workspace_"+user.uid);}catch{}
