@@ -172,7 +172,41 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision,
      approvedNotice:matchesApproval(approval,schoolId,row.draftRevision||row.revision,row)&&(row===draft||row.status==="prepared_notice")}:null;
    const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
-   if(!prepare)return {...result,preparation,releaseReadiness:teacherReleaseReadiness(preparation,{stopped,canStop:open&&!stopped&&schoolPilotEnabled(schoolId)})};
+   if(!prepare){
+    const pilot=schoolPilotEnabled(schoolId);
+    const releaseReadiness=teacherReleaseReadiness(preparation,{stopped,canStop:open&&!stopped&&pilot});
+    if(open&&pilot&&!stopped&&preparation.prepared?.approvedNotice===true){
+     const clock=now(),limit=100;
+     // Bounded, on-demand aggregate of existing grants only, not a device inventory,
+     // attendance register, live heartbeat, or individual observation report.
+     const snapshot=await tx.get(db.collection(snapshotPath+"/exam_companion_connections").limit(limit+1));
+     if(snapshot.docs.length<=limit){
+      const counts={desktop:0,android:0,ios:0};
+      const eligible=snapshot.docs.filter(doc=>{
+       const row=doc.data();
+       return row.schoolId===schoolId&&row.offeringId===offeringId&&row.taskId===taskId&&row.sessionEpoch===sessionEpoch&&
+        typeof row.uid==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(row.uid)&&
+        doc.id===rowKey(row.uid,offeringId)&&Object.hasOwn(counts,row.kind)&&row.monitoringActive===false&&
+        row.noticeRevision===frozen.draftRevision&&Number.isSafeInteger(row.expiresAtMs)&&row.expiresAtMs>clock&&
+        row.expiresAtMs<=clock+CONNECTION_MS&&connectionAllowed({schoolId,uid:row.uid,kind:row.kind});
+      });
+      // Recheck canonical school membership and enrollment; never trust a cached grant as a roster.
+      const identities=await Promise.all(eligible.map(async doc=>{
+       const row=doc.data(),m=await read(prefix+"memberships/"+row.uid);
+       if(!exists(m,v=>activeSchoolRecord(v,schoolId)&&Array.isArray(v.roles)&&v.roles.includes("student")))return null;
+       const personId=m.data().personId;
+       try{checkId(personId,"Student person",128);}catch{return null;}
+       const [person,enrollment]=await Promise.all([read(prefix+"people/"+personId),read(prefix+"enrollments/"+rowKey(personId,offeringId))]);
+       return exists(person,v=>activeSchoolRecord(v,schoolId)&&v.kind==="student"&&v.authUid===row.uid)&&
+        exists(enrollment,v=>activeSchoolRecord(v,schoolId)&&v.personId===personId&&v.offeringId===offeringId)?row.kind:null;
+      }));
+      // Return only a total. No platform breakdown, UID, login time, or connection ID.
+      releaseReadiness.connectionGrantSummary={state:"snapshot",unexpiredGrants:identities.filter(Boolean).length,checkedAtMs:clock,
+       livePresenceVerified:false,accountRevocationRechecked:false,monitoringActive:false};
+     }else releaseReadiness.connectionGrantSummary={state:"unavailable",reason:"bounded-read-limit",monitoringActive:false};
+    }
+    return {...result,preparation,releaseReadiness};
+   }
    if(!canPrepare||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||(input.expectedPreparationRevision??0)!==preparationRevision||input.enabled!==undefined&&input.enabled!==false)
     throw new TenantAccessError("failed-precondition","The examination or school notice changed. Refresh readiness before preparing or correcting the notice.");
    const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:nextStatus,enabled:false,preparationRevision:preparationRevision+1,preparedByUid:uid,preparedAt:serverTimestamp()};

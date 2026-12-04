@@ -17,7 +17,7 @@ function fixture(options={}){
   [prefix+"course_offerings/"+offeringId,{schoolId,status:"active"}],
   [prefix+"assessments/"+taskId,{schoolId,offeringId,ownerUid:teacher,published:true,lifecycle:"active",submissionSource:"studio",manualOpenRequired:true,manualSessionEpoch:3,manualAccessState:"open"}]
  ]);
- const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size}),runTransaction:async fn=>fn({get:async path=>({exists:rows.has(path),data:()=>rows.get(path)}),set:(path,row)=>rows.set(path,row),delete:path=>rows.delete(path),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
+ const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+rows.size,limit:n=>({collectionPath:path,limit:n})}),runTransaction:async fn=>fn({get:async path=>typeof path==="object"?({docs:[...rows].filter(([key])=>key.startsWith(path.collectionPath+"/")&&!key.slice(path.collectionPath.length+1).includes("/")).slice(0,path.limit).map(([key,value])=>({id:key.split("/").at(-1),data:()=>value}))}):({exists:rows.has(path),data:()=>rows.get(path)}),set:(path,row)=>rows.set(path,row),delete:path=>rows.delete(path),create:(path,row)=>{if(rows.has(path))throw Error("Already exists");rows.set(path,row);}})};
  const service=createExamIntegrityStatusService({db,serverTimestamp:()=>123,...options});
  return {rows,call:(examRole="student",actor=uid,extra={},request)=>service({ctx:{schoolId,uid:actor,platformOverride:true},input:{taskId,offeringId,examRole,...extra},request})};
 }
@@ -218,4 +218,23 @@ test("responsible teacher can stop the entire connection-only pilot without clos
  assert.equal((await x.call("student",uid,{},nativeRequest)).connectionPilot,undefined);
  await assert.rejects(x.call("student",uid,{action:"exam_companion_connection_check",expectedSessionEpoch:3,connectionId:first.connection.connectionId},nativeRequest),{code:"failed-precondition"});
  assert.equal([...x.rows.values()].filter(r=>r.action==="exam_companion_session_stopped").length,1);
+});
+
+test("teacher readiness summarizes only current unexpired enrolled grants, never device presence or identities",async()=>{
+ let clock=100000;
+ const x=connectionFixture({now:()=>clock,connectionAllowed:()=>true,schoolPilotEnabled:()=>true,verifyAccount:async()=>true});
+ await x.call("student",uid,connect,nativeRequest);
+ const grantPath=prefix+"exam_integrity_preparations/"+taskId+"/sessions/3/exam_companion_connections/"+rowKey(uid,offeringId);
+ const current=x.rows.get(grantPath);
+ x.rows.set(grantPath+"-forged",{...current});
+ const check=()=>x.call("teacher",teacher);
+ const snapshot=(await check()).releaseReadiness.connectionGrantSummary;
+ assert.deepEqual(snapshot,{state:"snapshot",unexpiredGrants:1,checkedAtMs:clock,livePresenceVerified:false,accountRevocationRechecked:false,monitoringActive:false});
+ assert.equal((await x.call()).releaseReadiness,undefined);
+ x.rows.get(prefix+"enrollments/"+rowKey(personId,offeringId)).status="withdrawn";
+ assert.equal((await check()).releaseReadiness.connectionGrantSummary.unexpiredGrants,0);
+ x.rows.get(prefix+"enrollments/"+rowKey(personId,offeringId)).status="active";
+ clock=160000;assert.equal((await check()).releaseReadiness.connectionGrantSummary.unexpiredGrants,0);
+ await x.call("teacher",teacher,{action:"exam_companion_stop_session",expectedSessionEpoch:3});
+ assert.equal((await check()).releaseReadiness.connectionGrantSummary,undefined);
 });

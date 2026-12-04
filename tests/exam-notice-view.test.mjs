@@ -97,3 +97,11 @@ test("dismissing the exam indicator preserves the current connection; reopening 
  await view.open();assert.deepEqual(calls,["exam_companion_connect","exam_companion_connection_check"]);
  view.clear();await Promise.resolve();assert.equal(calls.at(-1),"exam_companion_disconnect");
 });
+
+test("expired-in-transit grant is released without displaying connected",async()=>{
+ let clock=100;const states=[],calls=[];
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>({...response,connectionPilot:{eligible:true,nativeKind:"desktop",monitoringAuthorized:false}}),render:()=>{},client:()=>({kind:"desktop",protocol:1,channel:"restricted-pilot"}),readHost:async()=>host,renderConnection:s=>states.push(s),makeAttemptId:()=>"fixture",now:()=>clock,
+ connectionAction:async(s,action)=>{calls.push(action);clock+=60000;return {...response,studioBlocked:false,connection:{state:"connected",connectionId:"id",nativeKind:"desktop",nativeLoginVerified:true,deviceAttested:false,monitoringAuthorized:false,remainingMs:60000}};}});
+ await view.open();await view.toggleConnection();assert.ok(states.every(s=>!s?.connected));assert.deepEqual(calls,["exam_companion_connect","exam_companion_disconnect"]);view.clear();
+});
