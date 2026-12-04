@@ -287,6 +287,8 @@ Complete the architectural direction already implemented in PR #215:
 
 Remove normal administrator dependence on duplicated legacy teacher/section/subject assignment pages. Retain legacy paths only as controlled compatibility/migration surfaces.
 
+**2026-12-04 — P0 Classes & Scheduling source reliability:** Fix another undeclared local in the class detail renderer, hide roster operations until a verified response loads, keep class and staffing data usable when timetable overview fails, and show unavailable metrics rather than zero. Block schedule changes until a verified timetable and roster are loaded; preserve unsaved schedule edits on refresh unless discarded explicitly. Route compatibility placement to the student directory. Frontend-only branch implementation, focused checks, merge/release and authenticated acceptance pending. No backend changes or production record mutations.
+
 **2026-12-04 — urgent route and navigation slice of PR #407:** The current auth guard redirects school-admin-only accounts from Classes, School Profile and Attendance; the sign-in return route omits those pages. Reconcile those route gates and five School Administration groups with current main, retain separate Registrar-only authority, use filtered student/staff directory links and remove duplicate HR/Registrar shortcuts for School Admin. Preserve the released Account menu and dashboard correction. Do not grant backend roles or change school records. Exact section moves, capacity, population and remaining #407 transfer logic still require separate reconciliation. Branch implementation, regression validation and authenticated release acceptance pending.
 
 #### CRUD and record-lifecycle rule

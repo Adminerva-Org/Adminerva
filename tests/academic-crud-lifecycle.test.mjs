@@ -175,3 +175,13 @@ test("section coverage is keyed by section, year and period and population reque
  assert.match(source,/if\(turn!==populationRun\)return/);
  assert.match(source,/result\.schoolId!==picker\.scope\.current\?\.schoolId/);
 });
+
+test("class workspace keeps roster controls hidden until verified and separates timetable failures",()=>{
+ const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+ assert.match(source,/staff\.replaceChildren\(\);const teacherRows=/);
+ assert.match(source,/if\(!item\|\|!roster\)\{el\("csDetail"\)\.hidden=true/);
+ assert.match(source,/Promise\.allSettled\(\[scoped\("faculty_workload"\),scopedSchedule\("admin_overview"\)\]\)/);
+ assert.match(source,/scheduleAvailable=scheduleResult\?\.schoolId===schoolId/);
+ assert.match(source,/if\(!item\|\|busy\|\|!scheduleAvailable\|\|!roster\)return/);
+ assert.match(source,/overviewReady&&scheduleAvailable\?classes\.filter/);
+});
