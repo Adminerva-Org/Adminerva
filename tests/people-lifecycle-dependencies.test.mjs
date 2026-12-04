@@ -68,7 +68,8 @@ test("verified empty schedules and policies remain actionable",()=>{
   assert.equal(api.issues().length,1);
   assert.equal(api.gradingCoverage().uncovered.length,1);
   api.renderRecommendation({final:true});
-  assert.match(elements.get("adminNextActionTitle").textContent,/no official schedule/);
+  assert.match(elements.get("adminNextActionDetail").textContent,/no official meeting schedule/);
+  assert.match(elements.get("adminNextActionLink").href,/school-classes\.html\?view=schedule/);
 });
 test("complete healthy sources are distinguished from partial results and null counts",()=>{
   const {api,elements}=dashboardFixture(healthy);
@@ -92,5 +93,5 @@ test("optional directory activity is bounded, scoped, minimal and cannot suppres
   assert.match(source,/filter\(row=>row\.schoolId===ctx\.schoolId\)/);
   assert.match(source,/catch\{result\.recentActivity=null;\}/);
   const projection=source.slice(source.indexOf("if(input.includeRecentActivity===true)"),source.indexOf('if(input.action==="reconcile_directory")'));
-  assert.doesNotMatch(projection,/reason:|actorUid:|email:|tx\./);
+  assert.doesNotMatch(projection,/reason:|actorUid:|email:|\btx\./);
 });
