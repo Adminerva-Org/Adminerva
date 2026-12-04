@@ -244,6 +244,31 @@ function operationalAccountCoverage(personIds,identities,diagnostics,preferences
  }
  return {linkedAccounts:uids.size,diagnosticAccounts,browserDiagnosticsOff,optionalActivityEnabled};
 }
+// Optional metadata sources must never conceal verified academic availability.
+async function optionalCoverage(read){
+ try{return {state:"available",value:await read()};}catch{return {state:"unavailable",value:null};}
+}
+function boundedCount(value){
+ return Number.isSafeInteger(value)&&value>=0?value:null;
+}
+function coverageRoster(snap,schoolId,offeringId){
+ const people=new Set();let invalidRows=0,duplicateRows=0;
+ for(const doc of snap.docs){
+  const row=doc.data();
+  if(row.status!=="active")continue;
+  if(row.schoolId!==schoolId||row.offeringId!==offeringId||!safeId(row.personId)){invalidRows++;continue;}
+  if(people.has(row.personId))duplicateRows++;
+  people.add(row.personId);
+ }
+ return {people:[...people],invalidRows,duplicateRows};
+}
+function availabilityCounts(personIds,identities,diagnostics,preferences,cutoff){
+ const result=operationalAccountCoverage(personIds,identities,diagnostics.value||new Map(),preferences.value||new Map(),cutoff);
+ return {...result,diagnosticState:diagnostics.state,preferenceState:preferences.state,
+  diagnosticAccounts:diagnostics.state==="available"?result.diagnosticAccounts:null,
+  browserDiagnosticsOff:diagnostics.state==="available"?result.browserDiagnosticsOff:null,
+  optionalActivityEnabled:preferences.state==="available"?result.optionalActivityEnabled:null};
+}
 async function researchCoverage({db,request,authority,now}){
   const input=request.data||{};
   if(Object.keys(input).some(key=>!["action","schoolId","reason"].includes(key)))deny("invalid-argument","Choose one school for the coverage check.");
@@ -257,11 +282,12 @@ async function researchCoverage({db,request,authority,now}){
   if(ids.length>COVERAGE_OFFERINGS||ids.some(id=>!safeId(id)))deny("resource-exhausted","This invitation requires a paginated coverage audit.");
   const [offerings,rosters]=await Promise.all([
     Promise.all(ids.map(id=>db.doc(root+"course_offerings/"+id).get())),
-    Promise.all(ids.map(id=>db.collection(root+"enrollments").where("offeringId","==",id).limit(COVERAGE_ROSTER+1).get()))
+    Promise.all(ids.map(id=>db.collection(root+"enrollments").where("offeringId","==",id).where("status","==","active").limit(COVERAGE_ROSTER+1).get()))
   ]);
   if(rosters.some(s=>s.size>COVERAGE_ROSTER))deny("resource-exhausted","Class roster coverage exceeds the supported audit limit.");
   if(offerings.some(doc=>!doc.exists||doc.data().schoolId!==schoolId))deny("failed-precondition","Configured class ownership requires review.");
-  const personLists=rosters.map((snap,i)=>[...new Set(snap.docs.map(d=>d.data()).filter(row=>row.schoolId===schoolId&&row.offeringId===ids[i]&&row.status==="active"&&safeId(row.personId)).map(row=>row.personId))]);
+  const rosterChecks=rosters.map((snap,i)=>coverageRoster(snap,schoolId,ids[i]));
+  const personLists=rosterChecks.map(row=>row.people);
   const peopleIds=[...new Set(personLists.flat())];
   if(peopleIds.length>COVERAGE_ROSTER)deny("resource-exhausted","Cohort exceeds 250 unique students; narrow or paginate the audit.");
   async function getMany(paths){
@@ -272,30 +298,41 @@ async function researchCoverage({db,request,authority,now}){
   const people=await getMany(peopleIds.map(id=>root+"people/"+id));
   const candidates=people.filter(d=>d.exists&&d.data().schoolId===schoolId&&d.data().kind==="student"&&d.data().status==="active"&&safeId(d.data().authUid));
   const uids=[...new Set(candidates.map(d=>d.data().authUid))];
-  const [members,designations]=await Promise.all([getMany(uids.map(uid=>root+"memberships/"+uid)),getMany(uids.map(uid=>"platform_test_accounts/"+uid))]);
-  const memberMap=new Map(members.map(d=>[d.id,d.data()])),designationMap=new Map(designations.map(d=>[d.id,d.data()]));
+  const [members,designationRead]=await Promise.all([getMany(uids.map(uid=>root+"memberships/"+uid)),optionalCoverage(()=>getMany(uids.map(uid=>"platform_test_accounts/"+uid)))]);
+  const memberMap=new Map(members.map(d=>[d.id,d.data()])),designationMap=new Map((designationRead.value||[]).map(d=>[d.id,d.data()]));
   const identities=new Map();
   for(const person of candidates){
     const uid=person.data().authUid,member=memberMap.get(uid),designation=designationMap.get(uid);
-    if(member?.schoolId!==schoolId||member.personId!==person.id||member.status!=="active"||!member.roles?.includes("student"))continue;
+    if(member?.schoolId!==schoolId||member.personId!==person.id||member.status!=="active"||!Array.isArray(member.roles)||!member.roles.includes("student"))continue;
     identities.set(person.id,{uid,designated:designation?.kind==="student"&&designation?.status==="active",optedOut:designation?.researchOptOut===true});
   }
   const until=now(),since=until-30*DAY_MS;
   const query=db.collection(root+"pilot_research_events").where("createdAt",">=",new Date(since)).where("createdAt","<=",new Date(until));
-  const sample=await query.orderBy("createdAt","desc").limit(SAMPLE_LIMIT+1).get();
-  const observed=new Set(sample.docs.slice(0,SAMPLE_LIMIT).map(d=>d.data()).filter(row=>row.schoolId===schoolId&&row.collectionSource==="designated_test_account"&&EVENT_TYPES.includes(row.type)&&safeId(row.ownerUid)).map(row=>row.ownerUid));
+  const sampleRead=await optionalCoverage(()=>query.orderBy("createdAt","desc").limit(SAMPLE_LIMIT+1).get()),sample=sampleRead.value;
+  const observed=new Set((sample?.docs||[]).slice(0,SAMPLE_LIMIT).map(d=>d.data()).filter(row=>row.schoolId===schoolId&&row.collectionSource==="designated_test_account"&&EVENT_TYPES.includes(row.type)&&safeId(row.ownerUid)).map(row=>row.ownerUid));
   const linkedUids=[...new Set([...identities.values()].map(row=>row.uid))];
-  const [diagnosticDocs,preferenceDocs]=await Promise.all([getMany(linkedUids.map(uid=>"platform_account_diagnostics/"+uid)),getMany(linkedUids.map(uid=>"activity_preferences/"+uid))]);
-  const diagnosticMap=new Map(diagnosticDocs.filter(d=>d.exists).map(d=>[d.id,d.data()])),preferenceMap=new Map(preferenceDocs.filter(d=>d.exists).map(d=>[d.id,d.data()]));
+  const readMap=async paths=>new Map((await getMany(paths)).filter(d=>d.exists).map(d=>[d.id,d.data()]));
+  const [diagnostics,preferences]=await Promise.all([optionalCoverage(()=>readMap(linkedUids.map(uid=>"platform_account_diagnostics/"+uid))),optionalCoverage(()=>readMap(linkedUids.map(uid=>"activity_preferences/"+uid)))]);
+  const activePeople=new Set(people.filter(doc=>doc.exists&&doc.data().schoolId===schoolId&&doc.data().kind==="student"&&doc.data().status==="active").map(doc=>doc.id));
+  const summarize=personIds=>{
+    const counts=coverageCounts(personIds,identities,observed);
+    return {...counts,activeDirectoryStudents:personIds.filter(id=>activePeople.has(id)).length,unverifiedPersonReferences:personIds.filter(id=>!activePeople.has(id)).length,
+      designationState:designationRead.state,sampleState:sampleRead.state,
+      designatedEnabled:designationRead.state==="available"?counts.designatedEnabled:null,
+      designatedOptedOut:designationRead.state==="available"?counts.designatedOptedOut:null,
+      designatedObservedInSample:designationRead.state==="available"&&sampleRead.state==="available"?counts.designatedObservedInSample:null,
+      operational:availabilityCounts(personIds,identities,diagnostics,preferences,until)};
+  };
   const ordinary=[];
   // Read only narrow metadata; no grade values, source, payload or student identifiers leave the server.
-  for(let i=0;i<ids.length;i++)ordinary.push(await ordinaryOfferingCoverage(db,root,schoolId,ids[i],personLists[i]));
+  for(let i=0;i<ids.length;i++)ordinary.push(await ordinaryOfferingCoverage(db,root,schoolId,ids[i],personLists[i].filter(id=>activePeople.has(id))));
   const result={state:"available",schoolId,generatedAt:until,windowStart:since,windowEnd:until,
     scheduledStart:Number.isFinite(config.startsAt)?config.startsAt:null,scheduledEnd:Number.isFinite(config.endsAt)?config.endsAt:null,
-    invitationEnabled:config.enabled===true,sampleEvents:Math.min(sample.size,SAMPLE_LIMIT),sampleTruncated:sample.size>SAMPLE_LIMIT,sampleLimit:SAMPLE_LIMIT,
-    cohort:{...coverageCounts(peopleIds,identities,observed),operational:operationalAccountCoverage(peopleIds,identities,diagnosticMap,preferenceMap,until)},
-    offerings:offerings.map((doc,i)=>({label:String(doc.data().displayName||doc.data().name||doc.data().title||("Configured class "+(i+1))).slice(0,140),active:doc.data().status==="active",...coverageCounts(personLists[i],identities,observed),operational:operationalAccountCoverage(personLists[i],identities,diagnosticMap,preferenceMap,until),academicCoverage:ordinary[i]})),
-    note:"Ordinary enrolled learners are the cohort. Academic coverage counts current canonical records for the selected offerings and current roster; not a date-limited study dataset. Historical/legacy-only evidence may be absent. Diagnostic account availability is platform-wide, not class-attributed activity; optional activity preference is not proof of event collection or study consent. Designated test telemetry is separate. No raw grades, student identities, research codes or survey responses are returned."};
+    invitationEnabled:config.enabled===true,studyId:safeId(config.studyId)?config.studyId:null,waveId:safeId(config.waveId)?config.waveId:null,
+    sampleState:sampleRead.state,sampleEvents:sample?Math.min(sample.size,SAMPLE_LIMIT):null,sampleTruncated:sample?sample.size>SAMPLE_LIMIT:null,sampleLimit:SAMPLE_LIMIT,
+    cohort:{...summarize(peopleIds),invalidRosterRows:rosterChecks.reduce((n,row)=>n+row.invalidRows,0),duplicateRosterRows:rosterChecks.reduce((n,row)=>n+row.duplicateRows,0)},
+    offerings:offerings.map((doc,i)=>({label:String(doc.data().displayName||doc.data().name||doc.data().title||("Configured class "+(i+1))).slice(0,140),active:doc.data().status==="active",...summarize(personLists[i]),invalidRosterRows:rosterChecks[i].invalidRows,duplicateRosterRows:rosterChecks[i].duplicateRows,academicCoverage:ordinary[i]})),
+    note:"Ordinary enrolled learners are the cohort. Academic coverage counts current canonical records for selected offerings and verified active directory students referenced by active class relationships; not a date-limited study dataset or a consented participant list. Unverified person references and invalid/duplicate roster rows are reported separately. Historical/legacy-only evidence may be absent. Diagnostic account availability is platform-wide, not class-attributed activity; optional activity preference is not proof of event collection or study consent. Designated test telemetry is separate. No raw grades, student identities, research codes or survey responses are returned."};
   await db.collection("platform_operations_audit").doc().set({action:"research_coverage_read",actorUid:authority.uid,schoolId,reason,createdAt:new Date(until)});
   return result;
 }
@@ -312,41 +349,35 @@ async function platformPilotResearchOverview({db,request,now=Date.now}){
   for(const school of visible){
     const prefix="schools/"+school.id+"/";
     const names=["people","memberships","enrollments","assessments","studio_submissions","github_evidence","student_grades"];
-    const counts=await Promise.all(names.map(async name=>{
-      const result=await db.collection(prefix+name).count().get();
-      return Number(result.data()?.count)||0;
-    }));
+    const counts=await Promise.all(names.map(name=>optionalCoverage(async()=>boundedCount((await db.collection(prefix+name).count().get()).data()?.count))));
     // The total is an exact count of the 30-day event window. Detailed process
     // statistics use a bounded recent sample and expose its coverage explicitly.
     const events=db.collection(prefix+"pilot_research_events")
       .where("createdAt",">=",new Date(since))
       .where("createdAt","<=",new Date(cutoff));
-    const [totalSnap,sampleSnap]=await Promise.all([
-      events.count().get(),
-      events.orderBy("createdAt","desc").limit(SAMPLE_LIMIT+1).get()
+    const [totalRead,sampleRead]=await Promise.all([
+      optionalCoverage(async()=>boundedCount((await events.count().get()).data()?.count)),
+      optionalCoverage(()=>events.orderBy("createdAt","desc").limit(SAMPLE_LIMIT+1).get())
     ]);
-    const totalEvents=Number(totalSnap.data()?.count)||0;
-    const sample=summarizePilotEvents(sampleSnap.docs.slice(0,SAMPLE_LIMIT),{since,now:cutoff});
-    const truncated=totalEvents>sample.events;
+    const totalEvents=totalRead.value;
+    const sample=sampleRead.value?summarizePilotEvents(sampleRead.value.docs.slice(0,SAMPLE_LIMIT),{since,now:cutoff}):null;
+    const truncated=totalEvents!==null&&sample?totalEvents>sample.events:null;
     results.push({
       schoolId:school.id,schoolName:String(school.data()?.displayName||school.id).slice(0,120),
-      schoolState:school.data()?.state,counts:Object.fromEntries(names.map((name,index)=>[name,counts[index]])),
+      schoolState:school.data()?.state,counts:Object.fromEntries(names.map((name,index)=>[name,counts[index].value])),
       pilotSample:{
-        windowDays:30,limit:SAMPLE_LIMIT,truncated,totalEvents,
-        coveragePercent:totalEvents>0?Math.round(sample.events/totalEvents*10000)/100:100,
-        ...sample
+        windowDays:30,limit:SAMPLE_LIMIT,truncated,totalEvents,totalState:totalEvents===null?"unavailable":"available",sampleState:sampleRead.state,
+        coveragePercent:totalEvents===null||!sample||sample.events>totalEvents?null:totalEvents>0?Math.round(sample.events/totalEvents*10000)/100:100,
+        ...(sample||{})
       }
     });
   }
   // Legacy flat collections predate canonical school records. Report them
   // separately: some identities and assessments already project into V4.
   const legacyNames=["students","assessments","student_grades","student_submissions","assessment_evidence","activity_events"];
-  const legacyValues=await Promise.all(legacyNames.map(async name=>{
-    const result=await db.collection(name).count().get();
-    return Number(result.data()?.count)||0;
-  }));
+  const legacyValues=await Promise.all(legacyNames.map(name=>optionalCoverage(async()=>boundedCount((await db.collection(name).count().get()).data()?.count))));
   return {generatedAt:cutoff,schools:results,scope:"aggregate_only",
-    legacySourceCounts:Object.fromEntries(legacyNames.map((name,index)=>[name,legacyValues[index]])),
+    legacySourceCounts:Object.fromEntries(legacyNames.map((name,index)=>[name,legacyValues[index].value])),
     note:"School and legacy source totals are counted separately because historical data can overlap with canonical projections. Pilot event totals use exact 30-day counts. Detailed process distributions are bounded to a recent 500-event sample per school with explicit coverage. No code, grades, names or participant identifiers are returned."};
 }
 
@@ -380,5 +411,5 @@ async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400}
 
 module.exports={
   EVENT_TYPES,RUN_MODES,RUN_OUTCOMES,MAX_EVENTS_PER_DAY,RETENTION_DAYS,checkedEvent,summarizePilotEvents,
-  createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage
+  createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage,optionalCoverage,coverageRoster,availabilityCounts,boundedCount
 };

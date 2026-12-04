@@ -21,7 +21,10 @@ function invalidateCoverage(){
 function coverageText(label,row){
   const card=document.createElement("p");card.className="border rounded p-3 text-sm";
   const op=row.operational;
-  card.textContent=label+" · "+row.rosterPeople+" currently enrolled · "+row.linkedActiveAccounts+" active linked accounts"+(op?" · "+op.diagnosticAccounts+" accounts with recent platform diagnostics · "+op.optionalActivityEnabled+" optional activity preferences enabled":"");
+  const metric=value=>Number.isFinite(value)?value:"Unavailable";
+  card.textContent=label+" · "+row.rosterPeople+" distinct active enrollment references · "+metric(row.activeDirectoryStudents)+" verified active directory students · "+row.linkedActiveAccounts+" active linked accounts. "+metric(row.unverifiedPersonReferences)+" unverified person references; "+metric(row.invalidRosterRows)+" invalid and "+metric(row.duplicateRosterRows)+" duplicate roster rows.";
+  if(op){const line=document.createElement("span");line.className="block mt-1";line.textContent="Recent platform diagnostic accounts: "+metric(op.diagnosticAccounts)+" · Optional activity preferences enabled: "+metric(op.optionalActivityEnabled)+". Not evidence of participation or class activity.";card.append(line);}
+  const pilot=document.createElement("span");pilot.className="block mt-1";pilot.textContent="Separate designated-test sample: "+metric(row.designatedObservedInSample)+" observed; "+metric(row.designatedEnabled)+" enabled; "+metric(row.designatedOptedOut)+" opted out. Not whole-cohort telemetry.";card.append(pilot);
   if(row.academicCoverage){
     const labels={studio_submissions:"Studio",github_evidence:"GitHub",assessment_submissions:"Other submissions",student_grades:"Published grades",class_record_period_grades:"Released period grades"};
     for(const [key,value] of Object.entries(row.academicCoverage)){
@@ -41,7 +44,7 @@ async function checkCoverage(event){
     if(turn!==coverageTurn||auth.currentUser?.uid!==uid||coverageSchool.value!==schoolId)return;
     if(result.state==="not_configured"){coverageStatus.textContent="No authorized study invitation is configured for this school.";return;}
     if(result.state!=="available"||result.schoolId!==schoolId)throw Error("Invalid coverage result");
-    coverageStatus.textContent="Current cohort and canonical record availability. Platform diagnostic availability uses a 30-day window; no observation is not proof of inactivity.";
+    coverageStatus.textContent="Current roster and academic availability, not a consented study dataset. Diagnostic and test sample window: "+timestampText(result.windowStart)+" to "+timestampText(result.windowEnd)+". Test sample: "+(result.sampleState==="unavailable"?"unavailable":result.sampleTruncated?"capped at "+result.sampleLimit+" events":(result.sampleEvents??"unknown")+" events")+". No observation is not proof of inactivity.";
     coverageReport=result;coverageExport.disabled=false;
     coverageResult.append(coverageText("Unique cohort total",result.cohort));
     for(const row of result.offerings||[])coverageResult.append(coverageText(row.label+(row.active?"":" (inactive offering)"),row));
@@ -52,10 +55,11 @@ async function checkCoverage(event){
 coverageExport.addEventListener("click",()=>{
  if(!coverageReport||!auth.currentUser)return;
  const sourceNames=["studio_submissions","github_evidence","assessment_submissions","student_grades","class_record_period_grades"];
- const header=["Generated UTC","School","Class","Current roster","Active accounts","Recent platform diagnostic accounts","Browser diagnostics off","Optional activity enabled",...sourceNames.flatMap(name=>[name+" state",name+" records",name+" learners",name+" revised records"]),"Scope"];
- const data=[header,...(coverageReport.offerings||[]).map(row=>[
- timestampText(coverageReport.generatedAt),coverageSchool.selectedOptions[0]?.textContent,row.label,row.rosterPeople,row.linkedActiveAccounts,row.operational?.diagnosticAccounts,row.operational?.browserDiagnosticsOff,row.operational?.optionalActivityEnabled,
- ...sourceNames.flatMap(name=>{const item=row.academicCoverage?.[name];return [item?.state||"unavailable",item?.records,item?.learners,item?.revisedRecords];}),coverageReport.note
+ const header=["Generated UTC","School","Study","Wave","Invitation enabled","Scheduled start UTC","Scheduled end UTC","Diagnostic window start UTC","Diagnostic window end UTC","Test sample state","Test sample capped","Test sample limit","Row scope","Class","Offering active","Active enrollment person references","Verified active directory students","Unverified person references","Invalid roster rows","Duplicate roster rows","Active linked accounts","Designation state","Designated enabled","Designated opted out","Designated observed in sample","Diagnostic state","Recent platform diagnostic accounts","Browser diagnostics off","Preference state","Optional activity enabled",...sourceNames.flatMap(name=>[name+" state",name+" records",name+" learners",name+" revised records"]),"Scope"];
+ const report=coverageReport,reportRows=[{...report.cohort,label:"All configured offerings",rowScope:"unique cohort"},...(report.offerings||[]).map(row=>({...row,rowScope:"offering"}))];
+ const data=[header,...reportRows.map(row=>[
+ timestampText(report.generatedAt),coverageSchool.selectedOptions[0]?.textContent,report.studyId,report.waveId,report.invitationEnabled,timestampText(report.scheduledStart),timestampText(report.scheduledEnd),timestampText(report.windowStart),timestampText(report.windowEnd),report.sampleState||"unavailable",report.sampleTruncated,report.sampleLimit,row.rowScope,row.label,row.active,row.rosterPeople,row.activeDirectoryStudents,row.unverifiedPersonReferences,row.invalidRosterRows,row.duplicateRosterRows,row.linkedActiveAccounts,row.designationState||"unavailable",row.designatedEnabled,row.designatedOptedOut,row.designatedObservedInSample,row.operational?.diagnosticState||"unavailable",row.operational?.diagnosticAccounts,row.operational?.browserDiagnosticsOff,row.operational?.preferenceState||"unavailable",row.operational?.optionalActivityEnabled,
+ ...sourceNames.flatMap(name=>{const item=row.academicCoverage?.[name];return [item?.state||(row.rowScope==="unique cohort"?"not_aggregated":"unavailable"),item?.records,item?.learners,item?.revisedRecords];}),report.note
  ])].map(row=>row.map(csvCell).join(",")).join("\r\n");
  const url=URL.createObjectURL(new Blob(["\ufeff",data],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
  a.href=url;a.download="adminerva-cohort-record-coverage-"+new Date(coverageReport.generatedAt).toISOString().slice(0,10)+".csv";
@@ -78,15 +82,16 @@ function safeNumber(value){return Number.isFinite(value)?value:0;}
 function timestampText(value){return Number.isFinite(value)?new Date(value).toISOString():"";}
 function sampledRow(school){
   const record=school.counts||{},pilot=school.pilotSample||{},types=pilot.eventsByType||{};
-  const run=pilot.runsByOutcome||{},days=Array.isArray(pilot.dailyEvents)?pilot.dailyEvents:[];
+  const run=pilot.runsByOutcome||{},days=Array.isArray(pilot.dailyEvents)?pilot.dailyEvents:[],known=pilot.sampleState!=="unavailable"&&Number.isFinite(pilot.events);
+  const metric=value=>known?(value??0):null;
   return [
     school.schoolName||school.schoolId,school.schoolState,
     record.people,record.memberships,record.enrollments,record.assessments,
     record.studio_submissions,record.github_evidence,record.student_grades,
     pilot.totalEvents,pilot.coveragePercent,pilot.observedAccounts,pilot.observedSessions,
-    pilot.observedProjects,types.editor_activity||0,pilot.editorChanges||0,
-    types.run_finished||0,run.success||0,run.compile_error||0,
-    run.runtime_error||0,run.cancelled||0,run.unknown||0,types.cloud_saved||0,
+    pilot.observedProjects,metric(types.editor_activity),metric(pilot.editorChanges),
+    metric(types.run_finished),metric(run.success),metric(run.compile_error),
+    metric(run.runtime_error),metric(run.cancelled),metric(run.unknown),metric(types.cloud_saved),
     timestampText(pilot.firstObservedAt),timestampText(pilot.lastObservedAt),
     days.map(row=>row.day+":"+row.count).join(" | ")
   ];
@@ -119,14 +124,15 @@ function breakdown(school){
   const title=document.createElement("summary");
   title.className="cursor-pointer font-semibold";
   title.textContent=(school.schoolName||school.schoolId)+
-    " · "+(Number.isInteger(pilot.totalEvents)?pilot.totalEvents:"Not available")+" total 30-day events · "+safeNumber(pilot.events)+" sampled";
+    " · "+(Number.isInteger(pilot.totalEvents)?pilot.totalEvents:"Not available")+" total 30-day events · "+(Number.isFinite(pilot.events)?pilot.events:"Unavailable")+" sampled";
+  if(pilot.sampleState==="unavailable"||!Number.isFinite(pilot.events)){card.append(title);const unavailable=document.createElement("p");unavailable.textContent="Test sample unavailable. No process metrics can be inferred.";card.append(unavailable);return card;}
   const text=document.createElement("p");
   text.className="text-sm mt-2";
   text.textContent="30-day sampled events: "+
     eventTypes.map(key=>key.replaceAll("_"," ")+": "+safeNumber(type[key])).join(" · ")+
     ". Run outcomes: "+outcomes.map(key=>key.replaceAll("_"," ")+": "+safeNumber(run[key])).join(" · ")+
     ". Sampled editor change operations: "+safeNumber(pilot.editorChanges)+
-    ". Sample coverage: "+safeNumber(pilot.coveragePercent)+"%. These measures are not keystrokes, time-on-task or mastery.";
+    ". Sample coverage: "+(Number.isFinite(pilot.coveragePercent)?pilot.coveragePercent+"%":"Unavailable")+". These measures are not keystrokes, time-on-task or mastery.";
   const time=document.createElement("p");
   time.className="text-sm mt-2";
   const days=Array.isArray(pilot.dailyEvents)?pilot.dailyEvents:[];
@@ -161,7 +167,7 @@ async function refresh(){
     for(const school of schools.filter(row=>["active","pilot"].includes(row.schoolState)))coverageSchool.add(new Option(school.schoolName||school.schoolId,school.schoolId));
     coverageRun.disabled=!coverageSchool.value;
     status.textContent=schools.length
-      ? "Loaded "+schools.length+" schools. The 30-day event totals are exact; process breakdowns and observed accounts/sessions are recent samples capped at 500 events per school. Coverage shows how representative that sample is by event count, not by learner. Historical legacy and V4 totals may overlap. No code, identities or raw grades are exported."
+      ? "Loaded "+schools.length+" schools. Available 30-day event totals are exact; unavailable sources remain blank. Process breakdowns and observed accounts/sessions are recent samples capped at 500 events per school. Coverage shows how representative that sample is by event count, not by learner. Historical legacy and V4 totals may overlap. No code, identities or raw grades are exported."
       : "No active, pilot or draft schools are available in the bounded overview.";
   }catch(error){
     if(epoch===generation)status.textContent=
