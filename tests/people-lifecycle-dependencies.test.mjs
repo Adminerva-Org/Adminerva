@@ -95,3 +95,28 @@ test("optional directory activity is bounded, scoped, minimal and cannot suppres
   const projection=source.slice(source.indexOf("if(input.includeRecentActivity===true)"),source.indexOf('if(input.action==="reconcile_directory")'));
   assert.doesNotMatch(projection,/reason:|actorUid:|email:|\btx\./);
 });
+
+test("active placement reconciliation is period-specific and excludes selective classes",()=>{
+ const code=source.slice(source.indexOf("function reviewPlacementRelationships("),source.indexOf("function createPeopleDirectoryService("));
+ const review=vm.runInNewContext(code+"\nreviewPlacementRelationships");
+ const row={personId:"p",yearId:"y",termId:"t",sectionId:"a",programId:"pr",subjectId:"s"};
+ const doc=(id,data)=>({id,data:()=>data});
+ const people=new Map([["p",{kind:"student",status:"active",displayName:"Student"}]]);
+ const offerings=new Map([["a",{...row,rosterMode:"section"}],["elective",{...row,rosterMode:"selective"}],["other",{...row,sectionId:"b",rosterMode:"section"}]]);
+ const registrations=[doc("r",row),doc("next",{...row,termId:"t2"})];
+ const result=review({people,offerings,activeRegistrations:registrations,activeEnrollments:[doc("one",{...row,offeringId:"a",registrationId:"r"}),doc("two",{...row,offeringId:"elective"})],canonical:true});
+ assert.equal(result.validPlacementPeople.size,1);
+ assert.ok(result.issues.some(x=>x.type==="student_registration_without_classes"&&x.recordId==="next"));
+ assert.ok(!result.issues.some(x=>x.recordId==="r"));
+ const compatibility=review({people,offerings,activeRegistrations:[],activeEnrollments:[doc("one",{...row,offeringId:"elective"})],canonical:false});
+ assert.equal(compatibility.validPlacementPeople.size,0);
+ const conflicts=review({people,offerings,activeRegistrations:[],activeEnrollments:[doc("one",{...row,offeringId:"a"}),doc("duplicate",{...row,offeringId:"a"}),doc("two",{...row,sectionId:"b",offeringId:"other"})],canonical:false});
+ assert.ok(conflicts.issues.some(x=>x.type==="duplicate_active_class_enrollment"));
+ assert.ok(conflicts.issues.some(x=>x.type==="conflicting_compatibility_sections"));
+});
+test("directory review uses bounded active relationship queries and does not return partial counts",()=>{
+ assert.match(source,/enrollments:10001/);
+ assert.match(source,/query=query\.where\("status","==","active"\)/);
+ assert.match(source,/No partial counts are shown/);
+ assert.match(source,/placedDirectoryStudents/);
+});
