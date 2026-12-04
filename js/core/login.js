@@ -13,12 +13,16 @@ import {
   signOut,
   GithubAuthProvider,
   GoogleAuthProvider,
-  signInWithPopup,
+  signInWithPopup,signInWithEmailAndPassword,sendPasswordResetEmail,setPersistence,browserSessionPersistence,browserLocalPersistence,
 } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 
 const errBox = document.getElementById("loginErrorBox");
 let signingIn = false;
-let continuing=false;
+let continuing=false,authReady=false;
+function setLoginControls(disabled){
+ for(const node of document.querySelectorAll('#loginForm input,#loginForm button,#loginContinueBtn,#loginSwitchBtn'))node.disabled=disabled;
+}
+
 function hasVerifiedSchoolAccess(access){
   return Boolean(access?.platformAdmin||access?.schoolAdmin||access?.schoolTeacher||access?.schoolStudent);
 }
@@ -39,11 +43,13 @@ function showExistingSession(){
   const user=auth.currentUser,panel=document.getElementById("loginResumePanel");
   if(!panel)return;
   panel.hidden=!user;
+  document.getElementById("loginForm").hidden=Boolean(user);
+  setLoginControls(!authReady||signingIn||continuing);
   document.getElementById("loginSessionIdentity").textContent=user?"Signed in as "+(user.email||"your account"):"";
 }
 async function continueWorkspace(){
-  const user=auth.currentUser;if(continuing||!user)return;
-  continuing=true;const button=document.getElementById("loginContinueBtn");button.disabled=true;button.textContent="Opening your workspace…";
+  const user=auth.currentUser;if(!authReady||signingIn||continuing||!user)return;
+  continuing=true;setLoginControls(true);const button=document.getElementById("loginContinueBtn");button.disabled=true;button.textContent="Opening your workspace…";
   try{
     if(!user.emailVerified||!user.email)throw Error("Verify your account email or choose a different account to continue.");
     const access=await resolveAccountAccess(user);
@@ -60,7 +66,7 @@ async function continueWorkspace(){
     if(!candidate)try{candidate=sessionStorage.getItem("Adminerva_last_workspace_"+user.uid);}catch{}
     location.replace(sessionDestination(candidate,access));
   }catch(error){showError("Your account is still signed in",error.message||"We couldn’t check school access. Check your connection, then select Continue to retry.");showExistingSession();}
-  finally{continuing=false;button.disabled=false;button.textContent="Continue to my workspace →";}
+  finally{continuing=false;button.textContent="Continue to my workspace →";showExistingSession();}
 }
 
 // ==========================================
@@ -79,17 +85,17 @@ const showError = (title, message) => {
 // ==========================================
 // THE LOGIN ENGINE
 // ==========================================
-const handleOAuthLogin = async (provider, providerType) => {
-  if (signingIn) return;
+const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
+  if (!authReady||signingIn||continuing) return;
+  if(auth.currentUser){showExistingSession();showError("Account already signed in","Use a different account before signing in again.");return;}
   signingIn = true;
-  const buttons = ["googleLoginBtn", "githubLoginBtn"].map(id => document.getElementById(id)).filter(Boolean);
-  buttons.forEach(button => button.disabled = true);
+  setLoginControls(true);
   document.getElementById("loginForm")?.setAttribute("aria-busy", "true");
   if (errBox) errBox.classList.add("hidden");
 
   // Utilize the global loader from adminerva-loader.js
   if (typeof window.showSubtleLoader === "function") {
-    window.showSubtleLoader("Connecting to Provider...");
+    window.showSubtleLoader(passwordLogin?"Signing in…":"Connecting to Provider...");
   }
 
   try {
@@ -98,8 +104,13 @@ const handleOAuthLogin = async (provider, providerType) => {
       provider.addScope("user:email");
     }
 
-    // 1. INSTANT POPUP
-    const result = await signInWithPopup(auth, provider);
+    // The same verified account resolver handles every provider.
+    if(passwordLogin){
+      await setPersistence(auth,passwordLogin.remember?browserLocalPersistence:browserSessionPersistence);
+      if(auth.currentUser)throw Error("Account changed. Use the existing session or sign out first.");
+    }
+    const result = passwordLogin?await signInWithEmailAndPassword(auth,passwordLogin.email,passwordLogin.password):await signInWithPopup(auth, provider);
+    if(passwordLogin)passwordLogin.password="";
     activateConnectionOwner(result.user?.uid||null);
     const email = result.user.email?.toLowerCase().trim();
 
@@ -190,7 +201,9 @@ const handleOAuthLogin = async (provider, providerType) => {
     let errorTitle = "Login Failed";
     let errorMessage = String(error.message || "Please try signing in again.").replace("Firebase:", "").trim();
 
-    if (error.message === "teacher-approval-required") {
+    if(providerType==="password"&&String(error.code||"").startsWith("auth/")){
+      errorMessage=error.code==="auth/network-request-failed"?"Check your connection and retry.":error.code==="auth/operation-not-allowed"?"Password sign-in is not enabled yet. Use your existing provider.":error.code==="auth/too-many-requests"?"Too many attempts. Try again later.":"Could not sign in. Check your email and password, or use password recovery.";
+    } else if (error.message === "teacher-approval-required") {
       errorTitle="Teacher approval required";
       errorMessage="Your teacher profile exists, but staff access is not active. Ask an administrator to authorize your verified email in Teacher Accounts. A directory entry alone does not grant staff permissions.";
     } else if (error.message === "no-email") {
@@ -218,7 +231,8 @@ const handleOAuthLogin = async (provider, providerType) => {
     showExistingSession();
   } finally {
     signingIn = false;
-    buttons.forEach(button => button.disabled = false);
+    if(passwordLogin)passwordLogin.password="";
+    showExistingSession();
     document.getElementById("loginForm")?.removeAttribute("aria-busy");
   }
 };
@@ -228,12 +242,16 @@ const handleOAuthLogin = async (provider, providerType) => {
 // ==========================================
 document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("loginContinueBtn").addEventListener("click",()=>void continueWorkspace());
+  setLoginControls(true);
   document.getElementById("loginSwitchBtn").addEventListener("click",async()=>{
-    try{clearConnectionPreferences();await signOutWithPushCleanup();for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);location.replace("login.html?switch=1");}
+    if(!authReady||signingIn||continuing)return;
+    signingIn=true;setLoginControls(true);
+    try{clearConnectionPreferences();await signOutWithPushCleanup();for(const key of ["Adminerva_Role","Adminerva_Mock_Role","Adminerva_Impersonate"])localStorage.removeItem(key);const params=new URLSearchParams(location.search),next=new URLSearchParams({switch:"1"});if(params.has("returnTo"))next.set("returnTo",params.get("returnTo"));location.replace("login.html?"+next);}
     catch{showError("Couldn’t switch accounts","Please retry signing out before choosing another account.");}
+    finally{signingIn=false;showExistingSession();}
   });
   const urlParams = new URLSearchParams(window.location.search);
-  if(urlParams.get("error")==="verified-email-required")showError("Verified email required","Use a Google or GitHub account with a verified email. No school access was granted.");
+  if(urlParams.get("error")==="verified-email-required")showError("Verified email required","Use an account with a verified email. No school access was granted.");
   if(urlParams.get("error")==="teacher-approval-required")showError("Teacher approval required","Ask an administrator to activate your verified email in Teacher Accounts. Your teacher directory profile is preserved.");
   if(urlParams.get("error")==="account-changed")showError("Account changed","Sign in with the account you want to use. Your saved work stays with its original account.");
   if(urlParams.get("error")==="server")showError("Could not check your access","Check your connection and try signing in again. If it keeps happening, contact your school administrator.");
@@ -242,6 +260,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.history.replaceState({}, document.title, window.location.pathname);
   }
 
+  const passwordForm=document.getElementById("passwordLoginForm"),emailField=document.getElementById("passwordLoginEmail"),passwordField=document.getElementById("passwordLoginPassword"),resetStatus=document.getElementById("passwordResetStatus");
+  passwordForm.addEventListener("submit",event=>{
+    event.preventDefault();if(!authReady||signingIn||continuing||auth.currentUser)return;
+    const credentials={email:emailField.value.trim(),password:passwordField.value,remember:document.getElementById("passwordRemember").checked};
+    passwordField.value="";resetStatus.textContent="";
+    void handleOAuthLogin(null,"password",credentials);
+  });
+  document.getElementById("passwordResetBtn").addEventListener("click",async()=>{
+    if(!authReady||signingIn||continuing||auth.currentUser)return;
+    if(!emailField.value.trim()||!emailField.checkValidity()){emailField.focus();resetStatus.textContent="Enter your account email first.";return;}
+    signingIn=true;setLoginControls(true);resetStatus.textContent="Requesting password recovery…";
+    const generic="If password recovery is available for this address, check your inbox and spam folder.";
+    try{await sendPasswordResetEmail(auth,emailField.value.trim());resetStatus.textContent=generic;}
+    catch(error){resetStatus.textContent=error.code==="auth/network-request-failed"?"Check your connection and retry.":error.code==="auth/operation-not-allowed"?"Password recovery is not available yet. Use your existing provider.":error.code==="auth/too-many-requests"?"Too many requests. Try again later.":generic;}
+    finally{signingIn=false;showExistingSession();}
+  });
   const googleBtn = document.getElementById("googleLoginBtn");
   if (googleBtn) {
     googleBtn.addEventListener("click", () =>
@@ -255,6 +289,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       handleOAuthLogin(new GithubAuthProvider(), "github"),
     );
   }
-  try{await auth.authStateReady();showExistingSession();if(auth.currentUser&&!urlParams.has("switch"))await continueWorkspace();}
-  catch{showError("Couldn’t restore your session","Check your connection. You can retry Continue or choose a sign-in provider below.");}
+  try{await auth.authStateReady();authReady=true;showExistingSession();if(auth.currentUser&&!urlParams.has("switch"))await continueWorkspace();}
+  catch{showError("Couldn’t restore your session","Check your connection and reload this page before signing in.");}
 });
