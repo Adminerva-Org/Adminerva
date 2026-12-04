@@ -815,7 +815,7 @@ get("en-registration-change-form").addEventListener("submit",event=>{
       get("en-registration-change-error").textContent=message+" Close this dialog and refresh the registration before trying again.";
       registrationChange=null;
     }
-    finally{setSaving(false);}
+    finally{setSaving(false);if(!registrationChange)get("en-registration-change-confirm").disabled=true;}
   })();
 });
 
