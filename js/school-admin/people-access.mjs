@@ -15,12 +15,16 @@ let accessChange=null,personChange=null,lifecycleChange=null,invitationChange=nu
 function say(message){status.textContent=message;}
 const tabNames=new Set(["overview","people","import","invites","classes","access"]);
 const TAB_STATE_KEY="Adminerva_people_access_active_tab";
-const requestedPersonId=String(new URL(location.href).searchParams.get("personId")||"");
+const directoryParams=new URL(location.href).searchParams;
+const requestedPersonId=String(directoryParams.get("personId")||"");
+const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false;
 function rememberedTab(){
   const hash=location.hash.slice(1);
   if(tabNames.has(hash))return hash;
+  if(tabNames.has(directoryParams.get("view")))return directoryParams.get("view");
+  if(requestedKind||requestedPersonId)return "people";
   try{
     const saved=sessionStorage.getItem(TAB_STATE_KEY);
     if(tabNames.has(saved))return saved;
@@ -89,6 +93,7 @@ document.querySelectorAll("[data-pa-open-tab]").forEach(button=>{
 });
 // Use the URL hash only as an initial deep-link hint. Internal tab changes stay
 // entirely in-page so the Adminerva shell/navigation never remounts.
+if(requestedKind){get("pa-person-search").elements.kind.value=requestedKind;get("pa-add-person").elements.kind.value=requestedKind;}
 setTab(rememberedTab(),{remember:false});
 const picker=createTenantSchoolPicker({
   host:get("school-picker-host"),status,
@@ -139,7 +144,7 @@ const picker=createTenantSchoolPicker({
       ?'For this canonical school, roster import prepares identity records only. Complete official academic placement in <a href="school-enrollment.html" style="font-weight:800;text-decoration:underline">Enrollment &amp; Registration</a>.'
       :"Section values from the roster are hints only. After the people import is committed, review each matched section, choose the exact active course offering, and explicitly enroll the listed students.";
     workspace.hidden=false;schoolReady=true;
-    if(requestedPersonId&&requestedPersonSchoolId!==scope.current.schoolId){
+    if(requestedPersonId&&requestedPersonSchoolId===null&&(!directoryParams.get("schoolId")||directoryParams.get("schoolId")===scope.current.schoolId)){
       requestedPersonSchoolId=scope.current.schoolId;
       setTab("people",{remember:false});
       void openPersonDetail({personId:requestedPersonId,displayName:"Student record"});

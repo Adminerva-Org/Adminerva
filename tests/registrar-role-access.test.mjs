@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 
 const require=createRequire(import.meta.url);
 const {activeRoles}=require("../functions/tenant-access.js");
-const {roleHome,workspaceHome}=await import("../js/core/session-destination-v4-pilot.mjs");
+const {roleHome,workspaceHome,sessionDestination}=await import("../js/core/session-destination-v4-pilot.mjs");
 const {buildNavigationIA}=await import("../js/core/navigation-ia.mjs");
 
 const tenant=readFileSync(new URL("../functions/tenant-access.js",import.meta.url),"utf8");
@@ -87,4 +87,41 @@ test("shared workflow shell collapses Registrar navigation to Enrollment and Stu
   assert.match(workflow,/registrarOnly=roles\.includes\("registrar"\)&&!roles\.includes\("school_admin"\)/);
   assert.match(workflow,/items\.filter\(item=>\["enrollment","student-records"\]\.includes\(item\.key\)\)/);
   assert.match(workflow,/Registrar workflow/);
+});
+
+test("school-admin-only and dual-role admins can enter the three administrative pages without granting registrar or teacher access",()=>{
+  const guardBlock=guard.slice(guard.indexOf('if(actualRole==="schooladmin"'),guard.indexOf('if(actualRole==="registrar"'));
+  const denyBlock=guard.slice(guard.indexOf('if(/\\/(school-admin|'),guard.indexOf('if(/\\/(teacher-assessment-library)'));
+  for(const route of ["school-classes","school-profile","school-attendance"]){
+    assert.ok(guardBlock.includes(route));
+    assert.ok(denyBlock.includes(route));
+    assert.ok(guard.includes('...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[])'));
+  }
+  const previous=globalThis.location;
+  globalThis.location={href:"https://adminerva.example/school-admin.html"};
+  try{
+    for(const route of ["school-classes.html","school-profile.html","school-attendance.html"]){
+      assert.equal(sessionDestination(route,{schoolAdmin:true}),route);
+      assert.equal(sessionDestination(route,{schoolRegistrar:true}),"school-enrollment.html");
+      assert.equal(sessionDestination(route,{schoolTeacher:true}),"teacher-home.html");
+    }
+  }finally{globalThis.location=previous;}
+});
+test("school-admin routes share the five canonical groups and directories use explicit filters",()=>{
+  const previousLocation=globalThis.location,previousStorage=globalThis.sessionStorage;
+  globalThis.sessionStorage={getItem:()=>""};
+  const ctx={isSchoolAdmin:true,hasSchoolTeacher:false};
+  try{
+    for(const [pathname,search,label] of [["/school-admin.html","","Operations Dashboard"],["/school-enrollment.html","","Admissions & Enrollment"],["/people-access.html","?kind=student","Student Directory"],["/people-access.html","?kind=staff","Teachers & Staff"],["/school-classes.html","?view=sections","Sections & Advisers"],["/school-classes.html","","Classes & Subject Teachers"]]){
+      globalThis.location={pathname,search};
+      const ia=buildNavigationIA(ctx);
+      assert.equal(ia.activeWorkspaceId,"school-admin");
+      assert.equal(ia.currentPage,label);
+      assert.equal(ia.roleLabel,"School administrator");
+      assert.deepEqual(ia.groups.map(g=>g.name),["Students","Teachers & Access","Classes & Curriculum","Academic Oversight","School Settings"]);
+      assert.ok(!ia.workspaces.some(w=>w.id==="registrar"));
+    }
+    assert.match(peopleUi,/get\("pa-person-search"\)\.elements\.kind\.value=requestedKind/);
+    assert.match(peopleUi,/requestedPersonSchoolId===null/);
+  }finally{globalThis.location=previousLocation;globalThis.sessionStorage=previousStorage;}
 });
