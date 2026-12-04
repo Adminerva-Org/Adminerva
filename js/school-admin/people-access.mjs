@@ -1279,8 +1279,13 @@ function renderPersonInvitations(items){
     host.append(row);
   }
 }
+const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
 async function openPersonDetail(person){
-  const run=++detailRun,dialog=get("pa-person-detail-dialog");
+  const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
+  currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
+  for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
+  get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
+  get("pa-person-detail-enrollment-action").style.display="none";get("pa-person-detail-records-action").style.display="none";get("pa-person-detail-classes-action").hidden=true;
   get("pa-person-detail-title").textContent=person.displayName;
   get("pa-person-detail-meta").textContent="Loading school-scoped identity and academic context…";
   get("pa-person-detail-access").textContent="—";
@@ -1290,10 +1295,13 @@ async function openPersonDetail(person){
   try{
     const result=await perform("get_person",{personId:person.personId});
     if(!dialog.open||run!==detailRun||!schoolReady)return;
-    const p=result.person;currentDetailPerson=p;
+    picker.scope.assertLease(lease);
+    const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
+    get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":"Account setup and recovery depend on the staff membership and verified sign-in.";
+    const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
     get("pa-person-detail-title").textContent=p.displayName;
     get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+
-      (p.accountLinked?" · verified account linked":" · no account linked");
+      (p.accountLinked?" · account reference linked":" · no account reference linked");
     get("pa-person-detail-access").textContent=result.membership?
       result.membership.status+" · "+result.membership.roles.join(", "):"No school membership";
     get("pa-person-detail-relationships").textContent=String(result.relationships?.length||0);
@@ -1301,15 +1309,15 @@ async function openPersonDetail(person){
       recordsAction=get("pa-person-detail-records-action");
     if(p.kind==="student"&&standardEnrollmentMode){
       classesAction.hidden=true;
-      enrollmentAction.href="school-enrollment.html?personId="+encodeURIComponent(p.personId);
+      enrollmentAction.href="school-enrollment.html?"+personQuery;
       enrollmentAction.style.display="inline-flex";
-      recordsAction.href="school-student-records.html?personId="+encodeURIComponent(p.personId);
+      recordsAction.href="school-student-records.html?"+personQuery;
       recordsAction.style.display="inline-flex";
     }else{
       classesAction.hidden=false;classesAction.textContent=p.kind==="student"?"Enrollment relationships":"Teaching & classes";
       enrollmentAction.style.display="none";
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
-      if(p.kind==="student")recordsAction.href="school-student-records.html?personId="+encodeURIComponent(p.personId);
+      if(p.kind==="student")recordsAction.href="school-student-records.html?"+personQuery;
     }
     const recoveryCard=get("pa-account-recovery-card");
     recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
@@ -1351,13 +1359,18 @@ async function openPersonDetail(person){
       const placementForm=get("pa-detail-placement-form");
       placementForm.reset();placementForm.elements.personId.value=p.personId;
       get("pa-detail-placement-status").textContent="";
+      let reviewed;
       try{
-        legacyPlacementReview=await performAcademic("review_student_section_placement",{personId:p.personId});
+        reviewed=await performAcademic("review_student_section_placement",{personId:p.personId});
       }catch(error){
-        legacyPlacementReview={unavailable:true,person:{personId:p.personId}};
+        if(!dialog.open||run!==detailRun)return;
+        reviewed={unavailable:true,person:{personId:p.personId}};
         get("pa-detail-placement-status").textContent=error?.message||"Current placement could not be checked.";
       }
       if(!dialog.open||run!==detailRun)return;
+      picker.scope.assertLease(lease);
+      if(reviewed?.person?.personId!==p.personId)throw Error("Placement review scope changed.");
+      legacyPlacementReview=reviewed;
       renderDetailPlacementState();
       updateDetailPlacementPicker();
     }
@@ -1564,11 +1577,13 @@ get("pa-legacy-identity-form")?.addEventListener("submit",event=>{
 let directoryPlacementCatalog=null;
 async function loadPlacementCatalog(){
   if(directoryPlacementCatalog)return directoryPlacementCatalog;
+  const lease=picker.scope.lease();
   const kinds=["academic_years","terms","sections"];
   const [years,terms,sections,offers]=await Promise.all([
     ...kinds.map(kind=>performAcademic("list_catalog",{kind})),
     performAcademic("planning_options")
   ]);
+  picker.scope.assertLease(lease);
   directoryPlacementCatalog={
     years:(years.items||[]).filter(r=>r.status==="active"),
     terms:(terms.items||[]).filter(r=>r.status==="active"),
@@ -1694,7 +1709,7 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   event.preventDefault();
   const form=event.currentTarget,d=new FormData(form);
   const data={...Object.fromEntries(["personId","yearId","termId","sectionId"].map(name=>[name,String(d.get(name)||"").trim()])),reason:"Official section placement assigned"};
-  if(!form.reportValidity()||pendingWrite||!legacyPlacementReview||legacyPlacementReview.unavailable||legacyPlacementReview.activeRegistrations?.length)return;
+  if(!form.reportValidity()||pendingWrite||!legacyPlacementReview||legacyPlacementReview.unavailable||legacyPlacementReview.activeRegistrations?.length||legacyPlacementReview.person?.personId!==data.personId||currentDetailPerson?.personId!==data.personId)return;
   const moving=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),review=reviewedMove(data.yearId,data.termId);
   if(moving){
     if(!review||review.sourceSection.id===data.sectionId)return;
