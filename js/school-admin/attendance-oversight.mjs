@@ -41,7 +41,7 @@ async function initializeSchoolDate(){
  el("attendanceTimezone").textContent="School timezone unavailable · using this device's local date.";
 }
 function counts(){
- const submitted=rows.filter(row=>row.submitted&&Number(row.counts?.unmarked)===0&&Object.values(row.counts||{}).reduce((sum,n)=>sum+Number(n||0),0)>0).length;
+ const submitted=rows.filter(row=>dayLabel(row)==="Complete").length;
  return {sections:rows.length,submitted,missing:rows.length-submitted,
   concern:rows.reduce((sum,row)=>sum+Number(row.counts?.absent||0)+Number(row.counts?.late||0),0)};
 }
@@ -50,9 +50,9 @@ function renderSummary(){
  el("attendanceSectionCount").textContent=loadedDate?c.sections.toLocaleString():"—";
  el("attendanceSubmittedCount").textContent=loadedDate?c.submitted.toLocaleString():"—";
  el("attendanceMissingCount").textContent=loadedDate?c.missing.toLocaleString():"—";
- el("attendanceConcernCount").textContent=loadedDate?c.concern.toLocaleString():"—";
+ el("attendanceConcernCount").textContent=loadedDate&&!rows.some(row=>row.dataUnavailable)?c.concern.toLocaleString():"—";
 }
-function dayLabel(row){return !row.submitted?"Missing":Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
+function dayLabel(row){return row.dataUnavailable?"Unavailable":!row.submitted?(row.assignmentConflict?"Adviser review":"Missing"):Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
 function renderTable(){
  const body=el("attendanceTable"),cards=el("attendanceCards"),empty=el("attendanceEmpty"),q=el("attendanceSearch").value.trim().toLocaleLowerCase();
  body.replaceChildren();cards?.replaceChildren();
@@ -61,44 +61,44 @@ function renderTable(){
  for(const row of visible){
   const tr=make("tr","border-b border-slate-100 align-middle");
   tr.append(make("td","px-4 py-3 font-semibold",row.sectionName+" · "+row.yearName),
-    make("td","px-4 py-3",row.teacherName));
+    make("td","px-4 py-3",row.teacherName+(row.historicalOnly?" · Historical":"")));
   const status=make("td","px-4 py-3");
   status.append(make("span","rounded-full px-2 py-1 text-xs font-bold "+(dayLabel(row)==="Complete"?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800"),
     dayLabel(row)+(row.submitted?" · rev "+row.revision:"")));
   tr.append(status);
   for(const key of ["present","late","absent","excused","unmarked"])
-   tr.append(make("td","px-4 py-3 text-center "+(key==="absent"&&Number(row.counts?.[key])>0?"font-extrabold text-rose-700":key==="late"&&Number(row.counts?.[key])>0?"font-bold text-amber-700":"text-slate-600"),row.submitted?Number(row.counts?.[key]||0).toLocaleString():"—"));
+   tr.append(make("td","px-4 py-3 text-center "+(key==="absent"&&Number(row.counts?.[key])>0?"font-extrabold text-rose-700":key==="late"&&Number(row.counts?.[key])>0?"font-bold text-amber-700":"text-slate-600"),row.submitted&&!row.dataUnavailable?Number(row.counts?.[key]||0).toLocaleString():"—"));
   const action=make("td","px-4 py-3");
-  if(row.submitted){
+  if(row.submitted&&!row.dataUnavailable){
    const button=make("button","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Review");
    button.type="button";button.addEventListener("click",()=>void openDetail(row));action.append(button);
-  }else action.append(make("span","text-xs text-slate-400","Awaiting adviser"));
+  }else action.append(make("span","text-xs text-slate-400",row.dataUnavailable?"Record needs review":row.assignmentConflict?"Review adviser assignment":"Awaiting adviser"));
   tr.append(action);body.append(tr);
 
   if(cards){
    const card=make("article","rounded-xl border border-slate-200 bg-white p-4");
    const top=make("div","flex items-start justify-between gap-3"),info=make("div","min-w-0");
-   info.append(make("h3","font-extrabold text-slate-900",row.sectionName),make("p","text-xs text-slate-500 mt-1",row.teacherName+" · "+row.yearName));
+   info.append(make("h3","font-extrabold text-slate-900",row.sectionName),make("p","text-xs text-slate-500 mt-1",row.teacherName+" · "+row.yearName+(row.historicalOnly?" · Historical":"")));
    const badge=make("span","shrink-0 rounded-full px-2 py-1 text-[11px] font-bold "+(dayLabel(row)==="Complete"?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800"),dayLabel(row));
    top.append(info,badge);card.append(top);
    const metrics=make("div","grid grid-cols-5 gap-1 mt-3 text-center");
    for(const [key,label] of [["present","P"],["late","L"],["absent","A"],["excused","E"],["unmarked","—"]]){
-    const box=make("div","rounded-lg bg-slate-50 px-1.5 py-2"),value=make("strong","block text-base",row.submitted?Number(row.counts?.[key]||0).toLocaleString():"—");
+    const box=make("div","rounded-lg bg-slate-50 px-1.5 py-2"),value=make("strong","block text-base",row.submitted&&!row.dataUnavailable?Number(row.counts?.[key]||0).toLocaleString():"—");
     if(key==="absent"&&Number(row.counts?.[key])>0)value.className+=" text-rose-700";
     if(key==="late"&&Number(row.counts?.[key])>0)value.className+=" text-amber-700";
     box.append(make("span","block text-[10px] font-bold uppercase text-slate-500",label),value);metrics.append(box);
    }
    card.append(metrics);
-   if(row.submitted){
+   if(row.submitted&&!row.dataUnavailable){
     const review=make("button","mt-3 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-bold","Review saved roster");
     review.type="button";review.addEventListener("click",()=>void openDetail(row));card.append(review);
-   }else card.append(make("p","mt-3 text-xs font-bold text-amber-700","Awaiting adviser submission"));
+   }else card.append(make("p","mt-3 text-xs font-bold text-amber-700",row.dataUnavailable?"Record needs review":row.assignmentConflict?"Review adviser assignment":"Awaiting adviser submission"));
    cards.append(card);
   }
  }
 }
 async function openDetail(row){
- if(busy||!row.submitted||!loadedDate||loadedDate!==el("attendanceDate").value)return;
+ if(busy||!row.submitted||row.dataUnavailable||!loadedDate||loadedDate!==el("attendanceDate").value)return;
  const dialog=el("attendanceDetailDialog"),host=el("attendanceDetailRows"),run=++detailRun,date=loadedDate;
  host.replaceChildren();el("attendanceDetailTitle").textContent=row.sectionName;
  el("attendanceDetailMeta").textContent=row.teacherName+" · "+row.yearName+" · "+loadedDate;
