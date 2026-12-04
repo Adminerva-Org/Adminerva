@@ -287,6 +287,8 @@ Complete the architectural direction already implemented in PR #215:
 
 Remove normal administrator dependence on duplicated legacy teacher/section/subject assignment pages. Retain legacy paths only as controlled compatibility/migration surfaces.
 
+**2026-12-04 — urgent route and navigation slice of PR #407:** The current auth guard redirects school-admin-only accounts from Classes, School Profile and Attendance; the sign-in return route omits those pages. Reconcile those route gates and five School Administration groups with current main, retain separate Registrar-only authority, use filtered student/staff directory links and remove duplicate HR/Registrar shortcuts for School Admin. Preserve the released Account menu and dashboard correction. Do not grant backend roles or change school records. Exact section moves, capacity, population and remaining #407 transfer logic still require separate reconciliation. Branch implementation, regression validation and authenticated release acceptance pending.
+
 #### CRUD and record-lifecycle rule
 
 Canonical administrator-owned records must expose the lifecycle needed for real school maintenance:

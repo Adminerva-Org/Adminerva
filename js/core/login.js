@@ -1,7 +1,7 @@
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=4.0.1";
 import {ensureGuestRequest} from "./admission-service.mjs?v=1.3.0";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {sessionDestination} from "./session-destination-v4-pilot.mjs?v=4.0.1";
+import {sessionDestination} from "./session-destination-v4-pilot.mjs?v=20261204-admin-routes1";
 /** Approved-account sign-in and access feedback. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {
