@@ -536,7 +536,11 @@ function deploymentClassRow(task){
       preparation.replaceChildren();preparation.hidden=false;
       const info=result.preparation;
       if(!info){preparation.hidden=true;return;}
-      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · teacher-only notice draft";preparation.append(heading);
+      const heading=document.createElement("strong");heading.className="text-sm";heading.textContent="Session "+info.targetEpoch+" · examination readiness";preparation.append(heading);
+      const gates=result.releaseReadiness;
+      if(gates?.monitoringActive===false){
+        const state=document.createElement("p");state.className="tl-muted";state.textContent=(gates.informationalNoticePrepared?"Informational notice ready.":"Informational notice not prepared.")+" Native distribution and monitoring authorization are pending; student connection counts are not collected. Use Class save history for confirmed code checkpoints.";preparation.append(state);
+      }
       const candidate=info.candidate||info.prepared;
       const detail=document.createElement("p");detail.className="tl-muted";detail.textContent=info.canPrepare?(info.prepared?"Review the replacement notice. The earlier preparation stays in history.":"Review the school notice before preparing the next session.")+" Monitoring stays off.":info.prepared?"Prepared revision "+info.prepared.draftRevision+(info.prepared.approvedNotice?" · approved informational notice":" · teacher-only draft or withdrawn approval"):"No saved notice was prepared. Monitoring is off.";preparation.append(detail);
       if(candidate){

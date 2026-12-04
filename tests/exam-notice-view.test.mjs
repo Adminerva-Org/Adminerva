@@ -53,3 +53,15 @@ test("integrated Android and iOS Companion uses the same on-demand status contra
   view.clear();assert.equal(statuses.at(-1),"");
  }
 });
+
+test("a stale native readiness display expires without polling or changing exam access",async()=>{
+ let clock=100,expire,calls=0;
+ const statuses=[];
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>response,render:()=>{},
+  client:()=>({kind:"ios",protocol:1,channel:"restricted-pilot"}),
+  readHost:async()=>{calls++;return {protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};},
+  renderCompanion:t=>statuses.push(t),leaseOptions:{now:()=>clock,schedule:fn=>{expire=fn;return 1;},cancel:()=>{}}});
+ await view.open();assert.match(statuses.at(-1),/Native app status checked/);
+ clock+=30000;expire();assert.match(statuses.at(-1),/expired.*Monitoring is off/);
+ assert.equal(calls,1);view.clear();assert.equal(statuses.at(-1),"");
+});

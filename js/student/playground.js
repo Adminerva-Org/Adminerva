@@ -8,7 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261204-receipt-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
-import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-unified-companion1";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-companion-lease1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -418,6 +418,7 @@ async function checkStudioExamSession(taskId=watchedExamId){
     }else{
       const previouslyVerified=verifiedBrowserExamSession?.taskId===taskId&&verifiedBrowserExamSession.epoch===openedEpoch;
       verifiedBrowserExamSession={taskId,epoch:openedEpoch,at:Date.now()};
+      studentExamNoticeView?.refreshScope();
       if(!previouslyVerified&&editorInstance)updateOutputView();
     }
   }catch(error){
@@ -2704,7 +2705,8 @@ function initializeMobileStudio(){
         const uid=auth.currentUser?.uid,epoch=Number(binding?.sessionEpoch||0);
         if(guestMode||examPolicyPending||examSessionClosing||examMonitorPaused||!uid||!context?.canonicalV4||
            !context.schoolId||!binding?.offeringId||context.offeringId!==binding.offeringId||context.assessmentId!==binding.taskId||
-           verifiedBrowserExamSession?.taskId!==binding.taskId||verifiedBrowserExamSession?.epoch!==epoch)return null;
+           verifiedBrowserExamSession?.taskId!==binding.taskId||verifiedBrowserExamSession?.epoch!==epoch||
+           Date.now()-verifiedBrowserExamSession.at>10000||navigator.onLine===false)return null;
         return {schoolId:context.schoolId,offeringId:binding.offeringId,taskId:binding.taskId,sessionEpoch:epoch,uid,projectId:project.id};
       },
       read:async scope=>{
@@ -2721,6 +2723,8 @@ function initializeMobileStudio(){
       renderCompanion:text=>{companionStatus.textContent=text;companionStatus.hidden=!text;}
     });
     document.addEventListener('adminerva:school-ready',()=>studentExamNoticeView?.clear());
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')studentExamNoticeView?.clear();});
+    window.addEventListener('pagehide',()=>studentExamNoticeView?.clear());
     examIndicator.append(examIndicatorButton,examTooltip);
     // Keep the compact exam state with the task entry, not inside a hidden ribbon panel.
     primaryActions?.appendChild(examIndicator);

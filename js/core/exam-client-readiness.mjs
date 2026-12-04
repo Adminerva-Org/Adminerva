@@ -45,3 +45,28 @@ export function describeCompanionConnection({client,hostStatus}={}){
  return mobile?result("mobile","Integrated mobile Companion is unavailable in this build; mobile capabilities are limited.",true):
   result("unavailable","Companion connection unavailable in this build.",true);
 }
+
+// Local, non-authoritative readiness lease. Never send this to a monitoring endpoint.
+// Native host status is a diagnostic response, not attestation or OS permission.
+export const COMPANION_READINESS_MS=30000;
+export function createCompanionReadinessLease({now=()=>Date.now(),onChange=()=>{},schedule=(fn,ms)=>setTimeout(fn,ms),cancel=timer=>clearTimeout(timer)}={}){
+ let lease=null,timer=null;
+ function clear(){
+  if(timer!==null)cancel(timer);timer=null;
+  if(lease){lease=null;onChange(null);}
+ }
+ function current(scopeKey){
+  if(lease&&(lease.scopeKey!==scopeKey||now()>=lease.expiresAt))clear();
+  return lease;
+ }
+ function establish(scopeKey,client,hostStatus){
+  clear();
+  const status=describeCompanionConnection({client,hostStatus});
+  if(typeof scopeKey!=="string"||!scopeKey||status.checkHost||
+     !["disabled","mobile"].includes(status.state)||hostStatus?.reason!=="monitoring-not-released")return null;
+  lease=Object.freeze({scopeKey,expiresAt:now()+COMPANION_READINESS_MS,clientKind:describeAppClient(client).kind,
+    monitoringActive:false,companionAvailable:false,studioBlocked:false});
+  timer=schedule(clear,COMPANION_READINESS_MS);onChange(lease);return lease;
+ }
+ return {establish,current,clear};
+}

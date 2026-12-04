@@ -1,10 +1,16 @@
 /** Informational text only. Never starts observation or blocks Studio. */
-import {describeCompanionConnection} from "../core/exam-client-readiness.mjs?v=20261204-unified-companion1";
+import {describeCompanionConnection,createCompanionReadinessLease} from "../core/exam-client-readiness.mjs?v=20261204-companion-lease1";
 const key=scope=>scope?JSON.stringify([scope.schoolId,scope.offeringId,scope.taskId,scope.sessionEpoch,scope.uid,scope.projectId]):"";
-export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{}}){
+export function createExamNoticeView({scope,read,render,client=()=>undefined,readHost,renderCompanion=()=>{},leaseOptions={}}){
  let generation=0,activeKey="";
- function clear(){generation++;activeKey="";render("");renderCompanion("");}
- function refreshScope(){if(activeKey&&activeKey!==key(scope()))clear();}
+ const lease=createCompanionReadinessLease({...leaseOptions,onChange:state=>{
+  if(!state&&activeKey)renderCompanion("Native readiness check expired. Close and reopen to check again. Monitoring is off.");
+ }});
+ function clear(){generation++;activeKey="";lease.clear();render("");renderCompanion("");}
+ function refreshScope(){
+  if(activeKey&&activeKey!==key(scope()))clear();
+  else if(activeKey)lease.current(activeKey);
+ }
  async function open(){
   clear();
   const current=scope();
@@ -29,8 +35,11 @@ export function createExamNoticeView({scope,read,render,client=()=>undefined,rea
    if(initial.checkHost&&typeof readHost==="function"){
     try{
      const hostStatus=await readHost();
-     if(turn===generation&&key(scope())===activeKey)
-      renderCompanion(describeCompanionConnection({client:local,hostStatus}).label);
+     if(turn===generation&&key(scope())===activeKey){
+      const status=describeCompanionConnection({client:local,hostStatus});
+      const ready=lease.establish(activeKey,local,hostStatus);
+      renderCompanion(ready?"Native app status checked · "+status.label:status.label);
+     }
     }catch{/* An absent or failed host leaves the conservative unavailable state. */}
    }
   }catch{

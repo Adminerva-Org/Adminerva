@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {describeExamClientReadiness as readiness,describeCompanionConnection as connection} from "../js/core/exam-client-readiness.mjs";
+import {describeExamClientReadiness as readiness,describeCompanionConnection as connection,createCompanionReadinessLease,COMPANION_READINESS_MS} from "../js/core/exam-client-readiness.mjs";
 const scope={schoolId:"school-a",offeringId:"class-a",taskId:"task-a",sessionEpoch:2};
 const session={...scope,open:true};
 const policy={...scope,enabled:true,noticeRevision:"rev-a"};
@@ -70,4 +70,20 @@ test("mobile integration is availability only, never desktop-equivalent authoriz
   assert.match(status.label,/limited/);
   assert.equal(connection({client,hostStatus:{...hostStatus,captureActive:true}}).checkHost,true);
  }
+});
+
+test("local Companion readiness expires and clears on scope change without authorizing capture",()=>{
+ let clock=100,timer,cleared=0;const changes=[];
+ const lease=createCompanionReadinessLease({now:()=>clock,schedule:(fn,ms)=>{assert.equal(ms,COMPANION_READINESS_MS);timer=fn;return 1;},cancel:()=>cleared++,onChange:s=>changes.push(s)});
+ const host={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ assert.equal(lease.establish("session",undefined,host),null);
+ const mobile={kind:"android",channel:"restricted-pilot",protocol:1};
+ assert.equal(lease.establish("session",mobile,{...host,captureActive:true}),null);
+ const ready=lease.establish("session",mobile,host);assert.equal(ready.monitoringActive,false);assert.equal(ready.companionAvailable,false);
+ assert.equal(lease.current("session"),ready);
+ assert.equal(lease.current("other"),null);assert.equal(cleared,1);
+ lease.establish("session",desktop,host);clock+=COMPANION_READINESS_MS;
+ assert.equal(lease.current("session"),null);
+ lease.establish("session",desktop,host);timer();assert.equal(lease.current("session"),null);
+ assert.equal(changes.at(-1),null);
 });

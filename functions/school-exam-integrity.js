@@ -86,7 +86,7 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
    const view=row=>row?{notice:row.notice,retentionDays:row.retentionDays,draftRevision:row.draftRevision||row.revision,
      approvedNotice:matchesApproval(approval,schoolId,row.draftRevision||row.revision,row)&&(row===draft||row.status==="prepared_notice")}:null;
    const preparation={targetEpoch,assessmentRevision,preparationRevision,prepared:view(frozen),candidate:canPrepare?view(draft):null,canPrepare};
-   if(!prepare)return {...result,preparation};
+   if(!prepare)return {...result,preparation,releaseReadiness:teacherReleaseReadiness(preparation)};
    if(!canPrepare||input.expectedSessionEpoch!==targetEpoch||input.expectedAssessmentRevision!==assessmentRevision||input.expectedDraftRevision!==draft.revision||(input.expectedPreparationRevision??0)!==preparationRevision||input.enabled!==undefined&&input.enabled!==false)
     throw new TenantAccessError("failed-precondition","The examination or school notice changed. Refresh readiness before preparing or correcting the notice.");
    const row={schoolId,offeringId,taskId,sessionEpoch:targetEpoch,draftRevision:draft.revision,notice:draft.notice,retentionDays:draft.retentionDays,status:nextStatus,enabled:false,preparationRevision:preparationRevision+1,preparedByUid:uid,preparedAt:serverTimestamp()};
@@ -95,9 +95,18 @@ function createExamIntegrityStatusService({db,serverTimestamp=()=>require("fireb
     tx.set(snapshotRef,row);
    }else tx.create(snapshotRef,row);
    tx.create(db.collection(prefix+"assessment_audit").doc(),{schoolId,offeringId,taskId,actorUid:uid,action:frozen?"exam_notice_preparation_corrected":"exam_notice_draft_prepared",sessionEpoch:targetEpoch,draftRevision:draft.revision,preparationRevision:row.preparationRevision,createdAt:serverTimestamp()});
-   return {...result,preparation:{...preparation,preparationRevision:row.preparationRevision,prepared:view(row),candidate:null,canPrepare:false}};
+   const saved={...preparation,preparationRevision:row.preparationRevision,prepared:view(row),candidate:null,canPrepare:false};
+   return {...result,preparation:saved,releaseReadiness:teacherReleaseReadiness(saved)};
   });
  };
+}
+
+/** Teacher-facing release boundary: no client inventory or student observation. */
+function teacherReleaseReadiness(preparation){
+ return {informationalNoticePrepared:preparation.prepared?.approvedNotice===true,
+  nativeDistribution:"not-released",monitoringAuthorization:"not-configured",
+  companionConnection:"not-authorized",evidenceRetention:"not-enforced",
+  monitoringActive:false,studentConnectionCountsAvailable:false};
 }
 
 /** Institutional draft only: not a monitoring policy or evidence of consent. */

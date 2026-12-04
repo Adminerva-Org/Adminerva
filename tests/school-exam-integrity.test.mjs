@@ -25,10 +25,10 @@ test("enrolled student and responsible assigned teacher receive only disabled st
  const {call}=fixture();
  for(const [role,actor] of [["student",uid],["teacher",teacher]]){
   const result=await call(role,actor,{monitoringActive:true,sessionEpoch:99,policy:{enabled:true}});
-  const {preparation,...status}=result;
+  const {preparation,releaseReadiness,...status}=result;
   assert.deepEqual(status,{session:{schoolId,offeringId,taskId,sessionEpoch:3,open:true},policy:{schoolId,offeringId,taskId,sessionEpoch:3,enabled:false},monitoringActive:false,companionAvailable:false,studioBlocked:false,reason:"policy-not-enabled"});
-  if(role==="student")assert.equal(preparation,undefined);
-  else assert.equal(preparation.canPrepare,false);
+  if(role==="student"){assert.equal(preparation,undefined);assert.equal(releaseReadiness,undefined);}
+  else {assert.equal(preparation.canPrepare,false);assert.equal(releaseReadiness.studentConnectionCountsAvailable,false);assert.equal(releaseReadiness.monitoringActive,false);}
  }
 });
 test("close immediately removes open readiness even during final save grace",async()=>{
@@ -119,6 +119,8 @@ test("approved notice correction preserves history and displays only during its 
  await assert.rejects(call("teacher",teacher,{...input,expectedDraftRevision:2}),{code:"failed-precondition"});
  const corrected=await call("teacher",teacher,{...input,expectedDraftRevision:2,expectedPreparationRevision:1});
  assert.equal(corrected.preparation.prepared.approvedNotice,true);
+ assert.equal(corrected.releaseReadiness.informationalNoticePrepared,true);
+ assert.equal(corrected.releaseReadiness.companionConnection,"not-authorized");
  const path=prefix+"exam_integrity_preparations/"+taskId+"/sessions/4";
  assert.equal(rows.get(path+"/revisions/1").notice,"First draft");
  assert.equal((await call()).notice,undefined);
