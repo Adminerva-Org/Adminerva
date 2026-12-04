@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {describeExamClientReadiness as readiness} from "../js/core/exam-client-readiness.mjs";
+import {describeExamClientReadiness as readiness,describeCompanionConnection as connection} from "../js/core/exam-client-readiness.mjs";
 const scope={schoolId:"school-a",offeringId:"class-a",taskId:"task-a",sessionEpoch:2};
 const session={...scope,open:true};
 const policy={...scope,enabled:true,noticeRevision:"rev-a"};
@@ -43,4 +43,18 @@ test("restricted pilot capability claims are not released Companion authority",(
  const client={...desktop,channel:"restricted-pilot"};
  assert.equal(readiness({...ready,client}).reason,"preview-or-unreleased-client");
  assert.equal(readiness({...ready,client}).monitoringActive,false);
+});
+
+test("client compatibility and forged host claims never create a connection",()=>{
+ const hostStatus={protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false};
+ assert.equal(connection().state,"browser");
+ assert.equal(connection({client:{...desktop,kind:"android",channel:"restricted-pilot"}}).state,"mobile");
+ assert.equal(connection({client:{...desktop,channel:"public-preview"},hostStatus}).state,"preview");
+ assert.equal(connection({client:{...desktop,protocol:99},hostStatus}).state,"incompatible");
+ assert.equal(connection({client:desktop,hostStatus}).state,"disabled");
+ for(const status of [null,{...hostStatus,connection:"connected"},{...hostStatus,captureActive:true},{...hostStatus,permissionsRequested:true}]){
+  const result=connection({client:desktop,hostStatus:status});
+  assert.equal(result.state,"unavailable");assert.equal(result.monitoringActive,false);
+  assert.equal(result.companionAvailable,false);assert.equal(result.studioBlocked,false);
+ }
 });

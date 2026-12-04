@@ -8,7 +8,7 @@ import {createProjectStudio} from "./project-studio.mjs?v=20261204-receipt-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
 import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
-import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-1";
+import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261204-companion1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
 import {installStudioRuntime} from "./studio-runtime-integration.mjs?v=20261123-java-diagnostics-1";
 import {CheerpjStudioClient,CHEERPJ_STUDIO_RUNNER_URL,validateCheerpjRunnerUrl} from "./cheerpj-studio-client.mjs?v=4";
@@ -423,7 +423,7 @@ async function checkStudioExamSession(taskId=watchedExamId){
   }catch(error){
     if(watchedExamId!==taskId||examSessionClosing)return;
     examSessionErrorCount++;
-    if(verifiedBrowserExamSession&&Date.now()-verifiedBrowserExamSession.at>10000){verifiedBrowserExamSession=null;if(cheerpjClient)stopLiveBrowserJava(true);}
+    if(verifiedBrowserExamSession&&Date.now()-verifiedBrowserExamSession.at>10000){verifiedBrowserExamSession=null;studentExamNoticeView?.clear();if(cheerpjClient)stopLiveBrowserJava(true);}
     // An interrupted network cannot verify that the exam is still open.
     // Freeze input rather than allowing a disconnected student to keep editing.
     if(Date.now()-examLastContact>10000&&examSessionErrorCount>=3)
@@ -2694,7 +2694,9 @@ function initializeMobileStudio(){
     approvedNotice.id='studioApprovedExamNotice';approvedNotice.hidden=true;
     approvedNotice.setAttribute('role','status');
     approvedNotice.style.cssText='max-height:min(12rem,35dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere';
-    examTooltip.append(approvedNotice);
+    const companionStatus=document.createElement("p");
+    companionStatus.id="studioCompanionStatus";companionStatus.hidden=true;
+    examTooltip.append(approvedNotice,companionStatus);
     const noticeApi=httpsCallable(getFunctions(app,'asia-southeast1'),'schoolAssessments',{timeout:10000});
     studentExamNoticeView=createExamNoticeView({
       scope:()=>{
@@ -2713,7 +2715,10 @@ function initializeMobileStudio(){
         if(current?.schoolId!==scope.schoolId||auth.currentUser?.uid!==scope.uid)throw Error('School context changed.');
         return result;
       },
-      render:text=>{approvedNotice.textContent=text;approvedNotice.hidden=!text;}
+      render:text=>{approvedNotice.textContent=text;approvedNotice.hidden=!text;},
+      client:()=>window.adminervaClient,
+      readHost:()=>window.adminervaClient?.getCompanionStatus?.(),
+      renderCompanion:text=>{companionStatus.textContent=text;companionStatus.hidden=!text;}
     });
     document.addEventListener('adminerva:school-ready',()=>studentExamNoticeView?.clear());
     examIndicator.append(examIndicatorButton,examTooltip);

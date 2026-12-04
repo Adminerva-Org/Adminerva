@@ -21,3 +21,23 @@ test("stale account, closed session, invalid notice and request failure are non-
  const failure=createExamNoticeView({scope:()=>scope,read:async()=>{throw Error("offline");},render:t=>texts.push(t)});
  await failure.open();assert.match(texts.at(-1),/Exam controls are unchanged/);
 });
+
+test("native status is optional, on demand, and never delays approved notice rendering",async()=>{
+ const texts=[],statuses=[];let resolve,calls=0;
+ const view=createExamNoticeView({scope:()=>scope,read:async()=>response,render:t=>texts.push(t),
+  client:()=>({kind:"desktop",protocol:1,channel:"restricted-pilot"}),
+  readHost:()=>{calls++;return new Promise(r=>{resolve=r;});},renderCompanion:t=>statuses.push(t)});
+ assert.equal(calls,0);
+ const pending=view.open();await Promise.resolve();
+ assert.match(texts.at(-1),/School instructions/);assert.match(statuses.at(-1),/unavailable/);
+ assert.equal(calls,1);
+ view.clear();resolve({protocol:1,connection:"unavailable",reason:"monitoring-not-released",monitoringActive:false,captureActive:false,permissionsRequested:false});
+ await pending;assert.equal(statuses.at(-1),"");
+});
+test("browser and mobile views never invoke native status IPC",async()=>{
+ for(const client of [undefined,{kind:"android",protocol:1,channel:"restricted-pilot"},{kind:"desktop",protocol:1,channel:"public-preview"}]){
+  const statuses=[];let calls=0;
+  const view=createExamNoticeView({scope:()=>scope,read:async()=>response,render:()=>{},client:()=>client,readHost:()=>{calls++;},renderCompanion:t=>statuses.push(t)});
+  await view.open();assert.equal(calls,0);assert.match(statuses.at(-1),/unavailable/);
+ }
+});

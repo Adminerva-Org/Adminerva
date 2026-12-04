@@ -25,3 +25,21 @@ export function describeExamClientReadiness({client,session,policy,notice}={}){
  // No authorized, signed Companion pairing or event endpoint is implemented.
  return result(descriptor.kind==="desktop"?"companion-not-paired":"browser-foundation-only");
 }
+
+/** Describes local client availability, never a verified connection or grant.
+ * The optional host status contains no identity, device inventory or permissions.
+ */
+export function describeCompanionConnection({client,hostStatus}={}){
+ const descriptor=describeAppClient(client);
+ const result=(state,label,checkHost=false)=>({state,label,checkHost,monitoringActive:false,companionAvailable:false,studioBlocked:false});
+ if(descriptor.kind==="web")return result("browser","Companion unavailable in the browser.");
+ if(descriptor.protocol!==CLIENT_PROTOCOL)return result("incompatible","Companion unavailable: incompatible app version.");
+ if(descriptor.channel==="public-preview"||descriptor.channel==="unknown")
+  return result("preview","Companion unavailable in this preview.");
+ if(descriptor.kind!=="desktop")return result("mobile","Companion unavailable on mobile.");
+ if(hostStatus?.protocol===CLIENT_PROTOCOL&&hostStatus.connection==="unavailable"&&
+    hostStatus.reason==="monitoring-not-released"&&hostStatus.monitoringActive===false&&
+    hostStatus.captureActive===false&&hostStatus.permissionsRequested===false)
+  return result("disabled","Desktop app reports Companion is not released; no capture is active.");
+ return result("unavailable","Companion connection unavailable in this build.",true);
+}
