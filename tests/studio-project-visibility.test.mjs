@@ -48,6 +48,7 @@ test("recovery never changes the original assessment or promotes a personal copy
 });
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
+  // Shared UI releases may refresh the stylesheet cache key; runtime receipt keys remain pinned below.
   const shared=html.match(/css\/adminerva-ui\.css\?v=([^"]+)"/)?.[1];
   const workspace=html.match(/css\/playground-workspace\.css\?v=([^"]+)"/)?.[1];
   assert.ok(workspace&&(workspace==="20261204-library-controls-1"||workspace===shared),"workspace CSS must use the released library revision or current shared release key");

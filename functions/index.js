@@ -8,7 +8,7 @@ const {getStorage}=require("firebase-admin/storage");
 const {onDocumentCreated,onDocumentUpdated,onDocumentWritten}=require("firebase-functions/v2/firestore");
 const {onSchedule}=require("firebase-functions/v2/scheduler");
 const {recordJob}=require("./platform-operations-insights.js");
-const {runMonitoring:runPlatformOperationsMonitoring}=require("./platform-operations-monitor.js");
+const {runScheduledMonitoring:runPlatformOperationsMonitoring}=require("./platform-operations-monitor.js");
 const {onCall,HttpsError}=require("firebase-functions/v2/https");
 const {setGlobalOptions}=require("firebase-functions/v2");
 setGlobalOptions({region:"asia-southeast1"});
