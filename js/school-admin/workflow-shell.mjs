@@ -59,7 +59,12 @@ function render(explicitRoles){
     link.append(num,label);list.append(link);
   });
   nav.append(head,list);shell.append(nav);anchor.insertAdjacentElement("afterend",shell);
-  list.querySelector('[aria-current="page"]')?.scrollIntoView({block:"nearest",inline:"center"});
+  // Reveal the active route horizontally without scrolling the document on mount.
+  const selected=list.querySelector('[aria-current="page"]');
+  if(selected&&list.clientWidth>0&&list.scrollWidth>list.clientWidth){
+    const viewport=list.getBoundingClientRect(),item=selected.getBoundingClientRect();
+    list.scrollLeft+=item.left-viewport.left-(viewport.width-item.width)/2;
+  }
 }
 document.addEventListener("adminerva:school-ready",event=>render(event.detail?.roles||[]));
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>render(),{once:true});else render();

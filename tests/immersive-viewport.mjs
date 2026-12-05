@@ -75,6 +75,14 @@ for(const role of ['student','guest']){
 }
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname.startsWith('/__workflow/')){
+    const school=pathname.endsWith('school-class-records.html');
+    const css=school?'school-admin-workflow':'platform-admin-workflow';
+    const module=school?'js/school-admin/workflow-shell.mjs':'js/core/platform-admin-workflow.mjs';
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/${css}.css"><style>body{margin:0}#adminerva-nav{height:850px}main{padding:12px;min-height:900px}</style></head><body><div id="adminerva-nav"></div><main><section class="av-panel"><label><input type="checkbox">Keep selected</label><div class="av-table-scroll"><table style="min-width:700px"><tr><td>Record</td></tr></table></div></section></main><script type="module" src="/${module}"></script></body></html>`);
+    return;
+  }
   if(pathname==='/__loader.html'){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
     res.end('<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/first-paint.css"></head><body><main data-home-stable><h1>Loading fixture</h1><div id="region"></div><div id="globalLoader" hidden><span id="loaderMessage">Legacy operation</span></div></main><script src="/js/core/adminerva-loader.js"></script><script>window.originalLoadingNode=document.getElementById("subtleLoader");window.finishEarly=window.beginLoading("Early access check");</script></body></html>');
@@ -148,6 +156,30 @@ async function assess(page,label,viewport){
   console.log(JSON.stringify({event:'viewport',label,viewport:viewport.name,docWidth:metrics.docWidth,headings:metrics.headings.map(h=>h.text.slice(0,50)),errors:errs}));
 }
 try{
+  // Administrative route strips must not move the user's document viewport.
+  const workflowContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
+  try{
+    const page=await workflowContext.newPage();
+    for(const [file,strip,link] of [['school-class-records.html','.saw-list','.saw-step'],['patch-notes.html','.paw-list','.paw-link']]){
+      await page.goto(origin+'/__workflow/'+file+'?schoolId=fixture-school',{waitUntil:'domcontentloaded'});
+      const selected=page.locator(link+'[aria-current="page"]');await selected.waitFor();
+      assert.equal(await page.evaluate(()=>scrollY),0,'Workflow mount must not scroll the document');
+      const list=page.locator(strip);
+      assert.ok(await list.evaluate(n=>n.scrollLeft>0),'Active route revealed in its own strip');
+      assert.ok((await selected.boundingBox()).height>=44);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      if(file.startsWith('school-')){
+        assert.match(await selected.getAttribute('href'),/schoolId=fixture-school/);
+        await page.evaluate(()=>document.dispatchEvent(new CustomEvent('adminerva:school-ready',{detail:{roles:['registrar']}})));
+        assert.equal(await page.locator('.saw-step').count(),2,'Registrar route scope retained');
+        assert.equal(await page.evaluate(()=>scrollY),0);
+      }
+      const checkbox=page.locator('.av-panel input[type=checkbox]');
+      assert.ok((await checkbox.boundingBox()).width<24,'Checkbox must not inherit full-width field styling');
+      const table=page.locator('.av-table-scroll');
+      assert.ok(await table.evaluate(n=>n.scrollWidth>n.clientWidth),'Wide records scroll locally');
+    }
+  }finally{await workflowContext.close();}
   // The one shared status node survives document readiness and concurrent jobs.
   const loaderContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
   try{
@@ -225,7 +257,7 @@ try{
             assert.equal(await page.locator('.games-orb').isVisible(),false);
           }else{
             const decoration=await page.locator('.av-workspace-heading').evaluate(n=>{const css=getComputedStyle(n,'::after');return {content:css.content,display:css.display};});
-            if(mode==='full'&&width===1280){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');}
+            if(mode==='full'&&width===1280){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');assert.equal(await page.locator('.av-workspace-heading').evaluate(n=>getComputedStyle(n,'::after').width),'56px');}
             else assert.ok(decoration.display==='none'||decoration.content==='none'||decoration.content==='normal');
           }
         }
@@ -249,7 +281,7 @@ try{
           const art=await heading.evaluate(n=>{const s=getComputedStyle(n,'::after');return {display:s.display,content:s.content,background:s.backgroundImage};});
           if(width===1280&&expected==='full'){
             assert.equal(art.content,'""');assert.match(art.background,/landmarks\//);
-            if(kind.startsWith('admin-'))assert.equal(await heading.evaluate(n=>getComputedStyle(n,'::after').width),'56px');
+            assert.equal(await heading.evaluate(n=>getComputedStyle(n,'::after').width),'56px');
           }else assert.ok(art.display==='none'||art.content==='none'||art.content==='normal');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),kind+' header overflow');
         }
