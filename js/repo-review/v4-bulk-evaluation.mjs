@@ -220,8 +220,8 @@ export function bulkSuggestionState(suggestion,task){
   const teacherConfirmationCriteria=[];
   const criteria=suggestion.criteria.map((row,i)=>{
     const max=Number(rubric[i]?.points);
-    const score=Number(row?.awardedPoints),hold=Number(row?.pendingPoints||0);
-    if(!Number.isFinite(max)||max<=0||!Number.isFinite(score)||!Number.isFinite(hold)||
+    const score=row?.awardedPoints,hold=row?.pendingPoints??0;
+    if(!Number.isFinite(max)||max<=0||typeof score!=="number"||typeof hold!=="number"||!Number.isFinite(score)||!Number.isFinite(hold)||
       score<0||hold<0||score+hold>max+0.000001)
       throw Error("Invalid evaluation score for rubric criterion "+(i+1)+".");
     if(row.confidence==="teacher_confirmation")teacherConfirmationCriteria.push(i);
@@ -302,6 +302,22 @@ export function bulkSaveableStages({staged,saveSelection,rows}){
   });
 }
 
+// The roster, selection and empty-state UI use the same evidence eligibility.
+export function bulkRowBlocker(task,row){
+  if(!row||!String(row.submissionId||row.evidenceId||row.recordId||""))return "No original evidence";
+  if(task?.historicalRubricMode==="scalar_manual")return "Original rubric unavailable · manual score only";
+  if(row.gradeException)return "Original grade conflict";
+  if(row.evidenceException)return "Original evidence conflict";
+  if(row.rosterOnly||row.activityOnly||row.gradeOnly)return "No qualifying frozen submission";
+  if(["reopened","revision_requested"].includes(row.status))return "Revision requested";
+  if(task?.submissionSource==="github"){
+    if(task.legacyCompatibility&&row.checkpointGradeable===true)return "";
+    if(task.legacyCompatibility&&row.hasSubmission!==true)return "No student submission · manual review only";
+    if(!["submitted","approved","reviewed"].includes(row.status)||!(Number(row.selectedCount)>0))return "No qualifying submitted commits";
+  }else if(!["submitted","reviewed"].includes(row.status))return "No qualifying frozen submission";
+  return "";
+}
+
 export function nextBulkSelection(rows,{excluded=new Set(),limit=BULK_MAX_BATCH,reevaluate=false}={}){
   const ids=[],maximum=Math.min(BULK_MAX_BATCH,Math.max(0,Math.floor(limit)));
   if(!maximum)return ids;
@@ -320,7 +336,7 @@ export function canClearCompletedBulkExchange({referenceMap,staged,rows,savedIds
   return ![...referenceMap.values()].some(original=>{
     const current=(rows||[]).find(row=>
       String(row?.submissionId||row?.evidenceId||row?.recordId||"")===original.key);
-    return !current||(!current.gradeStatus&&!savedIds.has(original.key));
+    return !current||(!original.savedInExchange&&!savedIds.has(original.key)&&(!current.gradeStatus||original.expectedDraftRevision!=null));
   });
 }
 
@@ -352,7 +368,8 @@ export function createV4BulkEvaluationController({
     eligibleStatus(row)&&row.bulkReady!==false&&
     !["reopened","revision_requested"].includes(row.status));
   const candidates=()=>selectedEligible().filter(row=>
-    !staged.has(key(row))&&!exceptions.has(key(row)));
+    !staged.has(key(row))&&!exceptions.has(key(row))&&
+    ![...referenceMap.values()].some(item=>item.key===key(row)&&!item.savedInExchange));
   const saveable=()=>bulkSaveableStages({staged,saveSelection,rows}).filter(item=>
     !requiresArtifactReview()||(verifiedEvidence.has(item.key)&&
       String(evidenceNotes.get(item.key)||"").trim().length>=15));
@@ -364,12 +381,19 @@ export function createV4BulkEvaluationController({
     root.hidden=!supported(task);
     if(root.hidden)return;
     const maximum=batchLimit();
+    const ungraded=rows.filter(row=>!row.gradeStatus&&row.bulkReady).length;
+    const drafts=rows.filter(row=>row.gradeStatus==="draft"&&row.bulkReady&&row.gradeRevision>0).length;
+    const excluded=rows.filter(row=>!row.bulkReady&&!row.gradeStatus).length;
+    el("gbV4BulkSummary").textContent="Bulk evaluation · "+ungraded+" ungraded"+(drafts?" · "+drafts+" drafts":"");
+    el("gbV4BulkAvailability").textContent=task?.historicalRubricMode==="scalar_manual"?"Original rubric unavailable. Use manual scoring.":ungraded||drafts?(excluded?excluded+" ungraded rows require individual review.":""):"No eligible submissions or drafts for bulk evaluation. Inspect the roster for reasons.";
     el("gbV4BulkCounts").textContent=selection.size+"/"+maximum+
       " selected for this batch · "+ready.length+(reevaluate?" drafts · ":" ungraded · ")+
       staged.size+" suggestions staged · "+saveReady.length+
       " ready to save · "+exceptions.size+" exceptions";
-    for(const id of ["gbV4BulkRun","gbV4BulkExport"])
-      btn(id).disabled=running||isBusy()||remaining.length===0;
+    btn("gbV4BulkRun").disabled=running||isBusy()||remaining.length===0;
+    btn("gbV4BulkExport").disabled=running||isBusy()||remaining.length===0||Boolean(batchId);
+    btn("gbV4BulkDiscard").hidden=!batchId;
+    btn("gbV4BulkDiscard").disabled=running||isBusy();
     btn("gbV4BulkImport").disabled=running||isBusy()||!batchId;
     btn("gbV4BulkSave").disabled=running||isBusy()||saveReady.length===0;
     btn("gbV4BulkSave").textContent="Save "+saveReady.length+" eligible draft"+
@@ -410,7 +434,7 @@ export function createV4BulkEvaluationController({
       text.textContent=String(row.studentName||"Learner")+" · version "+row.version+
         (row.gradeStatus==="published"?" · Published (protected)":row.gradeStatus==="draft"?" · Draft":
           row.status==="reopened"?" · revision requested":
-          row.bulkReady===false?" · no qualifying student submission":
+          row.bulkReady===false?" · "+row.bulkBlocker:
           staged.has(id)?" · suggestion staged":" · needs evaluation");
       line.append(input,text);checkboxList.append(line);
     }
@@ -593,17 +617,13 @@ export function createV4BulkEvaluationController({
     }
     task=next;rows=(nextRows||[]).map(row=>{
       const gradeStatus=gradeMap?.get(row.studentUid)?.status||row.gradeStatus||null;
-      const github=next?.submissionSource==="github";
-      const checkpointReady=github&&next?.legacyCompatibility&&row.checkpointGradeable===true&&!row.activityOnly&&!row.gradeException;
-      const gradeable=github?(checkpointReady||["submitted","approved","reviewed"].includes(row.status)):
-        ["submitted","reviewed"].includes(row.status);
       const gradeRevision=Number(gradeMap?.get(row.studentUid)?.revision||row.gradeRevision||0);
-      return {...row,gradeStatus,gradeRevision,bulkReady:next?.historicalRubricMode!=="scalar_manual"&&gradeable&&!row.activityOnly&&!row.gradeOnly&&!row.gradeException&&!row.evidenceException&&
-        (!github||checkpointReady||((row.selectedCount||0)>0&&(!next?.legacyCompatibility||row.hasSubmission===true)))};
+      const bulkBlocker=bulkRowBlocker(next,row);
+      return {...row,gradeStatus,gradeRevision,bulkBlocker,bulkReady:!bulkBlocker};
     });
     const available=new Set(rows.map(key));
     for(const id of selection)if(!available.has(id)||
-      !eligibleStatus(rows.find(row=>key(row)===id)))selection.delete(id);
+      !eligibleStatus(rows.find(row=>key(row)===id))||rows.find(row=>key(row)===id)?.bulkReady===false)selection.delete(id);
     for(const id of staged)if(!available.has(id)){
       staged.delete(id);saveSelection.delete(id);
     }
@@ -759,6 +779,7 @@ export function createV4BulkEvaluationController({
     });
   }
   async function exportBatch(){
+    if(batchId){appendStatus("Finish or discard the existing external exchange before preparing another.");return;}
     const session=scopeGeneration;
     const work=candidates().slice(0,batchLimit());
     if(!work.length){appendStatus("No ungraded submissions selected.");return;}
@@ -828,9 +849,11 @@ export function createV4BulkEvaluationController({
         batchId,allowedRefs:referenceMap,task,parseResponse
       });
     }catch(error){appendStatus(error?.message||"External batch invalid.");return;}
+    let imported=0,skipped=0;
     for(const row of incoming){
-      const frozen=referenceMap.get(row.ref);
-      if(!frozen)continue;
+      const frozen=referenceMap.get(row.ref),current=rows.find(item=>key(item)===frozen?.key);
+      if(!frozen||frozen.savedInExchange||staged.has(frozen.key)||!matchesDraftRevision(current,frozen)||current.bulkReady===false||Number(current.version)!==Number(frozen.version)){skipped++;continue;}
+      imported++;
       staged.set(frozen.key,{...frozen,source:"external_ai",
         suggestion:row.suggestion,review:row.review});
       // The teacher explicitly exported this submission for assessment.
@@ -839,7 +862,7 @@ export function createV4BulkEvaluationController({
       else saveSelection.delete(frozen.key);
       exceptions.delete(frozen.key);
     }
-    appendStatus(incoming.length+" external suggestion(s) staged. "+
+    appendStatus(imported+" external suggestion(s) staged"+(skipped?" · "+skipped+" already staged, saved or changed":"")+". "+
       "Zero/pending scores remain flagged. Review the summary, then Save eligible drafts.");
     render();
   }
@@ -908,6 +931,7 @@ export function createV4BulkEvaluationController({
         // Do not throw away a partial external response or an unsaved staged
         // evaluation. Only retire the package after every export reference has
         // been saved (or already appears graded in the current inbox).
+        for(const [ref,entry] of referenceMap)if(savedIds.has(entry.key))referenceMap.set(ref,{...entry,savedInExchange:true});
         const clearedExchange=canClearCompletedBulkExchange({
           referenceMap,staged,rows,savedIds
         });
@@ -966,6 +990,11 @@ export function createV4BulkEvaluationController({
     exceptions.clear();
     appendStatus("Exceptions cleared. Failed submissions may now be retried.");
     render();
+  });
+  btn("gbV4BulkDiscard").addEventListener("click",()=>{
+    if(running||isBusy()||!batchId||!confirm("Discard the current external JSON exchange? Staged suggestions and saved grades are retained."))return;
+    batchId="";referenceMap.clear();payload.value="";el("gbV4BulkResponse").value="";
+    appendStatus("External exchange discarded. Staged suggestions and saved grades are unchanged.");render();
   });
   btn("gbV4BulkCopy").addEventListener("click",async()=>{
     if(!payload.value)return;

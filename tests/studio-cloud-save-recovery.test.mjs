@@ -337,7 +337,7 @@ test("stale-device revision marker survives a lock update and clears only after 
   assert.equal(run.readMarker("p").revision,8);
   run.writeMarker("p",{...run.readMarker("p"),pending:false},{requiresCloudReload:false});
   assert.equal(run.stored("p").requiresCloudReload,undefined);
-  assert.match(source,/if\(readMarker\(project.id\).requiresCloudReload\)\{incomplete=true;continue;\}/);
+  assert.match(source,/const marker=readMarker\(project.id\);[\s\S]*?if\(marker.requiresCloudReload\)\{incomplete=true;continue;\}/);
   assert.match(source,/prior.pending&&sameBase&&\(!prior.requiresCloudReload\|\|cloudPending.has\(id\)\)/);
 });
 

@@ -61,6 +61,7 @@ function mockDb(){
         keys=keys.filter(key=>filters.every(([field,op,expected])=>{
           const actual=values.get(key)?.[field];
           if(op==="==")return actual===expected;
+          if(op==="in")return Array.isArray(expected)&&expected.includes(actual);
           if(op===">=")return millis(actual)>=millis(expected);
           throw Error("Unsupported fake DB query filter "+op);
         }));
@@ -362,4 +363,31 @@ test("trends disclose truncation rather than pretending the sampled period is co
   assert.equal(result.sampleCap,800);
   assert.equal(result.summary.failure,800);
   assert.ok(result.oldestSampleAt>NOW-801000);
+});
+
+
+test("current classification scans historical non-normal flags and preserves pagination and fingerprints",async()=>{
+ const {db,api}=create();
+ const reason="Investigating historical exam policy observations";
+ const policy={...error(501),action:"api_failed",errorCode:"failed-precondition",context:{reasonCode:"STUDIO_EXAM_CLOSED"}};
+ await api.service(request(ACCOUNT_A,{action:"record",event:policy}));
+ const stored=db.values.get("platform_account_diagnostics/"+ACCOUNT_A+"/entries/"+id(501));
+ assert.equal(stored.severity,"warning");
+ stored.severity="failure";
+ const originalFingerprint=stored.fingerprint;
+ await api.service(request(ACCOUNT_B,{action:"record",event:error(502)}));
+ const first=await api.service(request(ADMIN,{action:"global_feed",reason,severity:"failure",limit:1}));
+ assert.equal(first.events.length,0);
+ assert.equal(first.hasMore,true);
+ const next=await api.service(request(ADMIN,{action:"global_feed",reason,severity:"failure",limit:1,cursor:first.cursor}));
+ assert.equal(next.events.length,1);
+ assert.equal(next.events[0].ownerUid,ACCOUNT_B);
+ const warnings=await api.service(request(ADMIN,{action:"global_feed",reason,severity:"warning",limit:10}));
+ assert.equal(warnings.events.length,1);
+ assert.equal(warnings.events[0].classification,"policy_observed");
+ assert.equal(warnings.events[0].fingerprint,originalFingerprint);
+ assert.equal(stored.severity,"failure");
+ const impact=await api.service(request(ADMIN,{action:"global_impact",reason}));
+ assert.equal(impact.severityCounts.warning,1);
+ assert.equal(impact.severityCounts.failure,1);
 });
