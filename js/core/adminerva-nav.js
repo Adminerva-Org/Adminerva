@@ -240,7 +240,7 @@ document.addEventListener("DOMContentLoaded", () => {
                   <span id="userEmailDisplay" class="block text-sm font-semibold text-slate-100"></span>
                   <span class="av-nav-role block text-xs text-cyan-300">${escapeHTML(roleLabel)}</span>
                 </div>
-                <a href="login.html?switch=1" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
+                <a href="login.html?switch=1" data-native-account-switch class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
                 <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
                 <a href="issues.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
                 <a href="wiki.html#privacy" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Privacy</a>
@@ -447,9 +447,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
   root.addEventListener("click", async event => {
     if (event.defaultPrevented) return;
-    const button = event.target.closest("#signOutBtn");
-    if (!button) return;
+    const bridge=window.adminervaClient;
+    const nativeSwitch=Boolean(event.target.closest("a[data-native-account-switch]")&&
+      ["desktop","android","ios"].includes(bridge?.kind)&&bridge.protocol===1&&typeof bridge.reportSignedOut==="function");
+    const button = event.target.closest("#signOutBtn") || (nativeSwitch?root.querySelector("#signOutBtn"):null);
+    if (!button && !nativeSwitch) return;
     event.preventDefault();
+    // Switching native accounts must use the same save-aware sign-out path.
+    // If the menu is stale or the action is already pending, do not navigate.
+    if(!button||button.disabled){event.stopPropagation();return;}
     // Avoid a second signOut() from the document-level legacy auth guard.
     event.stopPropagation();
     // Studio can synchronously cancel sign-out until its exact project
