@@ -232,3 +232,30 @@ test("native provenance claims originate from the redeemed handoff and are not a
  assert.match(source,/auth\.createCustomToken\(outcome,\{adminerva_native_handoff:1,adminerva_native_kind:row\.clientKind\}\)/);
  assert.doesNotMatch(source,/setCustomUserClaims/);
 });
+
+
+test("native rollout refuses partial deployment configuration and selects platforms independently",()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const ready={ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"synthetic-test-key".repeat(3),ADMINERVA_NATIVE_PILOT_UIDS:"test-a, test-b",ADMINERVA_NATIVE_DESKTOP_PILOT_ENABLED:"true"};
+ const complete=nativePilotConfiguration(ready);
+ assert.equal(complete.enabled(),true);assert.equal(complete.clientKindEnabled("desktop"),true);
+ assert.equal(complete.clientKindEnabled("android"),false);assert.equal(complete.clientKindEnabled("ios"),false);
+ assert.equal(complete.pilotAccountAllowed("test-a"),true);assert.equal(complete.pilotAccountAllowed("test-b"),true);
+ assert.equal(complete.pilotAccountAllowed("test"),false);assert.equal(complete.pilotAccountAllowed("test-a "),false);
+ for(const patch of [{ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"false"},{ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"false"},{ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"short"},{ADMINERVA_NATIVE_PILOT_UIDS:" , "},{ADMINERVA_NATIVE_PILOT_UIDS:"bad\nuid"},{ADMINERVA_NATIVE_DESKTOP_PILOT_ENABLED:"false"}]){
+  const disabled=nativePilotConfiguration({...ready,...patch});
+  assert.equal(disabled.enabled(),false);assert.equal(disabled.clientKindEnabled("desktop"),false);
+  assert.equal(disabled.pilotAccountAllowed("test-a"),false);
+ }
+ const mobile=nativePilotConfiguration({...ready,ADMINERVA_NATIVE_DESKTOP_PILOT_ENABLED:"false",ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true"});
+ assert.equal(mobile.enabled(),true);assert.equal(mobile.clientKindEnabled("desktop"),false);
+ assert.equal(mobile.clientKindEnabled("android"),true);assert.equal(mobile.clientKindEnabled("ios"),false);
+ assert.equal(nativePilotConfiguration({}).enabled(),false);
+});
+test("partially configured native rollout cannot create even a pairing record",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),p=generatePairing(),cfg=nativePilotConfiguration({ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true"});
+ const h=createNativeClientHandoffService({db,auth,Timestamp,now:clock,enabled:cfg.enabled,clientKindEnabled:cfg.clientKindEnabled,pilotAccountAllowed:cfg.pilotAccountAllowed,limiter:async()=>{throw Error("unexpected quota write");}});
+ await assert.rejects(h(request(p,"begin",{clientKind:"desktop",challenge:p.challenge,confirmationCode:p.confirmationCode})),{code:"failed-precondition"});
+ assert.equal(db.data.size,0);
+});

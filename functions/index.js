@@ -156,19 +156,17 @@ exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessment
 // Native sign-in stays fail-closed until signed-client and school acceptance.
 const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
+const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
+const nativePilot=nativePilotConfiguration();
 exports.nativeClientHandoff=onCall(
  {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},
  safeCallable(createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
-  enabled:()=>process.env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true",
-  // Per-platform rollout gates never rely on a claimed renderer capability.
-  clientKindEnabled:kind=>kind==="desktop"||
-   (kind==="android"&&process.env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true")||
-   (kind==="ios"&&process.env.ADMINERVA_NATIVE_IOS_PILOT_ENABLED==="true"),
-  pilotAccountAllowed:uid=>typeof uid==="string"&&Boolean(uid)&&
-   String(process.env.ADMINERVA_NATIVE_PILOT_UIDS||"").split(",").map(value=>value.trim()).filter(Boolean).includes(uid),
+  enabled:nativePilot.enabled,
+  clientKindEnabled:nativePilot.clientKindEnabled,
+  pilotAccountAllowed:nativePilot.pilotAccountAllowed,
   limiter:createNativeHandoffLimiter({
-   db,Timestamp,secret:process.env.ADMINERVA_NATIVE_HANDOFF_RATE_SECRET
+   db,Timestamp,secret:nativePilot.rateSecret
   })
  }))
 );
