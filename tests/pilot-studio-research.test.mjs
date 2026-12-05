@@ -211,3 +211,21 @@ test("cohort roster review deduplicates active references and records malformed 
  const result=coverageRoster({docs:[base,base,{...base,schoolId:"other"},{...base,personId:""},{...base,status:"ended"}].map(row=>({data:()=>row}))},"s","o");
  assert.deepEqual(result,{people:["p"],invalidRows:2,duplicateRows:1});
 });
+
+
+test("cohort academic evidence deduplicates people across offerings and suppresses incomplete totals",()=>{
+ const {cohortAcademicCoverage}=require("../functions/pilot-studio-research.js");
+ const observed=new Set();
+ const scope={schoolId:"s",source:"studio_submissions",personIds:["a","b"],observedPeople:observed};
+ const row=(offeringId,personId)=>({schoolId:"s",offeringId,personId,status:"submitted",currentVersion:2});
+ const first=ordinaryRecordCoverage([row("o1","a")],{...scope,offeringId:"o1"});
+ const second=ordinaryRecordCoverage([row("o2","a"),row("o2","b"),row("o2","outsider")],{...scope,offeringId:"o2"});
+ const sets=new Map([["studio_submissions",observed]]);
+ const complete=cohortAcademicCoverage([{studio_submissions:first},{studio_submissions:second}],sets).studio_submissions;
+ assert.equal(complete.records,3);assert.equal(complete.learners,2);assert.equal(complete.revisedRecords,3);assert.equal(complete.availableOfferings,2);
+ const capped=cohortAcademicCoverage([{studio_submissions:first},{studio_submissions:{state:"capped"}}],sets).studio_submissions;
+ assert.equal(capped.state,"capped");assert.equal(capped.learners,null);assert.equal(capped.records,null);assert.equal(capped.availableOfferings,1);
+ const missing=cohortAcademicCoverage([{studio_submissions:first},{}],sets).studio_submissions;
+ assert.equal(missing.state,"unavailable");assert.equal(missing.learners,null);assert.equal(missing.totalOfferings,2);
+ assert.equal(JSON.stringify(complete).includes("outsider"),false);
+});
