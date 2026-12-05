@@ -31,12 +31,13 @@ class Element {
   querySelectorAll(query) {
     const matches = item => query === 'details' ? item.tagName === 'details'
       : query === 'details[open]' ? item.tagName === 'details' && item.open
-      : query === 'a' ? item.tagName === 'a' : false;
+      : query === 'a' ? item.tagName === 'a' : query === '#signOutBtn' ? item.id === 'signOutBtn' : false;
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(query)]);
   }
   querySelector(query) { return query === 'summary' ? this.children.find(child => child.tagName === 'summary') : this.querySelectorAll(query)[0]; }
   closest(query) {
     if (query === '#signOutBtn' && this.id === 'signOutBtn') return this;
+    if (query === 'a[data-native-account-switch]' && this.tagName === 'a' && this.dataset.nativeAccountSwitch !== undefined) return this;
     if (query === 'details[open]' && this.tagName === 'details' && this.open) return this;
     return this.parentNode?.closest(query) || null;
   }
@@ -436,4 +437,28 @@ test('account menu remains discoverable independently of email and role visibili
   assert.match(source,/\.av-account-panel #userEmailDisplay\{display:block!important/);
   assert.match(source,/\.av-account-panel \.av-nav-role\{display:block!important/);
   assert.match(source,/mountAccountContextSwitcher\(root\)/);
+});
+
+
+test('native account switch honors the Studio save guard and closes the current host before switching',async()=>{
+  for(const kind of ['desktop','android','ios']){
+    const calls=[];
+    const view=mount('student','ide','student',false);
+    const button=new Element('button');button.id='signOutBtn';view.root.append(button);
+    const link=new Element('a');link.dataset.nativeAccountSwitch='';view.root.append(link);
+    view.window.adminervaClient={kind,protocol:1,reportSignedOut:async()=>{calls.push('host-closed');return true;}};
+    view.window.location.replace=url=>calls.push(url);
+    view.window.dispatchEvent=event=>{assert.equal(event.type,'adminerva:before-signout');return false;};
+    let prevented=0;
+    const click=()=>Promise.all(view.root.dispatch('click',{target:link,preventDefault(){prevented++;},stopPropagation(){}}));
+    await click();assert.equal(prevented,1);assert.deepEqual(calls,[]);assert.match(button.textContent,/Cloud save pending/);
+    view.window.dispatchEvent=()=>true;
+    await click();assert.equal(prevented,2);assert.equal(calls[0],'host-closed');
+    if(kind==='desktop')assert.equal(calls[1],'guest-home.html');
+    else assert.equal(calls.length,1);
+  }
+  const browser=mount('student','ide','student');const link=new Element('a');link.dataset.nativeAccountSwitch='';
+  browser.root.append(link);let prevented=false;
+  await Promise.all(browser.root.dispatch('click',{target:link,preventDefault(){prevented=true;},stopPropagation(){}}));
+  assert.equal(prevented,false,'browser account switching keeps the canonical route');
 });
