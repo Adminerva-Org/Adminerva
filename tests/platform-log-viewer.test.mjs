@@ -226,3 +226,10 @@ test("related error investigations retain signature and window on initial load",
   assert.match(viewer,/row\.module\+" \/ "\+row\.action/);
   assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",chooseGlobal\)/);
 });
+
+
+test("monitoring and verified analytics keep independent sources and refresh assigned offerings",()=>{
+ const admin=read("js/analytics/admin-analytics.mjs"),teacher=read("js/analytics/teacher-v4-analytics.mjs");
+ assert.match(admin,/async function refreshDirectory\(\)/);assert.match(admin,/getDocs\(collection\(db,"staff_access"\)\)\.catch\(\(\)=>null\)/);assert.match(admin,/missing\.push\("instructor directory"\)/);
+ assert.match(teacher,/const turn=\+\+scopeRequest,school=picker\.scope\.current\.schoolId;/);assert.match(teacher,/refresh\.addEventListener\("click",\(\)=>\{if\(loadingScope\|\|loadingClass\)return;void loadScope\(\);\}/);
+});
