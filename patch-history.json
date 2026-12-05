@@ -1,6 +1,325 @@
 {
   "releases": [
     {
+      "version": "3.4.0",
+      "status": "published",
+      "public": true,
+      "releasedAt": "2026-12-05",
+      "title": "Stronger Studio, grading and school operations",
+      "summary": "This cumulative update focuses on protecting student work, making historical assessment evidence usable, reducing grading and administrative friction, and bringing Adminerva closer to a unified School Operating System. Selected workflows have been released but still require authenticated school acceptance; the development section separates work that is not yet ready for ordinary use.",
+      "highlights": [
+        {
+          "title": "More resilient Adminerva Studio",
+          "summary": "Improved recovery of saved projects, assessment-bound work and submitted source. Eligible Java console runs prefer Judge0 with a browser-local CheerpJ fallback when supported.",
+          "why": "Learners can spend more time programming and less time recovering project context or changing compiler settings.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Resubmit until grading begins",
+          "summary": "Eligible ordinary assignments allow students to submit a new revision before a grade is saved, subject to deadline and task policy. Earlier submissions remain preserved.",
+          "why": "Students can improve work without losing their original submission; teachers retain control over reviewed work.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Historical assessment continuity",
+          "summary": "Verified historical Studio and repository assessments can feed the existing Review & Grade and Class Record workflows without duplicating academic records.",
+          "why": "Teachers can continue reviewing earlier work while preserving its original evidence and grade history.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "School administration and Registrar",
+          "summary": "Released school-administration and Registrar foundations connect people, official placement, class offerings, guardian relationships, student records and released grades with role-appropriate access.",
+          "why": "School records can be managed through shared institutional relationships rather than disconnected directories.",
+          "audience": [
+            "admin"
+          ]
+        },
+        {
+          "title": "One consistent workspace experience",
+          "summary": "Role-aware settings, operational Home, compact Studio and Explore, and privacy preferences provide clearer entry points and less unnecessary navigation.",
+          "why": "Students and staff can stay in their actual workspace, including on narrow screens.",
+          "audience": [
+            "all"
+          ]
+        },
+        {
+          "title": "Better platform diagnostics",
+          "summary": "The released diagnostic viewer and Operations Center foundations expose scoped error history, service health and incident investigation tools to authorized platform administrators.",
+          "why": "Support can investigate failures without treating operational logs as academic performance or research consent.",
+          "audience": [
+            "admin"
+          ]
+        }
+      ],
+      "changes": [
+        {
+          "type": "Fixed",
+          "area": "Studio saves",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved device and cloud-save recovery for source, design and other project changes, with revision-aware protection against accidental overwrites."
+        },
+        {
+          "type": "Fixed",
+          "area": "Assessment projects",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved exact assignment and saved-project discovery and recovery of historical submitted source without replacing newer edits."
+        },
+        {
+          "type": "Updated",
+          "area": "Java execution",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Eligible Java console runs use Judge0 first and can fall back to CheerpJ for supported cases. Uncertain accepted runs are not automatically replayed."
+        },
+        {
+          "type": "Updated",
+          "area": "Submission revisions",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Eligible ordinary ungraded submissions may be revised while the task is open; saved grades retain teacher-controlled reopening and practical exams retain their own rules."
+        },
+        {
+          "type": "Updated",
+          "area": "Studio workspace",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Reduced workspace overhead and consolidated contextual task, project and execution controls."
+        },
+        {
+          "type": "Updated",
+          "area": "Historical assessment review",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Added verified recovery and linking of earlier assessment sources to official classes; original records and academic history remain intact."
+        },
+        {
+          "type": "Updated",
+          "area": "Class Record",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Verified historical published grades can project into the existing Class Record without being copied into a second ledger."
+        },
+        {
+          "type": "Updated",
+          "area": "Repository evidence",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Review & Grade uses student-submitted repository evidence and pinned commit context; teacher-discovered context alone does not become a student submission."
+        },
+        {
+          "type": "Updated",
+          "area": "Bulk evaluation",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved bounded Studio internal and external AI evaluation batches and teacher-controlled draft application; evaluator suggestions are not automatically published."
+        },
+        {
+          "type": "Updated",
+          "area": "Historical grading",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved reviewed historical grading, revision history and correction workflows while preserving original evidence and publication boundaries."
+        },
+        {
+          "type": "New",
+          "area": "Registrar workspace",
+          "audience": [
+            "admin"
+          ],
+          "text": "Released a restricted Registrar role with student records, enrollment and document-request tracking; document generation and wider school acceptance remain in development."
+        },
+        {
+          "type": "Updated",
+          "area": "School administration",
+          "audience": [
+            "admin"
+          ],
+          "text": "Consolidated School Profile, Academic Configuration, People & Access, Classes & Scheduling, Enrollment, grading policies and oversight entry points."
+        },
+        {
+          "type": "Updated",
+          "area": "Account recovery",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved continuity for verified replacement student accounts, including earlier class assignments and repository evidence, without creating duplicate school identities."
+        },
+        {
+          "type": "Updated",
+          "area": "Account settings",
+          "audience": [
+            "all"
+          ],
+          "text": "Unified role-aware Settings and Profile navigation, including student GitHub connection and activity/privacy preferences."
+        },
+        {
+          "type": "Updated",
+          "area": "Teacher resources",
+          "audience": [
+            "teacher",
+            "admin"
+          ],
+          "text": "Added private blueprint archive and restore with preserved historical deployments and role-appropriate review."
+        },
+        {
+          "type": "Updated",
+          "area": "Home and Explore",
+          "audience": [
+            "all"
+          ],
+          "text": "Connected immersive presentation to the actual role Home rather than a separate landing step; compact views and reduced-motion preferences remain available."
+        },
+        {
+          "type": "Updated",
+          "area": "Games and practice",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ],
+          "text": "Improved global and class ranking foundations, privacy-safe ranking identities and selected programming-game feedback."
+        },
+        {
+          "type": "Updated",
+          "area": "Privacy controls",
+          "audience": [
+            "all"
+          ],
+          "text": "Consolidated collection disclosures and self-service preferences; optional activity observations remain distinct from required academic records."
+        },
+        {
+          "type": "New",
+          "area": "System Logs",
+          "audience": [
+            "admin"
+          ],
+          "text": "Released a dedicated platform-only diagnostic viewer with chronological events, scoped investigations and near-live console support."
+        },
+        {
+          "type": "Updated",
+          "area": "Operations Center",
+          "audience": [
+            "admin"
+          ],
+          "text": "Released foundation services for diagnostic insights, incidents and monitoring; complete end-to-end source continuity is still being validated."
+        },
+        {
+          "type": "New",
+          "area": "Download Adminerva",
+          "audience": [
+            "all"
+          ],
+          "text": "Introduced a public download information page and limited cross-platform preview foundations; full authenticated native apps are not announced as available."
+        }
+      ],
+      "development": [
+        {
+          "title": "Windows, macOS, iOS and Android apps",
+          "summary": "Native clients, secure sign-in, signed installers, update delivery and school-pilot readiness remain under development. Public-only previews and web installation are not equivalent to production native apps.",
+          "audience": [
+            "all"
+          ]
+        },
+        {
+          "title": "Exam Integrity Engine and Adminerva Companion",
+          "summary": "Integrated Companion installation, device and session readiness, exam policy enforcement and recovery remain under development. Existing practical-exam safeguards are not replaced.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Enrollment-linked authentication and Registrar SIS",
+          "summary": "Password sign-in and verified existing-account linking are advancing; invitation activation, larger-school reconciliation, complete admissions-to-enrollment workflows, official document generation and guardian access still need validation.",
+          "audience": [
+            "admin"
+          ]
+        },
+        {
+          "title": "Attendance, advisory and school administration",
+          "summary": "Roster/date integrity, section transfers, population checks, account switching, class navigation and reduced routine-action friction are being reconciled and verified across school roles.",
+          "audience": [
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Studio and assessment reliability follow-through",
+          "summary": "Recent mainline work adds single-save submissions, exact receipt recovery and large-library loading; deployment and interrupted-response acceptance continue. Full direct repository bulk AI evaluation, manual-score release and further assessment settings remain under development.",
+          "audience": [
+            "student",
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Operations Center, analytics and research readiness",
+          "summary": "Exact log handoffs, independent monitoring sources, teacher analytics and voluntary activity collection are being repaired and validated. Aggregate academic evidence and optional research data remain separate; research participation is voluntary.",
+          "audience": [
+            "teacher",
+            "admin"
+          ]
+        },
+        {
+          "title": "Adminerva AI Agency",
+          "summary": "A supervised Headquarters preview exists in mainline development. Cloud execution, task-worker reliability, status visibility and approval controls remain under development; autonomous work is not announced as operational.",
+          "audience": [
+            "admin"
+          ]
+        },
+        {
+          "title": "Unified design and expanded School OS",
+          "summary": "Sitewide mascot, icons, loading, responsive headers and workspace refinements continue. Personnel, finance, clinic, guidance, campus services, parent services and other broader School OS capabilities remain on the development roadmap.",
+          "audience": [
+            "all"
+          ]
+        }
+      ]
+    },
+    {
       "version": "3.3.0",
       "status": "published",
       "public": true,
