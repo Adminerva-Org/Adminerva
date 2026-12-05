@@ -1,6 +1,6 @@
 /** Academic analytics for the selected instructor's configured sections; raw operations stay in the admin module. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
-import {selectedTeacherSections} from "./teacher-engagement.mjs?v=1.3.1";
+import {selectedTeacherSections} from "./teacher-engagement.mjs?v=20261205-monitoring";
 import {staffRole} from "../core/staff-role.mjs?v=1.3.0";
 import {academicGradeEligible,queryGroups} from "./academic-model.mjs?v=1.3.0";
 import {createReviewRequests} from "../repo-review/services/review-requests.mjs?v=1.3.0";
@@ -69,15 +69,19 @@ document.addEventListener("analytics-teacher-change", () => {
 });
 if(document.getElementById("analytics-teacher").value)void initDashboard();
 
+let refreshRequest=0;
 async function initDashboard() {
-  const request = ++dashboardRequest;
+  const refreshTurn=++refreshRequest,request = ++dashboardRequest;
+  const refresh=document.getElementById("analytics-refresh"),instructor=document.getElementById("analytics-teacher").value;
+  const selectedSection=document.getElementById("sectionSelect").value,selectedTask=document.getElementById("taskSelect").value;
+  refresh.disabled=true;refresh.setAttribute("aria-busy","true");
   velocityRequest?.abort();visibleGrades=[];
   globalStudents = []; globalGrades = []; globalAssessments = {};
   for (const id of ["statStudents", "statGrades", "statAvgTime", "statMastery", "tierList", "penaltyList", "criteriaList", "topStudentsList", "atRiskList", "ghostList", "equityList", "modalGradeHistory"]) document.getElementById(id).textContent = "—";
   document.getElementById("sectionSelect").replaceChildren();
   document.getElementById("student360Modal").classList.add("hidden");
   if (velocityChartInstance) { velocityChartInstance.destroy(); velocityChartInstance = null; }
-  if (!db || !staffRole(auth.currentUser)) return;
+  if (!db || !staffRole(auth.currentUser)) {refresh.disabled=false;refresh.removeAttribute("aria-busy");return;}
   const end = window.beginLoading?.("Loading teacher analytics…") || (() => {});
   try {
     const sections = await selectedTeacherSections();
@@ -125,16 +129,23 @@ async function initDashboard() {
       );
     });
 
-    if (uniqueSections.size > 0) await window.loadDashboardData();
+    if (uniqueSections.size > 0) {
+      if(document.getElementById("analytics-teacher").value===instructor&&uniqueSections.has(selectedSection))select.value=selectedSection;
+      if([...taskSelect.options].some(option=>option.value===selectedTask))taskSelect.value=selectedTask;
+      await window.loadDashboardData();
+    }
     else {
       document.getElementById("sectionSelect").add(new Option("No assigned sections", ""));
       document.getElementById("academic-status").textContent = "No sections assigned to this instructor yet. Ask the administrator to save an analytics assignment.";
     }
   } catch (e) {
-    console.error("Init Error", e);
-    document.getElementById("academic-status").textContent = "Academic analytics could not load. Check your connection and assigned permissions.";
+    if(request===dashboardRequest){
+      console.error("Init Error", e);
+      document.getElementById("academic-status").textContent = "Academic analytics could not load. Check your connection and assigned permissions.";
+    }
   } finally {
     end();
+    if(refreshTurn===refreshRequest){refresh.disabled=false;refresh.removeAttribute("aria-busy");}
   }
 }
 
