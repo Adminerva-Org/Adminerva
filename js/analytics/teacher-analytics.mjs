@@ -17,7 +17,7 @@ let velocityChartInstance = null;
 let globalStudents = [];
 let globalGrades = [];
 let globalAssessments = {};
-let dashboardRequest = 0;
+let dashboardRequest = 0,refreshRequest=0;
 let velocityRequest = null;
 let visibleGrades = [];
 
@@ -69,7 +69,6 @@ document.addEventListener("analytics-teacher-change", () => {
 });
 if(document.getElementById("analytics-teacher").value)void initDashboard();
 
-let refreshRequest=0;
 async function initDashboard() {
   const refreshTurn=++refreshRequest,request = ++dashboardRequest;
   const refresh=document.getElementById("analytics-refresh"),instructor=document.getElementById("analytics-teacher").value;
