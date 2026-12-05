@@ -1,5 +1,6 @@
 "use strict";
-const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid}=require("./tenant-access.js");
+const {getSchoolContext,TenantAccessError,checkedSchoolId,verifiedUid,schoolEnrollmentMode}=require("./tenant-access.js");
+const {enabledStandardMcs,hasEligibleRegistration}=require("./school-roster-activation.js");
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
@@ -125,6 +126,31 @@ function reviewPlacementRelationships({people,offerings,activeEnrollments,active
       detail:"Active official registration has no matching automatic class enrollments in its own academic period and section.",recordId:doc.id,personId:row.personId,targetTab:"classes"});
   }
   return {validPlacementPeople,issues};
+}
+function validateActivationPreparation({schoolId,personId,school,person,registrations,expectedRevision,emailHash,matches}){
+ if(!["active","pilot"].includes(school?.state)||!enabledStandardMcs(schoolId,school))
+  throw new TenantAccessError("failed-precondition","Verified roster activation is not enabled for this school.");
+ if(!person||person.schoolId!==schoolId||person.kind!=="student"||person.status!=="active"||person.authUid)
+  throw new TenantAccessError("failed-precondition","Choose an active unlinked student. Linked accounts require recovery.");
+ if((Number(person.revision)||1)!==expectedRevision)
+  throw new TenantAccessError("failed-precondition","The student record changed. Reopen the student before preparing activation.");
+ if(!hasEligibleRegistration(registrations,schoolId,personId)||person.accountResponsibility==="guardian")
+  throw new TenantAccessError("failed-precondition","An eligible active student-managed registration is required.");
+ if(person.activationEmailHash&&person.activationEmailHash!==emailHash)
+  throw new TenantAccessError("failed-precondition","A different activation email already exists. Use reviewed identity recovery; it cannot be overwritten here.");
+ if(matches.some(doc=>doc.id!==personId)||matches.length>=3)
+  throw new TenantAccessError("failed-precondition","This email is associated with another directory record. Review the identity before activation.");
+}
+function validateInvitationPerson({schoolId,personId,person,member,uid,role,uidMatches}){
+ if(!personId||!person||person.schoolId!==schoolId||person.status!=="active"||
+    person.kind!==(role==="student"?"student":"staff")||(person.authUid&&person.authUid!==uid))
+  throw new TenantAccessError("failed-precondition","The invitation's person link requires administrator review.");
+ if(member&&(member.schoolId!==schoolId||member.status!=="active"||(member.personId&&member.personId!==personId)))
+  throw new TenantAccessError("failed-precondition","The existing school membership belongs to another person or is inactive.");
+ if(uidMatches.some(doc=>doc.id!==personId)||uidMatches.length>=3)
+  throw new TenantAccessError("failed-precondition","This login is linked to another school person. Account recovery is required.");
+ if(role==="student"&&Array.isArray(member?.roles)&&member.roles.some(value=>value!=="student"))
+  throw new TenantAccessError("failed-precondition","This school login already has staff access. Review its identity before activation.");
 }
 function createPeopleDirectoryService({db}) {
   return async request=>{
@@ -1352,6 +1378,28 @@ function createPeopleDirectoryService({db}) {
       });
       return {personId:ref.id,accountLinked:false,activationReady:Boolean(activationEmailHash)};
     }
+    if(input.action==="prepare_student_activation_email"){
+      const personId=id(input.personId),expectedRevision=Number(input.expectedRevision),email=field(input.email,254,"Student enrollment email").toLowerCase();
+      if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)||email.split("@").length!==2)
+        invalid("Review the student record and enter a valid student enrollment email.");
+      const emailHash=rosterEmailHash(email),personRef=base.doc(personId),root="schools/"+ctx.schoolId+"/";
+      const regQuery=db.collection(root+"student_registrations").where("personId","==",personId).where("status","==","active").limit(101);
+      const emailQuery=base.where("activationEmailHash","==",emailHash).limit(3);
+      const audit=db.collection(root+"directory_audit").doc();
+      let revision=expectedRevision,alreadyPrepared=false;
+      await db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const [school,person,regs,matches]=await Promise.all([tx.get(schoolRef),tx.get(personRef),tx.get(regQuery),tx.get(emailQuery)]);
+        if(regs.size===101)throw new TenantAccessError("resource-exhausted","Registration review exceeds the safe limit.");
+        validateActivationPreparation({schoolId:ctx.schoolId,personId,school:school.exists?school.data():null,person:person.exists?person.data():null,
+          registrations:regs.docs.map(doc=>doc.data()),expectedRevision,emailHash,matches:matches.docs});
+        if(person.data().activationEmailHash===emailHash){alreadyPrepared=true;return;}
+        const now=FieldValue.serverTimestamp();revision=expectedRevision+1;
+        tx.update(personRef,{activationEmailHash:emailHash,revision,updatedAt:now,updatedByUid:ctx.uid});
+        tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,personId,action:"student_activation_email_prepared",revision,createdAt:now});
+      });
+      return {schoolId:ctx.schoolId,personId,revision,alreadyPrepared,status:"verified_email_activation_pending"};
+    }
     if(input.action==="revoke_invitation"){
       const invitationId=id(input.invitationId),expectedRevision=Number(input.expectedRevision),
         reason=field(input.reason,500,"Invitation revoke reason"),
@@ -1463,15 +1511,11 @@ function createInvitationAcceptanceService({db}) {
       if(member.exists && !["active"].includes(member.data().status))
         throw new TenantAccessError("failed-precondition","Your previous school access needs administrator recovery.");
       const personRef=invited.personId?db.doc("schools/"+schoolId+"/people/"+id(invited.personId)):null;
-      const person=personRef?await tx.get(personRef):null;
-      if(personRef&&person.exists&&
-        (invited.requestedRole==="student"?person.data().kind!=="student":person.data().kind!=="staff"))
-        throw new TenantAccessError("failed-precondition","The invitation role does not match the school person record.");
-      if(personRef&&(!person.exists||person.data().schoolId!==schoolId||
-        (person.data().authUid&&person.data().authUid!==uid)))
-        throw new TenantAccessError("failed-precondition","The invitation's person link requires administrator review.");
+      const [person,uidMatches]=await Promise.all([personRef?tx.get(personRef):Promise.resolve(null),
+        tx.get(db.collection("schools/"+schoolId+"/people").where("authUid","==",uid).limit(3))]);
+      validateInvitationPerson({schoolId,personId:invited.personId,person:person?.exists?person.data():null,member:member.exists?member.data():null,uid,role:invited.requestedRole,uidMatches:uidMatches.docs});
       if(invited.status==="accepted"&&invited.acceptedByUid===uid) {
-        if(member.exists&&member.data().status==="active"&&
+        if(member.exists&&member.data().status==="active"&&member.data().personId===invited.personId&&person.data().authUid===uid&&
           Array.isArray(member.data().roles)&&member.data().roles.includes(invited.requestedRole)){
           acceptedRole=invited.requestedRole;return;
         }
@@ -1481,6 +1525,14 @@ function createInvitationAcceptanceService({db}) {
         throw new TenantAccessError("failed-precondition","This invitation is no longer pending.");
       if(!invited.expiresAt?.toMillis||invited.expiresAt.toMillis()<=Date.now())
         throw new TenantAccessError("failed-precondition","This invitation has expired. Ask your school administrator for a new invitation.");
+      if(invited.requestedRole==="student"&&schoolEnrollmentMode(school.data())==="canonical"){
+        if(enabledStandardMcs(schoolId,school.data()))
+          throw new TenantAccessError("failed-precondition","Use verified roster activation for this school.");
+        const registrations=await tx.get(db.collection("schools/"+schoolId+"/student_registrations").where("personId","==",invited.personId).where("status","==","active").limit(101));
+        if(registrations.size===101||!hasEligibleRegistration(registrations.docs.map(doc=>doc.data()),schoolId,invited.personId)||person.data().accountResponsibility==="guardian"||
+          (person.data().activationEmailHash&&person.data().activationEmailHash!==rosterEmailHash(email)))
+          throw new TenantAccessError("failed-precondition","This invitation needs a matching eligible official registration.");
+      }
       const roles=[...new Set([...(Array.isArray(member.exists?member.data().roles:null)?member.data().roles:[]),invited.requestedRole])];
       const revision=(member.exists?member.data().revision||0:0)+1;
       const now=FieldValue.serverTimestamp();
@@ -1498,4 +1550,4 @@ function createInvitationAcceptanceService({db}) {
   };
 }
 
-module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending};
+module.exports={createPeopleDirectoryService,createInvitationAcceptanceService,importIdentity,normalizedImport,invitationIsActivePending,validateActivationPreparation,validateInvitationPerson};

@@ -124,7 +124,7 @@ jobs:
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
       - name: Deploy school directory overview only
         if: steps.deploy_scope.outputs.scope == 'school_directory'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory --non-interactive
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory,functions:acceptSchoolInvitation --non-interactive
       - name: Deploy school academics only
         if: steps.deploy_scope.outputs.scope == 'school_academics'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAcademics --non-interactive
