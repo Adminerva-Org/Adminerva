@@ -95,7 +95,7 @@ function inspectEvent(row,ownerUid,trigger){
 }
 function inspectButton(row,ownerUid){
   const b=make("button","pl-inspect-button","Inspect");b.type="button";
-  b.setAttribute("aria-label","Inspect "+diagnosticActionLabel(row.action));
+  b.setAttribute("aria-label","Inspect "+diagnosticActionLabel(row.action,row));
   b.addEventListener("click",()=>inspectEvent(row,ownerUid,b));return b;
 }
 function renderInspector(){
@@ -109,7 +109,7 @@ function renderInspector(){
   state.inspectorSignature=signature;
   const host=$("pl-inspector-body");host.replaceChildren();
   const top=make("div","pl-inspector-event");
-  top.append(flag(row.severity),make("strong","",diagnosticActionLabel(row.action)),make("span","",labelFor(ownerUid)+" · "+time(row.at)));
+  top.append(flag(row.severity),make("strong","",diagnosticActionLabel(row.action,row)),make("span","",labelFor(ownerUid)+" · "+time(row.at)));
   host.append(top);
   const shortcuts=make("div","pl-inspector-shortcuts");
   for(const [label,query] of [["Find operation",row.operationId],["Find session",row.sessionId],["Find page instance",row.context?.pageInstanceId]])if(query){
@@ -138,7 +138,7 @@ function renderInspector(){
   const list=make("ol","pl-operation-timeline");
   for(const e of related){
     const item=make("li");item.dataset.severity=severity(e.severity);
-    const b=make("button","pl-operation-event",diagnosticActionLabel(e.action));b.type="button";
+    const b=make("button","pl-operation-event",diagnosticActionLabel(e.action,e));b.type="button";
     b.addEventListener("click",()=>inspectEvent(e,ownerUid,b));
     if(e.id===row.id)b.setAttribute("aria-current","true");
     item.append(make("time","",liveTime(e.at)),b,make("small","",e.operationId===row.operationId?([e.context?.process||e.service||e.phase,e.context?.saveStage?humanize(e.context.saveStage):""].filter(Boolean).join(" · ")):e.context?.parentOperationId===row.operationId?"Child · "+(e.context?.process||e.service||e.action):row.context?.parentOperationId===e.operationId?"Parent · "+(e.context?.process||e.service||e.action):e.context?.parentOperationId?"Linked operation · "+(e.context?.process||e.service||e.action):"Related operation or active snapshot"));list.append(item);
@@ -155,7 +155,9 @@ function contextFields(record){
     ["Overlap (same tracked operation)",active.some((p,i)=>active.slice(0,i).some(q=>q.name===p.name))?"Observed; not proof of a duplicate write":""],
     ...active.map(p=>["Active "+p.name,p.id+" · "+p.ageMs+" ms"])];
 }
-function diagnosticActionLabel(action){
+function diagnosticActionLabel(action,row){
+  if(row?.classification==="policy_rejection")return "Expected policy rejection";
+  if(row?.classification==="policy_observed")return "Policy restriction observed";
   if(action==="studio_peer_marker_changed")return "Peer save-marker change observed";
   if(action==="process_progress")return "Save state changed";
   if(action==="process_prolonged")return "Prolonged process observed";
@@ -284,7 +286,7 @@ function eventRow(record,ownerUid,overview){
   }else owner.append(make("strong","pl-primary-cell",labelFor(ownerUid)));
   owner.append(make("span","pl-muted",ownerUid));
   const event=make("td");
-  event.append(make("strong","pl-primary-cell",record.action?diagnosticActionLabel(record.action):"No recent action classified"),
+  event.append(make("strong","pl-primary-cell",record.action?diagnosticActionLabel(record.action,record):"No recent action classified"),
     make("span","pl-muted",humanize(record.module||"other")));
   const context=make("td");
   const pieces=[
@@ -350,7 +352,7 @@ function renderFilterSummary(visibleCount,totalCount){
   $("pl-clear-filters").disabled=!filters.length;
   for(const button of document.querySelectorAll(".pl-quick-filter"))button.setAttribute("aria-pressed",String(button.dataset.filter===severityFilter));
   const scope=view==="global"
-    ?(severityFilter==="unknown"?"Unknown flag and text search affect loaded rows only; the indexed feed may contain no unclassified events.":"Flag/module/error signature are queried on the server. Text search affects loaded rows only.")
+    ?(severityFilter==="unknown"?"Unknown flag and text search affect loaded rows only; the indexed feed may contain no unclassified events.":"Flag/module/error signature are queried on the server. Warning and failure use current classification on bounded pages; load older events if a page is empty. Text search affects loaded rows only.")
     :view==="live"
       ?"The watch still collects all events; filters affect visible console lines only."
       :"Filters affect loaded rows only; older events are available through pagination.";
@@ -711,7 +713,7 @@ async function loadGlobal({older=false}={}){
       ? "Showing "+state.global.length+" recorded events across users"+
         (state.fingerprint?" matching error signature "+state.fingerprint:"")+
         ". Sorted by server time; filters apply across available indexed events. Expand Developer details or open an account to investigate."
-      : "No indexed events match these filters. Earlier events remain available under individual user histories.";
+      : (result.hasMore?"No matching events on this indexed page. Load older events to continue the search.":"No indexed events match these filters. Earlier events remain available under individual user histories.");
     $("pl-purpose-status").textContent="Global diagnostic read authorized and audited.";markAudited(reason);
     if(!older&&!state.impactBusy)void loadImpact(reason,epoch,token);
   }catch(error){
@@ -784,7 +786,7 @@ function liveLine(row){
   actor.type="button";actor.title="Open this account's diagnostic timeline";
   actor.addEventListener("click",()=>chooseAccount(row.ownerUid));
   const content=make("div","pl-live-content");
-  const title=make("div","pl-line-title");title.append(make("span","pl-live-action",diagnosticActionLabel(row.action)),inspectButton(row,row.ownerUid));content.append(title);
+  const title=make("div","pl-line-title");title.append(make("span","pl-live-action",diagnosticActionLabel(row.action,row)),inspectButton(row,row.ownerUid));content.append(title);
   const descriptors=[row.module||"other",row.phase||row.state||"observed",
     row.source||"",row.provenance==="server_confirmed"?"server-confirmed":"client-observed",
     row.route||"",row.context?.control||"",row.context?.process||"",row.context?.reasonCode||"",row.context?.saveStage?humanize(row.context.saveStage):"",row.context?.peerMarker?"Peer marker changed":"",row.context?.transactionAttempts>1?"Transaction callback ×"+row.context.transactionAttempts:"",row.service||"",row.errorCode?"error: "+row.errorCode:"",
