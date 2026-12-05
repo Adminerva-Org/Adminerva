@@ -233,3 +233,12 @@ test("monitoring and verified analytics keep independent sources and refresh ass
  assert.match(admin,/async function refreshDirectory\(\)/);assert.match(admin,/getDocs\(collection\(db,"staff_access"\)\)\.catch\(\(\)=>null\)/);assert.match(admin,/missing\.push\("instructor directory"\)/);
  assert.match(teacher,/const turn=\+\+scopeRequest,school=picker\.scope\.current\.schoolId;/);assert.match(teacher,/refresh\.addEventListener\("click",\(\)=>\{if\(loadingScope\|\|loadingClass\)return;void loadScope\(\);\}/);
 });
+
+
+test("legacy monitoring matches current server preferences to sampled event owners",()=>{
+ const admin=read("js/analytics/admin-analytics.mjs");
+ assert.match(admin,/const activityRead=getDocsFromServer\(/);
+ assert.match(admin,/where\(documentId\(\),"in",ids\)/);
+ assert.match(admin,/record\.id===record\.data\(\)\.ownerUid/);
+ assert.doesNotMatch(admin,/collection\(db, "activity_preferences"\), limit\(500\)/);
+});

@@ -45,6 +45,8 @@ jobs:
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
               scope=legacy_studio_resubmit
+            elif [[ "$changes" == "functions/platform-operations.js" ]]; then
+              scope=platform_operations
             elif [[ "$changes" == "functions/pilot-studio-research.js" ]]; then
               scope=operations_research
             elif [[ "$changes" == "functions/people-directory.js" ]]; then
@@ -109,6 +111,9 @@ jobs:
       - name: Deploy legacy Studio revision service
         if: steps.deploy_scope.outputs.scope == 'legacy_studio_resubmit'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioAssessmentVariant --non-interactive
+      - name: Deploy Operations Center callable only
+        if: steps.deploy_scope.outputs.scope == 'platform_operations'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations --non-interactive
       - name: Deploy research module consumers
         if: steps.deploy_scope.outputs.scope == 'operations_research'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention --non-interactive
