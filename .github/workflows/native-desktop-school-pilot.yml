@@ -1,0 +1,227 @@
+name: Restricted signed desktop school pilot
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Signed pilot platform to build
+        type: choice
+        required: true
+        default: windows
+        options:
+          - windows
+          - macos
+          - both
+      enable_in_app_updates:
+        description: Include the independently trusted native updater
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: restricted-desktop-pilot
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'both')
+    runs-on: windows-latest
+    environment: desktop-pilot-windows
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check required signing configuration before building
+        env:
+          DESKTOP_WINDOWS_CSC_LINK: ${{ secrets.DESKTOP_WINDOWS_CSC_LINK != '' }}
+          DESKTOP_WINDOWS_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_CSC_KEY_PASSWORD != '' }}
+          DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 != '' }}
+          DESKTOP_WINDOWS_PUBLISHER_NAME: ${{ vars.DESKTOP_WINDOWS_PUBLISHER_NAME != '' }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ !inputs.enable_in_app_updates || vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != '' }}
+        shell: pwsh
+        run: |
+          $missing = @("DESKTOP_WINDOWS_CSC_LINK", "DESKTOP_WINDOWS_CSC_KEY_PASSWORD", "DESKTOP_WINDOWS_CERT_SHA256", "DESKTOP_WINDOWS_PUBLISHER_NAME", "DESKTOP_PILOT_UPDATE_PUBLIC_KEY") | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne "true" }
+          if ($missing) { throw ("Missing signing configuration: " + ($missing -join ", ")) }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate separation and authentication contracts
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs
+      - name: Install desktop dependencies in the application directory
+        working-directory: apps/desktop
+        run: npm install --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
+      - name: Build signed pilot installer
+        working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ secrets.DESKTOP_WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_CSC_KEY_PASSWORD }}
+          DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 }}
+          DESKTOP_WINDOWS_PUBLISHER_NAME: ${{ vars.DESKTOP_WINDOWS_PUBLISHER_NAME }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY || '' }}
+        shell: pwsh
+        run: |
+          if (-not $env:CSC_LINK -or -not $env:CSC_KEY_PASSWORD) { throw "Windows signing credentials are required" }
+          $config = "pilot-install-builder.json"
+          if ($env:ENABLE_PILOT_UPDATES -eq "true") {
+            npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "Updater dependency installation failed" }
+            node configure-windows-pilot-update.cjs
+            $config = "pilot-windows-update-builder.json"
+          } else {
+            node configure-pilot-install.cjs windows
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Pilot configuration failed" }
+          npx --no-install electron-builder --config $config --win nsis --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw "Signed installer build failed" }
+      - name: Verify Authenticode and create checksums
+        shell: pwsh
+        env:
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 }}
+        run: |
+          $files = @(Get-ChildItem apps/desktop/dist-pilot -Filter *.exe)
+          if ($files.Count -ne 1) { throw "Expected exactly one pilot installer" }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) { throw "Installer signature is invalid" }
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $actual = [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace("-", "").ToLowerInvariant()
+            if ($actual -ne $env:DESKTOP_WINDOWS_CERT_SHA256.Replace(":", "").ToLowerInvariant()) { throw "Installer publisher mismatch" }
+            $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+            if ($file.VersionInfo.ProductVersion -notin @($version, "$version.0")) { throw "Installer product version mismatch" }
+          }
+          $lines = $files | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $_.Name }
+          $lines | Out-File -Encoding ascii apps/desktop/dist-pilot/SHA256SUMS.txt
+          if ($env:ENABLE_PILOT_UPDATES -eq "true" -and -not (Test-Path apps/desktop/dist-pilot/latest.yml)) { throw "Update metadata missing" }
+          if ($env:ENABLE_PILOT_UPDATES -ne "true" -and (Test-Path apps/desktop/dist-pilot/latest.yml)) { throw "Unexpected update metadata" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-Windows-Signed-School-Pilot
+          path: |
+            apps/desktop/dist-pilot/*.exe
+            apps/desktop/dist-pilot/latest.yml
+            apps/desktop/dist-pilot/*.blockmap
+            apps/desktop/dist-pilot/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+  macos:
+    if: github.ref == 'refs/heads/main' && (inputs.platform == 'macos' || inputs.platform == 'both')
+    runs-on: macos-latest
+    environment: desktop-pilot-macos
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check required signing configuration before building
+        env:
+          DESKTOP_MACOS_CSC_LINK: ${{ secrets.DESKTOP_MACOS_CSC_LINK != '' }}
+          DESKTOP_MACOS_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_MACOS_CSC_KEY_PASSWORD != '' }}
+          DESKTOP_APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID != '' }}
+          DESKTOP_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD != '' }}
+          DESKTOP_APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID != '' }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ !inputs.enable_in_app_updates || vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in DESKTOP_MACOS_CSC_LINK DESKTOP_MACOS_CSC_KEY_PASSWORD DESKTOP_APPLE_ID DESKTOP_APPLE_APP_SPECIFIC_PASSWORD DESKTOP_APPLE_TEAM_ID DESKTOP_PILOT_UPDATE_PUBLIC_KEY; do
+            [[ "${!name}" == true ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then printf 'Missing signing configuration: %s\n' "${missing[@]}"; exit 1; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate separation and authentication contracts
+        run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs
+      - name: Install desktop dependencies in the application directory
+        working-directory: apps/desktop
+        run: npm install --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
+      - name: Build signed and notarized pilot installers
+        working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ secrets.DESKTOP_MACOS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_MACOS_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY || '' }}
+        run: |
+          set -euo pipefail
+          : "${CSC_LINK:?Signing certificate required}" "${CSC_KEY_PASSWORD:?Signing password required}"
+          : "${APPLE_ID:?Apple ID required}" "${APPLE_APP_SPECIFIC_PASSWORD:?Notarization password required}" "${APPLE_TEAM_ID:?Apple team required}"
+          config=pilot-install-builder.json
+          if [[ "$ENABLE_PILOT_UPDATES" == true ]]; then
+            npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
+            node configure-macos-pilot-update.cjs
+            config=pilot-macos-update-builder.json
+          else
+            node configure-pilot-install.cjs macos
+          fi
+          npx --no-install electron-builder --config "$config" --mac --universal --publish never
+      - name: Verify signed notarized universal installer and optional update archive
+        working-directory: apps/desktop/dist-pilot
+        env:
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('../package.json').version")"
+          zip="Adminerva-School-Pilot-$version-mac-universal.zip"
+          dmg="Adminerva-School-Pilot-$version-mac-universal.dmg"
+          test -s "$dmg"
+          temp="$(mktemp -d "$RUNNER_TEMP/adminerva-mac-verify.XXXXXX")"
+          mount="$temp/mounted"
+          mkdir "$mount"
+          cleanup() {
+            if mount | grep -Fq " on $mount "; then hdiutil detach "$mount" >/dev/null || return; fi
+            rm -rf "$temp"
+          }
+          trap cleanup EXIT
+          verify_bundle() {
+            local bundle="$1"
+            test -d "$bundle"
+            codesign --verify --deep --strict "$bundle"
+            xcrun stapler validate "$bundle"
+            spctl --assess --type execute "$bundle"
+            test "$(codesign -dv --verbose=4 "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$APPLE_TEAM_ID"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" = "io.adminerva.desktop.schoolpilot"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$version"
+            lipo -verify_arch x86_64 arm64 "$bundle/Contents/MacOS/Adminerva Desktop School Pilot"
+          }
+          hdiutil verify "$dmg"
+          xcrun stapler validate "$dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          verify_bundle "$mount/Adminerva Desktop School Pilot.app"
+          hdiutil detach "$mount"
+          if [[ "$ENABLE_PILOT_UPDATES" == true ]]; then
+            test -s "$zip"
+            ditto -x -k "$zip" "$temp"
+            verify_bundle "$temp/Adminerva Desktop School Pilot.app"
+            # Construct the exact ZIP-only feed; no mixed architecture or DMG update selection.
+            node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const [version,file]=process.argv.slice(1);const sha512=crypto.createHash("sha512").update(fs.readFileSync(file)).digest("base64");fs.writeFileSync("latest-mac.yml",JSON.stringify({version,files:[{url:file,sha512,size:fs.statSync(file).size}],path:file,sha512,releaseDate:new Date().toISOString()},null,2)+"\n")' "$version" "$zip"
+            shasum -a 256 "$zip" "$dmg" latest-mac.yml > SHA256SUMS.txt
+          else
+            test ! -e "$zip" && test ! -e latest-mac.yml
+            shasum -a 256 "$dmg" > SHA256SUMS.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-macOS-Signed-School-Pilot
+          path: |
+            apps/desktop/dist-pilot/*.dmg
+            apps/desktop/dist-pilot/*.zip
+            apps/desktop/dist-pilot/latest-mac.yml
+            apps/desktop/dist-pilot/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

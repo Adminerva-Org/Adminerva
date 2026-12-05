@@ -1,0 +1,313 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync,mkdtempSync,rmSync,readdirSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {createMobileHost} from "../apps/mobile/pilot/mobile-host.mjs";
+const native={isNativePlatform:()=>true,getPlatform:()=>"android",isPluginAvailable:name=>name==="AdminervaPilotHost"};
+test("real native bridge is required and diagnostic host never grants school access",async()=>{
+ const calls=[];
+ const host={capabilities:async()=>({platform:"android",protocol:1,profileSupported:true,privateSessionReady:true}),openAuthorization:async args=>{calls.push(args);return {completed:false};},openBrowserTest:async()=>({completed:true})};
+ const app={addListener:async()=>({remove:async()=>{}})};
+ assert.throws(()=>createMobileHost({capacitor:{...native,isNativePlatform:()=>false},app,host}));
+ const adapter=createMobileHost({capacitor:native,app,host});
+ assert.deepEqual(await adapter.capabilities(),{kind:"android",profileSupported:true,privateSessionReady:false});
+ await adapter.openBrowserTest();
+ await assert.rejects(adapter.openAuthorization("https://evil.example"));
+ assert.equal(calls.length,0);
+ await assert.rejects(adapter.openAuthorization("https://adminerva-org.github.io/Adminerva/native-connect.html?flow="+"A".repeat(43)));
+ assert.equal(calls.length,1);
+});
+test("engineering build stages only local diagnostic assets under a separate app identity",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-host-"));
+ try{
+  const output=join(temp,"pilot");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobilepilot");assert.equal(cfg.server,undefined);
+  assert.deepEqual(readdirSync(join(output,"www")).sort(),["adminerva-emblem.png","index.html","mobile-host.mjs","pilot-entry.mjs"].sort());
+  const packageJson=JSON.parse(readFileSync(join(output,"package.json"),"utf8"));
+  assert.equal(packageJson.private,true);
+  assert.equal(packageJson.dependencies["@capacitor/app"],"8.1.0");
+  for(const file of ["index.html","pilot-entry.mjs"]){
+   assert.doesNotMatch(readFileSync(join(output,"www",file),"utf8"),/firebase|nativeClientHandoff|customToken|mobile-signin-controller/);
+  }
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+test("native diagnostic bridge uses synthetic storage profiles and rejects private authorization",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewFeature\.MULTI_PROFILE/);
+ assert.match(java,/Intent\.ACTION_VIEW/);
+ assert.match(swift,/#available\(iOS 17\.0, \*\)/);
+ assert.match(swift,/UIApplication\.shared\.open/);
+ for(const code of [java,swift]){
+  assert.match(code,/Private session host is not enabled/);
+  assert.match(code,/downloads\.html/);
+  assert.doesNotMatch(code,/customToken|signInWithCustomToken|deleteAllData|clearAllData/);
+ }
+});
+
+test("diagnostic isolation outcome is strictly validated and never enables private admission",async()=>{
+ const app={addListener:async()=>({remove:async()=>{}})};
+ let state="passed";
+ const host={capabilities:async()=>({platform:"android",protocol:1,profileSupported:true}),openAuthorization:async()=>({completed:false}),testIsolation:async()=>({state,privateSessionReady:true})};
+ const adapter=createMobileHost({capacitor:native,app,host});
+ assert.deepEqual(await adapter.testIsolation(),{state:"passed"});
+ assert.equal((await adapter.capabilities()).privateSessionReady,false);
+ state="failed";assert.deepEqual(await adapter.testIsolation(),{state:"failed"});
+ state="unsupported";assert.deepEqual(await adapter.testIsolation(),{state:"unsupported"});
+ state="ready";await assert.rejects(adapter.testIsolation());
+});
+test("native isolation probes bind named stores before loading synthetic content",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewCompat\.setProfile\(view, accountProfileName\(uid\)\)/);
+ assert.match(java,/synthetic-mobile-account-A/);
+ assert.match(java,/synthetic-mobile-account-B/);
+ assert.match(swift,/WKWebsiteDataStore\(forIdentifier: try identifier\(uid\)\)/);
+ for(const source of [java,swift]){
+  assert.match(source,/adminerva-isolation\.invalid/);
+  assert.match(source,/localStorage\.setItem/);
+  assert.match(source,/localStorage\.getItem/);
+  assert.match(source,/markerA/);
+  assert.match(source,/markerB/);
+  assert.match(source,/finish\("passed"\)/);
+  assert.match(source,/finish\("failed"\)/);
+ }
+});
+
+test("UID-bound profile names use native SHA-256 and never the shared default store",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/MessageDigest.getInstance\("SHA-256"\)/);
+ assert.match(java,/newAccountView\(getContext\(\), profile\)/);
+ assert.match(swift,/SHA256.hash/);
+ assert.match(swift,/MobileAccountProfile.makeView\(profile\)/);
+ assert.doesNotMatch(swift,/WKWebsiteDataStore.default/);
+ for(const source of [java,swift])assert.match(source,/adminerva\/mobile\/profile\/v1/);
+});
+
+test("native grant bridge is scoped to the exact main frame, origin, view and bootstrap",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/MobileGrantBridge.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/MobileGrantBridge.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewCompat.addWebMessageListener/);
+ assert.match(java,/sender != view \|\| !isMainFrame \|\| !trustedOrigin/);
+ assert.match(java,/boolean atBootstrap = bootstrap.equals\(address\)/);
+ assert.match(java,/!atBootstrap && !"revoke".equals\(action\)/);
+ assert.match(java,/grant = null/);
+ assert.match(java,/SystemClock.elapsedRealtime/);
+ assert.match(swift,/WKScriptMessageHandlerWithReply/);
+ assert.match(swift,/message.webView === view, frame.isMainFrame/);
+ assert.match(swift,/let address = frame.request.url, address == view.url/);
+ assert.match(swift,/let atBootstrap = address == bootstrap/);
+ assert.match(swift,/atBootstrap \|\| action == "revoke"/);
+ assert.match(swift,/self.grant = nil/);
+ assert.match(swift,/systemUptime/);
+ for(const source of [java,swift]){
+  assert.match(source,/consumed/);assert.match(source,/confirmed/);assert.match(source,/invalidate/);
+  assert.doesNotMatch(source,/addJavascriptInterface|localStorage|sessionStorage|clearAllData|deleteAllData/);
+ }
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/MobileGrantBridge.java/);assert.match(wire,/MobileGrantBridge.swift/);
+});
+test("diagnostic returns only a validated outcome, never a grant or school access",async()=>{
+ const app={addListener:async()=>({remove:async()=>{}})};
+ let state="passed";
+ const host={capabilities:async()=>({platform:"android",protocol:1,profileSupported:true}),openAuthorization:async()=>({completed:false}),testGrantBridge:async()=>({state,grant:"not returned",privateSessionReady:true})};
+ const adapter=createMobileHost({capacitor:native,app,host});
+ assert.deepEqual(await adapter.testGrantBridge(),{state:"passed"});
+ assert.equal((await adapter.capabilities()).privateSessionReady,false);
+ state="unsupported";assert.deepEqual(await adapter.testGrantBridge(),{state:"unsupported"});
+ state="invalid";await assert.rejects(adapter.testGrantBridge());
+});
+
+test("engineering host uses document-start injection, then a second isolated revoke-only workspace",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const swift=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(java,/WebViewCompat.addDocumentStartJavaScript/);
+ assert.match(swift,/injectionTime: .atDocumentStart, forMainFrameOnly: true/);
+ for(const source of [java,swift]){
+  assert.match(source,/workspace.html/);
+  assert.match(source,/engineering-test/);
+  assert.match(source,/reportSignedOut/);
+  assert.match(source,/allowsNavigation/);
+ }
+});
+
+test("restricted Android candidate has a separate local bundle and is not the engineering app",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-school-pilot-"));
+ try{
+  const output=join(temp,"school");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(cfg.server,undefined);
+  const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
+  assert.match(entry,/mountMobileSignIn/);
+  assert.match(entry,/redeemSchoolSession/);
+  assert.match(entry,/cancelSchoolAdmission/);
+  assert.match(entry,/privateSessionEnded/);
+  assert.doesNotMatch(entry,/signInWithCustomToken|localStorage|sessionStorage/);
+  assert.ok(!readdirSync(join(output,"www")).includes("pilot-entry.mjs"));
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+test("Android private owner only redeems via the fixed HTTPS endpoint and reveals a confirmed view",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ assert.match(owner,/SchoolPilotBuild.ENABLED/);
+ assert.match(owner,/nativeClientHandoff/);
+ assert.match(owner,/setInstanceFollowRedirects\(false\)/);
+ assert.match(owner,/newAccountView\(activity, uid\)/);
+ assert.match(owner,/setVisibility\(View.INVISIBLE\)/);
+ assert.match(owner,/grant.isConfirmed\(\)/);
+ assert.match(owner,/if \(generation != attempt \|\| v != view/);
+ assert.match(owner,/if \(active\) \{ call.reject/);
+ assert.doesNotMatch(owner,/clearAllData|deleteAllData|addJavascriptInterface/);
+ assert.match(plugin,/SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported/);
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/channel!=="school-"\+kind/);
+ assert.match(wire,/SchoolPilotBuild.java/);
+ const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
+ assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
+ assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/publisher mismatch/);
+ assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
+});
+
+test("iOS school candidate stages the same local sign-in interface with platform-specific build marker",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-school-ios-"));
+ try{
+  const output=join(temp,"school");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-ios"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(cfg.server,undefined);
+  assert.equal(JSON.parse(readFileSync(join(output,"adminerva-pilot-build.json"),"utf8")).channel,"school-ios");
+  const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
+  assert.match(entry,/\["android","ios"\].includes\(kind\)/);
+  assert.match(entry,/redeemSchoolSession/);
+  assert.ok(!readdirSync(join(output,"www")).includes("pilot-entry.mjs"));
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+test("iOS native owner hides isolated workspace until exact native confirmation and denies redirects in redemption",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.swift",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ assert.match(owner,/URLSessionConfiguration.ephemeral/);
+ assert.match(owner,/completionHandler\(nil\)/);
+ assert.match(owner,/nativeClientHandoff/);
+ assert.match(owner,/WKWebsiteDataStore\(forIdentifier: try MobileAccountProfile.identifier\(uid\)\)/);
+ assert.match(owner,/web.isHidden = true/);
+ assert.match(owner,/gate.confirmed, !gate.closed/);
+ assert.match(owner,/self.generation == attempt/);
+ assert.match(owner,/guard !active else/);
+ assert.match(owner,/willResignActiveNotification/);
+ assert.match(owner,/removeScriptMessageHandler/);
+ assert.doesNotMatch(owner,/removeData\(|removeDataStore|signInWithCustomToken/);
+ assert.match(plugin,/SchoolPilotBuild.enabled && supported/);
+ assert.match(plugin,/guard SchoolPilotBuild.enabled/);
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ assert.match(wire,/SchoolSessionOwner.swift/);
+ assert.match(wire,/SchoolPilotBuild/);
+});
+
+test("Apple device archive verification is gated and never publishes provisioning material",()=>{
+ const wf=readFileSync(new URL("../.github/workflows/native-ios-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
+ assert.match(wf,/environment: ios-school-pilot/);assert.match(wf,/codesign --verify --deep --strict/);
+ assert.match(wf,/Apple pilot publisher mismatch/);assert.match(wf,/TARGETED_DEVICE_FAMILY="1,2"/);
+ assert.doesNotMatch(wf,/pull_request:|upload-artifact|gh release|firebase deploy/);
+});
+
+test("Android update is native, school-pilot-only and guarded by an OS installer session",()=>{
+ const source=readFileSync(new URL("../apps/mobile/pilot/AndroidPilotUpdate.java",import.meta.url),"utf8");
+ const receiver=readFileSync(new URL("../apps/mobile/pilot/PilotUpdateReceiver.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(source,/SchoolPilotBuild.ENABLED && Build.VERSION.SDK_INT >= 33/);
+ assert.match(source,/KeyFactory.getInstance\("Ed25519"\)/);
+ assert.match(source,/!check.verify\(sig\)/);
+ assert.match(source,/setInstanceFollowRedirects\(false\)/);
+ assert.match(source,/total!=release.bytes/);
+ assert.match(source,/release.code<=current.getLongVersionCode\(\)/);
+ assert.match(source,/PUBLISHER_SHA256.equals\(signer\(candidate\)\)/);
+ assert.match(source,/USER_ACTION_REQUIRED/);
+ assert.match(source,/putInt\("session",id\).commit\(\)/);
+ assert.ok(source.indexOf('putInt("session",id).commit()')<source.indexOf("session.commit("));
+ assert.match(source,/installer.abandonSession/);
+ assert.match(receiver,/STATUS_PENDING_USER_ACTION/);
+ assert.match(receiver,/id!=AndroidPilotUpdate.pendingId\(context\)/);
+ assert.match(plugin,/if \(updateBlocked\(\) \|\| probeBusy/);
+ assert.match(wire,/if\(spki\)/);
+ assert.match(wire,/android:exported="false"/);
+ assert.match(wire,/REQUEST_INSTALL_PACKAGES/);
+ assert.match(entry,/root.inert=blocked\|\|running/);
+ assert.doesNotMatch(source,/clearApplicationUserData|deleteData|ACTION_DELETE|pm install/);
+});
+
+test("internal TestFlight upload is explicit, private and bound to the verified exported IPA",()=>{
+ const wf=readFileSync(new URL("../.github/workflows/native-ios-school-pilot.yml",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.swift",import.meta.url),"utf8");
+ const wire=readFileSync(new URL("../apps/mobile/pilot/wire-native-pilot.mjs",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(wf,/upload_internal_testflight:[\s\S]{0,200}default: false/);
+ assert.match(wf,/testFlightInternalTestingOnly":True/);
+ assert.match(wf,/ProvisionedDevices/);
+ assert.match(wf,/codesign --verify --deep --strict "\$exported"/);
+ assert.match(wf,/--upload-package "\$ipa"/);
+ assert.match(wf,/if: inputs.upload_internal_testflight/);
+ assert.match(wf,/CFBundleVersion/);
+ assert.match(wf,/if: always\(\)/);
+ assert.doesNotMatch(wf,/upload-artifact|gh release|firebase deploy/);
+ assert.match(wire,/school&&process.env.ADMINERVA_IOS_TESTFLIGHT==="true"/);
+ assert.match(plugin,/SchoolPilotBuild.enabled, SchoolPilotBuild.testflight, !self.schoolBusy/);
+ assert.match(entry,/info.testFlightEnabled===true/);
+ assert.match(entry,/Finish or cancel sign-in before updating/);
+});
+
+test("mobile count-only badge sinks require confirmed workspace, exact UID and live owner",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const java=read("MobileGrantBridge.java"),swift=read("MobileGrantBridge.swift");
+ assert.match(java,/inWorkspace && badgeSink!=null && uid.equals/);
+ assert.match(swift,/case "badge":[\s\S]{0,180}!atBootstrap, confirmed, request\["uid"\]/);
+ assert.match(read("SchoolSessionOwner.java"),/generation==attempt && active && MobileUnreadBadge.set/);
+ assert.match(read("SchoolSessionOwner.java"),/MobileUnreadBadge.clear\(activity\)/);
+ assert.match(read("SchoolSessionOwner.swift"),/self.generation == attempt, self.active/);
+ assert.match(read("SchoolSessionOwner.swift"),/MobileUnreadBadge.shared.set\(0\)/);
+ assert.match(read("MobileUnreadBadge.java"),/Notification.VISIBILITY_SECRET/);
+ assert.match(read("MobileUnreadBadge.java"),/setTimeoutAfter\(120000\)/);
+ assert.match(read("MobileUnreadBadge.swift"),/requestAuthorization\(options: \[.badge\]/);
+ assert.match(read("MobileUnreadBadge.swift"),/self.revision != sent/);
+ assert.match(read("wire-native-pilot.mjs"),/POST_NOTIFICATIONS/);
+ assert.match(read("school-entry.mjs"),/info.nativeBadgeSupported===true/);
+});
+
+test("mobile native Companion status uses confirmed Studio only and keeps capture permission denied",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const java=read("MobileGrantBridge.java"),swift=read("MobileGrantBridge.swift");
+ assert.match(java,/"companion-status"\.equals\(action\)/);
+ assert.match(java,/inWorkspace && !atBootstrap && .*student-playground\.html/);
+ assert.match(swift,/case "companion-status":[\s\S]*?!atBootstrap, confirmed,[\s\S]*?prefix \+ "student-playground\.html"/);
+ for(const source of [java,swift]){
+  assert.match(source,/monitoring-not-released/);
+  assert.match(source,/captureActive"[,\s:]+false/);
+  assert.match(source,/permissionsRequested"[,\s:]+false/);
+ }
+ assert.match(read("SchoolSessionOwner.java"),/onPermissionRequest\(PermissionRequest request\) \{ request\.deny\(\); \}/);
+ assert.match(read("SchoolSessionOwner.swift"),/requestMediaCapturePermissionFor[\s\S]{0,300}decisionHandler\(\.deny\)/);
+});
+
+
+test("signed Android initial installation does not require updater trust but publisher verification is mandatory",()=>{
+ const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(wf,/enable_in_app_updates:[\s\S]{0,180}default: false/);
+ assert.ok(wf.includes("!inputs.enable_in_app_updates || vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY != ''"));
+ assert.ok(wf.includes("inputs.enable_in_app_updates && vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY || ''"));
+ assert.ok(wf.includes("inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || ''"));
+ assert.match(wf,/Unexpected update trust in initial-install build/);
+ assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
+ assert.match(wf,/apksigner/);assert.match(wf,/Android pilot publisher mismatch/);
+});

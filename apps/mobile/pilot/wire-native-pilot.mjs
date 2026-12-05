@@ -1,0 +1,77 @@
+/** Called after npm install and cap add in the isolated pilot directory. */
+import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
+import {createPublicKey} from "node:crypto";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+const here=path.dirname(fileURLToPath(import.meta.url));
+const root=path.resolve(process.argv[2]||"."),kind=process.argv[3];
+const cfg=JSON.parse(readFileSync(path.join(root,"capacitor.config.json"),"utf8"));
+const school=cfg.appId==="io.adminerva.mobile.schoolpilot";
+const {channel}=JSON.parse(readFileSync(path.join(root,"adminerva-pilot-build.json"),"utf8"));
+if((!school&&cfg.appId!=="io.adminerva.mobilepilot")||cfg.server?.url||
+ (school?channel!=="school-"+kind:channel!=="engineering"))throw Error("Not an isolated supported pilot project");
+function replaceOne(source,pattern,replacement){
+ if((source.match(new RegExp(pattern.source,pattern.flags.includes("g")?pattern.flags:pattern.flags+"g"))||[]).length!==1)throw Error("Unexpected native template");
+ return source.replace(pattern,replacement);
+}
+// Same document-start adapter in both native builds; no runtime network dependency.
+const adapter=readFileSync(path.join(here,"mobile-bridge-runtime.js"),"utf8");
+const encoded=Buffer.from(adapter,"utf8").toString("base64");
+// Capacitor's ESM core bundle is staged locally; no CDN/native bridge fallback.
+copyFileSync(path.join(root,"node_modules/@capacitor/core/dist/index.js"),path.join(root,"www/capacitor-core.js"));
+if(kind==="android"){
+ const dir=path.join(root,"android/app/src/main/java",...cfg.appId.split("."));
+ const activity=path.join(dir,"MainActivity.java");
+ const source=readFileSync(activity,"utf8");
+ if(!source.includes("extends BridgeActivity"))throw Error("Unexpected Android activity");
+ writeFileSync(activity,"package "+cfg.appId+";\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\npublic class MainActivity extends BridgeActivity {\n @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }\n}\n");
+ for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java","AndroidPilotUpdate.java","PilotUpdateReceiver.java","MobileUnreadBadge.java"]){
+  const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
+  writeFileSync(path.join(dir,file),source);
+ }
+ const key=school?process.env.ANDROID_PILOT_UPDATE_PUBLIC_KEY||"":"";
+ const publisher=school?(process.env.ANDROID_PILOT_CERT_SHA256||"").replaceAll(":","").toLowerCase():"";
+ let spki="";
+ if(key||publisher){
+  if(!school||!key||!/^[a-f0-9]{64}$/.test(publisher))throw Error("Incomplete Android update trust");
+  const parsed=createPublicKey(key);
+  if(parsed.asymmetricKeyType!=="ed25519")throw Error("Invalid Android update key");
+  spki=parsed.export({type:"spki",format:"der"}).toString("base64");
+ }
+ writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
+ if(school){
+  const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
+  const xml=readFileSync(manifest,"utf8");
+  if(!xml.includes("android.permission.POST_NOTIFICATIONS"))writeFileSync(manifest,replaceOne(xml,/<\/manifest>/,'<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>'));
+ }
+ if(spki){
+  const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
+  let xml=readFileSync(manifest,"utf8");
+  xml=replaceOne(xml,/<\/application>/,'<receiver android:name=".PilotUpdateReceiver" android:exported="false" />\n    </application>');
+  xml=replaceOne(xml,/<\/manifest>/,'<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n</manifest>');
+  writeFileSync(manifest,xml);
+ }
+ writeFileSync(path.join(dir,"MobileBridgeScript.java"),'package '+cfg.appId+';\nfinal class MobileBridgeScript {\n static String make(org.json.JSONObject config) { return new String(android.util.Base64.decode("'+encoded+'", android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8).replace("/*__NATIVE_CONFIG__*/",config.toString()); }\n}\n');
+ const gradle=path.join(root,"android/app/build.gradle");
+ const pkg=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8"));
+ const version=String(pkg.version);
+ if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,1})\.(0|[1-9]\d{0,1})$/.test(version))throw Error("Invalid pilot package version");
+ const [major,minor,patch]=version.split(".").map(Number);
+ const versionCode=major*10000+minor*100+patch;
+ if(versionCode<=0)throw Error("Invalid pilot version code");
+ let gradleSource=replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"');
+ gradleSource=replaceOne(gradleSource,/versionCode\s+\d+/,"versionCode "+versionCode);
+ gradleSource=replaceOne(gradleSource,/versionName\s+["'][^"']+["']/,'versionName "'+version+'"');
+ writeFileSync(gradle,gradleSource);
+}else if(kind==="ios"){
+ const dir=path.join(root,"ios/App/App");
+ const version=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8")).version;
+ if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,1})\.(0|[1-9]\d{0,1})$/.test(version))throw Error("Invalid iOS pilot version");
+ const testflight=school&&process.env.ADMINERVA_IOS_TESTFLIGHT==="true";
+ const delegate=path.join(dir,"AppDelegate.swift"),storyboard=path.join(dir,"Base.lproj/Main.storyboard");
+ const source=readFileSync(delegate,"utf8");
+ if(!source.includes("import Capacitor")||source.includes("class PilotHostPlugin"))throw Error("Unexpected iOS delegate");
+ writeFileSync(delegate,source+readFileSync(path.join(here,"PilotHostPlugin.swift"),"utf8")+readFileSync(path.join(here,"MobileGrantBridge.swift"),"utf8")+readFileSync(path.join(here,"SchoolSessionOwner.swift"),"utf8")+readFileSync(path.join(here,"MobileUnreadBadge.swift"),"utf8")+'\nprivate enum SchoolPilotBuild { static let enabled = '+school+'; static let version = '+JSON.stringify(version)+'; static let testflight = '+testflight+' }\n'+'\nprivate enum MobileBridgeScript {\n static func make(_ config: [String: String]) throws -> String {\n let data = try JSONSerialization.data(withJSONObject: config, options: [])\n guard let json = String(data: data, encoding: .utf8), let raw = Data(base64Encoded: "'+encoded+'"), let source = String(data: raw, encoding: .utf8) else { throw NSError(domain: "AdminervaBridge", code: 1) }\n return source.replacingOccurrences(of: "/*__NATIVE_CONFIG__*/", with: json)\n }\n}\n');
+ const xml=readFileSync(storyboard,"utf8");
+ writeFileSync(storyboard,replaceOne(xml,/customClass="CAPBridgeViewController" customModule="Capacitor"/,'customClass="PilotViewController" customModule="App" customModuleProvider="target"'));
+}else throw Error("Unsupported platform");

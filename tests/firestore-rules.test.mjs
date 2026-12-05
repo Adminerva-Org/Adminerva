@@ -1166,6 +1166,22 @@ test("Agency tasks, revisions and control are server-only for every browser iden
  for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const p of paths){const ref=doc(db,...p);await assertFails(getDoc(ref));await assertFails(setDoc(ref,{revision:2}));await assertFails(deleteDoc(ref));}
 });
 
+test("native credential exchanges and request quotas remain server-only for every browser role",async()=>{
+ const collections=["native_client_handoffs","native_client_handoff_rate_limits"];
+ await env.withSecurityRulesDisabled(async ctx=>{
+  for(const name of collections)await setDoc(doc(ctx.firestore(),name,"synthetic"),{status:"waiting",revision:1});
+ });
+ const identities=[client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN),env.unauthenticatedContext().firestore()];
+ for(const database of identities)for(const name of collections){
+  const ref=doc(database,name,"synthetic");
+  await assertFails(getDoc(ref));
+  await assertFails(getDocs(collection(database,name)));
+  await assertFails(setDoc(doc(database,name,"forged"),{status:"approved"}));
+  await assertFails(updateDoc(ref,{status:"approved"}));
+  await assertFails(deleteDoc(ref));
+ }
+});
+
 
 test("operations incidents, audit and probe state are backend-only, including legacy administrators",async()=>{
  const paths=[["platform_operations","latest_probe"],["platform_operations_incidents","incident"],["platform_operations_incidents","incident","history","change"],["platform_operations_audit","entry"]];
@@ -1173,5 +1189,16 @@ test("operations incidents, audit and probe state are backend-only, including le
  for(const database of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)])for(const parts of paths){
    const target=doc(database,...parts);
    await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
+ }
+});
+
+
+test("school examination notice drafts and native Companion connection records are callable-only",async()=>{
+ const paths=[["schools","school-a","exam_integrity_config","policy_draft"],["schools","school-a","exam_integrity_config","approved_notice"],["schools","school-a","exam_integrity_preparations","task-a","sessions","2","exam_companion_connections","synthetic"]];
+ await env.withSecurityRulesDisabled(async ctx=>{for(const parts of paths)await setDoc(doc(ctx.firestore(),...parts),{revision:1});});
+ for(const database of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN),env.unauthenticatedContext().firestore()])for(const parts of paths){
+  const ref=doc(database,...parts);
+  await assertFails(getDoc(ref));await assertFails(getDocs(collection(database,...parts.slice(0,-1))));
+  await assertFails(setDoc(ref,{revision:2}));await assertFails(updateDoc(ref,{revision:3}));await assertFails(deleteDoc(ref));
  }
 });

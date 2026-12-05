@@ -1,0 +1,116 @@
+name: Native mobile engineering host
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/mobile/pilot/**"
+      - "tests/native-mobile-host.test.mjs"
+      - ".github/workflows/native-mobile-engineering-host.yml"
+      - "scripts/generate-native-icons.py"
+      - "assets/adminerva-brand-badge-192.png"
+permissions:
+  contents: read
+jobs:
+  android-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: node --test tests/native-mobile-host.test.mjs
+      - name: Stage isolated mobile engineering app
+        run: |
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-mobile-pilot"
+          cd "$RUNNER_TEMP/adminerva-mobile-pilot"
+          npm install --no-audit --no-fund
+          npx cap add android
+      - name: Register native diagnostic bridge and compile
+        run: |
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-mobile-pilot" android
+          python scripts/generate-native-icons.py android "$RUNNER_TEMP/adminerva-mobile-pilot"
+          cd "$RUNNER_TEMP/adminerva-mobile-pilot"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-Android-Engineering-Host-DIAGNOSTIC-ONLY
+          path: ${{ runner.temp }}/adminerva-mobile-pilot/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compile distinct Android school candidate without publishing it
+        run: |
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-compile" school-android
+          cd "$RUNNER_TEMP/adminerva-school-compile"
+          npm install --no-audit --no-fund
+          npx cap add android
+          cd "$GITHUB_WORKSPACE"
+          # Ephemeral synthetic public key; no real signing secrets or release artifact.
+          export ANDROID_PILOT_UPDATE_PUBLIC_KEY="$(node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");process.stdout.write(publicKey.export({type:"spki",format:"pem"}))')"
+          export ANDROID_PILOT_CERT_SHA256="$(printf '%064d' 0)"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-compile" android
+          python scripts/generate-native-icons.py android "$RUNNER_TEMP/adminerva-school-compile"
+          cd "$RUNNER_TEMP/adminerva-school-compile"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:compileReleaseJavaWithJavac --no-daemon
+  ios-host:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/native-mobile-host.test.mjs
+      - name: Stage isolated mobile engineering app
+        run: |
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-mobile-pilot"
+          cd "$RUNNER_TEMP/adminerva-mobile-pilot"
+          npm install --no-audit --no-fund
+          npx cap add ios --packagemanager SPM
+      - name: Register native diagnostic bridge and compile Simulator target
+        run: |
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-mobile-pilot" ios
+          python scripts/generate-native-icons.py ios "$RUNNER_TEMP/adminerva-mobile-pilot"
+          cd "$RUNNER_TEMP/adminerva-mobile-pilot"
+          npx cap sync ios
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --sequesterRsrc --keepParent ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app Adminerva-Engineering-Host-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-iOS-Engineering-Host-Simulator-NOT-IPA
+          path: ${{ runner.temp }}/adminerva-mobile-pilot/Adminerva-Engineering-Host-Simulator.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Compile distinct iOS school candidate without publishing it
+        run: |
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios-compile" school-ios
+          cd "$RUNNER_TEMP/adminerva-school-ios-compile"
+          npm install --no-audit --no-fund
+          npx cap add ios --packagemanager SPM
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-ios-compile" ios
+          python scripts/generate-native-icons.py ios "$RUNNER_TEMP/adminerva-school-ios-compile"
+          cd "$RUNNER_TEMP/adminerva-school-ios-compile"
+          npx cap sync ios
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO build

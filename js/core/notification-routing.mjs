@@ -5,7 +5,9 @@
 const PAGES = new Set([
   'issues.html', 'student-assessments.html', 'gradebook.html',
   'repofetch.html', 'submissions.html', 'student-dashboard.html', 'patch-notes.html',
-  'assessment-evidence-review.html'
+  'assessment-evidence-review.html', 'teacher-assessment-library.html',
+  'reclaim-inbox.html', 'people-access.html', 'student-playground.html',
+  'school-gradebook.html', 'student-subject.html', 'teacher-classroom.html'
 ]);
 export function notificationTarget(value) {
   const raw=String(value||'');

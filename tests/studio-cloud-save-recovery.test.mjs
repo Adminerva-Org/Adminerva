@@ -379,3 +379,42 @@ test("school assessment writes require exact enrollment and preserve final check
   await assert.rejects(make({manualOpenRequired:false})(binding,2),/no teacher-controlled/);
   assert.equal((await make({manualOpenRequired:false})(binding)).finalSave,false);
 });
+
+test("Studio lifecycle checkpoints persist locally before background flushing and retry only the same account",()=>{
+ const source=readFileSync("js/student/project-studio.mjs","utf8");
+ const start=source.indexOf("    const preserveBeforeLeave=()=>{"),end=source.indexOf('    window.addEventListener("adminerva:before-signout"',start);
+ assert.ok(start>=0&&end>start);
+ const run=new Function(`
+   const handlers=new Map(),calls=[],uid="student-a",guest=false,cloudEnabled=true;
+   const activeProject={id:"project-a"},auth={currentUser:{uid}},navigator={onLine:true};
+   const cloudPending=new Map([["project-a",{}]]),cloudWrites=new Map(),unbackedProjectIds=new Set();
+   const cloudRetryTimers=new Map([["project-a",1]]),cloudRetryAttempts=new Map([["project-a",2]]);
+   const clearTimeout=()=>calls.push("clear-retry");
+   const window={addEventListener:(name,fn)=>handlers.set(name,fn)};
+   const document={visibilityState:"hidden",addEventListener:(name,fn)=>handlers.set(name,fn)};
+   let fail=false;
+   const flushDesignDraft=()=>calls.push("design");
+   const captureState=()=>({files:{main:"current work"}});
+   const saveState=state=>{calls.push("device:"+state.files.main);if(fail)throw Error("storage full");unbackedProjectIds.delete(activeProject.id);};
+   const flushCloudSaves=async()=>{calls.push("cloud");};
+   const setCloudStatus=()=>calls.push("backup-error");
+   const console={warn(){}};
+   ${source.slice(start,end)}
+   return {calls,handlers,auth,navigator,document,unbackedProjectIds,cloudRetryTimers,cloudRetryAttempts,setFail:value=>fail=value};
+ `)();
+ run.handlers.get("visibilitychange")();
+ assert.deepEqual(run.calls,["design","device:current work","cloud"]);
+ run.calls.length=0;run.navigator.onLine=false;run.setFail(true);
+ run.handlers.get("pagehide")();
+ assert.deepEqual(run.calls,["design","device:current work","backup-error"]);
+ assert.equal(run.unbackedProjectIds.has("project-a"),true);
+ run.calls.length=0;run.navigator.onLine=true;run.auth.currentUser={uid:"other"};
+ run.handlers.get("online")();run.handlers.get("pageshow")({persisted:true});
+ assert.deepEqual(run.calls,[]);
+ run.auth.currentUser={uid:"student-a"};run.setFail(false);
+ run.document.visibilityState="visible";run.handlers.get("visibilitychange")();
+ assert.deepEqual(run.calls,["design","device:current work","clear-retry","cloud"]);
+ assert.equal(run.unbackedProjectIds.size,0);
+ assert.equal(run.cloudRetryAttempts.size,0);
+ run.calls.length=0;run.handlers.get("pageshow")({persisted:false});assert.deepEqual(run.calls,[]);
+});

@@ -43,3 +43,12 @@ test("public downloads visibly separates real unsigned QA artifacts from unavail
  assert.match(css,/downloads-preview-link/);
  assert.doesNotMatch(html,/href="[^"]+\.(exe|dmg|apk|ipa)"/i);
 });
+
+test("downloads explains unified native Companion without promising monitoring availability",()=>{
+ const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
+ assert.match(html,/No separate Companion installer is planned/);
+ assert.match(html,/Windows, macOS, Android and iPhone\/iPad/);
+ assert.match(html,/Native exam monitoring is not released/);
+ assert.match(html,/Installing Adminerva or its website does not enable monitoring/);
+ assert.doesNotMatch(html,/href="[^"]*companion[^"]*\.(exe|dmg|msi|apk|ipa)"/i);
+});
