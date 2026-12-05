@@ -61,7 +61,7 @@ onAuthStateChanged(auth, async user => {
   stopView();
   epoch++; selector.replaceChildren(); document.getElementById("engagement-rows").replaceChildren();
   const accountEpoch=epoch;
-  const role = await resolveStaffRole(user);
+  const role = await resolveStaffRole(user).catch(()=>null);
   if(accountEpoch!==epoch)return;
   selector.disabled = role !== "admin";
   document.getElementById("instructor-selection")?.toggleAttribute("hidden",role!=="admin");

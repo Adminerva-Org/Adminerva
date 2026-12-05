@@ -47,3 +47,13 @@ test("offline collection does not send until connectivity returns",async()=>{
  assert.equal(calls,0);assert.equal(f.timers.size,0);assert.equal(f.state().pending.length,1);
  f.online(true);await f.flushPending();assert.equal(calls,1);assert.equal(f.state().pending.length,0);
 });
+
+
+test("privacy bootstrap fails closed and retries transient failures",async()=>{
+ const section=source.slice(source.indexOf("async function initializePrivacy("),source.indexOf("onAuthStateChanged(auth,user=>{"));
+ let attempts=0;const events=[],timers=[];const user={uid:"student"};
+ const fixture=new Function("record","auth","navigator","setTimeout","events",`let epoch=1,privacyGeneration=0,activeUid="student",enabled=false,privacyPending=false,privacyTimer=null,privacyAttempt=0,pageInstanceId="";const ID=()=>"page";function initializeSession(){};function emit(action){events.push(action)}; ${section}; return {run:()=>initializePrivacy(auth.currentUser,epoch,privacyGeneration),stop:()=>{privacyGeneration++;enabled=false},enabled:()=>enabled};`)(async()=>{attempts++;if(attempts===1)throw {code:"functions/unavailable"};return {data:{browserEnabled:true}};},{currentUser:user},{onLine:true},(fn,ms)=>{timers.push({fn,ms});return timers.length},events);
+ await fixture.run();assert.equal(fixture.enabled(),false);assert.deepEqual(events,[]);assert.equal(timers[0].ms,60000);
+ timers[0].fn();await Promise.resolve();assert.equal(fixture.enabled(),true);assert.deepEqual(events,["auth_session_observed","page_open"]);
+ fixture.stop();assert.equal(fixture.enabled(),false);
+});

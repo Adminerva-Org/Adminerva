@@ -87,7 +87,7 @@ if(root){
   }
   async function loadScope(){
     if(!valid())return;
-    const turn=++scopeRequest;++classRequest,school=picker.scope.current.schoolId;loadingScope=true;clear();controls();signal("Loading assigned school classes…");
+    const turn=++scopeRequest,school=picker.scope.current.schoolId;++classRequest;loadingClass=false;loadingScope=true;clear();controls();signal("Loading assigned school classes…");
     try{
       const response=await scoped("scope");
       if(turn!==scopeRequest||!valid()||picker.scope.current.schoolId!==school)return;
@@ -106,7 +106,7 @@ if(root){
   }
   select.addEventListener("change",()=>void loadClass());
   toggle.addEventListener("change",()=>void loadClass());
-  refresh.addEventListener("click",()=>{if(loadingScope||loadingClass)return;if(!readySchool||!offerings.length)void loadScope();else void loadClass();});
+  refresh.addEventListener("click",()=>{if(loadingScope||loadingClass)return;void loadScope();});
   search.addEventListener("input",renderStudents);
   picker=createTenantSchoolPicker({host:el("verifiedTeacherSchoolPicker"),status:null,
     onBeforeChange:async()=>{++scopeRequest;++classRequest;loadingScope=false;loadingClass=false;toggle.checked=false;search.value="";clear();signal("Switching verified school…");},

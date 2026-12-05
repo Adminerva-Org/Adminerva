@@ -9,6 +9,18 @@ const field = id => document.getElementById(id);
 let teacherEmail=TEACHER_EMAIL;
 let records = [], preferences = [], students = [], selectedSections = [], epoch = 0, activeOperation=null;
 let reviewedPolicyRevision = null, reviewedRosterRevision = 0, reviewedRosterStatus = "missing";
+let directoryUnavailable=true;
+async function refreshDirectory(){
+  const generation=epoch,user=auth.currentUser;
+  const accounts=await getDocs(collection(db,"staff_access")).catch(()=>null);
+  if(generation!==epoch||auth.currentUser?.uid!==user?.uid)return;
+  directoryUnavailable=!accounts;
+  const selector=field("roster-teacher");selector.replaceChildren();
+  const emails=new Set([TEACHER_EMAIL,user.email.toLowerCase(),...(accounts?.docs||[]).filter(record=>record.data().status==="active").map(record=>record.id)]);
+  for(const email of emails)selector.add(new Option(email,email));
+  if(!emails.has(teacherEmail))teacherEmail=emails.values().next().value;
+  selector.value=teacherEmail;
+}
 function syncPolicyControls() {
   const unavailable = reviewedPolicyRevision === null;
   for (const id of ["maintenance-cleanup", "maintenance-summary"]) {
@@ -44,6 +56,7 @@ async function refresh({requireComplete=false}={}) {
   if (current !== epoch || staffRole(auth.currentUser) !== "admin") throw Error("Account or monitoring context changed.");
   const names=["optional activity","support reports","consent records","student directory","instructor assignment","maintenance policy","worker status"];
   const missing=results.flatMap((result,index)=>result.status==="rejected"?[names[index]]:[]);
+  if(directoryUnavailable)missing.push("instructor directory");
   if (results[5].status === "rejected") {
     reviewedPolicyRevision = null;
     syncPolicyControls();
@@ -57,7 +70,9 @@ async function refresh({requireComplete=false}={}) {
   reviewedRosterRevision=Number(roster?.revision)||0;
   reviewedRosterStatus=roster?.status|| (snapshots[4]?.exists?.()?"active":"missing");
   selectedSections=reviewedRosterStatus==="active"?(roster?.sections||[]):[];
-  field("roster-status").textContent=reviewedRosterStatus==="active"
+  field("roster-status").textContent=results[4].status==="rejected"||directoryUnavailable
+    ?"Instructor directory or assignment unavailable. Refresh before editing."
+    :reviewedRosterStatus==="active"
     ?"Active assignment · revision "+reviewedRosterRevision+" · "+selectedSections.length+" section"+(selectedSections.length===1?"":"s")
     :reviewedRosterStatus==="archived"
       ?"Retired assignment · revision "+reviewedRosterRevision+". Save / restore to use it again."
@@ -101,9 +116,11 @@ async function refresh({requireComplete=false}={}) {
   field("admin-analytics-status").textContent = (missing.length?"Partially refreshed. Unavailable: "+missing.join(", ")+". Use Refresh monitoring to retry. ":"Refreshed. ")+"Usage: last 7 days from at most 500 newest events; bug counts: at most 200 newest reports. These are partial, self-reported observations, not population totals or proof of learning.";
   field("operations").dataset.unavailable=missing.join(",");
 }
-field("refresh-analytics").addEventListener("click", () => operation("Loading monitoring…", refresh));
+field("refresh-analytics").addEventListener("click", () => operation("Loading monitoring…", async()=>{
+  const generation=epoch;await refreshDirectory();if(generation===epoch)await refresh();
+}));
 field("save-roster").addEventListener("click", () => operation("Saving teacher assignment…", async () => {
-  if(/instructor assignment|student directory/.test(field("operations").dataset.unavailable||""))throw Error("Reload the complete assignment first");
+  if(/instructor assignment|instructor directory|student directory/.test(field("operations").dataset.unavailable||""))throw Error("Reload the complete assignment first");
   const sections=[...field("roster-sections").selectedOptions].map(option=>option.value),
     reason=field("roster-reason").value.trim(),actor=auth.currentUser,generation=epoch,
     expectedRevision=reviewedRosterRevision;
@@ -125,7 +142,7 @@ field("save-roster").addEventListener("click", () => operation("Saving teacher a
   field("admin-analytics-status").textContent="Assignment saved with an immutable revision record. Publish a fresh summary to replace the previous teacher snapshot.";
 }));
 field("retire-roster").addEventListener("click",()=>operation("Retiring teacher assignment…",async()=>{
-  if(/instructor assignment/.test(field("operations").dataset.unavailable||""))throw Error("Reload the assignment before retiring it.");
+  if(/instructor assignment|instructor directory/.test(field("operations").dataset.unavailable||""))throw Error("Reload the assignment before retiring it.");
   if(reviewedRosterStatus!=="active")throw Error("Only an active monitoring assignment can be retired.");
   const reason=field("roster-reason").value.trim(),actor=auth.currentUser,generation=epoch,
     expectedRevision=reviewedRosterRevision;
@@ -213,7 +230,8 @@ field("purge-events").addEventListener("click", () => operation("Removing expire
   field("admin-analytics-status").textContent = count + " expired records removed. Repeat if the batch limit was reached. Automatic TTL cleanup requires separate server configuration.";
 }));
 onAuthStateChanged(auth, user => {
-  epoch++; activeOperation=null; records = []; preferences = []; students = [];
+  epoch++; activeOperation=null; records = []; preferences = []; students = []; directoryUnavailable=true;
+  field("operations").dataset.unavailable="instructor directory,instructor assignment,student directory";
   reviewedPolicyRevision = null; reviewedRosterRevision=0; reviewedRosterStatus="missing";
   field("maintenance-reason").value = ""; field("roster-reason").value = "";
   field("operations").querySelectorAll("button,select,input,textarea").forEach(control=>control.disabled=false);
@@ -222,13 +240,8 @@ onAuthStateChanged(auth, user => {
   field("operations").hidden = staffRole(user) !== "admin";
   if (staffRole(user) === "admin") void operation("Loading monitoring…", async()=>{
     const generation=epoch;
-    const accounts=await getDocs(collection(db,"staff_access"));
+    await refreshDirectory();
     if(generation!==epoch||auth.currentUser?.uid!==user.uid)return;
-    const selector=field("roster-teacher");selector.replaceChildren();
-    const emails=new Set([TEACHER_EMAIL,user.email.toLowerCase(),...accounts.docs.filter(record=>record.data().status==="active").map(record=>record.id)]);
-    for(const email of emails)selector.add(new Option(email,email));
-    if(!emails.has(teacherEmail))teacherEmail=emails.values().next().value;
-    selector.value=teacherEmail;
     await refresh();
   });
   else field("admin-analytics-status").textContent = "Administrator access requires a verified authorized account. No monitoring records were requested.";
