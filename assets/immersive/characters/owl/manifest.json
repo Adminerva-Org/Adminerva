@@ -1,6 +1,6 @@
 {
   "collection": "Adminerva owl character poses",
-  "status": "candidate",
+  "status": "quarantined-visual-review",
   "originalGuide": "assets/immersive/guide.webp",
   "assets": [
     {
@@ -51,5 +51,10 @@
       "width": 384,
       "height": 384
     }
-  ]
+  ],
+  "canonicalMascot": "assets/immersive/guide.webp",
+  "runtimePoseSwapping": false,
+  "brandBadge": "assets/adminerva-brand-badge-192.png",
+  "legacyCharacterAsset": "assets/adminerva-owl.png",
+  "usage": "The original guide is the only approved character for active UI. The six candidate poses remain historical review assets; no hover, focus or preview may activate them. Brand badge and notification badge are separate from character illustrations."
 }

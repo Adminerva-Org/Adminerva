@@ -2687,3 +2687,10 @@ body.lab-page::after{
 .arcade-number-label{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;font-size:.75rem;font-weight:700}
 .arcade-number-entry{width:90px;min-height:44px;border:1px solid #7dd3fc;border-radius:8px;padding:.4rem;background:#0b1422;color:#fff;font:700 1rem monospace}
 @media(max-width:480px){.arcade-command-tile{min-width:88px}.arcade-step-control{min-width:34px}.arcade-program-block code{min-width:100%}}
+
+/* Keep character artwork static and contained; mission feedback remains independent. */
+.games-hero-art{min-height:0;align-self:center}
+.games-hero-art img{width:min(192px,100%);height:auto;aspect-ratio:1;object-fit:contain;animation:none!important;filter:none}
+@media(max-width:760px){.games-hero-art{min-height:0}.games-hero-art img{width:min(112px,100%)}}
+.games-rail-link,.games-primary,.lab-game-card,.games-badge,.games-progress-item{transition-property:background-color,border-color,color,box-shadow!important}
+.games-rail-link:hover,.games-primary:hover,.lab-game-card:hover,.games-badge:hover,.games-progress-item:hover,.lab-game-card:hover .lab-game-card-visual,.games-progress-item:hover .games-progress-ring{transform:none!important}

@@ -259,7 +259,8 @@ async function refreshReleases(){
 export function mountNotificationCenter(){
   const root=el("adminerva-notifications");if(!root||root.dataset.ready)return;
   root.dataset.ready="true";root.className="relative mr-2";
-  const button=make("button","relative min-h-11 min-w-11 rounded-lg border border-slate-600 text-white hover:bg-slate-700","🔔");
+  const button=make("button","relative min-h-11 min-w-11 rounded-lg border border-slate-600 text-white hover:bg-slate-700 av-nav-icon-button");
+  const icon=make("img","av-nav-control-icon");icon.src="assets/ui/bell.svg";icon.width=20;icon.height=20;icon.alt="";icon.setAttribute("aria-hidden","true");button.append(icon);
   button.type="button";button.id="av-alert-toggle";button.setAttribute("aria-expanded","false");
   button.setAttribute("aria-label","Notifications");
   const badge=make("span","hidden absolute -right-1 -top-1 bg-blue-600 text-white text-[10px] rounded-full min-w-5 h-5 flex items-center justify-center","0");
