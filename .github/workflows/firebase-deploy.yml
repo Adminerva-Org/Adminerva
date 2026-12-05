@@ -115,7 +115,7 @@ jobs:
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioAssessmentVariant --non-interactive
       - name: Deploy Studio policy diagnostic readers and writers
         if: steps.deploy_scope.outputs.scope == 'studio_policy_diagnostics'
-        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformAccountDiagnostics,functions:platformOperations,functions:platformOperationsMonitoring,functions:schoolStudioProjects,functions:schoolStudioSubmissions,functions:schoolStudioAssessmentVariant --non-interactive
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformAccountDiagnostics,functions:platformOperations,functions:platformOperationsMonitoring,functions:schoolStudioProjects,functions:schoolStudioSubmissions,functions:schoolStudioAssessmentVariant,functions:schoolAssessments --non-interactive
       - name: Deploy Operations Center callable only
         if: steps.deploy_scope.outputs.scope == 'platform_operations'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations --non-interactive
