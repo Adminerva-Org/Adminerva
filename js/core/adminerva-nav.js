@@ -199,7 +199,7 @@ document.addEventListener("DOMContentLoaded", () => {
         <div class="av-nav-top flex justify-between items-center min-h-14 px-4 sm:px-6 lg:px-8">
           <div class="av-nav-brand flex items-center gap-3 min-w-0">
             <a href="${homeRoute}" class="av-nav-home flex items-center gap-2 min-h-10 rounded-lg" aria-label="Adminerva · ${homeLabel}"${activePage === "home" ? ' aria-current="page"' : ""}>
-              <span class="av-brand-mark"><img src="assets/adminerva-owl.png" alt="" width="32" height="32" class="h-8 w-8 object-contain"></span>
+              <span class="av-brand-mark"><img src="assets/adminerva-brand-badge-192.png" alt="" width="32" height="32" class="h-8 w-8 object-contain"></span>
               <span class="av-nav-wordmark hidden sm:inline font-extrabold tracking-wide">ADMINERVA</span>
               <span class="av-nav-home-label text-sm font-semibold text-cyan-100">${escapeHTML(homeLabel)}</span>
             </a>
@@ -229,7 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
           </div>
           <div id="av-account-controls" class="av-nav-tools flex items-center gap-2">
             <button type="button" title="Report Issue" aria-label="Help and updates" class="min-h-10 min-w-10 rounded-lg border border-slate-600 text-base font-bold hover:bg-slate-800" onclick="const m=document.getElementById('bug-modal');if(m){m.hidden=false;m.classList.remove('hidden')}">?</button>
-            <a href="${isStudent ? studentSettingsRoute : "settings.html"}" title="Account settings" aria-label="Account settings" class="min-h-10 min-w-10 flex items-center justify-center rounded-lg border border-slate-600 hover:bg-slate-800"><span aria-hidden="true">⚙</span></a>
+            <a href="${isStudent ? studentSettingsRoute : "settings.html"}" title="Account settings" aria-label="Account settings" class="min-h-10 min-w-10 flex items-center justify-center rounded-lg border border-slate-600 hover:bg-slate-800"><img class="av-nav-control-icon" src="assets/ui/settings.svg" width="20" height="20" alt="" aria-hidden="true"></a>
             <details class="av-account-menu relative">
               <summary class="av-account-trigger list-none cursor-pointer rounded-lg border border-slate-600 text-cyan-100 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label="Account menu">
                 <span>Account</span><span aria-hidden="true">▾</span>
@@ -381,7 +381,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261124-account-diagnostics-1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=536b0efc5fa3")
