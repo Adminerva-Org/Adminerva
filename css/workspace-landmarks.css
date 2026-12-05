@@ -5,11 +5,11 @@
 html[data-adminerva-experience="full"] [data-workspace-landmark]{
   --av-workspace-object:none;
   position:relative;
-  padding-inline-end:clamp(70px,8vw,96px);
+  padding-inline-end:64px;
 }
 html[data-adminerva-experience="full"] [data-workspace-landmark]::after{
   content:"";position:absolute;inset-inline-end:0;inset-block:0;
-  width:clamp(60px,7vw,88px);pointer-events:none;
+  width:56px;max-height:64px;pointer-events:none;
   background:var(--av-workspace-object) center/contain no-repeat;
 }
 [data-workspace-landmark="classroom"]{--av-workspace-object:url("../assets/immersive/landmarks/classroom.webp")!important}
@@ -31,7 +31,7 @@ html[data-adminerva-experience="full"] .av-workspace-landmark-dark{
 .av-workspace-landmark-row :is(button,a,select){min-height:44px}
 .av-workspace-landmark-row a{display:inline-flex;align-items:center}
 #teacherClassroomRefresh,#v2RefreshQueue{min-height:44px}
-@media(max-width:479px){
+@media(max-width:479px),(max-height:480px){
   html[data-adminerva-experience="full"] [data-workspace-landmark]{padding-inline-end:0}
   html[data-adminerva-experience="full"] [data-workspace-landmark]::after{display:none}
 }
@@ -57,6 +57,10 @@ html[data-adminerva-experience="full"] .av-workspace-landmark-dark{
   .av-workspace-landmark-row>[data-workspace-landmark]{flex-basis:auto;width:100%}
 }
 
+/* Compact role headers: maintain readable text and existing control rows. */
+body[data-workspace-experience-role] .av-workspace-landmark-dark{padding:clamp(.75rem,1.3vw,1rem)}
+body[data-workspace-experience-role] [data-workspace-landmark] h1{font-size:clamp(1.25rem,2vw,1.6rem);line-height:1.25;margin-top:.2rem}
+body[data-workspace-experience-role] [data-workspace-landmark]>p{margin-block-start:.3rem}
 /* Administrative productivity headers: presentation only, independent of mode. */
 body[data-workspace-experience-role="admin"] main>header.av-workspace-landmark-dark{padding:clamp(.75rem,1.3vw,1rem);border-radius:1rem}
 body[data-workspace-experience-role="admin"] [data-workspace-landmark] h1{font-size:clamp(1.25rem,2vw,1.6rem);line-height:1.25;margin-top:.2rem}
