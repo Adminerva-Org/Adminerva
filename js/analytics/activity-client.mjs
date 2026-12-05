@@ -54,7 +54,7 @@ function schedulePreferenceRead(user,epoch,turn){
   preferenceTimer=setTimeout(()=>{preferenceTimer=null;void readPreference(user,epoch,turn);},delay);
 }
 function observePageOpen(){
-  if(pageOpenAttempted||!profile?.enabled||collectionPaused||navigator.onLine===false)return;
+  if(pageOpenAttempted||!profile?.enabled||collectionPaused||preferenceSaving||navigator.onLine===false)return;
   pageOpenAttempted=true;recordAction("page-open");
 }
 async function readPreference(user,epoch,turn){
@@ -110,6 +110,10 @@ export async function savePreferences(enabled, keepDiagnostics, promptDismissed 
   seconds = 0; previous = lastInput = performance.now();
   notify("Preferences saved. Sharing is optional; stopping does not delete previously shared records. Contact your administrator for deletion.");
   broadcast(true);
+  } catch(error) {
+    // An unconfirmed preference write must not resume activity collection.
+    if(generation===epoch&&turn===preferenceTurn){collectionPaused=true;seconds=0;broadcast(true);}
+    throw error;
   } finally {
     if(generation===epoch&&turn===preferenceTurn){preferenceSaving=false;observePageOpen();}
   }
@@ -125,10 +129,12 @@ onAuthStateChanged(auth,user=>{
   void readPreference(user,epoch,turn);
 });
 window.addEventListener("online",()=>{
-  if(!owner||preferenceSaving||preferenceTimer!==null||preferencesState.ready)return;
+  if(!owner||preferenceSaving||preferenceTimer!==null)return;
+  if(preferencesState.ready){observePageOpen();return;}
   preferenceAttempts=0;void readPreference(owner,generation,++preferenceTurn);
 });
 for (const type of ["pointerdown", "keydown", "touchstart"]) document.addEventListener(type, event => { if (event.isTrusted) { tick(); lastInput = performance.now(); } }, {passive:true});
+window.addEventListener("offline",()=>{seconds=0;previous=lastInput=performance.now();});
 for (const type of ["focus", "blur"]) window.addEventListener(type, tick);
 document.addEventListener("visibilitychange", tick);
 setInterval(() => {
