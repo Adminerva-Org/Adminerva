@@ -17,6 +17,8 @@ on:
       - "css/public-shell.css"
       - "css/documentation.css"
       - "js/core/adminerva-nav.js"
+      - "js/core/notifications.mjs"
+      - "js/core/information-menu.mjs"
       - "js/core/public-shell.mjs"
       - "js/core/account-context-switcher.mjs"
       - "js/core/adminerva-loader.js"
@@ -126,6 +128,8 @@ jobs:
                   f'account-context-switcher.mjs?v={version}',
                   updated
               )
+              for utility in ["notifications.mjs","information-menu.mjs"]:
+                  updated=re.sub(re.escape(utility)+r'\?v=[^"\']+', f'{utility}?v={version}', updated)
               if updated!=text:
                   nav.write_text(updated,encoding="utf-8")
 
