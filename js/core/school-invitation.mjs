@@ -10,6 +10,8 @@ const form=document.getElementById("join-form"),account=document.getElementById(
 const params=new URLSearchParams(location.search);
 const school=params.get("schoolId"),invitation=params.get("invitationId");
 const rosterMode=params.get("mode")==="roster"&&school==="manila-cathedral-school";
+const returnTo="join-school.html"+location.search;
+let busy=false;
 
 if(/^[a-z][a-z0-9-]{1,63}$/.test(school||""))
   form.elements.schoolId.value=school;
@@ -43,14 +45,18 @@ if(!auth.currentUser){
     :"Signed in with your verified account. Invitation approval is checked by the server.";
   form.hidden=false;
 }
-
+if(auth.currentUser){
+  const identity=document.createElement("span");identity.textContent=" Signed in as "+(auth.currentUser.email||"your account")+". ";
+  const switchLink=document.createElement("a");switchLink.href="login.html?"+new URLSearchParams({switch:"1",returnTo});
+  switchLink.textContent="Use a different account";account.append(identity,switchLink);
+}
 form.addEventListener("submit",async event=>{
   event.preventDefault();
-  if(!form.reportValidity())return;
-  const button=form.querySelector("button");
+  if(busy||!auth.currentUser?.emailVerified||!form.reportValidity())return;
+  const uid=auth.currentUser.uid,button=form.querySelector("button");
   const schoolId=form.elements.schoolId.value.trim();
   const invitationId=form.elements.invitationId.value.trim();
-  button.disabled=true;
+  busy=true;button.disabled=true;
   status.textContent=rosterMode
     ?"Checking your verified email against the active school enrollment roster…"
     :"Validating invitation and activating school access…";
@@ -58,6 +64,7 @@ form.addEventListener("submit",async event=>{
     const data=rosterMode
       ?(await rosterAction({schoolId})).data
       :(await invitationAction({schoolId,invitationId})).data;
+    if(auth.currentUser?.uid!==uid||data?.schoolId!==schoolId||!["student","teacher","registrar"].includes(data?.role)||data.status!=="active")throw Error("School access could not be verified for the current account.");
     status.replaceChildren();
     const message=document.createElement("span");
     if(rosterMode){
@@ -75,7 +82,7 @@ form.addEventListener("submit",async event=>{
         status.append(message," ",home);
       }else{
         const home=document.createElement("a");
-        home.href="student-home.html";home.textContent="Open your student workspace";
+        home.href=data.role==="registrar"?"school-enrollment.html?"+new URLSearchParams({schoolId}):"student-home.html";home.textContent=data.role==="registrar"?"Open Enrollment & Registration":"Open your student workspace";
         status.append(message," ",home);
       }
     }
@@ -84,5 +91,5 @@ form.addEventListener("submit",async event=>{
     status.textContent=error?.message||(rosterMode
       ?"Your account could not be matched to an active school enrollment record."
       :"The invitation could not be accepted. Confirm the school and invitation IDs with your administrator.");
-  }finally{button.disabled=false;}
+  }finally{busy=false;button.disabled=false;}
 });
