@@ -1,5 +1,10 @@
 /* Teacher Studio submissions: first-party review of frozen revisions. */
 .av-studio-review main{max-width:1430px}
+.av-studio-review main>header{padding:clamp(.75rem,1.4vw,1rem);border-radius:.85rem}
+.av-studio-review main>header h1{font-size:clamp(1.25rem,2vw,1.6rem);line-height:1.25;margin-bottom:.3rem}
+.av-studio-review main>header :is(a,button){min-height:44px;display:inline-flex;align-items:center;max-width:100%;white-space:normal}
+.av-studio-review main>header>div{margin-top:.65rem}
+.av-studio-review .av-studio-review-detail pre{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
 .av-studio-review #adminerva-nav:empty{min-height:62px;background:#10253d}
 .av-studio-review .av-studio-review-grid{align-items:start}
 .av-studio-review .av-studio-review-aside{min-width:0;overflow:hidden;scrollbar-gutter:stable}
@@ -12,8 +17,8 @@
 .av-studio-review .av-studio-review-detail pre{font-size:.78rem;line-height:1.58;tab-size:2}
 .av-studio-review #studioReviewStatus{max-width:90ch;line-height:1.5}
 .av-studio-review [aria-busy="true"]{cursor:progress}
-.av-studio-review #studioReviewDetail button{min-height:43px}
-.av-studio-review #studioReviewDetail :is(input,textarea,select){min-height:43px;max-width:100%}
+.av-studio-review #studioReviewDetail button{min-height:44px;max-width:100%;white-space:normal}
+.av-studio-review #studioReviewDetail :is(input,textarea,select):not([type=checkbox]):not([type=radio]){min-height:44px;max-width:100%;min-width:0}
 .av-studio-review #studioReviewDetail :is(input,textarea,select,button):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 @media(min-width:1024px){
  .av-studio-review .av-studio-review-aside{position:sticky;top:82px;max-height:calc(100dvh - 98px);overflow-y:auto}
