@@ -1690,3 +1690,9 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
   .av-settings-preference-row{align-items:flex-start;flex-direction:column}
   .av-settings-preference-row select{width:100%}
 }
+
+/* Header controls use a common fixed icon footprint rather than platform emoji. */
+.av-nav-control-icon{display:block;width:20px;height:20px;flex:none;object-fit:contain;pointer-events:none}
+.av-nav-icon-button{display:inline-flex;align-items:center;justify-content:center}
+#adminerva-nav .av-nav-home,#adminerva-nav .av-nav-tools>a[title="Account settings"],#adminerva-nav .av-nav-tools>button[title="Report Issue"]{min-height:44px}
+#adminerva-nav .av-nav-tools>a[title="Account settings"] img{margin:0 auto}
