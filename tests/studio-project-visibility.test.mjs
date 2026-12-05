@@ -49,7 +49,7 @@ test("recovery never changes the original assessment or promotes a personal copy
 
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   assert.match(html,/css\/playground-workspace\.css\?v=20261204-library-controls-1/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-companion-summary1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261205-companion-recheck1/);
   assert.match(ui,/No Exam Integrity observation or Companion monitoring is active/);
   assert.match(ui,/project-studio\.mjs\?v=20261204-receipt-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);

@@ -42,3 +42,11 @@ test("pilot distribution cannot run from pull requests or bypass missing signatu
  assert.match(workflow,/Signing certificate required/);
  assert.match(workflow,/Windows signing credentials are required/);
 });
+
+
+test("signed pilot can build Windows independently without relaxing main-only publisher gates",()=>{
+ assert.match(workflow,/platform:\s*\n\s*description:[^\n]+\n\s*type: choice/);
+ assert.match(workflow,/default: windows/);
+ assert.match(workflow,/github\.ref == 'refs\/heads\/main' && \(inputs\.platform == 'windows' \|\| inputs\.platform == 'both'\)/);
+ assert.match(workflow,/github\.ref == 'refs\/heads\/main' && \(inputs\.platform == 'macos' \|\| inputs\.platform == 'both'\)/);
+});

@@ -28,6 +28,9 @@ test('public landing and canonical Explore retain their real workflows',async()=
   const [publicHome,guestHome,experience,css]=await Promise.all([text('index.html'),text('guest-home.html'),text('js/core/experience-mode.mjs'),text('css/experience-mode.css')]);
   for(const page of [publicHome,guestHome])assert.doesNotMatch(page,/public-universe\.(?:css|mjs)/);
   assert.ok(publicHome.includes('js/core/home-content.mjs'));
+  assert.ok(publicHome.includes('data-home-slot="editorial"'));
+  assert.ok(publicHome.indexOf('id="workspace-title"')<publicHome.indexOf('data-home-slot="editorial"'));
+  for(const page of [publicHome,guestHome]){assert.match(page,/data-home-stable/);assert.doesNotMatch(page,/js\/core\/experience-mode\.mjs/);}
   assert.ok(publicHome.includes('href="enroll.html"'));
   for(const id of ['guest-identity','guest-content','guest-status','guest-account-request','guest-request','guest-approved'])assert.ok(guestHome.includes('id="'+id+'"'));
   for(const href of ['guest-playground.html','guest-practice.html','guest-xml-lab.html','opportunities.html','pulse.html'])assert.ok(guestHome.includes('href="'+href+'"'));

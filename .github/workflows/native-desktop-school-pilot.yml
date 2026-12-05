@@ -1,6 +1,16 @@
 name: Restricted signed desktop school pilot
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Signed pilot platform to build
+        type: choice
+        required: true
+        default: windows
+        options:
+          - windows
+          - macos
+          - both
 permissions:
   contents: read
 concurrency:
@@ -8,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.platform == 'windows' || inputs.platform == 'both')
     runs-on: windows-latest
     environment: desktop-pilot-windows
     timeout-minutes: 40
@@ -77,7 +87,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   macos:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (inputs.platform == 'macos' || inputs.platform == 'both')
     runs-on: macos-latest
     environment: desktop-pilot-macos
     timeout-minutes: 60

@@ -4,13 +4,14 @@ import {readFile,access} from 'node:fs/promises';
 const root=new URL('../',import.meta.url);
 const text=path=>readFile(new URL(path,root),'utf8');
 
-test('shared immersive engine is wired to all six public and role entrypoints',async()=>{
+test('all six public and role Home entrypoints use the stable authored layout',async()=>{
   for(const page of ['index.html','guest-home.html','student-home.html','teacher-home.html','school-admin.html','owner-schools.html']){
     const source=await text(page);
-    assert.ok(source.includes('css/experience-mode.css'),'missing experience CSS in '+page);
-    assert.ok(source.includes('js/core/experience-mode.mjs'),'missing experience module in '+page);
+    assert.ok(source.includes('css/home-layout.css'),'missing shared Home CSS in '+page);
+    assert.match(source,/data-home-stable/);
+    assert.doesNotMatch(source,/js\/core\/(experience-mode|home-motion|home-activity)\.mjs/);
   }
-  await assert.doesNotReject(access(new URL('js/core/experience-world.mjs',root)));
+  await assert.doesNotReject(access(new URL('css/home-layout.css',root)));
 });
 test('active surfaces retire orbit, constellation, particle and cinematic chapter layers',async()=>{
   const [publicHome,guestHome,opportunities,pulse,experience,css]=await Promise.all([
