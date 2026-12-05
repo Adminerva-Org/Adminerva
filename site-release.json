@@ -1,5 +1,5 @@
 {
-  "version": "3.3.0",
-  "releasedAt": "2026-11-19",
-  "notes": "Personalized assessments, unified Review & Grade, assessment-aware Adminerva Studio workflows, teacher-controlled evaluation, stronger frozen-submission evidence and clearer Academic Configuration."
+  "version": "3.4.0",
+  "releasedAt": "2026-12-05",
+  "notes": "Studio recovery and Java reliability, revision-safe submissions, historical grading continuity, Registrar and school operations, clearer workspaces and platform diagnostics, with native apps and other active development separately identified."
 }

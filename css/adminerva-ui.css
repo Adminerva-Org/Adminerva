@@ -310,7 +310,7 @@ body { min-width: 0; }
 .av-panel h2 { font-size: 1.2rem; font-weight: 800; margin-bottom: .65rem; }
 .av-panel p { color: #52657b; font-size: .9rem; line-height: 1.65; margin-bottom: 1rem; }
 .av-panel label { display: grid; gap: .4rem; font-weight: 700; margin-block: 1rem; }
-.av-panel input,.av-panel select,.av-panel textarea { min-width: 0; width: 100%; border: 1px solid #c6d4e4; border-radius: .6rem; padding: .7rem; color: #18324c; background: #f8fafc; font: inherit; }
+.av-panel input:not([type="checkbox"]):not([type="radio"]),.av-panel select,.av-panel textarea { min-width: 0; width: 100%; border: 1px solid #c6d4e4; border-radius: .6rem; padding: .7rem; color: #18324c; background: #f8fafc; font: inherit; }
 .av-button-row { display: flex; gap: .75rem; flex-wrap: wrap; }
 .av-primary-button,.av-secondary-button,.av-secondary-link { padding: .7rem 1rem; border-radius: .6rem; font-weight: 750; border: 1px solid #bfd0e0; }
 .av-primary-button { background: #0e7490; color: white; border-color: #0e7490; }
@@ -320,7 +320,7 @@ body { min-width: 0; }
 .av-directory-card span { font-size: .8rem; color: #60758a; }
 .av-analytics-intro { background: white; border: 1px solid #d6e2ef; border-radius: 1rem; padding: clamp(1rem,3vw,1.75rem); }
 .av-analytics-intro select { min-width: min(100%,15rem); max-width: 100%; margin: .5rem; padding: .6rem; border: 1px solid #c6d4e4; border-radius: .6rem; }
-.av-table-scroll { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.av-table-scroll { width: 100%; min-width:0; max-width:100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .av-academic-toolbar { flex-wrap: wrap; min-width: 0; }
 .av-grade-scope { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; font-size: .85rem; }
 .av-grade-scope select { max-width: 100%; border: 1px solid #c6d4e4; border-radius: .5rem; padding: .5rem; }
@@ -687,6 +687,8 @@ html[data-adminerva-reduce-motion=true] *,html[data-adminerva-reduce-motion=true
 .av-action-card p,.av-panel p {line-height:1.5;}
 .av-panel p {margin-bottom:.6rem;}
 .av-panel label {margin-block:.65rem;}
+.av-panel label:has(>input:is([type="checkbox"],[type="radio"])){display:flex;align-items:flex-start;gap:.6rem;min-height:44px}
+.av-panel input:is([type="checkbox"],[type="radio"]){width:1.1rem;height:1.1rem;flex:none;margin:.2rem 0 0;accent-color:#0e7490}
 .av-page-heading {margin-bottom:1rem;}
 .av-analytics-intro {margin-top:1rem;margin-bottom:1rem;padding:1rem;}
 .av-educator-content :is(.av-teaching-workspace,.av-teaching-context) {margin-top:.85rem;}
@@ -719,7 +721,7 @@ body div[id$="Modal"] > div :where(.overflow-y-auto) {min-height:0;overscroll-be
   }
   body div[id$="Modal"] > div > :is(header,footer) {padding:.75rem 1rem;}
   body div[id$="Modal"] :is(input,select,textarea) {font-size:16px;}
-  body div[id$="Modal"] :where(button,[role="button"]) {min-height:42px;}
+  body div[id$="Modal"]:not([data-inline-review]) :where(button,[role="button"]) {min-height:44px;}
   #manualReviewModal > div,#gradingModal > div,#createModal > div,#viewModal > div {max-height:calc(100dvh - 12px);}
 }
 /* Single-assessment Gradebook: readable native selector + selected full label. */

@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths:
       - "css/adminerva-ui.css"
+      - "css/workspace-landmarks.css"
+      - "css/student-workspace-experience.css"
+      - "css/platform-admin-workflow.css"
+      - "css/school-admin-workflow.css"
+      - "js/core/platform-admin-workflow.mjs"
+      - "js/school-admin/workflow-shell.mjs"
       - "css/public-shell.css"
       - "css/documentation.css"
       - "js/core/adminerva-nav.js"
@@ -181,6 +187,8 @@ jobs:
               updated=re.sub(r'js/settings/settings-core\.js\?v=[^"\']+', f'js/settings/settings-core.js?v={version}', updated)
               updated=re.sub(r'js/settings/account-preferences\.mjs\?v=[^"\']+', f'js/settings/account-preferences.mjs?v={version}', updated)
               updated=re.sub(r'js/settings/role-settings\.mjs\?v=[^"\']+', f'js/settings/role-settings.mjs?v={version}', updated)
+              for shared in ["css/workspace-landmarks.css","css/student-workspace-experience.css","css/platform-admin-workflow.css","css/school-admin-workflow.css","js/core/platform-admin-workflow.mjs","js/school-admin/workflow-shell.mjs"]:
+                  updated=re.sub(re.escape(shared)+r'\?v=[^"\']+', f'{shared}?v={version}', updated)
               if 'js/core/adminerva-loader.js' in updated and 'js/core/release-footer.js' not in updated:
                   match=re.search(r'<script[^>]+src=["\']((?:\.\./)*js/core/adminerva-loader\.js\?v=[^"\']+)["\'][^>]*></script>', updated)
                   if match:

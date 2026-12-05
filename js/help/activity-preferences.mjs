@@ -1,4 +1,4 @@
-import {watchPreferences, savePreferences} from "../analytics/activity-client.mjs?v=cde2bd640f4e";
+import {watchPreferences, savePreferences} from "../analytics/activity-client.mjs?v=55b1e9ce4b41";
 
 export function mountActivityPreferences() {
   if (document.getElementById("activity-preferences-dialog")) return;
@@ -37,11 +37,11 @@ export function mountActivityPreferences() {
     snapshot = value;
     field("activity-save").disabled = !value.ready || busy;
     if (!value.ready) {
-      field("activity-status").textContent = value.error ? "Preferences could not load. Sharing stays off; reload to retry." : "Loading your saved choices…";
+      field("activity-status").textContent = value.error ? "Preferences could not load. Sharing stays off until a server read succeeds. Reconnect or reload to retry." : "Loading your saved choices…";
       return;
     }
     for (const [id, checked] of [["activity-share",value.enabled],["activity-diagnostics",value.diagnostics],["activity-never-show",value.promptDismissed]]) field(id).checked = checked;
-    field("activity-status").textContent = "Your saved choices are loaded. Nothing changes until you save.";
+    field("activity-status").textContent = value.collectionPaused?"Your saved choice is unchanged, but collection is paused. Check your connection or save again.":"Your saved choices are loaded. Nothing changes until you save.";
     // The pilot suppresses unsolicited activity-consent dialogs; Settings remains available.
   });
   // Reintroduce an explicit choice for real-school production rollout; do not
