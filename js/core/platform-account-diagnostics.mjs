@@ -9,6 +9,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 const record=httpsCallable(getFunctions(app,"asia-southeast1"),"platformAccountDiagnostics");
 let activeUid="",sessionId="",enabled=false,eventsSent=0,epoch=0,pendingRunOperationId="";
 let pending=[],flushing=false,flushTimer=null,blockedUntil=0,consecutiveThrottle=0;const MAX_DELAYED_EVENTS=20;
+let privacyTimer=null,privacyAttempt=0,privacyPending=false,privacyGeneration=0;
 let errors=new Map();
 const MAX_PAGE_EVENTS=90,MAX_PAGE_FAILURE_EVENTS=30;
 let failureEventsSent=0;
@@ -16,7 +17,7 @@ const ID=()=>crypto.randomUUID();
 let pageInstanceId="";
 const allowedRoutes=/(?:^\/$|^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]{1,80}\.html$)/;
 const allowedCodes=/^[-a-zA-Z0-9_./]{1,64}$/;
-const release="v20261202-diagnostic-backoff"; // The emitter revision, not the full app release.
+const release="v20261205-privacy-recovery"; // The emitter revision, not the full app release.
 function environment(){
   // Convert the browser environment to coarse allowlisted categories; never
   // transmit a full user-agent string, fingerprint, IP address or screen size.
@@ -198,19 +199,37 @@ function initializeSession(user){
   sessionId=id;
   if(fresh)emit("session_started",{kind:"session",state:"ok",phase:"observed"});
 }
-function pauseCollection(){enabled=false;pending=[];clearTimeout(flushTimer);flushTimer=null;blockedUntil=0;consecutiveThrottle=0;for(const p of processes.values())clearTimeout(p.timer);processes.clear();}
-onAuthStateChanged(auth,async user=>{
-  epoch++;activeUid="";sessionId="";enabled=false;eventsSent=0;failureEventsSent=0;pendingRunOperationId="";pending=[];flushing=false;clearTimeout(flushTimer);flushTimer=null;blockedUntil=0;consecutiveThrottle=0;errors.clear();for(const p of processes.values())clearTimeout(p.timer);processes.clear();
-  if(!user?.emailVerified)return;
-  const turn=epoch;activeUid=user.uid;
+function stopPrivacyCheck(){privacyGeneration++;clearTimeout(privacyTimer);privacyTimer=null;privacyPending=false;privacyAttempt=0;}
+function pauseCollection(){stopPrivacyCheck();enabled=false;pending=[];clearTimeout(flushTimer);flushTimer=null;blockedUntil=0;consecutiveThrottle=0;for(const p of processes.values())clearTimeout(p.timer);processes.clear();}
+// Fail closed until a fresh server preference is confirmed. Retry only transient
+// initialization failures; never collect or replay observations before authorization.
+async function initializePrivacy(user,turn,check){
+  const current=()=>turn===epoch&&check===privacyGeneration&&auth.currentUser?.uid===user.uid&&activeUid===user.uid;
+  if(!current()||enabled||privacyPending)return;
+  if(navigator.onLine===false){
+    privacyTimer=setTimeout(()=>{privacyTimer=null;void initializePrivacy(user,turn,check);},60000);
+    return;
+  }
+  privacyPending=true;
   try{
     const result=await record({action:"privacy_status"});
-    if(turn!==epoch||auth.currentUser?.uid!==user.uid||result.data?.browserEnabled!==true)return;
-  }catch{return;}
-  enabled=true;pageInstanceId=ID();
-  initializeSession(user);
-  emit("auth_session_observed",{kind:"session",module:"auth",state:"ok",phase:"observed"});
-  emit("page_open",{kind:"navigation",state:"ok",phase:"observed"});
+    if(!current()||result.data?.browserEnabled!==true)return;
+    enabled=true;pageInstanceId=ID();privacyAttempt=0;
+    initializeSession(user);
+    emit("auth_session_observed",{kind:"session",module:"auth",state:"ok",phase:"observed"});
+    emit("page_open",{kind:"navigation",state:"ok",phase:"observed"});
+  }catch(error){
+    if(!current()||!/unavailable|deadline-exceeded|internal|resource-exhausted|network|timeout/.test(String(error?.code||"")))return;
+    if(privacyAttempt>=3)return;
+    const delay=60000*2**privacyAttempt++;
+    privacyTimer=setTimeout(()=>{privacyTimer=null;void initializePrivacy(user,turn,check);},delay);
+  }finally{if(current())privacyPending=false;}
+}
+onAuthStateChanged(auth,user=>{
+  stopPrivacyCheck();
+  epoch++;activeUid="";sessionId="";enabled=false;eventsSent=0;failureEventsSent=0;pendingRunOperationId="";pending=[];flushing=false;clearTimeout(flushTimer);flushTimer=null;blockedUntil=0;consecutiveThrottle=0;errors.clear();for(const p of processes.values())clearTimeout(p.timer);processes.clear();
+  if(!user?.emailVerified)return;
+  activeUid=user.uid;void initializePrivacy(user,epoch,privacyGeneration);
 });
 document.addEventListener("adminerva:browser-diagnostics-disabled",()=>pauseCollection());
 window.addEventListener("error",event=>{
@@ -225,6 +244,10 @@ window.addEventListener("unhandledrejection",event=>{
 });
 window.addEventListener("offline",()=>emit("network_offline",{kind:"system",state:"unavailable"}));
 window.addEventListener("online",()=>{
+  if(privacyTimer!==null&&privacyAttempt===0&&!privacyPending){
+    clearTimeout(privacyTimer);privacyTimer=null;
+    const user=auth.currentUser;if(user?.emailVerified)void initializePrivacy(user,epoch,privacyGeneration);
+  }
   emit("network_online",{kind:"system",state:"ok",phase:"completed"});
   void flushPending();
 });
