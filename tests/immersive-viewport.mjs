@@ -73,8 +73,17 @@ for(const role of ['student','guest']){
   assert.ok(main&&inline,'Actual Studio main and inline layout required');
   studioPages.set(role,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/playground-workspace.css">${inline}<style>*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;overflow:hidden}.flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1 1 0%}.min-h-0{min-height:0}.hidden,[hidden]{display:none!important}</style></head><body data-playground-access="${role}" data-workspace-experience-role="${role}">${main}<script type="module" src="/js/core/workspace-experience-preference.mjs"></script></body></html>`);
 }
+const recordSource=await readFile(resolve(root,'class-record.html'),'utf8');
+const recordMain=recordSource.match(/<main\b[\s\S]*?<\/main>/)?.[0];
+const recordStyle=recordSource.match(/<style>[\s\S]*?<\/style>/)?.[0];
+assert.ok(recordMain&&recordStyle,'Use actual Class Record markup and styles');
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname==='/__record.html'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css">${recordStyle}<style>body{margin:0}*{box-sizing:border-box}.hidden,[hidden]{display:none!important}</style></head><body class="av-teacher-refresh">${recordMain}</body></html>`);
+    return;
+  }
   if(pathname.startsWith('/__workflow/')){
     const school=pathname.endsWith('school-class-records.html');
     const css=school?'school-admin-workflow':'platform-admin-workflow';
@@ -180,6 +189,23 @@ try{
       assert.ok(await table.evaluate(n=>n.scrollWidth>n.clientWidth),'Wide records scroll locally');
     }
   }finally{await workflowContext.close();}
+  // Class Record uses its real controls with a synthetic grade-grid row only.
+  const recordContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
+  try{
+    const page=await recordContext.newPage();
+    await page.goto(origin+'/__record.html');
+    await page.locator('#cr-record-panel').evaluate(n=>n.hidden=false);
+    await page.locator('#cr-table-wrap').evaluate(n=>{
+      n.innerHTML='<table class="cr-table"><thead><tr><th class="cr-student">Student</th><th class="cr-activity-heading">Activity one</th><th class="cr-activity-heading">Activity two</th><th class="cr-activity-heading">Activity three</th></tr></thead><tbody><tr><td class="cr-student"><span class="cr-name">Long practice student name for narrow viewport</span></td><td class="cr-score-cell"><input class="cr-score" aria-label="Sample score" value="10"><button class="cr-cell-menu" aria-label="Sample score options">⋮</button></td><td>10</td><td>10</td></tr></tbody></table>';
+    });
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Record document must not overflow');
+    const grid=page.locator('#cr-table-wrap');
+    assert.ok(await grid.evaluate(n=>n.scrollWidth>n.clientWidth),'Record grid scrolls internally');
+    assert.ok((await page.locator('.cr-table thead .cr-student').boundingBox()).width<=152);
+    assert.ok((await page.locator('#cr-save-scores').boundingBox()).height>=44);
+    assert.ok(await page.locator('#cr-save-scores').isDisabled(),'Presentation cannot enable unready score actions');
+    assert.ok(Number(await page.locator('.cr-cell-menu').evaluate(n=>getComputedStyle(n).opacity))>=.8);
+  }finally{await recordContext.close();}
   // The one shared status node survives document readiness and concurrent jobs.
   const loaderContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
   try{

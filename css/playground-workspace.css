@@ -2696,7 +2696,7 @@ body[data-playground-access] #projectHome .code-project-card p{
 }
 body[data-playground-access] #projectHome .code-project-card-actions{gap:5px}
 body[data-playground-access] #projectHome .code-project-card-actions button{
-  min-height:36px;max-width:100%;white-space:normal;
+  min-height:44px;max-width:100%;white-space:normal;
 }
 body[data-playground-access] #projectHome .code-project-icon{
   width:40px;height:40px;flex:0 0 40px;
@@ -2741,9 +2741,16 @@ body[data-playground-access] .studio-task-retry{min-height:42px;align-self:flex-
 
 /* Compact student project library controls; guest home unchanged. */
 .studio-library-tools,.studio-library-feedback{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0;color:#475569;font-size:12px}
-.studio-library-tools input{min-width:0;flex:1 1 180px;max-width:360px;border:1px solid #a9bccb;border-radius:8px;padding:8px 10px;background:#fff;color:#17344c;min-height:40px;font-size:14px}
+.studio-library-tools input{min-width:0;flex:1 1 180px;max-width:360px;border:1px solid #a9bccb;border-radius:8px;padding:8px 10px;background:#fff;color:#17344c;min-height:44px;font-size:14px}
 .studio-library-feedback:has(> span:empty):has(> button[hidden]){display:none}
-.studio-library-feedback button,.studio-library-more{border:1px solid #a9bccb;border-radius:8px;padding:8px 12px;background:#fff;color:#17344c;font-size:13px;font-weight:700;min-height:40px}
+.studio-library-feedback button,.studio-library-more{border:1px solid #a9bccb;border-radius:8px;padding:8px 12px;background:#fff;color:#17344c;font-size:13px;font-weight:700;min-height:44px}
 .studio-library-more{display:block;margin:12px auto 0}
 #studioLibraryMore[hidden],#studioLibraryRetry[hidden]{display:none!important}
 .studio-library-tools input:focus-visible,.studio-library-feedback button:focus-visible,.studio-library-more:focus-visible{outline:2px solid #007f73;outline-offset:2px}
+
+/* Project directory only: do not alter active editor geometry or save controls. */
+body[data-playground-access] #projectHome .code-project-card-actions button:focus-visible{outline:2px solid #007f73;outline-offset:2px}
+body[data-playground-access] #projectHome .code-project-card{min-width:0}
+body[data-playground-access] #projectHome .code-project-card-top span{white-space:normal;overflow-wrap:anywhere}
+body[data-playground-access] #projectHome :is(.code-project-card,.code-project-card-actions button,.code-project-hero-actions button){transform:none;transition-property:background-color,border-color,color,box-shadow}
+@media(max-width:767px){body[data-playground-access] #projectHome .studio-library-tools input{font-size:16px;max-width:100%}}
