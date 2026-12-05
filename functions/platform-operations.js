@@ -17,13 +17,17 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
  async function overview(request,input,uid){
    const purpose=ROUTINE_PURPOSE;
    const windowHours=input.windowHours??24;
-   const [impact,trends,incidents,health,jobs,monitoring]=await Promise.all([
+   if(![24,168,720,1440].includes(windowHours))fail("invalid-argument","Choose a supported monitoring window.");
+   const names=["impact","trends","incidents","health","jobs","monitoring"];
+   const reads=await Promise.allSettled([
      diagnostics.service({...request,data:{action:"global_impact",reason:purpose,windowHours}}),
      diagnostics.service({...request,data:{action:"global_trends",reason:purpose,windowHours}}),
      db.collection(INCIDENTS).orderBy("updatedAt","desc").limit(51).get(),
      db.doc("platform_operations/latest_probe").get(),readJobs(db,now()),readMonitoring(db)
    ]);
-   return {impact,trends,insights:deriveInsights(impact,trends,now()),jobs,monitoring,incidents:incidents.docs.slice(0,50).map(incidentSummary),incidentsTruncated:incidents.size>50,health:health.exists?health.data():null,generatedAt:now()};
+   const sources=Object.fromEntries(reads.map((read,i)=>[names[i],read.status==="fulfilled"?"available":"unavailable"]));
+   const [impact,trends,incidents,health,jobs,monitoring]=reads.map(read=>read.status==="fulfilled"?read.value:null);
+   return {sources,impact,trends,insights:impact&&trends?deriveInsights(impact,trends,now()):null,jobs,monitoring,incidents:incidents?incidents.docs.slice(0,50).map(incidentSummary):null,incidentsTruncated:incidents?incidents.size>50:null,health:health?.exists?health.data():null,generatedAt:now()};
  }
   async function createIncident(uid,input,request){
     const title=required(input.title,"Incident title",6,150);
