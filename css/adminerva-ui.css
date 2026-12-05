@@ -1721,3 +1721,26 @@ body main > header[class*="mb-8"],body main > header[class*="mb-6"] {
 }
 @media(max-width:360px){.av-teacher-refresh .cr-shell .cr-commandbar{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-height:500px) and (orientation:landscape){.av-teacher-refresh .cr-shell #cr-table-wrap{min-height:180px;max-height:60dvh}}
+
+/* Shared utility panels: one bounded scroll region, no clipped nested lists. */
+#av-alert-panel:not(.hidden){display:block;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable}
+#av-alert-panel .av-notification-list{max-height:none;overflow:visible}
+#av-alert-panel .av-alert-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.35rem .6rem;background:#fff}
+#av-alert-panel .av-alert-header-actions{display:flex;flex-wrap:wrap;gap:.25rem}
+#av-alert-panel :is(.av-alert-header-actions a,.av-alert-header-actions button,.av-notification-tabs button,#av-enable-push-device){min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding-inline:.5rem}
+#av-alert-panel .av-notification-tabs{display:flex;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:auto;padding:2px}
+#av-alert-panel .av-notification-tabs button{flex:1 0 auto;min-width:0;white-space:nowrap;border-radius:6px}
+#av-alert-panel .av-notification-tabs button[aria-pressed="true"]{background:#eaf5fb;color:#115e75;box-shadow:inset 0 -2px 0 #0e7490}
+#av-alert-panel input[type="search"]{min-height:44px;max-width:100%}
+#av-alert-panel .av-alert-status{font-size:.75rem;line-height:1.4;color:#475569;padding:.4rem .75rem}
+#av-alert-panel .av-alert-status:empty{display:none}
+#av-alert-panel .av-notification-save{min-height:36px;padding-inline:.6rem}
+#av-alert-panel .av-notification-item{overflow-wrap:anywhere}
+#av-alert-panel :is(a,button,input):focus-visible,.av-information-panel :is(a,button):focus-visible{outline:2px solid #0e7490;outline-offset:1px}
+.av-information-panel{position:fixed;max-height:calc(100dvh - 5rem);overflow-y:auto;overscroll-behavior:contain}
+.av-information-panel :is(a,button){min-height:44px}
+#adminerva-nav #av-information-toggle,#adminerva-nav button[title="Report Issue"]{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
+@media(max-width:767px){
+ #av-alert-panel .av-notification-save{min-height:44px}
+ .av-information-panel{top:calc(3.75rem + env(safe-area-inset-top));max-height:calc(100dvh - 4.5rem - env(safe-area-inset-top))}
+}
