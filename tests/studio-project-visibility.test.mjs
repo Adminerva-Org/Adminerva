@@ -50,8 +50,8 @@ test("recovery never changes the original assessment or promotes a personal copy
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   // Shared UI releases may refresh the stylesheet cache key; runtime receipt keys remain pinned below.
   assert.match(html,/css\/playground-workspace\.css\?v=(?:20261204-library-controls-1|[a-f0-9]{12})"/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-receipt-1/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-receipt-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261205-assessment-library-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261205-assessment-library-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -300,4 +300,17 @@ test("submission uses one confirmed save and an exact scoped receipt rather than
  assert.match(submit,/row\.snapshotHash===attempt\.snapshotHash/);
  assert.match(submit,/if\(receipt\)\{finishReceipt\(receipt,attempt\);return;\}/);
  assert.equal((submit.match(/new CustomEvent\("adminerva:studio-submitted"/g)||[]).length,1);
+});
+
+
+test("idle library refresh defers assigned projects and preserves their pending state",()=>{
+ const merge=projects.slice(projects.indexOf("async function mergeCloudProjects"),projects.indexOf("async function showArchivedSchoolProjects"));
+ assert.match(merge,/const assigned=project=>project\?\.assessment\?\.provisionedBy==="assessment-launch"/);
+ assert.ok(merge.indexOf("if(assigned(local))continue;")<merge.indexOf("await resolveCloudProject(id,{local,shouldApply"));
+ assert.match(merge,/if\(assigned\(project\)\)\{\s*if\(marker.pending\|\|marker.requiresCloudReload\)deferredAssessmentDrafts\+\+;\s*continue;/);
+ assert.match(merge,/Reopen .*assessment draft/);
+ assert.match(merge,/if\(marker.pending\)\{scheduleCloudSave\(project\);\}/);
+ const launch=projects.slice(projects.indexOf("async function ensureAssessmentProject"),projects.indexOf("async function verifyAssessmentProjectOpen"));
+ assert.match(launch,/await resolveCloudProject\(lookupId,\{local:project,\.\.\.lookupScope\}\)/);
+ assert.match(launch,/verifyAssessmentProjectOpen\(next,\{resumeBlocked:true\}\)/);
 });

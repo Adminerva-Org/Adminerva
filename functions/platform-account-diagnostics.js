@@ -193,9 +193,20 @@ function fingerprint(row){
   if(row.context?.reasonCode)values.push(row.context.reasonCode);
   return createHash("sha256").update(values.join("|")).digest("hex").slice(0,20);
 }
+const STUDIO_POLICY_REJECTIONS=new Set(["STUDIO_EXAM_CLOSED","STUDIO_EXAM_SESSION_EXPIRED","STUDIO_PROJECT_ARCHIVED","STUDIO_EXAM_PROJECT_PROTECTED","STUDIO_EXAM_STATE_CHANGED"]);
+function diagnosticClassification(row){
+  // Classify only explicit preconditions, not generic errors or missing assessments.
+  // A browser report remains an observation; it cannot assert a server outcome.
+  if(!STUDIO_POLICY_REJECTIONS.has(row?.context?.reasonCode)||
+     !/^(?:functions\/)?failed-precondition$/.test(String(row?.errorCode||"")))return "";
+  if(row.source==="backend"&&row.action==="api_failed"&&/^(?:schoolStudio(?:Projects|Submissions|AssessmentVariant)|schoolAssessments|studioAssessmentVariant)\./.test(row.service||""))
+    return "policy_rejection";
+  if(row.source!=="backend"&&row.module==="studio"&&["api_failed","cloud_save_failed","process_failed"].includes(row.action))
+    return "policy_observed";
+  return "";
+}
 function diagnosticSeverity(row){
-  // Explicit server-owned policy rejections are warnings, not infrastructure failures.
-  if(row?.source==="backend"&&["STUDIO_EXAM_CLOSED","STUDIO_EXAM_SESSION_EXPIRED","STUDIO_PROJECT_ARCHIVED","STUDIO_EXAM_PROJECT_PROTECTED","STUDIO_EXAM_STATE_CHANGED"].includes(row.context?.reasonCode))return "warning";
+  if(diagnosticClassification(row))return "warning";
   // Only server-interpreted outcomes are flagged; an observed button click
   // is a normal event, not evidence that its requested operation succeeded.
   if(row?.kind==="error"||row?.state==="error"||
@@ -210,7 +221,7 @@ function serialize(doc,source="client"){
   let context;try{if(row.context!==undefined)context=checkedContext(row.context);}catch{}
   return {
     ...(context?{context}:{}),
-    id:doc.id,at:createdAtNumber(row.createdAt),severity:diagnosticSeverity(row),
+    id:doc.id,at:createdAtNumber(row.createdAt),severity:diagnosticSeverity(row),classification:diagnosticClassification(row),
     provenance:row.source==="backend"?"server_confirmed":"client_observed",
     phase:String(row.phase||(row.state==="error"?"failed":row.state==="unavailable"?"interrupted":"observed")).slice(0,16),sessionId:String(row.sessionId||"").slice(0,40),
     operationId:String(row.operationId||"").slice(0,40),traceId:String(row.traceId||"").slice(0,40),
@@ -251,14 +262,14 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const counter=await tx.get(quota),count=Number(counter.data()?.count)||0;
       if(count>=PER_ACCOUNT_DAILY_LIMIT)
         deny("resource-exhausted","Account diagnostic collection reached its daily safety limit.");
-      const isNormal=diagnosticSeverity({...event,source})==="normal";
+      const isNormal=diagnosticSeverity({...event,source,service})==="normal";
       const normalCount=Number(counter.data()?.normalCount)||0;
       if(isNormal&&normalCount>=NORMAL_DAILY_LIMIT)
         deny("resource-exhausted","Normal event budget is full; diagnostic slots are reserved for warnings and errors.");
       const expiry=Timestamp.fromMillis(at+RETENTION_DAYS*DAY_MS);
       tx.set(account,{
         ownerUid,updatedAt:FieldValue.serverTimestamp(),
-        lastSeverity:diagnosticSeverity({...event,source}),
+        lastSeverity:diagnosticSeverity({...event,source,service}),
         lastKind:event.kind,lastAction:event.action,lastModule:event.module,
         lastState:event.state,lastErrorCode:event.errorCode||""
       },{merge:true});
@@ -410,7 +421,9 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       deny("invalid-argument","Unsupported log time window.");
     let query=db.collectionGroup("entries").where("diagnosticScope","==",GLOBAL_SCOPE);
     if(pattern)query=query.where("fingerprint","==",pattern);
-    if(severity)query=query.where("severity","==",severity);
+    // Old rows retain their original indexed flag. Both non-normal buckets
+    // must be considered when applying current policy interpretation on read.
+    if(severity)query=severity==="normal"?query.where("severity","==","normal"):query.where("severity","in",["failure","warning"]);
     if(module)query=query.where("module","==",module);
     // No reliance on the caller's clock. Data entered before the global index
     // was introduced remains accessible in each account's original timeline.
@@ -445,7 +458,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     }
     const result=await query.limit(limit+1).get();
     const page=result.docs.slice(0,limit);
-    const events=page.map(safeGlobalDoc).filter(Boolean);
+    const events=page.map(safeGlobalDoc).filter(row=>row&&(!severity||row.severity===severity));
     // Every cross-account log query is itself a permanent platform action.
     await db.collection("platform_audit").add({
       actorUid:authority.uid,action:"platform_user_diagnostics_global_viewed",
@@ -454,8 +467,8 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     });
     return {events,hasMore:result.size>limit,
       cursor:result.size>limit?(page.at(-1)?.ref?.path||null):null,
-      scope:"all_recorded_account_events",windowHours,activePattern:pattern,
-      coverage:"Globally indexed events only. Earlier per-user diagnostics remain in account history; anonymous and unrecorded actions are not reconstructed."};
+      scope:"all_recorded_account_events",windowHours,activePattern:pattern,scanned:page.length,
+      coverage:"Globally indexed events only. Warning/failure filters apply current classification to bounded indexed pages; a page may have no matches while older records remain. Earlier per-user diagnostics remain in account history; anonymous and unrecorded actions are not reconstructed."};
   }
 
   // Three-second near-live watch. Do not create one immutable audit write per
@@ -650,7 +663,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
         createHash("sha256").update([event.module,event.action,event.errorCode].join("|")).digest("hex").slice(0,20);
       if(!patterns.has(key))patterns.set(key,{
         key,module:event.module,action:event.action,code:event.errorCode||"",
-        severity:event.severity,events:0,accounts:new Set(),serverFailures:0,serverAccounts:new Set(),serverFirstAt:0,serverLastAt:0,firstAt:event.at,lastAt:event.at
+        severity:event.severity,classification:event.classification||"",events:0,accounts:new Set(),serverFailures:0,serverAccounts:new Set(),serverFirstAt:0,serverLastAt:0,firstAt:event.at,lastAt:event.at
       });
       const group=patterns.get(key);
       group.events++;group.accounts.add(event.ownerUid);
@@ -659,7 +672,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     }
     const clusters=[...patterns.values()].map(group=>({
       key:group.key,module:group.module,action:group.action,errorCode:group.code,
-      severity:group.severity,observedEvents:group.events,observedAccounts:group.accounts.size,
+      severity:group.severity,classification:group.classification,observedEvents:group.events,observedAccounts:group.accounts.size,
       serverFailures:group.serverFailures,serverFailureAccounts:group.serverAccounts.size,serverFirstAt:group.serverFirstAt,serverLastAt:group.serverLastAt,
       firstAt:group.firstAt,lastAt:group.lastAt
     })).sort((a,b)=>b.observedAccounts-a.observedAccounts||b.observedEvents-a.observedEvents).slice(0,12);
@@ -738,4 +751,4 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
   }
   return {service,writeServerFailure,recordServerProcess,recordNotificationDelivered,cleanup,operationalSample};
 }
-module.exports={isCorrelatedService,clientCorrelation,studioDiagnosticReason,RETENTION_DAYS,PER_ACCOUNT_DAILY_LIMIT,checkedEvent,diagnosticSeverity,createPlatformAccountDiagnostics};
+module.exports={isCorrelatedService,clientCorrelation,studioDiagnosticReason,RETENTION_DAYS,PER_ACCOUNT_DAILY_LIMIT,checkedEvent,diagnosticClassification,diagnosticSeverity,createPlatformAccountDiagnostics};

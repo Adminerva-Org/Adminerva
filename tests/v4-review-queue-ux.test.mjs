@@ -114,3 +114,6 @@ test("receipt-less historical rows offer manual scoring even if evidence is disc
  const backend=readFileSync("functions/school-class-record-historical.js","utf8");
  assert.match(backend,/const pairs=\[\.\.\.students\.entries\(\)\]\.filter\(\(\[id\]\)=>!grantedIds\|\|grantedIds\.has\(id\)\)/);
 });
+
+
+test("repository queue opens the canonical bulk workspace and surfaces eligibility before evaluation",()=>{const html=readFileSync("school-gradebook.html","utf8"),js=readFileSync("js/repo-review/v4-gradebook.mjs","utf8"),bulk=readFileSync("js/repo-review/v4-bulk-evaluation.mjs","utf8");assert.match(js,/task\.submissionSource==="github"&&!error/);assert.match(js,/loadInbox\(\{openBulk:true\}\)/);assert.match(html,/id="gbV4BulkSummary"/);assert.match(html,/id="gbV4BulkAvailability"/);assert.match(html,/id="gbV4BulkDiscard"/);assert.match(bulk,/bulkRowBlocker\(next,row\)/);assert.match(bulk,/remaining\.length===0\|\|Boolean\(batchId\)/);assert.match(bulk,/frozen\.savedInExchange\|\|staged\.has\(frozen\.key\)/);});
