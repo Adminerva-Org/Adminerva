@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
-const {checkedEvent,diagnosticSeverity,createPlatformAccountDiagnostics,RETENTION_DAYS}=require("../functions/platform-account-diagnostics.js");
+const {checkedEvent,diagnosticClassification,diagnosticSeverity,createPlatformAccountDiagnostics,RETENTION_DAYS}=require("../functions/platform-account-diagnostics.js");
 
 const USER="student001",ADMIN="admin001",SESSION="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
   EVENT="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",T=Date.UTC(2026,10,24,8);
@@ -308,4 +308,20 @@ test("browser collection defaults on but account opt-out blocks new browser even
  await assert.rejects(api({data:{action:"privacy_status"}}),/verified account/);
  assert.equal((await api(request(USER,{action:"privacy_status"}))).browserEnabled,false);
  assert.deepEqual(await api(request(USER,{action:"set_browser_collection",enabled:true})),{browserEnabled:true});
+});
+
+
+test("explicit Studio policy preconditions remain distinct from missing assessments and infrastructure failures",()=>{
+ const base={kind:"error",state:"error",module:"studio",action:"api_failed",errorCode:"failed-precondition",context:{reasonCode:"STUDIO_EXAM_CLOSED"}};
+ assert.equal(diagnosticClassification({...base,source:"browser"}),"policy_observed");
+ assert.equal(diagnosticSeverity({...base,source:"browser"}),"warning");
+ const backend={...base,source:"backend",module:"api",service:"schoolStudioProjects.get"};
+ assert.equal(diagnosticClassification(backend),"policy_rejection");
+ assert.equal(diagnosticSeverity(backend),"warning");
+ assert.equal(diagnosticSeverity({...base,context:{reasonCode:"STUDIO_ASSESSMENT_UNAVAILABLE"}}),"failure");
+ assert.equal(diagnosticSeverity({...backend,context:{reasonCode:"STUDIO_ASSESSMENT_UNAVAILABLE"}}),"failure");
+ assert.equal(diagnosticSeverity({...backend,errorCode:"internal"}),"failure");
+ assert.equal(diagnosticSeverity({...base,module:"grades"}),"failure");
+ assert.equal(diagnosticSeverity({...base,action:"javascript_error"}),"failure");
+ assert.equal(diagnosticSeverity({...backend,service:"unrelatedService.get"}),"failure");
 });
