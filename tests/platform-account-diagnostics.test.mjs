@@ -325,3 +325,20 @@ test("explicit Studio policy preconditions remain distinct from missing assessme
  assert.equal(diagnosticSeverity({...base,action:"javascript_error"}),"failure");
  assert.equal(diagnosticSeverity({...backend,service:"unrelatedService.get"}),"failure");
 });
+
+
+test("historical browser exam observations are interpreted without rewriting originals",async()=>{
+ const db=fakeDb(),collector=service(db);
+ const observed=event({kind:"error",action:"api_failed",state:"error",errorCode:"failed-precondition",context:{reasonCode:"STUDIO_EXAM_CLOSED"}});
+ await collector.service(request(USER,{action:"record",event:observed}));
+ const key="platform_account_diagnostics/"+USER+"/entries/"+EVENT;
+ const stored=db.values.get(key);
+ assert.equal(stored.severity,"warning");
+ assert.equal(stored.source,"browser");
+ db.values.set(key,{...stored,severity:"failure"});
+ const response=await collector.service(request(ADMIN,{action:"list",targetUid:USER,reason:"Review exam restriction observations"}));
+ assert.equal(response.events[0].severity,"warning");
+ assert.equal(response.events[0].classification,"policy_observed");
+ assert.equal(response.events[0].provenance,"client_observed");
+ assert.equal(db.values.get(key).severity,"failure");
+});
