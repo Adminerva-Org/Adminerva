@@ -1,7 +1,7 @@
 /** Administrator-only operational monitoring, roster assignment and explicit coarse-summary publication. */
 import {auth, db} from "../core/firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
-import {collection, getDocs, getDoc, doc, query, orderBy, limit, where, setDoc, writeBatch, runTransaction, serverTimestamp, Timestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
+import {collection, getDocs, getDoc, getDocsFromServer, getDocFromServer, documentId, doc, query, orderBy, limit, where, setDoc, writeBatch, runTransaction, serverTimestamp, Timestamp} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 import {staffRole, TEACHER_EMAIL} from "../core/staff-role.mjs?v=1.3.0";
 import {summarizeActivity} from "./activity-model.mjs?v=1.3.0";
 
@@ -43,15 +43,25 @@ async function operation(message, work) {
   finally { end(); if(active()){activeOperation=null;controls.forEach(control=>control.disabled=false);syncPolicyControls();} }
 }
 async function refresh({requireComplete=false}={}) {
-  const current = epoch;
+  const current = epoch,uid=auth.currentUser?.uid;
+  // Match preferences to the sampled event owners, not an unrelated first 500 profiles.
+  // Server-only reads distinguish unavailable data from a cached zero.
+  const activityRead=getDocsFromServer(query(collection(db,"activity_events"),orderBy("createdAt","desc"),limit(500)));
+  const preferenceRead=activityRead.then(async snapshot=>{
+    if(current!==epoch||auth.currentUser?.uid!==uid)throw Error("Account changed");
+    const owners=[...new Set(snapshot.docs.map(record=>record.data().ownerUid).filter(value=>typeof value==="string"&&value.length&& !value.includes("/")))];
+    const chunks=[];for(let i=0;i<owners.length;i+=30)chunks.push(owners.slice(i,i+30));
+    const batches=await Promise.all(chunks.map(ids=>getDocsFromServer(query(collection(db,"activity_preferences"),where(documentId(),"in",ids)))));
+    return {docs:batches.flatMap(batch=>batch.docs)};
+  });
   const results = await Promise.allSettled([
-    getDocs(query(collection(db, "activity_events"), orderBy("createdAt", "desc"), limit(500))),
-    getDocs(query(collection(db, "issues"), orderBy("createdAt", "desc"), limit(200))),
-    getDocs(query(collection(db, "activity_preferences"), limit(500))),
-    getDocs(collection(db, "students")),
-    getDoc(doc(db, "analytics_rosters", teacherEmail)),
-    getDoc(doc(db, "monitoring_control", "runtime")),
-    getDoc(doc(db, "monitoring_status", "runtime"))
+    activityRead,
+    getDocsFromServer(query(collection(db,"issues"),orderBy("createdAt","desc"),limit(200))),
+    preferenceRead,
+    getDocsFromServer(collection(db,"students")),
+    getDocFromServer(doc(db,"analytics_rosters",teacherEmail)),
+    getDocFromServer(doc(db,"monitoring_control","runtime")),
+    getDocFromServer(doc(db,"monitoring_status","runtime"))
   ]);
   if (current !== epoch || staffRole(auth.currentUser) !== "admin") throw Error("Account or monitoring context changed.");
   const names=["optional activity","support reports","consent records","student directory","instructor assignment","maintenance policy","worker status"];
@@ -64,7 +74,7 @@ async function refresh({requireComplete=false}={}) {
   if(requireComplete&&missing.length)throw Error("Required monitoring sources unavailable");
   const snapshots=results.map(result=>result.status==="fulfilled"?result.value:{docs:[],data:()=>null});
   records = snapshots[0].docs.map(record => ({id:record.id, ...record.data()}));
-  preferences = snapshots[2].docs.map(record => record.data());
+  preferences = snapshots[2].docs.filter(record=>record.id===record.data().ownerUid).map(record => record.data());
   students = snapshots[3].docs.map(record => ({id:record.id, ...record.data()}));
   const roster=snapshots[4].data();
   reviewedRosterRevision=Number(roster?.revision)||0;
@@ -113,7 +123,7 @@ async function refresh({requireComplete=false}={}) {
   for (const section of [...new Set(students.map(student => student.section).filter(Boolean))].sort()) {
     const option = new Option(section, section); option.selected = selectedSections.includes(section); field("roster-sections").add(option);
   }
-  field("admin-analytics-status").textContent = (missing.length?"Partially refreshed. Unavailable: "+missing.join(", ")+". Use Refresh monitoring to retry. ":"Refreshed. ")+"Usage: last 7 days from at most 500 newest events; bug counts: at most 200 newest reports. These are partial, self-reported observations, not population totals or proof of learning.";
+  field("admin-analytics-status").textContent = (missing.length?"Partially refreshed. Unavailable: "+missing.join(", ")+". Use Refresh monitoring to retry. ":"Refreshed. ")+"Usage: last 7 days from "+(results[0].status==="fulfilled"?records.length+" newest events"+(records.length===500?" (sample limit reached)":""):"unavailable events")+"; bug counts: at most 200 newest reports"+(results[1].status==="fulfilled"&&snapshots[1].docs.length===200?" (sample limit reached)":"")+". Latest recorded activity: "+(records[0]?.createdAt?.toDate?.().toLocaleString()||"not observed")+". Verified server reads as of "+new Date().toLocaleString()+". These are partial, voluntary legacy observations, not population totals or proof of learning.";
   field("operations").dataset.unavailable=missing.join(",");
 }
 field("refresh-analytics").addEventListener("click", () => operation("Loading monitoring…", async()=>{
