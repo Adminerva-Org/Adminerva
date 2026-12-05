@@ -1,6 +1,6 @@
 "use strict";
 // Derived observations, not a second event store or automated incident mutation.
-const JOBS=Object.freeze({platformDiagnosticRetention:1440,pilotResearchRetention:60,monitoringMaintenance:60,schoolFileRetentionCleanup:360});
+const JOBS=Object.freeze({platformOperationsMonitoring:60,platformDiagnosticRetention:1440,pilotResearchRetention:60,monitoringMaintenance:60,schoolFileRetentionCleanup:360});
 function deriveInsights(impact,trends,now){
  const patterns=(impact.clusters||[]).filter(x=>x.observedEvents>=3&&x.observedAccounts>=2).map(x=>({
   fingerprint:x.key,module:x.module,action:x.action,events:x.observedEvents,accounts:x.observedAccounts,serverFailures:x.serverFailures||0,
@@ -53,7 +53,10 @@ async function recordJob({db,name,run,now=Date.now}){
 }
 async function readJobs(db,now){
  return Promise.all(Object.entries(JOBS).map(async ([name,minutes])=>{
-   const doc=await db.doc("platform_operations/job_"+name).get(),row=doc.data()||{};
+   let doc;try{doc=await db.doc("platform_operations/job_"+name).get();}catch{
+     return {name,expectedIntervalMinutes:minutes,status:"unavailable",startedAt:null,finishedAt:null,durationMs:null,consecutiveFailures:null,history:[],stale:null,prolonged:null};
+   }
+   const row=doc.data()||{};
    const startedAt=Number.isFinite(row.startedAt)?row.startedAt:null;
    const status=["running","returned","failed","skipped"].includes(row.status)?row.status:"not_observed";
    return {name,expectedIntervalMinutes:minutes,status,startedAt,finishedAt:Number.isFinite(row.finishedAt)?row.finishedAt:null,durationMs:Number.isFinite(row.durationMs)?row.durationMs:null,

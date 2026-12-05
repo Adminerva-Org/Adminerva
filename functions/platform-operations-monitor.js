@@ -1,12 +1,15 @@
 "use strict";
-const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
+const {deriveInsights,readJobs,recordJob}=require("./platform-operations-insights.js");
 const {observeDeployments,correlateDeployments}=require("./platform-operations-deployments.js");
 const {asPolicy,fail}=require("./platform-operations-model.js");
 const POLICY="platform_operations/monitoring_policy",LEASE="platform_operations/monitoring_lease",LATEST="platform_operations/latest_monitoring",DIGEST="platform_operations/latest_digest";
 const ACTOR="system:operations_monitor",HOUR=3600000;
 async function readMonitoring(db){
- const [policy,latest,digest]=await Promise.all([db.doc(POLICY).get(),db.doc(LATEST).get(),db.doc(DIGEST).get()]);
- return {policy:asPolicy(policy.data()),latest:latest.data()||null,digest:digest.data()||null};
+ const names=["policy","latest","digest"];
+ const reads=await Promise.allSettled([POLICY,LATEST,DIGEST].map(async path=>(await db.doc(path).get()).data()));
+ const sources=Object.fromEntries(reads.map((read,i)=>[names[i],read.status==="fulfilled"?"available":"unavailable"]));
+ const [policy,latest,digest]=reads.map(read=>read.status==="fulfilled"?read.value:null);
+ return {sources,policy:sources.policy==="available"?asPolicy(policy):null,latest:latest||null,digest:digest||null};
 }
 async function updateMonitoring({db,FieldValue,uid,input,purpose}){
  if(typeof input.automatedChecks!=="boolean"||typeof input.automaticIncidents!=="boolean"||typeof input.dailyDigest!=="boolean"||
@@ -83,4 +86,11 @@ async function runMonitoring({db,FieldValue,diagnostics,now=Date.now,fetcher=fet
    throw error;
  }
 }
-module.exports={readMonitoring,updateMonitoring,runMonitoring,eligible,recordCandidate};
+// Record invocation outcomes even when the scan is disabled or lease-suppressed.
+async function runScheduledMonitoring(options){
+ return recordJob({db:options.db,name:"platformOperationsMonitoring",now:options.now||Date.now,run:async()=>{
+   const result=await runMonitoring(options);
+   return result.skipped?"platform_job_skipped":result;
+ }});
+}
+module.exports={readMonitoring,updateMonitoring,runMonitoring,runScheduledMonitoring,eligible,recordCandidate};
