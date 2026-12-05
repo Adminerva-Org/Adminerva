@@ -10,7 +10,7 @@ const routinePurpose="Routine platform operations review";
 const windowHours=()=>Number($("opc-window").value);
 const valid=()=>owner&&auth.currentUser?.uid===owner;
 const current=()=>ready&&valid()&&windowHours()===loadedWindow;
-const link=key=>{const a=node("a","Related logs");a.href="platform-logs.html?fingerprint="+encodeURIComponent(key);return a;};
+const link=key=>{const a=node("a","Related logs");a.href="platform-logs.html?"+new URLSearchParams({fingerprint:key,windowHours:String(windowHours())}).toString();return a;};
 function button(text,fn){const b=node("button",text);b.type="button";b.addEventListener("click",fn);return b;}
 function empty(host,text){host.replaceChildren(node("p",text,"opc-muted"));}
 function clear(){ready=false;selectedPattern=null;selectedService=null;incidentRows=[];incidentTruncated=false;policyRevision=null;$("opc-content").hidden=true;$("opc-summary").replaceChildren();for(const id of ["opc-patterns","opc-incidents","opc-backend","opc-health","opc-history","opc-insights","opc-jobs","opc-monitoring"])$(id).replaceChildren();for(const id of ["opc-dialog","opc-history-dialog"])if($(id).open)$(id).close();$("opc-incident-form").reset();}
