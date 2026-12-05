@@ -9,7 +9,7 @@ const source=readFileSync(path,"utf8");
 const require=createRequire(path);
 const BOOT="https://adminerva-org.github.io/Adminerva/desktop-session.html";
 const LOGIN="https://adminerva-org.github.io/Adminerva/login.html?switch=1";
-async function bootDesktop({successfulUid=null,packaged=false,channel=null,browserFails=false,redeemGate=null}={}){
+async function bootDesktop({successfulUid=null,packaged=false,channel=null,browserFails=false,redeemGate=null,storeManaged=false}={}){
  const ipc=new Map(),events=new Map(),dialogs=[],browserUrls=[],windows=[],handoffActions=[];
  let openCount=0,menu=null;
  const admissionTimers=new Set();
@@ -50,7 +50,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
   dialog:{async showMessageBox(_window,options){dialogs.push(options);return {response:0};}},
   ipcMain:{handle:(name,callback)=>ipc.set(name,callback)}
  };
- const localRequire=id=>id==="node:timers"?{setTimeout:(callback,ms)=>{const timer={callback,ms,unref(){}};admissionTimers.add(timer);return timer;},clearTimeout:timer=>admissionTimers.delete(timer)}:id==="node:fs"?{mkdirSync(){}}:id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
+ const localRequire=id=>id==="node:timers"?{setTimeout:(callback,ms)=>{const timer={callback,ms,unref(){}};admissionTimers.add(timer);return timer;},clearTimeout:timer=>admissionTimers.delete(timer)}:id==="node:fs"?{mkdirSync(){}}:id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel,adminervaStoreManagedUpdates:storeManaged}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
   id==="./native-handoff-client.cjs"?{sendHandoff:async(action)=>{
    openCount++;handoffActions.push(action);
    if(!successfulUid)throw Error("not enabled");
@@ -471,4 +471,17 @@ test("desktop admission remains bounded after confirmation until the first priva
    assert.equal(h.read("pendingUid"),null);assert.equal(h.admissionTimers.size,0);
   }
  }
+});
+
+
+test("Store managed updates never launch the direct pilot installer or update feed",async()=>{
+ const h=await bootDesktop({packaged:true,channel:"restricted-pilot",storeManaged:true});
+ await h.read("showUpdateStatus()");
+ assert.match(h.dialogs.at(-1).detail,/Microsoft Store/);
+ assert.equal(h.browserUrls.length,0);
+ assert.equal(h.read("WINDOWS_PILOT_UPDATES"),false);
+ h.read("allowPrivate=true");
+ await h.read("showUpdateStatus()");
+ assert.match(h.dialogs.at(-1).detail,/Finish saving schoolwork and sign out/);
+ assert.equal(h.browserUrls.length,0);
 });

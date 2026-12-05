@@ -14,7 +14,8 @@ const {APP_ORIGIN,APP_PREFIX,START_URL,classifyNavigation}=require("./navigation
 const DEV_SIGNIN=!app.isPackaged&&process.env.ADMINERVA_ENABLE_DESKTOP_SIGNIN_UI==="true";
 const PILOT_SIGNIN=app.isPackaged&&require("./package.json").adminervaBuildChannel==="restricted-pilot";
 const AUTH_SIGNIN=DEV_SIGNIN||PILOT_SIGNIN;
-const WINDOWS_PILOT_UPDATES=PILOT_SIGNIN&&process.platform==="win32"&&require("./package.json").adminervaWindowsUpdateEnabled===true;
+const STORE_UPDATES=PILOT_SIGNIN&&process.platform==="win32"&&require("./package.json").adminervaStoreManagedUpdates===true;
+const WINDOWS_PILOT_UPDATES=PILOT_SIGNIN&&!STORE_UPDATES&&process.platform==="win32"&&require("./package.json").adminervaWindowsUpdateEnabled===true;
 const MAC_PILOT_UPDATES=PILOT_SIGNIN&&process.platform==="darwin"&&require("./package.json").adminervaMacUpdateEnabled===true;
 const PILOT_UPDATES=WINDOWS_PILOT_UPDATES||MAC_PILOT_UPDATES;
 const APP_TITLE=PILOT_SIGNIN?"Adminerva — Desktop School Pilot":"Adminerva — Desktop Public Preview";
@@ -51,6 +52,10 @@ async function showUpdateStatus(){
  try{
   if(PILOT_SIGNIN){
    const readiness=desktopUpdateReadiness();
+   if(STORE_UPDATES){
+    await dialog.showMessageBox(win,{type:"info",title:"Adminerva — Microsoft Store updates",message:"Installed version "+app.getVersion(),detail:readiness==="ready"?"Open Microsoft Store, then Library or Downloads, to check for Adminerva updates.":"Finish saving schoolwork and sign out before updating through Microsoft Store.",buttons:["Close"]});
+    return;
+   }
    if(MAC_PILOT_UPDATES&&readiness==="ready"&&!installRequested){
     const {parseMacTrust,runMacPilotUpdate}=require("./macos-pilot-update.cjs");
     const trust=parseMacTrust(require("./pilot-update-trust.json"));
