@@ -42,7 +42,7 @@ for(const [kind,file] of [['classroom','student-classroom.html'],['subject','stu
   assert.ok(source.includes('js/core/student-workspace-experience.mjs'));
   const main=source.match(/<main\b[\s\S]*?<\/main>/)?.[0];
   assert.ok(main,'Use actual internal main markup: '+kind);
-  const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/adminerva-owl.png" alt=""><span class="games-orb one"></span></div></header></main>':main;
+  const markup=kind==='practice'?'<main id="practiceApp"><header class="games-hero"><div class="games-hero-copy"><h1>Programming missions</h1><button id="labHeroContinue" class="games-primary">Continue</button></div><div class="games-hero-art"><img src="/assets/immersive/guide.webp" width="192" height="192" alt=""></div></header></main>':main;
   internalPages.set(kind,`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><link rel="stylesheet" href="/css/practice-game-hub.css"><link rel="stylesheet" href="/css/student-workspace-experience.css"><style>.hidden,[hidden]{display:none!important}body{margin:0}main{padding:12px;max-width:100%}*{box-sizing:border-box}</style></head><body data-student-workspace="${kind}" class="${kind==='practice'?'lab-page':''}">${markup}<script type="module" src="/js/core/student-workspace-experience.mjs"></script></body></html>`);
 }
 const teacherInternalPages=new Map();
@@ -182,8 +182,16 @@ try{
     await page.goto(origin+'/__role/student.html',{waitUntil:'domcontentloaded'});
     const cards=page.locator('[data-world-destination]:visible');
     const boxList=()=>cards.evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height];}));
+    const mascot=page.locator('.av-home-mascot');
+    assert.equal(await mascot.evaluate(async n=>{await n.decode();return n.naturalWidth>0;}),true);
+    const originalMascot=await mascot.getAttribute('src');
     const before=await boxList();
+    await mascot.hover();
+    assert.equal(await mascot.getAttribute('src'),originalMascot);
     await cards.first().hover();
+    assert.equal(await mascot.getAttribute('src'),originalMascot);
+    await page.evaluate(async()=>{await import('/js/core/experience-mode.mjs');});
+    assert.equal(await page.locator('.avx-guide-pose,.avx-canonical-art,.avx-mode-dialog').count(),0,'Stale experience module cannot rebuild stable Home');
     assert.deepEqual(await boxList(),before,'Hover must not move or resize destinations');
     assert.equal(await page.locator('.avx-world-preview,.avx-mode-dialog,.avx-canonical-art').count(),0);
     const launcher=page.locator('[data-home-jump]');
@@ -312,6 +320,9 @@ try{
       }
       if(name==='public'||name==='guest'){
         assert.equal(await page.locator('.avx-world-shell,.avx-mode-dialog,.avx-view-trigger').count(),0,'No first-entry mode prompt or generated journey');
+        const brand=page.locator('.av-public-shell__brand img');
+        assert.equal(await brand.getAttribute('src'),'assets/adminerva-brand-badge-192.png');
+        assert.equal(await brand.evaluate(async n=>{await n.decode();return n.naturalWidth>0;}),true);
         if(name==='guest'){
           const destinations=page.locator('#guest-content a.av-learning-card');
           assert.deepEqual(await destinations.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['guest-playground.html','guest-practice.html','guest-xml-lab.html','opportunities.html','pulse.html']);

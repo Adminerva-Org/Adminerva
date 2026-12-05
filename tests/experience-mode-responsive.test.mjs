@@ -84,3 +84,27 @@ test('authenticated public-root routing uses canonical role Home, not last-works
   assert.match(routing,/location\.replace\(home\|\|"login\.html\?continue=1"\)/);
   assert.doesNotMatch(routing,/cachedWorkspaceDestination|Adminerva_last_workspace_/);
 });
+
+test('approved character and official badge are distinct and unapproved pose swapping is retired',async()=>{
+  const canonical='assets/immersive/guide.webp',badge='assets/adminerva-brand-badge-192.png';
+  const manifest=JSON.parse(await text('assets/immersive/characters/owl/manifest.json'));
+  assert.equal(manifest.canonicalMascot,canonical);
+  assert.equal(manifest.brandBadge,badge);
+  assert.equal(manifest.runtimePoseSwapping,false);
+  assert.equal(manifest.status,'quarantined-visual-review');
+  for(const path of ['student-home.html','guest-home.html','index.html','js/student/practice-game.mjs','js/core/public-universe.mjs','js/core/experience-mode.mjs']){
+    const source=await text(path);assert.ok(source.includes(canonical),path);
+    assert.doesNotMatch(source,/assets\/adminerva-owl\.png|assets\/immersive\/characters\/owl\//);
+  }
+  for(const path of ['js/core/adminerva-nav.js','js/core/public-shell.mjs']){
+    const source=await text(path);assert.ok(source.includes(badge),path);
+    assert.doesNotMatch(source,/assets\/adminerva-owl\.png/);
+  }
+  const experience=await text('js/core/experience-mode.mjs');
+  assert.match(experience,/if\(!home\.hasAttribute\('data-home-stable'\)\)/);
+  assert.doesNotMatch(experience,/guidePose|updateGuidePose|avx-guide-pose/);
+  assert.doesNotMatch(await text('css/experience-mode.css'),/data-guide-pose|avx-guide-pose/);
+  assert.match(await text('js/core/notifications.mjs'),/assets\/ui\/bell\.svg/);
+  assert.match(await text('js/core/adminerva-nav.js'),/assets\/ui\/settings\.svg/);
+  for(const path of [canonical,badge,'assets/adminerva-notification-badge.png','assets/ui/bell.svg','assets/ui/settings.svg'])await assert.doesNotReject(access(new URL(path,root)));
+});
