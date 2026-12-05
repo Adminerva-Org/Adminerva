@@ -22,8 +22,9 @@ test("release verification waits for the requested manifest version, then proves
   let manifests=0;const app=fixture(path=>path==="site-release.json"&&++manifests===1?new Response(JSON.stringify({version:"0.0.0"})):null);
   const proof=await checkPagesRelease(app.options);
   assert.equal(proof.version,version);assert.equal(proof.manifestAttempts,2);assert.equal(app.elapsed,10000);
-  assert.equal(proof.files.filter(file=>file.matchesCheckout).length,38);
-  for(const path of ["css/experience-mode.css","js/core/experience-mode.mjs","css/playground-workspace.css","js/core/workspace-experience-preference.mjs"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));assert.equal(proof.files.filter(file=>file.contentMarkers).length,12);
+  assert.equal(proof.files.filter(file=>file.matchesCheckout).length,41);
+  for(const path of ["css/home-layout.css","css/first-paint.css","css/experience-mode.css","js/core/experience-mode.mjs","css/playground-workspace.css","js/core/workspace-experience-preference.mjs"])assert.ok(proof.files.some(file=>file.path===path&&file.matchesCheckout));assert.equal(proof.files.filter(file=>file.contentMarkers).length,13);
+  assert.ok(proof.files.some(file=>file.path==="owner-schools.html"&&file.contentMarkers&&file.matchesCheckout));
   assert.ok(proof.files.filter(file=>file.sha256).every(file=>/^[a-f0-9]{64}$/.test(file.sha256)));
   assert.equal(app.logs.at(-1).event,"pages_release_verified");
 });
@@ -34,6 +35,8 @@ test("missing deployed pages and altered assets fail instead of reporting a succ
   assert.equal(missing.logs.some(log=>log.event==="pages_release_verified"),false);
   const mismatch=fixture(path=>path==="css/adminerva-ui.css"?new Response("old cached CSS"):null);
   await assert.rejects(checkPagesRelease(mismatch.options),/adminerva-ui\.css SHA-256 differs/);
+  const staleHome=fixture(path=>path==="css/home-layout.css"?new Response("old Home CSS"):null);
+  await assert.rejects(checkPagesRelease(staleHome.options),/home-layout\.css SHA-256 differs/);
 });
 
 test("a release manifest alone cannot pass when deployed HTML lacks the expected workflow content",async()=>{

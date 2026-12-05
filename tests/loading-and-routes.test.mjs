@@ -13,11 +13,14 @@ test("a legacy hide or completed job cannot dismiss another active operation", (
   const window = {addEventListener:(type,callback)=>events.set(type,callback)};
   vm.runInNewContext(readFileSync("js/core/adminerva-loader.js","utf8"),{document,window});
   const status = elements.get("subtleLoader"), region = element();
-  events.get("load")(); assert.equal(status.hidden,true);
+  assert.equal(events.has("load"),false,"No artificial page-opening loading job");
+  assert.equal(status.hidden,true);
   const first = window.beginLoading("First",region), second = window.beginLoading("Second",region);
-  window.showSubtleLoader("Legacy");window.hideSubtleLoader();
-  assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"Second");
-  first();first();assert.equal(status.hidden,false);assert.equal(region.attributes.get("aria-busy"),"true");
+  window.showSubtleLoader("Legacy");
+  assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second · Legacy");
+  window.hideSubtleLoader();
+  assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"In progress: First · Second");
+  first();first();assert.equal(status.hidden,false);assert.equal(elements.get("subtleLoaderText").textContent,"Second");assert.equal(region.attributes.get("aria-busy"),"true");
   second();assert.equal(status.hidden,true);assert.equal(region.attributes.has("aria-busy"),false);
 });
 test("renamed routes retain bounded same-site redirects including query and fragment", () => {
