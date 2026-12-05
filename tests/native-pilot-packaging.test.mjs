@@ -92,3 +92,30 @@ test("all native packaging workflows generate icons from the same canonical bran
   assert.match(wf,/Pillow==11\.3\.0/);assert.match(wf,/generate-native-icons\.py/);
  }
 });
+
+
+test("Store staging remains separate, uses the canonical school shell and cannot include direct updater trust",()=>{
+ const {configure}=require("../apps/desktop/configure-store-staging.cjs");
+ const dir=mkdtempSync(join(tmpdir(),"store-stage-"));
+ try{
+  writeFileSync(join(dir,"pilot-builder.json"),JSON.stringify(pilot));
+  writeFileSync(join(dir,"package.json"),JSON.stringify(preview));
+  const cfg=configure({directory:dir});
+  assert.equal(cfg.appId,pilot.appId);
+  assert.equal(cfg.extraMetadata.adminervaBuildChannel,"restricted-pilot");
+  assert.equal(cfg.extraMetadata.adminervaStoreManagedUpdates,true);
+  assert.equal(cfg.forceCodeSigning,false);assert.equal(cfg.publish,null);assert.equal(cfg.win.target,"dir");
+  assert.deepEqual(cfg.files,pilot.files);assert.equal(cfg.nsis,undefined);
+  assert.equal(pilot.forceCodeSigning,true);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+ const msix=readFileSync(new URL("../.github/workflows/native-windows-store-msix.yml",import.meta.url),"utf8");
+ const manifest=readFileSync(new URL("../scripts/prepare-windows-store-msix.py",import.meta.url),"utf8");
+ assert.match(msix,/ADMINERVA_STORE_IDENTITY_APPROVED/);assert.match(msix,/windows-store-submission/);
+ assert.match(msix,/Remove-Item \$out/);
+ assert.match(manifest,/runFullTrust/);assert.match(manifest,/Synthetic identity cannot be used/);
+ assert.doesNotMatch(manifest,/ManilaCathedralSchool|9NDT8X30R4Z3/);
+ const play=readFileSync(new URL("../.github/workflows/native-google-play-aab.yml",import.meta.url),"utf8");
+ assert.match(play,/bundleRelease/);assert.match(play,/unset ANDROID_PILOT_UPDATE_PUBLIC_KEY ANDROID_PILOT_CERT_SHA256/);
+ assert.match(play,/PLAY_UPLOAD_CERT_SHA256/);assert.match(play,/jarsigner/);assert.match(play,/REQUEST_INSTALL_PACKAGES/);
+ assert.match(play,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main'/);
+});
