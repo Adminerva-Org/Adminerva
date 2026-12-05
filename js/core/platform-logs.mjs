@@ -17,6 +17,8 @@ const deepLink=new URLSearchParams(location.search).get("uid")||"";
 const initialUid=/^[A-Za-z0-9_-]{1,128}$/.test(deepLink)?deepLink:"";
 const requestedPattern=new URLSearchParams(location.search).get("fingerprint")||"";
 const initialPattern=!initialUid&&/^[a-f0-9]{20}$/.test(requestedPattern)?requestedPattern:"";
+const requestedWindow=new URLSearchParams(location.search).get("windowHours")||"";
+if(initialPattern&&["24","168","720","1440"].includes(requestedWindow))$("pl-window").value=requestedWindow;
 const state={
   inspected:null,inspectorTrigger:null,inspectorSignature:"",accounts:[],byUid:new Map(),directoryReady:false,eligible:false,selectedUid:initialUid,
   view:initialUid?"user":"global",global:[],globalNext:null,fingerprint:initialPattern,
@@ -355,10 +357,20 @@ function renderFilterSummary(visibleCount,totalCount){
   $("pl-filter-status").textContent=visibleCount+" visible / "+totalCount+
     " loaded · "+(filters.length?filters.join(" · "):"No filters active")+". "+scope;
 }
+function syncGlobalLocation(){
+  if(state.view!=="global")return;
+  const params=new URLSearchParams();
+  if(state.fingerprint){
+    params.set("fingerprint",state.fingerprint);
+    params.set("windowHours",$("pl-window").value);
+  }
+  try{history.replaceState(null,"","platform-logs.html"+(params.size?"?"+params.toString():""));}catch{}
+}
 function clearInvestigationFilters(){
   $("pl-level").value="";$("pl-module").value="";
   $("pl-event-search").value="";state.fingerprint="";
   if(state.view==="global"){
+    syncGlobalLocation();
     resetRead();renderEvents();
     if($("pl-reason").value.trim().length>=12)void loadGlobal();
   }else if(state.view==="live")renderLive();
@@ -374,7 +386,7 @@ function renderEvents(){
   const level=$("pl-level").value,module=$("pl-module").value;
   const search=$("pl-event-search").value.trim().toLocaleLowerCase();
   const filtered=rows.filter(row=>(state.view==="global"?(level!=="unknown"||severity(row.severity)==="unknown"):(!level||severity(row.severity)===level)&&(!module||row.module===module))&&
-    (!search||[row.ownerUid,state.selectedUid,row.action,row.errorCode,row.fingerprint,
+    (!search||[row.ownerUid,state.selectedUid,row.action,row.errorCode,row.fingerprint,row.module+" / "+row.action,
       row.traceId,row.service,row.sessionId,row.module,row.route,row.operationId,row.context?.control,row.context?.process,row.context?.reasonCode,row.context?.saveStage,row.context?.peerMarker,row.context?.localSaveState,row.context?.pageInstanceId,row.context?.transactionOutcome,row.context?.parentOperationId,...(row.context?.active||[]).flatMap(p=>[p.id,p.name])].some(value=>String(value||"").toLowerCase().includes(search))));
   if(state.view==="live"){
     $("pl-audit-wrap").hidden=true;$("pl-impact").hidden=true;
@@ -643,6 +655,7 @@ function renderImpact(){
     action.type="button";action.addEventListener("click",()=>{
       state.fingerprint=item.key;
       $("pl-level").value="";$("pl-module").value="";$("pl-event-search").value="";
+      syncGlobalLocation();
       resetRead(); // Reset previous window and page cursor before narrowing the server-side query.
       state.impact=data;renderImpact();renderEvents();
       void loadGlobal();
@@ -651,7 +664,7 @@ function renderImpact(){
   }
   if(state.fingerprint){
     const clear=make("button","pl-button pl-secondary","Clear error-signature filter");
-    clear.type="button";clear.addEventListener("click",()=>{state.fingerprint="";void loadGlobal();});
+    clear.type="button";clear.addEventListener("click",()=>{state.fingerprint="";syncGlobalLocation();resetRead();renderEvents();void loadGlobal();});
     host.prepend(clear);
   }
 }
@@ -711,10 +724,11 @@ async function loadGlobal({older=false}={}){
   }
 }
 function chooseGlobal(){
+  // Authorizing a global deep link or reselecting Event history must retain its exact signature.
+  if(state.view!=="global")state.fingerprint="";
   state.view="global";state.selectedUid="";
-  state.fingerprint="";
+  syncGlobalLocation();
   resetRead();renderAccounts();renderEvents();renderImpact();
-  try{history.replaceState(null,"","platform-logs.html");}catch{}
   if($("pl-reason").value.trim().length>=12)void loadGlobal();
   else $("pl-log-status").textContent="Enter an investigation reason, then load events across all accounts.";
 }
@@ -752,7 +766,7 @@ function liveMatches(row){
   const level=$("pl-level").value,module=$("pl-module").value;
   const search=$("pl-event-search").value.trim().toLowerCase();
   return (!level||severity(row.severity)===level)&&(!module||row.module===module)&&
-    (!search||[row.ownerUid,labelFor(row.ownerUid),row.action,row.module,
+    (!search||[row.ownerUid,labelFor(row.ownerUid),row.action,row.module,row.module+" / "+row.action,
       row.errorCode,row.service,row.traceId,row.operationId,row.sessionId,
       row.fingerprint,row.route,row.context?.control,row.context?.process,row.context?.reasonCode,row.context?.saveStage,row.context?.peerMarker,row.context?.localSaveState,row.context?.pageInstanceId,row.context?.transactionOutcome,row.context?.parentOperationId,...(row.context?.active||[]).flatMap(p=>[p.id,p.name])].some(value=>String(value||"").toLowerCase().includes(search)));
 }
@@ -961,7 +975,7 @@ async function loadDirectory(user,epoch){
     $("pl-purpose-status").textContent="Platform Administrator directory ready. Enter a reason before requesting diagnostic records.";
     renderAccounts();updateHead();
     if(state.selectedUid)$("pl-log-status").textContent="Account selected from Platform Users. Enter an investigation reason and select Refresh to load the timeline.";
-    else $("pl-log-status").textContent="Enter an investigation reason, then load events from across the platform.";
+    else $("pl-log-status").textContent=state.fingerprint?"Related error signature selected. Enter an investigation reason and load matching events.":"Enter an investigation reason, then load events from across the platform.";
   }catch(error){
     if(epoch!==state.epoch)return;
     state.eligible=false;
@@ -1012,14 +1026,14 @@ compactViewport.addEventListener("change",syncCompactDisclosures);
 
 $("pl-search").addEventListener("input",renderAccounts);
 $("pl-level").addEventListener("change",()=>{
-  state.fingerprint="";
+  state.fingerprint="";syncGlobalLocation();
   if(state.view==="global"&&$("pl-reason").value.trim().length>=12){
     resetRead();void loadGlobal();
   }else if(state.view==="live")renderLive();
   else renderEvents();
 });
 $("pl-module").addEventListener("change",()=>{
-  state.fingerprint="";
+  state.fingerprint="";syncGlobalLocation();
   if(state.view==="global"&&$("pl-reason").value.trim().length>=12){
     resetRead();void loadGlobal();
   }else if(state.view==="live")renderLive();
@@ -1034,7 +1048,7 @@ $("pl-live-stop").addEventListener("click",()=>{
 });
 $("pl-event-search").addEventListener("input",()=>state.view==="live"?renderLive():renderEvents());
 $("pl-window").addEventListener("change",()=>{if(state.view==="global"){
-  resetRead();renderImpact();if($("pl-reason").value.trim().length>=12)void loadGlobal();
+  syncGlobalLocation();resetRead();renderImpact();if($("pl-reason").value.trim().length>=12)void loadGlobal();
 }});
 $("pl-trends-refresh").addEventListener("click",()=>void loadTrends());
 $("pl-impact-refresh").addEventListener("click",()=>{if(state.view==="global"){
