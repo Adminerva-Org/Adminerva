@@ -5,15 +5,15 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture(){
+function fixture({unavailableSource=""}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
- const ref=path=>({path,id:path.split("/").at(-1),get:async()=>snap(path)});
+ const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
  const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
  runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
- const diagnostics={service:async req=>{reads.push(req);if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
+ const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]})};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock});
@@ -136,3 +136,13 @@ test("compiler health requires a real matching synthetic result; upstream reject
 });
 
 test("routine incident acknowledgement needs no typed note, but resolution remains justified",async()=>{const {api}=fixture();const row=(await api(request("create_incident",{title:"Service failure",description:"Repeated service outage.",severity:"high"}))).incident;const ack=await api(request("change_incident",{incidentId:row.id,revision:1,transition:"acknowledge"}));assert.equal(ack.incident.status,"acknowledged");await assert.rejects(api(request("change_incident",{incidentId:row.id,revision:2,transition:"resolve"})),/Resolution or reopening note/);});
+
+
+test("Operations Center retains independent sources when a diagnostic or probe read fails",async()=>{
+ const {api}=fixture({unavailableSource:"global_impact"});
+ const result=await api(request("overview"));
+ assert.equal(result.sources.impact,"unavailable");assert.equal(result.impact,null);assert.equal(result.insights,null);assert.equal(result.sources.trends,"available");assert.deepEqual(result.incidents,[]);assert.ok(Array.isArray(result.jobs));
+ const partial=await fixture({unavailableSource:"health"}).api(request("overview"));
+ assert.equal(partial.sources.health,"unavailable");assert.ok(partial.impact);assert.ok(partial.insights);
+ await assert.rejects(api(request("overview",{windowHours:123})),/supported monitoring window/);
+});
