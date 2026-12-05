@@ -1,7 +1,7 @@
 /** Shared, role-aware navigation. Page guards remain responsible for access. */
 // Lightweight internal diagnostics use the authenticated session only; writes are
 // server validated and available to Platform Administrators through audited reads.
-import("./platform-account-diagnostics.mjs?v=20261202-diagnostic-backoff").catch(()=>{});
+import("./platform-account-diagnostics.mjs?v=20261205-privacy-recovery").catch(()=>{});
 if(!document.getElementById("adminerva-analytics-script")){
   const analytics=document.createElement("script");
   analytics.id="adminerva-analytics-script";
