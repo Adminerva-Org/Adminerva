@@ -668,7 +668,10 @@ export function createProjectStudio({
         const school=await currentV4StudioSchool(),ids=new Set(),archivedIds=new Set(),summaries=new Map();
         if(auth.currentUser?.uid!==uid)throw Error("Account changed before loading projects.");
         if((verifiedSchoolId&&school?.schoolId!==verifiedSchoolId)||(scopeToken&&!school))throw Error("Reconnect your verified school to load projects.");
-        let incomplete=false;
+        let incomplete=false,deferredAssessmentDrafts=0;
+        // An idle library is not authority to open or save an assessment.
+        // The exact assignment launch owns recovery and current exam/session checks.
+        const assigned=project=>project?.assessment?.provisionedBy==="assessment-launch";
         const available=id=>auth.currentUser?.uid===uid&&!deletedProjects.has(id)&&activeProject?.id!==id&&!cloudWrites.has(id)&&!cloudPending.has(id);
         if(school){
           const [remote,archived]=await Promise.all([listV4StudioProjects(),listArchivedV4StudioProjects()]);
@@ -688,8 +691,12 @@ export function createProjectStudio({
         for(const id of ids){
           if(!available(id))continue;
           const local=findCodeProject(projectStorage,uid,id),summary=summaries.get(id),marker=readMarker(id);
-          // Cloud-only school cards can open on demand. Cached or pending
-          // projects still follow full conflict-aware reconciliation.
+          // Keep assessment source and pending markers untouched until the
+          // learner explicitly reopens the verified assignment. A closed or
+          // missing assessment must not make unrelated library cards fail.
+          if(assigned(local))continue;
+          // Cloud-only school cards can open on demand. Ordinary cached or
+          // pending projects still follow conflict-aware reconciliation.
           if(summary?.kind==="school"&&!local&&!marker.pending&&!cloudPending.has(id))continue;
           const sameRevision=summary?.kind==="school"?marker.kind==="school"&&marker.schoolId===summary.schoolId&&marker.revision===summary.revision:summary?.kind==="legacy"&&marker.kind==="legacy"&&marker.updatedAt===summary.updatedAt;
           if(local&&!marker.pending&&!marker.requiresCloudReload&&sameRevision&&!(school&&summary.kind==="legacy"))continue;
@@ -697,15 +704,24 @@ export function createProjectStudio({
         }
         for(const project of readCodeProjects(projectStorage,uid)){
           if(!available(project.id)||archivedIds.has(project.id))continue;
-          if(readMarker(project.id).requiresCloudReload){incomplete=true;continue;}
-          if(readMarker(project.id).pending){scheduleCloudSave(project);}
+          const marker=readMarker(project.id);
+          if(assigned(project)){
+            if(marker.pending||marker.requiresCloudReload)deferredAssessmentDrafts++;
+            continue;
+          }
+          if(marker.requiresCloudReload){incomplete=true;continue;}
+          if(marker.pending){scheduleCloudSave(project);}
           else if(!ids.has(project.id)&&!readMarker(project.id).kind){
             // Verify absence before uploading device-only work; never overwrite an existing copy.
             try{const candidate=await resolveCloudProject(project.id,{local:project,shouldApply:()=>available(project.id)});if(candidate&&available(project.id)&&!readMarker(project.id).kind)scheduleCloudSave(candidate);}catch(error){incomplete=true;console.warn("Device draft retained",error);}
           }
         }
         setLibraryState(incomplete?"error":"ready");
-        if(!activeProject&&auth.currentUser?.uid===uid){renderProjectHome();setCloudStatus(incomplete?"Some cloud projects could not refresh · device drafts retained":cloudPending.size?"Cloud sync pending":"Cloud projects up to date",incomplete?"error":"info");}
+        if(!activeProject&&auth.currentUser?.uid===uid){
+          renderProjectHome();
+          const deferred=deferredAssessmentDrafts?" · Reopen "+deferredAssessmentDrafts+" assessment draft"+(deferredAssessmentDrafts===1?"":"s")+" from My Assessments to check sync":"";
+          setCloudStatus((incomplete?"Some cloud projects could not refresh · device drafts retained":cloudPending.size?"Cloud sync pending":deferredAssessmentDrafts?"Project library checked":"Cloud projects up to date")+deferred,incomplete?"error":"info");
+        }
       }catch(error){schoolLibrary.clear();setLibraryState("error");console.warn("Studio cloud list unavailable:",error);if(!activeProject){renderProjectHome();setCloudStatus("Cloud unavailable · device drafts retained","error");}}
     })();
     try{await merging;}finally{merging=null;}
