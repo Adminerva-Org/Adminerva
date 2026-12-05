@@ -199,7 +199,7 @@ function diagnosticClassification(row){
   // A browser report remains an observation; it cannot assert a server outcome.
   if(!STUDIO_POLICY_REJECTIONS.has(row?.context?.reasonCode)||
      !/^(?:functions\/)?failed-precondition$/.test(String(row?.errorCode||"")))return "";
-  if(row.source==="backend"&&row.action==="api_failed"&&/^schoolStudio(?:Projects|Submissions|AssessmentVariant)\./.test(row.service||""))
+  if(row.source==="backend"&&row.action==="api_failed"&&/^(?:schoolStudio(?:Projects|Submissions|AssessmentVariant)|schoolAssessments|studioAssessmentVariant)\./.test(row.service||""))
     return "policy_rejection";
   if(row.source!=="backend"&&row.module==="studio"&&["api_failed","cloud_save_failed","process_failed"].includes(row.action))
     return "policy_observed";
