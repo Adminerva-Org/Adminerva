@@ -40,12 +40,18 @@ jobs:
         run: |
           $missing = @("DESKTOP_WINDOWS_CSC_LINK", "DESKTOP_WINDOWS_CSC_KEY_PASSWORD", "DESKTOP_WINDOWS_CERT_SHA256", "DESKTOP_WINDOWS_PUBLISHER_NAME", "DESKTOP_PILOT_UPDATE_PUBLIC_KEY") | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne "true" }
           if ($missing) { throw ("Missing signing configuration: " + ($missing -join ", ")) }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Validate separation and authentication contracts
         run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
       - name: Build signed pilot installer
         working-directory: apps/desktop
         env:
@@ -124,12 +130,18 @@ jobs:
             [[ "${!name}" == true ]] || missing+=("$name")
           done
           if (( ${#missing[@]} )); then printf 'Missing signing configuration: %s\n' "${missing[@]}"; exit 1; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Validate separation and authentication contracts
         run: node --test tests/native-desktop-ipc.test.mjs tests/native-pilot-packaging.test.mjs tests/native-preview-installers.test.mjs tests/native-session-admission.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
       - name: Build signed and notarized pilot installers
         working-directory: apps/desktop
         env:

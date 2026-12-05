@@ -20,18 +20,22 @@
   ],
   "win": {
     "target": "nsis",
-    "signAndEditExecutable": true
+    "signAndEditExecutable": true,
+    "icon": "build/icon.ico"
   },
   "nsis": {
     "oneClick": false,
     "perMachine": false,
     "allowElevation": false,
-    "createDesktopShortcut": true
+    "createDesktopShortcut": true,
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico"
   },
   "mac": {
     "target": "dmg",
     "hardenedRuntime": true,
-    "notarize": true
+    "notarize": true,
+    "icon": "build/icon.icns"
   },
   "publish": null,
   "forceCodeSigning": true,

@@ -16,6 +16,11 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -29,6 +34,7 @@ jobs:
         run: |
           npm run add:ios -- --packagemanager SPM
           npm run sync
+          python ../../scripts/generate-native-icons.py ios .
       - name: Build unsigned app for iOS Simulator
         working-directory: apps/mobile
         run: |
@@ -62,6 +68,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -69,6 +80,7 @@ jobs:
       - name: Install desktop build dependencies
         working-directory: apps/desktop
         run: npm install --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
       - name: Package unsigned Windows x64 NSIS installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -97,11 +109,17 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: node --test tests/cross-platform-client.test.mjs tests/native-preview-installers.test.mjs tests/native-app-updates.test.mjs
       - run: npm install --prefix apps/desktop --no-audit --no-fund
+      - run: python scripts/generate-native-icons.py desktop apps/desktop
       - name: Package unsigned macOS Intel and Apple Silicon DMGs
         working-directory: apps/desktop
         run: npm run dist:mac
@@ -125,6 +143,11 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -144,6 +167,7 @@ jobs:
           npm run add:android
           npm run sync
           npm run set:native-version
+          python ../../scripts/generate-native-icons.py android .
       - name: Assemble Android debug APK
         working-directory: apps/mobile/android
         run: |

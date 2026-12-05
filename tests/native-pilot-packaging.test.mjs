@@ -80,3 +80,15 @@ test("signed first-install configuration preserves pilot identity and excludes u
  assert.match(workflow,/verify_bundle "\$mount\/Adminerva Desktop School Pilot\.app"/);
  assert.match(workflow,/Installer publisher mismatch/);
 });
+
+
+test("all native packaging workflows generate icons from the same canonical brand badge",()=>{
+ const script=readFileSync(new URL("../scripts/generate-native-icons.py",import.meta.url),"utf8");
+ assert.match(script,/assets\/adminerva-brand-badge-192\.png/);
+ assert.match(script,/Adminerva-AppIcon\.png/);assert.match(script,/ic_launcher_foreground\.png/);
+ for(const cfg of [preview.build,pilot]){assert.equal(cfg.win.icon,"build/icon.ico");assert.equal(cfg.mac.icon,"build/icon.icns");assert.equal(cfg.nsis.installerIcon,"build/icon.ico");}
+ for(const name of ["native-public-preview-builds","native-mobile-engineering-host","native-desktop-school-pilot","native-android-school-pilot","native-ios-school-pilot"]){
+  const wf=readFileSync(new URL("../.github/workflows/"+name+".yml",import.meta.url),"utf8");
+  assert.match(wf,/Pillow==11\.3\.0/);assert.match(wf,/generate-native-icons\.py/);
+ }
+});

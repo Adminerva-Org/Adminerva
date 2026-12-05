@@ -24,4 +24,4 @@ if(school){
  copyFileSync(path.join(here,"school-entry.mjs"),path.join(root,"www/school-entry.mjs"));
  for(const file of ["mobile-pairing.mjs","mobile-signin-controller.mjs","mobile-signin-view.mjs"])copyFileSync(path.join(here,"..",file),path.join(root,"www",file));
 }else for(const file of ["index.html","pilot-entry.mjs","mobile-host.mjs"])copyFileSync(path.join(here,file),path.join(root,"www",file));
-copyFileSync(path.join(repo,"assets/adminerva-emblem.png"),path.join(root,"www/adminerva-emblem.png"));
+copyFileSync(path.join(repo,"assets/adminerva-brand-badge-192.png"),path.join(root,"www/adminerva-emblem.png"));

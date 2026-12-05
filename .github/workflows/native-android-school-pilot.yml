@@ -33,6 +33,11 @@ jobs:
             [[ "${!name}" == true ]] || missing+=("$name")
           done
           if (( ${#missing[@]} )); then printf 'Missing signing configuration: %s\n' "${missing[@]}"; exit 1; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -59,6 +64,7 @@ jobs:
           npx cap add android
           cd "$GITHUB_WORKSPACE"
           node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-android" android
+          python scripts/generate-native-icons.py android "$RUNNER_TEMP/adminerva-school-android"
           cd "$RUNNER_TEMP/adminerva-school-android"
           npx cap sync android
           cd android
