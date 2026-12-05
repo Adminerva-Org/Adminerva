@@ -299,3 +299,15 @@ test("mobile native Companion status uses confirmed Studio only and keeps captur
  assert.match(read("SchoolSessionOwner.java"),/onPermissionRequest\(PermissionRequest request\) \{ request\.deny\(\); \}/);
  assert.match(read("SchoolSessionOwner.swift"),/requestMediaCapturePermissionFor[\s\S]{0,300}decisionHandler\(\.deny\)/);
 });
+
+
+test("signed Android initial installation does not require updater trust but publisher verification is mandatory",()=>{
+ const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(wf,/enable_in_app_updates:[\s\S]{0,180}default: false/);
+ assert.ok(wf.includes("!inputs.enable_in_app_updates || vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY != ''"));
+ assert.ok(wf.includes("inputs.enable_in_app_updates && vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY || ''"));
+ assert.ok(wf.includes("inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || ''"));
+ assert.match(wf,/Unexpected update trust in initial-install build/);
+ assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
+ assert.match(wf,/apksigner/);assert.match(wf,/Android pilot publisher mismatch/);
+});

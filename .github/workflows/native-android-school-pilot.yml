@@ -1,6 +1,12 @@
 name: Signed Android school pilot (restricted)
 on:
   workflow_dispatch:
+    inputs:
+      enable_in_app_updates:
+        description: Include the independently trusted native updater
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
@@ -18,7 +24,7 @@ jobs:
           ANDROID_PILOT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PILOT_KEYSTORE_PASSWORD != '' }}
           ANDROID_PILOT_KEY_ALIAS: ${{ secrets.ANDROID_PILOT_KEY_ALIAS != '' }}
           ANDROID_PILOT_KEY_PASSWORD: ${{ secrets.ANDROID_PILOT_KEY_PASSWORD != '' }}
-          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY != '' }}
+          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ !inputs.enable_in_app_updates || vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -36,10 +42,16 @@ jobs:
           java-version: "21"
       - name: Prepare and compile separate school pilot
         env:
-          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY }}
-          ANDROID_PILOT_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY || '' }}
+          ANDROID_PILOT_CERT_SHA256: ${{ inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || '' }}
         run: |
-          test -n "$ANDROID_PILOT_UPDATE_PUBLIC_KEY" && test -n "$ANDROID_PILOT_CERT_SHA256" || { echo "Android update trust required"; exit 1; }
+          set -euo pipefail
+          if [[ "$ENABLE_PILOT_UPDATES" == true ]]; then
+            test -n "$ANDROID_PILOT_UPDATE_PUBLIC_KEY" && test -n "$ANDROID_PILOT_CERT_SHA256" || { echo "Android update trust required"; exit 1; }
+          else
+            test -z "$ANDROID_PILOT_UPDATE_PUBLIC_KEY" && test -z "$ANDROID_PILOT_CERT_SHA256" || { echo "Unexpected update trust in initial-install build"; exit 1; }
+          fi
           node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-bridge-runtime.test.mjs
           node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-android" school-android
           cd "$RUNNER_TEMP/adminerva-school-android"

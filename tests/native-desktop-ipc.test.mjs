@@ -12,6 +12,7 @@ const LOGIN="https://adminerva-org.github.io/Adminerva/login.html?switch=1";
 async function bootDesktop({successfulUid=null,packaged=false,channel=null,browserFails=false,redeemGate=null}={}){
  const ipc=new Map(),events=new Map(),dialogs=[],browserUrls=[],windows=[],handoffActions=[];
  let openCount=0,menu=null;
+ const admissionTimers=new Set();
  class FakeWebContents {
   constructor(){
    this.handlers=new Map();
@@ -49,7 +50,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
   dialog:{async showMessageBox(_window,options){dialogs.push(options);return {response:0};}},
   ipcMain:{handle:(name,callback)=>ipc.set(name,callback)}
  };
- const localRequire=id=>id==="node:fs"?{mkdirSync(){}}:id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
+ const localRequire=id=>id==="node:timers"?{setTimeout:(callback,ms)=>{const timer={callback,ms,unref(){}};admissionTimers.add(timer);return timer;},clearTimeout:timer=>admissionTimers.delete(timer)}:id==="node:fs"?{mkdirSync(){}}:id==="electron"?mock:id==="./package.json"?{adminervaBuildChannel:channel}:id==="./update-check.cjs"?{checkUpdateStatus:async()=>({state:"no-newer-version-listed"}),DOWNLOAD_CENTER_URL:"https://adminerva-org.github.io/Adminerva/downloads.html"}:
   id==="./native-handoff-client.cjs"?{sendHandoff:async(action)=>{
    openCount++;handoffActions.push(action);
    if(!successfulUid)throw Error("not enabled");
@@ -69,7 +70,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
  const top={sender,senderFrame:sender.mainFrame};
  const frame={sender,senderFrame:{}};
  return {
-  ipc,events,dialogs,browserUrls,windows,win,top,frame,ctx,handoffActions,
+  ipc,events,dialogs,browserUrls,windows,win,top,frame,ctx,handoffActions,admissionTimers,
   get menu(){return menu;},
   get openCount(){return openCount;},
   setToken(value){vm.runInContext("pendingToken="+JSON.stringify(value)+";pendingUid=\"fixture-uid\";tokenConsumedForBootstrap=false",ctx);},
@@ -442,5 +443,32 @@ test("failed private bootstrap and crashed school workspace return to a clean gu
   assert.equal(consume(frame),null);assert.equal(confirm(frame,"fixture-student"),false);
   assert.match(h.dialogs.at(-1).detail,/No recovery data was deleted/);
   win.webContents.handlers.get("render-process-gone")();assert.equal(h.windows.at(-1),guest);
+ }
+});
+
+
+test("desktop admission remains bounded after confirmation until the first private workspace loads",async()=>{
+ for(const outcome of ["deadline","failed-load","loaded"]){
+  const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"fixture-student"});
+  await h.read("startDesktopSignIn()");
+  const win=h.windows.at(-1),frame={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+  assert.ok(h.ipc.get("adminerva:consume-signin-token")(frame));
+  assert.equal(h.ipc.get("adminerva:confirm-signin")(frame,"fixture-student"),true);
+  assert.equal(h.admissionTimers.size,1);
+  win.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";
+  win.webContents.handlers.get("did-start-navigation")({isMainFrame:true,isSameDocument:false,url:win.webContents.url});
+  assert.equal(h.admissionTimers.size,1,"navigation start is not completed admission");
+  if(outcome==="loaded"){
+   win.webContents.handlers.get("did-finish-load")();
+   assert.equal(h.admissionTimers.size,0);
+   win.webContents.handlers.get("did-fail-load")({},-105,"offline",win.webContents.url,true);
+   assert.equal(h.windows.at(-1),win,"an established account is not discarded on a later ordinary load failure");
+   assert.equal(h.read("allowPrivate"),true);
+  }else{
+   if(outcome==="deadline"){const [timer]=h.admissionTimers;assert.equal(timer.ms,60000);timer.callback();}
+   else win.webContents.handlers.get("did-fail-load")({},-105,"offline",win.webContents.url,true);
+   assert.notEqual(h.windows.at(-1),win);assert.equal(h.read("allowPrivate"),false);
+   assert.equal(h.read("pendingUid"),null);assert.equal(h.admissionTimers.size,0);
+  }
  }
 });

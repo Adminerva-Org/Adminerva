@@ -338,7 +338,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  const ses=contents.session;
  // Match mobile's bounded admission lifecycle. A failed private renderer
  // must not leave a learner stuck in a partially admitted account window.
- let bootstrapDeadline=null;
+ let bootstrapDeadline=null,workspaceLoaded=false,shown=false;
  function stopBootstrapDeadline(){
   if(bootstrapDeadline!==null){cancelBootstrapTimeout(bootstrapDeadline);bootstrapDeadline=null;}
  }
@@ -358,13 +358,13 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  }
  if(accountUid){
   bootstrapDeadline=scheduleBootstrapTimeout(()=>{
-   if(currentWindow(contents)&&(!allowPrivate||currentBootstrap(contents)))recoverPrivateWindow("School sign-in did not finish.");
+   if(currentWindow(contents)&&!workspaceLoaded)recoverPrivateWindow("School sign-in did not finish.");
   },60000);
   bootstrapDeadline.unref?.();
  }
  contents.on("render-process-gone",()=>recoverPrivateWindow("The school workspace stopped unexpectedly."));
  contents.on("did-fail-load",(_event,code,_description,_url,isMainFrame)=>{
-  if(accountUid&&isMainFrame&&code!==-3&&!allowPrivate)recoverPrivateWindow("Unable to open the school workspace.");
+  if(accountUid&&isMainFrame&&code!==-3&&!workspaceLoaded)recoverPrivateWindow("Unable to open the school workspace.");
  });
  // Clear unconfirmed pairing state whenever the main frame reloads or
  // leaves the protected one-shot Firebase bootstrap. A canceled flow cannot
@@ -373,7 +373,6 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   if(!currentWindow(contents))return;
   if(details.isMainFrame&&!details.isSameDocument){
    badge?.clear();
-   if(allowPrivate&&!currentBootstrap(contents))stopBootstrapDeadline();
    // A reload after the token was consumed must not restore an abandoned grant.
    if(tokenConsumedForBootstrap){pendingUid=null;pendingToken=null;}
    tokenConsumedForBootstrap=false;
@@ -415,7 +414,16 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  contents.on("will-navigate",details=>guardNavigation(details));
  contents.on("will-redirect",details=>{if(details.isMainFrame!==false)guardNavigation(details);});
  win.on("page-title-updated",event=>event.preventDefault());
- contents.once("did-finish-load",()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
+ contents.on("did-finish-load",()=>{
+  if(win.isDestroyed()||!currentWindow(contents))return;
+  // Confirmation alone is not completed admission. Keep the deadline until
+  // the first allowed school workspace actually loads.
+  if(accountUid&&allowPrivate&&pendingUid===accountUid&&!currentBootstrap(contents)&&
+     navigation(contents.getURL()).action==="internal"){
+   workspaceLoaded=true;stopBootstrapDeadline();
+  }
+  if(!shown){shown=true;win.show();}
+ });
  win.on("closed",()=>{
   stopBootstrapDeadline();
   if(activeWindow!==win)return;
@@ -426,7 +434,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   if(abandoned)void sendHandoff("cancel",abandoned).catch(()=>{});
  });
  void win.loadURL(initialUrl).catch(()=>{
-  if(accountUid){if(!allowPrivate)recoverPrivateWindow("Unable to open the school workspace.");return;}
+  if(accountUid){if(!workspaceLoaded)recoverPrivateWindow("Unable to open the school workspace.");return;}
   if(!win.isDestroyed()&&currentWindow(contents))win.show();
  });
  return win;
