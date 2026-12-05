@@ -33,6 +33,10 @@ def desktop(project):
     master.save(dest/"icon.png")
     master.resize((256,256),Image.Resampling.LANCZOS).save(dest/"icon.ico",sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
     master.save(dest/"icon.icns")
+    tiles = dest/"appx"
+    tiles.mkdir(exist_ok=True)
+    for name, size in (("StoreLogo",50),("Square44x44Logo",44),("Square150x150Logo",150),("Square310x310Logo",310)):
+        image(size).save(tiles/(name+".png"))
 
 def android(project):
     res = project/"android/app/src/main/res"

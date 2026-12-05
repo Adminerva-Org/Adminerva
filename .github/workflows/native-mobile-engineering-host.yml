@@ -7,6 +7,8 @@ on:
       - "apps/mobile/pilot/**"
       - "tests/native-mobile-host.test.mjs"
       - ".github/workflows/native-mobile-engineering-host.yml"
+      - "scripts/generate-native-icons.py"
+      - "assets/adminerva-brand-badge-192.png"
 permissions:
   contents: read
 jobs:

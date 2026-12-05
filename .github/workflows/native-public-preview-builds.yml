@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["apps/desktop/**", "apps/mobile/**", ".github/workflows/native-public-preview-builds.yml"]
+    paths: ["apps/desktop/**", "apps/mobile/**", ".github/workflows/native-public-preview-builds.yml", "scripts/generate-native-icons.py", "assets/adminerva-brand-badge-192.png"]
   pull_request:
     branches: [main]
-    paths: ["apps/desktop/**", "apps/mobile/**", ".github/workflows/native-public-preview-builds.yml"]
+    paths: ["apps/desktop/**", "apps/mobile/**", ".github/workflows/native-public-preview-builds.yml", "scripts/generate-native-icons.py", "assets/adminerva-brand-badge-192.png"]
 permissions:
   contents: read
 jobs:

@@ -98,3 +98,7 @@ The signed school pilot can project the existing visible unread count to native 
 ### Signed Android initial installation and updates
 
 The restricted Android school-pilot workflow defaults to `enable_in_app_updates: false`. A first-install APK still requires the protected signing environment, the configured school-pilot publisher key, and independently matched certificate SHA-256. The first-install build receives no update trust, installer permission or update receiver. Select `enable_in_app_updates: true` only when the separate Ed25519 update trust and update-feed release process are ready. Keep the application identity and signing certificate consistent across builds; installing another version must not delete the previous account's recovery data. Neither build enables the independently gated school login service or publishes an official release by itself.
+
+### Google Play distribution boundary
+
+Google Play registration is not publishing authorization. An AAB upload key and the Google-held app-signing key are distinct; do not substitute the existing direct-APK publisher fingerprint for either without a deliberate migration. A Play candidate must exclude the direct APK updater and its install-packages permission. Keep school admission restricted until physical installation and account isolation are verified.

@@ -91,3 +91,7 @@ After reviewed mainline merge, use **Restricted signed desktop school pilot → 
 ### First-install packages without an updater
 
 The signed desktop workflow defaults to `enable_in_app_updates: false`, producing the same school-pilot identity/version and UID recovery partitions with no updater dependency, update trust or feed. Windows still requires Authenticode publisher credentials and certificate digest; macOS still requires the Apple publisher/team and notarization credentials. The universal macOS DMG is mounted read-only and its actual contained app is checked for signing, notarization, team, bundle ID, version and CPU architectures. Select `enable_in_app_updates: true` only once independently trusted update metadata and release procedures are prepared. No unsigned school installer is produced by this workflow. Do not distribute before physical-device acceptance.
+
+### Microsoft Store distribution boundary
+
+A Store build must use Microsoft-confirmed package identity values only, not the earlier disputed publisher. Store signing and distribution are separate from the direct signed NSIS release. Never publish an unsigned Store upload candidate as a direct-download installer. Keep native sign-in gated, no automatic pilot updater in Store builds, and test account-specific recovery on the Store-installed package before release.
