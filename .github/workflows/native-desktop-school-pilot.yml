@@ -11,6 +11,11 @@ on:
           - windows
           - macos
           - both
+      enable_in_app_updates:
+        description: Include the independently trusted native updater
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -30,7 +35,7 @@ jobs:
           DESKTOP_WINDOWS_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_CSC_KEY_PASSWORD != '' }}
           DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 != '' }}
           DESKTOP_WINDOWS_PUBLISHER_NAME: ${{ vars.DESKTOP_WINDOWS_PUBLISHER_NAME != '' }}
-          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != '' }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ !inputs.enable_in_app_updates || vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != '' }}
         shell: pwsh
         run: |
           $missing = @("DESKTOP_WINDOWS_CSC_LINK", "DESKTOP_WINDOWS_CSC_KEY_PASSWORD", "DESKTOP_WINDOWS_CERT_SHA256", "DESKTOP_WINDOWS_PUBLISHER_NAME", "DESKTOP_PILOT_UPDATE_PUBLIC_KEY") | Where-Object { [Environment]::GetEnvironmentVariable($_) -ne "true" }
@@ -48,18 +53,27 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WINDOWS_CSC_KEY_PASSWORD }}
           DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 }}
           DESKTOP_WINDOWS_PUBLISHER_NAME: ${{ vars.DESKTOP_WINDOWS_PUBLISHER_NAME }}
-          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY || '' }}
         shell: pwsh
         run: |
           if (-not $env:CSC_LINK -or -not $env:CSC_KEY_PASSWORD) { throw "Windows signing credentials are required" }
-          npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { throw "Updater dependency installation failed" }
-          node configure-windows-pilot-update.cjs
-          if ($LASTEXITCODE -ne 0) { throw "Update trust configuration failed" }
-          npx --no-install electron-builder --config pilot-windows-update-builder.json --win nsis --x64 --publish never
+          $config = "pilot-install-builder.json"
+          if ($env:ENABLE_PILOT_UPDATES -eq "true") {
+            npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "Updater dependency installation failed" }
+            node configure-windows-pilot-update.cjs
+            $config = "pilot-windows-update-builder.json"
+          } else {
+            node configure-pilot-install.cjs windows
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Pilot configuration failed" }
+          npx --no-install electron-builder --config $config --win nsis --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw "Signed installer build failed" }
       - name: Verify Authenticode and create checksums
         shell: pwsh
         env:
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
           DESKTOP_WINDOWS_CERT_SHA256: ${{ secrets.DESKTOP_WINDOWS_CERT_SHA256 }}
         run: |
           $files = @(Get-ChildItem apps/desktop/dist-pilot -Filter *.exe)
@@ -75,7 +89,8 @@ jobs:
           }
           $lines = $files | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + $_.Name }
           $lines | Out-File -Encoding ascii apps/desktop/dist-pilot/SHA256SUMS.txt
-          if (-not (Test-Path apps/desktop/dist-pilot/latest.yml)) { throw "Update metadata missing" }
+          if ($env:ENABLE_PILOT_UPDATES -eq "true" -and -not (Test-Path apps/desktop/dist-pilot/latest.yml)) { throw "Update metadata missing" }
+          if ($env:ENABLE_PILOT_UPDATES -ne "true" -and (Test-Path apps/desktop/dist-pilot/latest.yml)) { throw "Unexpected update metadata" }
       - uses: actions/upload-artifact@v4
         with:
           name: Adminerva-Windows-Signed-School-Pilot
@@ -100,7 +115,7 @@ jobs:
           DESKTOP_APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID != '' }}
           DESKTOP_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD != '' }}
           DESKTOP_APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID != '' }}
-          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != '' }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ !inputs.enable_in_app_updates || vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -123,42 +138,67 @@ jobs:
           APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
-          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          DESKTOP_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY || '' }}
         run: |
           set -euo pipefail
           : "${CSC_LINK:?Signing certificate required}" "${CSC_KEY_PASSWORD:?Signing password required}"
           : "${APPLE_ID:?Apple ID required}" "${APPLE_APP_SPECIFIC_PASSWORD:?Notarization password required}" "${APPLE_TEAM_ID:?Apple team required}"
-          npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
-          node configure-macos-pilot-update.cjs
-          npx --no-install electron-builder --config pilot-macos-update-builder.json --mac --universal --publish never
-      - name: Verify signed notarized universal update archive and installer
+          config=pilot-install-builder.json
+          if [[ "$ENABLE_PILOT_UPDATES" == true ]]; then
+            npm install --save-exact electron-updater@6.8.11 --no-audit --no-fund
+            node configure-macos-pilot-update.cjs
+            config=pilot-macos-update-builder.json
+          else
+            node configure-pilot-install.cjs macos
+          fi
+          npx --no-install electron-builder --config "$config" --mac --universal --publish never
+      - name: Verify signed notarized universal installer and optional update archive
         working-directory: apps/desktop/dist-pilot
         env:
           APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
         run: |
           set -euo pipefail
           version="$(node -p "require('../package.json').version")"
           zip="Adminerva-School-Pilot-$version-mac-universal.zip"
           dmg="Adminerva-School-Pilot-$version-mac-universal.dmg"
-          test -s "$zip" && test -s "$dmg"
+          test -s "$dmg"
           temp="$(mktemp -d "$RUNNER_TEMP/adminerva-mac-verify.XXXXXX")"
-          trap 'rm -rf "$temp"' EXIT
-          ditto -x -k "$zip" "$temp"
-          bundle="$temp/Adminerva Desktop School Pilot.app"
-          test -d "$bundle"
-          codesign --verify --deep --strict "$bundle"
-          xcrun stapler validate "$bundle"
-          spctl --assess --type execute "$bundle"
-          test "$(codesign -dv --verbose=4 "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$APPLE_TEAM_ID"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" = "io.adminerva.desktop.schoolpilot"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$version"
-          binary="$bundle/Contents/MacOS/Adminerva Desktop School Pilot"
-          lipo -verify_arch x86_64 arm64 "$binary"
+          mount="$temp/mounted"
+          mkdir "$mount"
+          cleanup() {
+            if mount | grep -Fq " on $mount "; then hdiutil detach "$mount" >/dev/null || return; fi
+            rm -rf "$temp"
+          }
+          trap cleanup EXIT
+          verify_bundle() {
+            local bundle="$1"
+            test -d "$bundle"
+            codesign --verify --deep --strict "$bundle"
+            xcrun stapler validate "$bundle"
+            spctl --assess --type execute "$bundle"
+            test "$(codesign -dv --verbose=4 "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$APPLE_TEAM_ID"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")" = "io.adminerva.desktop.schoolpilot"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$version"
+            lipo -verify_arch x86_64 arm64 "$bundle/Contents/MacOS/Adminerva Desktop School Pilot"
+          }
           hdiutil verify "$dmg"
           xcrun stapler validate "$dmg"
-          # Construct the exact ZIP-only feed; no mixed architecture or DMG update selection.
-          node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const [version,file]=process.argv.slice(1);const sha512=crypto.createHash("sha512").update(fs.readFileSync(file)).digest("base64");fs.writeFileSync("latest-mac.yml",JSON.stringify({version,files:[{url:file,sha512,size:fs.statSync(file).size}],path:file,sha512,releaseDate:new Date().toISOString()},null,2)+"\n")' "$version" "$zip"
-          shasum -a 256 "$zip" "$dmg" latest-mac.yml > SHA256SUMS.txt
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          verify_bundle "$mount/Adminerva Desktop School Pilot.app"
+          hdiutil detach "$mount"
+          if [[ "$ENABLE_PILOT_UPDATES" == true ]]; then
+            test -s "$zip"
+            ditto -x -k "$zip" "$temp"
+            verify_bundle "$temp/Adminerva Desktop School Pilot.app"
+            # Construct the exact ZIP-only feed; no mixed architecture or DMG update selection.
+            node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const [version,file]=process.argv.slice(1);const sha512=crypto.createHash("sha512").update(fs.readFileSync(file)).digest("base64");fs.writeFileSync("latest-mac.yml",JSON.stringify({version,files:[{url:file,sha512,size:fs.statSync(file).size}],path:file,sha512,releaseDate:new Date().toISOString()},null,2)+"\n")' "$version" "$zip"
+            shasum -a 256 "$zip" "$dmg" latest-mac.yml > SHA256SUMS.txt
+          else
+            test ! -e "$zip" && test ! -e latest-mac.yml
+            shasum -a 256 "$dmg" > SHA256SUMS.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Adminerva-macOS-Signed-School-Pilot

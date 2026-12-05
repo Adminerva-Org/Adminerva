@@ -87,3 +87,7 @@ Windows and macOS share the signed desktop pilot descriptor verification contrac
 ### Select the signed desktop build
 
 After reviewed mainline merge, use **Restricted signed desktop school pilot → Run workflow → platform**. Select `windows` (default), `macos`, or `both`. Each selected job still requires its own protected environment and publisher credentials; choosing Windows does not start the macOS job. A successful signed artifact is a controlled pilot candidate, not automatic public distribution or proof of live login. Do not use unsigned previews for school accounts.
+
+### First-install packages without an updater
+
+The signed desktop workflow defaults to `enable_in_app_updates: false`, producing the same school-pilot identity/version and UID recovery partitions with no updater dependency, update trust or feed. Windows still requires Authenticode publisher credentials and certificate digest; macOS still requires the Apple publisher/team and notarization credentials. The universal macOS DMG is mounted read-only and its actual contained app is checked for signing, notarization, team, bundle ID, version and CPU architectures. Select `enable_in_app_updates: true` only once independently trusted update metadata and release procedures are prepared. No unsigned school installer is produced by this workflow. Do not distribute before physical-device acceptance.

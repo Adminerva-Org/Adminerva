@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,writeFileSync,rmSync,existsSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const preview=require("../apps/desktop/package.json");
@@ -49,4 +51,32 @@ test("signed pilot can build Windows independently without relaxing main-only pu
  assert.match(workflow,/default: windows/);
  assert.match(workflow,/github\.ref == 'refs\/heads\/main' && \(inputs\.platform == 'windows' \|\| inputs\.platform == 'both'\)/);
  assert.match(workflow,/github\.ref == 'refs\/heads\/main' && \(inputs\.platform == 'macos' \|\| inputs\.platform == 'both'\)/);
+});
+
+
+test("signed first-install configuration preserves pilot identity and excludes updater",()=>{
+ const {configure}=require("../apps/desktop/configure-pilot-install.cjs");
+ for(const [platform,env] of [["windows",{DESKTOP_WINDOWS_CERT_SHA256:"a".repeat(64),DESKTOP_WINDOWS_PUBLISHER_NAME:"Synthetic publisher"}],["macos",{APPLE_TEAM_ID:"ABCDE12345"}]]){
+  const dir=mkdtempSync(join(tmpdir(),"native-first-install-"));
+  try{
+   writeFileSync(join(dir,"pilot-builder.json"),JSON.stringify(pilot));
+   writeFileSync(join(dir,"package.json"),JSON.stringify(preview));
+   assert.throws(()=>configure({directory:dir,platform,env:{}}));
+   assert.throws(()=>configure({directory:dir,platform,env:{...env,DESKTOP_PILOT_UPDATE_PUBLIC_KEY:"unexpected"}}));
+   const cfg=configure({directory:dir,platform,env});
+   assert.equal(cfg.appId,pilot.appId);assert.equal(cfg.productName,pilot.productName);assert.equal(cfg.forceCodeSigning,true);
+   assert.equal(cfg.publish,null);assert.deepEqual(cfg.files,pilot.files);assert.deepEqual(cfg.extraMetadata,pilot.extraMetadata);
+   assert.equal(JSON.parse(readFileSync(join(dir,"package.json"),"utf8")).version,pilot.extraMetadata.version);
+   assert.equal(existsSync(join(dir,"pilot-update-trust.json")),false);
+   if(platform==="macos")assert.deepEqual(cfg.mac.target,[{target:"dmg",arch:["universal"]}]);
+   else assert.deepEqual(cfg.win.signtoolOptions.publisherName,["Synthetic publisher"]);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+ }
+ assert.match(workflow,/enable_in_app_updates:[\s\S]{0,180}default: false/);
+ assert.ok(workflow.includes("!inputs.enable_in_app_updates || vars.DESKTOP_PILOT_UPDATE_PUBLIC_KEY != ''"));
+ assert.match(workflow,/node configure-pilot-install\.cjs windows/);
+ assert.match(workflow,/node configure-pilot-install\.cjs macos/);
+ assert.match(workflow,/hdiutil attach -readonly -nobrowse/);
+ assert.match(workflow,/verify_bundle "\$mount\/Adminerva Desktop School Pilot\.app"/);
+ assert.match(workflow,/Installer publisher mismatch/);
 });
