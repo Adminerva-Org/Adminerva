@@ -1191,3 +1191,14 @@ test("operations incidents, audit and probe state are backend-only, including le
    await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
  }
 });
+
+
+test("school examination notice drafts and native Companion connection records are callable-only",async()=>{
+ const paths=[["schools","school-a","exam_integrity_config","policy_draft"],["schools","school-a","exam_integrity_config","approved_notice"],["schools","school-a","exam_integrity_preparations","task-a","sessions","2","exam_companion_connections","synthetic"]];
+ await env.withSecurityRulesDisabled(async ctx=>{for(const parts of paths)await setDoc(doc(ctx.firestore(),...parts),{revision:1});});
+ for(const database of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN),env.unauthenticatedContext().firestore()])for(const parts of paths){
+  const ref=doc(database,...parts);
+  await assertFails(getDoc(ref));await assertFails(getDocs(collection(database,...parts.slice(0,-1))));
+  await assertFails(setDoc(ref,{revision:2}));await assertFails(updateDoc(ref,{revision:3}));await assertFails(deleteDoc(ref));
+ }
+});
