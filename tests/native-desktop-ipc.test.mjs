@@ -419,3 +419,28 @@ test("bundled Companion reports the actual installed desktop pilot version witho
  const publicPreview=await bootDesktop({packaged:true});
  assert.equal(publicPreview.win.options.webPreferences.additionalArguments.length,0);
 });
+
+
+test("failed private bootstrap and crashed school workspace return to a clean guest without reusing credentials",async()=>{
+ for(const failure of ["bootstrap","crash"]){
+  const h=await bootDesktop({packaged:true,channel:"restricted-pilot",successfulUid:"fixture-student"});
+  await h.read("startDesktopSignIn()");
+  const win=h.windows.at(-1),frame={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+  const consume=h.ipc.get("adminerva:consume-signin-token"),confirm=h.ipc.get("adminerva:confirm-signin");
+  if(failure==="crash"){
+   assert.ok(consume(frame));assert.equal(confirm(frame,"fixture-student"),true);
+   win.webContents.url="https://adminerva-org.github.io/Adminerva/student-playground.html";
+   win.webContents.handlers.get("render-process-gone")();
+  }else{
+   win.webContents.handlers.get("did-fail-load")({},-3,"aborted",BOOT,true);
+   assert.equal(h.windows.at(-1),win);
+   win.webContents.handlers.get("did-fail-load")({},-105,"offline",BOOT,true);
+  }
+  const guest=h.windows.at(-1);assert.notEqual(guest,win);assert.equal(win._hidden,true);
+  assert.equal(guest.options.webPreferences.partition,"persist:adminerva-public-preview");
+  assert.equal(h.read("allowPrivate"),false);assert.equal(h.read("pendingUid"),null);
+  assert.equal(consume(frame),null);assert.equal(confirm(frame,"fixture-student"),false);
+  assert.match(h.dialogs.at(-1).detail,/No recovery data was deleted/);
+  win.webContents.handlers.get("render-process-gone")();assert.equal(h.windows.at(-1),guest);
+ }
+});

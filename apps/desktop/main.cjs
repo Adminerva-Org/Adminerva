@@ -7,6 +7,7 @@
  */
 const {app,BrowserWindow,shell,Menu,dialog,ipcMain,nativeImage}=require("electron");
 const path=require("node:path");
+const {setTimeout:scheduleBootstrapTimeout,clearTimeout:cancelBootstrapTimeout}=require("node:timers");
 const {APP_ORIGIN,APP_PREFIX,START_URL,classifyNavigation}=require("./navigation-policy.cjs");
 // Only the dedicated pilot package has this build-time metadata. Environment
 // variables cannot turn a packaged public preview into an authenticated client.
@@ -335,6 +336,36 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  activeWindow=win;
  const contents=win.webContents;
  const ses=contents.session;
+ // Match mobile's bounded admission lifecycle. A failed private renderer
+ // must not leave a learner stuck in a partially admitted account window.
+ let bootstrapDeadline=null;
+ function stopBootstrapDeadline(){
+  if(bootstrapDeadline!==null){cancelBootstrapTimeout(bootstrapDeadline);bootstrapDeadline=null;}
+ }
+ function recoverPrivateWindow(message){
+  if(!accountUid||!currentWindow(contents))return;
+  stopBootstrapDeadline();
+  badge?.clear();
+  allowPrivate=false;tokenConsumedForBootstrap=false;pendingToken=null;pendingUid=null;
+  ++pairingSequence;pairingBusy=false;
+  const abandoned=pendingPairing;pendingPairing=null;
+  if(abandoned)void sendHandoff("cancel",abandoned).catch(()=>{});
+  returnToGuest();
+  if(activeWindow&&!activeWindow.isDestroyed())void dialog.showMessageBox(activeWindow,{
+   type:"warning",title:"Adminerva workspace recovery",message,
+   detail:"Sign in again to reopen your account-specific recovery data. Confirm any pending Studio save before continuing. No recovery data was deleted.",buttons:["OK"]
+  }).catch(()=>{});
+ }
+ if(accountUid){
+  bootstrapDeadline=scheduleBootstrapTimeout(()=>{
+   if(currentWindow(contents)&&(!allowPrivate||currentBootstrap(contents)))recoverPrivateWindow("School sign-in did not finish.");
+  },60000);
+  bootstrapDeadline.unref?.();
+ }
+ contents.on("render-process-gone",()=>recoverPrivateWindow("The school workspace stopped unexpectedly."));
+ contents.on("did-fail-load",(_event,code,_description,_url,isMainFrame)=>{
+  if(accountUid&&isMainFrame&&code!==-3&&!allowPrivate)recoverPrivateWindow("Unable to open the school workspace.");
+ });
  // Clear unconfirmed pairing state whenever the main frame reloads or
  // leaves the protected one-shot Firebase bootstrap. A canceled flow cannot
  // later grant private navigation through a stale IPC confirmation.
@@ -342,6 +373,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   if(!currentWindow(contents))return;
   if(details.isMainFrame&&!details.isSameDocument){
    badge?.clear();
+   if(allowPrivate&&!currentBootstrap(contents))stopBootstrapDeadline();
    // A reload after the token was consumed must not restore an abandoned grant.
    if(tokenConsumedForBootstrap){pendingUid=null;pendingToken=null;}
    tokenConsumedForBootstrap=false;
@@ -385,6 +417,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
  win.on("page-title-updated",event=>event.preventDefault());
  contents.once("did-finish-load",()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
  win.on("closed",()=>{
+  stopBootstrapDeadline();
   if(activeWindow!==win)return;
   badge?.clear();
   ++pairingSequence;pairingBusy=false;
@@ -392,7 +425,10 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   pendingPairing=null;pendingToken=null;pendingUid=null;tokenConsumedForBootstrap=false;allowPrivate=false;activeWindow=null;
   if(abandoned)void sendHandoff("cancel",abandoned).catch(()=>{});
  });
- void win.loadURL(initialUrl).catch(()=>{if(!win.isDestroyed()&&currentWindow(contents))win.show();});
+ void win.loadURL(initialUrl).catch(()=>{
+  if(accountUid){if(!allowPrivate)recoverPrivateWindow("Unable to open the school workspace.");return;}
+  if(!win.isDestroyed()&&currentWindow(contents))win.show();
+ });
  return win;
 }
 app.on("web-contents-created",(_event,contents)=>{
