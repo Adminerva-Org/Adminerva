@@ -146,3 +146,16 @@ test("Operations Center retains independent sources when a diagnostic or probe r
  assert.equal(partial.sources.health,"unavailable");assert.ok(partial.impact);assert.ok(partial.insights);
  await assert.rejects(api(request("overview",{windowHours:123})),/supported monitoring window/);
 });
+
+
+test("scheduled invocation receipts distinguish skipped work, unknown and unavailable sources",async()=>{
+ const {readJobs}=require("../functions/platform-operations-insights.js");
+ const {readMonitoring,runScheduledMonitoring}=require("../functions/platform-operations-monitor.js");
+ const docs=new Map(),ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(path.endsWith("job_pilotResearchRetention")||path.endsWith("latest_digest"))throw Error("unavailable");return {data:()=>docs.get(path)};}});
+ const db={doc:ref,runTransaction:async fn=>fn({get:r=>r.get(),set:(r,v)=>docs.set(r.path,v)})};
+ let calls=0;
+ await runScheduledMonitoring({db,FieldValue:{serverTimestamp:()=>1000},diagnostics:{operationalSample:async()=>{calls++;}},now:()=>1000});
+ assert.equal(calls,0);assert.equal(docs.get("platform_operations/job_platformOperationsMonitoring").status,"skipped");
+ const jobs=await readJobs(db,1000);assert.equal(jobs.find(row=>row.name==="pilotResearchRetention").status,"unavailable");assert.equal(jobs.find(row=>row.name==="pilotResearchRetention").consecutiveFailures,null);assert.equal(jobs.find(row=>row.name==="platformOperationsMonitoring").status,"skipped");assert.equal(jobs.find(row=>row.name==="monitoringMaintenance").status,"not_observed");
+ const monitoring=await readMonitoring(db);assert.equal(monitoring.sources.digest,"unavailable");assert.equal(monitoring.policy.automatedChecks,false);
+});
