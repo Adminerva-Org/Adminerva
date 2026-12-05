@@ -216,3 +216,13 @@ test("operation timeline connects explicit parent spans but excludes other accou
 test("panel sizes and loaded-record lookup are available without changing read authority",()=>{
  assert.match(page,/id="pl-directory-width"/);assert.match(page,/id="pl-inspector-width"/);assert.match(viewer,/Find page instance/);assert.match(viewer,/Search loaded records only/);assert.match(css,/--pl-inspector-width/);
 });
+
+
+test("related error investigations retain signature and window on initial load",()=>{
+  const viewer=read("js/core/platform-logs.mjs"),operations=read("js/core/platform-operations.mjs");
+  assert.match(operations,/new URLSearchParams\(\{fingerprint:key,windowHours:String\(windowHours\(\)\)\}\)/);
+  assert.match(viewer,/if\(initialPattern&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
+  assert.match(viewer,/function chooseGlobal\(\)\{[\s\S]*?if\(state\.view!=="global"\)state\.fingerprint="";[\s\S]*?syncGlobalLocation\(\);/);
+  assert.match(viewer,/row\.module\+" \/ "\+row\.action/);
+  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",chooseGlobal\)/);
+});
