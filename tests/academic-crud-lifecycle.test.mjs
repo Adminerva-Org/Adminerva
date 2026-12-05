@@ -124,3 +124,86 @@ test("class restore clears current primary-teacher authority while preserving it
   assert.match(source,/status:"active",primaryTeacherUid:null/);
   assert.match(source,/previousPrimaryTeacherUid:typeof data\.primaryTeacherUid==="string"/);
 });
+
+test("atomic compatibility move preserves selective classes and earlier periods; rejects stale, conflicting or historic rows",()=>{
+  const {planCompatibilitySectionMove}=require("../functions/school-academics.js");
+  const doc=(id,row)=>({id,data:()=>row});
+  const scope={schoolId:"s1",personId:"p1",yearId:"y1",termId:"t1",programId:"pr1"};
+  const course=(id,sectionId,rosterMode="legacy",overrides={})=>doc(id,{...scope,sectionId,subjectId:id,status:"active",rosterMode,...overrides});
+  const enrollment=(id,offeringId,sectionId,overrides={})=>doc(id,{...scope,offeringId,sectionId,status:"active",revision:2,...overrides});
+  const source=enrollment("source","a","sec1"),selective=enrollment("elective","e","sec1"),old=enrollment("prior","old","sec1",{termId:"prior",status:"ended"});
+  const fixture={...scope,sourceSectionId:"sec1",sectionId:"sec2",enrollments:[source,selective,old],offerings:[course("a","sec1"),course("e","sec1","selective"),course("b","sec2","section"),course("c","sec2","selective")],expected:[{enrollmentId:"source",expectedRevision:2}]};
+  const result=planCompatibilitySectionMove(fixture);
+  assert.deepEqual(result.source.map(row=>row.id),["source"]);
+  assert.deepEqual(result.creates.map(row=>row.offering.id),["b"]);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,expected:[{enrollmentId:"source",expectedRevision:1}]}),/placement changed/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,enrollments:[source,selective,old,enrollment("historic","b","sec2",{status:"ended"})]}),/existing enrollment history/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,enrollments:[source,enrollment("wrong","a","sec1",{schoolId:"other"})]}),/ambiguous or official/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,enrollments:[source,enrollment("official","a","sec1",{registrationId:"registration"})]}),/ambiguous or official/);
+  assert.throws(()=>planCompatibilitySectionMove({...fixture,offerings:[course("a","sec1"),course("e","sec1","selective"),course("c","sec2","selective")]}),/active non-selective classes/);
+});
+test("compatibility move revalidates destination and authorization before ending any reviewed row",()=>{
+  const source=readFileSync(new URL("../functions/school-academics.js",import.meta.url),"utf8");
+  const move=source.slice(source.indexOf('if(input.action==="move_student_section_placement")'),source.indexOf('if(input.action==="enroll_student_section")'));
+  assert.match(move,/requireAdmin\(\)/);assert.match(move,/await checkWriteAuthority\(tx\)/);
+  assert.match(move,/ctx.enrollmentMode==="canonical"/);assert.match(move,/active official registration exists/i);
+  assert.ok(move.indexOf("const targetDocs=await")<move.indexOf("tx.update(doc.ref"));
+  assert.match(move,/destination classes changed after review/);assert.match(move,/tx.create\(auditRef,audit\("student_section_placement_moved"/);
+  assert.doesNotMatch(move,/tx.delete\(/);
+});
+
+test("population counts distinct placement references, not subject rows or login accounts",()=>{
+ const {summarizeSectionPopulation}=require("../functions/school-academics.js");
+ const scope={schoolId:"s",yearId:"y",termId:"t",programId:"pr"};
+ const sections=["a","b","empty"].map(id=>({...scope,id,name:id,status:"active"}));
+ const offerings=[["x","a"],["y","a"],["z","b"],["e","b","selective"]].map(([id,sectionId,rosterMode="section"])=>({...scope,id,sectionId,rosterMode,status:"active"}));
+ const row=(personId,offeringId,sectionId,extra={})=>({...scope,personId,offeringId,sectionId,status:"active",...extra});
+ const people=["p","q","unplaced"].map(id=>({id,schoolId:"s",kind:"student",status:"active"}));
+ const result=summarizeSectionPopulation({...scope,canonical:false,sections,offerings,people,relationships:[row("p","x","a"),row("p","y","a"),row("p","z","b"),row("q","x","a"),row("missing","z","b"),row("unplaced","e","b"),row("q","z","b",{schoolId:"other"})]});
+ assert.equal(result.distinctPlacedPeople,3);assert.equal(result.verifiedPlacedPeople,2);
+ assert.equal(result.activeDirectoryStudents,3);assert.equal(result.conflictingPeople,1);assert.equal(result.invalidPeople,1);assert.equal(result.invalidRows,1);
+ assert.equal(result.sections.find(x=>x.sectionId==="a").population,2);
+ assert.equal(result.sections.find(x=>x.sectionId==="empty").population,null);
+ const canonical=summarizeSectionPopulation({...scope,canonical:true,sections,offerings,people,relationships:[row("p",null,"a"),row("p",null,"a"),row("q",null,"empty")]});
+ assert.equal(canonical.distinctPlacedPeople,2);assert.equal(canonical.sections.find(x=>x.sectionId==="a").reviewCount,1);
+ assert.equal(canonical.sections.find(x=>x.sectionId==="empty").population,1);
+});
+test("section coverage is keyed by section, year and period and population requests are scope-bound",()=>{
+ const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+ assert.match(source,/host\.replaceChildren\(\);const groups=new Map\(\),teachers=teacherMap\(\)/);
+ assert.match(source,/JSON\.stringify\(\[row\.sectionId,row\.yearId,row\.termId\]\)/);
+ assert.match(source,/if\(turn!==populationRun\)return/);
+ assert.match(source,/result\.schoolId!==picker\.scope\.current\?\.schoolId/);
+});
+
+test("class workspace keeps roster controls hidden until verified and separates timetable failures",()=>{
+ const source=readFileSync(new URL("../js/school-admin/classes-scheduling.mjs",import.meta.url),"utf8");
+ assert.match(source,/staff\.replaceChildren\(\);const teacherRows=/);
+ assert.match(source,/if\(!item\|\|!roster\)\{el\("csDetail"\)\.hidden=true/);
+ assert.match(source,/Promise\.allSettled\(\[scoped\("faculty_workload"\),scopedSchedule\("admin_overview"\)\]\)/);
+ assert.match(source,/scheduleAvailable=scheduleResult\?\.schoolId===schoolId/);
+ assert.match(source,/if\(!item\|\|busy\|\|!scheduleAvailable\|\|!roster\)return/);
+ assert.match(source,/overviewReady&&scheduleAvailable\?classes\.filter/);
+});
+
+test("saved attendance retains historical students and rejects partial or changed rosters",()=>{
+ const {assertRosterForSave,savedAttendanceRows,savedRosterChanged}=require("../functions/school-attendance.js");
+ const ids=new Set(["a","b"]);
+ assert.doesNotThrow(()=>assertRosterForSave(ids,ids,{a:{},b:{}},null));
+ assert.throws(()=>assertRosterForSave(ids,ids,{a:{}},null),/incomplete/);
+ assert.throws(()=>assertRosterForSave(ids,new Set(["a","c"]),{a:{},b:{}},null),/roster changed/);
+ const day={entries:{a:{status:"absent"},b:{status:"present"}},rosterSnapshot:{a:{name:"Former student"}}};
+ const current=[{personId:"b",name:"Remaining"},{personId:"c",name:"New"}];
+ assert.equal(savedRosterChanged(day.entries,current),true);
+ assert.deepEqual(savedAttendanceRows(day,current).map(row=>row.personId),["a","b"]);
+ assert.throws(()=>assertRosterForSave(new Set(["b","c"]),new Set(["b","c"]),{b:{},c:{}},day),/Historical attendance is preserved/);
+});
+test("attendance loads before editing and binds saves to the verified date and school context",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8"),server=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ assert.match(ui,/setBusy\(false\);await loadAttendance\(\{discard:true\}\)/);
+ assert.match(ui,/loadedAttendance\.date!==el\("advisoryAttendanceDate"\)\.value/);
+ assert.match(ui,/const date=loadedAttendance\.date,entries=loadedAttendance\.students\.map/);
+ assert.match(server,/const latest=await roster\(tx\)/);
+ assert.match(server,/Your school attendance authority changed/);
+ assert.match(server,/rosterBasis:data\?"saved_entries":"current_active_placement"/);
+});

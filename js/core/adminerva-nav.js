@@ -81,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=2295e29c12ed");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=b05735b88dba");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -166,6 +166,20 @@ document.addEventListener("DOMContentLoaded", () => {
       #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:1}
       #adminerva-nav .av-workspace-quicklinks{display:none!important}
       #adminerva-nav .av-active-workspace{text-decoration:none}
+      #adminerva-nav .av-account-trigger{display:flex;align-items:center;justify-content:center;gap:.25rem;min-height:44px;padding:.35rem .55rem;font-size:.8rem;white-space:nowrap}
+      #adminerva-nav .av-account-menu{flex:none;min-width:0}
+      #adminerva-nav .av-account-panel{width:min(18rem,calc(100vw - 1rem));max-height:calc(100dvh - 5rem);overflow-y:auto;overscroll-behavior:contain}
+      #adminerva-nav #av-account-controls .av-account-panel #userEmailDisplay{display:block!important;width:auto;max-width:none!important;white-space:normal;overflow-wrap:anywhere;overflow:visible;font-size:.875rem}
+      #adminerva-nav #av-account-controls .av-account-panel .av-nav-role{display:block!important;white-space:normal;overflow-wrap:anywhere}
+      #adminerva-nav .av-account-action{min-height:44px;display:flex;align-items:center;white-space:normal}
+      #adminerva-nav .av-account-action:focus-visible{outline:2px solid #22d3ee;outline-offset:-2px}
+      @media(max-width:360px){
+        #adminerva-nav .av-nav-top{gap:.2rem!important;padding-inline:.35rem!important}
+        #adminerva-nav .av-nav-brand{gap:.25rem!important}
+        #adminerva-nav .av-module-label{padding-inline:.35rem!important}
+        #adminerva-nav .av-nav-tools{gap:.2rem!important}
+        #adminerva-nav .av-account-trigger{padding-inline:.35rem;font-size:.75rem}
+      }
       #adminerva-nav details[open]>.av-nav-chevron{transform:rotate(180deg)}
       #adminerva-nav .av-nav-chevron{transition:transform .12s ease}
       @media(min-width:1500px){
@@ -216,20 +230,23 @@ document.addEventListener("DOMContentLoaded", () => {
           <div id="av-account-controls" class="av-nav-tools flex items-center gap-2">
             <button type="button" title="Report Issue" aria-label="Help and updates" class="min-h-10 min-w-10 rounded-lg border border-slate-600 text-base font-bold hover:bg-slate-800" onclick="const m=document.getElementById('bug-modal');if(m){m.hidden=false;m.classList.remove('hidden')}">?</button>
             <a href="${isStudent ? studentSettingsRoute : "settings.html"}" title="Account settings" aria-label="Account settings" class="min-h-10 min-w-10 flex items-center justify-center rounded-lg border border-slate-600 hover:bg-slate-800"><span aria-hidden="true">⚙</span></a>
-            <div class="flex flex-col items-end border-l border-slate-600 pl-3 min-w-0">
-              <button type="button" id="signOutBtn" class="min-h-6 text-[11px] sm:text-xs text-slate-200 hover:text-white font-bold">Sign out</button>
-              <details class="av-account-menu relative">
-                <summary class="list-none cursor-pointer text-right rounded px-1 py-0.5 hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label="Account menu">
-                  <span id="userEmailDisplay" class="block text-[10px] text-slate-400 truncate max-w-[150px]"></span>
-                  <span class="av-nav-role block text-[10px] text-cyan-300">${roleLabel} ▾</span>
-                </summary>
-                <div class="av-nav-menu-panel absolute right-0 top-full mt-2 w-56 z-[120] rounded-xl bg-slate-900 border border-slate-600 shadow-2xl p-2 text-left">
-                  <a href="issues.html" class="block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
-                  <a href="wiki.html#privacy" class="block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Privacy</a>
-                  <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
+            <details class="av-account-menu relative">
+              <summary class="av-account-trigger list-none cursor-pointer rounded-lg border border-slate-600 text-cyan-100 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label="Account menu">
+                <span>Account</span><span aria-hidden="true">▾</span>
+              </summary>
+              <div class="av-nav-menu-panel av-account-panel absolute right-0 top-full mt-2 z-[120] rounded-xl bg-slate-900 border border-slate-600 shadow-2xl p-2 text-left">
+                <div class="av-account-identity px-3 py-2 border-b border-slate-700 mb-2">
+                  <span class="block text-xs text-slate-400">Signed in as</span>
+                  <span id="userEmailDisplay" class="block text-sm font-semibold text-slate-100"></span>
+                  <span class="av-nav-role block text-xs text-cyan-300">${escapeHTML(roleLabel)}</span>
                 </div>
-              </details>
-            </div>
+                <a href="login.html?switch=1" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
+                <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
+                <a href="issues.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
+                <a href="wiki.html#privacy" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Privacy</a>
+                <button type="button" id="signOutBtn" class="av-account-action w-full text-left rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800 border-t border-slate-700">Sign out</button>
+              </div>
+            </details>
           </div>
         </div>
         <div id="av-mobile-nav" class="xl:hidden border-t border-slate-700"></div>
@@ -367,7 +384,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261124-account-diagnostics-1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=2295e29c12ed")
+  import("./account-context-switcher.mjs?v=b05735b88dba")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };

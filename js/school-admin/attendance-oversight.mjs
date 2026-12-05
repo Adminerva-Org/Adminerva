@@ -6,7 +6,7 @@ const functions=getFunctions(app,"asia-southeast1"),
   el=id=>document.getElementById(id),
   api=httpsCallable(functions,"schoolAttendance"),
   profileApi=httpsCallable(functions,"schoolProfile");
-let picker=null,rows=[],busy=false,epoch=0,dateTouched=false;
+let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0;
 function localDate(){const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);return local.toISOString().slice(0,10);}
 function dateInTimeZone(timeZone){
   const parts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"})
@@ -41,17 +41,18 @@ async function initializeSchoolDate(){
  el("attendanceTimezone").textContent="School timezone unavailable · using this device's local date.";
 }
 function counts(){
- const submitted=rows.filter(row=>row.submitted).length;
+ const submitted=rows.filter(row=>dayLabel(row)==="Complete").length;
  return {sections:rows.length,submitted,missing:rows.length-submitted,
   concern:rows.reduce((sum,row)=>sum+Number(row.counts?.absent||0)+Number(row.counts?.late||0),0)};
 }
 function renderSummary(){
  const c=counts();
- el("attendanceSectionCount").textContent=c.sections.toLocaleString();
- el("attendanceSubmittedCount").textContent=c.submitted.toLocaleString();
- el("attendanceMissingCount").textContent=c.missing.toLocaleString();
- el("attendanceConcernCount").textContent=c.concern.toLocaleString();
+ el("attendanceSectionCount").textContent=loadedDate?c.sections.toLocaleString():"—";
+ el("attendanceSubmittedCount").textContent=loadedDate?c.submitted.toLocaleString():"—";
+ el("attendanceMissingCount").textContent=loadedDate?c.missing.toLocaleString():"—";
+ el("attendanceConcernCount").textContent=loadedDate&&!rows.some(row=>row.dataUnavailable)?c.concern.toLocaleString():"—";
 }
+function dayLabel(row){return row.dataUnavailable?"Unavailable":!row.submitted?(row.assignmentConflict?"Adviser review":"Missing"):Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
 function renderTable(){
  const body=el("attendanceTable"),cards=el("attendanceCards"),empty=el("attendanceEmpty"),q=el("attendanceSearch").value.trim().toLocaleLowerCase();
  body.replaceChildren();cards?.replaceChildren();
@@ -60,50 +61,52 @@ function renderTable(){
  for(const row of visible){
   const tr=make("tr","border-b border-slate-100 align-middle");
   tr.append(make("td","px-4 py-3 font-semibold",row.sectionName+" · "+row.yearName),
-    make("td","px-4 py-3",row.teacherName));
+    make("td","px-4 py-3",row.teacherName+(row.historicalOnly?" · Historical":"")));
   const status=make("td","px-4 py-3");
-  status.append(make("span","rounded-full px-2 py-1 text-xs font-bold "+(row.submitted?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800"),
-    row.submitted?"Submitted · rev "+row.revision:"Missing"));
+  status.append(make("span","rounded-full px-2 py-1 text-xs font-bold "+(dayLabel(row)==="Complete"?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800"),
+    dayLabel(row)+(row.submitted?" · rev "+row.revision:"")));
   tr.append(status);
   for(const key of ["present","late","absent","excused","unmarked"])
-   tr.append(make("td","px-4 py-3 text-center "+(key==="absent"&&Number(row.counts?.[key])>0?"font-extrabold text-rose-700":key==="late"&&Number(row.counts?.[key])>0?"font-bold text-amber-700":"text-slate-600"),row.submitted?Number(row.counts?.[key]||0).toLocaleString():"—"));
+   tr.append(make("td","px-4 py-3 text-center "+(key==="absent"&&Number(row.counts?.[key])>0?"font-extrabold text-rose-700":key==="late"&&Number(row.counts?.[key])>0?"font-bold text-amber-700":"text-slate-600"),row.submitted&&!row.dataUnavailable?Number(row.counts?.[key]||0).toLocaleString():"—"));
   const action=make("td","px-4 py-3");
-  if(row.submitted){
+  if(row.submitted&&!row.dataUnavailable){
    const button=make("button","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Review");
    button.type="button";button.addEventListener("click",()=>void openDetail(row));action.append(button);
-  }else action.append(make("span","text-xs text-slate-400","Awaiting adviser"));
+  }else action.append(make("span","text-xs text-slate-400",row.dataUnavailable?"Record needs review":row.assignmentConflict?"Review adviser assignment":"Awaiting adviser"));
   tr.append(action);body.append(tr);
 
   if(cards){
    const card=make("article","rounded-xl border border-slate-200 bg-white p-4");
    const top=make("div","flex items-start justify-between gap-3"),info=make("div","min-w-0");
-   info.append(make("h3","font-extrabold text-slate-900",row.sectionName),make("p","text-xs text-slate-500 mt-1",row.teacherName+" · "+row.yearName));
-   const badge=make("span","shrink-0 rounded-full px-2 py-1 text-[11px] font-bold "+(row.submitted?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800"),row.submitted?"Submitted":"Missing");
+   info.append(make("h3","font-extrabold text-slate-900",row.sectionName),make("p","text-xs text-slate-500 mt-1",row.teacherName+" · "+row.yearName+(row.historicalOnly?" · Historical":"")));
+   const badge=make("span","shrink-0 rounded-full px-2 py-1 text-[11px] font-bold "+(dayLabel(row)==="Complete"?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-800"),dayLabel(row));
    top.append(info,badge);card.append(top);
    const metrics=make("div","grid grid-cols-5 gap-1 mt-3 text-center");
    for(const [key,label] of [["present","P"],["late","L"],["absent","A"],["excused","E"],["unmarked","—"]]){
-    const box=make("div","rounded-lg bg-slate-50 px-1.5 py-2"),value=make("strong","block text-base",row.submitted?Number(row.counts?.[key]||0).toLocaleString():"—");
+    const box=make("div","rounded-lg bg-slate-50 px-1.5 py-2"),value=make("strong","block text-base",row.submitted&&!row.dataUnavailable?Number(row.counts?.[key]||0).toLocaleString():"—");
     if(key==="absent"&&Number(row.counts?.[key])>0)value.className+=" text-rose-700";
     if(key==="late"&&Number(row.counts?.[key])>0)value.className+=" text-amber-700";
     box.append(make("span","block text-[10px] font-bold uppercase text-slate-500",label),value);metrics.append(box);
    }
    card.append(metrics);
-   if(row.submitted){
+   if(row.submitted&&!row.dataUnavailable){
     const review=make("button","mt-3 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-bold","Review saved roster");
     review.type="button";review.addEventListener("click",()=>void openDetail(row));card.append(review);
-   }else card.append(make("p","mt-3 text-xs font-bold text-amber-700","Awaiting adviser submission"));
+   }else card.append(make("p","mt-3 text-xs font-bold text-amber-700",row.dataUnavailable?"Record needs review":row.assignmentConflict?"Review adviser assignment":"Awaiting adviser submission"));
    cards.append(card);
   }
  }
 }
 async function openDetail(row){
- if(busy||!row.submitted)return;
- const dialog=el("attendanceDetailDialog"),host=el("attendanceDetailRows");
+ if(busy||!row.submitted||row.dataUnavailable||!loadedDate||loadedDate!==el("attendanceDate").value)return;
+ const dialog=el("attendanceDetailDialog"),host=el("attendanceDetailRows"),run=++detailRun,date=loadedDate;
  host.replaceChildren();el("attendanceDetailTitle").textContent=row.sectionName;
- el("attendanceDetailMeta").textContent=row.teacherName+" · "+row.yearName+" · "+el("attendanceDate").value;
+ el("attendanceDetailMeta").textContent=row.teacherName+" · "+row.yearName+" · "+loadedDate;
  el("attendanceDetailStatus").textContent="Loading exact saved roster…";dialog.showModal();
  try{
-  const result=await scoped("section_day",{sectionId:row.sectionId,yearId:row.yearId,date:el("attendanceDate").value});
+  const result=await scoped("section_day",{sectionId:row.sectionId,yearId:row.yearId,date});
+  if(run!==detailRun||!dialog.open||loadedDate!==date)return;
+  if(result.schoolId!==picker.scope.current?.schoolId||result.sectionId!==row.sectionId||result.yearId!==row.yearId||result.date!==date||!Array.isArray(result.students))throw Error("Saved attendance scope could not be verified.");
   el("attendanceDetailStatus").textContent="Revision "+result.revision+" · read-only School Admin oversight";
   for(const student of result.students||[]){
    const item=make("div","grid sm:grid-cols-[minmax(0,1fr)_120px] gap-2 rounded-xl border border-slate-200 p-3");
@@ -115,22 +118,23 @@ async function openDetail(row){
    item.append(info,state);host.append(item);
   }
   if(!host.children.length)host.append(make("p","text-sm text-slate-500","No students are in this attendance roster."));
- }catch(error){el("attendanceDetailStatus").textContent=error?.message||"Attendance detail could not load.";}
+ }catch(error){if(run===detailRun&&dialog.open)el("attendanceDetailStatus").textContent=error?.message||"Attendance detail could not load.";}
 }
 async function load(){
  if(!picker?.scope.current||busy)return;const turn=++epoch,date=el("attendanceDate").value;if(!date)return;
- busy=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
+ loadedDate=null;rows=[];renderSummary();renderTable();busy=true;el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
  try{
   const result=await scoped("admin_overview",{date});if(turn!==epoch)return;
-  rows=result.sections||[];renderSummary();renderTable();
+  if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||!Array.isArray(result.sections))throw Error("Attendance scope changed. Reload the selected day.");
+  loadedDate=date;rows=result.sections||[];renderSummary();renderTable();
   const c=counts();say(c.sections?
-   c.submitted+" of "+c.sections+" advisory section"+(c.sections===1?"":"s")+" submitted attendance for "+date+".":
+   c.submitted+" of "+c.sections+" advisory section"+(c.sections===1?"":"s")+" completed attendance for "+date+".":
    "No active advisory sections apply to this date.");
  }catch(error){if(turn===epoch){rows=[];renderSummary();renderTable();say(error?.message||"Attendance oversight could not load.",true);}}
- finally{if(turn===epoch){busy=false;el("attendanceRefresh").disabled=false;}}
+ finally{if(turn===epoch){busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;}}
 }
 el("attendanceDate").value=localDate();
-el("attendanceDate").addEventListener("change",()=>{dateTouched=true;});
+el("attendanceDate").addEventListener("change",()=>{dateTouched=true;void load();});
 el("attendanceRefresh").addEventListener("click",()=>void load());
 el("attendanceSearch").addEventListener("input",renderTable);
 el("attendanceDetailClose").addEventListener("click",()=>el("attendanceDetailDialog").close());
@@ -139,7 +143,7 @@ picker=createTenantSchoolPicker({
  host:el("attendanceSchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
   if(busy)throw Error("Finish the attendance refresh before switching schools.");
-  ++epoch;rows=[];dateTouched=false;renderSummary();renderTable();
+  ++epoch;++detailRun;el("attendanceDetailDialog").close();rows=[];loadedDate=null;dateTouched=false;renderSummary();renderTable();
   el("attendanceTimezone").textContent="Loading school timezone…";
  },
  onReady:scope=>{

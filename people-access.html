@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="css/v4-people-ux.css?v=4.0.0">
   
   <script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="css/adminerva-ui.css?v=2295e29c12ed">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=b05735b88dba">
   <style>
     .pa-shell{max-width:1060px;margin:0 auto;padding:1rem}
     .pa-header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.25rem}
@@ -67,7 +67,7 @@
         <p class="pa-muted" style="margin-top:.65rem">Use People &amp; Access for identity corrections, staff records, access suspension/recovery and legacy invitation exceptions.</p>
       </section>
       <div class="pa-cards">
-        <div class="pa-card"><span class="pa-muted">People</span><span class="pa-count" id="pa-people-count">—</span></div>
+        <div class="pa-card"><span class="pa-muted">Directory records (all states)</span><span class="pa-count" id="pa-people-count">—</span></div>
         <a id="pa-enrollment-summary-link" class="pa-card" href="people-access.html#classes" style="display:block;text-decoration:none;color:inherit"><span class="pa-muted">Student enrollment relationships</span><span class="pa-count" id="pa-enroll-count">—</span><span id="pa-enrollment-summary-action" class="pa-muted" style="color:#1d4ed8;font-weight:750">Manage enrollment relationships →</span></a>
         <div class="pa-card"><span class="pa-muted">Staff assignments</span><span class="pa-count" id="pa-staff-count">—</span></div>
         <div class="pa-card"><span class="pa-muted">Invitations (all states)</span><span class="pa-count" id="pa-invite-count">—</span></div>
@@ -87,6 +87,7 @@
           <div class="pa-card"><span class="pa-muted">Review items</span><span class="pa-count" id="pa-reconcile-review">—</span></div>
           <div class="pa-card"><span class="pa-muted">Total unresolved</span><span class="pa-count" id="pa-reconcile-total">—</span></div>
         </div>
+        <p id="pa-reconcile-coverage" class="pa-muted" role="status" aria-live="polite"></p>
         <div id="pa-reconcile-results" role="list" aria-live="polite"></div>
         <p id="pa-reconcile-status" class="pa-muted" role="status" aria-live="polite">Loading school relationship checks…</p>
       </section>
@@ -179,6 +180,7 @@
               <label>Academic year<select class="pa-field" name="yearId" required></select></label>
               <label>Academic period<select class="pa-field" name="termId" required></select></label>
               <label>Section<select class="pa-field" name="sectionId" required></select></label>
+              <label id="pa-detail-placement-reason-wrap" hidden>Reason for section move<input name="moveReason" class="pa-field" minlength="12" maxlength="140" placeholder="Explain the placement change"></label>
               <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
               <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
               <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
@@ -191,6 +193,7 @@
             <a id="pa-person-detail-enrollment-action" class="pa-action" href="school-enrollment.html" style="display:none;align-items:center;text-decoration:none;background:#0f766e">Enrollment &amp; Registration</a>
             <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
           </div>
+          <p id="pa-person-detail-account-readiness" class="pa-muted" role="status" style="margin-top:.75rem">Account readiness unavailable.</p>
           <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Student account recovery</h3>
             <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
@@ -488,12 +491,12 @@
     </section>
   </section>
 </main>
-<script defer src="js/core/release-footer.js?v=2295e29c12ed"></script>
-<script src="js/core/adminerva-loader.js?v=2295e29c12ed"></script>
-<script defer src="js/core/adminerva-nav.js?v=2295e29c12ed"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=2295e29c12ed"></script>
+<script defer src="js/core/release-footer.js?v=b05735b88dba"></script>
+<script src="js/core/adminerva-loader.js?v=b05735b88dba"></script>
+<script defer src="js/core/adminerva-nav.js?v=b05735b88dba"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=b05735b88dba"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=2295e29c12ed"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=b05735b88dba"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261121-admin-flow1"></script>
 </body>
 </html>

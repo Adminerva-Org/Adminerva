@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Settings &amp; profile · Adminerva</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=2295e29c12ed">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=b05735b88dba">
 </head>
 <body id="pageBody" data-settings-surface="student" class="hidden av-settings-body min-h-screen text-slate-900 flex flex-col">
 <div id="adminerva-nav" data-module="student" data-page="school-student-settings"></div>
@@ -66,6 +66,12 @@
           <div><span>Signed-in email</span><strong id="studentSettingsAccountEmail">—</strong></div>
           <div><span>Sign-in methods</span><strong id="studentSettingsProviders">—</strong></div>
         </dl>
+        <form id="studentPasswordSetup" hidden class="av-settings-card mt-4 space-y-3">
+          <h3 class="font-bold">Add an Adminerva password</h3><p class="text-sm">Keep your existing account and school records. Confirm your existing provider before adding a password.</p>
+          <label class="block text-sm font-semibold">New password<input id="studentNewPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <label class="block text-sm font-semibold">Confirm password<input id="studentConfirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required class="block mt-1 w-full rounded-lg border border-slate-300 p-3"></label>
+          <button type="submit" class="av-primary-button">Confirm and add password</button>
+        </form><p id="studentPasswordStatus" role="status" class="text-sm mt-3"></p>
       </section>
 
       <section id="connected-services" class="av-settings-panel">
@@ -104,11 +110,11 @@
   </div>
 </main>
 
-<script defer src="js/core/release-footer.js?v=2295e29c12ed"></script>
-<script src="js/core/adminerva-loader.js?v=2295e29c12ed"></script>
-<script src="js/core/adminerva-nav.js?v=2295e29c12ed"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=2295e29c12ed"></script>
-<script type="module" src="js/student/school-student-settings.mjs?v=2295e29c12ed"></script>
-<script type="module" src="js/settings/account-preferences.mjs?v=2295e29c12ed"></script>
+<script defer src="js/core/release-footer.js?v=b05735b88dba"></script>
+<script src="js/core/adminerva-loader.js?v=b05735b88dba"></script>
+<script src="js/core/adminerva-nav.js?v=b05735b88dba"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=b05735b88dba"></script>
+<script type="module" src="js/student/school-student-settings.mjs?v=b05735b88dba"></script>
+<script type="module" src="js/settings/account-preferences.mjs?v=b05735b88dba"></script>
 </body>
 </html>
