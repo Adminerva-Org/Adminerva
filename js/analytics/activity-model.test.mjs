@@ -38,3 +38,13 @@ test("unverified email and simulated roles never authorize staff monitoring", ()
   assert.equal(staffRole({email:"BABAYNIKE2013@gmail.com", emailVerified:true}), "admin");
   assert.equal(staffRole({email:"josephsixson@mcstayuman.edu.ph", emailVerified:true}), "teacher");
 });
+
+
+test("optional activity collector does not convert failed writes into consent changes",async()=>{
+ const {readFileSync}=await import("node:fs");const source=readFileSync(new URL("./activity-client.mjs",import.meta.url),"utf8");
+ assert.doesNotMatch(source,/profile\.enabled\s*=\s*false/);
+ assert.match(source,/collectionPaused=true;seconds=0/);
+ assert.match(source,/generation!==epoch\|\|turn!==preferenceTurn/);
+ assert.match(source,/getDocFromServer\(doc\(db,"activity_preferences",user\.uid\)\)/);
+ assert.match(source,/if\(profile\?\.enabled===true&&!collectionPaused&&!preferenceSaving/);
+});
