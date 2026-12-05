@@ -36,23 +36,31 @@ function renderInsights(data){
 function renderJobs(data){
  const jobs=$("opc-jobs");jobs.replaceChildren();
  if(!available("jobs")){empty(jobs,"Scheduled job receipts unavailable. No execution verdict can be inferred.");return;}
- for(const row of data.jobs||[]){const el=node("article","","opc-item");el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures||0)+" consecutive observed failures"));if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
+ for(const row of data.jobs||[]){const el=node("article","","opc-item");
+ if(row.status==="unavailable"||row.status==="not_observed"){
+   el.append(node("strong",row.name+" · "+(row.status==="unavailable"?"receipt unavailable":"not observed")),node("p","No execution verdict. Expected interval "+row.expectedIntervalMinutes+" min."));jobs.append(el);continue;
+ }
+ el.append(node("strong",row.name+" · "+row.status),node("p","Started "+when(row.startedAt)+" · finished "+when(row.finishedAt)+" · "+(row.durationMs==null?"—":row.durationMs+" ms")+(row.stale?" · stale receipt":"")+(row.prolonged?" · prolonged run":"")+" · "+(row.consecutiveFailures||0)+" consecutive observed failures"));if(row.history?.length){const details=node("details");details.append(node("summary","Recent runs"));for(const run of row.history)details.append(node("p",when(run.finishedAt)+" · "+run.status+" · "+run.durationMs+" ms"));el.append(details);}jobs.append(el);}
  if(!jobs.childElementCount)empty(jobs,"No job monitoring response.");
 }
 function renderMonitoring(m){
  const host=$("opc-monitoring");host.replaceChildren();
  if(!m){policyRevision=null;for(const id of ["opc-checks","opc-auto","opc-digest"]){$(id).checked=false;$(id).indeterminate=true;}empty(host,"Monitoring configuration unavailable.");return;}
- const p=m.policy;policyRevision=p.revision;
- for(const id of ["opc-checks","opc-auto","opc-digest"])$(id).indeterminate=false;
- $("opc-checks").checked=p.automatedChecks;$("opc-auto").checked=p.automaticIncidents;$("opc-digest").checked=p.dailyDigest;
+ const p=m.policy;policyRevision=p?.revision??null;
+ for(const id of ["opc-checks","opc-auto","opc-digest"])$(id).indeterminate=!p;
+ $("opc-checks").checked=p?.automatedChecks===true;$("opc-auto").checked=p?.automaticIncidents===true;$("opc-digest").checked=p?.dailyDigest===true;
  const add=(title,detail)=>{const el=node("article","","opc-item");el.append(node("strong",title),node("p",detail));host.append(el);};
- const latest=m.latest;add("Last scheduled scan",latest?latest.status+" · "+when(latest.finishedAt)+(p.automatedChecks&&Date.now()-latest.finishedAt>2*3600000?" · stale scan":""):"Not observed");
+ add("Scheduled scan policy",!p?"Unavailable; settings locked.":p.automatedChecks?"Enabled — execution requires a recorded receipt.":"Disabled — scheduled invocations may be recorded as skipped.");
+ const latest=m.latest;add("Last scheduled scan",m.sources?.latest==="unavailable"?"Receipt unavailable":latest?latest.status+" · "+when(latest.finishedAt)+(p?.automatedChecks&&Date.now()-latest.finishedAt>(p.staleAfterMinutes||120)*60000?" · stale scan":"")+(p&&latest.policyRevision!==p.revision?" · previous policy revision":""):"Not observed");
+ if(m.sources?.digest==="unavailable")add("Daily digest","Receipt unavailable.");
+ else if(!m.digest)add("Daily digest",p?.dailyDigest?"Not observed":"No digest recorded.");
+
  for(const [title,report] of [["Latest scan",latest],["Daily digest",m.digest]])if(report?.insights){
  const s=report.insights.summary,q=report.insights.collection.quotaCoverage;
  add(title+(report.day?" · "+report.day:""),s.recurringPatterns+" recurring patterns · "+s.anomalies+" anomaly leads · "+s.releaseLeads+" emitter-build leads · "+report.incidentsCreatedOrReopened+" incidents opened/reopened");
  if(q)add("Collection limits · "+q.day+" UTC",q.totalCapReached+" total-limit / "+q.normalCapReached+" normal-limit accounts; "+q.accountsWithCounters+" counters present / "+q.accountsSampled+" sampled / "+q.observedAccounts+" observed accounts.");
  if(title==="Latest scan"){const deploy=report.deployments;add("Deployment evidence",deploy?.state==="observed"?"Successful mainline GitHub workflow records; completion is an approximate boundary.":"Deployment evidence unavailable.");for(const row of report.deploymentLeads||[]){const el=node("article","","opc-item"),a=node("a",row.kind+" · "+row.sha.slice(0,12));a.href="https://github.com/Adminerva-Org/Adminerva/actions/runs/"+encodeURIComponent(row.runId);a.target="_blank";a.rel="noopener noreferrer";el.append(a,node("p",when(row.completedAt)+" · "+row.state+" · "+row.beforeSample+" before / "+row.afterSample+" after"+(row.beforeRate==null?"":" · "+(row.beforeRate*100).toFixed(1)+"% → "+(row.afterRate*100).toFixed(1)+"%")));host.append(el);}}
- for(const row of report.jobs||[])if(row.status==="failed"||row.stale||row.prolonged)add("Job attention",row.name+" · "+row.status+" · "+row.consecutiveFailures+" consecutive observed failures");
+ for(const row of report.jobs||[])if(row.status==="failed"||row.status==="unavailable"||row.stale||row.prolonged)add("Job attention",row.name+" · "+row.status+(row.consecutiveFailures==null?"":" · "+row.consecutiveFailures+" consecutive observed failures"));
  }
 }
 function render(data){
