@@ -8,6 +8,7 @@ import re
 import shutil
 import xml.etree.ElementTree as ET
 import zipfile
+from urllib.parse import unquote
 from pathlib import Path
 
 F="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -59,18 +60,43 @@ def prepare(project,mode):
     ET.ElementTree(package).write(root/"AppxManifest.xml",encoding="utf-8",xml_declaration=True)
     return root
 
+def archive_parts(z):
+    """OPC ZIP part names may encode spaces or other URI characters.
+    Decode once; reject aliases, traversal and malformed paths rather than
+    accepting an ambiguous payload. Retain the original ZIP member name.
+    """
+    result={}
+    folded=set()
+    for raw in z.namelist():
+        if raw.endswith("/"):
+            continue
+        if re.search(r"%(?![0-9a-fA-F]{2})",raw):
+            raise ValueError("Malformed package part encoding")
+        # Separators must be literal, not hidden inside URI escapes.
+        if re.search(r"%2f|%5c|%00",raw,re.I):
+            raise ValueError("Encoded package path separator")
+        name=unquote(raw,errors="strict").replace("\\","/")
+        if not name or any(part in ("",".","..") for part in name.split("/")) or ":" in name or any(ord(c)<32 for c in name):
+            raise ValueError("Unsafe package part path")
+        if name.casefold() in folded:
+            raise ValueError("Duplicate package part")
+        folded.add(name.casefold())
+        result[name]=raw
+    return result
+
 def verify(project,package,mode):
     name,publisher,display=identities(mode)
     version=json.loads((project/"package.json").read_text(encoding="utf-8"))["version"]+".0"
     with zipfile.ZipFile(package) as z:
-        root=ET.fromstring(z.read("AppxManifest.xml"))
+        names=archive_parts(z)
+        root=ET.fromstring(z.read(names["AppxManifest.xml"]))
         identity=root.find(q(F,"Identity"))
         assert identity.attrib=={"Name":name,"Publisher":publisher,"Version":version,"ProcessorArchitecture":"x64"}
         assert root.find(q(F,"Properties")).find(q(F,"PublisherDisplayName")).text==display
         assert [e.attrib["Name"] for e in root.find(q(F,"Capabilities"))]==["runFullTrust"]
         apps=root.find(q(F,"Applications"))
         assert len(apps)==1 and apps[0].attrib["EntryPoint"]=="Windows.FullTrustApplication"
-        names=set(z.namelist())
+        assert apps[0].attrib["Executable"]=="Adminerva Desktop School Pilot.exe"
         for required in ("AppxBlockMap.xml","Adminerva Desktop School Pilot.exe","resources/app.asar","StoreAssets/StoreLogo.png","StoreAssets/Square44x44Logo.png","StoreAssets/Square150x150Logo.png"):
             assert required in names, required
         assert "AppxSignature.p7x" not in names, "Unexpected signature in Store upload package"
