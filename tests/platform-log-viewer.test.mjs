@@ -102,7 +102,7 @@ test("wide-screen compact workspace retains canonical log controls and responsiv
   assert.match(css,/\.pl-analysis-drawer>summary/);
   assert.match(css,/\.pl-filter-bar\{display:flex;flex-direction:column/);
   assert.match(page,/css\/platform-logs\.css\?v=20261126-trace-6/);
-  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261202-operations-1/);
+  assert.match(page,/js\/core\/platform-logs\.mjs\?v=20261205-related-logs/);
   assert.doesNotMatch(viewer,/setDoc|updateDoc|deleteDoc/);
 });
 
@@ -215,4 +215,21 @@ test("operation timeline connects explicit parent spans but excludes other accou
 
 test("panel sizes and loaded-record lookup are available without changing read authority",()=>{
  assert.match(page,/id="pl-directory-width"/);assert.match(page,/id="pl-inspector-width"/);assert.match(viewer,/Find page instance/);assert.match(viewer,/Search loaded records only/);assert.match(css,/--pl-inspector-width/);
+});
+
+
+test("related error investigations retain signature and window on initial load",()=>{
+  const viewer=read("js/core/platform-logs.mjs"),operations=read("js/core/platform-operations.mjs");
+  assert.match(operations,/new URLSearchParams\(\{fingerprint:key,windowHours:String\(windowHours\(\)\)\}\)/);
+  assert.match(viewer,/if\(initialPattern&&\["24","168","720","1440"\]\.includes\(requestedWindow\)\)\$\("pl-window"\)\.value=requestedWindow/);
+  assert.match(viewer,/function chooseGlobal\(\)\{[\s\S]*?if\(state\.view!=="global"\)state\.fingerprint="";[\s\S]*?syncGlobalLocation\(\);/);
+  assert.match(viewer,/row\.module\+" \/ "\+row\.action/);
+  assert.match(viewer,/\$\("pl-load-recent"\)\.addEventListener\("click",chooseGlobal\)/);
+});
+
+
+test("monitoring and verified analytics keep independent sources and refresh assigned offerings",()=>{
+ const admin=read("js/analytics/admin-analytics.mjs"),teacher=read("js/analytics/teacher-v4-analytics.mjs");
+ assert.match(admin,/async function refreshDirectory\(\)/);assert.match(admin,/getDocs\(collection\(db,"staff_access"\)\)\.catch\(\(\)=>null\)/);assert.match(admin,/missing\.push\("instructor directory"\)/);
+ assert.match(teacher,/const turn=\+\+scopeRequest,school=picker\.scope\.current\.schoolId;/);assert.match(teacher,/refresh\.addEventListener\("click",\(\)=>\{if\(loadingScope\|\|loadingClass\)return;void loadScope\(\);\}/);
 });
