@@ -421,3 +421,19 @@ test('navigation sign-out clears cached connection credentials before Firebase s
   assert.deepEqual(calls, ['clear', 'signout']);
   assert.equal(view.window.location.href, 'login.html');
 });
+test('account menu remains discoverable independently of email and role visibility',()=>{
+  for(const [module,role] of [['admin','schooladmin'],['system','platformowner'],['lesson','teacher'],['student','student']]){
+    const {root}=mount(module,'overview',role);
+    const summary=root.innerHTML.match(/<summary class="av-account-trigger[^>]*>[\s\S]*?<\/summary>/)?.[0];
+    assert.ok(summary);
+    assert.match(summary,/<span>Account<\/span>/);
+    assert.doesNotMatch(summary,/userEmailDisplay|av-nav-role/);
+    assert.match(root.innerHTML,/href="login\.html\?switch=1"[^>]*>Switch account<\/a>/);
+    assert.match(root.innerHTML,/class="av-nav-menu-panel av-account-panel[\s\S]*?id="signOutBtn"/);
+    assert.equal((root.innerHTML.match(/id="signOutBtn"/g)||[]).length,1);
+  }
+  assert.match(source,/\.av-account-trigger\{display:flex[^}]*min-height:44px/);
+  assert.match(source,/\.av-account-panel #userEmailDisplay\{display:block!important/);
+  assert.match(source,/\.av-account-panel \.av-nav-role\{display:block!important/);
+  assert.match(source,/mountAccountContextSwitcher\(root\)/);
+});

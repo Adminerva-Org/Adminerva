@@ -1,6 +1,6 @@
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261121-registrar1";
+import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261204-admin-routes1";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -195,7 +195,7 @@ async function checkAccess(user){
      !(access.schoolAdmin||access.schoolRegistrar||admittedRole==="admin"||platformSchoolView)){
     replacePage(roleHome(actualRole));return;
   }
-  if(/\/(school-admin|school-pilot|people-access|school-analytics|school-data-controls|school-cutover-readiness|school-onboarding-readiness|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure)\.html$/.test(currentPath)&&
+  if(/\/(school-admin|school-pilot|people-access|school-classes|school-profile|school-attendance|school-analytics|school-data-controls|school-cutover-readiness|school-onboarding-readiness|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure)\.html$/.test(currentPath)&&
      !(access.schoolAdmin||admittedRole==="admin"||platformSchoolView)){
     replacePage(roleHome(actualRole));return;
   }
@@ -211,7 +211,7 @@ async function checkAccess(user){
     replacePage(roleHome(actualRole));return;
   }
   if(actualRole==="schooladmin"&&!access.platformAdmin&&!access.schoolTeacher&&
-     !/\/(teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
+     !/\/(teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-admin.html");return;
   }
   if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&
@@ -247,6 +247,7 @@ async function checkAccess(user){
     const allowed=new Set([
       "teacher-home.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
       "people-access.html","school-enrollment.html","school-admin.html","school-pilot.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html","future-workspace.html",
+      ...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[]),
       "reclaim-inbox.html","learning-follow-up.html","teacher-analytics.html","practice-analytics.html",
       "assessment-studio.html","submissions.html","gradebook.html","repofetch.html","repobank.html",
       "grading.html","activity-grader.html","group-inspector.html","contribution-inspector.html",

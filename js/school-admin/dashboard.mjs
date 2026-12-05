@@ -13,14 +13,15 @@ const gradingPolicyApi=httpsCallable(functions,"schoolClassRecord");
 const supportApi=httpsCallable(functions,"schoolSupport");
 const status=get("adminOverviewStatus"),attentionList=get("adminAttentionList"),recordList=get("adminClassRecordList");
 const refresh=get("adminRefresh"),attentionFilter=get("adminAttentionFilter"),recordFilter=get("adminRecordFilter"),recordSearch=get("adminRecordSearch");
-let picker=null,loadGeneration=0,model={},attentionLimit=10,recordLimit=20,enrollmentHref="people-access.html#classes";
+let picker=null,loadGeneration=0,model={},attentionLimit=10,recordLimit=20,enrollmentHref="people-access.html#classes",sourceErrors=new Map(),loading=false;
 const priorities={integrity:0,attention:1,review:2};
 const tabs=new Set(["overview","people","invites","classes","access","import"]);
 function escapeHTML(value){return String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[ch]));}
 function count(value){return Number.isFinite(value)&&value>=0?value.toLocaleString():"—";}
 function set(id,value){get(id).textContent=value;}
 function gradingCoverage(){
-  const offerings=Array.isArray(model.academics?.offerings)?model.academics.offerings:[],
+  if(!Array.isArray(model.academics?.offerings)||!Array.isArray(model.grading?.schemes))return null;
+  const offerings=model.academics.offerings,
     schemes=Array.isArray(model.grading?.schemes)?model.grading.schemes:[],
     periodTypes=new Map((model.academics?.periodRecords||[]).map(row=>[row.termId,row.periodType||"term"])),
     uncovered=[],ambiguous=[],covered=[];
@@ -51,6 +52,7 @@ function renderGradingWorkflow(){
   if(!schemes){node.textContent="Checking…";node.className="rounded-full px-2 py-1 text-[11px] font-bold bg-slate-200 text-slate-700";return;}
   if(!schemes.length){node.textContent="Not configured";node.className="rounded-full px-2 py-1 text-[11px] font-bold bg-slate-200 text-slate-700";return;}
   const coverage=gradingCoverage();
+  if(!coverage){node.textContent=model.academics===null?"Policies loaded · coverage unavailable":"Policies loaded · checking classes";node.className="rounded-full px-2 py-1 text-[11px] font-bold bg-amber-100 text-amber-900";return;}
   if(coverage.ambiguous.length){
     node.textContent=coverage.ambiguous.length+" policy conflict"+(coverage.ambiguous.length===1?"":"s");
     node.className="rounded-full px-2 py-1 text-[11px] font-bold bg-rose-100 text-rose-800";return;
@@ -64,7 +66,7 @@ function renderGradingWorkflow(){
 }
 function setWorkflow(id,value,noun){
   const node=get(id);if(!node)return;
-  const numeric=Number(value),known=Number.isFinite(numeric)&&numeric>=0;
+  const numeric=value,known=Number.isFinite(numeric)&&numeric>=0;
   node.textContent=!known?"Unavailable":numeric>0?numeric.toLocaleString()+" "+noun+(numeric===1?"":"s"):"Not started";
   node.className="rounded-full px-2 py-1 text-[11px] font-bold "+(!known?"bg-amber-100 text-amber-900":numeric>0?"bg-emerald-100 text-emerald-800":"bg-slate-200 text-slate-700");
 }
@@ -85,8 +87,8 @@ function renderRecommendation({final=false}={}){
   const title=get("adminNextActionTitle"),detail=get("adminNextActionDetail"),link=get("adminNextActionLink"),panel=get("adminNextAction");
   if(!title||!detail||!link||!panel)return;
   const sources=[model.profile,model.academics,model.overview,model.reconciliation,model.classes,model.schedules,model.grading,model.records,model.support],
-    complete=sources.every(value=>value!==undefined);
-  if(!final&&!complete){
+    settled=sources.every(value=>value!==undefined),complete=sources.every(value=>value!==undefined&&value!==null);
+  if(!final&&!settled){
     title.textContent="Checking school operations…";
     detail.textContent="Adminerva is checking school profile, academic setup, directory, staffing, Class Record and support signals.";
     link.hidden=true;panel.className="av-panel p-4 sm:p-5 border-l-4 border-l-blue-600";return;
@@ -139,7 +141,7 @@ function renderRecommendation({final=false}={}){
     detail:"Assign an active school teacher to every class before Classroom, assessment review and Class Record workflows depend on it.",
     href:"school-classes.html",label:"Staff active classes",tone:"amber"
   };
-  else if(totalClasses>0&&unscheduled>0)action={
+  else if(Array.isArray(model.schedules?.schedules)&&totalClasses>0&&unscheduled>0)action={
     title:unscheduled+" active class"+(unscheduled===1?" has":"es have")+" no official schedule",
     detail:"Add the institutional meeting time and room so teachers and students share the same class timetable and conflict checks remain authoritative.",
     href:"school-classes.html?view=schedule",label:"Complete class schedules",tone:"amber"
@@ -164,12 +166,12 @@ function renderRecommendation({final=false}={}){
     detail:"No active school grading policy is available yet. Define the category weights, transmutation rule and applicability before teachers finalize Class Records.",
     href:"school-grading-schemes.html",label:"Configure grading policy",tone:"blue"
   };
-  else if(gradeCoverage.ambiguous.length)action={
+  else if(gradeCoverage?.ambiguous.length)action={
     title:gradeCoverage.ambiguous.length+" class"+(gradeCoverage.ambiguous.length===1?" has":"es have")+" overlapping grading policies",
     detail:"Multiple equally specific active policies match these classes. Class Record will block policy resolution until School Administration removes the overlap.",
     href:"school-grading-schemes.html",label:"Resolve grading-policy overlap",tone:"amber"
   };
-  else if(gradeCoverage.uncovered.length)action={
+  else if(gradeCoverage?.uncovered.length)action={
     title:gradeCoverage.uncovered.length+" class"+(gradeCoverage.uncovered.length===1?" has":"es have")+" no matching grading policy",
     detail:"At least one active class is outside the applicability of every active grading policy. Add or broaden a policy before teachers finalize those Class Records.",
     href:"school-grading-schemes.html",label:"Complete grading coverage",tone:"amber"
@@ -178,6 +180,11 @@ function renderRecommendation({final=false}={}){
     title:open+" open support report"+(open===1?"":"s")+" remain",
     detail:"No higher-priority integrity blocker is loaded. Review the remaining school support queue.",
     href:"issues.html",label:"Review reports",tone:"blue"
+  };
+  else if(!complete||model.reconciliation?.truncated)action={
+    title:"School operations checks are incomplete",
+    detail:"Available sources did not confirm a higher-priority issue. Review the unavailable or limited checks before treating the school as healthy.",
+    href:"#adminSourceFailures",label:"Review check coverage",tone:"amber"
   };
   else action={
     title:"No blocking administrator issue found",
@@ -193,7 +200,7 @@ function platformModePayload(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?{platformMode:"assist"}:{};}catch{return {};}
 }
 function perform(api,action,lease){
-  return api({schoolId:lease.schoolId,action,...platformModePayload()}).then(response=>{picker.scope.assertLease(lease);return response.data;});
+  return api({schoolId:lease.schoolId,action,...platformModePayload(),...(action==="overview"&&api===peopleApi?{includeRecentActivity:true}:{})}).then(response=>{picker.scope.assertLease(lease);const data=response.data;if(data?.schoolId&&data.schoolId!==lease.schoolId)throw Object.assign(new Error("School context mismatch"),{code:"failed-precondition"});return data;});
 }
 function renderClassWorkflow(){
   const node=get("adminWorkflowTeaching");if(!node)return;
@@ -205,6 +212,7 @@ function renderClassWorkflow(){
   }
   const rows=model.classes.offerings||[],total=rows.length;
   if(!total){
+    set("adminAssignmentCount","0/0");
     node.textContent="Not started";node.className="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700";return;
   }
   const staffed=rows.filter(row=>(row.teacherUids||[]).length).length,
@@ -247,7 +255,7 @@ function issueHref(item){
 function recordState(record){
   if(!record.finalization)return {key:"not-finalized",label:"Not finalized",tone:"text-slate-600"};
   if(record.finalization.layoutChangedSinceFinalization)return {key:"review",label:"Needs review",tone:"text-amber-700"};
-  if(record.finalization.releasedRevision)return {key:"released",label:"Released",tone:"text-emerald-700"};
+  if(record.finalization.releasedRevision&&record.finalization.releasedRevision===record.finalization.revision)return {key:"released",label:"Released",tone:"text-emerald-700"};
   return {key:"finalized",label:"Finalized",tone:"text-blue-700"};
 }
 function issues(){
@@ -257,7 +265,7 @@ function issues(){
   for(const row of classRows){
     const label=[row.subjectName,row.sectionName,row.termName].filter(Boolean).join(" · ");
     if(!(row.teacherUids||[]).length)items.push({source:"class",severity:"integrity",label,detail:"Active class has no assigned subject teacher.",offeringId:row.offeringId,targetTab:"classes"});
-    if(!scheduleIds.has(row.offeringId))items.push({source:"class",severity:"attention",label,detail:"Active class has no official meeting schedule.",offeringId:row.offeringId,targetTab:"schedule"});
+    if(Array.isArray(model.schedules?.schedules)&&!scheduleIds.has(row.offeringId))items.push({source:"class",severity:"attention",label,detail:"Active class has no official meeting schedule.",offeringId:row.offeringId,targetTab:"schedule"});
     if(row.primaryNeedsReview)items.push({source:"class",severity:"review",label,detail:"Teaching team needs an explicit valid Primary Teacher. Co-teacher access and existing assessment review ownership remain separate.",offeringId:row.offeringId,targetTab:"classes"});
     if(row.rosterMode==="legacy")items.push({source:"class",severity:"review",label,detail:"Class roster source is still legacy/unclassified. Adopt official section placement or mark it selective.",offeringId:row.offeringId,targetTab:"classes"});
   }
@@ -269,7 +277,7 @@ function issues(){
 }
 function renderAttention(){
   const all=issues(),kind=attentionFilter.value,items=all.filter(item=>!kind||item.severity===kind),shown=items.slice(0,attentionLimit);
-  const incomplete=!model.reconciliation||!model.records;
+  const incomplete=!model.reconciliation||!model.records||!model.classes||!model.schedules||model.reconciliation?.truncated===true;
   set("adminAttentionCoverage",[
     model.reconciliation?.truncated?"Directory returned its first 150 issues; open People & Access for details.":"",
     incomplete?"Some checks are unavailable; this list is incomplete.":"",
@@ -294,7 +302,8 @@ function renderRecords(){
   recordList.innerHTML='<table class="min-w-full"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th scope="col" class="px-4 py-2 text-left">Subject</th><th scope="col" class="px-4 py-2 text-left">Section</th><th scope="col" class="px-4 py-2 text-left">Teacher</th><th scope="col" class="px-4 py-2 text-center">Activities</th><th scope="col" class="px-4 py-2 text-left">State</th><th scope="col" class="px-4 py-2 text-left">Action</th></tr></thead><tbody>'+rows+'</tbody></table>';
 }
 function reset(){
-  model={};attentionLimit=10;recordLimit=20;
+  model={};sourceErrors.clear();attentionLimit=10;recordLimit=20;
+  get("adminSourceFailures").hidden=true;get("adminSourceFailureList").replaceChildren();get("adminRetryUnavailable").hidden=true;
   for(const id of ["adminPeopleCount","adminAttentionCount","adminClassRecordCount","adminReportCount","adminSupportOpen","adminSupportCritical","adminSupportWaiting","adminEnrollmentCount","adminAssignmentCount","adminInvitationCount"])set(id,"—");
   set("adminIntegrityMeta","Not checked");set("adminClassRecordMeta","Not checked");set("adminReportMeta","Not checked");
   for(const id of ["adminWorkflowProfile","adminWorkflowAcademics","adminWorkflowPeople","adminWorkflowTeaching","adminWorkflowEnrollment","adminWorkflowGrading","adminWorkflowRecords"]){const node=get(id);if(node){node.textContent="Checking…";node.className="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-bold text-slate-700";}}
@@ -313,7 +322,7 @@ function renderSource(name,data){
     renderGradingWorkflow();
   }else if(name==="directory"){
     model.overview=data;
-    for(const [id,key] of [["adminPeopleCount","people"],["adminEnrollmentCount","enrollments"],["adminAssignmentCount","staff_assignments"],["adminInvitationCount","invitations"]])set(id,count(data?.counts?.[key]));
+    for(const [id,key] of [["adminPeopleCount","people"],["adminEnrollmentCount","enrollments"],["adminInvitationCount","invitations"]])set(id,count(data?.counts?.[key]));
     renderActivity();
     setWorkflow("adminWorkflowPeople",data?.counts?.people,"record");setWorkflow("adminWorkflowEnrollment",data?.counts?.enrollments,"enrollment");
   }else if(name==="classes"){
@@ -321,7 +330,7 @@ function renderSource(name,data){
     renderClassWorkflow();
     if(data){
       const total=(data.offerings||[]).length,staffed=(data.offerings||[]).filter(row=>(row.teacherUids||[]).length).length;
-      set("adminAssignmentCount",total?staffed+"/"+total:"0");
+      set("adminAssignmentCount",staffed+"/"+total);
     }else set("adminAssignmentCount","—");
     renderAttention();
   }else if(name==="schedules"){
@@ -330,7 +339,7 @@ function renderSource(name,data){
   }else if(name==="relationships"){
     model.reconciliation=data;
     set("adminAttentionCount",count(data?.counts?.total));
-    set("adminIntegrityMeta",data?count(data.counts?.integrity)+" integrity · "+count(data.counts?.attention)+" attention":"Relationship checks unavailable");
+    set("adminIntegrityMeta",data?count(data.counts?.integrity)+" integrity · "+count(data.counts?.attention)+" attention · "+count(data.counts?.review)+" review":"Relationship checks unavailable");
     renderAttention();
   }else if(name==="grading"){
     model.grading=data;renderGradingWorkflow();
@@ -349,43 +358,76 @@ function renderSource(name,data){
   }
   renderRecommendation();
 }
-async function loadDashboard(){
+const sources=[
+  ["profile","School profile",profileApi,"get","school-profile.html",data=>data&&typeof data==="object"&&Object.hasOwn(data,"profile")],
+  ["academics","Academic configuration",academicsApi,"planning_options","school-academic-configuration.html",data=>Array.isArray(data?.offerings)],
+  ["directory","Directory totals",peopleApi,"overview","people-access.html#people",data=>["people","enrollments","staff_assignments","invitations"].every(key=>Number.isFinite(data?.counts?.[key]))],
+  ["relationships","Relationship checks",peopleApi,"reconcile_directory","people-access.html#overview",data=>Array.isArray(data?.issues)&&Number.isFinite(data?.counts?.total)],
+  ["classes","Active classes",academicsApi,"faculty_workload","school-classes.html",data=>Array.isArray(data?.offerings)],
+  ["schedules","Official schedules",schedulesApi,"admin_overview","school-classes.html?view=schedule",data=>Array.isArray(data?.schedules)],
+  ["grading","Grading policies",gradingPolicyApi,"list_schemes","school-grading-schemes.html",data=>Array.isArray(data?.schemes)],
+  ["records","Class Records",classRecordApi,"overview","school-class-records.html",data=>Array.isArray(data?.records)],
+  ["support","Support reports",supportApi,"overview","issues.html",data=>["open","critical","waiting"].every(key=>Number.isFinite(data?.counts?.[key]))]
+];
+function sourceFailure(error){
+  const code=String(error?.code||"").replace(/^functions\//,"");
+  if(code==="permission-denied"||code==="unauthenticated")return "Access not confirmed — check school membership or school lifecycle.";
+  if(code==="resource-exhausted")return "Service or record limit reached — review the source; the count is not zero.";
+  if(code==="not-found"||code==="unimplemented")return "Service or record unavailable — check the deployment.";
+  if(code==="deadline-exceeded"||code==="unavailable"||code==="cancelled")return "Connection or service interrupted — retry.";
+  if(code==="failed-precondition"||code==="invalid-argument")return "School context or source configuration needs review.";
+  return "Source could not be verified — retry or report the issue.";
+}
+function renderFailures(){
+  const host=get("adminSourceFailures"),list=get("adminSourceFailureList"),retry=get("adminRetryUnavailable");
+  list.replaceChildren();
+  for(const [name,label,,,href] of sources){
+    if(!sourceErrors.has(name))continue;
+    const li=document.createElement("li"),link=document.createElement("a"),detail=document.createElement("span");
+    link.href=href;link.className="font-semibold underline";link.textContent=label;
+    detail.textContent=" — "+sourceErrors.get(name);li.append(link,detail);list.append(li);
+  }
+  if(model.reconciliation?.truncated){const li=document.createElement("li");li.textContent="Directory issue list is limited to the first 150 results. Review the full directory separately.";list.append(li);}
+  host.hidden=!sourceErrors.size&&!model.reconciliation?.truncated;
+  retry.hidden=!sourceErrors.size;retry.disabled=loading;
+}
+async function loadDashboard({retryOnly=false}={}){
+  if(loading&&retryOnly)return;
   const generation=++loadGeneration,lease=picker.scope.lease();
-  reset();refresh.disabled=true;status.textContent="Loading school operations…";get("adminLastChecked").textContent="";
-  const sources=[
-    ["profile","School profile",profileApi,"get"],
-    ["academics","Academic configuration",academicsApi,"planning_options"],
-    ["directory","Directory totals",peopleApi,"overview"],
-    ["relationships","Relationship checks",peopleApi,"reconcile_directory"],
-    ["classes","Active classes",academicsApi,"faculty_workload"],
-    ["schedules","Official schedules",schedulesApi,"admin_overview"],
-    ["grading","Grading policies",gradingPolicyApi,"list_schemes"],
-    ["records","Class Records",classRecordApi,"overview"],
-    ["support","Support reports",supportApi,"overview"]
-  ];
-  const failed=[];
-  const current=()=>generation===loadGeneration&&auth.currentUser?.uid===lease.uid;
-  await Promise.all(sources.map(async ([name,label,api,action])=>{
-    try{const result=await perform(api,action,lease);if(current())renderSource(name,result);}
-    catch(error){if(current()){failed.push(label);renderSource(name,null);console.warn("School operations source unavailable",name,error);}}
+  if(!retryOnly)reset();
+  const requested=retryOnly?sources.filter(([name])=>sourceErrors.has(name)):sources;
+  if(!requested.length)return;
+  loading=true;refresh.disabled=true;get("adminRetryUnavailable").disabled=true;
+  status.textContent=retryOnly?"Retrying unavailable school checks…":"Loading school operations…";
+  get("adminLastChecked").textContent="";
+  const current=()=>{if(generation!==loadGeneration||auth.currentUser?.uid!==lease.uid)return false;try{return picker.scope.assertLease(lease);}catch{return false;}};
+  await Promise.all(requested.map(async ([name,label,api,action,href,valid])=>{
+    try{
+      const result=await perform(api,action,lease);
+      if(!valid(result))throw Object.assign(new Error("Unexpected source response"),{code:"failed-precondition"});
+      if(current()){renderSource(name,result);sourceErrors.delete(name);}
+    }catch(error){
+      if(current()){sourceErrors.set(name,sourceFailure(error));renderSource(name,null);console.warn("School operations source unavailable",name,String(error?.code||"unknown"));}
+    }
   }));
   if(!current())return;
-  refresh.disabled=false;set("adminLastChecked","Checked "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}));
-  status.textContent=failed.length?"Unavailable: "+failed.join(", ")+". Other results remain usable.":"All nine school operation sources loaded.";
-  renderRecommendation({final:true});
+  loading=false;refresh.disabled=false;set("adminLastChecked","Checked "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}));
+  status.textContent=sourceErrors.size?"Some school checks are unavailable ("+sourceErrors.size+"/"+sources.length+"). Other verified results remain usable.":model.reconciliation?.truncated?"All sources responded; directory issue coverage is limited.":"All nine school operation sources loaded.";
+  renderFailures();renderRecommendation({final:true});
 }
-refresh.addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard();else void picker.load().catch(error=>{status.textContent=error?.message||"School access unavailable.";});});
+refresh.addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard();else void picker.load().catch(()=>{status.textContent="School access unavailable.";});});
+get("adminRetryUnavailable").addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard({retryOnly:true});});
 attentionFilter.addEventListener("change",()=>{attentionLimit=10;renderAttention();});
 recordFilter.addEventListener("change",()=>{recordLimit=20;renderRecords();});
 recordSearch.addEventListener("input",()=>{recordLimit=20;renderRecords();});
 get("adminAttentionMore").addEventListener("click",()=>{attentionLimit+=20;renderAttention();});
 get("adminRecordMore").addEventListener("click",()=>{recordLimit+=20;renderRecords();});
 picker=createTenantSchoolPicker({host:get("sa-school-picker"),status,
-  onBeforeChange:async()=>{++loadGeneration;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
+  onBeforeChange:async()=>{++loadGeneration;loading=false;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){reset();refresh.disabled=false;status.textContent="School administrator access required.";return;}
     set("adminSchoolName",scope.current.name||scope.current.schoolId);applyEnrollmentRoute(scope);
-    void loadDashboard().catch(error=>{refresh.disabled=false;status.textContent=error?.message||"School operations could not be loaded.";});
+    void loadDashboard().catch(()=>{loading=false;refresh.disabled=false;status.textContent="School operations could not be loaded.";});
   }
 });
 void picker.load().catch(error=>{refresh.disabled=false;status.textContent=error?.message||"School administration access could not be loaded.";});

@@ -280,6 +280,12 @@
       "collectionGroup": "assessment_response_drafts",
       "fieldPath": "payload",
       "indexes": []
+    },
+    {
+      "collectionGroup": "exam_companion_connections",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
     }
   ]
 }
