@@ -193,3 +193,21 @@ test("released period grade coverage follows the immutable released revision, no
  assert.equal(releasedGradeCoverage([row,{...row,finalizationRevision:3},{...row,schoolId:"other"}],scope).records,1);
  assert.equal(releasedGradeCoverage([row],{...scope,revision:0}).records,0);
 });
+
+test("optional operational sources return explicit unknowns without converting failures to zero",async()=>{
+ const {optionalCoverage,availabilityCounts,boundedCount}=require("../functions/pilot-studio-research.js");
+ const unavailable=await optionalCoverage(async()=>{throw Error("offline");});
+ const available=await optionalCoverage(async()=>new Map());
+ assert.deepEqual(unavailable,{state:"unavailable",value:null});
+ const result=availabilityCounts(["a"],new Map([["a",{uid:"uid"}]]),unavailable,available,FIXED);
+ assert.equal(result.linkedAccounts,1);assert.equal(result.diagnosticAccounts,null);
+ assert.equal(result.browserDiagnosticsOff,null);assert.equal(result.optionalActivityEnabled,0);
+ assert.equal(result.diagnosticState,"unavailable");assert.equal(result.preferenceState,"available");
+ assert.equal(boundedCount(null),null);assert.equal(boundedCount(0),0);
+});
+test("cohort roster review deduplicates active references and records malformed school relationships",()=>{
+ const {coverageRoster}=require("../functions/pilot-studio-research.js");
+ const base={schoolId:"s",offeringId:"o",personId:"p",status:"active"};
+ const result=coverageRoster({docs:[base,base,{...base,schoolId:"other"},{...base,personId:""},{...base,status:"ended"}].map(row=>({data:()=>row}))},"s","o");
+ assert.deepEqual(result,{people:["p"],invalidRows:2,duplicateRows:1});
+});

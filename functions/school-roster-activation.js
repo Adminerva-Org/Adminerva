@@ -18,6 +18,9 @@ function enabledStandardMcs(schoolId,school){
     school?.compatibilityMode==="v4_only" &&
     (school?.provisioningMode||"standard")==="standard";
 }
+function hasEligibleRegistration(rows,schoolId,personId){
+ return rows.some(row=>row.schoolId===schoolId&&row.personId===personId&&row.status==="active"&&row.accountResponsibility==="student"&&row.studentEmailRequired===true);
+}
 function createSchoolRosterActivationService({db}){
   return async request=>{
     const uid=verifiedUid(request),input=request.data||{};
@@ -54,15 +57,18 @@ function createSchoolRosterActivationService({db}){
     const memberRef=db.doc("schools/"+schoolId+"/memberships/"+uid);
     const indexRef=db.doc("platform_users/"+uid+"/memberships/"+schoolId);
     const auditRef=db.collection("schools/"+schoolId+"/directory_audit").doc();
-    const registrations=await db.collection("schools/"+schoolId+"/student_registrations")
-      .where("personId","==",personId).limit(30).get();
+    const registrationQuery=db.collection("schools/"+schoolId+"/student_registrations").where("personId","==",personId).where("status","==","active").limit(101);
+    const matchQuery=db.collection("schools/"+schoolId+"/people").where("activationEmailHash","==",activationEmailHash).limit(3);
+    const uidQuery=db.collection("schools/"+schoolId+"/people").where("authUid","==",uid).limit(3);
     let alreadyActive=false,displayName="Student";
 
     await db.runTransaction(async tx=>{
-      const [freshSchool,person,member,...registrationDocs]=await Promise.all([
-        tx.get(schoolRef),tx.get(personRef),tx.get(memberRef),
-        ...registrations.docs.map(doc=>tx.get(doc.ref))
+      const [freshSchool,person,member,registrations,freshMatches,uidMatches]=await Promise.all([
+        tx.get(schoolRef),tx.get(personRef),tx.get(memberRef),tx.get(registrationQuery),tx.get(matchQuery),tx.get(uidQuery)
       ]);
+      const registrationDocs=registrations.docs,freshCandidates=freshMatches.docs.filter(doc=>doc.data().schoolId===schoolId&&doc.data().kind==="student"&&doc.data().status==="active");
+      if(freshMatches.size===3||freshCandidates.length!==1||freshCandidates[0].id!==personId||uidMatches.size===3||uidMatches.docs.some(doc=>doc.id!==personId))
+        throw new TenantAccessError("failed-precondition","Roster account identity requires administrator reconciliation.");
       if(!freshSchool.exists||!["active","pilot"].includes(freshSchool.data().state)||
          !enabledStandardMcs(schoolId,freshSchool.data()))
         throw new TenantAccessError("failed-precondition","School onboarding mode changed. Ask the School Administrator to review access.");
@@ -75,7 +81,7 @@ function createSchoolRosterActivationService({db}){
       const prior=member.exists?member.data():null;
       if(prior&&prior.schoolId!==schoolId)
         throw new TenantAccessError("failed-precondition","The existing membership belongs to another school.");
-      if(prior?.status==="suspended")
+      if(prior&&prior.status!=="active")
         throw new TenantAccessError("failed-precondition","Your previous school access is suspended and requires administrator recovery.");
       if(prior?.personId&&prior.personId!==personId)
         throw new TenantAccessError("failed-precondition","This account is already linked to a different school person record.");
@@ -88,6 +94,8 @@ function createSchoolRosterActivationService({db}){
       if(prior?.status==="active"&&priorRoles.includes("student")&&person.data().authUid===uid){
         alreadyActive=true;return;
       }
+      if(registrations.size===101||!hasEligibleRegistration(registrationDocs.map(doc=>doc.data()),schoolId,personId)||person.data().accountResponsibility==="guardian")
+        throw new TenantAccessError("failed-precondition","An eligible active student-managed official registration is required before first account activation. Contact your Registrar.");
       const revision=(prior?.revision||0)+1,now=FieldValue.serverTimestamp(),roles=["student"];
       tx.set(memberRef,{schoolId,personId,status:"active",roles,revision,displayName,
         activationSource:"verified_roster_email",updatedByUid:uid,updatedAt:now},{merge:true});
@@ -96,7 +104,7 @@ function createSchoolRosterActivationService({db}){
         revision:(person.data().revision||0)+1});
       for(const registration of registrationDocs){
         if(!registration.exists||registration.data().schoolId!==schoolId||
-           registration.data().personId!==personId||registration.data().status!=="active")continue;
+           registration.data().personId!==personId||registration.data().status!=="active"||!hasEligibleRegistration([registration.data()],schoolId,personId))continue;
         tx.update(registration.ref,{accountLinked:true,updatedAt:now,
           revision:(registration.data().revision||0)+1});
       }
@@ -107,4 +115,4 @@ function createSchoolRosterActivationService({db}){
     return {schoolId,personId,displayName,status:"active",role:"student",alreadyActive};
   };
 }
-module.exports={createSchoolRosterActivationService,enabledStandardMcs,STANDARD_MCS_SCHOOL_ID};
+module.exports={createSchoolRosterActivationService,enabledStandardMcs,STANDARD_MCS_SCHOOL_ID,hasEligibleRegistration};
