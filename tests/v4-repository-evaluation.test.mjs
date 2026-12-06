@@ -152,3 +152,21 @@ test("GitHub attribution uses verified numeric provider identity only and is adv
  assert.match(evidence.limitations.join(" "),/Review suggested/);
  assert.equal(evidence.analysis.complete,true);
 });
+
+
+test("historical approved contributions restrict individual AI evidence to verified commits",async()=>{
+ const other="b".repeat(40),client=mockClient();
+ client.listCommits=async()=>({commits:[{sha:checkpoint},{sha:changed},{sha:other}],historyComplete:true});
+ const snapshot={...frozen(),historical:true,hasSubmission:true,approvedCheckpointSha:checkpoint,selectedCommitShas:[changed,other],verifiedContributionCommits:[changed]};
+ const result=await buildV4RepositoryEvaluationSnapshot({snapshot,client});
+ assert.deepEqual(result.selectedCommitShas,[changed]);assert.deepEqual(result.commits.map(c=>c.sha),[changed]);
+ assert.equal(result.originalSelectedCount,2);assert.equal(result.contributionBasis,"historical_approved_contributions");
+ const payload=buildGeneralExternalEvaluationData({task:{title:"Java",submissionSource:"github",rubric:[{name:"Code",points:5}],maxScore:5},snapshot:result});
+ assert.equal(payload.evidence.contributionBasis,"historical_approved_contributions");assert.equal(payload.evidence.originalSelectedCount,2);
+ assert.match(payload.gradingRules.repositoryBoundary,/only the included teacher-verified commit diffs/);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,approvedCheckpointSha:other},client}),/approved contribution scope/);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,verifiedContributionCommits:["d".repeat(40)]},client}),/approved contribution scope/);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,hasSubmission:false},client}),/student-submitted/);
+ const native=await buildV4RepositoryEvaluationSnapshot({snapshot:{...frozen(),historical:false,verifiedContributionCommits:[other]},client});
+ assert.equal(native.contributionBasis,undefined);assert.deepEqual(native.selectedCommitShas,[changed]);
+});
