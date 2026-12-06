@@ -277,3 +277,39 @@ test("school-wide closures cannot overwrite an existing instructional attendance
  assert.throws(()=>assertCalendarDeclaration("suspension",[{id,data:()=>({...row,schoolId:"other"})}],"s",date),/scope/);
  assert.deepEqual(calendarRecord({exists:false},"s",date),{type:"instruction",revision:0});
 });
+
+
+test("attendance reporting dates use official period boundaries and exclude future dates",()=>{
+ const {reportDates,reportPeriod}=require("../functions/school-attendance.js");
+ assert.deepEqual(reportDates("2026-12-01","2026-12-31","2026-12-02"),["2026-12-01","2026-12-02"]);
+ assert.equal(reportDates("2028-01-01","2028-12-31","2028-12-31").length,366);
+ assert.deepEqual(reportDates("2026-12-10","2026-12-31","2026-12-02"),[]);
+ assert.throws(()=>reportDates("2026-01-01","2027-12-31","2026-12-02"),/366/);
+ assert.throws(()=>reportDates("2026-12-31","2026-12-01","2026-12-02"),/reversed/);
+ assert.equal(reportPeriod({startDate:"2026-07-01",endDate:"2026-09-30"},{startDate:"2026-07-01",endDate:"2027-05-31"}),true);
+ assert.equal(reportPeriod({startDate:"2026-06-01",endDate:"2026-09-30"},{startDate:"2026-07-01",endDate:"2027-05-31"}),false);
+ assert.equal(reportPeriod({startDate:"2026-07-01"},{}),false);
+});
+test("attendance period summary preserves historical membership without inferring absences",()=>{
+ const {summarizeAttendanceReport}=require("../functions/school-attendance.js");
+ const p=(personId,status,note="")=>({personId,name:personId,status,note});
+ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06"];
+ const days=[
+  {date:dates[0],dayType:"instruction",revision:2,students:[p("former","absent","verified"),p("current","unmarked")]},
+  {date:dates[1],dayType:"instruction",revision:1,students:[p("current","present")]},
+  {date:dates[2],dayType:"instruction",revision:1,students:[p("current","late")]},
+  {date:dates[3],dayType:"holiday",revision:1,students:[p("current","unmarked")]}
+ ];
+ const args={dates,days,calendar:{[dates[2]]:"suspension",[dates[4]]:"holiday"},students:[p("current","unmarked"),p("new","unmarked")]};
+ const result=summarizeAttendanceReport(args);
+ assert.deepEqual(result.coverage,{instructionDays:2,nonInstructionDays:2,unrecordedDates:1,conflictDates:1,incompleteDays:1});
+ assert.equal(result.students.find(s=>s.personId==="former").absent,1);
+ assert.equal(result.students.find(s=>s.personId==="current").late,0);
+ assert.equal(result.students.find(s=>s.personId==="current").unmarked,1);
+ assert.equal(result.students.find(s=>s.personId==="new").absent,0);
+ assert.deepEqual(result.history,[]);
+ const history=summarizeAttendanceReport({...args,personId:"former"});
+ assert.equal(history.students.length,1);
+ assert.deepEqual(history.history,[{date:dates[0],status:"absent",note:"verified",revision:2}]);
+ assert.throws(()=>summarizeAttendanceReport({...args,personId:"outside"}),/verified roster/);
+});
