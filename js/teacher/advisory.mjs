@@ -12,14 +12,18 @@ let picker=null,sections=[],current=null,busy=false,epoch=0,attendanceRevision=0
 function make(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
 function say(message,error=false){status.textContent=message;status.className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
 let monthData=null,dayType="instruction",originalType="instruction",notePerson=null,schoolToday=null,monthTouched=false;
+let editing=false,undoStack=[];
+function canEdit(){return Boolean(loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&!loadedAttendance.calendarType);}
 function canSave(){
- return !!(current&&loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&loadedAttendance.date===el("advisoryAttendanceDate").value&&(dayType!=="instruction"||loadedAttendance.date<=schoolToday)&&(attendanceDirty||!attendanceRevision||dayType==="instruction"&&[...attendanceRows.values()].some(row=>row.status==="unmarked")));
+ return !!(editing&&current&&loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&loadedAttendance.date===el("advisoryAttendanceDate").value&&(dayType!=="instruction"||loadedAttendance.date<=schoolToday)&&(attendanceDirty||!attendanceRevision||dayType==="instruction"&&[...attendanceRows.values()].some(row=>row.status==="unmarked")));
 }
 function setBusy(value){
  busy=value;select.disabled=value||!sections.length;el("advisoryRefresh").disabled=value;
  for(const id of ["advisoryAttendanceMonth","advisoryAttendanceDate","advisoryAttendanceLoad","advisoryAttendancePrevious","advisoryAttendanceToday","advisoryAttendanceNext"])el(id).disabled=value;
- for(const id of ["advisoryHoliday","advisorySuspension"])el(id).disabled=value||!loadedAttendance||loadedAttendance.readOnly||!loadedAttendance.students.length;
+ for(const id of ["advisoryHoliday","advisorySuspension"])el(id).disabled=value||!editing||!canEdit();
  el("advisoryAttendanceSave").disabled=value||!canSave();
+ el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;
+ el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":"View mode · scroll freely";
  for(const button of el("advisoryAttendanceGrid").querySelectorAll("button"))button.disabled=value||button.dataset.locked==="true";
 }
 async function scoped(action,details={}){
@@ -40,7 +44,7 @@ function localDate(){
  const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);return local.toISOString().slice(0,10);
 }
 function clearDay(){
- loadedAttendance=null;attendanceRows=new Map();attendanceRevision=0;attendanceDirty=false;dayType=originalType="instruction";
+ loadedAttendance=null;attendanceRows=new Map();attendanceRevision=0;attendanceDirty=false;dayType=originalType="instruction";editing=false;undoStack=[];
 }
 function dateList(month){
  const cursor=new Date(month+"-01T00:00:00Z"),dates=[];
@@ -60,13 +64,13 @@ function navigateMonth(offset){
 }
 function applyAttendanceFilter(){renderAttendanceRows();}
 function updateDayType(){
- if(busy||!loadedAttendance||loadedAttendance.readOnly)return;
+ if(busy||!editing||!canEdit())return;
  const next=el("advisoryHoliday").checked?"holiday":el("advisorySuspension").checked?"suspension":"instruction";
  if(next!=="instruction"&&[...attendanceRows.values()].some(row=>!["present","unmarked"].includes(row.status)||row.note)||next!=="instruction"&&attendanceRevision&&originalType==="instruction"&&loadedAttendance.students.some(row=>row.status!=="unmarked"||row.note)){
   el("advisoryAttendanceStatus").textContent="Existing student marks or notes must not be replaced by a non-instruction day. Contact School Administration for saved attendance corrections.";
   renderAttendanceSummary();return;
  }
- dayType=next;attendanceDirty=true;renderAttendanceRows();setBusy(false);
+ undoStack.push({type:dayType});dayType=next;attendanceDirty=true;renderAttendanceRows();setBusy(false);
 }
 function renderAttendanceSummary(){
  const host=el("advisoryAttendanceSummary");host.replaceChildren();
@@ -80,20 +84,64 @@ function renderAttendanceSummary(){
  }else host.append(make("span","rounded border bg-slate-100 px-2 py-1",dayType==="holiday"?"Holiday · no attendance":"Suspension · no attendance"));
  el("advisoryAttendanceProgress").textContent=loadedAttendance.date+" · "+(attendanceDirty?"Unsaved changes":attendanceRevision?"Saved revision "+attendanceRevision:"Not recorded")+(loadedAttendance.readOnly?" · Read only":"");
 }
-function setCell(personId){
- if(busy||!loadedAttendance||loadedAttendance.readOnly||dayType!=="instruction"||loadedAttendance.date>schoolToday)return;
+function cycleStatus(status){return ({present:"absent",unmarked:"absent",absent:"late",late:"excused",excused:"present"})[status]||"absent";}
+function setCell(personId,button){
+ if(busy||!editing||!canEdit()||dayType!=="instruction"||loadedAttendance.date>schoolToday)return;
  const row=attendanceRows.get(personId);if(!row)return;
- const mark=document.querySelector('input[name="advisoryMark"]:checked')?.value;
- if(!["absent","late","excused"].includes(mark))return;
- row.status=row.status===mark?"present":mark;attendanceDirty=true;renderAttendanceRows();setBusy(false);
+ undoStack.push({personId,previous:{...row}});row.status=cycleStatus(row.status);attendanceDirty=true;
+ // Keep the same DOM target and focus across repeated taps; do not rebuild the register.
+ paintCell(button,row,loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student",loadedAttendance.date);
+ renderAttendanceSummary();setBusy(false);
+}
+function paintCell(button,entry,name,date){
+ const value=({present:"□",unmarked:"□",absent:"A",late:"T",excused:"E"})[entry.status]||"□";
+ button.textContent=value;button.className="w-full min-h-[44px] min-w-[44px] font-bold focus-visible:outline focus-visible:outline-2 "+({A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800"}[value]||"");
+ button.setAttribute("aria-label",name+" "+date+" "+(value==="□"?"present on save":attendanceLabels[entry.status]));button.title=entry.note||"";
+}
+function bindTap(button,handler){
+ let gesture=null,blocked=false;
+ button.addEventListener("pointerdown",event=>{gesture={id:event.pointerId,x:event.clientX,y:event.clientY,scrollX:el("advisoryAttendanceGrid").scrollLeft,scrollY:el("advisoryAttendanceGrid").scrollTop,pageX:window.scrollX,pageY:window.scrollY};blocked=!event.isPrimary;});
+ button.addEventListener("pointermove",event=>{if(gesture?.id===event.pointerId&&Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>8)blocked=true;});
+ button.addEventListener("pointercancel",()=>{blocked=true;gesture=null;});
+ button.addEventListener("pointerup",event=>{if(!gesture||gesture.id!==event.pointerId||Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>8)blocked=true;});
+ button.addEventListener("click",event=>{
+  const grid=el("advisoryAttendanceGrid");
+  if(event.detail!==0&&(!gesture||blocked||grid.scrollLeft!==gesture.scrollX||grid.scrollTop!==gesture.scrollY||window.scrollX!==gesture.pageX||window.scrollY!==gesture.pageY)){gesture=null;return;}
+  gesture=null;handler();
+ });
+}
+function undoEdit(){
+ if(!editing||busy||!undoStack.length)return;
+ const item=undoStack.pop();if(item.personId)attendanceRows.set(item.personId,item.previous);else dayType=item.type;
+ attendanceDirty=undoStack.length>0;renderAttendanceRows();setBusy(false);
+}
+function monthlyTotals(days,personId){
+ const counts={present:0,absent:0,late:0,excused:0,unmarked:0};
+ for(const day of days){if(day.dayType!=="instruction")continue;const row=day.students.find(s=>s.personId===personId);if(row&&Object.hasOwn(counts,row.status))counts[row.status]++;}
+ return counts;
+}
+function csvCell(value){
+ let text=String(value??"");if(/^[\s]*[=+@-]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
+ return '"'+text.replaceAll('"','""')+'"';
+}
+function exportMonth(){
+ if(!monthData||busy)return;
+ const dates=dateList(monthData.month),days=new Map(monthData.days.map(d=>[d.date,d])),people=new Map((current.students||[]).map(s=>[s.personId,s]));
+ for(const day of monthData.days)for(const student of day.students)people.set(student.personId,student);
+ const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Month",monthData.month],["Saved records only; blank = present, dot = not recorded, ? = unmarked, dash = not applicable"],["Student","Student number",...dates,"Present","Absent","Tardy","Excused","Unmarked"]];
+ for(const student of [...people.values()].sort((a,b)=>a.name.localeCompare(b.name))){
+  const totals=monthlyTotals(monthData.days,student.personId);
+  rows.push([student.name,student.studentNumber,...dates.map(date=>{const day=days.get(date);if(!monthData.dates.includes(date)||day&&day.dayType!=="instruction")return "—";if(!day)return "·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
+ }
+ const blob=new Blob(["\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="advisory-attendance-"+monthData.month+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function editNote(personId){
- if(busy||!loadedAttendance||loadedAttendance.readOnly||dayType!=="instruction"||loadedAttendance.date>schoolToday)return;
+ if(busy||!editing||!canEdit()||dayType!=="instruction"||loadedAttendance.date>schoolToday)return;
  const row=attendanceRows.get(personId);if(!row)return;
  notePerson=personId;el("advisoryNoteTitle").textContent="Attendance note · "+(loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student");el("advisoryNoteValue").value=row.note||"";el("advisoryNoteDialog").showModal();
 }
 function renderAttendanceRows(){
- const host=el("advisoryAttendanceGrid"),scroll=host.scrollLeft;host.replaceChildren();renderAttendanceSummary();
+ const host=el("advisoryAttendanceGrid"),scroll=host.scrollLeft,scrollY=host.scrollTop;host.replaceChildren();renderAttendanceSummary();
  if(!monthData){el("advisoryAttendanceMatches").textContent="";return;}
  const dates=dateList(monthData.month),available=new Set(monthData.dates),days=new Map(monthData.days.map(day=>[day.date,day]));
  const people=new Map((current?.students||[]).map(student=>[student.personId,student]));
@@ -102,8 +150,8 @@ function renderAttendanceRows(){
  const q=el("advisoryAttendanceSearch").value.trim().toLocaleLowerCase(),rows=[...people.values()].filter(s=>!q||[s.name,s.studentNumber].some(v=>String(v||"").toLocaleLowerCase().includes(q))).sort((a,b)=>a.name.localeCompare(b.name));
  const table=make("table","text-xs border-separate border-spacing-0 w-max min-w-full"),head=make("thead"),tr=make("tr");
  const sticky="sticky left-0 z-10 bg-white border-b border-r p-2 text-left min-w-[132px] max-w-[180px] break-words";
- tr.append(make("th",sticky,"Student"));
- const headerClass="border-b border-r text-center align-middle min-w-[46px]";
+ tr.append(make("th",sticky+" top-0 !z-30","Student"));
+ const headerClass="sticky top-0 z-20 border-b border-r text-center align-middle min-w-[46px]";
  for(const date of dates){
   const saved=days.get(date),active=loadedAttendance?.date===date,type=active?dayType:saved?.dayType,th=make("th",headerClass+(active?" bg-amber-100":" bg-slate-50"));
   const button=make("button","block w-full min-h-[44px] px-1 font-bold disabled:opacity-50",date.slice(-2)+" "+new Date(date+"T00:00:00Z").toLocaleDateString("en",{weekday:"short",timeZone:"UTC"}).slice(0,2));
@@ -111,30 +159,32 @@ function renderAttendanceRows(){
   button.setAttribute("aria-label",date+(saved?" saved":" not recorded")+(type&&type!=="instruction"?" "+type:""));button.setAttribute("aria-pressed",String(active));button.addEventListener("click",()=>void chooseDate(date));
   th.append(button,make("span","block pb-1 text-[10px] font-normal",type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":available.has(date)?"·":"—"));tr.append(th);
  }
+ for(const label of ["P","A","T","E","?"])tr.append(make("th",headerClass+" bg-slate-100",label));
  head.append(tr);table.append(head);
  const body=make("tbody"),savedMaps=new Map(monthData.days.map(day=>[day.date,new Map(day.students.map(s=>[s.personId,s]))]));
  for(const student of rows){
   const row=make("tr"),name=make("th",sticky,student.name);
-  name.scope="row";if(loadedAttendance&&attendanceRows.has(student.personId)&&dayType==="instruction"&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
+  name.scope="row";if(editing&&loadedAttendance&&attendanceRows.has(student.personId)&&dayType==="instruction"&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
    const note=make("button","block text-[11px] underline min-h-[28px] text-slate-600",attendanceRows.get(student.personId).note?"Edit note":"Add note");
    note.type="button";note.addEventListener("click",()=>editNote(student.personId));name.append(note);
   }
   row.append(name);
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=active?dayType:saved?.dayType,entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
-   const editable=active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
-   const value=!available.has(date)||type==="holiday"||type==="suspension"?"—":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
+   const editable=editing&&active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
+   const value=!available.has(date)||type==="holiday"||type==="suspension"?"—":active&&!attendanceRevision&&!editing?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
    const tone={A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800",H:"bg-slate-100 text-slate-600",S:"bg-slate-100 text-slate-600"}[value]||"";
    const td=make("td","border-b border-r text-center "+(active?" bg-amber-50":""));
    if(editable){
     const cell=make("button","w-full min-h-[44px] min-w-[44px] font-bold focus-visible:outline focus-visible:outline-2 "+tone,value);
-    cell.type="button";cell.setAttribute("aria-label",student.name+" "+date+" "+(value===""?"present on save":attendanceLabels[entry.status]||"unmarked"));cell.title=entry.note||"";cell.addEventListener("click",()=>setCell(student.personId));td.append(cell);
+    cell.type="button";paintCell(cell,entry,student.name,date);bindTap(cell,()=>setCell(student.personId,cell));td.append(cell);
    }else td.append(make("span","flex min-h-[44px] items-center justify-center font-semibold "+tone,value));
    row.append(td);
   }
+  const totals=monthlyTotals(monthData.days,student.personId);for(const key of ["present","absent","late","excused","unmarked"])row.append(make("td","border-b border-r text-center bg-slate-50 font-semibold",totals[key]));
   body.append(row);
  }
- table.append(body);host.append(table);host.scrollLeft=scroll;
+ table.append(body);host.append(table);host.scrollLeft=scroll;host.scrollTop=scrollY;
  el("advisoryAttendanceMatches").textContent="Showing "+rows.length+" of "+people.size+" students, including saved historical roster members.";
 }
 async function loadMonth({discard=false,auto=false}={}){
@@ -194,7 +244,7 @@ async function saveAttendance(){
  try{
   const result=await scopedAttendance("save_section_day",{sectionId:current.sectionId,yearId:current.yearId,date,dayType,expectedRevision:attendanceRevision,entries});
   if(result.date!==date||result.sectionId!==current.sectionId||result.yearId!==current.yearId||result.dayType!==dayType)throw Error("Save response could not be verified.");
-  attendanceRevision=Number(result.revision);attendanceDirty=false;originalType=dayType;
+  attendanceRevision=Number(result.revision);attendanceDirty=false;originalType=dayType;editing=false;undoStack=[];
   const students=loadedAttendance.students.map(student=>({...student,...entries.find(e=>e.personId===student.personId)}));loadedAttendance.students=students;
   attendanceRows=new Map(students.map(row=>[row.personId,{status:row.status,note:row.note}]));
   monthData.days=monthData.days.filter(d=>d.date!==date);monthData.days.push({date,revision:attendanceRevision,dayType,students});
@@ -285,7 +335,10 @@ el("advisoryAttendanceNext").addEventListener("click",()=>navigateMonth(1));
 el("advisoryAttendanceSearch").addEventListener("input",applyAttendanceFilter);
 el("advisoryHoliday").addEventListener("change",()=>{if(el("advisoryHoliday").checked)el("advisorySuspension").checked=false;updateDayType();});
 el("advisorySuspension").addEventListener("change",()=>{if(el("advisorySuspension").checked)el("advisoryHoliday").checked=false;updateDayType();});
-el("advisoryNoteApply").addEventListener("click",()=>{const row=attendanceRows.get(notePerson);if(row&&!loadedAttendance?.readOnly){row.note=el("advisoryNoteValue").value;attendanceDirty=true;renderAttendanceRows();setBusy(false);}});
+el("advisoryNoteApply").addEventListener("click",()=>{const row=attendanceRows.get(notePerson);if(row&&editing&&canEdit()){undoStack.push({personId:notePerson,previous:{...row}});row.note=el("advisoryNoteValue").value;attendanceDirty=true;renderAttendanceRows();setBusy(false);}});
+el("advisoryEditMode").addEventListener("click",()=>{if(busy||!canEdit())return;if(editing&&attendanceDirty){el("advisoryAttendanceStatus").textContent="Save or undo changes before leaving edit mode.";return;}editing=!editing;renderAttendanceRows();setBusy(false);});
+el("advisoryUndo").addEventListener("click",undoEdit);
+el("advisoryExport").addEventListener("click",exportMonth);
 el("advisoryAttendanceSave").addEventListener("click",()=>void saveAttendance());
 window.addEventListener("beforeunload",event=>{if(attendanceDirty){event.preventDefault();event.returnValue="";}});
 
