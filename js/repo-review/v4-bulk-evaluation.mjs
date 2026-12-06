@@ -2,7 +2,7 @@ import {
   buildGeneralExternalEvaluationData,
   GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES,
   responseShape
-} from "../assessment/general-external-evaluation.mjs?v=20261206-approved-contributions";
+} from "../assessment/general-external-evaluation.mjs?v=20261206-recovered-contributions";
 
 /**
  * Bulk assessment review on top of the authoritative V4/historical
