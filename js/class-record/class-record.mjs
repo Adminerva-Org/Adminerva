@@ -188,7 +188,10 @@ function canEditClassRecord(){return permissions?.canEditClassRecord===true}
 function syncClassRecordUrl(offeringId){
   const url=new URL(location.href);
   if(offeringId)url.searchParams.set("offering",offeringId);else url.searchParams.delete("offering");
-  history.replaceState(null,"",url.pathname+(url.search?url.search:"")+url.hash);
+  if(url.href!==location.href){
+    history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+    document.dispatchEvent(new Event("adminerva:navigation-context-changed"));
+  }
 }
 function selectedPeriodType(){
   const offering=selectedOffering();
