@@ -346,8 +346,9 @@ export function buildNavigationIA(ctx){
   ];
 
   let viewRole="";
-  try{viewRole=sessionStorage.getItem("Adminerva_platform_view_role")||"";}catch{}
   const platformAdmin=ctx.isPlatformOwner||ctx.isSuperAdmin;
+  // A leftover platform-preview preference is not a normal school role.
+  if(platformAdmin)try{viewRole=sessionStorage.getItem("Adminerva_platform_view_role")||"";}catch{}
   const systemDefault=platformAdmin&&!viewRole;
   const studentView=ctx.isStudent||viewRole==="student";
   const schoolAdminView=ctx.isSchoolAdmin||viewRole==="schooladmin";
