@@ -42,6 +42,24 @@
         <button id="attendanceCalendarSave" type="button" class="min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm font-bold" disabled>Save school calendar day</button>
       </div>
       <p id="attendanceCalendarStatus" class="text-xs text-slate-600 mt-2" role="status"></p>
+      <details class="mt-4 border-t pt-3">
+        <summary class="font-bold text-sm cursor-pointer">Recurring school attendance days</summary>
+        <p class="text-xs text-slate-600 mt-2">Choose expected instructional weekdays from an effective date. Past dates are never reclassified. Holidays, suspensions and special instructional dates override the weekly pattern.</p>
+        <label class="block text-xs font-semibold mt-3">Effective from<input id="attendanceWeekStart" type="date" class="block mt-1 min-h-[44px] rounded border px-2 text-base"></label>
+        <fieldset id="attendanceWeekDays" class="flex flex-wrap gap-3 mt-2" disabled>
+          <legend class="text-xs font-semibold">Instructional weekdays</legend>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="0" class="!w-5 !h-5"> Sun</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="1" class="!w-5 !h-5"> Mon</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="2" class="!w-5 !h-5"> Tue</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="3" class="!w-5 !h-5"> Wed</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="4" class="!w-5 !h-5"> Thu</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="5" class="!w-5 !h-5"> Fri</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="6" class="!w-5 !h-5"> Sat</label>
+        </fieldset>
+        <button id="attendanceWeekSave" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Save recurring schedule</button>
+        <p id="attendanceWeekStatus" class="mt-2 text-xs text-slate-600" role="status"></p>
+        <div id="attendanceWeekHistory" class="mt-2 space-y-1 text-xs text-slate-600"></div>
+      </details>
     </div>
     <p id="attendanceStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Loading attendance oversight…</p>
   </section>
@@ -105,7 +123,7 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/school-admin/attendance-oversight.mjs?v=20261207-attendance7"></script>
+<script type="module" src="js/school-admin/attendance-oversight.mjs?v=20261207-attendance8"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=6c0e6539e40b"></script>
 </body>
 </html>
