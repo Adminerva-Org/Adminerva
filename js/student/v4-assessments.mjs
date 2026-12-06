@@ -93,7 +93,7 @@ if(panel&&list&&status&&schoolHost){
         banner.textContent="Exam session "+sessionEpoch+" closed · Final project revision "+
           receipt.projectRevision+" confirmed in school cloud"+
           (receipt.savedAt?" at "+date(receipt.savedAt):"")+
-          ". You may resume during the next teacher-opened session. This is not a formal submission or grade.";
+          ". You can submit this saved work from My Assessments while the submission window is open. This save alone is not a formal submission or grade.";
       }else{
         banner.textContent="Exam session "+sessionEpoch+" closed · No final cloud checkpoint confirmation is recorded for this account. Earlier cloud saves may still be present. Contact your teacher if the latest changes are missing.";
       }
@@ -237,9 +237,39 @@ if(panel&&list&&status&&schoolHost){
         if(task.submissionSource==="studio"&&task.manualOpenRequired===true&&task.manualAccessState!=="open"){
           article.append(node("p","mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-950",
             ["closed","closing","held"].includes(task.manualAccessState)
-              ?"Your teacher has closed this class session. Editing is locked; previously confirmed cloud saves remain available when the teacher opens the next session."
-              :"Your teacher has not opened this section's Studio examination. The task instructions and personalized scenario are locked until opening."));
-          const check=node("button","rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-bold text-white","Check opening status");
+              ?"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open."
+              :"Your teacher has not opened this section's Studio examination. Review the general instructions above; the personalized scenario remains locked until opening."));
+          const checkpoint=submission?.closedExamCheckpoint;
+          if(submission?.canSubmitClosedExam===true&&checkpoint){
+            const handoff=node("button","rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-bold text-white","Submit saved exam work");
+            handoff.type="button";
+            const feedback=node("p","mt-2 text-sm text-slate-700",
+              "Confirmed final save · Revision "+checkpoint.projectRevision+(checkpoint.savedAt?" · "+date(checkpoint.savedAt):""));
+            feedback.setAttribute("role","status");
+            article.append(feedback);
+            handoff.addEventListener("click",async()=>{
+              if(handoff.disabled||generation!==renderGeneration)return;
+              if(!window.confirm("Submit the confirmed final cloud checkpoint? This records your examination work without reopening the editor."))return;
+              handoff.disabled=true;handoff.textContent="Submitting…";
+              try{
+                const result=await scoped(scope,submissionsApi,"submit_closed_exam",{
+                  taskId:task.taskId,sessionEpoch:checkpoint.sessionEpoch,expectedVersion:submission.version||0});
+                if(!Number.isSafeInteger(result?.version)||result.version<1)throw Error("Submission receipt unavailable. Refresh to verify.");
+                if(generation===renderGeneration)await render(scope);
+              }catch(error){
+                if(generation===renderGeneration){
+                  feedback.textContent=error?.message||"Submission could not be confirmed. Refresh and retry.";
+                  handoff.disabled=false;handoff.textContent="Submit saved exam work";
+                }
+              }
+            });
+            actions.append(handoff);
+          }else if(task.manualAccessState==="closed"&&!submission?.submitted&&!submission?.error){
+            article.append(node("p","mt-2 text-sm text-slate-700",checkpoint?
+              "Your checkpoint is saved, but the submission window is unavailable. Contact your teacher if needed.":
+              "No confirmed final checkpoint is available yet. Refresh or contact your teacher to recover your work."));
+          }
+          const check=node("button","rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700","Refresh exam status");
           check.type="button";
           check.addEventListener("click",()=>void render(scope));
           actions.append(check);

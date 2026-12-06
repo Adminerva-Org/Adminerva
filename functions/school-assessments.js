@@ -876,7 +876,7 @@ function createSchoolAssessmentService({db}){
      const manualExam=task.submissionSource==="studio"&&task.manualOpenRequired===true;
      const waiting=manualExam&&task.manualAccessState!=="open";
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
-      instructions:waiting?"":task.instructions||"",subject:task.subject||task.subjectId||"General",
+      instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],
       rubricMax:waiting?0:task.rubricMax,offeringId:task.offeringId,
       submissionSource:task.submissionSource,

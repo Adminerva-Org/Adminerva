@@ -17,7 +17,7 @@
 | --- | --- | --- | --- |
 | `waiting` | New manual deployment or manual mode enabled | Task details/project launch gated | Protected exam project writes blocked |
 | `open` | Responsible teacher selects **Open exam** | Enrolled students may enter the current session | Normal revision-checked saves; submissions subject to due/late rules |
-| `closed` | Responsible teacher selects **Close exam** | No editing or submissions | Only a final checkpoint for the same epoch during the bounded grace period |
+| `closed` | Responsible teacher selects **Close exam** | No editing or personalized task; general instructions and eligible final-checkpoint submission in My Assessments | Only a final checkpoint for the same epoch during the bounded grace period |
 
 `manualSessionEpoch` increments **only on opening**. **Close** records `manualClosedSessionEpoch`, `manualClosedAt` and `manualCloseGraceUntil`. After the grace period the exam remains **closed**, not indefinitely **closing**. Reopening during the prior grace is refused. Publishing an assessment is separate from opening a class session; closing the *assessment lifecycle* is separate from closing a *class meeting*. Historical `held`/`closing` states can still be read as closed by existing code.
 
@@ -81,3 +81,5 @@ The teacher's Class save history uses **the roster frozen at the time of explici
 - Final cloud-save replay is idempotent after the grace period **only when the same immutable receipt already exists and matches the submitted project digest/source/title**. This never permits late new code writes.
 - If the server receives two conflicting device versions, an optimistic revision conflict deliberately remains unconfirmed rather than silently overwriting the newer cloud revision. The teacher can inspect confirmed checkpoints and any previously saved project revision.
 - The backend, the outbox trigger and Firestore index exclusions must be deployed before making new exam controls visible on the public student/teacher site. The PR merge does not by itself verify backend deployment.
+
+**Closed-session handoff (proposed 2026-12-06):** The `submit_closed_exam` operation submits the current closed epoch’s verified immutable final checkpoint, never caller-supplied source or the live project. It preserves the independent due/late policy, grade and revision locks, canonical student enrollment and private existing variant assignment. The student receives a normal submission receipt without opening the editor or returning the variant prompt. No confirmed receipt means no closed-session handoff; recover with teacher assistance. The shared `instructions` field is visible even before opening; description, rubric and personalized scenario remain gated. Do not store confidential scenario text in shared instructions.
