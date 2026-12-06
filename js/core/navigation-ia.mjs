@@ -27,7 +27,7 @@ export function buildNavigationIA(ctx){
     const projectHub=scope.hasSchoolStudent?withSubject("school-student-projects.html"):"student-dashboard.html";
     const settings=scope.hasSchoolStudent?"school-student-settings.html":"student-settings.html";
     return [
-      ws("classroom","Classes","student-classroom.html","Choose a subject, follow its stream and complete classwork",[
+      ws("classroom","Classes",streamRoute,"Choose a subject, follow its stream and complete classwork",[
         group("My Classes",[
           live("all-classes","My Classes","student-classroom.html","Choose from your enrolled subjects."),
           ...(hasSubjectContext||currentParams.get("legacy")==="1"?[needs("subject-stream","Class Stream",streamRoute,"Subject announcements, newly deployed work, feedback and classroom activity.")]:[]),
@@ -38,7 +38,7 @@ export function buildNavigationIA(ctx){
           future("materials","Materials","Class materials, presentations and e-books · Future development")
         ])
       ]),
-      ...(grades?[ws("student-progress","My Progress","school-student-grades.html","Review released assessment results and final grades",[
+      ...(grades?[ws("student-progress","My Progress",grades,"Review released assessment results and final grades",[
         group("Academic Results",[live("my-grades","My Grades",grades,"Teacher-released school grades and final grades.")])
       ])]:[]),
       ws("games","Practice & Games","student-practice.html","Practice challenges and subject learning games",[
