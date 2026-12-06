@@ -123,7 +123,7 @@ function renderAttendanceRows(){
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=active?dayType:saved?.dayType,entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
    const editable=active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
-   const value=!available.has(date)?"—":type==="holiday"?"H":type==="suspension"?"S":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?"":"?"}[entry.status]??"?"):saved?"—":"·";
+   const value=!available.has(date)||type==="holiday"||type==="suspension"?"—":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
    const tone={A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800",H:"bg-slate-100 text-slate-600",S:"bg-slate-100 text-slate-600"}[value]||"";
    const td=make("td","border-b border-r text-center "+(active?" bg-amber-50":""));
    if(editable){
@@ -150,7 +150,7 @@ async function loadMonth({discard=false,auto=false}={}){
   if(result.month!==month||result.sectionId!==current.sectionId||result.yearId!==current.yearId||!Array.isArray(result.days)||!Array.isArray(result.dates))throw Error("Monthly attendance scope changed.");
   schoolToday=result.today;monthData=result;
   if(auto&&!monthTouched&&schoolToday.slice(0,7)!==month){el("advisoryAttendanceMonth").value=schoolToday.slice(0,7);setBusy(false);await loadMonth({discard:true});return;}
-  const date=result.dates.includes(schoolToday)?schoolToday:result.dates.find(d=>d===selectedDate())||result.dates.find(d=>d<=schoolToday)||result.dates[0]||"";
+  const date=result.dates.find(d=>d===selectedDate())||(result.dates.includes(schoolToday)?schoolToday:result.dates.find(d=>d<=schoolToday)||result.dates[0]||"");
   el("advisoryAttendanceDate").value=date;renderAttendanceRows();setBusy(false);
   if(date)await loadAttendance({discard:true});
   else el("advisoryAttendanceStatus").textContent="No dates in this month fall within the selected academic year.";
