@@ -4,7 +4,7 @@ import {evaluationJSON} from "./request-backoff.mjs?v=1.3.1";
 import {
   buildAdaptiveEvidenceChunks,buildEvidenceChunkPrompt,buildEvidenceChunkResponseSchema,
   buildRubricPrompt,buildRubricResponseSchema,evaluationInputSize,needsAdaptiveEvaluation
-} from "./v2-grading-assistant.mjs?v=1.4.25";
+} from "./v2-grading-assistant.mjs?v=20261206-historical-adaptive";
 
 async function requestJSON(prompt,schema,{signal,maxOutputTokens=12000}={}){
   const result=await generateSchoolContent({contents:[{parts:[{text:prompt}]}],generationConfig:{
@@ -94,7 +94,9 @@ export async function evaluateVerifiedEvidence({
   const chunks=buildAdaptiveEvidenceChunks(evidence);
   onProgress({stage:"chunk",mode:"adaptive",completed:0,total:chunks.length,size});
   const summaries=await summarizeChunks({assessment,criteria,contributionScope,signal,onProgress},chunks);
-  const evidenceSummary=summaries.join("\n\n=====\n\n").slice(0,90000);
+  const combined=summaries.join("\n\n=====\n\n");
+  if(assessment.evaluationProfile==="historical_v4"&&combined.length>90000)throw Error("The complete bounded evidence summary exceeds the final evaluation budget. Review this learner individually rather than dropping verified evidence.");
+  const evidenceSummary=combined.slice(0,90000);
   onProgress({stage:"final",mode:"adaptive",completed:0,total:1,size,chunkCount:chunks.length});
   const parsed=await finalRubric({assessment,criteria,evidence,contributionScope,evidenceSummary,signal,includeImages});
   onProgress({stage:"final",mode:"adaptive",completed:1,total:1,size,chunkCount:chunks.length});
