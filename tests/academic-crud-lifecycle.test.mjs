@@ -347,3 +347,41 @@ test("historical correction transaction retains revision archive and rechecks re
  assert.match(action,/tx\.update\(dayRef,\{entries,revision:nextRevision/);
  assert.doesNotMatch(action,/await roster\(/);
 });
+
+
+test("recurring attendance schedules are effective-dated and never rewrite past dates",()=>{
+ const {checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation}=require("../functions/school-attendance.js");
+ const empty=weeklySchedule({exists:false},"s");
+ assert.equal(dayExpectation("2026-12-06",empty),"unknown");
+ const first=updateWeeklySchedule(empty,"2026-12-07",[5,1,2,3,4],"2026-12-07");
+ assert.deepEqual(first,{revision:1,versions:[{effectiveFrom:"2026-12-07",weekdays:[1,2,3,4,5]}]});
+ assert.equal(dayExpectation("2026-12-06",first),"unknown");
+ assert.equal(dayExpectation("2026-12-07",first),"expected");
+ assert.equal(dayExpectation("2026-12-12",first),"not_expected");
+ assert.equal(dayExpectation("2026-12-12",first,{type:"instruction",specialInstruction:true}),"expected");
+ assert.equal(dayExpectation("2026-12-07",first,{type:"holiday"}),"closed");
+ const next=updateWeeklySchedule(first,"2026-12-14",[1,2,3,4,5,6],"2026-12-08");
+ assert.equal(dayExpectation("2026-12-12",next),"not_expected");
+ assert.equal(dayExpectation("2026-12-19",next),"expected");
+ assert.throws(()=>updateWeeklySchedule(next,"2026-12-07",[1],"2026-12-08"),/past/);
+ assert.throws(()=>checkedWeekdays([1,1]),/distinct/);
+ assert.throws(()=>checkedWeekdays([7]),/distinct/);
+ assert.throws(()=>weeklySchedule({exists:true,data:()=>({schoolId:"other",...first})},"s"),/review/);
+});
+test("expected attendance coverage separates missing school days, unknown dates and saved instruction outside schedule",()=>{
+ const {expectedCoverage}=require("../functions/school-attendance.js");
+ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08"];
+ const instruction=date=>({date,dayType:"instruction",students:[{status:"unmarked"}]});
+ const days=[instruction(dates[0]),instruction(dates[2]),instruction(dates[3]),{date:dates[4],dayType:"holiday",students:[]}];
+ const expectation=Object.fromEntries(dates.map((date,i)=>[date,["unknown","expected","expected","not_expected","expected","closed","not_expected","unknown"][i]]));
+ assert.deepEqual(expectedCoverage(dates,days,expectation),{expected:2,recorded:1,missing:1,incomplete:1,notExpected:2,unknown:2,recordedOutsideSchedule:1,closures:2,conflicts:0});
+});
+test("weekly schedule changes remain school-admin-only, audited and revision guarded",()=>{
+ const source=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ const action=source.slice(source.indexOf('if(action==="save_weekly_schedule")'),source.indexOf('if(action==="save_calendar_day")'));
+ assert.match(action,/!admin\|\|ctx\.platformOverride/);
+ assert.match(action,/prior\.revision!==expected/);
+ assert.match(action,/tx\.create\(scheduleRef\.collection\("revisions"\)/);
+ assert.match(action,/attendance_weekly_schedule_saved/);
+ assert.doesNotMatch(action,/attendance_days\//);
+});
