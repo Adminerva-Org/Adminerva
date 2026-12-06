@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {buildNavigationIA} from "../js/core/navigation-ia.mjs";
+import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "../js/core/school-navigation-context.mjs";
 
 function nav(path,search="",hash="",ctx={hasSchoolTeacher:true}){
  globalThis.location={pathname:"/"+path,search,hash};
@@ -89,4 +90,51 @@ test("academic pages notify shared navigation of selection changes without inter
  }
  assert.match(read("js/core/adminerva-nav.js"),/window\.navigation\?\.addEventListener\("currententrychange",syncRoute\)/);
  assert.match(read("js/analytics/teacher-v4-analytics.mjs"),/view=results&offeringId=/);
+});
+
+test("normal school choice uses verified memberships, URL preference, then remembered school",()=>{
+ const a={schoolId:"school-a",roles:["school_admin","teacher"],compatibilityMode:"v4_only"};
+ const b={schoolId:"school-b",roles:["student"],compatibilityMode:"v4_only"};
+ const c={schoolId:"school-c",roles:["registrar"],compatibilityMode:"legacy_allowed"};
+ const override={schoolId:"school-z",roles:["school_admin"],platformOverride:true};
+ const schools=[a,b,c,override];
+ assert.deepEqual(actualSchoolChoices(schools),[a,b,c]);
+ assert.equal(chooseSchool(schools,{requested:"school-b",remembered:"school-a"}),b);
+ assert.equal(chooseSchool(schools,{requested:"school-z",remembered:"school-c"}),c);
+ assert.equal(chooseSchool(schools,{}),a);
+ assert.equal(chooseSchool([override]),null);
+ assert.equal(schoolHome(a),"school-admin.html");
+ assert.equal(schoolHome(b),"student-home.html");
+ assert.equal(schoolHome(c),"school-enrollment.html");
+ assert.equal(schoolHome({roles:["teacher"]}),"teacher-home.html");
+});
+test("school roles do not accumulate across memberships, while dual roles remain together",()=>{
+ const a={schoolId:"school-a",roles:["school_admin","teacher"],compatibilityMode:"v4_only"};
+ const b={schoolId:"school-b",roles:["student"],compatibilityMode:"v4_only"};
+ const c={schoolId:"school-c",roles:["registrar"],compatibilityMode:"legacy_allowed"};
+ const access={v4Schools:[a,b,c],role:"teacher",legacyRole:"teacher",schoolAdmin:true,schoolTeacher:true,schoolStudent:true,schoolRegistrar:true,teachers:[1],students:[1]};
+ const studentAccess=scopeMultiSchoolAccess(access,b);
+ assert.deepEqual([studentAccess.schoolAdmin,studentAccess.schoolTeacher,studentAccess.schoolStudent,studentAccess.schoolRegistrar,studentAccess.role,studentAccess.legacyRole],[false,false,true,false,null,null]);
+ assert.deepEqual(studentAccess.teachers,[]);
+ assert.deepEqual(studentAccess.students,[]);
+ assert.equal(studentAccess.v4Cutover,true);
+ const teacherAccess=scopeMultiSchoolAccess(access,a);
+ assert.deepEqual([teacherAccess.schoolAdmin,teacherAccess.schoolTeacher,teacherAccess.schoolStudent,teacherAccess.schoolRegistrar],[true,true,false,false]);
+ const registrarAccess=scopeMultiSchoolAccess(access,c);
+ assert.deepEqual([registrarAccess.schoolAdmin,registrarAccess.schoolTeacher,registrarAccess.schoolStudent,registrarAccess.schoolRegistrar],[false,false,false,true]);
+ assert.equal(registrarAccess.role,null);
+ assert.equal(registrarAccess.v4Cutover,false);
+ assert.equal(access.schoolAdmin,true);
+ const platform={...access,platformAdmin:true},legacy={...access,legacyRole:"admin"},single={...access,v4Schools:[a]};
+ assert.equal(scopeMultiSchoolAccess(platform,b),platform);
+ assert.equal(scopeMultiSchoolAccess(legacy,b),legacy);
+ assert.equal(scopeMultiSchoolAccess(single,a),single);
+});
+test("normal school navigation ignores old platform preview selection",()=>{
+ globalThis.location={pathname:"/teacher-home.html",search:"",hash:""};
+ globalThis.sessionStorage={getItem:()=>"student"};
+ const ia=buildNavigationIA({hasSchoolTeacher:true});
+ assert.equal(ia.studentView,false);
+ assert.ok(ia.workspaces.some(w=>w.id==="preparation"));
+ assert.ok(!ia.workspaces.some(w=>w.id==="student-progress"));
 });
