@@ -4,13 +4,13 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {createGithubEvidenceClient} from "./services/github-evidence-client.mjs?v=20261129-bulk-checkpoint";
-import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-approved-contributions";
+import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-recovered-contributions";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
-import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-approved-contributions";
+import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-recovered-contributions";
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-approved-contributions";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-recovered-contributions";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -1362,7 +1362,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
             expectedEvidenceRevision:Number(currentSnapshot.evidenceRevision||0),
             expectedCheckpointSha:currentSnapshot.checkpointSha,
           ...(currentSnapshot.checkpointOnly?{expectedReceiptDigest:currentSnapshot.receiptDigest}:{}),
-          ...(currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),
+          ...(currentGrade?.recoveredContributionDigest?{expectedRecoveredContributionDigest:currentGrade.recoveredContributionDigest,expectedEvidenceRevisionMode:"canonical"}:currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),
             expectedGradeRevision:currentGrade?.revision
           }:{
             legacySubmissionId:currentRow.recordId,
