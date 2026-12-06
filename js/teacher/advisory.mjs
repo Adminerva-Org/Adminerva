@@ -22,7 +22,7 @@ function setBusy(value){
  for(const id of ["advisoryAttendanceMonth","advisoryAttendanceDate","advisoryAttendanceLoad","advisoryAttendancePrevious","advisoryAttendanceToday","advisoryAttendanceNext"])el(id).disabled=value;
  for(const id of ["advisoryHoliday","advisorySuspension"])el(id).disabled=value||!editing||!canEdit();
  el("advisoryAttendanceSave").disabled=value||!canSave();
- el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;
+ el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;el("advisoryPrint").disabled=value||!monthData;
  el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":"View mode · scroll freely";
  for(const button of el("advisoryAttendanceGrid").querySelectorAll("button"))button.disabled=value||button.dataset.locked==="true";
 }
@@ -94,20 +94,28 @@ function setCell(personId,button){
  renderAttendanceSummary();setBusy(false);
 }
 function paintCell(button,entry,name,date){
- const value=({present:"□",unmarked:"□",absent:"A",late:"T",excused:"E"})[entry.status]||"□";
+ const value=({present:"□",unmarked:attendanceRevision?"?":"□",absent:"A",late:"T",excused:"E"})[entry.status]||"?";
  button.textContent=value;button.className="w-full min-h-[44px] min-w-[44px] font-bold focus-visible:outline focus-visible:outline-2 "+({A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800"}[value]||"");
- button.setAttribute("aria-label",name+" "+date+" "+(value==="□"?"present on save":attendanceLabels[entry.status]));button.title=entry.note||"";
+ const original=loadedAttendance?.students.find(s=>s.personId===button.dataset.personId),changed=original&&(original.status!==entry.status||(original.note||"")!==(entry.note||""));
+ if(changed)button.className+=" ring-2 ring-inset ring-slate-600";
+ button.setAttribute("aria-label",name+" "+date+" "+(value==="□"?"present on save":attendanceLabels[entry.status])+(changed?" · unsaved change":""));button.title=[entry.note,changed?"Unsaved change":""].filter(Boolean).join(" · ");
 }
 function bindTap(button,handler){
  let gesture=null,blocked=false;
- button.addEventListener("pointerdown",event=>{gesture={id:event.pointerId,x:event.clientX,y:event.clientY,scrollX:el("advisoryAttendanceGrid").scrollLeft,scrollY:el("advisoryAttendanceGrid").scrollTop,pageX:window.scrollX,pageY:window.scrollY};blocked=!event.isPrimary;});
- button.addEventListener("pointermove",event=>{if(gesture?.id===event.pointerId&&Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>8)blocked=true;});
+ const grid=el("advisoryAttendanceGrid");
+ function moved(event){return !gesture||gesture.id!==event.pointerId||Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>8||grid.scrollLeft!==gesture.scrollX||grid.scrollTop!==gesture.scrollY||window.scrollX!==gesture.pageX||window.scrollY!==gesture.pageY;}
+ button.addEventListener("pointerdown",event=>{
+  if(!event.isPrimary||event.button!==0){blocked=true;gesture=null;return;}
+  gesture={id:event.pointerId,x:event.clientX,y:event.clientY,scrollX:grid.scrollLeft,scrollY:grid.scrollTop,pageX:window.scrollX,pageY:window.scrollY,released:false};blocked=false;
+ });
+ button.addEventListener("pointermove",event=>{if(moved(event))blocked=true;});
  button.addEventListener("pointercancel",()=>{blocked=true;gesture=null;});
- button.addEventListener("pointerup",event=>{if(!gesture||gesture.id!==event.pointerId||Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>8)blocked=true;});
+ button.addEventListener("pointerup",event=>{if(moved(event))blocked=true;else if(gesture)gesture.released=true;});
  button.addEventListener("click",event=>{
-  const grid=el("advisoryAttendanceGrid");
-  if(event.detail!==0&&(!gesture||blocked||grid.scrollLeft!==gesture.scrollX||grid.scrollTop!==gesture.scrollY||window.scrollX!==gesture.pageX||window.scrollY!==gesture.pageY)){gesture=null;return;}
-  gesture=null;handler();
+  const valid=gesture&&gesture.released&&!blocked&&grid.scrollLeft===gesture.scrollX&&grid.scrollTop===gesture.scrollY&&window.scrollX===gesture.pageX&&window.scrollY===gesture.pageY;
+  const keyboard=event.detail===0&&!event.pointerType&&!gesture&&!blocked;
+  gesture=null;blocked=false;
+  if(valid||keyboard)handler();
  });
 }
 function undoEdit(){
@@ -115,25 +123,41 @@ function undoEdit(){
  const item=undoStack.pop();if(item.personId)attendanceRows.set(item.personId,item.previous);else dayType=item.type;
  attendanceDirty=undoStack.length>0;renderAttendanceRows();setBusy(false);
 }
-function monthlyTotals(days,personId){
+function monthlyTotals(days,personId,calendar={}){
  const counts={present:0,absent:0,late:0,excused:0,unmarked:0};
- for(const day of days){if(day.dayType!=="instruction")continue;const row=day.students.find(s=>s.personId===personId);if(row&&Object.hasOwn(counts,row.status))counts[row.status]++;}
+ for(const day of days){if(day.dayType!=="instruction"||calendar[day.date])continue;const row=day.students.find(s=>s.personId===personId);if(row&&Object.hasOwn(counts,row.status))counts[row.status]++;}
  return counts;
 }
 function csvCell(value){
  let text=String(value??"");if(/^[\s]*[=+@-]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
  return '"'+text.replaceAll('"','""')+'"';
 }
-function exportMonth(){
- if(!monthData||busy)return;
+function reportRows(){
  const dates=dateList(monthData.month),days=new Map(monthData.days.map(d=>[d.date,d])),people=new Map((current.students||[]).map(s=>[s.personId,s]));
  for(const day of monthData.days)for(const student of day.students)people.set(student.personId,student);
- const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Month",monthData.month],["Saved records only; blank = present, dot = not recorded, ? = unmarked, dash = not applicable"],["Student","Student number",...dates.map(date=>date+(monthData.calendar?.[date]?" · School "+monthData.calendar[date]:days.get(date)?.dayType&&days.get(date).dayType!=="instruction"?" · Section "+days.get(date).dayType:"")),"Present","Absent","Tardy","Excused","Unmarked"]];
+ const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Month",monthData.month],["Saved records only; blank = present, dot = not recorded, ? = unmarked, dash = not applicable, ! = calendar conflict (excluded; contact School Administration)"],["Student","Student number",...dates.map(date=>date+(monthData.calendar?.[date]?" · School "+monthData.calendar[date]:days.get(date)?.dayType&&days.get(date).dayType!=="instruction"?" · Section "+days.get(date).dayType:"")),"Present","Absent","Tardy","Excused","Unmarked"]];
  for(const student of [...people.values()].sort((a,b)=>a.name.localeCompare(b.name))){
-  const totals=monthlyTotals(monthData.days,student.personId);
-  rows.push([student.name,student.studentNumber,...dates.map(date=>{const day=days.get(date);if(!monthData.dates.includes(date)||monthData.calendar?.[date]||day&&day.dayType!=="instruction")return "—";if(!day)return "·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
+  const totals=monthlyTotals(monthData.days,student.personId,monthData.calendar);
+  rows.push([student.name,student.studentNumber,...dates.map(date=>{const day=days.get(date);if(monthData.calendar?.[date]&&day?.dayType==="instruction")return "!";if(!monthData.dates.includes(date)||monthData.calendar?.[date]||day&&day.dayType!=="instruction")return "—";if(!day)return "·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
  }
+ return rows;
+}
+function exportMonth(){
+ if(!monthData||busy)return;
+ const rows=reportRows();
  const blob=new Blob(["\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="advisory-attendance-"+monthData.month+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function printMonth(){
+ if(!monthData||busy)return;
+ const report=el("advisoryPrintReport"),rows=reportRows();report.replaceChildren();
+ report.append(make("h1","","Monthly advisory attendance"),make("p","",rows[0].join(" · ")),make("p","",rows[1][0]));
+ const table=make("table"),head=make("thead"),header=make("tr");
+ for(const value of rows[2])header.append(make("th","",value.replace(/^\d{4}-\d{2}-(\d{2})/,"$1")));
+ head.append(header);table.append(head);
+ const body=make("tbody");for(const values of rows.slice(3)){const row=make("tr");for(const value of values)row.append(make("td","",value));body.append(row);}
+ table.append(body);report.append(table);
+ document.body.classList.add("advisory-printing");
+ try{window.print();}finally{document.body.classList.remove("advisory-printing");report.replaceChildren();}
 }
 function editNote(personId){
  if(busy||!editing||!canEdit()||dayType!=="instruction"||loadedAttendance.date>schoolToday)return;
@@ -153,11 +177,11 @@ function renderAttendanceRows(){
  tr.append(make("th",sticky+" top-0 !z-30","Student"));
  const headerClass="sticky top-0 z-20 border-b border-r text-center align-middle min-w-[46px]";
  for(const date of dates){
-  const saved=days.get(date),active=loadedAttendance?.date===date,type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),th=make("th",headerClass+(active?" bg-amber-100":" bg-slate-50"));
+  const saved=days.get(date),active=loadedAttendance?.date===date,type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),conflict=Boolean(monthData.calendar?.[date]&&saved?.dayType==="instruction"),th=make("th",headerClass+(active?" bg-amber-100":" bg-slate-50"));
   const button=make("button","block w-full min-h-[44px] px-1 font-bold disabled:opacity-50",date.slice(-2)+" "+new Date(date+"T00:00:00Z").toLocaleDateString("en",{weekday:"short",timeZone:"UTC"}).slice(0,2));
   button.type="button";button.dataset.locked=String(!available.has(date));button.disabled=busy||!available.has(date);
-  button.setAttribute("aria-label",date+(saved?" saved":" not recorded")+(type&&type!=="instruction"?" "+type:""));button.setAttribute("aria-pressed",String(active));button.addEventListener("click",()=>void chooseDate(date));
-  th.append(button,make("span","block pb-1 text-[10px] font-normal",type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":available.has(date)?"·":"—"));tr.append(th);
+  button.setAttribute("aria-label",date+(saved?" saved":" not recorded")+(type&&type!=="instruction"?" "+type:""));button.setAttribute("aria-pressed",String(active));bindTap(button,()=>void chooseDate(date));
+  th.append(button,make("span","block pb-1 text-[10px] font-normal",conflict?"!":type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":available.has(date)?"·":"—"));tr.append(th);
  }
  for(const label of ["P","A","T","E","?"])tr.append(make("th",headerClass+" bg-slate-100",label));
  head.append(tr);table.append(head);
@@ -166,22 +190,22 @@ function renderAttendanceRows(){
   const row=make("tr"),name=make("th",sticky,student.name);
   name.scope="row";if(editing&&loadedAttendance&&attendanceRows.has(student.personId)&&dayType==="instruction"&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
    const note=make("button","block text-[11px] underline min-h-[28px] text-slate-600",attendanceRows.get(student.personId).note?"Edit note":"Add note");
-   note.type="button";note.addEventListener("click",()=>editNote(student.personId));name.append(note);
+   note.type="button";bindTap(note,()=>editNote(student.personId));name.append(note);
   }
   row.append(name);
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
    const editable=editing&&active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
-   const value=!available.has(date)||type==="holiday"||type==="suspension"?"—":active&&!attendanceRevision&&!editing?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
+   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":active&&!attendanceRevision&&!editing?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
    const tone={A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800",H:"bg-slate-100 text-slate-600",S:"bg-slate-100 text-slate-600"}[value]||"";
    const td=make("td","border-b border-r text-center "+(active?" bg-amber-50":""));
    if(editable){
     const cell=make("button","w-full min-h-[44px] min-w-[44px] font-bold focus-visible:outline focus-visible:outline-2 "+tone,value);
-    cell.type="button";paintCell(cell,entry,student.name,date);bindTap(cell,()=>setCell(student.personId,cell));td.append(cell);
+    cell.type="button";cell.dataset.personId=student.personId;paintCell(cell,entry,student.name,date);bindTap(cell,()=>setCell(student.personId,cell));td.append(cell);
    }else td.append(make("span","flex min-h-[44px] items-center justify-center font-semibold "+tone,value));
    row.append(td);
   }
-  const totals=monthlyTotals(monthData.days,student.personId);for(const key of ["present","absent","late","excused","unmarked"])row.append(make("td","border-b border-r text-center bg-slate-50 font-semibold",totals[key]));
+  const totals=monthlyTotals(monthData.days,student.personId,monthData.calendar);for(const key of ["present","absent","late","excused","unmarked"])row.append(make("td","border-b border-r text-center bg-slate-50 font-semibold",totals[key]));
   body.append(row);
  }
  table.append(body);host.append(table);host.scrollLeft=scroll;host.scrollTop=scrollY;
@@ -340,6 +364,7 @@ el("advisoryNoteApply").addEventListener("click",()=>{const row=attendanceRows.g
 el("advisoryEditMode").addEventListener("click",()=>{if(busy||!canEdit())return;if(editing&&attendanceDirty){el("advisoryAttendanceStatus").textContent="Save or undo changes before leaving edit mode.";return;}editing=!editing;renderAttendanceRows();setBusy(false);});
 el("advisoryUndo").addEventListener("click",undoEdit);
 el("advisoryExport").addEventListener("click",exportMonth);
+el("advisoryPrint").addEventListener("click",printMonth);
 el("advisoryAttendanceSave").addEventListener("click",()=>void saveAttendance());
 window.addEventListener("beforeunload",event=>{if(attendanceDirty){event.preventDefault();event.returnValue="";}});
 
