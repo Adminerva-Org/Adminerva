@@ -63,7 +63,7 @@ function mount(module = 'educator', page = 'dashboard', role = 'teacher', storag
   const routeByPage={xml:'student-xml-lab.html',practice:'student-practice.html',ide:'student-playground.html',
     'studio-submissions':'studio-submissions.html',home:role==='student'?'student-home.html':'teacher-home.html',dashboard:module==='student'?'student-home.html':'teacher-home.html'};
   const pathname='/'+(routeByPage[page]||page+'.html');
-  const window = { location: { href: 'https://adminerva.example'+pathname, pathname, search:'' } };
+  const window = { location: { href: 'https://adminerva.example'+pathname, pathname, search:integrations.search||'', hash:integrations.hash||'' }, addEventListener(){} };
   const localStorage = { getItem: () => { if (storageThrows) throw new Error('Unavailable'); return role; } };
   const fixtureImport=()=>Promise.resolve({
     mountInformationMenu(){},mountNotificationCenter(){},mountAccountContextSwitcher(){},
@@ -171,16 +171,19 @@ test('active mobile group expands without opening the entire navigation',()=>{
   assert.equal(groups.filter(group=>group.open).length,1);
 });
 
-test('Preparation keeps planning, reusable materials, assessment design and timetable together',()=>{
+test('Teaching Resources contains preparation tools while the timetable belongs to Classes',()=>{
   const {desktop}=mount('preparation','lesson-planner','teacher');
   const groups=groupNames(desktop);
   assert.ok(groups.includes('Plan & Prepare ▾'));
   assert.ok(groups.includes('Assessment Design ▾'));
-  assert.ok(groups.includes('Schedule ▾'));
+  assert.ok(!groups.includes('Schedule ▾'));
   const routes=links(desktop).map(link=>link.href);
-  for(const route of ['lesson-planner.html','presentation.html','library.html','assessment-studio.html','schedule.html'])
+  for(const route of ['lesson-planner.html','presentation.html','library.html','assessment-studio.html'])
     assert.ok(routes.includes(route),'Missing preparation route '+route);
   assert.ok(!routes.includes('teacher-analytics.html'));
+  assert.ok(!routes.includes('schedule.html'));
+  const classes=mount('teacher','teacher-classroom','teacher',false,{dataset:{schoolTeacher:'true'}});
+  assert.ok(links(classes.desktop).some(link=>link.href==='schedule.html'));
 });
 
 test('student and teacher navigation never exposes platform management shortcuts',()=>{
@@ -193,10 +196,15 @@ test('student and teacher navigation never exposes platform management shortcuts
 });
 
 test('student classroom, games and laboratory remain distinct functional workspaces',()=>{
-  const classroom=mount('student','assessments','student');
+  const classroom=mount('student','student-assessments','student',false,{dataset:{schoolStudent:'true'}});
   const classRoutes=links(classroom.desktop).map(link=>link.href);
-  for(const route of ['student-classroom.html','student-assessments.html','school-student-grades.html','school-student-projects.html'])
-    assert.ok(classRoutes.includes(route));
+  for(const route of ['student-classroom.html','student-assessments.html'])assert.ok(classRoutes.includes(route));
+  assert.ok(!classRoutes.includes('school-student-grades.html'));
+  assert.ok(!classRoutes.includes('school-student-projects.html'));
+  const progress=mount('student','school-student-grades','student',false,{dataset:{schoolStudent:'true'}});
+  assert.ok(links(progress.desktop).some(link=>link.href==='school-student-grades.html'));
+  const projects=mount('student','school-student-projects','student',false,{dataset:{schoolStudent:'true'}});
+  assert.ok(links(projects.desktop).some(link=>link.href==='school-student-projects.html'));
   const games=mount('student-practice','practice','student');
   assert.ok(links(games.desktop).some(link=>link.href==='student-practice.html'));
   const lab=mount('student-playground','ide','student');
@@ -244,7 +252,7 @@ test('opening a peer closes the previous disclosure and outside clicks close men
 });
 
 test('nested mobile disclosure keeps its parent open; Escape restores summary focus', () => {
-  const { root, mobile, documentEvents } = mount('repo', 'gradebook');
+  const { root, mobile, documentEvents } = mount('grading', 'school-gradebook','teacher',false,{dataset:{schoolTeacher:'true'}});
   const outer = mobile.children[0], group = outer.children[1].children[1];
   const keydown = event => documentEvents.keydown[0]({defaultPrevented:false,...event});
   outer.open = true; outer.dispatch('toggle');
@@ -279,7 +287,7 @@ test('verified role changes replace stale student or teacher links without multi
 });
 
 test('verified V4 student settings routes use the canonical school settings surface',()=>{
-  const view=mount('student','assessments','student',false,{dataset:{schoolStudent:'true'}});
+  const view=mount('student','school-student-settings','student',false,{dataset:{schoolStudent:'true'}});
   const routes=links(view.desktop).map(link=>link.href);
   assert.match(view.root.innerHTML,/href="school-student-settings\.html"/);
   assert.doesNotMatch(view.root.innerHTML,/title="Account settings"[^>]+href="student-settings\.html"/);
