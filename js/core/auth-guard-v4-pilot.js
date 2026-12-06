@@ -245,7 +245,7 @@ async function checkAccess(user){
   if(v4OnlyTeacher){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
-      "teacher-home.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
+      "teacher-home.html","teacher-classroom.html","teacher-advisory.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
       "people-access.html","school-enrollment.html","school-admin.html","school-pilot.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html","future-workspace.html",
       ...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[]),
       "reclaim-inbox.html","learning-follow-up.html","teacher-analytics.html","practice-analytics.html",
