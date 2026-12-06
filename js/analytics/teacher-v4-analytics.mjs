@@ -70,7 +70,7 @@ if(root){
       assessments.append(card);
     }
     rows=Array.isArray(data.students)?data.students:[];renderStudents();
-    el("verifiedTeacherClassRecordLink").href="class-record.html?offeringId="+encodeURIComponent(data.offeringId);
+    el("verifiedTeacherClassRecordLink").href="class-record.html?offering="+encodeURIComponent(data.offeringId);
     signal(displayName(offering)+". "+(provisional?"Private drafts included; results are provisional.":"Only published results shown.")+" Missing scores excluded from averages.");
   }
   async function loadClass(){
@@ -94,7 +94,8 @@ if(root){
       offerings=Array.isArray(response.offerings)?response.offerings:[];
       select.replaceChildren(new Option(offerings.length?"Choose an assigned class":"No active assigned classes",""));
       for(const item of offerings)select.add(new Option(displayName(item),item.offeringId));
-      const preferred=getPreferred();
+      const requested=new URLSearchParams(location.search).get("offeringId")||"";
+      const preferred=offerings.some(item=>item.offeringId===requested)?requested:getPreferred();
       select.value=offerings.some(item=>item.offeringId===preferred)?preferred:offerings[0]?.offeringId||"";
       readySchool=school;
       if(!offerings.length){
@@ -108,7 +109,7 @@ if(root){
   toggle.addEventListener("change",()=>void loadClass());
   refresh.addEventListener("click",()=>{if(loadingScope||loadingClass)return;void loadScope();});
   search.addEventListener("input",renderStudents);
-  picker=createTenantSchoolPicker({host:el("verifiedTeacherSchoolPicker"),status:null,
+  picker=createTenantSchoolPicker({host:el("verifiedTeacherSchoolPicker"),status,
     onBeforeChange:async()=>{++scopeRequest;++classRequest;loadingScope=false;loadingClass=false;toggle.checked=false;search.value="";clear();signal("Switching verified school…");},
     onReady:scope=>{if(scope.current?.roles.includes("teacher"))void loadScope();else{clear();signal("Teacher role required to view verified class analytics.");}}
   });
