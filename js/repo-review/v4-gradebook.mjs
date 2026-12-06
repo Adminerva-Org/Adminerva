@@ -4,9 +4,9 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {createGithubEvidenceClient} from "./services/github-evidence-client.mjs?v=20261129-bulk-checkpoint";
-import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261129-bulk-checkpoint";
+import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-approved-contributions";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
-import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261129-bulk-checkpoint";
+import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-approved-contributions";
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
@@ -241,8 +241,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(historical&&verified.some(sha=>!selected.includes(sha)))
       throw Error("Existing verified commit annotations do not match the frozen student submission.");
     const result=await buildV4RepositoryEvaluationSnapshot({snapshot,client:githubClient});
-    if(historical&&verified.length&&verified.length!==selected.length)
-      result.limitations.push("Earlier teacher annotations are preserved as historical context. All student-selected commits are eligible for inspection; attribution remains advisory.");
+    if(historical&&result.contributionBasis!=="historical_approved_contributions"&&verified.length)
+      result.limitations.push("Earlier teacher annotations are not a current approval of this frozen selection; individual attribution remains advisory.");
     if(result.analysis.substantiveChanges===0&&result.analysis.uncertainChanges===0)
       throw Error("No substantive code changes were detected in this submitted commit selection. Inspect the GitHub diff individually; no bulk grade is inferred.");
     return result;
@@ -824,8 +824,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       " pinned source files loaded."+
       (result.analysis.complete?"":" Coverage is partial; see the evaluator limitations.")+
       " These signals do not independently establish individual authorship."+
-      (currentTask.legacyCompatibility&&currentSnapshot?.verifiedContributionCommits?.length?
-         " Previously annotated individual contribution scope was preserved.":"");
+      (result.contributionBasis==="historical_approved_contributions"?
+         " Individual credit is restricted to the original approved contribution commits.":"");
     return result;
   }
   function applyEvaluationSuggestion(suggestion,label){
