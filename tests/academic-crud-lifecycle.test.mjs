@@ -240,3 +240,40 @@ test("monthly register saves the full verified day, never the visible search res
  assert.match(server,/assertDayTypeChange\(prior,dayType,entries/);
  assert.match(server,/await db\.getAll\(\.\.\.refs\)/);
 });
+
+
+test("attendance cell tap cycles without marking a swipe or cancelled pointer",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const cycle=new Function(ui.slice(ui.indexOf("function cycleStatus("),ui.indexOf("function setCell("))+";return cycleStatus;")();
+ assert.deepEqual(["present","absent","late","excused","unmarked"].map(cycle),["absent","late","excused","present","absent"]);
+ const grid={scrollLeft:0,scrollTop:0},win={scrollX:0,scrollY:0},handlers={};
+ const bind=new Function("el","window",ui.slice(ui.indexOf("function bindTap("),ui.indexOf("function undoEdit("))+";return bindTap;")(()=>grid,win);
+ let count=0;bind({addEventListener:(name,fn)=>handlers[name]=fn},()=>count++);
+ const pointer={isPrimary:true,button:0,pointerId:1,clientX:20,clientY:30};
+ const click={detail:1,pointerType:"touch"};
+ handlers.pointerdown(pointer);handlers.pointerup(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);handlers.pointermove({...pointer,clientX:40});handlers.pointerup(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);grid.scrollTop=20;handlers.pointerup(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);handlers.pointercancel();handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.click({detail:0});assert.equal(count,2);
+});
+test("monthly totals exclude unsaved, section closure and school closure dates",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const totals=new Function(ui.slice(ui.indexOf("function monthlyTotals("),ui.indexOf("function csvCell("))+";return monthlyTotals;")();
+ const day=(date,dayType,status)=>({date,dayType,students:[{personId:"p",status}]});
+ const days=[day("2026-12-01","instruction","present"),day("2026-12-02","instruction","absent"),day("2026-12-03","holiday","unmarked"),day("2026-12-04","instruction","late"),day("2026-12-05","instruction","unmarked")];
+ assert.deepEqual(totals(days,"p",{"2026-12-02":"suspension"}),{present:1,absent:0,late:1,excused:0,unmarked:1});
+ assert.deepEqual(totals(days,"other"),{present:0,absent:0,late:0,excused:0,unmarked:0});
+ const csv=new Function(ui.slice(ui.indexOf("function csvCell("),ui.indexOf("function reportRows("))+";return csvCell;")();
+ assert.equal(csv("=1+1"),"\"'=1+1\"");
+});
+test("school-wide closures cannot overwrite an existing instructional attendance record",()=>{
+ const {assertCalendarDeclaration,calendarRecord}=require("../functions/school-attendance.js");
+ const {createHash}=require("node:crypto"),date="2026-12-07",row={schoolId:"s",date,yearId:"y",sectionId:"x",status:"active",dayType:"instruction"};
+ const id=createHash("sha256").update(JSON.stringify(["y","x",date])).digest("hex");
+ assert.throws(()=>assertCalendarDeclaration("holiday",[{id,data:()=>row}],"s",date),/Saved instructional/);
+ assert.doesNotThrow(()=>assertCalendarDeclaration("instruction",[{id,data:()=>row}],"s",date));
+ assert.throws(()=>assertCalendarDeclaration("suspension",[{id,data:()=>({...row,schoolId:"other"})}],"s",date),/scope/);
+ assert.deepEqual(calendarRecord({exists:false},"s",date),{type:"instruction",revision:0});
+});
