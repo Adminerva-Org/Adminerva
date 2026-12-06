@@ -719,3 +719,37 @@ test("delegated historical inbox includes official roster members without eviden
  }
  assert.equal(f.writes.length,0);
 });
+
+
+test("teacher-recovered approved contributions allow exact AI drafts and audited publication without a student receipt",async()=>{
+ const f=fixture({discovery:true,approval:true,delegated:true});
+ const original=f.map.get("assessment_evidence/"+evidenceId);
+ Object.assign(original,{reviewedBy:"previous-teacher",reviewedAt:{toMillis:()=>12345}});
+ const opened=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:evidenceId}));
+ assert.equal(opened.snapshot.hasSubmission,false);
+ const token=opened.snapshot.recoveredContributionDigest;
+ assert.match(token,/^[a-f0-9]{64}$/);
+ const inbox=await f.service(f.request("legacy_github_inbox"));
+ assert.equal(inbox.evidence[0].recoveredContributionGradeable,true);
+ const args={...f.gradeArgs,draftSource:"internal_ai",onlyIfUngraded:true,expectedEvidenceRevisionMode:"canonical",expectedRecoveredContributionDigest:token};
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...args,expectedRecoveredContributionDigest:"bad"})));
+ f.map.set("commit_reclaims/pending",{sha:commit,status:"pending",repository:original.repository});
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),/attribution dispute/);
+ f.map.delete("commit_reclaims/pending");
+ f.map.set("student_submissions/original",{assessmentId:taskId,studentId});
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),/receipt requires reconciliation/);
+ f.map.delete("student_submissions/original");
+ assert.equal(f.writes.length,0);
+ const saved=await f.service(f.request("legacy_github_save_draft",args));
+ assert.equal(saved.status,"draft");
+ const grade=f.map.get("student_grades/"+evidenceId);
+ assert.equal(grade.recoveredContributionDigest,token);assert.equal(grade.contributionEvidence.submittedCheckpointSha,null);
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)));
+ const publish={legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,expectedCheckpointSha:checkpoint,expectedGradeRevision:1};
+ await assert.rejects(f.service(f.request("legacy_github_publish",{...publish,manualCheckpointReview:true})));
+ assert.equal((await f.service(f.request("legacy_github_bulk_publish"))).published,1);
+ assert.equal(grade.published,false);
+ assert.equal(f.map.get("student_grades/"+evidenceId).published,true);
+ assert.equal(f.map.get("assessment_evidence/"+evidenceId).submittedAt,undefined);
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("assessment_evidence/")||path.startsWith("student_submissions/")).length,0);
+});
