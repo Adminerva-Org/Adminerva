@@ -59,11 +59,13 @@
               <button id="gbV4RecoveryPreview" type="button" class="rounded-lg border border-indigo-300 px-3 py-2 min-h-11 text-sm font-bold text-indigo-800 disabled:opacity-50">Preview next 3</button>
             </div>
             <p class="mt-1 text-xs text-slate-600">Find missing or unapproved historical work at the original deadline. Only verified linked-account commits can be accepted. No student receipt or grade is created.</p>
+            <label id="gbV4RecoveryClassLabel" hidden class="mt-2 block text-xs font-semibold text-slate-700">Verified original class<select id="gbV4RecoveryClass" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"><option value="">Find linked classes</option></select></label>
             <label class="mt-2 flex items-start gap-2 text-xs text-slate-700"><input id="gbV4RecoveryConnectedGithub" type="checkbox" class="mt-1"><span>Use my connected GitHub account for private repositories and higher API limits. Your existing credential is sent to Adminerva’s server for these read-only checks only; it is not saved there.</span></label>
             <p id="gbV4RecoveryStatus" class="mt-2 text-xs text-slate-700" role="status" aria-live="polite"></p>
             <div id="gbV4RecoveryRows" class="mt-2 grid gap-2"></div>
             <div class="mt-2 flex flex-wrap gap-2">
               <button id="gbV4RecoveryAccept" type="button" hidden disabled class="rounded-lg bg-indigo-700 px-3 py-2 min-h-11 text-sm font-bold text-white disabled:opacity-50">Accept verified evidence</button>
+              <button id="gbV4RecoveryClear" type="button" hidden class="rounded-lg border border-slate-300 px-3 py-2 min-h-11 text-sm font-bold disabled:opacity-50">Discard preview</button>
               <button id="gbV4RecoveryRetry" type="button" hidden class="rounded-lg border border-slate-300 px-3 py-2 min-h-11 text-sm font-bold disabled:opacity-50">Retry exceptions</button>
             </div>
           </section>
