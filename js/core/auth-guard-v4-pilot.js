@@ -1,3 +1,4 @@
+import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
 import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-role-navigation";
@@ -106,6 +107,20 @@ async function checkAccess(user){
   const hasVerifiedV4Role=Boolean(access.platformAdmin||access.schoolAdmin||access.schoolRegistrar||access.schoolTeacher||access.schoolStudent);
   if(access.staffLookupUnavailable&&!hasVerifiedV4Role){
     showAccessRecovery("Your school access check is temporarily unavailable. Your account remains signed in. Please retry before continuing.");return;
+  }
+  // Select one verified membership before deriving normal school role flags.
+  // Platform assistance/preview and single-school legacy compatibility are unchanged.
+  const accountAccess=access;
+  const choices=actualSchoolChoices(access.v4Schools);
+  let requestedSchool="",rememberedSchool="";
+  try{requestedSchool=new URL(location.href).searchParams.get("schoolId")||"";rememberedSchool=sessionStorage.getItem("Adminerva_last_verified_school_"+user.uid)||"";}catch{}
+  const schoolChoice=chooseSchool(choices,{requested:requestedSchool,remembered:rememberedSchool});
+  if(schoolChoice&&!access.platformAdmin&&access.legacyRole!=="admin"&&choices.length>1){
+    try{sessionStorage.setItem("Adminerva_last_verified_school_"+user.uid,schoolChoice.schoolId);}catch{}
+    if(requestedSchool&&!choices.some(s=>s.schoolId===requestedSchool)){
+      replacePage(schoolHome(schoolChoice)+"?schoolId="+encodeURIComponent(schoolChoice.schoolId));return;
+    }
+    access=scopeMultiSchoolAccess(access,schoolChoice);
   }
   const admittedRole=access.role;
   const v4Cutover=access.v4Cutover===true;
@@ -286,14 +301,13 @@ async function checkAccess(user){
   if(navigation){
     navigation.dataset.verifiedRole=activeRole;
     navigation.dataset.verifiedAccountUid=user.uid;
-    const actualSchools=(access.v4Schools||[]).filter(s=>s.platformOverride!==true);
+    const actualSchools=actualSchoolChoices(accountAccess.v4Schools);
     const advisorySchools=actualSchools.filter(s=>s.roles?.includes("teacher")&&["active","pilot"].includes(s.schoolState)).map(s=>s.schoolId);
-    let preferredSchool="";
-    try{preferredSchool=new URL(location.href).searchParams.get("schoolId")||sessionStorage.getItem("Adminerva_last_verified_school_"+user.uid)||"";}catch{}
-    const selectedSchool=actualSchools.length===1?actualSchools[0].schoolId:actualSchools.some(s=>s.schoolId===preferredSchool)?preferredSchool:"";
+    const selectedSchool=schoolChoice?.schoolId||"";
+    navigation.dataset.verifiedSchoolId=platformSchoolView?platformViewSchool:selectedSchool;
     navigation.dataset.verifiedAdvisorySchools=JSON.stringify(platformSchoolView||activeRole==="student"?[]:advisorySchools);
     navigation.dataset.verifiedAdvisorySchool=!platformSchoolView&&activeRole!=="student"&&advisorySchools.includes(selectedSchool)?selectedSchool:"";
-    navigation.dataset.verifiedStudentSchools=JSON.stringify((access.v4Schools||[]).filter(s=>s.platformOverride!==true&&s.roles?.includes("student")).map(s=>s.schoolId));
+    navigation.dataset.verifiedStudentSchools=JSON.stringify(actualSchools.filter(s=>s.roles?.includes("student")).map(s=>s.schoolId));
     navigation.dataset.accountEmail=accountEmail;
     navigation.dataset.platformAdmin=String(Boolean(access.platformAdmin));
     navigation.dataset.schoolAdmin=String(Boolean(access.schoolAdmin||(
