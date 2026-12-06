@@ -136,10 +136,10 @@ function csvCell(value){
 function reportRows(){
  const dates=dateList(monthData.month),days=new Map(monthData.days.map(d=>[d.date,d])),people=new Map((current.students||[]).map(s=>[s.personId,s]));
  for(const day of monthData.days)for(const student of day.students)people.set(student.personId,student);
- const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Month",monthData.month],["Saved records only; blank = present, dot = not recorded, ? = unmarked, dash = not applicable, ! = calendar conflict (excluded; contact School Administration)"],["Student","Student number",...dates.map(date=>date+(monthData.calendar?.[date]?" · School "+monthData.calendar[date]:monthData.specialDays?.includes(date)?" · Special school day":days.get(date)?.dayType&&days.get(date).dayType!=="instruction"?" · Section "+days.get(date).dayType:"")),"Present","Absent","Tardy","Excused","Unmarked"]];
+ const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Month",monthData.month],["Saved records only; blank = present, dot = not recorded, ? = unmarked, dash = not applicable, ! = calendar conflict (excluded; contact School Administration)"],["Student","Student number",...dates.map(date=>date+(monthData.calendar?.[date]?" · School "+monthData.calendar[date]:monthData.specialDays?.includes(date)?" · Special school day":monthData.expectations?.[date]==="not_expected"?" · Not scheduled":days.get(date)?.dayType&&days.get(date).dayType!=="instruction"?" · Section "+days.get(date).dayType:"")),"Present","Absent","Tardy","Excused","Unmarked"]];
  for(const student of [...people.values()].sort((a,b)=>a.name.localeCompare(b.name))){
   const totals=monthlyTotals(monthData.days,student.personId,monthData.calendar);
-  rows.push([student.name,student.studentNumber,...dates.map(date=>{const day=days.get(date);if(monthData.calendar?.[date]&&day?.dayType==="instruction")return "!";if(!monthData.dates.includes(date)||monthData.calendar?.[date]||day&&day.dayType!=="instruction")return "—";if(!day)return "·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
+  rows.push([student.name,student.studentNumber,...dates.map(date=>{const day=days.get(date);if(monthData.calendar?.[date]&&day?.dayType==="instruction")return "!";if(!monthData.dates.includes(date)||monthData.calendar?.[date]||day&&day.dayType!=="instruction")return "—";if(!day)return monthData.expectations?.[date]==="not_expected"?"—":"·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
  }
  return rows;
 }
@@ -200,8 +200,8 @@ async function loadPeriodReport(){
  try{
   const result=await scopedAttendance("section_report",{sectionId:current.sectionId,yearId:current.yearId,periodId});verifyReport(result);
   if(result.period?.id!==periodId||!Array.isArray(result.students)||!result.coverage)throw Error("Report response could not be verified.");
-  reportData=result;const c=result.coverage;
-  el("advisoryReportStatus").textContent=(result.through?"Through "+result.through:"Period has not started")+" · "+c.instructionDays+" saved instructional days · "+c.incompleteDays+" incomplete · "+c.nonInstructionDays+" closures · "+c.unrecordedDates+" unrecorded calendar dates · "+c.conflictDates+" conflicts excluded."+(result.rosterUnavailable?" Current roster unavailable; saved identities only.":"");
+  reportData=result;const c=result.coverage,e=result.expectedCoverage;
+  el("advisoryReportStatus").textContent=(result.through?"Through "+result.through:"Period has not started")+" · "+c.instructionDays+" saved instructional days · "+c.incompleteDays+" incomplete · "+c.nonInstructionDays+" closures · "+c.unrecordedDates+" unrecorded calendar dates · "+c.conflictDates+" conflicts excluded."+(e?" Scheduled days "+e.expected+" · "+e.missing+" expected days unrecorded · "+e.notExpected+" not scheduled · "+e.unknown+" schedule unknown · "+e.recordedOutsideSchedule+" recorded outside schedule.":"")+(result.rosterUnavailable?" Current roster unavailable; saved identities only.":"");
   const rows=result.students.map(student=>{
    const button=make("button","min-h-[44px] rounded border px-3 text-sm font-semibold","History");button.type="button";button.addEventListener("click",()=>void openStudentHistory(student));return [student.name,student.studentNumber,...reportKeys.map(k=>student[k]),button];
   });
@@ -222,8 +222,8 @@ async function openStudentHistory(student){
  finally{reportControls(false);}
 }
 function exportPeriodReport(){
- if(reportBusy||!reportData)return;const {period,students,coverage,through,rosterUnavailable}=reportData;
- const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Period",period.name,"Start",period.startDate,"End",period.endDate,"Through",through||"Not started"],["Saved instructional days",coverage.instructionDays,"Incomplete",coverage.incompleteDays,"Closures",coverage.nonInstructionDays,"Unrecorded calendar dates",coverage.unrecordedDates,"Calendar conflicts excluded",coverage.conflictDates,"Current roster unavailable",rosterUnavailable?"Yes":"No"],["Saved records only; unrecorded calendar dates are not absences."],["Student","Student number","Present","Absent","Tardy","Excused","Unmarked"],...students.map(row=>[row.name,row.studentNumber,...reportKeys.map(k=>row[k])])];
+ if(reportBusy||!reportData)return;const {period,students,coverage,expectedCoverage:e,through,rosterUnavailable}=reportData;
+ const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Period",period.name,"Start",period.startDate,"End",period.endDate,"Through",through||"Not started"],["Saved instructional days",coverage.instructionDays,"Incomplete",coverage.incompleteDays,"Closures",coverage.nonInstructionDays,"Unrecorded calendar dates",coverage.unrecordedDates,"Calendar conflicts excluded",coverage.conflictDates,"Current roster unavailable",rosterUnavailable?"Yes":"No"],["Scheduled days",e?.expected??"Unknown","Expected days unrecorded",e?.missing??"Unknown","Not scheduled",e?.notExpected??"Unknown","Schedule unknown",e?.unknown??"Unknown","Recorded outside schedule",e?.recordedOutsideSchedule??"Unknown"],["Saved records only; unrecorded calendar dates are not absences."],["Student","Student number","Present","Absent","Tardy","Excused","Unmarked"],...students.map(row=>[row.name,row.studentNumber,...reportKeys.map(k=>row[k])])];
  const blob=new Blob(["\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download="advisory-period-"+period.startDate+"-"+period.endDate+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
@@ -249,7 +249,7 @@ function renderAttendanceRows(){
   const button=make("button","block w-full min-h-[44px] px-1 font-bold disabled:opacity-50",date.slice(-2)+" "+new Date(date+"T00:00:00Z").toLocaleDateString("en",{weekday:"short",timeZone:"UTC"}).slice(0,2));
   button.type="button";button.dataset.locked=String(!available.has(date));button.disabled=busy||!available.has(date);
   button.setAttribute("aria-label",date+(saved?" saved":" not recorded")+(type&&type!=="instruction"?" "+type:""));button.setAttribute("aria-pressed",String(active));bindTap(button,()=>void chooseDate(date));
-  th.append(button,make("span","block pb-1 text-[10px] font-normal",conflict?"!":type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":monthData.specialDays?.includes(date)?"School":available.has(date)?"·":"—"));tr.append(th);
+  th.append(button,make("span","block pb-1 text-[10px] font-normal",conflict?"!":type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":monthData.specialDays?.includes(date)?"School":monthData.expectations?.[date]==="not_expected"?"Off":available.has(date)?"·":"—"));tr.append(th);
  }
  for(const label of ["P","A","T","E","?"])tr.append(make("th",headerClass+" bg-slate-100",label));
  head.append(tr);table.append(head);
@@ -264,7 +264,7 @@ function renderAttendanceRows(){
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
    const editable=editing&&active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
-   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":active&&!attendanceRevision&&!editing?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
+   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":!saved&&monthData.expectations?.[date]==="not_expected"&&!(active&&editing)?"—":active&&!attendanceRevision&&!editing?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
    const tone={A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800",H:"bg-slate-100 text-slate-600",S:"bg-slate-100 text-slate-600"}[value]||"";
    const td=make("td","border-b border-r text-center "+(active?" bg-amber-50":""));
    if(editable){
@@ -317,12 +317,13 @@ async function loadAttendance({discard=false}={}){
   attendanceRevision=Number(result.revision)||0;dayType=originalType=result.calendarType||result.dayType||"instruction";
   monthData.calendar??={};if(result.calendarType)monthData.calendar[date]=result.calendarType;else delete monthData.calendar[date];
   monthData.specialDays=(monthData.specialDays||[]).filter(d=>d!==date);if(result.specialInstruction)monthData.specialDays.push(date);
+  monthData.expectations??={};monthData.expectations[date]=result.expectation||"unknown";
   attendanceRows=new Map(result.students.map(row=>[row.personId,{status:row.status||"unmarked",note:row.note||""}]));
   // Refresh the selected day's snapshot so the grid never displays an older revision.
   monthData.days=monthData.days.filter(d=>d.date!==date);
   if(attendanceRevision)monthData.days.push({date,revision:attendanceRevision,dayType:result.dayType||"instruction",students:result.students});
   renderAttendanceRows();setBusy(false);
-  el("advisoryAttendanceStatus").textContent=loadedAttendance.calendarType?"School-wide "+loadedAttendance.calendarType+" · declared by School Administration.":loadedAttendance.readOnly?"Read only: saved roster differs from current placement. Historical records are preserved.":date>schoolToday?"Future date: only a section holiday or suspension can be saved.":result.specialInstruction?"Special instructional day declared by School Administration. Mark attendance normally.":attendanceRevision?"Select exceptions to correct this saved day.":"Verify the current roster, then mark exceptions. Saving confirms other students present; past unsaved days are not reconstructed.";
+  el("advisoryAttendanceStatus").textContent=loadedAttendance.calendarType?"School-wide "+loadedAttendance.calendarType+" · declared by School Administration.":loadedAttendance.readOnly?"Read only: saved roster differs from current placement. Historical records are preserved.":date>schoolToday?"Future date: only a section holiday or suspension can be saved.":result.specialInstruction?"Special instructional day declared by School Administration. Mark attendance normally.":result.expectation==="not_expected"?"Not a scheduled school day. Verify any exceptional instruction before recording; saved attendance remains valid.":attendanceRevision?"Select exceptions to correct this saved day.":"Verify the current roster, then mark exceptions. Saving confirms other students present; past unsaved days are not reconstructed.";
   const index=dateList(monthData.month).indexOf(date),grid=el("advisoryAttendanceGrid");grid.scrollLeft=Math.max(0,index*46-grid.clientWidth/2+132);
  }catch(error){if(token===epoch){clearDay();renderAttendanceRows();el("advisoryAttendanceStatus").textContent=error?.message||"Attendance could not load.";setBusy(false);}}
 }
@@ -333,6 +334,7 @@ async function saveAttendance(){
   const row=attendanceRows.get(student.personId)||{status:"unmarked",note:""};
   return {personId:student.personId,status:dayType!=="instruction"?"unmarked":row.status==="unmarked"?"present":row.status,note:dayType==="instruction"?row.note||"":""};
  });
+ if(!attendanceRevision&&dayType==="instruction"&&monthData.expectations?.[date]==="not_expected"&&!confirm("This date is outside the recurring school schedule. Confirm that instruction actually took place?"))return;
  if(date<schoolToday&&!attendanceRevision&&dayType==="instruction"&&!confirm("Confirm this past school day using the current official roster? Historical placement has not been reconstructed."))return;
  setBusy(true);el("advisoryAttendanceStatus").textContent="Saving selected day…";
  try{
