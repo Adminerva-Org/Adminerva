@@ -129,3 +129,14 @@ test("staged bulk review uses one responsive modal and retains the existing batc
  assert.match(bulk,/btn\("gbV4BulkReviewSave"\)\.addEventListener\("click",\(\)=>void saveDrafts\(\)\)/);
  assert.match(bulk,/render\(\);if\(imported\)openStagedReview\(\)/);
 });
+
+test("external exchange has one primary import/review action outside the collapsible JSON panel",()=>{
+ const html=readFileSync("school-gradebook.html","utf8"),bulk=readFileSync("js/repo-review/v4-bulk-evaluation.mjs","utf8");
+ assert.equal((html.match(/id="gbV4BulkImport"/g)||[]).length,1);
+ assert.doesNotMatch(html,/id="gbV4BulkReviewOpen"/);
+ assert.match(html,/<details id="gbV4BulkExchange"[\s\S]*?id="gbV4BulkImportRemaining"[\s\S]*?<\/details>\s*<div id="gbV4BulkReviewBar"[\s\S]*?id="gbV4BulkImport"/);
+ assert.match(bulk,/if\(imported\)\{const exchange=el\("gbV4BulkExchange"\);if\(exchange\)exchange.open=false;\}/);
+ assert.match(bulk,/if\(action.action==="review"\)openStagedReview\(\)/);
+ assert.match(bulk,/savedIds.add\(item.key\);savedInBatch.add\(item.key\)/);
+ assert.match(bulk,/frozen.savedInExchange\|\|staged.has\(frozen.key\)/);
+});
