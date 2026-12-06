@@ -375,12 +375,15 @@ export function buildNavigationIA(ctx){
     if(!query)return true;
     const expected=new URLSearchParams(query),actual=new URLSearchParams(location.search);
     for(const [key,value] of expected){
+      if(["offering","offeringId"].includes(key)&&!actual.has(key))continue;
       if(key==="view"&&!actual.has("view")&&["review","classes"].includes(value))continue;
       if(actual.get(key)!==value)return false;
     }
     return true;
   };
-  const itemMatches=item=>item[2]&&routePath(item[2])===route&&routeQueryMatches(item[2]);
+  const alias=studentView?new Map([["school-student-assessments.html","student-assessments.html"],["student-dashboard.html",modelCtx.hasSchoolStudent?"school-student-projects.html":"student-dashboard.html"],["student-settings.html",modelCtx.hasSchoolStudent?"school-student-settings.html":"student-settings.html"]]):new Map();
+  const comparableRoute=alias.get(route)||route;
+  const itemMatches=item=>item[2]&&routePath(item[2])===comparableRoute&&routeQueryMatches(item[2]);
   const workspaceMatches=w=>
     (routePath(w.route)===route&&routeQueryMatches(w.route))||w.groups.some(g=>g.items.some(itemMatches));
   const homeRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
@@ -395,6 +398,18 @@ export function buildNavigationIA(ctx){
   const activeWorkspace=isHome?null:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
     workspaces.find(workspaceMatches)||null);
   const groups=activeWorkspace?.groups||[];
+  if(!studentView&&activeWorkspace?.id==="classroom"){
+    const query=new URLSearchParams(location.search);
+    const offering=query.get("offeringId")||(route==="class-record.html"?query.get("offering"):"");
+    if(offering&&/^[A-Za-z0-9_-]{1,330}$/.test(offering)){
+      for(const g of groups)for(const item of g.items){
+        const path=String(item[2]||"").split(/[?#]/)[0];
+        if(!["teacher-classroom.html","school-gradebook.html","class-record.html","teacher-analytics.html"].includes(path))continue;
+        const [url,hash]=item[2].split("#");
+        item[2]=url+(url.includes("?")?"&":"?")+(path==="class-record.html"?"offering":"offeringId")+"="+encodeURIComponent(offering)+(hash?"#"+hash:"");
+      }
+    }
+  }
   const sectionize=definitions=>{
     const byId=new Map(workspaces.map(item=>[item.id,item]));
     const used=new Set(),sections=[];
