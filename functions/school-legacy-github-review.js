@@ -78,7 +78,8 @@ function recoveredContributionDigest(meta,data,schoolId){
  if(!Number.isFinite(reviewedAt)||reviewedAt<=0)return null;
  return hash("teacher_recovered_contributions_v1",schoolId,data.assessmentId,meta.studentId,
    meta.repository.fullName.toLowerCase(),meta.checkpointSha,meta.revision,
-   meta.selected,meta.verified,meta.contributionScope,data.reviewedBy,reviewedAt);
+   meta.selected,meta.verified,meta.contributionScope,data.reviewedBy,reviewedAt,
+   ...(data.recoveryClassRecordColumnId?[data.recoveryOfferingId,data.recoveryOfficialPersonId,data.recoveryClassRecordColumnId]:[]));
 }
 // Deadline-bounded recovery uses server-read GitHub metadata, not client-supplied
 // commit claims. The timestamp is repository metadata, never proof of push time.
@@ -284,7 +285,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
      const sectionKey=value=>clean(value,160).toLowerCase();
      const sectionOf=student=>sectionKey(student?.section||student?.sectionName||student?.classSection);
      function ownerColumn(mapping,offering,sheet,task,offeringId){
-       if(!isOwner||!validOrigin(task,ctx.schoolId)||originalOwnerUid(task)!==ctx.uid||
+       if(!isOwner||!offering||!validOrigin(task,ctx.schoolId)||originalOwnerUid(task)!==ctx.uid||
           !mapping||mapping.taskId!==id||mapping.schoolId!==ctx.schoolId||mapping.ownerUid!==ctx.uid||
           mapping.custodyGrantId||!mapping.confirmedByUid||!mappingMatches(mapping,ctx.schoolId,offeringId,offering)||
           !sheet||sheet.schoolId!==ctx.schoolId||sheet.offeringId!==offeringId)return null;
@@ -449,7 +450,9 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
              selectedCommits:verified.selected,verifiedContributionCommits:verified.verified,revision,
              discoveryCutoff:window.cutoff,contributionScope:"Teacher accepted "+verified.verified.length+" exact linked-account non-merge commit(s); repository timestamps do not prove push time or authorship.",
              verificationNote:"Server verified frozen checkpoint ancestry, original deadline, linked account and pending attribution claims.",
-             reviewedBy:ctx.uid,reviewedAt:now,updatedAt:now,...(!raw?{discoveredBy:ctx.uid,recordedAt:now}:{})};
+             reviewedBy:ctx.uid,reviewedAt:now,updatedAt:now,
+             ...(ownerRecovery?{recoveryOfferingId:offeringId,recoveryOfficialPersonId:item.personId,recoveryClassRecordColumnId:ownerRecovery.columnId}:{}),
+             ...(!raw?{discoveredBy:ctx.uid,recordedAt:now}:{})};
            tx.create(db.doc("assessment_evidence/"+evidenceId+"/revisions/"+revision),{before,after,actorUid:ctx.uid,reason:"Teacher accepted deadline-bounded historical contribution recovery",createdAt:now});
            if(raw)tx.set(ref,after);else tx.create(ref,after);
          });
@@ -972,6 +975,13 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        if(recoveredContributionDigest(latest,freshEvidence.data(),ctx.schoolId)!==recoveryDigest||receiptPage.size>=1001||
           receiptPage.docs.some(doc=>doc.data().studentId===meta.studentId))
          deny("failed-precondition","Recovered approval changed or an original submission receipt requires reconciliation.");
+       const recoveryData=freshEvidence.data();
+       if(recoveryData.recoveryClassRecordColumnId){
+         const keys=[recoveryData.recoveryOfferingId,recoveryData.recoveryClassRecordColumnId,recoveryData.recoveryOfficialPersonId];
+         if(keys.some(key=>typeof key!=="string"||!key||key.length>220))deny("failed-precondition","Recovered Class Record identity is invalid.");
+         const manual=await tx.get(db.doc(prefix+"class_record_scores/"+hash(...keys)));
+         if(manual.exists)deny("failed-precondition","A Class Record score exists for this learner. Reconcile it before grading recovered work.");
+       }
        const claims=await Promise.all(latest.verified.map(sha=>tx.get(db.collection("commit_reclaims").where("sha","==",sha).limit(101))));
        if(claims.some(page=>page.size>=101||page.docs.some(doc=>{
          const claim=doc.data();if(claim.status!=="pending")return false;
