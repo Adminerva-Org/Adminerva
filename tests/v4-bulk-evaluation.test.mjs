@@ -6,7 +6,7 @@ import {
   nextBulkSelection,canClearCompletedBulkExchange,
   BULK_COMPACT_PACKAGE_FORMAT,buildCompactBulkExternalEvaluationPackage,
   fitCompactBulkExternalEvaluationPackage,
-  BULK_SOURCE_TYPES,BULK_MAX_PACKAGE_CHARACTERS,assertBulkEvidence
+  BULK_SOURCE_TYPES,BULK_MAX_PACKAGE_CHARACTERS,assertBulkEvidence,bulkRowBlocker
 } from "../js/repo-review/v4-bulk-evaluation.mjs";
 import {
   buildGeneralExternalEvaluationData,buildGeneralExternalEvaluationPackage,
@@ -541,4 +541,20 @@ test("checkpoint-only and selected-commit students can share a batch without inv
  assert.equal(result.length,2);
  assert.throws(()=>readBulkExternalResponse({format:BULK_RESPONSE_FORMAT,batchId:"mixed",results:[{ref:"receipt",response:suggestion}]},input),/checkpoint receipt/);
  assert.throws(()=>assertBulkEvidence("github",{...checkpointData.evidence,commits:[{sha}]}),/checkpoint source/);
+});
+
+
+test("repository bulk eligibility distinguishes original submitted checkpoints from discoveries and conflicts",()=>{const task={submissionSource:"github",legacyCompatibility:true};const row={evidenceId:"e",status:"submitted",hasSubmission:true,selectedCount:2};assert.equal(bulkRowBlocker(task,row),"");assert.equal(bulkRowBlocker({...task,legacyCompatibility:false},{...row,hasSubmission:undefined}),"");assert.equal(bulkRowBlocker(task,{evidenceId:"receipt:r",status:"historical_checkpoint_receipt",checkpointGradeable:true}),"");for(const changes of [{hasSubmission:false,manualCheckpointGradeable:true},{selectedCount:0},{status:"reopened"},{gradeException:true},{evidenceException:true},{rosterOnly:true},{gradeOnly:true},{activityOnly:true},{evidenceId:""}])assert.notEqual(bulkRowBlocker(task,{...row,...changes}),"");assert.notEqual(bulkRowBlocker({...task,historicalRubricMode:"scalar_manual"},row),"");});
+test("partial external draft re-evaluation retains references until each replacement is saved",()=>{const rows=[{evidenceId:"a",gradeStatus:"draft"},{evidenceId:"b",gradeStatus:"draft"}],referenceMap=new Map([["ref1",{key:"a",expectedDraftRevision:1,savedInExchange:true}],["ref2",{key:"b",expectedDraftRevision:2}]]);assert.equal(canClearCompletedBulkExchange({referenceMap,staged:new Map(),rows,savedIds:new Set()}),false);assert.equal(canClearCompletedBulkExchange({referenceMap,staged:new Map(),rows,savedIds:new Set(["b"])}),true);});
+test("AI draft suggestions cannot coerce blank or boolean criterion scores to zero",()=>{for(const value of ["",false,null]){const invalid=JSON.parse(JSON.stringify(suggestion));invalid.criteria[0].awardedPoints=value;assert.throws(()=>bulkSuggestionState(invalid,task),/Invalid evaluation score/);}});
+
+test("teacher-gathered historical evidence explains recovery state without implying a submission",()=>{const task={submissionSource:"github",legacyCompatibility:true};const row={evidenceId:"e",status:"approved",hasSubmission:false,selectedCount:2,discoveryOnly:true};assert.match(bulkRowBlocker(task,{...row,manualCheckpointGradeable:true}),/individual grading available/);assert.match(bulkRowBlocker(task,row),/verification required/);assert.match(bulkRowBlocker(task,{...row,discoveryOnly:false}),/recover or review evidence/);});
+
+
+test("verified historical teacher recovery can enter bulk evaluation but competing receipts cannot",()=>{
+ const task={submissionSource:"github",legacyCompatibility:true},row={evidenceId:"e",status:"approved",hasSubmission:false,discoveryOnly:true,manualCheckpointGradeable:true,recoveredContributionGradeable:true};
+ assert.equal(bulkRowBlocker(task,row),"");
+ assert.notEqual(bulkRowBlocker(task,{...row,receiptOnly:true}),"");
+ assert.notEqual(bulkRowBlocker(task,{...row,recoveredContributionGradeable:false}),"");
+ assert.notEqual(bulkRowBlocker({...task,historicalRubricMode:"scalar_manual"},row),"");
 });

@@ -156,6 +156,8 @@ function compactEvidence(source,snapshot={}){
     version:Number(snapshot.version||0),
     personalizedTask:compactAssignedTask(snapshot),
     checkpointSha:text(snapshot.checkpointSha,40),
+    ...(snapshot.teacherRecovered===true?{teacherRecovered:true}:{}),
+    ...(snapshot.contributionBasis==="historical_approved_contributions"?{contributionBasis:snapshot.contributionBasis,originalSelectedCount:Number(snapshot.originalSelectedCount||0)}:{}),
     selectedCommitShas:Array.isArray(snapshot.selectedCommitShas)?snapshot.selectedCommitShas.slice(0,100).map(value=>text(value,40)):[],
     commits:Array.isArray(snapshot.commits)?snapshot.commits.slice(0,40).map(commit=>({
       sha:text(commit?.sha,40),
@@ -235,7 +237,7 @@ export function buildGeneralExternalEvaluationData({task={},snapshot={},checking
         "Do not claim facts about linked external content unless the evaluator actually accessed it. The frozen URL/note alone may be insufficient for some criteria.":
         "Evaluate only the frozen content supplied in this package.",
       repositoryBoundary:assessment.submissionSource==="github"?
-        "For selected-commit evidence, use selected SHA/path diffs for change-specific claims and pinned source for code context. For github_historical_checkpoint_source, inspect only the submitted source scope; there are no selected contribution commits. Do not infer individual authorship or contribution from source quality. Neither Git authors nor a teacher-approved commit set independently prove individual authorship. Treat unsupported contribution criteria as unresolved. Static source does not prove execution or timing; cite exact SHA/path evidence and disclose incomplete coverage.":
+        "For selected-commit evidence, use selected SHA/path diffs for change-specific claims and pinned source for code context. If contributionBasis is historical_approved_contributions, only the included teacher-verified commit diffs may support individual contribution credit; other selected commits are excluded and pinned project files are context only. For github_historical_checkpoint_source, inspect only the submitted source scope; there are no selected contribution commits. Do not infer individual authorship or contribution from source quality. Neither Git authors nor a teacher-approved commit set independently prove individual authorship. Treat unsupported contribution criteria as unresolved. Static source does not prove execution or timing; cite exact SHA/path evidence and disclose incomplete coverage.":
         "Not applicable."
     }
   };
