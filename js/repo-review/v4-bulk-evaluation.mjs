@@ -2,7 +2,7 @@ import {
   buildGeneralExternalEvaluationData,
   GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES,
   responseShape
-} from "../assessment/general-external-evaluation.mjs?v=20261206-recovery-integration";
+} from "../assessment/general-external-evaluation.mjs?v=20261207-ui-stability";
 
 /**
  * Bulk assessment review on top of the authoritative V4/historical
@@ -260,6 +260,14 @@ export function resolveBulkPendingCriterion(review,task,criterionIndex,finalPoin
   });
 }
 
+// A score edit should close a learner only on the transition from outstanding
+// final scores to fully resolved. Subsequent edits and ordinary renders retain
+// the learner's disclosure state, including explicit teacher reopening.
+export function collapseAfterFinalCriterion(before,after){
+  const outstanding=review=>Array.isArray(review?.criteria)&&review.criteria.some(row=>Number(row.pendingPoints)>0);
+  return outstanding(before)&&!outstanding(after);
+}
+
 export function readBulkExternalResponse(raw,{batchId,allowedRefs,task,parseResponse}){
   let parsed;
   try{parsed=typeof raw==="string"?JSON.parse(raw):raw;}
@@ -356,6 +364,7 @@ export function createV4BulkEvaluationController({
     errors=el("gbV4BulkExceptions"),stagedList=el("gbV4BulkStaged"),
     payload=el("gbV4BulkPayload");
   const btn=id=>el(id);
+  const reviewDialog=el("gbV4BulkReviewDialog"),reviewBody=el("gbV4BulkReviewBody");
   let task=null,rows=[],selection=new Set(),saveSelection=new Set(),staged=new Map(),
     exceptions=new Map(),batchId="",referenceMap=new Map(),stopped=false,
     running=false,schoolSignature="",scopeGeneration=0,autoSelectNext=true,reevaluate=false,
@@ -377,13 +386,27 @@ export function createV4BulkEvaluationController({
   const saveable=()=>bulkSaveableStages({staged,saveSelection,rows}).filter(item=>
     !requiresArtifactReview()||(verifiedEvidence.has(item.key)&&
       String(evidenceNotes.get(item.key)||"").trim().length>=15));
-  const appendStatus=(message)=>{status.textContent=message;};
+  const appendStatus=(message)=>{status.textContent=message;el("gbV4BulkReviewStatus").textContent=message;};
+  function openStagedReview(){
+    if(!staged.size||running||isBusy()||reviewDialog.open||root.hidden)return;
+    reviewDialog.showModal();
+    el("gbV4BulkReviewTitle").focus({preventScroll:true});
+  }
+  function updateSaveControls(){
+    const ready=saveable(),disabled=running||isBusy()||!ready.length;
+    for(const id of ["gbV4BulkSave","gbV4BulkReviewSave"]){
+      btn(id).disabled=disabled;
+      btn(id).textContent="Save "+ready.length+" eligible draft"+(ready.length===1?"":"s");
+    }
+  }
+  function closeStagedReview(){if(reviewDialog.open)reviewDialog.close();}
+
   const taskKey=t=>t?(t.legacyCompatibility?"legacy:":"native:")+
     String(t.legacyAssessmentId||t.taskId)+":"+String(t.legacyOfferingId||""):"";
   function render(){
     const ready=selectedEligible(),remaining=candidates(),saveReady=saveable();
     root.hidden=!supported(task);
-    if(root.hidden)return;
+    if(root.hidden){closeStagedReview();return;}
     const maximum=batchLimit();
     const ungraded=rows.filter(row=>!row.gradeStatus&&row.bulkReady).length;
     const drafts=rows.filter(row=>row.gradeStatus==="draft"&&row.bulkReady&&row.gradeRevision>0).length;
@@ -402,9 +425,16 @@ export function createV4BulkEvaluationController({
     btn("gbV4BulkDiscard").hidden=!batchId;
     btn("gbV4BulkDiscard").disabled=running||isBusy();
     btn("gbV4BulkImport").disabled=running||isBusy()||!batchId;
-    btn("gbV4BulkSave").disabled=running||isBusy()||saveReady.length===0;
-    btn("gbV4BulkSave").textContent="Save "+saveReady.length+" eligible draft"+
-      (saveReady.length===1?"":"s");
+    updateSaveControls();
+    const pendingLearners=[...staged.values()].filter(item=>item.review.criteria.some(row=>Number(row.pendingPoints)>0)).length;
+    const summary=staged.size+" evaluated · "+pendingLearners+" need final scores · "+saveReady.length+" selected to save";
+    el("gbV4BulkReviewBar").hidden=!staged.size;
+    el("gbV4BulkReviewSummary").textContent=summary;
+    el("gbV4BulkReviewProgress").textContent=summary;
+    el("gbV4BulkReviewTask").textContent=task?.title||"";
+    btn("gbV4BulkReviewOpen").disabled=running||isBusy()||!staged.size;
+    btn("gbV4BulkReviewClose").disabled=running||isBusy();
+    if(!staged.size&&!running)closeStagedReview();
     btn("gbV4BulkSelect").disabled=running||isBusy();
     btn("gbV4BulkSelect").textContent="Select next "+maximum+" ungraded";
     btn("gbV4BulkReevaluate").disabled=running||isBusy()||!rows.some(row=>row.gradeStatus==="draft"&&Number(row.gradeRevision)>0&&row.bulkReady!==false);
@@ -445,12 +475,18 @@ export function createV4BulkEvaluationController({
           staged.has(id)?" · suggestion staged":" · needs evaluation");
       line.append(input,text);checkboxList.append(line);
     }
+    // Keep disclosure state and scroll position across grade, selection and
+    // save renders. The staged Map remains the single source of draft data.
+    const expanded=new Map([...stagedList.children].map(line=>[line.dataset.reviewKey,line.open]));
+    const reviewScroll=reviewBody.scrollTop;
     stagedList.replaceChildren();
     for(const data of staged.values()){
       const line=document.createElement("details");
-      line.className="rounded-lg border border-slate-200 bg-white p-2 text-xs";
+      line.dataset.reviewKey=data.key;
+      line.open=expanded.get(data.key)===true;
+      line.className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 text-sm";
       const summary=document.createElement("summary");
-      summary.className="cursor-pointer font-bold text-slate-800";
+      summary.className="cursor-pointer font-bold text-slate-900 py-1 break-words";
       const student=rows.find(row=>key(row)===data.key);
       summary.textContent=(student?.studentName||"Learner")+
         " · "+data.source+" · "+data.review.awarded+" pts"+
@@ -523,10 +559,7 @@ export function createV4BulkEvaluationController({
         note.disabled=running||isBusy();
         note.addEventListener("input",()=>{
           evidenceNotes.set(data.key,note.value);
-          const ready=saveable();
-          btn("gbV4BulkSave").disabled=running||isBusy()||!ready.length;
-          btn("gbV4BulkSave").textContent="Save "+ready.length+" eligible draft"+
-            (ready.length===1?"":"s");
+          updateSaveControls();
         });
         noteLabel.append(note);
         line.append(label,noteLabel);
@@ -548,19 +581,19 @@ export function createV4BulkEvaluationController({
         line.append(include);
       }
       const feedback=document.createElement("p");
-      feedback.className="mt-2 whitespace-pre-wrap text-slate-700";
+      feedback.className="mt-3 rounded-lg bg-slate-50 p-3 whitespace-pre-wrap break-words leading-relaxed text-slate-700";
       feedback.textContent=data.review.feedback;
       line.append(feedback);
       (data.review.criteria||[]).forEach((row,index)=>{
         const rubric=task?.rubric?.[index]||{},maximum=Number(rubric.points||0);
         const entry=document.createElement("div");
-        entry.className="mt-2 whitespace-pre-wrap border-t border-slate-100 pt-2 text-slate-700";
-        const text=document.createElement("p");
-        text.textContent=String(rubric.name||"Criterion "+(index+1))+
-          " · "+row.awardedPoints+" / "+maximum+
-          (row.pendingPoints?" · "+row.pendingPoints+" pending":"")+
-          "\n"+row.comment;
-        entry.append(text);
+        entry.className="mt-3 rounded-lg border p-3 sm:p-4 break-words text-slate-700 "+(row.pendingPoints?"border-amber-300 bg-amber-50/60":"border-slate-200 bg-white");
+        const heading=document.createElement("h4");
+        heading.className="font-bold text-slate-900";
+        heading.textContent=String(rubric.name||"Criterion "+(index+1))+" · "+row.awardedPoints+" / "+maximum+(row.pendingPoints?" · "+row.pendingPoints+" pending":"");
+        const text=document.createElement("p");text.className="mt-2 whitespace-pre-wrap leading-relaxed";
+        text.textContent=row.comment;
+        entry.append(heading,text);
         const resolved=new Set(data.review.teacherResolvedCriteria||[]);
         if(Number(row.pendingPoints)>0||resolved.has(index)){
           const resolution=document.createElement("label");
@@ -569,20 +602,29 @@ export function createV4BulkEvaluationController({
           const input=document.createElement("input");
           input.type="number";input.min="0";input.max=String(maximum);
           input.step="0.01";input.inputMode="decimal";
-          input.className="w-28 rounded-md border border-indigo-300 bg-white px-2 py-1 text-sm";
+          input.className="w-28 min-h-11 rounded-md border border-indigo-300 bg-white px-3 py-2 text-base";
+          input.dataset.finalCriterion=String(index);
+          input.dataset.pendingScore=Number(row.pendingPoints)>0?"true":"false";
           input.setAttribute("aria-label","Final points for "+String(rubric.name||"criterion "+(index+1)));
           if(resolved.has(index)&&Number(row.pendingPoints)===0)input.value=String(row.awardedPoints);
           else input.placeholder="0–"+maximum;
           input.disabled=!stillGradeable||running||isBusy();
           input.addEventListener("change",()=>{
             try{
-              data.review=resolveBulkPendingCriterion(data.review,task,index,input.value);
+              const previous=data.review;
+              data.review=resolveBulkPendingCriterion(previous,task,index,input.value);
+              if(collapseAfterFinalCriterion(previous,data.review))line.open=false;
               if(data.review.saveEligible&&stillGradeable)saveSelection.add(data.key);
               else saveSelection.delete(data.key);
               appendStatus((student?.studentName||"Learner")+" · "+
                 String(rubric.name||"criterion "+(index+1))+" resolved. "+
                 data.review.pending+" pending point"+(data.review.pending===1?"":"s")+" remain.");
               render();
+              const current=[...stagedList.children].find(item=>item.dataset.reviewKey===data.key);
+              if(current){
+                const next=current.open?current.querySelector('input[data-pending-score="true"]'):current.querySelector("summary");
+                if(next&&reviewDialog.open){next.focus({preventScroll:true});next.scrollIntoView({block:"nearest"});}
+              }
             }catch(error){
               const message=error?.message||"Enter a valid final criterion score.";
               input.setCustomValidity(message);input.reportValidity();appendStatus(message);
@@ -596,6 +638,7 @@ export function createV4BulkEvaluationController({
       });
       stagedList.append(line);
     }
+    reviewBody.scrollTop=reviewScroll;
     errors.replaceChildren();
     for(const [id,message] of exceptions){
       const row=rows.find(item=>key(item)===id);
@@ -611,12 +654,13 @@ export function createV4BulkEvaluationController({
     referenceMap.clear();batchId="";payload.value="";
     el("gbV4BulkResponse").value="";
     stopped=false;running=false;autoSelectNext=true;reevaluate=false;
-    schoolSignature="";status.textContent="";render();
+    schoolSignature="";appendStatus("");closeStagedReview();stagedList.replaceChildren();reviewBody.scrollTop=0;render();
   }
   function onInbox({task:next,rows:nextRows,gradeMap,schoolId}){
     const signature=String(schoolId||"")+":"+taskKey(next);
     if(signature!==schoolSignature){
       scopeGeneration++;stopped=true;
+      closeStagedReview();stagedList.replaceChildren();reviewBody.scrollTop=0;appendStatus("");
       selection.clear();saveSelection.clear();staged.clear();exceptions.clear();referenceMap.clear();
       verifiedEvidence.clear();evidenceNotes.clear();
       batchId="";payload.value="";el("gbV4BulkResponse").value="";
@@ -788,6 +832,7 @@ export function createV4BulkEvaluationController({
         staged.size+" staged · "+exceptions.size+
         " exceptions. No grades saved or published. Run again for the next batch.");
     });
+    if(session===scopeGeneration&&staged.size)openStagedReview();
   }
   async function exportBatch(){
     if(batchId){appendStatus("Finish or discard the existing external exchange before preparing another.");return;}
@@ -875,7 +920,7 @@ export function createV4BulkEvaluationController({
     }
     appendStatus(imported+" external suggestion(s) staged"+(skipped?" · "+skipped+" already staged, saved or changed":"")+". "+
       "Zero/pending scores remain flagged. Review the summary, then Save eligible drafts.");
-    render();
+    render();if(imported)openStagedReview();
   }
   async function saveDrafts(){
     const session=scopeGeneration;
@@ -976,6 +1021,10 @@ export function createV4BulkEvaluationController({
   btn("gbV4BulkExport").addEventListener("click",()=>void exportBatch());
   btn("gbV4BulkImport").addEventListener("click",()=>void importBatch());
   btn("gbV4BulkSave").addEventListener("click",()=>void saveDrafts());
+  btn("gbV4BulkReviewSave").addEventListener("click",()=>void saveDrafts());
+  btn("gbV4BulkReviewOpen").addEventListener("click",openStagedReview);
+  btn("gbV4BulkReviewClose").addEventListener("click",closeStagedReview);
+  reviewDialog.addEventListener("cancel",event=>{if(running||isBusy())event.preventDefault();});
   btn("gbV4BulkStop").addEventListener("click",()=>{
     stopped=true;appendStatus("Stop requested. Finishing the current evaluation before stopping.");
   });

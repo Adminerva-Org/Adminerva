@@ -179,6 +179,7 @@ function compactEvidence(source,snapshot={}){
       checkpointSha:text(file?.checkpointSha,40),
       content:String(file?.content||"").slice(0,32000)
     })):[],
+    ...(snapshot.androidStaticInspection?{androidStaticInspection:snapshot.androidStaticInspection,dependencyContext:(snapshot.dependencyContext||[]).slice(0,12).map(file=>({path:text(file.path,500),checkpointSha:text(file.checkpointSha,40),content:String(file.content||"").slice(0,32000)}))}:{}),
     analysis:snapshot.analysis&&typeof snapshot.analysis==="object"?{
       selectedCount:Number(snapshot.analysis.selectedCount||0),
       inspectedCount:Number(snapshot.analysis.inspectedCount||0),
@@ -249,6 +250,7 @@ export const GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES=Object.freeze([
     "3. Use pendingPoints only for genuinely unresolved evidence; confirmed deficiencies are unearned points, not pending credit.",
     "4. Inspect every supplied file relevant to each criterion. Base comments and rationales on concrete file/class/method evidence, not keyword presence alone.",
     "5. For code submissions, distinguish static evidence from runtime evidence. Treat compilation/output as evidence for the submitted version only when either automaticVerification.matchesSubmittedSource=true or executionEvidence contains a run with matchesSubmittedSource=true. Automatic verification is platform-generated from the frozen submission and takes precedence over older student run history. A historical or unmatched run does not prove the frozen submission compiles or runs. Obvious compile blockers visible in the frozen files are confirmed deficiencies, not pending uncertainty.",
+    "5a. For repository submissions, score demonstrable static implementation against the original rubric, including UI event handling, input validation, defensive checks and source-level navigation. Missing runtime evidence is a verification limitation, not a defect or automatic reason to defer all points. Award defensible supported points and hold only the specifically unresolved portion when the rubric actually requires runtime or when source evidence is insufficient. Full static credit is possible only when the published criterion is fully supported without runtime proof. Never assert successful execution or invent fixed point splits. Dependency context and static checks corroborate source relationships, not individual ownership or execution. Unavailable or ambiguous dependencies are not confirmed defects.",
     "6. Requirements that are not separate rubric criteria may inform whether a published criterion is functional or meaningful, but never create extra point categories or change criterion weights.",
     "7. Do not infer authorship, plagiarism, misconduct, or AI use from coding style or identifiers.",
     "8. Return only one valid JSON object matching REQUIRED RESPONSE JSON. No Markdown fences or surrounding commentary.",
