@@ -276,14 +276,64 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
      if(grade&&(grade.studentId!==studentId||grade.taskId!==id||(grade.schoolId&&grade.schoolId!==ctx.schoolId)))
        deny("failed-precondition","Historical grade belongs to a different learner or assessment.");
    }
-   if(["legacy_github_recovery_candidates","legacy_github_recovery_preview","legacy_github_recovery_accept"].includes(input.action)){
+   if(["legacy_github_recovery_classes","legacy_github_recovery_candidates","legacy_github_recovery_preview","legacy_github_recovery_accept"].includes(input.action)){
      // New evidence must be attached to a verified original class/learner,
      // never inferred from a name, current section, or a client-provided URL.
-     if(ctx.platformOverride===true||!custody||!legacyOfferingId||!custody.grant.originalSection)
+     if(ctx.platformOverride===true)deny("permission-denied","Use your own verified teacher context for historical recovery.");
+     const {readOfficialClassRoster,resolveHistoricalRoster,mappingMatches,validOrigin}=require("./school-class-record-historical.js");
+     const sectionKey=value=>clean(value,160).toLowerCase();
+     const sectionOf=student=>sectionKey(student?.section||student?.sectionName||student?.classSection);
+     function ownerColumn(mapping,offering,sheet,task,offeringId){
+       if(!isOwner||!validOrigin(task,ctx.schoolId)||originalOwnerUid(task)!==ctx.uid||
+          !mapping||mapping.taskId!==id||mapping.schoolId!==ctx.schoolId||mapping.ownerUid!==ctx.uid||
+          mapping.custodyGrantId||!mapping.confirmedByUid||!mappingMatches(mapping,ctx.schoolId,offeringId,offering)||
+          !sheet||sheet.schoolId!==ctx.schoolId||sheet.offeringId!==offeringId)return null;
+       const matches=(Array.isArray(sheet.columns)?sheet.columns:[]).filter(column=>column.kind==="assessment"&&
+         column.assessmentSource==="legacy_historical"&&column.taskId===id&&column.archived!==true&&
+         Number(column.maxPoints)===Number(task.maxScore||20)&&column.historicalMapping?.ownerUid===ctx.uid&&
+         !column.historicalMapping?.custodyGrantId&&sectionKey(column.historicalMapping?.sectionName)===sectionKey(mapping.sectionName)&&
+         mappingMatches(column.historicalMapping,ctx.schoolId,offeringId,offering));
+       if(matches.length!==1)return null;
+       try{legacyDocumentId(matches[0].columnId,"Historical Class Record column");recoveryWindow(task,mapping.sectionName);}
+       catch{return null;}
+       return matches[0];
+     }
+     async function ownerClass(link){
+       const mapping=link.data(),offeringId=String(mapping?.offeringId||"");
+       if(!isOwner||!validAssessmentId(offeringId)||link.id!==hash(id,sectionKey(mapping?.sectionName)))return null;
+       const linkRef=db.doc(prefix+"class_record_historical_links/"+link.id),sheetRef=db.doc(prefix+"class_records/"+offeringId);
+       const [offering,sheet,assignment,membership]=await Promise.all([
+         db.doc(prefix+"course_offerings/"+offeringId).get(),sheetRef.get(),
+         db.doc(prefix+"staff_assignments/"+require("./school-academics.js").rowKey(ctx.uid,offeringId)).get(),
+         db.doc(prefix+"memberships/"+ctx.uid).get()
+       ]);
+       const column=offering.exists&&sheet.exists?ownerColumn(mapping,offering.data(),sheet.data(),taskData,offeringId):null;
+       if(!column||assignment.data()?.schoolId!==ctx.schoolId||assignment.data()?.status!=="active"||
+          assignment.data()?.teacherUid!==ctx.uid||assignment.data()?.offeringId!==offeringId||
+          membership.data()?.schoolId!==ctx.schoolId||membership.data()?.status!=="active"||!membership.data()?.roles?.includes("teacher"))return null;
+       const lead=await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId,offering:offering.data()});
+       return lead?.primaryTeacherUid===ctx.uid?{offeringId,section:mapping.sectionName,columnId:column.columnId,linkRef,sheetRef}:null;
+     }
+     let ownerRecovery=null,offeringId=legacyOfferingId;
+     if(!custody&&isOwner){
+       const page=await db.collection(prefix+"class_record_historical_links").where("taskId","==",id).limit(41).get();
+       if(page.size>=41)deny("resource-exhausted","Historical class links require pagination.");
+       if(input.action==="legacy_github_recovery_classes"){
+         const classes=(await Promise.all(page.docs.map(ownerClass))).filter(Boolean);
+         return {items:classes.filter(item=>classes.filter(other=>other.offeringId===item.offeringId).length===1)
+           .map(({offeringId,section})=>({offeringId,section}))};
+       }
+       offeringId=String(input.recoveryOfferingId||"");
+       const links=page.docs.filter(doc=>doc.data().offeringId===offeringId);
+       if(links.length===1)ownerRecovery=await ownerClass(links[0]);
+     }
+     if(input.action==="legacy_github_recovery_classes"&&custody)
+       return {items:custody.grant.originalSection?[{offeringId,section:custody.grant.originalSection}]:[]};
+     if(!ownerRecovery&&(!custody||!offeringId||!custody.grant.originalSection))
        deny("failed-precondition","Select a verified historical class with an exact original deployment before gathering evidence.");
-     const section=custody.grant.originalSection,window=recoveryWindow(taskData,section);
-     const {readOfficialClassRoster,resolveHistoricalRoster}=require("./school-class-record-historical.js");
-     const roster=await readOfficialClassRoster({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId});
+     const section=ownerRecovery?.section||custody.grant.originalSection,window=recoveryWindow(taskData,section);
+     const sectionMatches=value=>custody?custodySectionMatches(custody.grant,value):sectionKey(value)===sectionKey(section);
+     const roster=await readOfficialClassRoster({db,schoolId:ctx.schoolId,offeringId});
      const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
      const people=new Map(roster.map(person=>[person.personId,person]));
      const mapped=new Map();
@@ -291,13 +341,21 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        const ids=mapped.get(personId)||[];ids.push(studentId);mapped.set(personId,ids);
      }
      const candidates=[];
-     for(const [studentId,personId] of identities){
-       if(!grantedStudentIds.has(studentId)||mapped.get(personId)?.length!==1)continue;
-       const person=people.get(personId);
-       // For writes require the stable, transaction-recheckable explicit
-       // canonical identity; fallback-only identity remains manual review.
-       if(!person||!Array.isArray(person.legacyStudentIds)||new Set(person.legacyStudentIds).size!==1||!person.legacyStudentIds.includes(studentId))continue;
-       candidates.push({studentId,personId,enrollmentId:person.enrollmentId,name:person.name});
+     const explicitIds=person=>Array.isArray(person?.legacyStudentIds)?[...new Set(person.legacyStudentIds)].sort():[];
+     const ownerProfileMatches=data=>data&&(!data.schoolId||data.schoolId===ctx.schoolId)&&sectionOf(data)===sectionKey(section);
+     for(const [personId,ids] of mapped){
+       const person=people.get(personId),explicit=explicitIds(person);
+       if(!person||!explicit.length||explicit.length>10)continue;
+       let matches=ids.filter(studentId=>explicit.includes(studentId)&&(!custody||grantedStudentIds.has(studentId)));
+       if(ownerRecovery){
+         const originals=await Promise.all(explicit.map(studentId=>db.doc("students/"+legacyDocumentId(studentId,"Historical learner",220)).get()));
+         const inSection=explicit.filter((_,index)=>originals[index].exists&&ownerProfileMatches(originals[index].data()));
+         matches=matches.filter(studentId=>inSection.length===1&&inSection.includes(studentId));
+       }else if(explicit.filter(studentId=>grantedStudentIds.has(studentId)).length!==1)continue;
+       if(matches.length!==1)continue;
+       const studentId=matches[0],manualRef=ownerRecovery?db.doc(prefix+"class_record_scores/"+hash(offeringId,ownerRecovery.columnId,personId)):null;
+       if(manualRef&&(await manualRef.get()).exists)continue;
+       candidates.push({studentId,personId,enrollmentId:person.enrollmentId,name:person.name,explicit,manualRef});
      }
      const [gradePage,receiptPage,activityPage,evidencePage]=await Promise.all([
        db.collection("student_grades").where("taskId","==",id).limit(1001).get(),
@@ -312,7 +370,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
      function recoveryEligible(item){
        if(protectedIds.has(item.studentId)||otherEvidence.has(item.studentId))return false;
        const raw=existingById.get(item.studentId+"_"+id);
-       return !raw||raw.source==="teacher_discovered"&&!raw.submittedAt&&raw.status==="needs_review"&&custodySectionMatches(custody.grant,raw.section)&&(!raw.schoolId||raw.schoolId===ctx.schoolId);
+       return !raw||raw.source==="teacher_discovered"&&!raw.submittedAt&&raw.status==="needs_review"&&sectionMatches(raw.section)&&(!raw.schoolId||raw.schoolId===ctx.schoolId);
      }
      const eligible=candidates.filter(recoveryEligible);
      if(input.action==="legacy_github_recovery_candidates")return {cutoff:window.cutoff,items:eligible.map(({studentId,name})=>({studentId,name,mode:existingById.has(studentId+"_"+id)?"verify":"gather"})),excluded:roster.length-eligible.length};
@@ -328,34 +386,42 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
          const evidenceId=studentId+"_"+id,ref=db.doc("assessment_evidence/"+evidenceId),studentRef=db.doc("students/"+studentId);
          const [studentDoc,existingDoc]=await Promise.all([studentRef.get(),ref.get()]);
          const student=studentDoc.data(),raw=existingDoc.exists?existingDoc.data():null;
-         if(!studentDoc.exists||student.schoolId&&student.schoolId!==ctx.schoolId)deny("failed-precondition","Original learner record is unavailable.");
+         if(!studentDoc.exists||student.schoolId&&student.schoolId!==ctx.schoolId||ownerRecovery&&!ownerProfileMatches(student))deny("failed-precondition","Original learner record is unavailable.");
          const login=recoveryLogin(student),repository=repoInfo(student.repoUrl);
          const existing=raw?approvedEvidence(raw,id,evidenceId):null;
-         if(raw&&(!recoveryEligible(item)||raw.source!=="teacher_discovered"||raw.submittedAt||raw.status!=="needs_review"||!custodySectionMatches(custody.grant,raw.section)||raw.schoolId&&raw.schoolId!==ctx.schoolId||existing.repository.fullName.toLowerCase()!==repository.fullName.toLowerCase()))
+         if(raw&&(!recoveryEligible(item)||raw.source!=="teacher_discovered"||raw.submittedAt||raw.status!=="needs_review"||!sectionMatches(raw.section)||raw.schoolId&&raw.schoolId!==ctx.schoolId||existing.repository.fullName.toLowerCase()!==repository.fullName.toLowerCase()))
            deny("failed-precondition","Existing evidence changed or its repository differs. Review individually.");
          const verified=await recoverGithubHistory({repository,window,login,existing,fetchImpl,githubToken});
-         const fingerprint=hash("historical_recovery_v1",ctx.schoolId,ctx.uid,id,legacyOfferingId,studentId,item.personId,item.enrollmentId,section,window,repository.fullName.toLowerCase(),login,raw?existing.revision:null,verified);
+         const fingerprint=hash("historical_recovery_v1",ctx.schoolId,ctx.uid,id,offeringId,studentId,item.personId,item.enrollmentId,section,window,repository.fullName.toLowerCase(),login,raw?existing.revision:null,verified,ownerRecovery?.columnId||null,item.explicit);
          if(input.action==="legacy_github_recovery_preview"){
-           results.push({studentId,name:item.name,status:"ready",mode:raw?"verify":"gather",checkpoint:verified.checkpoint,selected:verified.selected.length,verified:verified.verified.length,digest:fingerprint});continue;
+           results.push({studentId,name:item.name,status:"ready",mode:raw?"verify":"gather",repository:repository.fullName,checkpoint:verified.checkpoint,selected:verified.selected.length,verified:verified.verified.length,digest:fingerprint});continue;
          }
          if(input.items.find(row=>row.studentId===studentId)?.digest!==fingerprint)deny("failed-precondition","Recovery preview changed. Preview again.");
          await db.runTransaction(async tx=>{
-           const [freshTask,freshGrant,offering,assignment,membership,person,enrollment,freshStudent,freshEvidence,grades,receipts,activities,allEvidence]=await Promise.all([
-             tx.get(taskRef),tx.get(custody.ref),tx.get(db.doc(prefix+"course_offerings/"+legacyOfferingId)),
-             tx.get(db.doc(prefix+"staff_assignments/"+require("./school-academics.js").rowKey(ctx.uid,legacyOfferingId))),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),
+           const [freshTask,freshGrant,offering,assignment,membership,person,enrollment,freshStudent,freshEvidence,grades,receipts,activities,allEvidence,freshSheet,manualScore,profiles]=await Promise.all([
+             tx.get(taskRef),tx.get(custody?.ref||ownerRecovery.linkRef),tx.get(db.doc(prefix+"course_offerings/"+offeringId)),
+             tx.get(db.doc(prefix+"staff_assignments/"+require("./school-academics.js").rowKey(ctx.uid,offeringId))),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),
              tx.get(db.doc(prefix+"people/"+item.personId)),tx.get(db.doc(prefix+"enrollments/"+item.enrollmentId)),
              tx.get(studentRef),tx.get(ref),tx.get(db.collection("student_grades").where("taskId","==",id).limit(1001)),
              tx.get(db.collection("student_submissions").where("assessmentId","==",id).limit(1001)),tx.get(db.collection("activity_grades").where("taskId","==",id).limit(1001)),
-             tx.get(db.collection("assessment_evidence").where("assessmentId","==",id).limit(1001))
+             tx.get(db.collection("assessment_evidence").where("assessmentId","==",id).limit(1001)),
+             ownerRecovery?tx.get(ownerRecovery.sheetRef):null,item.manualRef?tx.get(item.manualRef):null,
+             ownerRecovery?Promise.all(item.explicit.map(studentId=>tx.get(db.doc("students/"+studentId)))):null
            ]);
-           const lead=offering.exists?await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId,offering:offering.data(),tx}):null;
-           if(!freshTask.exists||!freshGrant.exists||!validCustody(freshGrant.data(),{schoolId:ctx.schoolId,assessmentId:id,offeringId:legacyOfferingId,teacherUid:ctx.uid,task:freshTask.data(),section})||
-              !freshGrant.data().verifiedLegacyStudentIds.includes(studentId)||freshGrant.data().originalSection!==section||
+           const lead=offering.exists?await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId,offering:offering.data(),tx}):null;
+           const authorizedClass=freshTask.exists&&freshGrant.exists&&(custody?
+             validCustody(freshGrant.data(),{schoolId:ctx.schoolId,assessmentId:id,offeringId,teacherUid:ctx.uid,task:freshTask.data(),section})&&
+             freshGrant.data().verifiedLegacyStudentIds.includes(studentId)&&freshGrant.data().originalSection===section&&
+             explicitIds(person.data()).filter(value=>freshGrant.data().verifiedLegacyStudentIds.includes(value)).length===1:
+             freshSheet?.exists&&sectionKey(freshGrant.data().sectionName)===sectionKey(section)&&
+             ownerColumn(freshGrant.data(),offering.data(),freshSheet.data(),freshTask.data(),offeringId)?.columnId===ownerRecovery.columnId&&
+             !manualScore?.exists&&profiles.filter(profile=>profile.exists&&ownerProfileMatches(profile.data())).length===1&&ownerProfileMatches(freshStudent.data()));
+           if(!authorizedClass||
               lead?.primaryTeacherUid!==ctx.uid||offering.data()?.schoolId!==ctx.schoolId||
-              assignment.data()?.schoolId!==ctx.schoolId||assignment.data()?.status!=="active"||assignment.data()?.teacherUid!==ctx.uid||assignment.data()?.offeringId!==legacyOfferingId||
+              assignment.data()?.schoolId!==ctx.schoolId||assignment.data()?.status!=="active"||assignment.data()?.teacherUid!==ctx.uid||assignment.data()?.offeringId!==offeringId||
               membership.data()?.schoolId!==ctx.schoolId||membership.data()?.status!=="active"||!membership.data()?.roles?.includes("teacher")||
-              person.data()?.schoolId!==ctx.schoolId||person.data()?.kind!=="student"||person.data()?.status!=="active"||!Array.isArray(person.data()?.legacyStudentIds)||new Set(person.data().legacyStudentIds).size!==1||!person.data().legacyStudentIds.includes(studentId)||
-              enrollment.data()?.schoolId!==ctx.schoolId||enrollment.data()?.status!=="active"||enrollment.data()?.personId!==item.personId||enrollment.data()?.offeringId!==legacyOfferingId)
+              person.data()?.schoolId!==ctx.schoolId||person.data()?.kind!=="student"||person.data()?.status!=="active"||JSON.stringify(explicitIds(person.data()))!==JSON.stringify(item.explicit)||!person.data().legacyStudentIds.includes(studentId)||
+              enrollment.data()?.schoolId!==ctx.schoolId||enrollment.data()?.status!=="active"||enrollment.data()?.personId!==item.personId||enrollment.data()?.offeringId!==offeringId)
              deny("permission-denied","Verified class authority or learner placement changed.");
            if(JSON.stringify(recoveryWindow(freshTask.data(),section))!==JSON.stringify(window)||!freshStudent.exists||
               freshStudent.data().schoolId&&freshStudent.data().schoolId!==ctx.schoolId||
@@ -370,7 +436,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
            if(raw){
              const current=before,meta=approvedEvidence(current,id,evidenceId);
              if(current.source!=="teacher_discovered"||current.submittedAt||current.status!=="needs_review"||current.schoolId&&current.schoolId!==ctx.schoolId||
-                !custodySectionMatches(freshGrant.data(),current.section)||meta.revision!==existing.revision||meta.checkpointSha!==existing.checkpointSha||
+                !(custody?custodySectionMatches(freshGrant.data(),current.section):sectionKey(current.section)===sectionKey(section))||meta.revision!==existing.revision||meta.checkpointSha!==existing.checkpointSha||
                 meta.repository.fullName.toLowerCase()!==existing.repository.fullName.toLowerCase()||JSON.stringify(meta.selected)!==JSON.stringify(existing.selected)||JSON.stringify(meta.verified)!==JSON.stringify(existing.verified)||meta.contributionScope!==existing.contributionScope)
                deny("failed-precondition","Evidence changed after preview.");
            }
