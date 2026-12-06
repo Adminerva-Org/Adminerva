@@ -81,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=dee570fece93");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=6c0e6539e40b");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -148,13 +148,19 @@ document.addEventListener("DOMContentLoaded", () => {
   if(!document.getElementById("av-nav-hierarchy-style")){
     const style=document.createElement("style");style.id="av-nav-hierarchy-style";
     style.textContent=`
+      /* Keep identity and account controls at their intrinsic widths.
+         Long workspace menus may wrap as whole groups; never split words
+         or clip the native disclosure panels in a scrolling container. */
+      #adminerva-nav .av-nav-home,
+      #adminerva-nav .av-module-label{white-space:nowrap;overflow-wrap:normal;word-break:normal;flex:none}
       @media (min-width:1280px){
-        #adminerva-nav .av-nav-top{display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;min-height:4.35rem!important}
-        #adminerva-nav .av-nav-brand{justify-self:start;min-width:0}
-        #adminerva-nav .av-center-context{justify-self:center;max-width:min(56vw,58rem)}
+        #adminerva-nav .av-nav-top{display:grid!important;grid-template-columns:max-content minmax(0,1fr) max-content;align-items:center;min-height:4.35rem!important}
+        #adminerva-nav .av-nav-brand{justify-self:start;min-width:max-content}
+        #adminerva-nav .av-center-context{justify-self:stretch;min-width:0;max-width:none}
         #adminerva-nav .av-nav-tools{justify-self:end}
-        #adminerva-nav #av-desktop-nav{max-width:min(56vw,58rem);overflow:visible!important}
-        #adminerva-nav .av-center-group>summary{display:flex;align-items:center;gap:.35rem}
+        #adminerva-nav #av-desktop-nav{width:100%;max-width:none;flex-wrap:wrap;overflow:visible!important}
+        #adminerva-nav .av-center-group{flex:none}
+        #adminerva-nav .av-center-group>summary{display:flex;align-items:center;gap:.35rem;white-space:nowrap;overflow-wrap:normal;word-break:normal}
       }
       #adminerva-nav .av-workspace-menu{
         width:min(72rem,calc(100vw - 2rem));
@@ -384,7 +390,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=dee570fece93")
+  import("./account-context-switcher.mjs?v=6c0e6539e40b")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
