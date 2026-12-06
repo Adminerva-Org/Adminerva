@@ -14,6 +14,15 @@
     #gbV4ReviewDialog textarea,#gbV4ReviewDialog input,#gbV4ReviewDialog select{max-width:100%;min-width:0}
     #gbV4ReviewDialog [hidden],#gbV4QueueTools[hidden],#gbV4ClassRecordHandoff[hidden],#gbV4BulkPanel[hidden],#gbV4BulkPanel [hidden]{display:none!important}
     #gbV4ReviewDialog footer{position:relative;z-index:1}
+    #gbV4BulkReviewDialog{border:0;border-radius:1rem;padding:0;width:min(97vw,1320px);max-width:none;max-height:95dvh;overflow:hidden;box-shadow:0 24px 80px #0f172a66}
+    #gbV4BulkReviewDialog::backdrop{background:#0f172abf}
+    #gbV4BulkReviewDialog .gb-bulk-review-layout{display:flex;flex-direction:column;height:92dvh;min-width:0}
+    #gbV4BulkReviewDialog header,#gbV4BulkReviewDialog footer{flex:0 0 auto}
+    #gbV4BulkReviewBody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+    #gbV4BulkReviewDialog input,#gbV4BulkReviewDialog textarea{max-width:100%;min-width:0}
+    #gbV4BulkReviewDialog button:disabled{opacity:.45;cursor:not-allowed}
+    #gbV4BulkReviewDialog summary:focus-visible,#gbV4BulkReviewDialog button:focus-visible,#gbV4BulkReviewDialog input:focus-visible{outline:2px solid #4338ca;outline-offset:3px}
+    @media(max-width:480px){#gbV4BulkReviewDialog{width:100vw;max-height:100dvh;border-radius:0}#gbV4BulkReviewDialog .gb-bulk-review-layout{height:100dvh}#gbV4BulkReviewDialog header h2{font-size:1rem}}
     @media(min-width:1024px){#gbV4ReviewDialog>div{height:94dvh}#gbV4ReviewBody{overflow:hidden;grid-template-rows:minmax(0,1fr)}#gbV4EvidenceColumn,#gbV4GradeColumn{min-height:0;overflow:auto;overscroll-behavior:contain}}
     @media(max-width:480px){#gbV4ReviewDialog footer>div{width:100%;justify-content:space-between;gap:.25rem}#gbV4ReviewDialog footer button{font-size:.75rem;padding:.6rem .55rem}#gbV4ReviewDialog header h2{font-size:1rem}}
   </style>
@@ -97,7 +106,26 @@
             </label>
             <div class="mt-2 flex flex-wrap gap-2"><button id="gbV4BulkImport" type="button" class="rounded-lg bg-sky-800 text-white px-3 py-2 text-sm font-bold disabled:opacity-50">Import evaluated batch</button><button id="gbV4BulkDiscard" type="button" hidden class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50">Discard exchange</button></div>
           </details>
-          <div id="gbV4BulkStaged" class="mt-3 grid gap-1 max-h-56 overflow-y-auto" aria-label="Private staged evaluation summaries"></div>
+          <div id="gbV4BulkReviewBar" hidden class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3">
+            <div class="min-w-0"><h3 class="text-sm font-bold text-indigo-950">Review evaluated batch</h3><p id="gbV4BulkReviewSummary" class="mt-1 text-sm text-slate-700" role="status"></p></div>
+            <button id="gbV4BulkReviewOpen" type="button" class="rounded-lg bg-indigo-700 px-4 py-2.5 min-h-11 text-sm font-bold text-white disabled:opacity-50">Open full-screen review</button>
+          </div>
+          <dialog id="gbV4BulkReviewDialog" aria-labelledby="gbV4BulkReviewTitle">
+            <div class="gb-bulk-review-layout">
+              <header class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 bg-white p-3 sm:p-4">
+                <div class="min-w-0 flex-1"><h2 id="gbV4BulkReviewTitle" class="text-lg font-extrabold text-slate-900" tabindex="-1">Review evaluated batch</h2><p id="gbV4BulkReviewTask" class="mt-1 text-sm break-words text-slate-700"></p><p id="gbV4BulkReviewProgress" class="mt-1 text-sm font-semibold text-indigo-800" aria-live="polite"></p></div>
+                <button id="gbV4BulkReviewClose" type="button" class="rounded-lg border border-slate-300 px-3 py-2 min-h-11 text-sm font-bold">Close review</button>
+              </header>
+              <div id="gbV4BulkReviewBody" class="bg-slate-50 p-3 sm:p-5">
+                <p class="mb-3 text-sm text-slate-600">Open a learner to inspect the rubric and enter final scores. A learner closes automatically only after all pending criterion scores are resolved. Closing this review retains the current batch.</p>
+                <div id="gbV4BulkStaged" class="grid gap-3" aria-label="Private staged evaluation summaries"></div>
+              </div>
+              <footer class="border-t border-slate-200 bg-white p-3 sm:p-4">
+                <p id="gbV4BulkReviewStatus" class="mb-2 text-sm break-words text-slate-700" role="status" aria-live="polite"></p>
+                <div class="flex flex-wrap items-center gap-2"><button id="gbV4BulkReviewSave" type="button" class="rounded-lg bg-emerald-700 text-white px-4 py-2.5 min-h-11 text-sm font-bold disabled:opacity-50">Save eligible drafts</button><span class="text-xs text-slate-600">Only selected drafts are saved. Nothing is published.</span></div>
+              </footer>
+            </div>
+          </dialog>
           <div id="gbV4BulkExceptions" class="mt-3 grid gap-1 max-h-40 overflow-y-auto" aria-label="Evaluation exceptions"></div>
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <button id="gbV4BulkSave" type="button" class="rounded-lg bg-emerald-700 text-white px-4 py-2.5 text-sm font-bold disabled:opacity-50">Save eligible drafts</button>
@@ -273,5 +301,5 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261206-recovery-integration"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261207-bulk-review-modal"></script>
 </body></html>
