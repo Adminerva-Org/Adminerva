@@ -6,6 +6,7 @@
  * as independently verified individual authorship or deadline evidence.
  * This is read-only preparation: no grade or evidence writes.
  */
+import {androidChangedPaths,inspectFrozenAndroidContext} from "./android-static-context.mjs?v=20261207-ui-stability";
 import {analyzePatchSubstance} from "./commit-substance.mjs?v=1.3.0";
 import {parseGithubRepository} from "./github-evidence-client.mjs?v=1.3.0";
 
@@ -148,6 +149,8 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
   }
 
   const paths=[...candidatePaths].sort();
+  // Prioritize assessed Java/Kotlin and layouts over incidental changed XML.
+  if(androidChangedPaths(paths))paths.sort((a,b)=>Number(androidChangedPaths([b]))-Number(androidChangedPaths([a]))||a.localeCompare(b));
   if(paths.length>MAX_SOURCE_PATHS)
     limitations.push("Only "+MAX_SOURCE_PATHS+" of "+paths.length+
       " changed source paths can be included. Omitted files require manual review.");
@@ -157,6 +160,7 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
     limitations.push("Pinned source unavailable: "+omitted.path+" ("+omitted.reason+").");
   if(!paths.length)
     limitations.push("No supported changed source files were detected; manually inspect the repository before scoring.");
+  const android=await inspectFrozenAndroidContext({client,repository,checkpointSha,pinnedSource:pinned.files||[],changedPaths:paths});
   const differing=commits.filter(commit=>commit.attribution==="linked_account_differs").length;
   const unknown=commits.filter(commit=>commit.attribution==="unknown").length;
   if(differing||unknown)limitations.push(differing+" commit(s) use a different linked account; "+unknown+" have unknown attribution. Review suggested; neither status blocks grading.");
@@ -177,6 +181,7 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
     pinnedSource:(pinned.files||[]).map(file=>({
       path:file.path,content:file.content,checkpointSha
     })),
+    ...(android?{androidStaticInspection:android.inspection,dependencyContext:android.files}:{}),
     analysis:{
       selectedCount:selected.length,inspectedCount:checked.length,
       substantiveChanges,nonSubstantiveChanges,uncertainChanges,
