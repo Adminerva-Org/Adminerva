@@ -65,3 +65,28 @@ test("Advisory capability returns only a boolean from actual active school appoi
   await assert.rejects(capability({...input,row:assignment}),{code:"permission-denied"});
  }
 });
+
+test("GitHub settings remain accessible under Student Services, not a separate project workflow",()=>{
+ const ia=nav("school-student-settings.html","","#connected-services",student);
+ assert.equal(ia.currentPage,"Project & GitHub Settings");
+ assert.equal(ia.currentArea,"Student Services");
+ const link=ia.groups.flatMap(g=>g.items).find(i=>i[0]==="project-settings");
+ assert.equal(link[2],"school-student-settings.html#connected-services");
+ assert.ok(!nav("student-home.html","","",{isStudent:true}).workspaces.flatMap(w=>w.groups).flatMap(g=>g.items).some(i=>i[0]==="project-settings"));
+});
+test("current class workspace destination tracks the active class, without task or person identifiers",()=>{
+ const first=nav("teacher-classroom.html","?offeringId=first&task=private-task");
+ const second=nav("class-record.html","?offering=second&assessment=private-task");
+ assert.equal(first.workspaceRoute,"teacher-classroom.html?offeringId=first");
+ assert.equal(second.workspaceRoute,"teacher-classroom.html?offeringId=second");
+ assert.equal(second.groups.flatMap(g=>g.items).find(i=>i[0]==="class-analytics")[2],"teacher-analytics.html?offeringId=second");
+ assert.equal(nav("teacher-classroom.html","?offeringId=bad%2Fid").workspaceRoute,"teacher-classroom.html");
+});
+test("academic pages notify shared navigation of selection changes without intercepting history",()=>{
+ const read=p=>readFileSync(p,"utf8");
+ for(const p of ["js/assessment/classroom-stream.mjs","js/class-record/class-record.mjs","js/analytics/teacher-v4-analytics.mjs"]){
+  assert.match(read(p),/dispatchEvent\(new Event\("adminerva:navigation-context-changed"\)\)/);
+ }
+ assert.match(read("js/core/adminerva-nav.js"),/window\.navigation\?\.addEventListener\("currententrychange",syncRoute\)/);
+ assert.match(read("js/analytics/teacher-v4-analytics.mjs"),/view=results&offeringId=/);
+});
