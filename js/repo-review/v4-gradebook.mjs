@@ -10,6 +10,7 @@ import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResp
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
+import {historicalApprovedEvaluationInput,historicalApprovedEvaluationResponse} from "./services/v4-historical-contribution-evaluation.mjs?v=20261206-recovery-integration";
 import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-recovery-integration";
 
 const panel=document.getElementById("gbV4Panel");
@@ -342,13 +343,20 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     return result;
   }
 
+  async function evaluateApprovedContribution({task,snapshot,checkingInstructions,onProgress}){
+    const input=historicalApprovedEvaluationInput({task,snapshot,checkingInstructions});
+    if(!input)throw Error("Verified historical contribution evidence is required.");
+    const {evaluateVerifiedEvidence}=await import("./services/adaptive-evaluation.mjs?v=20261206-historical-adaptive");
+    const result=await evaluateVerifiedEvidence({...input,signal:AbortSignal.timeout(240000),onProgress});
+    return historicalApprovedEvaluationResponse(result.parsed,input);
+  }
   bulkEvaluator=createV4BulkEvaluationController({
     root:document.getElementById("gbV4BulkPanel"),
     scoped,migrationApi,assessmentApi,submissionApi,generalSubmissionApi,githubEvidenceApi,
     gradeApi,verificationApi,prepareGithubEvidence:prepareGithubEvaluation,
     buildPackage:buildGeneralExternalEvaluationPackage,
     parseResponse:parseGeneralExternalEvaluationResponse,
-    generateContent:generateSchoolContent,evaluationJSON,
+    generateContent:generateSchoolContent,evaluationJSON,evaluateApprovedContribution,
     setBusy,isBusy:()=>busy||dialog.open,
     onSaved:()=>loadInbox()
   });
@@ -1269,15 +1277,15 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     output.textContent="Running Internal AI against the exact frozen submission…";
     try{
       const evaluationSnapshot=await evaluationSnapshotForCurrent();
-      const packageText=buildGeneralExternalEvaluationPackage({
-        task:currentTask,snapshot:evaluationSnapshot,
-        checkingInstructions:currentPrivateConfig?.checkingInstructions||""
-      });
-      const result=await generateSchoolContent({
-        contents:[{parts:[{text:packageText}]}],
-        generationConfig:{responseMimeType:"application/json",temperature:0.2,maxOutputTokens:8192}
-      },{purpose:"evaluation",signal:AbortSignal.timeout(100000)});
-      const parsed=await evaluationJSON({ok:true,json:async()=>result});
+      const context={task:currentTask,snapshot:evaluationSnapshot,checkingInstructions:currentPrivateConfig?.checkingInstructions||""};
+      let parsed;
+      if(evaluationSnapshot.contributionBasis==="historical_approved_contributions"){
+        parsed=await evaluateApprovedContribution({...context,onProgress:progress=>{output.textContent="Verified contributions · "+progress.stage+" "+progress.completed+"/"+progress.total;}});
+      }else{
+        const packageText=buildGeneralExternalEvaluationPackage(context);
+        const result=await generateSchoolContent({contents:[{parts:[{text:packageText}]}],generationConfig:{responseMimeType:"application/json",temperature:0.2,maxOutputTokens:8192}},{purpose:"evaluation",signal:AbortSignal.timeout(100000)});
+        parsed=await evaluationJSON({ok:true,json:async()=>result});
+      }
       const suggestion=parseGeneralExternalEvaluationResponse(JSON.stringify(parsed),{task:currentTask,expectedCheckpointRef:currentSnapshot.checkpointOnly?currentSnapshot.receiptDigest:""});
       showEvaluationReview("gbV4SystemReview","Internal AI",suggestion);
       output.textContent="Internal AI review is ready below. It has not changed the teacher draft.";
