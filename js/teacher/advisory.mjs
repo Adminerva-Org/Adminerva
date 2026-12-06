@@ -91,7 +91,7 @@ function setCell(personId,button){
  undoStack.push({personId,previous:{...row}});row.status=cycleStatus(row.status);attendanceDirty=true;
  // Keep the same DOM target and focus across repeated taps; do not rebuild the register.
  paintCell(button,row,loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student",loadedAttendance.date);
- renderAttendanceSummary();setBusy(false);
+ renderAttendanceSummary();renderSf2Preparation();setBusy(false);
 }
 function paintCell(button,entry,name,date){
  const value=({present:"□",unmarked:attendanceRevision?"?":"□",absent:"A",late:"T",excused:"E"})[entry.status]||"?";
@@ -128,6 +128,57 @@ function monthlyTotals(days,personId,calendar={}){
  const counts={present:0,absent:0,late:0,excused:0,unmarked:0};
  for(const day of days){if(day.dayType!=="instruction"||calendar[day.date])continue;const row=day.students.find(s=>s.personId===personId);if(row&&Object.hasOwn(counts,row.status))counts[row.status]++;}
  return counts;
+}
+function sf2Preparation(month,today){
+ const days=new Map(month.days.map(day=>[day.date,day])),runs=new Map(),longest=new Map();
+ const totals={expected:0,recorded:0,missing:0,incomplete:0,unknown:0,outside:0,conflict:0,excused:0,rosterChanged:0};
+ const dates=month.dates.filter(date=>date<=today).sort();
+ for(const date of dates){
+  const day=days.get(date),expectation=month.expectations?.[date]||"unknown",closed=Boolean(month.calendar?.[date]),instruction=day?.dayType==="instruction";
+  if(closed&&instruction){totals.conflict++;runs.clear();continue;}
+  if(closed||day&&!instruction)continue;
+  if(expectation==="unknown"){totals.unknown++;runs.clear();}
+  else if(expectation==="not_expected"){if(instruction){totals.outside++;runs.clear();}continue;}
+  else if(expectation==="expected"){
+   totals.expected++;
+   if(!day){totals.missing++;runs.clear();continue;}
+   totals.recorded++;
+  }else{runs.clear();continue;}
+  if(!instruction)continue;
+  if(day.rosterChanged)totals.rosterChanged++;
+  if(day.students.some(row=>row.status==="unmarked"))totals.incomplete++;
+  totals.excused+=day.students.filter(row=>row.status==="excused").length;
+  // Only confirmed expected instructional dates contribute to the conservative indicator.
+  if(expectation!=="expected")continue;
+  const next=new Map();
+  for(const student of day.students){
+   if(student.status!=="absent")continue;
+   const count=(runs.get(student.personId)||0)+1;next.set(student.personId,count);
+   const previous=longest.get(student.personId);
+   if(!previous||count>previous.count)longest.set(student.personId,{personId:student.personId,name:student.name,count,through:date});
+  }
+  runs.clear();for(const [id,count] of next)runs.set(id,count);
+ }
+ return {totals,alerts:[...longest.values()].filter(row=>row.count>=5).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)),monthEnded:month.month<today.slice(0,7)};
+}
+function renderSf2Preparation(){
+ const host=el("advisorySf2Status"),alerts=el("advisorySf2Alerts");host.replaceChildren();alerts.replaceChildren();
+ if(!monthData||!schoolToday){host.append(make("p","text-sm text-slate-600","Load a monthly register first."));return;}
+ const {totals:t,alerts:rows,monthEnded}=sf2Preparation(monthData,schoolToday);
+ const checks=[
+  ["Reporting month ended",monthEnded?"Yes":"Not yet"],
+  ["Expected days recorded",t.recorded+" of "+t.expected+(t.missing?" · "+t.missing+" missing":"")],
+  ["Incomplete instructional records",t.incomplete],
+  ["Unclassified calendar dates",t.unknown],
+  ["Instruction outside schedule",t.outside],
+  ["Calendar conflicts",t.conflict],
+  ["Saved days with changed/unavailable current roster",t.rosterChanged],
+  ["Excused entries requiring official mapping review",t.excused]
+ ];
+ for(const [label,value] of checks){const item=make("div","flex justify-between gap-3 border-b py-1 text-xs");item.append(make("span","text-slate-600",label),make("strong","text-right",value));host.append(item);}
+ if(attendanceDirty)host.append(make("p","text-xs text-amber-800","Unsaved edits are excluded. Save and reload before preparing a report."));
+ if(!rows.length){alerts.append(make("p","text-xs text-slate-600","No confirmed five-day absence sequence in this month's verified expected days. This is not proof that no intervention is needed."));return;}
+ for(const row of rows){const item=make("div","flex flex-wrap justify-between gap-2 rounded border p-2 text-sm");item.append(make("strong","",row.name),make("span","text-rose-800",row.count+" consecutive recorded absences · through "+row.through));alerts.append(item);}
 }
 function csvCell(value){
  let text=String(value??"");if(/^[\s]*[=+@-]/.test(text)||/^[\t\r\n]/.test(text))text="'"+text;
@@ -234,7 +285,7 @@ function editNote(personId){
 }
 function renderAttendanceRows(){
  const host=el("advisoryAttendanceGrid"),scroll=host.scrollLeft,scrollY=host.scrollTop;host.replaceChildren();renderAttendanceSummary();
- if(!monthData){el("advisoryAttendanceMatches").textContent="";return;}
+ if(!monthData){el("advisoryAttendanceMatches").textContent="";renderSf2Preparation();return;}
  const dates=dateList(monthData.month),available=new Set(monthData.dates),days=new Map(monthData.days.map(day=>[day.date,day]));
  const people=new Map((current?.students||[]).map(student=>[student.personId,student]));
  for(const day of monthData.days)for(const student of day.students)if(!people.has(student.personId))people.set(student.personId,student);
@@ -278,6 +329,7 @@ function renderAttendanceRows(){
  }
  table.append(body);host.append(table);host.scrollLeft=scroll;host.scrollTop=scrollY;
  el("advisoryAttendanceMatches").textContent="Showing "+rows.length+" of "+people.size+" students, including saved historical roster members.";
+ renderSf2Preparation();
 }
 async function loadMonth({discard=false,auto=false}={}){
  if(!current||busy)return;
