@@ -108,7 +108,8 @@ function bindTap(button,handler){
   if(!event.isPrimary||event.button!==0){blocked=true;gesture=null;return;}
   gesture={id:event.pointerId,x:event.clientX,y:event.clientY,scrollX:grid.scrollLeft,scrollY:grid.scrollTop,pageX:window.scrollX,pageY:window.scrollY,released:false};blocked=false;
  });
- button.addEventListener("pointermove",event=>{if(moved(event))blocked=true;});
+ button.addEventListener("pointermove",event=>{if(gesture&&moved(event))blocked=true;});
+ button.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){gesture=null;blocked=false;}});
  button.addEventListener("pointercancel",()=>{blocked=true;gesture=null;});
  button.addEventListener("pointerup",event=>{if(moved(event))blocked=true;else if(gesture)gesture.released=true;});
  button.addEventListener("click",event=>{
