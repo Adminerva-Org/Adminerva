@@ -271,7 +271,7 @@ function createSchoolAttendanceService({db}){
    for(const doc of termSnap.docs){
     const term=doc.data();
     if(term.schoolId!==ctx.schoolId||term.yearId!==yearId||!programId||term.programId!==programId||term.status!=="active"||!reportPeriod(term,year))continue;
-    periods.push({id:doc.id,name:String(term.name||doc.id),startDate:term.startDate,endDate:term.endDate});
+    periods.push({id:"term:"+doc.id,name:String(term.name||doc.id),startDate:term.startDate,endDate:term.endDate});
    }
    const envelope={schoolId:ctx.schoolId,sectionId,yearId,today};
    if(action==="section_report_periods")return {...envelope,periods};
