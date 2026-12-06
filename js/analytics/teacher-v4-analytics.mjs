@@ -108,7 +108,7 @@ if(root){
   toggle.addEventListener("change",()=>void loadClass());
   refresh.addEventListener("click",()=>{if(loadingScope||loadingClass)return;void loadScope();});
   search.addEventListener("input",renderStudents);
-  picker=createTenantSchoolPicker({host:el("verifiedTeacherSchoolPicker"),status:null,
+  picker=createTenantSchoolPicker({host:el("verifiedTeacherSchoolPicker"),status,
     onBeforeChange:async()=>{++scopeRequest;++classRequest;loadingScope=false;loadingClass=false;toggle.checked=false;search.value="";clear();signal("Switching verified school…");},
     onReady:scope=>{if(scope.current?.roles.includes("teacher"))void loadScope();else{clear();signal("Teacher role required to view verified class analytics.");}}
   });
