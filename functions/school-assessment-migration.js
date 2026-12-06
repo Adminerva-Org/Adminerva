@@ -48,6 +48,21 @@ function parseVerifiedLegacyRubric(value,maxScore){
   }
   const maximum=Number(maxScore)||0,sum=rows.reduce((total,row)=>total+row.points,0);
   if(rows.length&&rows.length<=20&&maximum>0&&Math.abs(sum-maximum)<0.001)return rows;
+  // Compatibility with the original RepoFetch parseWeightedRubric format:
+  // numbered criteria followed by explicit points and optional descriptions.
+  // Only recover an exact complete, uniquely numbered rubric. Never infer
+  // criteria or distribute an unreconciled maximum across guessed categories.
+  const legacy=[];
+  for(const raw of String(value||"").split(/\r?\n/)){
+    const line=raw.trim().replace(/\*\*/g,"").replace(/^[-*]\s+/,"").trim();
+    const match=line.match(/^(\d{1,2})[.)]\s+(.+?)\s*[—–:\-]\s*(\d+(?:\.\d+)?)\s*(?:points?|pts)\b/i);
+    if(!match)continue;
+    const index=Number(match[1]),name=match[2].trim(),points=Number(match[3]);
+    if(index!==legacy.length+1||!name||name.length>100||points<=0||points>100||
+       legacy.some(row=>row.name.toLowerCase()===name.toLowerCase()))return null;
+    legacy.push({name,points});
+  }
+  if(legacy.length&&legacy.length<=20&&maximum>0&&Math.abs(legacy.reduce((sum,row)=>sum+row.points,0)-maximum)<0.001)return legacy;
   return null;
 }
 function parseLegacyRubric(value,maxScore){
@@ -221,4 +236,4 @@ function createSchoolAssessmentMigrationService({db,resolveUsers=null}){
   deny("invalid-argument","Unknown legacy assessment migration operation.");
  };
 }
-module.exports={createSchoolAssessmentMigrationService,parseLegacyRubric,targetId};
+module.exports={createSchoolAssessmentMigrationService,parseLegacyRubric,parseVerifiedLegacyRubric,targetId};
