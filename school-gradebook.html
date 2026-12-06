@@ -59,6 +59,7 @@
               <button id="gbV4RecoveryPreview" type="button" class="rounded-lg border border-indigo-300 px-3 py-2 min-h-11 text-sm font-bold text-indigo-800 disabled:opacity-50">Preview next 3</button>
             </div>
             <p class="mt-1 text-xs text-slate-600">Find missing or unapproved historical work at the original deadline. Only verified linked-account commits can be accepted. No student receipt or grade is created.</p>
+            <label class="mt-2 flex items-start gap-2 text-xs text-slate-700"><input id="gbV4RecoveryConnectedGithub" type="checkbox" class="mt-1"><span>Use my connected GitHub account for private repositories and higher API limits. Your existing credential is sent to Adminerva’s server for these read-only checks only; it is not saved there.</span></label>
             <p id="gbV4RecoveryStatus" class="mt-2 text-xs text-slate-700" role="status" aria-live="polite"></p>
             <div id="gbV4RecoveryRows" class="mt-2 grid gap-2"></div>
             <div class="mt-2 flex flex-wrap gap-2">
@@ -270,5 +271,5 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261206-historical-recovery"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261206-recovery-integration"></script>
 </body></html>
