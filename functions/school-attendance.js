@@ -26,6 +26,48 @@ function attendanceMonth(value){
  while(cursor.toISOString().slice(0,7)===month){dates.push(cursor.toISOString().slice(0,10));cursor.setUTCDate(cursor.getUTCDate()+1);}
  return dates;
 }
+function reportDates(start,end,today){
+ start=attendanceDate(start);end=attendanceDate(end);
+ if(start>end)deny("failed-precondition","Attendance reporting dates are reversed.");
+ const cursor=new Date(start+"T00:00:00Z"),last=new Date(end+"T00:00:00Z");
+ if((last-cursor)/86400000>=366)deny("failed-precondition","Attendance reports support up to 366 calendar days.");
+ const dates=[];
+ while(cursor<=last){const date=cursor.toISOString().slice(0,10);if(date<=today)dates.push(date);cursor.setUTCDate(cursor.getUTCDate()+1);}
+ return dates;
+}
+function reportPeriod(row,year){
+ if(!row?.startDate||!row?.endDate)return false;
+ try{reportDates(row.startDate,row.endDate,row.endDate);}catch{return false;}
+ return (!year.startDate||row.startDate>=year.startDate)&&(!year.endDate||row.endDate<=year.endDate);
+}
+function summarizeAttendanceReport({dates,days,calendar,students,personId=null}){
+ const roster=new Map(),counts={instructionDays:0,nonInstructionDays:0,unrecordedDates:0,conflictDates:0,incompleteDays:0};
+ const add=student=>{
+  if(!roster.has(student.personId))roster.set(student.personId,{personId:student.personId,name:student.name,studentNumber:student.studentNumber||"",present:0,absent:0,late:0,excused:0,unmarked:0});
+  return roster.get(student.personId);
+ };
+ for(const student of students)add(student);
+ const history=[],byDate=new Map(days.map(day=>[day.date,day]));
+ for(const date of dates){
+  const day=byDate.get(date),closed=calendar[date],conflict=Boolean(closed&&day?.dayType==="instruction");
+  if(day)for(const student of day.students)add(student);
+  if(conflict)counts.conflictDates++;
+  else if(closed||day&&day.dayType!=="instruction")counts.nonInstructionDays++;
+  else if(!day)counts.unrecordedDates++;
+  else{
+   counts.instructionDays++;
+   if(day.students.some(student=>student.status==="unmarked"))counts.incompleteDays++;
+   for(const student of day.students){const row=add(student);row[STATUSES.has(student.status)?student.status:"unmarked"]++;}
+  }
+  if(personId&&day?.dayType==="instruction"&&!closed){
+   const student=day.students.find(row=>row.personId===personId);
+   if(student)history.push({date,status:student.status,note:student.note||"",revision:day.revision});
+  }
+ }
+ if(personId&&!roster.has(personId))deny("permission-denied","This student is not in this section's verified roster or saved reporting records.");
+ if(roster.size>1000)deny("resource-exhausted","Attendance report exceeds the current student history limit.");
+ return {coverage:counts,students:personId?[roster.get(personId)]:[...roster.values()].sort((a,b)=>a.name.localeCompare(b.name)),history};
+}
 function storedDayType(data){
  const type=data?.dayType??"instruction";
  if(!DAY_TYPES.has(type))deny("failed-precondition","Saved attendance day type requires institutional review.");
@@ -108,7 +150,7 @@ function createSchoolAttendanceService({db}){
    db,request,schoolId:input.schoolId,roles:["teacher","school_admin"],allowDraftAdmin:true
   });
   const prefix="schools/"+ctx.schoolId+"/",teacher=ctx.roles.includes("teacher"),admin=ctx.roles.includes("school_admin"),
-   action=String(input.action||""),monthDates=action==="section_month"?attendanceMonth(input.month):null,date=monthDates?monthDates[0]:attendanceDate(input.date);
+   action=String(input.action||""),monthDates=action==="section_month"?attendanceMonth(input.month):null,reportAction=["section_report_periods","section_report"].includes(action),date=reportAction?null:monthDates?monthDates[0]:attendanceDate(input.date);
 
   const calendarRef=d=>db.doc(prefix+"attendance_calendar/"+d);
   if(action==="save_calendar_day"){
@@ -197,7 +239,7 @@ function createSchoolAttendanceService({db}){
   const sectionId=checkId(String(input.sectionId||""),"Section ID"),
    yearId=checkId(String(input.yearId||""),"Academic year ID");
   const sectionRef=db.doc(prefix+"sections/"+sectionId),yearRef=db.doc(prefix+"academic_years/"+yearId),
-   dayRef=db.doc(prefix+"attendance_days/"+dayId(yearId,sectionId,date));
+   dayRef=reportAction?null:db.doc(prefix+"attendance_days/"+dayId(yearId,sectionId,date));
 
   async function authority(checkDate=true){
    const [section,year]=await Promise.all([sectionRef.get(),yearRef.get()]);
@@ -219,6 +261,42 @@ function createSchoolAttendanceService({db}){
 
   async function roster(tx=null){
    return resolveAdvisoryRoster({db,schoolId:ctx.schoolId,sectionId,yearId,enrollmentMode:ctx.enrollmentMode,tx});
+  }
+  if(reportAction){
+   const scope=await authority(false),year=scope.year,programId=scope.section.programId;
+   const [profile,termSnap]=await Promise.all([db.doc(prefix+"configuration/profile").get(),db.collection(prefix+"terms").where("yearId","==",yearId).limit(121).get()]);
+   if(termSnap.size===121)deny("resource-exhausted","Academic period reporting requires institutional review.");
+   const today=schoolToday(profile.exists?profile.data().timezone:null),periods=[];
+   if(reportPeriod(year,year))periods.push({id:"year",name:String(year.name||"Academic year"),startDate:year.startDate,endDate:year.endDate});
+   for(const doc of termSnap.docs){
+    const term=doc.data();
+    if(term.schoolId!==ctx.schoolId||term.yearId!==yearId||!programId||term.programId!==programId||term.status!=="active"||!reportPeriod(term,year))continue;
+    periods.push({id:doc.id,name:String(term.name||doc.id),startDate:term.startDate,endDate:term.endDate});
+   }
+   const envelope={schoolId:ctx.schoolId,sectionId,yearId,today};
+   if(action==="section_report_periods")return {...envelope,periods};
+   const period=periods.find(row=>row.id===input.periodId);
+   if(!period)deny("failed-precondition","Choose a configured academic period with verified start and end dates.");
+   const personId=input.personId===undefined?null:checkId(input.personId,"Student person ID",128);
+   const dates=reportDates(period.startDate,period.endDate,today),days=[],calendar=Object.create(null);
+   let students=[],rosterUnavailable=false;
+   try{students=await roster();}catch{rosterUnavailable=true;}
+   for(let offset=0;offset<dates.length;offset+=60){
+    const batch=dates.slice(offset,offset+60),refs=batch.map(d=>db.doc(prefix+"attendance_days/"+dayId(yearId,sectionId,d)));
+    const [snapshots,calendarSnapshots]=await Promise.all([db.getAll(...refs),db.getAll(...batch.map(calendarRef))]);
+    for(let i=0;i<batch.length;i++){
+     const d=batch[i],doc=snapshots[i],closure=calendarRecord(calendarSnapshots[i],ctx.schoolId,d);
+     if(closure.type!=="instruction")calendar[d]=closure.type;
+     if(!doc.exists)continue;
+     const data=doc.data();
+     if(data.schoolId!==ctx.schoolId||data.yearId!==yearId||data.sectionId!==sectionId||data.date!==d||data.status!=="active"||!data.entries||typeof data.entries!=="object"||Array.isArray(data.entries)||Object.keys(data.entries).length>220)
+      deny("failed-precondition","Saved attendance report requires institutional review.");
+     days.push({date:d,revision:Number(data.revision)||1,dayType:storedDayType(data),students:savedAttendanceRows(data,students)});
+    }
+   }
+   // Recheck the adviser/section/year after the bounded read before releasing the report.
+   await authority(false);
+   return {...envelope,period,through:dates.at(-1)||null,rosterUnavailable,...summarizeAttendanceReport({dates,days,calendar,students,personId})};
   }
   if(action==="section_month"){
    const scope=await authority(false);
@@ -341,4 +419,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration};
+module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport};
