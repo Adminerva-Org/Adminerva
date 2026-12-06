@@ -313,3 +313,37 @@ test("attendance period summary preserves historical membership without inferrin
  assert.deepEqual(history.history,[{date:dates[0],status:"absent",note:"verified",revision:2}]);
  assert.throws(()=>summarizeAttendanceReport({...args,personId:"outside"}),/verified roster/);
 });
+
+
+test("historical corrections patch only original saved roster entries",()=>{
+ const {prepareHistoricalCorrection}=require("../functions/school-attendance.js");
+ const original={dayType:"instruction",entries:{former:{status:"absent",note:"old"},other:{status:"late",note:"retain"}},rosterSnapshot:{former:{name:"Former student"},other:{name:"Other student"}}};
+ const result=prepareHistoricalCorrection(original,[{personId:"former",status:"excused",note:"verified"}]," Verified correction ");
+ assert.deepEqual(result.changed,["former"]);
+ assert.deepEqual(result.entries.former,{status:"excused",note:"verified"});
+ assert.deepEqual(result.entries.other,original.entries.other);
+ assert.equal(original.entries.former.status,"absent");
+ assert.equal(result.reason,"Verified correction");
+ assert.throws(()=>prepareHistoricalCorrection(original,[{personId:"new",status:"present"}],"reason"),/outside/);
+ assert.throws(()=>prepareHistoricalCorrection(original,[{personId:"former",status:"present"}],""),/reason/);
+ assert.throws(()=>prepareHistoricalCorrection({...original,dayType:"holiday"},[{personId:"former",status:"present"}],"reason"),/saved instructional/);
+ assert.throws(()=>prepareHistoricalCorrection(original,[{personId:"former",status:"absent",note:"old"}],"reason"),/No attendance changes/);
+});
+test("special school days retain instructional semantics without creating attendance",()=>{
+ const {calendarRecord}=require("../functions/school-attendance.js");
+ const date="2026-12-12",row={schoolId:"s",date,type:"instruction",revision:2,specialInstruction:true};
+ assert.deepEqual(calendarRecord({exists:true,data:()=>row},"s",date),{type:"instruction",revision:2,specialInstruction:true});
+ assert.throws(()=>calendarRecord({exists:true,data:()=>({...row,type:"holiday"})},"s",date),/special-day/);
+ assert.throws(()=>calendarRecord({exists:true,data:()=>({...row,schoolId:"other"})},"s",date),/institutional review/);
+});
+test("historical correction transaction retains revision archive and rechecks real School Admin",()=>{
+ const source=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ const action=source.slice(source.indexOf('if(action==="correct_saved_day")'),source.indexOf('if(input.action==="save_section_day")'));
+ assert.match(action,/!admin\|\|ctx\.platformOverride/);
+ assert.match(action,/member\.data\(\)\.roles\.includes\("school_admin"\)/);
+ assert.match(action,/revision!==expected/);
+ assert.match(action,/prepareHistoricalCorrection\(prior,input\.changes,input\.reason\)/);
+ assert.match(action,/tx\.create\(dayRef\.collection\("revisions"\)/);
+ assert.match(action,/tx\.update\(dayRef,\{entries,revision:nextRevision/);
+ assert.doesNotMatch(action,/await roster\(/);
+});
