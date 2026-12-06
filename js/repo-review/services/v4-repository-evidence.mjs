@@ -77,8 +77,8 @@ export function historicalContributionSelection(snapshot,originalSelected){
 
 export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
   if(!snapshot||!["submitted","approved","reviewed"].includes(snapshot.status)||
-     snapshot.hasSubmission===false)
-    throw Error("A student-submitted frozen GitHub evidence version is required for evaluation.");
+     (snapshot.hasSubmission===false&&!(snapshot.historical===true&&snapshot.status==="approved"&&snapshot.discoveryOnly===true&&/^[a-f0-9]{64}$/i.test(snapshot.recoveredContributionDigest||"")&&snapshot.verifiedContributionCommits?.length)))
+    throw Error("A student-submitted frozen GitHub evidence version or exact recovered contribution approval is required for evaluation.");
   if(!client||typeof client.loadCommit!=="function"||typeof client.loadPinnedSource!=="function")
     throw Error("The repository evidence client is unavailable.");
   const repository=parseGithubRepository(snapshot.repository?.fullName||"").fullName;
@@ -98,6 +98,7 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
       ". Do not infer zero work; request a corrected submission or inspect manually.");
   const commits=[],candidatePaths=new Set(),limitations=[];
   const approvedContribution=snapshot.historical===true&&snapshot.status==="approved"&&Array.isArray(snapshot.verifiedContributionCommits)&&snapshot.verifiedContributionCommits.length>0;
+  if(snapshot.hasSubmission===false)limitations.push("Teacher-recovered approved contribution evidence; no student submission receipt exists. Do not infer submission timing or authorship.");
   if(approvedContribution)limitations.push("Historical approved contribution scope: only the "+selected.length+" teacher-verified commit(s) may support individual contribution credit. "+(originalSelected.length-selected.length)+" other selected commit(s) are excluded from individual evaluation. Pinned files are project context, not proof of authorship.");
   let substantiveChanges=0,uncertainChanges=0,nonSubstantiveChanges=0;
   const checked=selected.slice(0,MAX_COMMITS);
@@ -172,6 +173,7 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
     evidenceDigest:String(snapshot.evidenceDigest||""),
     repository,checkpointSha,selectedCommitShas:selected,commits,
     ...(approvedContribution?{contributionBasis:"historical_approved_contributions",originalSelectedCount:originalSelected.length}:{}),
+    ...(snapshot.hasSubmission===false?{recoveredContributionDigest:snapshot.recoveredContributionDigest,teacherRecovered:true}:{}),
     pinnedSource:(pinned.files||[]).map(file=>({
       path:file.path,content:file.content,checkpointSha
     })),
