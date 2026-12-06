@@ -42,7 +42,7 @@ if(root){
   function clear(){
     offerings=[];rows=[];readySchool="";select.replaceChildren(new Option("Choose an assigned class",""));
     metrics.replaceChildren();assessments.replaceChildren();studentsHost.replaceChildren();
-    el("verifiedTeacherClassRecordLink").href="class-record.html";controls();
+    el("verifiedTeacherClassRecordLink").href="class-record.html";el("verifiedTeacherReviewLink").href="school-gradebook.html?view=review";controls();
   }
   function renderStudents(){
     const term=search.value.trim().toLowerCase();studentsHost.replaceChildren();
@@ -79,6 +79,7 @@ if(root){
     }
     rows=Array.isArray(data.students)?data.students:[];renderStudents();
     el("verifiedTeacherClassRecordLink").href="class-record.html?offering="+encodeURIComponent(data.offeringId);
+    el("verifiedTeacherReviewLink").href="school-gradebook.html?view=review&offeringId="+encodeURIComponent(data.offeringId);
     signal(displayName(offering)+". "+(provisional?"Private drafts included; results are provisional.":"Only published results shown.")+" Missing scores excluded from averages.");
   }
   async function loadClass(){

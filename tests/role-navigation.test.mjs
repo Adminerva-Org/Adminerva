@@ -138,3 +138,14 @@ test("normal school navigation ignores old platform preview selection",()=>{
  assert.ok(ia.workspaces.some(w=>w.id==="preparation"));
  assert.ok(!ia.workspaces.some(w=>w.id==="student-progress"));
 });
+
+
+test("academic workspace markup retains unique IDs and controller hosts",()=>{
+ for(const [page,controller] of [["teacher-classroom.html","js/assessment/classroom-stream.mjs"],["student-subject.html","js/student/classroom-subject.mjs"],["teacher-analytics.html","js/analytics/teacher-v4-analytics.mjs"]]){
+  const html=readFileSync(new URL("../"+page,import.meta.url),"utf8");
+  const source=readFileSync(new URL("../"+controller,import.meta.url),"utf8");
+  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(new Set(ids).size,ids.length,page+" duplicate IDs");
+  for(const [,id] of source.matchAll(/\bel\(["']([^"']+)["']\)/g))assert.ok(ids.includes(id),page+" missing "+id);
+ }
+});
