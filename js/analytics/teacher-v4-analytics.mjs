@@ -31,6 +31,14 @@ if(root){
     if(lease.uid!==auth.currentUser?.uid)throw Error("Account changed. Reload your teaching workspace.");
     return result;
   }
+  function syncClassUrl(offeringId){
+    const url=new URL(location.href);
+    if(offeringId)url.searchParams.set("offeringId",offeringId);else url.searchParams.delete("offeringId");
+    if(url.href!==location.href){
+      history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+      document.dispatchEvent(new Event("adminerva:navigation-context-changed"));
+    }
+  }
   function clear(){
     offerings=[];rows=[];readySchool="";select.replaceChildren(new Option("Choose an assigned class",""));
     metrics.replaceChildren();assessments.replaceChildren();studentsHost.replaceChildren();
@@ -64,7 +72,7 @@ if(root){
     if(!(data.assessments||[]).length)assessments.append(node("p","No deployed assessments in this class are assigned to you for review.","rounded-lg border border-dashed border-slate-300 p-3 text-sm text-slate-600"));
     for(const item of data.assessments||[]){
       const card=node("div","","rounded-xl border border-slate-200 p-3"),link=node("a",item.title||"Assessment","block font-bold text-cyan-900 underline break-words");
-      link.href="school-gradebook.html?task="+encodeURIComponent(item.taskId);
+      link.href="school-gradebook.html?view=results&offeringId="+encodeURIComponent(data.offeringId)+"&task="+encodeURIComponent(item.taskId);
       card.append(link,node("p",(item.publishedGrades||0)+" published results"+(provisional?" · "+(Math.max(0,Number(item.visibleGrades||0)-Number(item.publishedGrades||0)))+" private drafts":""),"text-xs text-slate-600 mt-1"),
        node("p","Average of included scores: "+fraction(item.averagePercentage),"text-xs text-slate-600 mt-1"));
       assessments.append(card);
@@ -76,7 +84,7 @@ if(root){
   async function loadClass(){
     if(!valid()||!select.value||loadingScope)return;
     const turn=++classRequest,id=select.value,includeDrafts=toggle.checked;
-    setPreferred(id);loadingClass=true;rows=[];metrics.replaceChildren();assessments.replaceChildren();studentsHost.replaceChildren();controls();
+    setPreferred(id);syncClassUrl(id);loadingClass=true;rows=[];metrics.replaceChildren();assessments.replaceChildren();studentsHost.replaceChildren();controls();
     signal("Loading verified class results…");
     try{
       const response=await scoped("class",{offeringId:id,includeDrafts});
@@ -99,6 +107,7 @@ if(root){
       select.value=offerings.some(item=>item.offeringId===preferred)?preferred:offerings[0]?.offeringId||"";
       readySchool=school;
       if(!offerings.length){
+        syncClassUrl("");
         metrics.replaceChildren();assessments.replaceChildren(node("p","No active class is currently assigned to your account.","rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-600"));
         studentsHost.replaceChildren();signal("No active teaching assignments found. Refresh after your class assignment changes.");
       }
@@ -110,7 +119,7 @@ if(root){
   refresh.addEventListener("click",()=>{if(loadingScope||loadingClass)return;void loadScope();});
   search.addEventListener("input",renderStudents);
   picker=createTenantSchoolPicker({host:el("verifiedTeacherSchoolPicker"),status,
-    onBeforeChange:async()=>{++scopeRequest;++classRequest;loadingScope=false;loadingClass=false;toggle.checked=false;search.value="";clear();signal("Switching verified school…");},
+    onBeforeChange:async()=>{++scopeRequest;++classRequest;loadingScope=false;loadingClass=false;toggle.checked=false;search.value="";syncClassUrl("");clear();signal("Switching verified school…");},
     onReady:scope=>{if(scope.current?.roles.includes("teacher"))void loadScope();else{clear();signal("Teacher role required to view verified class analytics.");}}
   });
   clear();void auth.authStateReady().then(()=>picker.load()).catch(error=>signal(error.message||"Verified teaching access could not load.",true));
