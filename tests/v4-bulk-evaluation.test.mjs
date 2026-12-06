@@ -10,7 +10,7 @@ import {
 } from "../js/repo-review/v4-bulk-evaluation.mjs";
 import {
   buildGeneralExternalEvaluationData,buildGeneralExternalEvaluationPackage,
-  parseGeneralExternalEvaluationResponse
+  parseGeneralExternalEvaluationResponse,GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES
 } from "../js/assessment/general-external-evaluation.mjs";
 
 const task={rubric:[{name:"OOP",points:20},{name:"Correctness",points:20}]};
@@ -243,7 +243,8 @@ test("compact batch stores the published rubric and checking rules once while pr
  assert.equal(pack.shared.assessment.instructions,compactAssessment.instructions);
  assert.deepEqual(pack.shared.assessment.rubric,compactAssessment.rubric);
  assert.equal(pack.shared.teacherCheckingInstructions,originals[0].checking);
- assert.equal(pack.shared.requiredRules.length,9);
+ assert.deepEqual(pack.shared.requiredRules,GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES);
+ assert.ok(pack.shared.requiredRules.some(rule=>rule.includes("Missing runtime evidence is a verification limitation")));
  assert.equal(pack.items.length,10);
  for(let i=0;i<10;i++){
    assert.equal(pack.items[i].ref,originals[i].ref);
