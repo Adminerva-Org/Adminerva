@@ -4,13 +4,13 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {createGithubEvidenceClient} from "./services/github-evidence-client.mjs?v=20261129-bulk-checkpoint";
-import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-recovered-contributions";
+import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-historical-recovery";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
-import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-recovered-contributions";
+import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-historical-recovery";
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-recovered-contributions";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-historical-recovery";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -92,7 +92,90 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let queueRows=[],reviewRows=[],savedForm=null,checkpointPackageDigest=null,allOffset=0,allTasks=[];
   const ALL_TASKS="__all_assessments__";
   const queueTools=document.getElementById("gbV4QueueTools"),queueSearch=document.getElementById("gbV4QueueSearch"),queueFilter=document.getElementById("gbV4QueueFilter"),queueCount=document.getElementById("gbV4QueueCount");
-  function resetQueue(){queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
+  const recoveryPanel=document.getElementById("gbV4HistoricalRecovery"),recoveryPreview=document.getElementById("gbV4RecoveryPreview"),recoveryAccept=document.getElementById("gbV4RecoveryAccept"),recoveryRetry=document.getElementById("gbV4RecoveryRetry"),recoveryStatus=document.getElementById("gbV4RecoveryStatus"),recoveryRows=document.getElementById("gbV4RecoveryRows");
+  let recoveryContext="",recoveryBatch=[],recoveryExceptions=new Set();
+  function recoveryAvailable(){return Boolean(currentTask?.legacyCompatibility&&currentTask.submissionSource==="github"&&currentTask.custodyApproved&&currentTask.legacyOfferingId&&currentTask.originalSection);}
+  function recoveryKey(){return [picker?.scope.current?.schoolId||"",currentTask?.taskId||"",currentTask?.legacyOfferingId||""].join("|");}
+  function clearRecovery(){recoveryContext="";recoveryBatch=[];recoveryExceptions.clear();if(recoveryPanel)recoveryPanel.hidden=true;if(recoveryRows)recoveryRows.replaceChildren();if(recoveryStatus)recoveryStatus.textContent="";}
+  function renderRecovery(){
+    if(!recoveryPanel)return;
+    if(!recoveryAvailable()){clearRecovery();return;}
+    if(recoveryContext!==recoveryKey()){clearRecovery();recoveryContext=recoveryKey();}
+    recoveryPanel.hidden=false;
+    const ready=recoveryBatch.filter(item=>item.status==="ready");
+    recoveryPreview.disabled=busy||dialog.open||ready.length>0;
+    recoveryAccept.hidden=!ready.length;
+    recoveryAccept.disabled=busy||dialog.open||!ready.length;
+    recoveryAccept.textContent="Accept "+ready.length+" verified record"+(ready.length===1?"":"s");
+    recoveryRetry.hidden=!recoveryExceptions.size;
+    recoveryRetry.disabled=busy||dialog.open||ready.length>0;
+    recoveryRows.replaceChildren();
+    for(const item of recoveryBatch){
+      const row=make("div","rounded border border-slate-200 p-2 text-xs break-words");
+      row.append(make("p","font-bold",item.name||"Learner"));
+      if(item.status==="ready"){
+        row.append(make("p","text-slate-700",(item.mode==="gather"?"Recover missing evidence":"Verify gathered evidence")+" · "+item.verified+" / "+item.selected+" verified commit(s)"));
+        row.append(make("p","text-slate-600","Frozen checkpoint "+String(item.checkpoint||"").slice(0,12)));
+      }else if(item.status==="accepted")row.append(make("p","text-emerald-800","Accepted · "+item.verified+" verified contribution(s)"));
+      else row.append(make("p","text-amber-800",item.message||"Individual review required."));
+      recoveryRows.append(row);
+    }
+  }
+  async function runRecovery(accept=false){
+    if(!recoveryAvailable()||busy||dialog.open||bulkEvaluator?.hasUnsaved()){
+      if(recoveryStatus&&bulkEvaluator?.hasUnsaved())recoveryStatus.textContent="Save or discard the current AI suggestions or external exchange before changing evidence.";
+      return;
+    }
+    const context=recoveryKey(),task=currentTask,details={legacyAssessmentId:task.legacyAssessmentId,legacyOfferingId:task.legacyOfferingId};
+    const ready=recoveryBatch.filter(item=>item.status==="ready");
+    if(accept&&!ready.length)return;
+    if(accept&&!confirm("Accept "+ready.length+" verified historical evidence record(s)? This creates or updates only teacher-recovered evidence and its audit history; no grades or student submission receipts will be created."))return;
+    setBusy(true);
+    try{
+      if(accept){
+        recoveryStatus.textContent="Revalidating and accepting exact frozen contributions…";
+        const results=[];
+        for(const item of ready){
+          if(recoveryKey()!==context)break;
+          try{
+            const result=await scoped(migrationApi,"legacy_github_recovery_accept",{...details,items:[{studentId:item.studentId,digest:item.digest}]});
+            results.push(...result.items);
+          }catch(error){results.push({...item,status:"exception",message:error?.message||"Recovery acceptance failed."});}
+        }
+        if(recoveryKey()!==context)return;
+        recoveryBatch=[...recoveryBatch.filter(item=>item.status!=="ready"),...results];
+        for(const item of results)if(item.status!=="accepted")recoveryExceptions.add(item.studentId);
+        const count=results.filter(item=>item.status==="accepted").length;
+        recoveryStatus.textContent=count+" record(s) accepted · "+(results.length-count)+" exception(s). No grades changed.";
+        await loadInbox({openBulk:true});
+      }else{
+        recoveryStatus.textContent="Checking original class roster and evidence…";
+        const queue=await scoped(migrationApi,"legacy_github_recovery_candidates",details);
+        if(recoveryKey()!==context)return;
+        const next=queue.items.filter(item=>!recoveryExceptions.has(item.studentId)).slice(0,3);
+        if(!next.length){recoveryBatch=[];recoveryStatus.textContent="No further eligible records in this class."+(recoveryExceptions.size?" Retry or review the "+recoveryExceptions.size+" exception(s) individually.":"");return;}
+        const results=[];
+        for(const item of next){
+          if(recoveryKey()!==context)break;
+          recoveryStatus.textContent="Verifying "+(results.length+1)+" / "+next.length+" against original deadline "+new Date(queue.cutoff).toLocaleString()+"…";
+          try{
+            const result=await scoped(migrationApi,"legacy_github_recovery_preview",{...details,studentIds:[item.studentId]});
+            results.push(...result.items.map(row=>({...row,name:row.name||item.name})));
+          }catch(error){results.push({...item,status:"exception",message:error?.message||"Repository verification failed."});}
+        }
+        if(recoveryKey()!==context)return;
+        recoveryBatch=results;
+        for(const item of results)if(item.status!=="ready")recoveryExceptions.add(item.studentId);
+        const count=results.filter(item=>item.status==="ready").length;
+        recoveryStatus.textContent=count+" ready · "+(results.length-count)+" exceptions. Deadline: "+new Date(queue.cutoff).toLocaleString()+". Git commit dates do not prove push time.";
+      }
+    }catch(error){if(recoveryKey()===context)recoveryStatus.textContent=error?.message||"Historical recovery unavailable.";}
+    finally{setBusy(false);renderRecovery();}
+  }
+  recoveryPreview?.addEventListener("click",()=>void runRecovery());
+  recoveryAccept?.addEventListener("click",()=>void runRecovery(true));
+  recoveryRetry?.addEventListener("click",()=>{if(busy||recoveryBatch.some(item=>item.status==="ready"))return;recoveryExceptions.clear();recoveryBatch=[];void runRecovery();});
+  function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
   function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
   queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
   function clearTaskContext(){resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
@@ -212,6 +295,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     refreshQueueNavigation();
     if(bulkPublish)bulkPublish.disabled=busy||bulkPublish.dataset.ready!=="true";
     if(document.getElementById("gbV4ConversationForm"))renderConversation();
+    renderRecovery();
   }
   function setBusy(value,message=""){
     busy=value;taskSelect.disabled=value;document.getElementById("gbV4Close").disabled=value;refreshReviewControls();
@@ -479,6 +563,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         task:currentTask,rows,gradeMap,
         schoolId:picker.scope.current?.schoolId||picker.scope.lease().schoolId
       });
+      renderRecovery();
       if(openBulk){const details=document.getElementById("gbV4BulkDetails");if(details){details.open=true;details.scrollIntoView({block:"nearest"});details.querySelector("summary")?.focus({preventScroll:true});}}
       if(historicalGithub&&result.coverage){
         const c=result.coverage,notice=make("details","rounded-lg border border-violet-200 bg-violet-50 p-2 text-xs text-violet-950");
@@ -608,7 +693,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
     }catch(error){
       if(token!==generation)return;
-      bulkEvaluator?.reset();
+      bulkEvaluator?.reset();clearRecovery();
       status.textContent=error?.message||"Submission inbox is unavailable.";
       if(task?.legacyCompatibility&&task.submissionSource==="github"&&
          /Import this original assessment blueprint/i.test(error?.message||"")){
