@@ -289,7 +289,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        const person=people.get(personId);
        // For writes require the stable, transaction-recheckable explicit
        // canonical identity; fallback-only identity remains manual review.
-       if(!person||!person.legacyStudentIds?.includes(studentId))continue;
+       if(!person||!Array.isArray(person.legacyStudentIds)||new Set(person.legacyStudentIds).size!==1||!person.legacyStudentIds.includes(studentId))continue;
        candidates.push({studentId,personId,enrollmentId:person.enrollmentId,name:person.name});
      }
      const [gradePage,receiptPage,activityPage,evidencePage]=await Promise.all([
@@ -310,7 +310,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
      const eligible=candidates.filter(recoveryEligible);
      if(input.action==="legacy_github_recovery_candidates")return {cutoff:window.cutoff,items:eligible.map(({studentId,name})=>({studentId,name,mode:existingById.has(studentId+"_"+id)?"verify":"gather"})),excluded:roster.length-eligible.length};
      const ids=input.action==="legacy_github_recovery_preview"?input.studentIds:input.items?.map(item=>item.studentId);
-     if(!Array.isArray(ids)||!ids.length||ids.length>3||new Set(ids).size!==ids.length||ids.some(studentId=>typeof studentId!=="string"))deny("invalid-argument","Choose up to three eligible learners per recovery request.");
+     if(!Array.isArray(ids)||!ids.length||ids.length>1||new Set(ids).size!==ids.length||ids.some(studentId=>typeof studentId!=="string"))deny("invalid-argument","Choose one eligible learner per recovery request.");
      const results=[];
      for(const studentId of ids){
        const item=eligible.find(row=>row.studentId===studentId);
@@ -345,7 +345,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
               lead?.primaryTeacherUid!==ctx.uid||offering.data()?.schoolId!==ctx.schoolId||
               assignment.data()?.schoolId!==ctx.schoolId||assignment.data()?.status!=="active"||assignment.data()?.teacherUid!==ctx.uid||assignment.data()?.offeringId!==legacyOfferingId||
               membership.data()?.schoolId!==ctx.schoolId||membership.data()?.status!=="active"||!membership.data()?.roles?.includes("teacher")||
-              person.data()?.schoolId!==ctx.schoolId||person.data()?.kind!=="student"||person.data()?.status!=="active"||!person.data()?.legacyStudentIds?.includes(studentId)||
+              person.data()?.schoolId!==ctx.schoolId||person.data()?.kind!=="student"||person.data()?.status!=="active"||!Array.isArray(person.data()?.legacyStudentIds)||new Set(person.data().legacyStudentIds).size!==1||!person.data().legacyStudentIds.includes(studentId)||
               enrollment.data()?.schoolId!==ctx.schoolId||enrollment.data()?.status!=="active"||enrollment.data()?.personId!==item.personId||enrollment.data()?.offeringId!==legacyOfferingId)
              deny("permission-denied","Verified class authority or learner placement changed.");
            if(JSON.stringify(recoveryWindow(freshTask.data(),section))!==JSON.stringify(window)||!freshStudent.exists||
@@ -357,24 +357,25 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
               allEvidence.docs.some(doc=>doc.data().studentId===studentId&&doc.id!==evidenceId))
              deny("failed-precondition","An original grade or competing evidence now exists.");
            if(freshEvidence.exists!==Boolean(raw))deny("failed-precondition","Evidence changed after preview.");
+           const before=freshEvidence.exists?freshEvidence.data():null;
            if(raw){
-             const current=freshEvidence.data(),meta=approvedEvidence(current,id,evidenceId);
+             const current=before,meta=approvedEvidence(current,id,evidenceId);
              if(current.source!=="teacher_discovered"||current.submittedAt||current.status!=="needs_review"||current.schoolId&&current.schoolId!==ctx.schoolId||
                 !custodySectionMatches(freshGrant.data(),current.section)||meta.revision!==existing.revision||meta.checkpointSha!==existing.checkpointSha||
-                meta.repository.fullName.toLowerCase()!==existing.repository.fullName.toLowerCase()||JSON.stringify(meta.selected)!==JSON.stringify(existing.selected))
+                meta.repository.fullName.toLowerCase()!==existing.repository.fullName.toLowerCase()||JSON.stringify(meta.selected)!==JSON.stringify(existing.selected)||JSON.stringify(meta.verified)!==JSON.stringify(existing.verified)||meta.contributionScope!==existing.contributionScope)
                deny("failed-precondition","Evidence changed after preview.");
            }
            const claims=await Promise.all(verified.selected.map(sha=>tx.get(db.collection("commit_reclaims").where("sha","==",sha).limit(101))));
            if(claims.some(page=>page.size>=101||page.docs.some(doc=>{const claim=doc.data();if(claim.status!=="pending")return false;try{return repoInfo(claim.repository).fullName.toLowerCase()===repository.fullName.toLowerCase();}catch{return true;}})))
              deny("failed-precondition","Pending contribution attribution dispute requires individual review.");
            const now=FieldValue.serverTimestamp(),revision=(existing?.revision||0)+1;
-           const after={...(raw||{}),schoolId:ctx.schoolId,studentId,assessmentId:id,section,repository:repository.url,
+           const after={...(before||{}),schoolId:ctx.schoolId,studentId,assessmentId:id,section,repository:repository.url,
              source:"teacher_discovered",status:"approved",checkpointSha:verified.checkpoint,approvedCheckpointSha:verified.checkpoint,
              selectedCommits:verified.selected,verifiedContributionCommits:verified.verified,revision,
              discoveryCutoff:window.cutoff,contributionScope:"Teacher accepted "+verified.verified.length+" exact linked-account non-merge commit(s); repository timestamps do not prove push time or authorship.",
              verificationNote:"Server verified frozen checkpoint ancestry, original deadline, linked account and pending attribution claims.",
              reviewedBy:ctx.uid,reviewedAt:now,updatedAt:now,...(!raw?{discoveredBy:ctx.uid,recordedAt:now}:{})};
-           tx.create(db.doc("assessment_evidence/"+evidenceId+"/revisions/"+revision),{before:raw||null,after,actorUid:ctx.uid,reason:"Teacher accepted deadline-bounded historical contribution recovery",createdAt:now});
+           tx.create(db.doc("assessment_evidence/"+evidenceId+"/revisions/"+revision),{before,after,actorUid:ctx.uid,reason:"Teacher accepted deadline-bounded historical contribution recovery",createdAt:now});
            if(raw)tx.set(ref,after);else tx.create(ref,after);
          });
          results.push({studentId,name:item.name,status:"accepted",verified:verified.verified.length});
