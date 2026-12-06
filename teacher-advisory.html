@@ -91,6 +91,15 @@
           <p class="text-xs text-slate-600">Saving confirms all otherwise unmarked students present for the selected instructional day, not the entire month. Existing notes are retained.</p>
           <button id="advisoryAttendanceSave" type="button" class="min-h-[44px] rounded-lg bg-amber-700 text-white px-4 text-sm font-extrabold disabled:opacity-50" disabled>Save selected day</button>
         </div>
+        <details class="border-t pt-3">
+          <summary class="font-bold text-sm cursor-pointer min-h-[44px] flex items-center">SF2 preparation and attendance follow-up</summary>
+          <p class="text-xs text-slate-600 mb-2">Preparation only — not an official DepEd form. Use the school's current LIS template and verify school identity, legal learner names and sex grouping, beginning/end-of-month enrollment, late enrollment and movement, attendance-code mapping and required signatures with the Registrar. Never substitute current roster size for historical enrollment.</p>
+          <div id="advisorySf2Status" class="space-y-1"></div>
+          <h3 class="font-bold text-sm mt-3">Five consecutive recorded absences</h3>
+          <p class="text-xs text-slate-600 mb-2">This month's verified expected instructional dates only. Known closures and off days are skipped; missing records, unknown dates and conflicting records break a sequence. Excused entries require policy review and are not automatically treated as absences. Sequences spanning months require separate review.</p>
+          <div id="advisorySf2Alerts" class="space-y-2"></div>
+          <p class="text-xs mt-3"><a class="underline" href="https://lis.deped.gov.ph/" target="_blank" rel="noopener noreferrer">Official DepEd LIS</a> · <a class="underline" href="https://catanduanes.deped.gov.ph/files/SF2-Daily-Attendance-Report-of-Learners.pdf" target="_blank" rel="noopener noreferrer">Published SF2 reference</a></p>
+        </details>
         <dialog id="advisoryReportDialog" class="rounded-xl border p-0 w-[min(94vw,960px)] max-h-[90vh] overflow-auto">
           <div class="p-3 sm:p-5 space-y-3">
             <div class="flex justify-between items-center gap-2"><h3 class="text-lg font-bold">Attendance reports</h3><button id="advisoryReportClose" type="button" class="min-h-[44px] border rounded px-3 text-sm">Close</button></div>
@@ -163,6 +172,6 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-attendance8"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-attendance9"></script>
 </body>
 </html>
