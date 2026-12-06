@@ -1045,7 +1045,7 @@ export function createV4BulkEvaluationController({
   }
   btn("gbV4BulkRun").addEventListener("click",()=>void processBatch());
   btn("gbV4BulkExport").addEventListener("click",()=>void exportBatch());
-  btn("gbV4BulkImport").addEventListener("click",()=>{const action=exchangeAction();if(action.disabled)return;if(action.action==="review")openStagedReview();else if(action.action==="import")void importBatch();});
+  btn("gbV4BulkImport").addEventListener("click",()=>{const action=exchangeAction();if(action.disabled)return;if(action.action==="review")openStagedReview();else if(action.action==="import"){const exchange=el("gbV4BulkExchange");if(!exchange.open){exchange.open=true;el("gbV4BulkResponse").focus();return;}void importBatch();}});
   btn("gbV4BulkImportRemaining").addEventListener("click",()=>void importBatch());
   btn("gbV4BulkSave").addEventListener("click",()=>void saveDrafts());
   btn("gbV4BulkReviewSave").addEventListener("click",()=>void saveDrafts());
