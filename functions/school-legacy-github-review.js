@@ -80,6 +80,58 @@ function recoveredContributionDigest(meta,data,schoolId){
    meta.repository.fullName.toLowerCase(),meta.checkpointSha,meta.revision,
    meta.selected,meta.verified,meta.contributionScope,data.reviewedBy,reviewedAt);
 }
+// Deadline-bounded recovery uses server-read GitHub metadata, not client-supplied
+// commit claims. The timestamp is repository metadata, never proof of push time.
+function recoveryMillis(value){
+ if(value==null||value==="")return null;
+ const ms=typeof value?.toMillis==="function"?value.toMillis():typeof value==="number"?value:Date.parse(value);
+ return Number.isFinite(ms)?ms:null;
+}
+function recoveryWindow(task,section,now=Date.now()){
+ const deployments=(Array.isArray(task.deployments)?task.deployments:[]).filter(item=>clean(item?.section,160).toLowerCase()===clean(section,160).toLowerCase());
+ if(!section||deployments.length!==1)deny("failed-precondition","An exact original class deployment is required for recovery.");
+ const deployment=deployments[0],deadline=recoveryMillis(deployment.deadline),post=recoveryMillis(deployment.postDate);
+ if(deployment.deadlineEnabled===false||deadline===null||deadline>now||post!==null&&post>deadline)
+   deny("failed-precondition","Recovery requires a passed, verifiable original deadline.");
+ return {cutoff:new Date(deadline).toISOString(),post};
+}
+function recoveryLogin(student){return String(student?.githubUsername||"").trim().replace(/^@/,"").toLowerCase();}
+async function recoverGithubHistory({repository,window,login,existing=null,fetchImpl}){
+ if(!/^[a-z0-9](?:[a-z0-9-]{0,38})$/i.test(login))deny("failed-precondition","No exact linked GitHub username.");
+ const base="https://api.github.com/repos/"+repository.fullName.split("/").map(encodeURIComponent).join("/")+"/commits";
+ async function list({ref,until}){
+   const all=[];
+   for(let page=1;page<=5;page++){
+     const query=new URLSearchParams({per_page:"100",page:String(page)});
+     if(ref)query.set("sha",ref);
+     if(until)query.set("until",until);
+     const response=await fetchImpl(base+"?"+query,{headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(8000)});
+     if(!response.ok)deny("failed-precondition","GitHub source unavailable (HTTP "+response.status+"). Private repositories and rate limits require separate review.");
+     const batch=await response.json();
+     if(!Array.isArray(batch))deny("failed-precondition","Invalid GitHub history.");
+     all.push(...batch);
+     if(batch.length<100)return all;
+   }
+   deny("failed-precondition","GitHub history exceeded the bounded recovery limit. Review individually.");
+ }
+ const initial=existing?null:await list({until:window.cutoff});
+ const checkpoint=existing?existing.checkpointSha:String(initial[0]?.sha||"").toLowerCase();
+ if(!validSha(checkpoint))deny("failed-precondition","No original deadline checkpoint could be recovered.");
+ const history=await list({ref:checkpoint}),bySha=new Map(history.map(item=>[String(item.sha||"").toLowerCase(),item]));
+ const cutoff=Date.parse(window.cutoff);
+ function time(item){return recoveryMillis(item?.commit?.committer?.date||item?.commit?.author?.date);}
+ const head=bySha.get(checkpoint);
+ if(!head||time(head)===null||time(head)>cutoff)deny("failed-precondition","Checkpoint does not match the original deadline.");
+ const selected=existing?existing.selected:history.filter(item=>{
+   const ms=time(item);return validSha(item.sha)&&ms!==null&&ms<=cutoff&&(window.post===null||ms>=window.post)&&String(item?.author?.login||"").toLowerCase()===login;
+ }).slice(0,20).map(item=>String(item.sha).toLowerCase());
+ if(selected.some(sha=>!bySha.has(sha)))deny("failed-precondition","Selected commit ancestry cannot be verified.");
+ const verified=selected.filter(sha=>{
+   const item=bySha.get(sha),ms=time(item);return ms!==null&&ms<=cutoff&&(window.post===null||ms>=window.post)&&String(item?.author?.login||"").toLowerCase()===login&&Array.isArray(item.parents)&&item.parents.length<=1;
+ });
+ if(!verified.length)deny("failed-precondition","No qualifying linked-account contribution commits. Individual review required.");
+ return {checkpoint,selected,verified};
+}
 function validateCriteria(entries,rubric){
  if(!Array.isArray(entries)||entries.length!==rubric.length)
    deny("invalid-argument","Score every published rubric criterion.");
@@ -122,7 +174,7 @@ function gradeSummary(grade,rubric,verifiedMaximum=null){
    publishedAt:grade.publishedAt?.toMillis?.()||null,
    ...(typeof grade.recoveredContributionDigest==="string"?{recoveredContributionDigest:grade.recoveredContributionDigest}:{})};
 }
-function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,parseVerifiedLegacyRubric=parseLegacyRubric}){
+function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,parseVerifiedLegacyRubric=parseLegacyRubric,fetchImpl=globalThis.fetch}){
  return async function review({ctx,input}){
    const id=input.legacyAssessmentId;
    if(!validAssessmentId(id))deny("invalid-argument","Invalid historical assessment identifier.");
@@ -216,6 +268,119 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
    function checkGrade(grade,studentId){
      if(grade&&(grade.studentId!==studentId||grade.taskId!==id||(grade.schoolId&&grade.schoolId!==ctx.schoolId)))
        deny("failed-precondition","Historical grade belongs to a different learner or assessment.");
+   }
+   if(["legacy_github_recovery_candidates","legacy_github_recovery_preview","legacy_github_recovery_accept"].includes(input.action)){
+     // New evidence must be attached to a verified original class/learner,
+     // never inferred from a name, current section, or a client-provided URL.
+     if(!custody||!legacyOfferingId||!custody.grant.originalSection)
+       deny("failed-precondition","Select a verified historical class with an exact original deployment before gathering evidence.");
+     const section=custody.grant.originalSection,window=recoveryWindow(taskData,section);
+     const {readOfficialClassRoster,resolveHistoricalRoster}=require("./school-class-record-historical.js");
+     const roster=await readOfficialClassRoster({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId});
+     const identities=await resolveHistoricalRoster({db,schoolId:ctx.schoolId,roster,resolveUsers});
+     const people=new Map(roster.map(person=>[person.personId,person]));
+     const mapped=new Map();
+     for(const [studentId,personId] of identities){
+       const ids=mapped.get(personId)||[];ids.push(studentId);mapped.set(personId,ids);
+     }
+     const candidates=[];
+     for(const [studentId,personId] of identities){
+       if(!grantedStudentIds.has(studentId)||mapped.get(personId)?.length!==1)continue;
+       const person=people.get(personId);
+       // For writes require the stable, transaction-recheckable explicit
+       // canonical identity; fallback-only identity remains manual review.
+       if(!person||!person.legacyStudentIds?.includes(studentId))continue;
+       candidates.push({studentId,personId,enrollmentId:person.enrollmentId,name:person.name});
+     }
+     const [gradePage,receiptPage,activityPage,evidencePage]=await Promise.all([
+       db.collection("student_grades").where("taskId","==",id).limit(1001).get(),
+       db.collection("student_submissions").where("assessmentId","==",id).limit(1001).get(),
+       db.collection("activity_grades").where("taskId","==",id).limit(1001).get(),
+       db.collection("assessment_evidence").where("assessmentId","==",id).limit(1001).get()
+     ]);
+     if([gradePage,receiptPage,activityPage,evidencePage].some(page=>page.size>=1001))deny("resource-exhausted","Original ledgers need reconciliation before recovery.");
+     const protectedIds=new Set([...gradePage.docs,...receiptPage.docs,...activityPage.docs].map(doc=>doc.data().studentId));
+     const existingById=new Map(evidencePage.docs.map(doc=>[doc.id,doc.data()]));
+     const otherEvidence=new Set(evidencePage.docs.filter(doc=>doc.id!==doc.data().studentId+"_"+id).map(doc=>doc.data().studentId));
+     function recoveryEligible(item){
+       if(protectedIds.has(item.studentId)||otherEvidence.has(item.studentId))return false;
+       const raw=existingById.get(item.studentId+"_"+id);
+       return !raw||raw.source==="teacher_discovered"&&!raw.submittedAt&&raw.status==="needs_review"&&custodySectionMatches(custody.grant,raw.section)&&(!raw.schoolId||raw.schoolId===ctx.schoolId);
+     }
+     const eligible=candidates.filter(recoveryEligible);
+     if(input.action==="legacy_github_recovery_candidates")return {cutoff:window.cutoff,items:eligible.map(({studentId,name})=>({studentId,name,mode:existingById.has(studentId+"_"+id)?"verify":"gather"})),excluded:roster.length-eligible.length};
+     const ids=input.action==="legacy_github_recovery_preview"?input.studentIds:input.items?.map(item=>item.studentId);
+     if(!Array.isArray(ids)||!ids.length||ids.length>3||new Set(ids).size!==ids.length||ids.some(studentId=>typeof studentId!=="string"))deny("invalid-argument","Choose up to three eligible learners per recovery request.");
+     const results=[];
+     for(const studentId of ids){
+       const item=eligible.find(row=>row.studentId===studentId);
+       if(!item){results.push({studentId,status:"exception",message:"Learner is no longer eligible for recovery."});continue;}
+       try{
+         const evidenceId=studentId+"_"+id,ref=db.doc("assessment_evidence/"+evidenceId),studentRef=db.doc("students/"+studentId);
+         const [studentDoc,existingDoc]=await Promise.all([studentRef.get(),ref.get()]);
+         const student=studentDoc.data(),raw=existingDoc.exists?existingDoc.data():null;
+         if(!studentDoc.exists||student.schoolId&&student.schoolId!==ctx.schoolId)deny("failed-precondition","Original learner record is unavailable.");
+         const login=recoveryLogin(student),repository=repoInfo(student.repoUrl);
+         const existing=raw?approvedEvidence(raw,id,evidenceId):null;
+         if(raw&&(!recoveryEligible(item)||raw.source!=="teacher_discovered"||raw.submittedAt||raw.status!=="needs_review"||!custodySectionMatches(custody.grant,raw.section)||raw.schoolId&&raw.schoolId!==ctx.schoolId||existing.repository.fullName.toLowerCase()!==repository.fullName.toLowerCase()))
+           deny("failed-precondition","Existing evidence changed or its repository differs. Review individually.");
+         const verified=await recoverGithubHistory({repository,window,login,existing,fetchImpl});
+         const fingerprint=hash("historical_recovery_v1",ctx.schoolId,ctx.uid,id,legacyOfferingId,studentId,item.personId,item.enrollmentId,section,window,repository.fullName.toLowerCase(),login,raw?existing.revision:null,verified);
+         if(input.action==="legacy_github_recovery_preview"){
+           results.push({studentId,name:item.name,status:"ready",mode:raw?"verify":"gather",checkpoint:verified.checkpoint,selected:verified.selected.length,verified:verified.verified.length,digest:fingerprint});continue;
+         }
+         if(input.items.find(row=>row.studentId===studentId)?.digest!==fingerprint)deny("failed-precondition","Recovery preview changed. Preview again.");
+         await db.runTransaction(async tx=>{
+           const [freshTask,freshGrant,offering,assignment,membership,person,enrollment,freshStudent,freshEvidence,grades,receipts,activities,allEvidence]=await Promise.all([
+             tx.get(taskRef),tx.get(custody.ref),tx.get(db.doc(prefix+"course_offerings/"+legacyOfferingId)),
+             tx.get(db.doc(prefix+"staff_assignments/"+require("./school-academics.js").rowKey(ctx.uid,legacyOfferingId))),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),
+             tx.get(db.doc(prefix+"people/"+item.personId)),tx.get(db.doc(prefix+"enrollments/"+item.enrollmentId)),
+             tx.get(studentRef),tx.get(ref),tx.get(db.collection("student_grades").where("taskId","==",id).limit(1001)),
+             tx.get(db.collection("student_submissions").where("assessmentId","==",id).limit(1001)),tx.get(db.collection("activity_grades").where("taskId","==",id).limit(1001)),
+             tx.get(db.collection("assessment_evidence").where("assessmentId","==",id).limit(1001))
+           ]);
+           const lead=offering.exists?await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId,offering:offering.data(),tx}):null;
+           if(!freshTask.exists||!freshGrant.exists||!validCustody(freshGrant.data(),{schoolId:ctx.schoolId,assessmentId:id,offeringId:legacyOfferingId,teacherUid:ctx.uid,task:freshTask.data(),section})||
+              !freshGrant.data().verifiedLegacyStudentIds.includes(studentId)||freshGrant.data().originalSection!==section||
+              lead?.primaryTeacherUid!==ctx.uid||offering.data()?.schoolId!==ctx.schoolId||
+              assignment.data()?.schoolId!==ctx.schoolId||assignment.data()?.status!=="active"||assignment.data()?.teacherUid!==ctx.uid||assignment.data()?.offeringId!==legacyOfferingId||
+              membership.data()?.schoolId!==ctx.schoolId||membership.data()?.status!=="active"||!membership.data()?.roles?.includes("teacher")||
+              person.data()?.schoolId!==ctx.schoolId||person.data()?.kind!=="student"||person.data()?.status!=="active"||!person.data()?.legacyStudentIds?.includes(studentId)||
+              enrollment.data()?.schoolId!==ctx.schoolId||enrollment.data()?.status!=="active"||enrollment.data()?.personId!==item.personId||enrollment.data()?.offeringId!==legacyOfferingId)
+             deny("permission-denied","Verified class authority or learner placement changed.");
+           if(JSON.stringify(recoveryWindow(freshTask.data(),section))!==JSON.stringify(window)||!freshStudent.exists||
+              freshStudent.data().schoolId&&freshStudent.data().schoolId!==ctx.schoolId||
+              recoveryLogin(freshStudent.data())!==login||repoInfo(freshStudent.data().repoUrl).fullName.toLowerCase()!==repository.fullName.toLowerCase())
+             deny("failed-precondition","Original deployment or repository mapping changed.");
+           if([grades,receipts,activities,allEvidence].some(page=>page.size>=1001)||
+              [...grades.docs,...receipts.docs,...activities.docs].some(doc=>doc.data().studentId===studentId)||
+              allEvidence.docs.some(doc=>doc.data().studentId===studentId&&doc.id!==evidenceId))
+             deny("failed-precondition","An original grade or competing evidence now exists.");
+           if(freshEvidence.exists!==Boolean(raw))deny("failed-precondition","Evidence changed after preview.");
+           if(raw){
+             const current=freshEvidence.data(),meta=approvedEvidence(current,id,evidenceId);
+             if(current.source!=="teacher_discovered"||current.submittedAt||current.status!=="needs_review"||current.schoolId&&current.schoolId!==ctx.schoolId||
+                !custodySectionMatches(freshGrant.data(),current.section)||meta.revision!==existing.revision||meta.checkpointSha!==existing.checkpointSha||
+                meta.repository.fullName.toLowerCase()!==existing.repository.fullName.toLowerCase()||JSON.stringify(meta.selected)!==JSON.stringify(existing.selected))
+               deny("failed-precondition","Evidence changed after preview.");
+           }
+           const claims=await Promise.all(verified.selected.map(sha=>tx.get(db.collection("commit_reclaims").where("sha","==",sha).limit(101))));
+           if(claims.some(page=>page.size>=101||page.docs.some(doc=>{const claim=doc.data();if(claim.status!=="pending")return false;try{return repoInfo(claim.repository).fullName.toLowerCase()===repository.fullName.toLowerCase();}catch{return true;}})))
+             deny("failed-precondition","Pending contribution attribution dispute requires individual review.");
+           const now=FieldValue.serverTimestamp(),revision=(existing?.revision||0)+1;
+           const after={...(raw||{}),schoolId:ctx.schoolId,studentId,assessmentId:id,section,repository:repository.url,
+             source:"teacher_discovered",status:"approved",checkpointSha:verified.checkpoint,approvedCheckpointSha:verified.checkpoint,
+             selectedCommits:verified.selected,verifiedContributionCommits:verified.verified,revision,
+             discoveryCutoff:window.cutoff,contributionScope:"Teacher accepted "+verified.verified.length+" exact linked-account non-merge commit(s); repository timestamps do not prove push time or authorship.",
+             verificationNote:"Server verified frozen checkpoint ancestry, original deadline, linked account and pending attribution claims.",
+             reviewedBy:ctx.uid,reviewedAt:now,updatedAt:now,...(!raw?{discoveredBy:ctx.uid,recordedAt:now}:{})};
+           tx.create(db.doc("assessment_evidence/"+evidenceId+"/revisions/"+revision),{before:raw||null,after,actorUid:ctx.uid,reason:"Teacher accepted deadline-bounded historical contribution recovery",createdAt:now});
+           if(raw)tx.set(ref,after);else tx.create(ref,after);
+         });
+         results.push({studentId,name:item.name,status:"accepted",verified:verified.verified.length});
+       }catch(error){results.push({studentId,name:item.name,status:"exception",message:error instanceof TenantAccessError?error.message:"Repository or evidence verification failed. Review individually."});}
+     }
+     return {cutoff:window.cutoff,items:results};
    }
    if(input.action==="legacy_github_bulk_publish"){
      // Publish only teacher-reviewed, non-zero original grade drafts whose
@@ -863,4 +1028,4 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
    return outcome;
  };
 }
-module.exports={createSchoolLegacyGithubReview,approvedEvidence,validateCriteria};
+module.exports={createSchoolLegacyGithubReview,approvedEvidence,validateCriteria,recoveryWindow,recoverGithubHistory};
