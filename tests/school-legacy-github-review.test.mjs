@@ -14,7 +14,7 @@ const blueprintId="legacy_"+digest(ctx.schoolId,ctx.uid,taskId).slice(0,48);
 function install({delegated=false}={}){
  const module={exports:{}};
  class TenantAccessError extends Error{constructor(code,message){super(message);this.code=code;}}
- vm.runInNewContext(source,{module,console,Buffer,Date,URL,require:name=>{
+ vm.runInNewContext(source,{module,console,Buffer,Date,URL,URLSearchParams,AbortSignal,require:name=>{
    if(name==="node:crypto")return {createHash};
    if(name==="firebase-admin/firestore")return {
      FieldValue:{serverTimestamp:()=>({serverTimestamp:true})},
@@ -57,7 +57,7 @@ function install({delegated=false}={}){
 }
 function fixture({published=false,grade=null,approval=true,discovery=false,
   studentResubmitted=false,zeroCommits=false,revision=7,omitRevision=false,scalarOnly=false,
-  delegated=false}={}){
+  delegated=false,fetchImpl=undefined}={}){
  const map=new Map(),writes=[];
  const put=(path,value)=>map.set(path,value);
  put("assessments/"+taskId,{ownerUid:delegated?"previous-teacher":ctx.uid,title:"Java OOP",
@@ -136,7 +136,7 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
      update(ref,value){assert.ok(map.has(ref.path));put(ref.path,{...map.get(ref.path),...value});writes.push(["update",ref.path]);}
    };return fn(tx);}
  };
- const service=install({delegated}).createSchoolLegacyGithubReview({db,
+ const service=install({delegated}).createSchoolLegacyGithubReview({db,fetchImpl,
    parseLegacyRubric:()=>[{name:"Code quality",points:20},{name:"Program behavior",points:20}],
    ...(scalarOnly?{parseVerifiedLegacyRubric:()=>null}:{})});
  const request=(action,extra={})=>({ctx,input:{action,legacyAssessmentId:taskId,
@@ -752,4 +752,56 @@ test("teacher-recovered approved contributions allow exact AI drafts and audited
  assert.equal(f.map.get("student_grades/"+evidenceId).published,true);
  assert.equal(f.map.get("assessment_evidence/"+evidenceId).submittedAt,undefined);
  assert.equal(f.writes.filter(([,path])=>path.startsWith("assessment_evidence/")||path.startsWith("student_submissions/")).length,0);
+});
+
+test("historical recovery checks the original cutoff, exact linked account and non-merge commit ancestry",async()=>{
+ const {recoveryWindow,recoverGithubHistory}=install();
+ const window=recoveryWindow({deployments:[{section:"Grade 12 ICT",postDate:"2020-01-01",deadline:"2020-02-01"}]},"Grade 12 ICT");
+ assert.equal(window.cutoff,"2020-02-01T00:00:00.000Z");
+ assert.throws(()=>recoveryWindow({deployments:[{section:"Grade 12 ICT",deadlineEnabled:false,deadline:"2020-02-01"}]},"Grade 12 ICT"));
+ const merge="b".repeat(40);
+ const entry=(sha,login,parents=[])=>({sha,author:{login},parents,commit:{committer:{date:"2020-01-15T00:00:00Z"}}});
+ const history=[entry(checkpoint,"other"),entry(commit,"learner"),entry(merge,"learner",[{},{}])];
+ const requests=[];
+ const fetchImpl=async url=>{requests.push(new URL(url));return {ok:true,json:async()=>history};};
+ const result=await recoverGithubHistory({repository:{fullName:"learner/java-classes"},window,login:"learner",fetchImpl});
+ assert.equal(result.checkpoint,checkpoint);assert.deepEqual([...result.selected],[commit,merge]);assert.deepEqual([...result.verified],[commit]);
+ assert.equal(requests[0].searchParams.get("until"),window.cutoff);
+ assert.equal(requests[1].searchParams.get("sha"),checkpoint);
+ await assert.rejects(recoverGithubHistory({repository:{fullName:"learner/java-classes"},window,login:"unrelated",fetchImpl}),/No qualifying/);
+});
+test("historical class recovery previews without writes and accepts only exact current teacher-authorized evidence",async()=>{
+ const entry=(sha,login)=>({sha,author:{login},parents:[],commit:{committer:{date:"2020-01-15T00:00:00Z"}}});
+ const fetchImpl=async()=>({ok:true,json:async()=>[entry(checkpoint,"other"),entry(commit,"learner")]});
+ for(const existing of [true,false]){
+   const f=fixture({delegated:true,discovery:true,approval:false,fetchImpl});
+   const prefix="schools/"+ctx.schoolId+"/",path="assessment_evidence/"+evidenceId;
+   f.map.set(prefix+"people/person1",{schoolId:ctx.schoolId,kind:"student",status:"active",displayName:"Student",legacyStudentIds:[studentId]});
+   f.map.set(prefix+"enrollments/enrollment1",{schoolId:ctx.schoolId,offeringId:"official-class",personId:"person1",status:"active"});
+   Object.assign(f.map.get("students/"+studentId),{repoUrl:"https://github.com/learner/java-classes",githubUsername:"learner"});
+   f.map.get("assessments/"+taskId).deployments=[{section:"Grade 12 ICT",postDate:"2020-01-01",deadline:"2020-02-01"}];
+   if(!existing)f.map.delete(path);
+   const queue=await f.service(f.request("legacy_github_recovery_candidates"));
+   assert.equal(queue.items.length,1);assert.equal(queue.items[0].mode,existing?"verify":"gather");
+   const preview=await f.service(f.request("legacy_github_recovery_preview",{studentIds:[studentId]}));
+   assert.equal(preview.items[0].status,"ready");assert.equal(f.writes.length,0);
+   const args={items:[{studentId,digest:preview.items[0].digest}]};
+   const stale=await f.service(f.request("legacy_github_recovery_accept",{items:[{studentId,digest:"wrong"}]}));
+   assert.equal(stale.items[0].status,"exception");assert.equal(f.writes.length,0);
+   f.map.set("commit_reclaims/pending",{sha:commit,repository:"https://github.com/learner/java-classes",status:"pending"});
+   const blocked=await f.service(f.request("legacy_github_recovery_accept",args));
+   assert.match(blocked.items[0].message,/attribution dispute/);assert.equal(f.writes.length,0);
+   f.map.delete("commit_reclaims/pending");
+   const accepted=await f.service(f.request("legacy_github_recovery_accept",args));
+   assert.equal(accepted.items[0].status,"accepted");
+   const record=f.map.get(path);
+   assert.equal(record.status,"approved");assert.equal(record.source,"teacher_discovered");assert.equal(record.submittedAt,undefined);
+   assert.equal(record.revision,existing?8:1);assert.equal(record.reviewedBy,ctx.uid);assert.deepEqual([...record.verifiedContributionCommits],[commit]);
+   assert.equal(f.map.has("student_grades/"+evidenceId),false);
+   assert.equal(f.writes.filter(([,key])=>key.startsWith(path+"/revisions/")).length,1);
+   const repeated=await f.service(f.request("legacy_github_recovery_accept",args));
+   assert.equal(repeated.items[0].status,"exception");assert.equal(f.writes.length,2);
+ }
+ const owner=fixture({discovery:true,approval:false,fetchImpl});
+ await assert.rejects(owner.service(owner.request("legacy_github_recovery_candidates")),/verified historical class/);
 });
