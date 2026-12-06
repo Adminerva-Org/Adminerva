@@ -77,7 +77,8 @@ function calendarRecord(snapshot,schoolId,date){
  if(!snapshot.exists)return {type:"instruction",revision:0};
  const row=snapshot.data();
  if(row.schoolId!==schoolId||row.date!==date||!DAY_TYPES.has(row.type)||!Number.isInteger(row.revision)||row.revision<1)deny("failed-precondition","School calendar record requires institutional review.");
- return {type:row.type,revision:row.revision};
+ if(row.specialInstruction===true&&row.type!=="instruction")deny("failed-precondition","School calendar special-day configuration requires review.");
+ return {type:row.type,revision:row.revision,...(row.specialInstruction===true?{specialInstruction:true}:{})};
 }
 function assertCalendarDeclaration(type,docs,schoolId,date){
  if(!DAY_TYPES.has(type))deny("invalid-argument","Choose a supported school calendar day type.");
@@ -138,6 +139,21 @@ function savedAttendanceRows(data,currentStudents,peopleById=new Map()){
    status:STATUSES.has(stored[personId]?.status)?stored[personId].status:"unmarked",note:short(stored[personId]?.note,240)};
  }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
 }
+function prepareHistoricalCorrection(prior,changes,reason){
+ if(!prior||storedDayType(prior)!=="instruction"||!prior.entries||typeof prior.entries!=="object"||Array.isArray(prior.entries)||!Object.keys(prior.entries).length||Object.keys(prior.entries).length>220)
+  deny("failed-precondition","Only a valid saved instructional attendance record can be corrected.");
+ if(typeof reason!=="string"||!reason.trim()||reason.trim().length>300)deny("invalid-argument","Enter a correction reason (1–300 characters).");
+ const allowed=new Set(Object.keys(prior.entries));
+ if(!Array.isArray(changes)||!changes.length)deny("invalid-argument","Select at least one student correction.");
+ const patch=cleanEntries(changes,allowed),entries=Object.assign(Object.create(null),prior.entries),changed=[];
+ for(const [id,row] of Object.entries(patch)){
+  const old=prior.entries[id];
+  if(row.status===old?.status&&row.note===(old?.note||""))continue;
+  entries[id]=row;changed.push(id);
+ }
+ if(!changed.length)deny("invalid-argument","No attendance changes were supplied.");
+ return {entries,changed,reason:reason.trim()};
+}
 function assertRosterForSave(allowed,latestIds,entries,prior){
  if(!latestIds.size||latestIds.size!==allowed.size||[...allowed].some(id=>!latestIds.has(id))||Object.keys(entries).length!==latestIds.size)
   deny("failed-precondition","The official roster changed or attendance is incomplete. Reload the day before saving.");
@@ -155,7 +171,8 @@ function createSchoolAttendanceService({db}){
   const calendarRef=d=>db.doc(prefix+"attendance_calendar/"+d);
   if(action==="save_calendar_day"){
    if(!admin||ctx.platformOverride)deny("permission-denied","An active School Administrator must declare school-wide attendance calendar dates.");
-   const type=input.dayType,expected=Number(input.expectedRevision);
+   const type=input.dayType,expected=Number(input.expectedRevision),specialInstruction=input.specialInstruction===true;
+   if(specialInstruction&&type!=="instruction")deny("invalid-argument","A special instructional day cannot also be a closure.");
    if(!DAY_TYPES.has(type)||!Number.isInteger(expected)||expected<0)deny("invalid-argument","Choose a calendar type and current revision.");
    let result;
    await db.runTransaction(async tx=>{
@@ -168,9 +185,9 @@ function createSchoolAttendanceService({db}){
     assertCalendarDeclaration(type,days.docs,ctx.schoolId,date);
     const now=FieldValue.serverTimestamp(),revision=prior.revision+1;
     if(snapshot.exists)tx.create(ref.collection("revisions").doc(String(prior.revision)),{...snapshot.data(),archivedAt:now});
-    tx.set(ref,{schoolId:ctx.schoolId,date,type,revision,updatedByUid:ctx.uid,updatedAt:now});
-    tx.create(db.collection(prefix+"attendance_audit").doc(),{schoolId:ctx.schoolId,date,actorUid:ctx.uid,action:"school_calendar_day_saved",priorType:prior.type,dayType:type,revision,createdAt:now});
-    result={schoolId:ctx.schoolId,date,calendar:{type,revision}};
+    tx.set(ref,{schoolId:ctx.schoolId,date,type,specialInstruction,revision,updatedByUid:ctx.uid,updatedAt:now});
+    tx.create(db.collection(prefix+"attendance_audit").doc(),{schoolId:ctx.schoolId,date,actorUid:ctx.uid,action:"school_calendar_day_saved",priorType:prior.type,priorSpecialInstruction:Boolean(prior.specialInstruction),dayType:type,specialInstruction,revision,createdAt:now});
+    result={schoolId:ctx.schoolId,date,calendar:{type,revision,...(specialInstruction?{specialInstruction:true}:{})}};
    });
    return result;
   }
@@ -307,7 +324,9 @@ function createSchoolAttendanceService({db}){
    const refs=available.map(d=>db.doc(prefix+"attendance_days/"+dayId(yearId,sectionId,d)));
    const snapshots=refs.length?await db.getAll(...refs):[];
    const calendarSnapshots=available.length?await db.getAll(...available.map(calendarRef)):[];
-   const calendar=Object.fromEntries(calendarSnapshots.map((doc,i)=>[available[i],calendarRecord(doc,ctx.schoolId,available[i])]).filter(([,row])=>row.type!=="instruction").map(([d,row])=>[d,row.type]));
+   const calendarRows=calendarSnapshots.map((doc,i)=>[available[i],calendarRecord(doc,ctx.schoolId,available[i])]);
+   const calendar=Object.fromEntries(calendarRows.filter(([,row])=>row.type!=="instruction").map(([d,row])=>[d,row.type]));
+   const specialDays=calendarRows.filter(([,row])=>row.specialInstruction).map(([d])=>d);
    let students=[];
    try{students=await roster();}catch{/* Saved snapshots remain available even when the current roster needs review. */}
    const days=[];
@@ -321,7 +340,7 @@ function createSchoolAttendanceService({db}){
      deny("failed-precondition","Saved attendance data requires institutional review.");
     days.push({date:d,revision:Number(data.revision)||1,dayType:storedDayType(data),students:savedAttendanceRows(data,students),rosterChanged:savedRosterChanged(data.entries,students)});
    }
-   return {schoolId:ctx.schoolId,sectionId,yearId,month:input.month,today,dates:available,days,calendar};
+   return {schoolId:ctx.schoolId,sectionId,yearId,month:input.month,today,dates:available,days,calendar,specialDays};
   }
 
   if(input.action==="section_day"){
@@ -350,7 +369,7 @@ function createSchoolAttendanceService({db}){
    }
    return {
     schoolId:ctx.schoolId,sectionId,sectionName:String(scope.section.name||sectionId),
-    yearId,yearName:String(scope.year.name||yearId),date,revision:data?Number(data.revision)||1:0,dayType:storedDayType(data),calendarType:calendar.type==="instruction"?null:calendar.type,
+    yearId,yearName:String(scope.year.name||yearId),date,revision:data?Number(data.revision)||1:0,dayType:storedDayType(data),calendarType:calendar.type==="instruction"?null:calendar.type,specialInstruction:Boolean(calendar.specialInstruction),correctionAllowed:admin&&!ctx.platformOverride&&Boolean(data)&&storedDayType(data)==="instruction"&&calendar.type==="instruction",
     students:data?savedAttendanceRows(data,students,historicalPeople):students.map(student=>({
      ...student,status:STATUSES.has(stored[student.personId]?.status)?stored[student.personId].status:"unmarked",
      note:short(stored[student.personId]?.note,240)
@@ -361,6 +380,32 @@ function createSchoolAttendanceService({db}){
    };
   }
 
+  if(action==="correct_saved_day"){
+   if(!admin||ctx.platformOverride)deny("permission-denied","An active School Administrator is required for historical corrections.");
+   const expected=input.expectedRevision;
+   if(!Number.isInteger(expected)||expected<1)deny("invalid-argument","Load the current saved attendance revision first.");
+   let result;
+   await db.runTransaction(async tx=>{
+    const [current,school,member,profile,calendarSnap]=await Promise.all([tx.get(dayRef),tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"configuration/profile")),tx.get(calendarRef(date))]);
+    if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||!member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||!Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin"))
+     deny("permission-denied","School attendance correction authority changed.");
+    if(date>schoolToday(profile.exists?profile.data().timezone:null)||calendarRecord(calendarSnap,ctx.schoolId,date).type!=="instruction")
+     deny("failed-precondition","Future or school-wide closure dates cannot be corrected as instructional attendance.");
+    const prior=current.exists?current.data():null;
+    if(!prior||prior.schoolId!==ctx.schoolId||prior.sectionId!==sectionId||prior.yearId!==yearId||prior.date!==date||prior.status!=="active")
+     deny("failed-precondition","The exact saved attendance record is unavailable.");
+    const revision=Number(prior.revision)||1;
+    if(revision!==expected)deny("failed-precondition","A newer attendance revision exists. Reload the day before correcting.");
+    const {entries,changed,reason}=prepareHistoricalCorrection(prior,input.changes,input.reason);
+    const now=FieldValue.serverTimestamp(),nextRevision=revision+1;
+    tx.create(dayRef.collection("revisions").doc(String(revision)),{...prior,archivedRevisionAt:now});
+    // Replace only selected entry fields; retain the frozen roster and all other original data.
+    tx.update(dayRef,{entries,revision:nextRevision,updatedByUid:ctx.uid,updatedAt:now});
+    tx.create(db.collection(prefix+"attendance_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:"advisory_attendance_corrected",sectionId,yearId,date,priorRevision:revision,revision:nextRevision,changedPersonIds:changed,reason,createdAt:now});
+    result={schoolId:ctx.schoolId,sectionId,yearId,date,revision:nextRevision,changedCount:changed.length};
+   });
+   return result;
+  }
   if(input.action==="save_section_day"){
    await authority();
    const expected=Number(input.expectedRevision);
@@ -419,4 +464,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport};
+module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration,reportDates,reportPeriod,summarizeAttendanceReport,prepareHistoricalCorrection};
