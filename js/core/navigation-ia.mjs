@@ -27,36 +27,30 @@ export function buildNavigationIA(ctx){
     const projectHub=scope.hasSchoolStudent?withSubject("school-student-projects.html"):"student-dashboard.html";
     const settings=scope.hasSchoolStudent?"school-student-settings.html":"student-settings.html";
     return [
-      ws("classroom","Classroom","student-classroom.html","Choose a subject, follow its stream, complete classwork and review results",[
-        group("Classroom",[
-          needs("subject-stream","Stream",streamRoute,"Subject announcements, newly deployed work, feedback and classroom activity."),
+      ws("classroom","Classes","student-classroom.html","Choose a subject, follow its stream and complete classwork",[
+        group("My Classes",[
+          live("all-classes","My Classes","student-classroom.html","Choose from your enrolled subjects."),
+          ...(hasSubjectContext||currentParams.get("legacy")==="1"?[needs("subject-stream","Class Stream",streamRoute,"Subject announcements, newly deployed work, feedback and classroom activity.")]:[]),
           future("calendar","Calendar","Subject and school deadlines · Future development")
         ]),
         group("Classwork",[
           needs("assignments","Assignments",assignments,"Unified student assignment workspace for current school tasks and existing programming assignments."),
-          ...(grades?[live("my-grades","My Grades",grades,"Teacher-released school grades")]:[]),
           future("materials","Materials","Class materials, presentations and e-books · Future development")
-        ]),
-        group("Projects & Tools",[
-          scope.hasSchoolStudent
-            ?needs("project-hub","Project Hub",projectHub,"School-scoped projects, repository activity and Adminerva Studio projects.")
-            :old("project-hub","Project Hub",projectHub,"Existing repository project workflow retained for current programming classes."),
-          ...(scope.hasSchoolStudent?[
-            live("project-settings","Project & GitHub Settings",settings+"#connected-services","Connect GitHub and configure repositories per active course offering.")
-          ]:(!scope.platformTestMode?[
-            old("repo-settings","Repository Settings","student-settings.html","Repository/GitHub settings retained only for legacy programming profiles.")
-          ]:[]))
         ])
       ]),
-      ws("games","Games","student-practice.html","Practice challenges and subject learning games",[
+      ...(grades?[ws("student-progress","My Progress","school-student-grades.html","Review released assessment results and final grades",[
+        group("Academic Results",[live("my-grades","My Grades",grades,"Teacher-released school grades and final grades.")])
+      ])]:[]),
+      ws("games","Practice & Games","student-practice.html","Practice challenges and subject learning games",[
         group("Practice",[
-          needs("programming","Computer Programming Games","student-practice.html","Active programming arcade with themed games, mission progress, rankings and skill-path filters."),
+          needs("programming","Programming Practice","student-practice.html","Active programming arcade with themed games, mission progress, rankings and skill-path filters."),
           future("other-subject-games","Other Subject Games","Science, English, AP, Mathematics, Values and Filipino · Future development"),
           future("quiz-bee","Quiz Bee","General subject quiz competition · Future development")
         ])
       ]),
-      ws("laboratory","Laboratory","student-playground.html","Interactive subject laboratories and creation workspaces",[
+      ws("laboratory","Studio & Labs","student-playground.html","Create programs and experiment in interactive laboratories",[
         group("Create & Experiment",[
+          needs("class-projects","My Projects",projectHub,"Open your personal projects and class project work."),
           needs("studio","Adminerva Studio","student-playground.html","Browser-based programming IDE and assignment workspace."),
           old("xml-lab","XML Layout Lab","student-xml-lab.html","Older specialized layout laboratory retained for existing activities."),
           future("future-labs","Other Laboratories","Science, AP and language laboratories · Future development")
@@ -75,7 +69,7 @@ export function buildNavigationIA(ctx){
           future("guidance","Guidance & Counseling","Guidance appointments and records · Future development")
         ])
       ]),
-      ws("student-other","Other","student-support.html","Support, documentation and policies",[
+      ws("student-other","Help & Support","student-support.html","Support, documentation and policies",[
         group("Support & Information",[
           live("bug","Bug Report","issues.html"),live("help","Help / Wiki","wiki.html"),
           live("policy","Terms, Conditions & Policy","wiki.html#privacy")
@@ -255,24 +249,33 @@ export function buildNavigationIA(ctx){
 
   const teacher=scope=>{
     const out=[
-      ws("classroom","Classroom","teacher-classroom.html","Shared class spaces for communication, classwork, learners, grading and records",[
+      ws("department","Department","future-workspace.html?workspace=department","Planned faculty coordination, compliance and delegated tasks",[
+        group("Communication",[future("department-announcements","Announcements")]),
+        group("Compliance & Checklist",[future("department-curriculum","Curriculum Map Submission"),future("department-lesson","Lesson Plan Submission"),future("department-attendance","Advisory Attendance Submission"),future("department-class-record","Class Record Monitoring")]),
+        group("Task Delegation",[future("department-my-tasks","My Tasks")])
+      ]),
+      ws("classroom","Classes","teacher-classroom.html","Shared class spaces for communication, classwork, learners, grading and records",[
         group("My Classes",[
-          needs("classroom-stream","Classroom","teacher-classroom.html","Open an assigned class and manage its shared stream, classwork and roster."),
+          needs("classroom-stream","Classrooms","teacher-classroom.html","Open an assigned class and manage its shared stream, classwork and roster."),
+          needs("schedule","Teaching Schedule","schedule.html","Weekly schedule derived from verified teaching assignments.")
+        ]),
+        group("Assessment & Grading",[
           needs("assessment-submissions","Submissions","school-gradebook.html?view=submissions","Submission inbox for the classes you teach."),
           needs("assessment-review","Review & Grade","school-gradebook.html?view=review","Review student work, provide feedback and publish results."),
           needs("class-record","Class Record","class-record.html","Official teacher class record for assessment results and manual scores.")
         ]),
         group("Class Insights",[
-          needs("assessment-results","Results","school-gradebook.html?view=results","Per-assessment outcomes and published results."),
-          needs("class-analytics","Class Analytics","teacher-analytics.html","Teaching and learning analytics across assigned classes.")
-        ]),
-        group("Advisory / Homeroom",[
-          live("advisory-overview","Advisory Overview","teacher-advisory.html","Official advisory section roster and subject-teacher coverage, separate from instructional class authority."),
-          live("advisory-attendance","Attendance","teacher-advisory.html#attendance","School-authoritative daily advisory attendance, revisioned and independent from Classroom activity."),
-          future("advisory-conduct","Conduct / Student Notes","Reserved for school-governed advisory records.")
+          needs("assessment-results","Assessment Results","school-gradebook.html?view=results","Per-assessment outcomes and published results."),
+          needs("class-analytics","Class Progress","teacher-analytics.html","Published class results and assessment outcomes."),
+          needs("practice-progress","Practice Progress","teacher-analytics.html#practice","Practice results are separate from assessment grades.")
         ])
       ]),
-      ws("preparation","Preparation","lesson-planner.html","Reusable teaching plans, learning materials and assessment design before deployment to a class",[
+      ...(scope.hasAdvisory===true?[ws("advisory","Advisory / Homeroom","teacher-advisory.html","Official advisory section, attendance and classroom display",[
+        group("Overview",[live("advisory-overview","Advisory Overview","teacher-advisory.html","Official advisory section roster and subject-teacher coverage, separate from instructional class authority.")]),
+        group("Attendance",[live("advisory-attendance","Attendance","teacher-advisory.html#attendance","School-authoritative daily advisory attendance, revisioned and independent from Classroom activity.")]),
+        group("Class TV",[future("advisory-tv","Class TV","Planned Adminerva TV management for authorized advisers and appointed officers; no display or access grants yet.")])
+      ])]:[]),
+      ws("preparation","Teaching Resources","lesson-planner.html","Reusable teaching plans, learning materials and assessment design before deployment to a class",[
         group("Plan & Prepare",[
           needs("learning-plan","Curriculum / Lesson Planner","lesson-planner.html","Plan curriculum and lessons before attaching or using them in a class."),
           needs("slides","Slides Editor","presentation.html","Prepare reusable presentation materials."),
@@ -285,21 +288,10 @@ export function buildNavigationIA(ctx){
             old("repo-investigation","Repository Investigation","repobank.html","Specialized repository evidence utility retained for programming assessments."),
             old("repo-reclaims","Commit Attribution","reclaim-inbox.html","Resolve programming contribution attribution when required.")
           ])
-        ]),
-        group("Schedule",[
-          needs("schedule","Teaching Timetable","schedule.html","Weekly schedule derived from verified teaching assignments."),
-          future("department-files","Department Files"),future("letters","Letters")
-        ])
-      ]),
-      ws("analytics","Analytics","teacher-analytics.html","Teaching, class and learning analytics",[
-        group("Analytics Dashboard",[
-          needs("analytics","Analytics Dashboard","teacher-analytics.html","Active analytics dashboard; broader drill-downs still need development."),
-          future("class-standing","Class Standing"),
-          future("games-analytics","Adminerva Games Analytics"),future("lab-analytics","Adminerva Laboratory Analytics")
         ])
       ]),
       personnelWorkspace(scope),
-      ws("staff-other","Others","issues.html","Staff support and reserved non-teaching modules",[
+      ws("staff-other","Help & Support","issues.html","Staff support and reserved non-teaching modules",[
         group("Staff & Support",[
           future("staff-concerns","Faculty / Staff Concerns"),live("support","Bug Report / Support","issues.html"),
           live("wiki","Help / Wiki","wiki.html"),live("settings","Account & Integrations","settings.html")
@@ -362,14 +354,21 @@ export function buildNavigationIA(ctx){
   const teacherView=ctx.hasSchoolTeacher||viewRole==="teacher"||schoolAdminView;
   const registrarOnly=registrarView&&!teacherView&&!schoolAdminView;
   const modelCtx={...ctx,isSchoolAdmin:schoolAdminView,isRegistrar:registrarView,
-    hasSchoolTeacher:teacherView,hasSchoolStudent:ctx.hasSchoolStudent||studentView};
+    hasSchoolTeacher:teacherView,hasSchoolStudent:ctx.hasSchoolStudent===true};
 
   const workspaces=systemDefault?system():studentView?student(modelCtx):
-    registrarOnly?[registrarWorkspace()]:teacher(modelCtx);
+    registrarOnly?[registrarWorkspace()]:teacher(modelCtx).filter(w=>
+      !schoolAdminView||ctx.hasSchoolTeacher||viewRole==="teacher"||!["department","classroom","advisory","preparation"].includes(w.id));
+  // Keep planned tools in the master plan, not routine teaching/learning menus.
+  for(const workspace of workspaces){
+    if(studentView||["classroom","preparation","personnel-self-service","staff-other"].includes(workspace.id)){
+      workspace.groups=workspace.groups.map(g=>({...g,items:g.items.filter(item=>!item[3]?.future)})).filter(g=>g.items.length);
+    }
+  }
   const route=(location.pathname.split("/").pop()||"").toLowerCase();
   const rawRequestedWorkspace=new URLSearchParams(location.search).get("workspace")||"";
   const requestedWorkspace=systemDefault&&["system-analytics","directory","system"].includes(rawRequestedWorkspace)?
-    "platform-admin":rawRequestedWorkspace;
+    "platform-admin":!systemDefault&&!studentView&&rawRequestedWorkspace==="analytics"?"classroom":rawRequestedWorkspace;
   const routePath=value=>String(value||"").split("#")[0].split("?")[0].toLowerCase();
   const routeQueryMatches=value=>{
     const raw=String(value||""),query=raw.includes("?")?raw.split("?")[1].split("#")[0]:"";
@@ -393,8 +392,8 @@ export function buildNavigationIA(ctx){
   const isHome=!systemDefault&&routePath(homeRoute)===route&&!requestedWorkspace&&!schoolAdminView&&!registrarView;
   const adminRoutes=new Set(["people-access.html","school-enrollment.html","school-student-records.html","school-classes.html","school-academic-structure.html","school-academic-configuration.html","school-profile.html","school-grading-schemes.html","school-attendance.html","school-class-records.html","school-admin.html"]);
   const adminWorkspace=schoolAdminView&&adminRoutes.has(route)?workspaces.find(w=>w.id==="school-admin"):null;
-  const activeWorkspace=isHome?null:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace)||
-    workspaces.find(workspaceMatches)||workspaces[0]||null);
+  const activeWorkspace=isHome?null:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
+    workspaces.find(workspaceMatches)||null);
   const groups=activeWorkspace?.groups||[];
   const sectionize=definitions=>{
     const byId=new Map(workspaces.map(item=>[item.id,item]));
@@ -413,13 +412,13 @@ export function buildNavigationIA(ctx){
       {id:"governance",label:"Governance & Ecosystem",ids:["platform-governance","platform-integrations"]},
       {id:"support",label:"Support",ids:["platform-support"]}
     ]):studentView?sectionize([
-      {id:"learning",label:"Learning",ids:["classroom","games","laboratory"]},
+      {id:"learning",label:"Learning",ids:["classroom","student-progress","games","laboratory"]},
       {id:"services",label:"Student Services",ids:["student-services"]},
       {id:"support",label:"Support & Information",ids:["student-other"]}
     ]):registrarOnly?sectionize([
       {id:"registrar",label:"Registrar & SIS",ids:["registrar"]}
     ]):sectionize([
-      {id:"teaching",label:"Teaching",ids:["analytics","assessment","grading","preparation"]},
+      {id:"teaching",label:"Teaching",ids:["department","classroom","advisory","preparation"]},
       {id:"technology",label:"Technology",ids:["repository"]},
       {id:"personnel",label:"My Personnel",ids:["personnel-self-service"]},
       {id:"support",label:"Support",ids:["staff-other"]},
@@ -427,7 +426,10 @@ export function buildNavigationIA(ctx){
       {id:"school-services",label:"Campus & Student Services",ids:["health-services","operations","communications","documents-compliance"]}
     ]);
   const allItems=workspaces.flatMap(w=>w.groups.flatMap(g=>g.items));
-  const currentItem=groups.flatMap(g=>g.items).find(itemMatches)||allItems.find(itemMatches)||null;
+  const matchingItems=groups.flatMap(g=>g.items).filter(itemMatches);
+  const hash=location.hash||"";
+  const currentItem=matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
+    matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
 
   return {
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
