@@ -21,7 +21,6 @@
       <p class="av-eyebrow">Learning & class progress</p>
       <h1 id="engagement-heading" class="text-2xl sm:text-3xl font-extrabold">Class Progress</h1>
       <p class="text-sm text-slate-600 max-w-3xl">Class results, Practice progress and optional learning activity are kept together here. Practice rewards remain separate from assessment grades.</p>
-      <div id="instructor-selection" hidden class="flex flex-wrap items-center gap-2"><label for="analytics-teacher" class="font-bold text-sm">Instructor</label><select id="analytics-teacher" disabled class="border rounded p-2"></select><a href="teacher-accounts.html" class="underline text-sm" data-admin-only>Manage assignments</a></div>
       <nav class="av-analytics-section-nav" aria-label="Class progress views">
         <button type="button" data-analytics-tab="academic" aria-selected="true">Class results</button>
         <button type="button" data-analytics-tab="practice" aria-selected="false" tabindex="-1">Practice & learning</button>
@@ -46,7 +45,8 @@
           <section aria-label="Student result coverage"><div class="flex flex-wrap gap-2 items-center justify-between"><h3 class="font-extrabold text-slate-900">Student result coverage</h3><label for="verifiedTeacherStudentSearch" class="text-xs font-bold">Search students<input id="verifiedTeacherStudentSearch" type="search" placeholder="Name" class="block rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal mt-1"></label></div><p class="text-xs text-slate-500 mt-2">A missing published grade indicates no released result in this view, not failure or non-participation.</p><div id="verifiedTeacherStudents" class="space-y-2 mt-3 max-h-[480px] overflow-y-auto"></div></section>
         </div>
       </section>
-      <details class="av-learning-details mb-5" id="earlierClassResults"><summary class="font-bold cursor-pointer">Earlier class results &amp; repository activity</summary>
+      <details class="av-learning-details mb-5" id="earlierClassResults" hidden><summary class="font-bold cursor-pointer">Earlier class results &amp; repository activity</summary>
+      <div id="instructor-selection" hidden class="flex flex-wrap items-center gap-2"><label for="analytics-teacher" class="font-bold text-sm">Instructor</label><select id="analytics-teacher" disabled class="border rounded p-2"></select><a href="teacher-accounts.html" class="underline text-sm" data-admin-only>Manage assignments</a></div>
       <p class="av-muted">Historical records are separate from current school class results and may be unavailable for verified-school-only accounts.</p>
       <div class="flex flex-wrap items-center gap-3 my-4"><button type="button" id="analytics-refresh" class="av-primary-button">Refresh earlier results</button><p id="academic-status" role="status" class="av-status-card flex-1 min-w-[220px]">Waiting for instructor assignment…</p></div>
       <details id="learning-activity" class="av-learning-details mb-5"><summary class="font-bold cursor-pointer">Optional learning activity</summary>
@@ -398,8 +398,8 @@
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
     <script type="module" src="js/core/educator-hub-nav.mjs?v=1.4.2"></script>
     <script type="module" src="js/analytics/teacher-analytics-tabs.mjs?v=1.3.8"></script>
-    <script type="module" src="js/analytics/teacher-analytics.mjs?v=20261205-monitoring"></script>
-    <script type="module" src="js/analytics/teacher-v4-analytics.mjs?v=20261205-monitoring"></script>
+    <script type="module" src="js/analytics/teacher-legacy-analytics-entry.mjs?v=20261206-progress"></script>
+    <script type="module" src="js/analytics/teacher-v4-analytics.mjs?v=20261206-progress"></script>
     <script type="module" src="js/student/practice-analytics.mjs?v=1.3.8"></script>
     <script type="module" src="js/student/practice-season-analytics.mjs?v=1.4.0"></script>
   </body>
