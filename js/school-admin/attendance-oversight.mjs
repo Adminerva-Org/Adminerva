@@ -6,7 +6,7 @@ const functions=getFunctions(app,"asia-southeast1"),
   el=id=>document.getElementById(id),
   api=httpsCallable(functions,"schoolAttendance"),
   profileApi=httpsCallable(functions,"schoolProfile");
-let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0;
+let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0,calendar=null,calendarEditable=false;
 function localDate(){const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);return local.toISOString().slice(0,10);}
 function dateInTimeZone(timeZone){
   const parts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"})
@@ -40,8 +40,18 @@ async function initializeSchoolDate(){
  if(!dateTouched)el("attendanceDate").value=localDate();
  el("attendanceTimezone").textContent="School timezone unavailable · using this device's local date.";
 }
+function renderCalendar(){
+ const field=el("attendanceCalendarType"),button=el("attendanceCalendarSave");field.disabled=busy||!calendar||!calendarEditable;button.disabled=field.disabled||field.value===calendar.type;
+}
+async function saveCalendar(){
+ if(busy||!calendarEditable||!calendar||!loadedDate||loadedDate!==el("attendanceDate").value)return;
+ const type=el("attendanceCalendarType").value,date=loadedDate;if(type===calendar.type)return;
+ if(!confirm("Change the school-wide attendance calendar for "+date+" to "+(type==="instruction"?"no school-wide closure":type)+"? This affects all advisory sections."))return;
+ busy=true;renderCalendar();el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;el("attendanceCalendarStatus").textContent="Saving school calendar…";
+ try{const result=await scoped("save_calendar_day",{date,dayType:type,expectedRevision:calendar.revision});if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||result.calendar?.type!==type)throw Error("Calendar response could not be verified.");busy=false;await load();el("attendanceCalendarStatus").textContent="School calendar saved.";}catch(error){el("attendanceCalendarStatus").textContent=(error?.message||"Calendar save failed.")+" Reload the date before retrying.";calendar=null;}finally{busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;renderCalendar();}
+}
 function counts(){
- const submitted=rows.filter(row=>dayLabel(row)==="Complete").length,nonInstruction=rows.filter(row=>!row.dataUnavailable&&["holiday","suspension"].includes(row.dayType)).length;
+ const submitted=rows.filter(row=>dayLabel(row)==="Complete").length,nonInstruction=rows.filter(row=>!row.dataUnavailable&&!row.calendarConflict&&["holiday","suspension"].includes(row.calendarType||row.dayType)).length;
  return {sections:rows.length,submitted,nonInstruction,missing:rows.length-submitted-nonInstruction,
   concern:rows.reduce((sum,row)=>sum+Number(row.counts?.absent||0)+Number(row.counts?.late||0),0)};
 }
@@ -52,7 +62,7 @@ function renderSummary(){
  el("attendanceMissingCount").textContent=loadedDate?c.missing.toLocaleString():"—";
  el("attendanceConcernCount").textContent=loadedDate&&!rows.some(row=>row.dataUnavailable)?c.concern.toLocaleString():"—";
 }
-function dayLabel(row){return row.dataUnavailable?"Unavailable":row.submitted&&row.dayType==="holiday"?"Holiday":row.submitted&&row.dayType==="suspension"?"Suspension":!row.submitted?(row.assignmentConflict?"Adviser review":"Missing"):Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
+function dayLabel(row){return row.dataUnavailable?"Unavailable":row.calendarConflict?"Calendar conflict":row.calendarType==="holiday"?"School holiday":row.calendarType==="suspension"?"School suspension":row.submitted&&row.dayType==="holiday"?"Holiday":row.submitted&&row.dayType==="suspension"?"Suspension":!row.submitted?(row.assignmentConflict?"Adviser review":"Missing"):Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
 function renderTable(){
  const body=el("attendanceTable"),cards=el("attendanceCards"),empty=el("attendanceEmpty"),q=el("attendanceSearch").value.trim().toLocaleLowerCase();
  body.replaceChildren();cards?.replaceChildren();
@@ -67,12 +77,12 @@ function renderTable(){
     dayLabel(row)+(row.submitted?" · rev "+row.revision:"")));
   tr.append(status);
   for(const key of ["present","late","absent","excused","unmarked"])
-   tr.append(make("td","px-4 py-3 text-center "+(key==="absent"&&Number(row.counts?.[key])>0?"font-extrabold text-rose-700":key==="late"&&Number(row.counts?.[key])>0?"font-bold text-amber-700":"text-slate-600"),row.submitted&&!row.dataUnavailable&&(!row.dayType||row.dayType==="instruction")?Number(row.counts?.[key]||0).toLocaleString():"—"));
+   tr.append(make("td","px-4 py-3 text-center "+(key==="absent"&&Number(row.counts?.[key])>0?"font-extrabold text-rose-700":key==="late"&&Number(row.counts?.[key])>0?"font-bold text-amber-700":"text-slate-600"),row.submitted&&!row.dataUnavailable&&!row.calendarType&&(!row.dayType||row.dayType==="instruction")?Number(row.counts?.[key]||0).toLocaleString():"—"));
   const action=make("td","px-4 py-3");
   if(row.submitted&&!row.dataUnavailable){
    const button=make("button","rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold","Review");
    button.type="button";button.addEventListener("click",()=>void openDetail(row));action.append(button);
-  }else action.append(make("span","text-xs text-slate-400",row.dataUnavailable?"Record needs review":row.assignmentConflict?"Review adviser assignment":"Awaiting adviser"));
+  }else action.append(make("span","text-xs text-slate-400",row.dataUnavailable?"Record needs review":row.calendarType?"School calendar":row.assignmentConflict?"Review adviser assignment":"Awaiting adviser"));
   tr.append(action);body.append(tr);
 
   if(cards){
@@ -83,7 +93,7 @@ function renderTable(){
    top.append(info,badge);card.append(top);
    const metrics=make("div","grid grid-cols-5 gap-1 mt-3 text-center");
    for(const [key,label] of [["present","P"],["late","L"],["absent","A"],["excused","E"],["unmarked","—"]]){
-    const box=make("div","rounded-lg bg-slate-50 px-1.5 py-2"),value=make("strong","block text-base",row.submitted&&!row.dataUnavailable&&(!row.dayType||row.dayType==="instruction")?Number(row.counts?.[key]||0).toLocaleString():"—");
+    const box=make("div","rounded-lg bg-slate-50 px-1.5 py-2"),value=make("strong","block text-base",row.submitted&&!row.dataUnavailable&&!row.calendarType&&(!row.dayType||row.dayType==="instruction")?Number(row.counts?.[key]||0).toLocaleString():"—");
     if(key==="absent"&&Number(row.counts?.[key])>0)value.className+=" text-rose-700";
     if(key==="late"&&Number(row.counts?.[key])>0)value.className+=" text-amber-700";
     box.append(make("span","block text-[10px] font-bold uppercase text-slate-500",label),value);metrics.append(box);
@@ -123,20 +133,22 @@ async function openDetail(row){
 }
 async function load(){
  if(!picker?.scope.current||busy)return;const turn=++epoch,date=el("attendanceDate").value;if(!date)return;
- loadedDate=null;rows=[];renderSummary();renderTable();busy=true;el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
+ loadedDate=null;rows=[];calendar=null;calendarEditable=false;renderSummary();renderTable();busy=true;renderCalendar();el("attendanceCalendarStatus").textContent="";el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
  try{
   const result=await scoped("admin_overview",{date});if(turn!==epoch)return;
   if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||!Array.isArray(result.sections))throw Error("Attendance scope changed. Reload the selected day.");
-  loadedDate=date;rows=result.sections||[];renderSummary();renderTable();
+  loadedDate=date;rows=result.sections||[];calendar=result.calendar||null;calendarEditable=Boolean(result.calendarEditable);el("attendanceCalendarType").value=calendar?.type||"instruction";el("attendanceCalendarStatus").textContent=calendar?("Current: "+(calendar.type==="instruction"?"No school-wide closure":calendar.type)+" · Revision "+calendar.revision+(calendarEditable?"":" · Read only")):"School calendar unavailable.";renderSummary();renderTable();
   const c=counts();say(c.sections?
    c.submitted+" completed · "+c.nonInstruction+" holiday/suspension · "+c.missing+" missing or incomplete for "+date+".":
    "No active advisory sections apply to this date.");
  }catch(error){if(turn===epoch){rows=[];renderSummary();renderTable();say(error?.message||"Attendance oversight could not load.",true);}}
- finally{if(turn===epoch){busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;}}
+ finally{if(turn===epoch){busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;renderCalendar();}}
 }
 el("attendanceDate").value=localDate();
 el("attendanceDate").addEventListener("change",()=>{dateTouched=true;void load();});
 el("attendanceRefresh").addEventListener("click",()=>void load());
+el("attendanceCalendarType").addEventListener("change",renderCalendar);
+el("attendanceCalendarSave").addEventListener("click",()=>void saveCalendar());
 el("attendanceSearch").addEventListener("input",renderTable);
 el("attendanceDetailClose").addEventListener("click",()=>el("attendanceDetailDialog").close());
 el("attendanceDetailDialog").addEventListener("cancel",()=>{});
@@ -144,7 +156,7 @@ picker=createTenantSchoolPicker({
  host:el("attendanceSchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
   if(busy)throw Error("Finish the attendance refresh before switching schools.");
-  ++epoch;++detailRun;el("attendanceDetailDialog").close();rows=[];loadedDate=null;dateTouched=false;renderSummary();renderTable();
+  ++epoch;++detailRun;el("attendanceDetailDialog").close();rows=[];loadedDate=null;calendar=null;calendarEditable=false;dateTouched=false;renderCalendar();renderSummary();renderTable();el("attendanceCalendarStatus").textContent="";
   el("attendanceTimezone").textContent="Loading school timezone…";
  },
  onReady:scope=>{
@@ -153,7 +165,7 @@ picker=createTenantSchoolPicker({
   else say("School Administrator access is required.",true);
  }
 });
-renderSummary();renderTable();
+renderCalendar();renderSummary();renderTable();
 await auth.authStateReady();
 try{
  const state=await picker.load();
