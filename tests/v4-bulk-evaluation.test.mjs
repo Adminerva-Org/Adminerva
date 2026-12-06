@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BULK_PACKAGE_FORMAT,BULK_RESPONSE_FORMAT,BULK_MAX_BATCH,BULK_GITHUB_MAX_BATCH,bulkBatchLimit,
-  bulkSuggestionState,resolveBulkPendingCriterion,readBulkExternalResponse,bulkSaveableStages,
+  bulkSuggestionState,resolveBulkPendingCriterion,collapseAfterFinalCriterion,readBulkExternalResponse,bulkSaveableStages,
   nextBulkSelection,canClearCompletedBulkExchange,
   BULK_COMPACT_PACKAGE_FORMAT,buildCompactBulkExternalEvaluationPackage,
   fitCompactBulkExternalEvaluationPackage,
@@ -557,4 +557,20 @@ test("verified historical teacher recovery can enter bulk evaluation but competi
  assert.notEqual(bulkRowBlocker(task,{...row,receiptOnly:true}),"");
  assert.notEqual(bulkRowBlocker(task,{...row,recoveredContributionGradeable:false}),"");
  assert.notEqual(bulkRowBlocker({...task,historicalRubricMode:"scalar_manual"},row),"");
+});
+
+test("staged learner closes only after the last pending criterion is resolved, including zero",()=>{
+ const pending=bulkSuggestionState({...suggestion,criteria:suggestion.criteria.map(row=>({...row,awardedPoints:0,pendingPoints:20,confidence:"teacher_confirmation"}))},task);
+ const first=resolveBulkPendingCriterion(pending,task,0,18);
+ assert.equal(first.pending,20);
+ assert.equal(collapseAfterFinalCriterion(pending,first),false);
+ const last=resolveBulkPendingCriterion(first,task,1,0);
+ assert.equal(last.pending,0);
+ assert.equal(last.criteria[1].awardedPoints,0);
+ assert.deepEqual(last.teacherResolvedCriteria,[0,1]);
+ assert.equal(collapseAfterFinalCriterion(first,last),true);
+ const revised=resolveBulkPendingCriterion(last,task,0,19);
+ assert.equal(collapseAfterFinalCriterion(last,revised),false);
+ assert.equal(collapseAfterFinalCriterion(last,last),false);
+ assert.throws(()=>resolveBulkPendingCriterion(first,task,1,""),/0 to 20/);
 });
