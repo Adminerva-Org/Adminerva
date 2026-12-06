@@ -170,3 +170,13 @@ test("historical approved contributions restrict individual AI evidence to verif
  const native=await buildV4RepositoryEvaluationSnapshot({snapshot:{...frozen(),historical:false,verifiedContributionCommits:[other]},client});
  assert.equal(native.contributionBasis,undefined);assert.deepEqual(native.selectedCommitShas,[changed]);
 });
+
+
+test("approved recovered contributions retain distinct teacher provenance in evaluation data",async()=>{
+ const snapshot={...frozen(),historical:true,hasSubmission:false,discoveryOnly:true,approvedCheckpointSha:checkpoint,verifiedContributionCommits:[changed],recoveredContributionDigest:"d".repeat(64)};
+ const result=await buildV4RepositoryEvaluationSnapshot({snapshot,client:mockClient()});
+ assert.equal(result.teacherRecovered,true);assert.equal(result.recoveredContributionDigest,snapshot.recoveredContributionDigest);
+ const payload=buildGeneralExternalEvaluationData({task:{title:"Java",submissionSource:"github",rubric:[{name:"Code",points:5}],maxScore:5},snapshot:result});
+ assert.equal(payload.evidence.teacherRecovered,true);assert.equal(payload.evidence.recoveredContributionDigest,undefined);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,verifiedContributionCommits:[]},client:mockClient()}),/student-submitted/);
+});
