@@ -180,3 +180,29 @@ test("approved recovered contributions retain distinct teacher provenance in eva
  assert.equal(payload.evidence.teacherRecovered,true);assert.equal(payload.evidence.recoveredContributionDigest,undefined);
  await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,verifiedContributionCommits:[]},client:mockClient()}),/student-submitted/);
 });
+
+test("historical adaptive evaluation preserves original task and only accepts substantive approved SHA/path references",async()=>{
+ const {historicalApprovedEvaluationInput,historicalApprovedEvaluationResponse}=await import("../js/repo-review/services/v4-historical-contribution-evaluation.mjs");
+ const {buildRubricPrompt,needsAdaptiveEvaluation,buildAdaptiveEvidenceChunks}=await import("../js/repo-review/services/v2-grading-assistant.mjs");
+ const snapshot=await buildV4RepositoryEvaluationSnapshot({snapshot:{...frozen(),historical:true,hasSubmission:true,approvedCheckpointSha:checkpoint,verifiedContributionCommits:[changed]},client:mockClient()});
+ const task={legacyCompatibility:true,submissionSource:"github",historicalRubricMode:"verified_rubric",instructions:"Implement a Java command-line calculator.",rubric:[{name:"Logic",points:5}],maxScore:5};
+ const input=historicalApprovedEvaluationInput({task,snapshot});
+ assert.equal(input.assessment.evaluationProfile,"historical_v4");
+ assert.equal(input.evidence.files[0].studentChanged,false);
+ assert.equal(input.evidence.patches[0].sha,changed);
+ const prompt=buildRubricPrompt({...input,checkpointSha:checkpoint,files:input.evidence.files,patches:input.evidence.patches,analysis:input.evidence.analysis});
+ assert.match(prompt,/Java command-line calculator/);
+ assert.doesNotMatch(prompt,/each student is responsible for at least one individually assigned screen/);
+ const parsed={criteria:[{status:"supported",score:4,pendingPoints:0,confidence:"high",evidence:[{sha:changed,path:"src/Main.java"}],rationale:"Verified implementation demonstrates relevant logic.",reviewAction:""}],feedback:"The verified implementation demonstrates most of the required Java logic.",limitations:""};
+ const canonical=historicalApprovedEvaluationResponse(parsed,input);
+ assert.equal(canonical.criteria[0].awardedPoints,4);assert.equal(canonical.criteria[0].name,"Logic");
+ assert.match(canonical.criteria[0].rationale,new RegExp(changed));
+ const invalid={...parsed,criteria:[{...parsed.criteria[0],evidence:[{sha:"b".repeat(40),path:"src/Main.java"}]}]};
+ assert.throws(()=>historicalApprovedEvaluationResponse(invalid,input),/verified substantive/);
+ assert.throws(()=>historicalApprovedEvaluationResponse({...parsed,criteria:[{...parsed.criteria[0],pendingPoints:""}]},input),/explicit numerical/);
+ const incomplete={...snapshot,commits:snapshot.commits.map(commit=>({...commit,files:commit.files.map(file=>({...file,diffIncomplete:true}))}))};
+ assert.throws(()=>historicalApprovedEvaluationInput({task,snapshot:incomplete}),/No complete verified substantive patch/);
+ assert.equal(historicalApprovedEvaluationInput({task:{...task,legacyCompatibility:false},snapshot}),null);
+ const large={...input.evidence,files:[{...input.evidence.files[0],text:"x".repeat(80000)}]};
+ assert.equal(needsAdaptiveEvaluation(large),true);assert.ok(buildAdaptiveEvidenceChunks(large).length>1);
+});
