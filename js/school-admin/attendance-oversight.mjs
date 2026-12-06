@@ -6,7 +6,7 @@ const functions=getFunctions(app,"asia-southeast1"),
   el=id=>document.getElementById(id),
   api=httpsCallable(functions,"schoolAttendance"),
   profileApi=httpsCallable(functions,"schoolProfile");
-let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0,calendar=null,calendarEditable=false;
+let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0,calendar=null,calendarEditable=false,correction=null,correctionBusy=false;
 function localDate(){const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);return local.toISOString().slice(0,10);}
 function dateInTimeZone(timeZone){
   const parts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"})
@@ -40,20 +40,22 @@ async function initializeSchoolDate(){
  if(!dateTouched)el("attendanceDate").value=localDate();
  el("attendanceTimezone").textContent="School timezone unavailable · using this device's local date.";
 }
+function calendarChoice(){return calendar?.specialInstruction?"special":calendar?.type||"instruction";}
 function renderCalendar(){
- const field=el("attendanceCalendarType"),button=el("attendanceCalendarSave");field.disabled=busy||!calendar||!calendarEditable;button.disabled=field.disabled||field.value===calendar.type;
+ const field=el("attendanceCalendarType"),button=el("attendanceCalendarSave");field.disabled=busy||!calendar||!calendarEditable;button.disabled=field.disabled||field.value===calendarChoice();
 }
 async function saveCalendar(){
  if(busy||!calendarEditable||!calendar||!loadedDate||loadedDate!==el("attendanceDate").value)return;
- const type=el("attendanceCalendarType").value,date=loadedDate;if(type===calendar.type)return;
- if(!confirm("Change the school-wide attendance calendar for "+date+" to "+(type==="instruction"?"no school-wide closure":type)+"? This affects all advisory sections."))return;
+ const choice=el("attendanceCalendarType").value,date=loadedDate;if(choice===calendarChoice())return;
+ const specialInstruction=choice==="special",type=specialInstruction?"instruction":choice;
+ if(!confirm("Change the school-wide attendance calendar for "+date+" to "+(specialInstruction?"special instructional day":type==="instruction"?"regular / no school-wide closure":type)+"? This affects all advisory sections."))return;
  busy=true;renderCalendar();el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;el("attendanceCalendarStatus").textContent="Saving school calendar…";
- try{const result=await scoped("save_calendar_day",{date,dayType:type,expectedRevision:calendar.revision});if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||result.calendar?.type!==type)throw Error("Calendar response could not be verified.");busy=false;await load();el("attendanceCalendarStatus").textContent="School calendar saved.";}catch(error){el("attendanceCalendarStatus").textContent=(error?.message||"Calendar save failed.")+" Reload the date before retrying.";calendar=null;}finally{busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;renderCalendar();}
+ try{const result=await scoped("save_calendar_day",{date,dayType:type,specialInstruction,expectedRevision:calendar.revision});if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||result.calendar?.type!==type||Boolean(result.calendar.specialInstruction)!==specialInstruction)throw Error("Calendar response could not be verified.");busy=false;await load();el("attendanceCalendarStatus").textContent="School calendar saved.";}catch(error){el("attendanceCalendarStatus").textContent=(error?.message||"Calendar save failed.")+" Reload the date before retrying.";calendar=null;}finally{busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;renderCalendar();}
 }
 function counts(){
  const submitted=rows.filter(row=>dayLabel(row)==="Complete").length,nonInstruction=rows.filter(row=>!row.dataUnavailable&&!row.calendarConflict&&["holiday","suspension"].includes(row.calendarType||row.dayType)).length;
  return {sections:rows.length,submitted,nonInstruction,missing:rows.length-submitted-nonInstruction,
-  concern:rows.reduce((sum,row)=>sum+Number(row.counts?.absent||0)+Number(row.counts?.late||0),0)};
+  concern:rows.reduce((sum,row)=>sum+(row.calendarType||row.dataUnavailable?0:Number(row.counts?.absent||0)+Number(row.counts?.late||0)),0)};
 }
 function renderSummary(){
  const c=counts();
@@ -107,17 +109,65 @@ function renderTable(){
   }
  }
 }
+const correctionLabels={present:"Present",late:"Tardy",absent:"Absent",excused:"Excused",unmarked:"Unmarked"};
+function resetCorrection(){
+ correction=null;el("attendanceCorrectionPanel").hidden=true;el("attendanceCorrectionForm").hidden=true;
+ el("attendanceCorrectionEdit").hidden=false;el("attendanceCorrectionReason").value="";
+}
+function renderCorrectionEditors(){
+ const host=el("attendanceDetailRows");host.replaceChildren();
+ for(const student of correction.students){
+  const item=make("div","rounded-lg border p-3 space-y-2");
+  item.append(make("strong","block text-sm",student.name),make("p","text-xs text-slate-600",student.studentNumber||""));
+  const label=make("label","block text-xs font-bold","Attendance"),field=make("select","block w-full min-h-[44px] rounded border p-2 text-base");
+  for(const [key,value] of Object.entries(correctionLabels))field.add(new Option(value,key));
+  field.value=student.status;label.append(field);
+  const noteLabel=make("label","block text-xs font-bold","Optional attendance note"),note=make("textarea","block w-full rounded border p-2 text-base");
+  note.maxLength=240;note.rows=2;note.value=student.note||"";noteLabel.append(note);
+  field.addEventListener("change",()=>{correction.edits.set(student.personId,{personId:student.personId,status:field.value,note:note.value});});
+  note.addEventListener("input",()=>{correction.edits.set(student.personId,{personId:student.personId,status:field.value,note:note.value});});
+  item.append(label,noteLabel);host.append(item);
+ }
+}
+function startCorrection(){
+ if(!correction||correctionBusy||!el("attendanceDetailDialog").open)return;
+ correction.edits=new Map();el("attendanceCorrectionEdit").hidden=true;el("attendanceCorrectionForm").hidden=false;
+ el("attendanceCorrectionReason").value="";renderCorrectionEditors();
+ el("attendanceDetailStatus").textContent="Editing saved revision "+correction.revision+" · original roster retained";
+}
+async function saveCorrection(){
+ if(!correction||correctionBusy||!el("attendanceDetailDialog").open||correction.date!==loadedDate)return;
+ const saved=correction,reason=el("attendanceCorrectionReason").value.trim(),changes=[...saved.edits.values()].filter(row=>{
+  const old=saved.students.find(student=>student.personId===row.personId);
+  return old&&(row.status!==old.status||row.note.trim()!==(old.note||""));
+ });
+ if(!reason||!changes.length){el("attendanceDetailStatus").textContent="Change at least one entry and enter a correction reason.";return;}
+ correctionBusy=true;
+ for(const field of el("attendanceDetailDialog").querySelectorAll("button,select,textarea"))field.disabled=true;
+ el("attendanceDetailStatus").textContent="Saving audited correction…";
+ try{
+  const result=await scoped("correct_saved_day",{sectionId:saved.sectionId,yearId:saved.yearId,date:saved.date,expectedRevision:saved.revision,changes,reason});
+  if(result.schoolId!==picker.scope.current?.schoolId||result.sectionId!==saved.sectionId||result.yearId!==saved.yearId||result.date!==saved.date||result.revision!==saved.revision+1)throw Error("Correction response could not be verified.");
+  resetCorrection();el("attendanceDetailDialog").close();await load();say("Attendance correction saved · revision "+result.revision+".");
+ }catch(error){
+  el("attendanceDetailStatus").textContent=(error?.message||"Correction save failed.")+" Reload the saved day before retrying.";
+  resetCorrection();el("attendanceDetailRows").replaceChildren(make("p","text-sm text-slate-600","Close and reopen the saved record to verify its current revision."));
+ }finally{
+  correctionBusy=false;for(const field of el("attendanceDetailDialog").querySelectorAll("button,select,textarea"))field.disabled=false;
+ }
+}
 async function openDetail(row){
  if(busy||!row.submitted||row.dataUnavailable||!loadedDate||loadedDate!==el("attendanceDate").value)return;
  const dialog=el("attendanceDetailDialog"),host=el("attendanceDetailRows"),run=++detailRun,date=loadedDate;
- host.replaceChildren();el("attendanceDetailTitle").textContent=row.sectionName;
+ resetCorrection();host.replaceChildren();el("attendanceDetailTitle").textContent=row.sectionName;
  el("attendanceDetailMeta").textContent=row.teacherName+" · "+row.yearName+" · "+loadedDate;
  el("attendanceDetailStatus").textContent="Loading exact saved roster…";dialog.showModal();
  try{
   const result=await scoped("section_day",{sectionId:row.sectionId,yearId:row.yearId,date});
   if(run!==detailRun||!dialog.open||loadedDate!==date)return;
   if(result.schoolId!==picker.scope.current?.schoolId||result.sectionId!==row.sectionId||result.yearId!==row.yearId||result.date!==date||!Array.isArray(result.students))throw Error("Saved attendance scope could not be verified.");
-  el("attendanceDetailStatus").textContent="Revision "+result.revision+" · read-only School Admin oversight";
+  el("attendanceDetailStatus").textContent="Revision "+result.revision+" · saved roster";
+  if(result.correctionAllowed===true&&Number.isInteger(result.revision)&&result.revision>0&&result.students.length){correction={sectionId:row.sectionId,yearId:row.yearId,date,revision:result.revision,students:result.students,edits:new Map(),row};el("attendanceCorrectionPanel").hidden=false;}
   if(["holiday","suspension"].includes(result.dayType)){host.append(make("p","text-sm text-slate-600",(result.dayType==="holiday"?"Holiday":"Suspension")+" recorded for this section. No student attendance counted."));return;}
   for(const student of result.students||[]){
    const item=make("div","grid sm:grid-cols-[minmax(0,1fr)_120px] gap-2 rounded-xl border border-slate-200 p-3");
@@ -137,7 +187,7 @@ async function load(){
  try{
   const result=await scoped("admin_overview",{date});if(turn!==epoch)return;
   if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||!Array.isArray(result.sections))throw Error("Attendance scope changed. Reload the selected day.");
-  loadedDate=date;rows=result.sections||[];calendar=result.calendar||null;calendarEditable=Boolean(result.calendarEditable);el("attendanceCalendarType").value=calendar?.type||"instruction";el("attendanceCalendarStatus").textContent=calendar?("Current: "+(calendar.type==="instruction"?"No school-wide closure":calendar.type)+" · Revision "+calendar.revision+(calendarEditable?"":" · Read only")):"School calendar unavailable.";renderSummary();renderTable();
+  loadedDate=date;rows=result.sections||[];calendar=result.calendar||null;calendarEditable=Boolean(result.calendarEditable);el("attendanceCalendarType").value=calendarChoice();el("attendanceCalendarStatus").textContent=calendar?("Current: "+(calendar.specialInstruction?"Special instructional day":calendar.type==="instruction"?"Regular / no school-wide closure":calendar.type)+" · Revision "+calendar.revision+(calendarEditable?"":" · Read only")):"School calendar unavailable.";renderSummary();renderTable();
   const c=counts();say(c.sections?
    c.submitted+" completed · "+c.nonInstruction+" holiday/suspension · "+c.missing+" missing or incomplete for "+date+".":
    "No active advisory sections apply to this date.");
@@ -150,12 +200,16 @@ el("attendanceRefresh").addEventListener("click",()=>void load());
 el("attendanceCalendarType").addEventListener("change",renderCalendar);
 el("attendanceCalendarSave").addEventListener("click",()=>void saveCalendar());
 el("attendanceSearch").addEventListener("input",renderTable);
-el("attendanceDetailClose").addEventListener("click",()=>el("attendanceDetailDialog").close());
-el("attendanceDetailDialog").addEventListener("cancel",()=>{});
+el("attendanceDetailClose").addEventListener("click",()=>{if(!correctionBusy&&(!correction?.edits.size||confirm("Discard unsaved corrections?")))el("attendanceDetailDialog").close();});
+el("attendanceDetailDialog").addEventListener("cancel",event=>{if(correctionBusy||correction?.edits.size&&!confirm("Discard unsaved corrections?"))event.preventDefault();});
+el("attendanceDetailDialog").addEventListener("close",()=>{++detailRun;resetCorrection();el("attendanceDetailRows").replaceChildren();});
+el("attendanceCorrectionEdit").addEventListener("click",startCorrection);
+el("attendanceCorrectionCancel").addEventListener("click",()=>{if(!correctionBusy&&correction){const row=correction.row;resetCorrection();el("attendanceDetailDialog").addEventListener("close",()=>void openDetail(row),{once:true});el("attendanceDetailDialog").close();}});
+el("attendanceCorrectionSave").addEventListener("click",()=>void saveCorrection());
 picker=createTenantSchoolPicker({
  host:el("attendanceSchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
-  if(busy)throw Error("Finish the attendance refresh before switching schools.");
+  if(busy||correctionBusy||el("attendanceDetailDialog").open)throw Error("Finish the attendance review before switching schools.");
   ++epoch;++detailRun;el("attendanceDetailDialog").close();rows=[];loadedDate=null;calendar=null;calendarEditable=false;dateTouched=false;renderCalendar();renderSummary();renderTable();el("attendanceCalendarStatus").textContent="";
   el("attendanceTimezone").textContent="Loading school timezone…";
  },
