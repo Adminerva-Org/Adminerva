@@ -83,7 +83,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-role-navigation");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-context2");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -415,12 +415,18 @@ document.addEventListener("DOMContentLoaded", () => {
       const {data}=await api({schoolId,action:"my_advisory_navigation"});
       if(turn!==advisoryEpoch||auth.currentUser?.uid!==uid||root.dataset.verifiedAdvisorySchool!==schoolId)return;
       if(data?.schoolId===schoolId&&data.hasAdvisory===true){advisoryGranted=true;void renderNavigation(lastRenderRole);}
-    }catch{ /* Fail closed. Direct pages retain independent access checks. */ }
+    }catch{if(turn===advisoryEpoch)advisoryKey=""; /* Retry on reconnect; direct pages retain independent checks. */ }
   };
   const syncRoute=()=>{if(renderedLocation!==location.pathname+location.search+location.hash)void renderNavigation(lastRenderRole);};
   window.addEventListener("hashchange",syncRoute);
   window.addEventListener("popstate",syncRoute);
+  // Navigation API catches same-document replaceState calls (including Gradebook)
+  // without intercepting History or modifying the active review controller.
+  window.navigation?.addEventListener("currententrychange",syncRoute);
   document.addEventListener("adminerva:navigation-context-changed",syncRoute);
+  window.addEventListener("focus",syncRoute);
+  window.addEventListener("online",()=>void refreshAdvisory());
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncRoute();});
   document.addEventListener("adminerva:school-ready",event=>{
     let eligible=[];try{eligible=JSON.parse(root.dataset.verifiedAdvisorySchools||"[]");}catch{}
     const school=event.detail?.schoolId;
