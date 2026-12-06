@@ -373,7 +373,7 @@ async function loadAttendance({discard=false}={}){
   attendanceRows=new Map(result.students.map(row=>[row.personId,{status:row.status||"unmarked",note:row.note||""}]));
   // Refresh the selected day's snapshot so the grid never displays an older revision.
   monthData.days=monthData.days.filter(d=>d.date!==date);
-  if(attendanceRevision)monthData.days.push({date,revision:attendanceRevision,dayType:result.dayType||"instruction",students:result.students});
+  if(attendanceRevision)monthData.days.push({date,revision:attendanceRevision,dayType:result.dayType||"instruction",students:result.students,rosterChanged:Boolean(result.rosterChanged||result.rosterUnavailable)});
   renderAttendanceRows();setBusy(false);
   el("advisoryAttendanceStatus").textContent=loadedAttendance.calendarType?"School-wide "+loadedAttendance.calendarType+" · declared by School Administration.":loadedAttendance.readOnly?"Read only: saved roster differs from current placement. Historical records are preserved.":date>schoolToday?"Future date: only a section holiday or suspension can be saved.":result.specialInstruction?"Special instructional day declared by School Administration. Mark attendance normally.":result.expectation==="not_expected"?"Not a scheduled school day. Verify any exceptional instruction before recording; saved attendance remains valid.":attendanceRevision?"Select exceptions to correct this saved day.":"Verify the current roster, then mark exceptions. Saving confirms other students present; past unsaved days are not reconstructed.";
   const index=dateList(monthData.month).indexOf(date),grid=el("advisoryAttendanceGrid");grid.scrollLeft=Math.max(0,index*46-grid.clientWidth/2+132);
