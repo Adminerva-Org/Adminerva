@@ -11,7 +11,7 @@ function select(name,{updateHash=true}={}){
   for(const panel of panels)panel.hidden=panel.dataset.analyticsPanel!==target;
   if(updateHash){
     const next=target==="academic"?"#class":"#practice";
-    if(location.hash!==next)history.replaceState(null,"",next);
+    if(location.hash!==next){history.replaceState(null,"",next);document.dispatchEvent(new Event("adminerva:navigation-context-changed"));}
   }
 }
 for(const button of buttons)button.addEventListener("click",()=>select(button.dataset.analyticsTab));
