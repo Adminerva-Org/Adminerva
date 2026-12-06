@@ -245,7 +245,7 @@ async function checkAccess(user){
   if(v4OnlyTeacher){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
-      "teacher-home.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
+      "teacher-home.html","teacher-classroom.html","teacher-advisory.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
       "people-access.html","school-enrollment.html","school-admin.html","school-pilot.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html","future-workspace.html",
       ...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[]),
       "reclaim-inbox.html","learning-follow-up.html","teacher-analytics.html","practice-analytics.html",
@@ -265,7 +265,9 @@ async function checkAccess(user){
     activeRole === "student" &&
     !currentPath.includes("student-") &&
     !isLoginPage &&
-    !isIssuesPage
+    !isIssuesPage &&
+    !currentPath.endsWith("/wiki.html") &&
+    !currentPath.endsWith("/join-school.html")
   ) {
     replacePage(roleHome("student"));
     return;
@@ -283,6 +285,14 @@ async function checkAccess(user){
   const navigation = document.getElementById("adminerva-nav");
   if(navigation){
     navigation.dataset.verifiedRole=activeRole;
+    navigation.dataset.verifiedAccountUid=user.uid;
+    const actualSchools=(access.v4Schools||[]).filter(s=>s.platformOverride!==true);
+    const advisorySchools=actualSchools.filter(s=>s.roles?.includes("teacher")&&["active","pilot"].includes(s.schoolState)).map(s=>s.schoolId);
+    let preferredSchool="";
+    try{preferredSchool=new URL(location.href).searchParams.get("schoolId")||sessionStorage.getItem("Adminerva_last_verified_school_"+user.uid)||"";}catch{}
+    const selectedSchool=actualSchools.length===1?actualSchools[0].schoolId:actualSchools.some(s=>s.schoolId===preferredSchool)?preferredSchool:"";
+    navigation.dataset.verifiedAdvisorySchools=JSON.stringify(platformSchoolView||activeRole==="student"?[]:advisorySchools);
+    navigation.dataset.verifiedAdvisorySchool=!platformSchoolView&&activeRole!=="student"&&advisorySchools.includes(selectedSchool)?selectedSchool:"";
     navigation.dataset.verifiedStudentSchools=JSON.stringify((access.v4Schools||[]).filter(s=>s.platformOverride!==true&&s.roles?.includes("student")).map(s=>s.schoolId));
     navigation.dataset.accountEmail=accountEmail;
     navigation.dataset.platformAdmin=String(Boolean(access.platformAdmin));
