@@ -31,6 +31,22 @@ function storedDayType(data){
  if(!DAY_TYPES.has(type))deny("failed-precondition","Saved attendance day type requires institutional review.");
  return type;
 }
+function calendarRecord(snapshot,schoolId,date){
+ if(!snapshot.exists)return {type:"instruction",revision:0};
+ const row=snapshot.data();
+ if(row.schoolId!==schoolId||row.date!==date||!DAY_TYPES.has(row.type)||!Number.isInteger(row.revision)||row.revision<1)deny("failed-precondition","School calendar record requires institutional review.");
+ return {type:row.type,revision:row.revision};
+}
+function assertCalendarDeclaration(type,docs,schoolId,date){
+ if(!DAY_TYPES.has(type))deny("invalid-argument","Choose a supported school calendar day type.");
+ if(type==="instruction")return;
+ for(const doc of docs){
+  const row=doc.data();
+  if(row.schoolId!==schoolId||row.date!==date||doc.id!==dayId(row.yearId,row.sectionId,date))deny("failed-precondition","Attendance record scope requires institutional review.");
+  if(row.status!=="active")continue;
+  if(storedDayType(row)==="instruction")deny("failed-precondition","Saved instructional attendance exists. Review it before declaring a school-wide closure.");
+ }
+}
 function schoolToday(timeZone,now=new Date()){
  let parts;
  try{parts=new Intl.DateTimeFormat("en-CA",{timeZone:timeZone||"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);}
@@ -94,12 +110,35 @@ function createSchoolAttendanceService({db}){
   const prefix="schools/"+ctx.schoolId+"/",teacher=ctx.roles.includes("teacher"),admin=ctx.roles.includes("school_admin"),
    action=String(input.action||""),monthDates=action==="section_month"?attendanceMonth(input.month):null,date=monthDates?monthDates[0]:attendanceDate(input.date);
 
+  const calendarRef=d=>db.doc(prefix+"attendance_calendar/"+d);
+  if(action==="save_calendar_day"){
+   if(!admin||ctx.platformOverride)deny("permission-denied","An active School Administrator must declare school-wide attendance calendar dates.");
+   const type=input.dayType,expected=Number(input.expectedRevision);
+   if(!DAY_TYPES.has(type)||!Number.isInteger(expected)||expected<0)deny("invalid-argument","Choose a calendar type and current revision.");
+   let result;
+   await db.runTransaction(async tx=>{
+    const ref=calendarRef(date),query=db.collection(prefix+"attendance_days").where("date","==",date).limit(501);
+    const [member,school,snapshot,days]=await Promise.all([tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(ref),tx.get(query)]);
+    if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||!member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||!member.data().roles?.includes("school_admin"))deny("permission-denied","School calendar authority changed.");
+    if(days.size===501)deny("resource-exhausted","School calendar declaration requires institutional review of attendance coverage.");
+    const prior=calendarRecord(snapshot,ctx.schoolId,date);
+    if(prior.revision!==expected)deny("failed-precondition","School calendar changed. Reload before saving.");
+    assertCalendarDeclaration(type,days.docs,ctx.schoolId,date);
+    const now=FieldValue.serverTimestamp(),revision=prior.revision+1;
+    if(snapshot.exists)tx.create(ref.collection("revisions").doc(String(prior.revision)),{...snapshot.data(),archivedAt:now});
+    tx.set(ref,{schoolId:ctx.schoolId,date,type,revision,updatedByUid:ctx.uid,updatedAt:now});
+    tx.create(db.collection(prefix+"attendance_audit").doc(),{schoolId:ctx.schoolId,date,actorUid:ctx.uid,action:"school_calendar_day_saved",priorType:prior.type,dayType:type,revision,createdAt:now});
+    result={schoolId:ctx.schoolId,date,calendar:{type,revision}};
+   });
+   return result;
+  }
   if(action==="admin_overview"){
    if(!admin)deny("permission-denied","School administration is required for attendance oversight.");
-   const [adviserSnap,daySnap]=await Promise.all([
+   const [adviserSnap,daySnap,calendarSnap]=await Promise.all([
     db.collection(prefix+"section_advisers").where("status","==","active").limit(501).get(),
-    db.collection(prefix+"attendance_days").where("date","==",date).limit(501).get()
+    db.collection(prefix+"attendance_days").where("date","==",date).limit(501).get(),calendarRef(date).get()
    ]);
+   const calendar=calendarRecord(calendarSnap,ctx.schoolId,date);
    if(adviserSnap.size===501||daySnap.size===501)
     deny("resource-exhausted","Attendance oversight requires pagination for this school.");
    const key=(yearId,sectionId)=>JSON.stringify([yearId,sectionId]),groups=new Map();
@@ -142,17 +181,17 @@ function createSchoolAttendanceService({db}){
     });
     if(!day&&(!eligible||!advisers.length))continue;
     const assignmentConflict=advisers.length!==1||current.length!==1;
-    const dayType=day?storedDayType(day):null;
+    const dayType=day?storedDayType(day):null,schoolClosed=calendar.type!=="instruction";
     const validEntries=Boolean(day&&day.entries&&typeof day.entries==="object"&&!Array.isArray(day.entries)&&Object.keys(day.entries).length<=220);
     const counts={present:0,late:0,absent:0,excused:0,unmarked:0};
     if(validEntries)for(const value of Object.values(day.entries))counts[STATUSES.has(value?.status)?value.status:"unmarked"]++;
     rows.push({sectionId,sectionName:String(section?.name||sectionId),yearId,yearName:String(year?.name||yearId),
      teacherName:current.length===1&&!assignmentConflict?String(memberData.get(current[0].teacherUid)?.displayName||"Assigned adviser"):advisers.length>1?"Conflicting adviser assignments":"No verified current adviser",
-     assignmentConflict,historicalOnly:!eligible||!advisers.length,submitted:Boolean(day),dataUnavailable:Boolean(day&&!validEntries),
+     assignmentConflict,historicalOnly:!eligible||!advisers.length,submitted:Boolean(day),calendarType:schoolClosed?calendar.type:null,calendarConflict:Boolean(schoolClosed&&dayType==="instruction"),dataUnavailable:Boolean(day&&!validEntries),
      revision:day?Number(day.revision)||1:0,dayType,counts:dayType&&dayType!=="instruction"?null:day&&!validEntries?null:counts,updatedAt:day?.updatedAt?.toMillis?.()||null});
    }
    rows.sort((a,b)=>a.sectionName.localeCompare(b.sectionName)||a.yearName.localeCompare(b.yearName));
-   return {schoolId:ctx.schoolId,date,sections:rows,coverage:"current_advisory_assignments_and_saved_days"};
+   return {schoolId:ctx.schoolId,date,calendar,calendarEditable:!ctx.platformOverride,sections:rows,coverage:"current_advisory_assignments_and_saved_days"};
   }
 
   const sectionId=checkId(String(input.sectionId||""),"Section ID"),
@@ -189,6 +228,8 @@ function createSchoolAttendanceService({db}){
    const available=monthDates.filter(d=>(!start||d>=start)&&(!end||d<=end));
    const refs=available.map(d=>db.doc(prefix+"attendance_days/"+dayId(yearId,sectionId,d)));
    const snapshots=refs.length?await db.getAll(...refs):[];
+   const calendarSnapshots=available.length?await db.getAll(...available.map(calendarRef)):[];
+   const calendar=Object.fromEntries(calendarSnapshots.map((doc,i)=>[available[i],calendarRecord(doc,ctx.schoolId,available[i])]).filter(([,row])=>row.type!=="instruction").map(([d,row])=>[d,row.type]));
    let students=[];
    try{students=await roster();}catch{/* Saved snapshots remain available even when the current roster needs review. */}
    const days=[];
@@ -202,11 +243,12 @@ function createSchoolAttendanceService({db}){
      deny("failed-precondition","Saved attendance data requires institutional review.");
     days.push({date:d,revision:Number(data.revision)||1,dayType:storedDayType(data),students:savedAttendanceRows(data,students),rosterChanged:savedRosterChanged(data.entries,students)});
    }
-   return {schoolId:ctx.schoolId,sectionId,yearId,month:input.month,today,dates:available,days};
+   return {schoolId:ctx.schoolId,sectionId,yearId,month:input.month,today,dates:available,days,calendar};
   }
 
   if(input.action==="section_day"){
-   const day=await dayRef.get(),data=day.exists?day.data():null;
+   const [day,calendarSnap]=await Promise.all([dayRef.get(),calendarRef(date).get()]),data=day.exists?day.data():null;
+   const calendar=calendarRecord(calendarSnap,ctx.schoolId,date);
    if(data&&(data.schoolId!==ctx.schoolId||data.sectionId!==sectionId||data.yearId!==yearId||data.date!==date||data.status!=="active"))
     deny("permission-denied","Attendance record ownership changed.");
    if(data&&(!data.entries||typeof data.entries!=="object"||Array.isArray(data.entries)||Object.keys(data.entries).length>220))deny("failed-precondition","Saved attendance data requires institutional review.");
@@ -230,7 +272,7 @@ function createSchoolAttendanceService({db}){
    }
    return {
     schoolId:ctx.schoolId,sectionId,sectionName:String(scope.section.name||sectionId),
-    yearId,yearName:String(scope.year.name||yearId),date,revision:data?Number(data.revision)||1:0,dayType:storedDayType(data),
+    yearId,yearName:String(scope.year.name||yearId),date,revision:data?Number(data.revision)||1:0,dayType:storedDayType(data),calendarType:calendar.type==="instruction"?null:calendar.type,
     students:data?savedAttendanceRows(data,students,historicalPeople):students.map(student=>({
      ...student,status:STATUSES.has(stored[student.personId]?.status)?stored[student.personId].status:"unmarked",
      note:short(stored[student.personId]?.note,240)
@@ -250,7 +292,8 @@ function createSchoolAttendanceService({db}){
    const auditRef=db.collection(prefix+"attendance_audit").doc();let result;
    await db.runTransaction(async tx=>{
     // Re-check institutional and adviser authority inside the write transaction.
-    const [section,year,current,school,member,profile]=await Promise.all([tx.get(sectionRef),tx.get(yearRef),tx.get(dayRef),tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"configuration/profile"))]);
+    const [section,year,current,school,member,profile,calendarSnap]=await Promise.all([tx.get(sectionRef),tx.get(yearRef),tx.get(dayRef),tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"configuration/profile")),tx.get(calendarRef(date))]);
+    if(calendarRecord(calendarSnap,ctx.schoolId,date).type!=="instruction")deny("failed-precondition","School calendar declares no instruction for this date. Reload attendance.");
     if(!school.exists||!["draft","active","pilot"].includes(school.data().state)||
        (ctx.enrollmentMode==="canonical")!==(school.data().compatibilityMode==="v4_only"&&(school.data().provisioningMode||"standard")==="standard"))
       deny("failed-precondition","School enrollment context changed before attendance was saved.");
@@ -298,4 +341,4 @@ function createSchoolAttendanceService({db}){
   deny("invalid-argument","Unknown attendance operation.");
  };
 }
-module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange};
+module.exports={createSchoolAttendanceService,assertRosterForSave,savedAttendanceRows,savedRosterChanged,attendanceMonth,schoolToday,assertDayTypeChange,calendarRecord,assertCalendarDeclaration};
