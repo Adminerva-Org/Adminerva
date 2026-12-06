@@ -6,7 +6,7 @@ const functions=getFunctions(app,"asia-southeast1"),
   el=id=>document.getElementById(id),
   api=httpsCallable(functions,"schoolAttendance"),
   profileApi=httpsCallable(functions,"schoolProfile");
-let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0,calendar=null,calendarEditable=false,correction=null,correctionBusy=false;
+let picker=null,rows=[],busy=false,epoch=0,dateTouched=false,loadedDate=null,detailRun=0,calendar=null,calendarEditable=false,correction=null,correctionBusy=false,schedule=null,schoolToday=null;
 function localDate(){const now=new Date(),local=new Date(now.getTime()-now.getTimezoneOffset()*60000);return local.toISOString().slice(0,10);}
 function dateInTimeZone(timeZone){
   const parts=new Intl.DateTimeFormat("en-US",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"})
@@ -41,8 +41,42 @@ async function initializeSchoolDate(){
  el("attendanceTimezone").textContent="School timezone unavailable · using this device's local date.";
 }
 function calendarChoice(){return calendar?.specialInstruction?"special":calendar?.type||"instruction";}
+const weekdays=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function selectedWeekdays(){return [...el("attendanceWeekDays").querySelectorAll("input:checked")].map(node=>Number(node.value));}
+function scheduleVersionAt(date){return [...(schedule?.versions||[])].reverse().find(row=>row.effectiveFrom<=date);}
+function populateWeekdays(){
+ const date=el("attendanceWeekStart").value,version=scheduleVersionAt(date);
+ for(const box of el("attendanceWeekDays").querySelectorAll("input"))box.checked=Boolean(version?.weekdays.includes(Number(box.value)));
+}
+function renderSchedule(){
+ const enabled=!!(schedule&&calendarEditable&&!busy&&schoolToday),date=el("attendanceWeekStart");
+ date.disabled=!enabled;el("attendanceWeekDays").disabled=!enabled;
+ el("attendanceWeekSave").disabled=!enabled||!date.value||date.value<schoolToday||!selectedWeekdays().length;
+}
+function showSchedule(){
+ const date=el("attendanceWeekStart");date.min=schoolToday||"";date.value=schoolToday||"";
+ populateWeekdays();
+ const host=el("attendanceWeekHistory");host.replaceChildren();
+ for(const version of schedule?.versions||[])host.append(make("p","","From "+version.effectiveFrom+" · "+version.weekdays.map(day=>weekdays[day]).join(", ")));
+ el("attendanceWeekStatus").textContent=schedule?.versions.length?"Schedule revision "+schedule.revision+" · dates before first configuration remain unknown.":"No recurring schedule configured. Choose weekdays and an effective date to start.";
+ renderSchedule();
+}
+async function saveSchedule(){
+ if(busy||!schedule||!calendarEditable||!schoolToday)return;
+ const date=el("attendanceWeekStart").value,weekdays=selectedWeekdays();
+ if(!date||date<schoolToday||!weekdays.length)return;
+ if(!confirm("Apply these recurring instructional weekdays from "+date+"? Earlier dates and saved attendance remain unchanged."))return;
+ busy=true;renderCalendar();el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;
+ el("attendanceWeekStatus").textContent="Saving recurring schedule…";
+ try{
+  const result=await scoped("save_weekly_schedule",{date,weekdays,expectedRevision:schedule.revision});
+  if(result.schoolId!==picker.scope.current?.schoolId||result.schedule?.revision!==schedule.revision+1)throw Error("Schedule response could not be verified.");
+  busy=false;await load();el("attendanceWeekStatus").textContent="Recurring schedule saved.";
+ }catch(error){schedule=null;el("attendanceWeekStatus").textContent=(error?.message||"Schedule save failed.")+" Reload before retrying.";}
+ finally{busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;renderCalendar();}
+}
 function renderCalendar(){
- const field=el("attendanceCalendarType"),button=el("attendanceCalendarSave");field.disabled=busy||!calendar||!calendarEditable;button.disabled=field.disabled||field.value===calendarChoice();
+ const field=el("attendanceCalendarType"),button=el("attendanceCalendarSave");field.disabled=busy||!calendar||!calendarEditable;button.disabled=field.disabled||field.value===calendarChoice();renderSchedule();
 }
 async function saveCalendar(){
  if(busy||!calendarEditable||!calendar||!loadedDate||loadedDate!==el("attendanceDate").value)return;
@@ -54,7 +88,8 @@ async function saveCalendar(){
 }
 function counts(){
  const submitted=rows.filter(row=>dayLabel(row)==="Complete").length,nonInstruction=rows.filter(row=>!row.dataUnavailable&&!row.calendarConflict&&["holiday","suspension"].includes(row.calendarType||row.dayType)).length;
- return {sections:rows.length,submitted,nonInstruction,missing:rows.length-submitted-nonInstruction,
+ const notExpected=rows.filter(row=>dayLabel(row)==="Not scheduled").length,unknown=rows.filter(row=>dayLabel(row)==="Schedule unknown").length,future=rows.filter(row=>dayLabel(row)==="Upcoming").length;
+ return {sections:rows.length,submitted,nonInstruction,notExpected,unknown,future,missing:rows.length-submitted-nonInstruction-notExpected-unknown-future,
   concern:rows.reduce((sum,row)=>sum+(row.calendarType||row.dataUnavailable?0:Number(row.counts?.absent||0)+Number(row.counts?.late||0)),0)};
 }
 function renderSummary(){
@@ -64,7 +99,7 @@ function renderSummary(){
  el("attendanceMissingCount").textContent=loadedDate?c.missing.toLocaleString():"—";
  el("attendanceConcernCount").textContent=loadedDate&&!rows.some(row=>row.dataUnavailable)?c.concern.toLocaleString():"—";
 }
-function dayLabel(row){return row.dataUnavailable?"Unavailable":row.calendarConflict?"Calendar conflict":row.calendarType==="holiday"?"School holiday":row.calendarType==="suspension"?"School suspension":row.submitted&&row.dayType==="holiday"?"Holiday":row.submitted&&row.dayType==="suspension"?"Suspension":!row.submitted?(row.assignmentConflict?"Adviser review":"Missing"):Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
+function dayLabel(row){return row.dataUnavailable?"Unavailable":row.calendarConflict?"Calendar conflict":row.calendarType==="holiday"?"School holiday":row.calendarType==="suspension"?"School suspension":row.submitted&&row.dayType==="holiday"?"Holiday":row.submitted&&row.dayType==="suspension"?"Suspension":!row.submitted?(row.future?"Upcoming":row.expectation==="not_expected"?"Not scheduled":row.expectation==="unknown"?"Schedule unknown":row.assignmentConflict?"Adviser review":"Missing"):Number(row.counts?.unmarked)>0||!Object.values(row.counts||{}).some(n=>Number(n)>0)?"Saved · incomplete":"Complete";}
 function renderTable(){
  const body=el("attendanceTable"),cards=el("attendanceCards"),empty=el("attendanceEmpty"),q=el("attendanceSearch").value.trim().toLocaleLowerCase();
  body.replaceChildren();cards?.replaceChildren();
@@ -183,13 +218,13 @@ async function openDetail(row){
 }
 async function load(){
  if(!picker?.scope.current||busy)return;const turn=++epoch,date=el("attendanceDate").value;if(!date)return;
- loadedDate=null;rows=[];calendar=null;calendarEditable=false;renderSummary();renderTable();busy=true;renderCalendar();el("attendanceCalendarStatus").textContent="";el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
+ loadedDate=null;rows=[];calendar=null;calendarEditable=false;schedule=null;schoolToday=null;renderSummary();renderTable();busy=true;renderCalendar();el("attendanceCalendarStatus").textContent="";el("attendanceDate").disabled=true;el("attendanceRefresh").disabled=true;say("Loading official attendance for "+date+"…");
  try{
   const result=await scoped("admin_overview",{date});if(turn!==epoch)return;
   if(result.schoolId!==picker.scope.current?.schoolId||result.date!==date||!Array.isArray(result.sections))throw Error("Attendance scope changed. Reload the selected day.");
-  loadedDate=date;rows=result.sections||[];calendar=result.calendar||null;calendarEditable=Boolean(result.calendarEditable);el("attendanceCalendarType").value=calendarChoice();el("attendanceCalendarStatus").textContent=calendar?("Current: "+(calendar.specialInstruction?"Special instructional day":calendar.type==="instruction"?"Regular / no school-wide closure":calendar.type)+" · Revision "+calendar.revision+(calendarEditable?"":" · Read only")):"School calendar unavailable.";renderSummary();renderTable();
+  loadedDate=date;rows=result.sections||[];calendar=result.calendar||null;calendarEditable=Boolean(result.calendarEditable);schedule=result.schedule||null;schoolToday=result.today||null;showSchedule();el("attendanceCalendarType").value=calendarChoice();el("attendanceCalendarStatus").textContent=calendar?("Current: "+(calendar.specialInstruction?"Special instructional day":calendar.type==="instruction"?"Regular / no school-wide closure":calendar.type)+" · Revision "+calendar.revision+(calendarEditable?"":" · Read only")):"School calendar unavailable.";renderSummary();renderTable();
   const c=counts();say(c.sections?
-   c.submitted+" completed · "+c.nonInstruction+" holiday/suspension · "+c.missing+" missing or incomplete for "+date+".":
+   c.submitted+" completed · "+c.nonInstruction+" holiday/suspension · "+c.notExpected+" not scheduled · "+c.unknown+" schedule unknown · "+c.future+" upcoming · "+c.missing+" missing or incomplete for "+date+".":
    "No active advisory sections apply to this date.");
  }catch(error){if(turn===epoch){rows=[];renderSummary();renderTable();say(error?.message||"Attendance oversight could not load.",true);}}
  finally{if(turn===epoch){busy=false;el("attendanceDate").disabled=false;el("attendanceRefresh").disabled=false;renderCalendar();}}
@@ -199,6 +234,9 @@ el("attendanceDate").addEventListener("change",()=>{dateTouched=true;void load()
 el("attendanceRefresh").addEventListener("click",()=>void load());
 el("attendanceCalendarType").addEventListener("change",renderCalendar);
 el("attendanceCalendarSave").addEventListener("click",()=>void saveCalendar());
+el("attendanceWeekStart").addEventListener("change",()=>{populateWeekdays();renderSchedule();});
+el("attendanceWeekDays").addEventListener("change",renderSchedule);
+el("attendanceWeekSave").addEventListener("click",()=>void saveSchedule());
 el("attendanceSearch").addEventListener("input",renderTable);
 el("attendanceDetailClose").addEventListener("click",()=>{if(!correctionBusy&&(!correction?.edits.size||confirm("Discard unsaved corrections?")))el("attendanceDetailDialog").close();});
 el("attendanceDetailDialog").addEventListener("cancel",event=>{if(correctionBusy||correction?.edits.size&&!confirm("Discard unsaved corrections?"))event.preventDefault();});
@@ -210,7 +248,7 @@ picker=createTenantSchoolPicker({
  host:el("attendanceSchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
   if(busy||correctionBusy||el("attendanceDetailDialog").open)throw Error("Finish the attendance review before switching schools.");
-  ++epoch;++detailRun;el("attendanceDetailDialog").close();rows=[];loadedDate=null;calendar=null;calendarEditable=false;dateTouched=false;renderCalendar();renderSummary();renderTable();el("attendanceCalendarStatus").textContent="";
+  ++epoch;++detailRun;el("attendanceDetailDialog").close();rows=[];loadedDate=null;calendar=null;calendarEditable=false;schedule=null;schoolToday=null;dateTouched=false;el("attendanceWeekHistory").replaceChildren();el("attendanceWeekStatus").textContent="";renderCalendar();renderSummary();renderTable();el("attendanceCalendarStatus").textContent="";
   el("attendanceTimezone").textContent="Loading school timezone…";
  },
  onReady:scope=>{
