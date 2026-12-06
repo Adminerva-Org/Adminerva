@@ -94,7 +94,7 @@
             <button id="gbV4BulkExport" type="button" class="rounded-lg border border-sky-400 bg-sky-50 text-sky-900 px-3 py-2 text-sm font-bold disabled:opacity-50">Prepare External AI batch</button>
             <button id="gbV4BulkStop" type="button" hidden class="rounded-lg border border-rose-500 text-rose-800 px-3 py-2 text-sm font-bold">Stop after current</button>
           </div>
-          <details class="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
+          <details id="gbV4BulkExchange" class="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
             <summary class="cursor-pointer font-bold text-sm text-sky-950">External AI batch exchange</summary>
             <p class="mt-1 text-xs text-sky-900">800,000 characters per package. Overflow is deferred. Inspect identifying content before sharing externally; keep batch IDs unchanged.</p>
             <label class="mt-3 block text-xs font-bold text-slate-800">Prepared JSON package
@@ -104,11 +104,11 @@
             <label class="mt-3 block text-xs font-bold text-slate-800">Paste evaluated batch response JSON
               <textarea id="gbV4BulkResponse" rows="7" class="mt-1 w-full rounded-lg border border-sky-300 bg-white p-2 font-mono text-xs" placeholder='{"format":"adminerva-v4-bulk-evaluation-response-v1","batchId":"...","results":[{"ref":"...","response":{"format":"adminerva-general-external-evaluation-response-v1","criteria":[],"feedback":"...","limitations":""}}]}'></textarea>
             </label>
-            <div class="mt-2 flex flex-wrap gap-2"><button id="gbV4BulkImport" type="button" class="rounded-lg bg-sky-800 text-white px-3 py-2 text-sm font-bold disabled:opacity-50">Import evaluated batch</button><button id="gbV4BulkDiscard" type="button" hidden class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50">Discard exchange</button></div>
+            <div class="mt-2 flex flex-wrap gap-2"><button id="gbV4BulkImportRemaining" type="button" hidden class="rounded-lg border border-sky-400 bg-white text-sky-900 px-3 py-2 min-h-11 text-sm font-bold disabled:opacity-50">Import remaining responses</button><button id="gbV4BulkDiscard" type="button" hidden class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold disabled:opacity-50">Discard exchange</button></div>
           </details>
           <div id="gbV4BulkReviewBar" hidden class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3">
             <div class="min-w-0"><h3 class="text-sm font-bold text-indigo-950">Review evaluated batch</h3><p id="gbV4BulkReviewSummary" class="mt-1 text-sm text-slate-700" role="status"></p></div>
-            <button id="gbV4BulkReviewOpen" type="button" class="rounded-lg bg-indigo-700 px-4 py-2.5 min-h-11 text-sm font-bold text-white disabled:opacity-50">Open full-screen review</button>
+            <button id="gbV4BulkImport" type="button" class="rounded-lg bg-indigo-700 px-4 py-2.5 min-h-11 text-sm font-bold text-white disabled:opacity-50">Import evaluated batch</button>
           </div>
           <dialog id="gbV4BulkReviewDialog" aria-labelledby="gbV4BulkReviewTitle">
             <div class="gb-bulk-review-layout">
@@ -301,5 +301,5 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261207-bulk-review-modal"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261207-bulk-exchange-action"></script>
 </body></html>
