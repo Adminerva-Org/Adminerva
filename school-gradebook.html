@@ -53,6 +53,19 @@
           <summary id="gbV4BulkSummary" class="cursor-pointer text-base font-extrabold text-indigo-950">Bulk evaluation</summary>
           <p id="gbV4BulkAvailability" class="mt-1 text-xs text-amber-800" role="status"></p>
           <p class="mt-1 text-xs text-slate-600">Up to 10 GitHub or 20 other learners per batch. Save drafts, then publish.</p>
+          <section id="gbV4HistoricalRecovery" hidden class="mt-3 rounded-lg border border-slate-200 p-3" aria-label="Historical evidence recovery">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-slate-900">Recover and approve contributions</h3>
+              <button id="gbV4RecoveryPreview" type="button" class="rounded-lg border border-indigo-300 px-3 py-2 min-h-11 text-sm font-bold text-indigo-800 disabled:opacity-50">Preview next 3</button>
+            </div>
+            <p class="mt-1 text-xs text-slate-600">Find missing or unapproved historical work at the original deadline. Only verified linked-account commits can be accepted. No student receipt or grade is created.</p>
+            <p id="gbV4RecoveryStatus" class="mt-2 text-xs text-slate-700" role="status" aria-live="polite"></p>
+            <div id="gbV4RecoveryRows" class="mt-2 grid gap-2"></div>
+            <div class="mt-2 flex flex-wrap gap-2">
+              <button id="gbV4RecoveryAccept" type="button" hidden disabled class="rounded-lg bg-indigo-700 px-3 py-2 min-h-11 text-sm font-bold text-white disabled:opacity-50">Accept verified evidence</button>
+              <button id="gbV4RecoveryRetry" type="button" hidden class="rounded-lg border border-slate-300 px-3 py-2 min-h-11 text-sm font-bold disabled:opacity-50">Retry exceptions</button>
+            </div>
+          </section>
           <p id="gbV4BulkCounts" class="mt-2 text-sm font-semibold text-indigo-800"></p>
           <div class="mt-3 flex flex-wrap gap-2">
             <button id="gbV4BulkSelect" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Select next eligible ungraded</button>
@@ -257,5 +270,5 @@
 <script src="js/core/adminerva-loader.js?v=dee570fece93"></script>
 <script defer src="js/core/adminerva-nav.js?v=dee570fece93"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=dee570fece93"></script>
-<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261206-recovered-contributions"></script>
+<script type="module" src="js/repo-review/v4-gradebook.mjs?v=20261206-historical-recovery"></script>
 </body></html>
