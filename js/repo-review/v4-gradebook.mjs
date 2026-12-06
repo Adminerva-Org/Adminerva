@@ -4,13 +4,13 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {createGithubEvidenceClient} from "./services/github-evidence-client.mjs?v=20261129-bulk-checkpoint";
-import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-historical-recovery";
+import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-recovery-integration";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
-import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-historical-recovery";
+import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-recovery-integration";
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-historical-recovery";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-recovery-integration";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -93,10 +93,11 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   const ALL_TASKS="__all_assessments__";
   const queueTools=document.getElementById("gbV4QueueTools"),queueSearch=document.getElementById("gbV4QueueSearch"),queueFilter=document.getElementById("gbV4QueueFilter"),queueCount=document.getElementById("gbV4QueueCount");
   const recoveryPanel=document.getElementById("gbV4HistoricalRecovery"),recoveryPreview=document.getElementById("gbV4RecoveryPreview"),recoveryAccept=document.getElementById("gbV4RecoveryAccept"),recoveryRetry=document.getElementById("gbV4RecoveryRetry"),recoveryStatus=document.getElementById("gbV4RecoveryStatus"),recoveryRows=document.getElementById("gbV4RecoveryRows");
+  const recoveryConnectedGithub=document.getElementById("gbV4RecoveryConnectedGithub");
   let recoveryContext="",recoveryBatch=[],recoveryExceptions=new Set();
   function recoveryAvailable(){return Boolean(currentTask?.legacyCompatibility&&currentTask.submissionSource==="github"&&currentTask.custodyApproved&&currentTask.legacyOfferingId&&currentTask.originalSection);}
   function recoveryKey(){return [picker?.scope.current?.schoolId||"",currentTask?.taskId||"",currentTask?.legacyOfferingId||""].join("|");}
-  function clearRecovery(){recoveryContext="";recoveryBatch=[];recoveryExceptions.clear();if(recoveryPanel)recoveryPanel.hidden=true;if(recoveryRows)recoveryRows.replaceChildren();if(recoveryStatus)recoveryStatus.textContent="";}
+  function clearRecovery(){recoveryContext="";recoveryBatch=[];recoveryExceptions.clear();if(recoveryConnectedGithub)recoveryConnectedGithub.checked=false;if(recoveryPanel)recoveryPanel.hidden=true;if(recoveryRows)recoveryRows.replaceChildren();if(recoveryStatus)recoveryStatus.textContent="";}
   function renderRecovery(){
     if(!recoveryPanel)return;
     if(!recoveryAvailable()){clearRecovery();return;}
@@ -104,6 +105,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     recoveryPanel.hidden=false;
     const ready=recoveryBatch.filter(item=>item.status==="ready");
     recoveryPreview.disabled=busy||dialog.open||ready.length>0;
+    if(recoveryConnectedGithub)recoveryConnectedGithub.disabled=busy||dialog.open||ready.length>0;
+    recoveryPreview.textContent="Preview next "+(recoveryConnectedGithub?.checked?10:3);
     recoveryAccept.hidden=!ready.length;
     recoveryAccept.disabled=busy||dialog.open||!ready.length;
     recoveryAccept.textContent="Accept "+ready.length+" verified record"+(ready.length===1?"":"s");
@@ -130,6 +133,12 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const ready=recoveryBatch.filter(item=>item.status==="ready");
     if(accept&&!ready.length)return;
     if(accept&&!confirm("Accept "+ready.length+" verified historical evidence record(s)? This creates or updates only teacher-recovered evidence and its audit history; no grades or student submission receipts will be created."))return;
+    let githubRecoveryToken=null;
+    if(recoveryConnectedGithub?.checked){
+      try{githubRecoveryToken=auth.currentUser?activateConnectionOwner(auth.currentUser.uid).githubToken:null;}catch{}
+      if(!githubRecoveryToken){recoveryStatus.textContent="No connected GitHub credential is available for this account. Connect GitHub in Settings or turn off connected access.";return;}
+    }
+    const credential=githubRecoveryToken?{githubRecoveryToken}:{};
     setBusy(true);
     try{
       if(accept){
@@ -138,7 +147,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         for(const item of ready){
           if(recoveryKey()!==context)break;
           try{
-            const result=await scoped(migrationApi,"legacy_github_recovery_accept",{...details,items:[{studentId:item.studentId,digest:item.digest}]});
+            const result=await scoped(migrationApi,"legacy_github_recovery_accept",{...details,...credential,items:[{studentId:item.studentId,digest:item.digest}]});
             results.push(...result.items);
           }catch(error){results.push({...item,status:"exception",message:error?.message||"Recovery acceptance failed."});}
         }
@@ -152,14 +161,14 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         recoveryStatus.textContent="Checking original class roster and evidence…";
         const queue=await scoped(migrationApi,"legacy_github_recovery_candidates",details);
         if(recoveryKey()!==context)return;
-        const next=queue.items.filter(item=>!recoveryExceptions.has(item.studentId)).slice(0,3);
+        const next=queue.items.filter(item=>!recoveryExceptions.has(item.studentId)).slice(0,githubRecoveryToken?10:3);
         if(!next.length){recoveryBatch=[];recoveryStatus.textContent="No further eligible records in this class."+(recoveryExceptions.size?" Retry or review the "+recoveryExceptions.size+" exception(s) individually.":"");return;}
         const results=[];
         for(const item of next){
           if(recoveryKey()!==context)break;
           recoveryStatus.textContent="Verifying "+(results.length+1)+" / "+next.length+" against original deadline "+new Date(queue.cutoff).toLocaleString()+"…";
           try{
-            const result=await scoped(migrationApi,"legacy_github_recovery_preview",{...details,studentIds:[item.studentId]});
+            const result=await scoped(migrationApi,"legacy_github_recovery_preview",{...details,...credential,studentIds:[item.studentId]});
             results.push(...result.items.map(row=>({...row,name:row.name||item.name})));
           }catch(error){results.push({...item,status:"exception",message:error?.message||"Repository verification failed."});}
         }
@@ -172,6 +181,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }catch(error){if(recoveryKey()===context)recoveryStatus.textContent=error?.message||"Historical recovery unavailable.";}
     finally{setBusy(false);renderRecovery();}
   }
+  recoveryConnectedGithub?.addEventListener("change",renderRecovery);
   recoveryPreview?.addEventListener("click",()=>void runRecovery());
   recoveryAccept?.addEventListener("click",()=>void runRecovery(true));
   recoveryRetry?.addEventListener("click",()=>{if(busy||recoveryBatch.some(item=>item.status==="ready"))return;recoveryExceptions.clear();recoveryBatch=[];void runRecovery();});
