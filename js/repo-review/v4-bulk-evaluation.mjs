@@ -311,7 +311,7 @@ export function bulkRowBlocker(task,row){
   if(row.rosterOnly||row.activityOnly||row.gradeOnly)return "No qualifying frozen submission";
   if(["reopened","revision_requested"].includes(row.status))return "Revision requested";
   if(task?.submissionSource==="github"){
-    if(task.legacyCompatibility&&row.checkpointGradeable===true)return "";
+    if(task.legacyCompatibility&&(row.checkpointGradeable===true||row.recoveredContributionGradeable===true&&!row.receiptOnly))return "";
     if(task.legacyCompatibility&&row.hasSubmission!==true){
       if(row.manualCheckpointGradeable===true)return "Approved teacher-gathered checkpoint · individual grading available";
       if(row.discoveryOnly===true)return "Teacher-gathered evidence · verification required";
@@ -389,7 +389,7 @@ export function createV4BulkEvaluationController({
     const drafts=rows.filter(row=>row.gradeStatus==="draft"&&row.bulkReady&&row.gradeRevision>0).length;
     const excluded=rows.filter(row=>!row.bulkReady&&!row.gradeStatus).length;
     el("gbV4BulkSummary").textContent="Bulk evaluation · "+ungraded+" ungraded"+(drafts?" · "+drafts+" drafts":"");
-    const recovered=rows.filter(row=>!row.gradeStatus&&row.manualCheckpointGradeable===true&&!row.gradeException&&!row.evidenceException).length;
+    const recovered=rows.filter(row=>!row.gradeStatus&&row.manualCheckpointGradeable===true&&row.recoveredContributionGradeable!==true&&!row.gradeException&&!row.evidenceException).length;
     const discovered=rows.filter(row=>!row.gradeStatus&&row.discoveryOnly===true&&row.manualCheckpointGradeable!==true&&!row.gradeException&&!row.evidenceException).length;
     const recoveryNote=[recovered?recovered+" approved teacher-gathered checkpoints can be graded individually.":"",discovered?discovered+" teacher-gathered records need evidence review.":""].filter(Boolean).join(" ");
     el("gbV4BulkAvailability").textContent=[task?.historicalRubricMode==="scalar_manual"?"Original rubric unavailable. Use manual scoring.":ungraded||drafts?(excluded?excluded+" ungraded rows require individual review.":""):"No eligible submissions or drafts for bulk evaluation. Inspect the roster for reasons.",recoveryNote].filter(Boolean).join(" ");
@@ -683,7 +683,7 @@ export function createV4BulkEvaluationController({
       throw Error("The frozen submission version changed; refresh submissions.");
     const gradeable=source==="github"?
       (["submitted","approved","reviewed"].includes(snapshot.status)&&
-        snapshot.hasSubmission!==false&&(snapshot.selectedCommitShas?.length>0||snapshot.checkpointOnly===true&&task.legacyCompatibility&&row.checkpointGradeable===true)):
+        (snapshot.hasSubmission!==false&&(snapshot.selectedCommitShas?.length>0||snapshot.checkpointOnly===true&&task.legacyCompatibility&&row.checkpointGradeable===true)||task.legacyCompatibility&&row.recoveredContributionGradeable===true&&!row.receiptOnly&&snapshot.hasSubmission===false&&/^[a-f0-9]{64}$/i.test(snapshot.recoveredContributionDigest||""))):
       ["submitted","reviewed"].includes(snapshot.status);
     if(!gradeable)
       throw Error("No student-submitted GitHub commits or other gradeable frozen evidence were found.");
@@ -733,6 +733,7 @@ export function createV4BulkEvaluationController({
     return {key:id,row,expectedDraftRevision,version:snapshot.version,digest,reviewLinks,
       evidenceRevision:Number(snapshot.evidenceRevision??snapshot.version),
       checkpointSha:snapshot.checkpointSha||"",receiptDigest:snapshot.checkpointOnly?snapshot.evidenceDigest:null,
+      recoveredContributionDigest:snapshot.teacherRecovered===true?snapshot.recoveredContributionDigest:null,
       sourceLanguage:snapshot.sourceLanguage||"",
       ...(forExternal?{evaluationData:buildGeneralExternalEvaluationData(context)}:
         {packageText:buildPackage(context)})
@@ -903,6 +904,7 @@ export function createV4BulkEvaluationController({
               expectedEvidenceRevisionMode:"canonical",
               expectedCheckpointSha:item.checkpointSha,
               ...(item.receiptDigest?{expectedReceiptDigest:item.receiptDigest}:{}),
+              ...(item.recoveredContributionDigest?{expectedRecoveredContributionDigest:item.recoveredContributionDigest}:{}),
               expectedGradeRevision:item.expectedDraftRevision??0,
               ...details
             });
