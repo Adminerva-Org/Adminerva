@@ -112,6 +112,8 @@ document.addEventListener("DOMContentLoaded", () => {
           :"Operational workspace."
     };
   };
+  const quietWorkspaces=new Set(["classroom","advisory","preparation","personnel-self-service","staff-other","student-progress","games","laboratory","student-services","student-other"]);
+  const quietStatus=quietWorkspaces.has(activeWorkspaceId)||ia.studentView;
   const indicatorMarkup=(status,tip)=>status==="stable"?"":
     `<span class="av-dev-indicator av-dev-indicator--${status==="future"?"future":"needs"}" title="${escapeHTML(tip)}" aria-label="${escapeHTML(tip)}"></span>`;
   const oldBadgeMarkup=tip=>`<span class="av-old-badge" title="${escapeHTML(tip||"Older workflow retained for current users.")}">OLD</span>`;
@@ -121,7 +123,7 @@ document.addEventListener("DOMContentLoaded", () => {
       <a href="${item.route}" class="av-workspace-card-main"${active?' aria-current="location"':""}>
         <span class="av-workspace-card-heading">
           <span class="av-workspace-card-title">${escapeHTML(item.label)}</span>
-          <span class="av-nav-status-cluster">${health.old?oldBadgeMarkup("OLD workspace retained because existing classes or records still use it."):""}${indicatorMarkup(health.status,health.tip)}</span>
+          <span class="av-nav-status-cluster">${health.old?oldBadgeMarkup("OLD workspace retained because existing classes or records still use it."):""}${indicatorMarkup((quietWorkspaces.has(item.id)||ia.studentView)&&health.status==="needs_work"?"stable":health.status,health.tip)}</span>
         </span>
         <span class="av-workspace-card-description">${escapeHTML(item.description)}</span>
       </a>
@@ -284,7 +286,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const status=meta.future||meta.status==="future"?"future":
       meta.status==="needs_work"||meta.old?"needs_work":"stable";
-    if(status!=="stable"){
+    if(status==="future"||(!quietStatus&&status==="needs_work")){
       const dot=document.createElement("span");
       dot.className="av-dev-indicator av-dev-indicator--"+(status==="future"?"future":"needs");
       dot.title=meta.tip||(status==="future"?"Future development":"Needs further development or enhancement");
@@ -330,7 +332,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const groupNeeds=groupMetas.some(meta=>meta.status==="needs_work"||meta.old)||
       (!groupAllFuture&&groupMetas.some(meta=>meta.future||meta.status==="future"));
     const summaryLabel=document.createElement("span");summaryLabel.textContent=group.name+" ▾";summary.append(summaryLabel);
-    if(!ia.studentView&&(groupAllFuture||groupNeeds)){
+    if(groupAllFuture||(!quietStatus&&groupNeeds)){
       const dot=document.createElement("span");
       dot.className="av-dev-indicator av-dev-indicator--"+(groupAllFuture?"future":"needs");
       dot.title=groupAllFuture?"Future development":"Contains tools that need further development or enhancement.";
@@ -392,7 +394,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=6c0e6539e40b")
+  import("./account-context-switcher.mjs?v=20261207-role-navigation")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
