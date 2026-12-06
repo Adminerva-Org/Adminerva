@@ -222,7 +222,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let githubClient=null,githubClientOwner="";
   async function prepareGithubEvaluation({task,snapshot}){
     if(!["submitted","approved","reviewed"].includes(snapshot?.status)||
-       snapshot?.hasSubmission===false||(!snapshot?.selectedCommitShas?.length&&!snapshot?.checkpointOnly))
+       (snapshot?.hasSubmission===false&&!(task?.legacyCompatibility&&snapshot?.recoveredContributionDigest))||(!snapshot?.selectedCommitShas?.length&&!snapshot?.checkpointOnly))
       throw Error("No student-submitted commits are available. Instructor discoveries do not authorize grades.");
     if(!auth.currentUser)throw Error("Sign in again before reviewing repository evidence.");
     const owner=auth.currentUser.uid;
@@ -466,7 +466,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const published=[...gradeMap.values()].filter(item=>item.status==="published").length;
       const draftRows=[...gradeMap.values()].filter(item=>item.status==="draft");
       const drafts=draftRows.length;
-      const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable)).map(row=>row.studentUid));
+      const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable&&!row.recoveredDraftPublishable)).map(row=>row.studentUid));
       const publishableDrafts=draftRows.filter(item=>!individualCheckpointIds.has(item.studentUid)&&typeof item.awarded==="number"&&Number.isFinite(item.awarded)&&item.awarded>=0&&Number(item.pending||0)===0).length;
       const zeroDrafts=draftRows.filter(item=>Number(item.awarded)===0).length;
       if(bulkPublish){
@@ -554,7 +554,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           (grade.historicalManual?"Manual Class Record score":grade.status==="published"?"Published result":"Draft")+" · "+grade.awarded+" / "+grade.total+
             (grade.pending?" · "+grade.pending+" pending":"")+(grade.status==="draft"&&grade.reviewSuggested?" · Review suggested":""):
           (row.rosterOnly?"No matched grade · not a zero":row.gradeException?"Grade conflict · excluded from evaluation":row.receiptOnly?"Submitted checkpoint · inspect original source":row.evidenceException?"Incompatible original evidence · excluded from evaluation":
-          historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
+          historicalGithub&&row.recoveredContributionGradeable?"Approved recovered contributions · bulk AI available":historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
             "No student submission · excluded from evaluation":"Needs grading");
         details.append(make("p","text-xs font-bold mt-1 "+(grade?.status==="published"?"text-emerald-700":grade?"text-amber-700":"text-slate-600"),resultLine));
         const button=make("button","rounded-lg bg-indigo-700 text-white font-bold px-4 py-2.5 text-sm",
