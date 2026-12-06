@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {buildNavigationIA} from "../js/core/navigation-ia.mjs";
+
+function nav(path,search="",hash="",ctx={hasSchoolTeacher:true}){
+ globalThis.location={pathname:"/"+path,search,hash};
+ globalThis.sessionStorage={getItem:()=>null};
+ return buildNavigationIA(ctx);
+}
+const teacher={hasSchoolTeacher:true},adviser={...teacher,hasAdvisory:true},student={isStudent:true,hasSchoolStudent:true};
+const teaching=ia=>ia.workspaceSections.find(s=>s.id==="teaching")?.items.map(w=>w.id);
+test("teacher navigation reserves Department but verifies Advisory independently",()=>{
+ assert.deepEqual(teaching(nav("teacher-home.html")),["department","classroom","preparation"]);
+ assert.deepEqual(teaching(nav("teacher-home.html","","",adviser)),["department","classroom","advisory","preparation"]);
+ assert.equal(nav("teacher-advisory.html","","#attendance",adviser).currentPage,"Attendance");
+ assert.ok(!nav("teacher-advisory.html").workspaces.some(w=>w.id==="advisory"));
+ assert.ok(nav("future-workspace.html","?workspace=department").groups.every(g=>g.items.every(i=>i[3].future)));
+});
+test("Class Progress and assessment navigation retain the class and view context",()=>{
+ assert.equal(nav("teacher-analytics.html","","#practice").currentPage,"Practice Progress");
+ assert.equal(nav("teacher-analytics.html","?workspace=analytics").currentPage,"Class Progress");
+ assert.equal(nav("teacher-classroom.html","?offeringId=abc").groups.flatMap(g=>g.items).find(i=>i[0]==="class-record")[2],"class-record.html?offering=abc");
+ assert.equal(nav("class-record.html","?offering=abc").groups.flatMap(g=>g.items).find(i=>i[0]==="assessment-review")[2],"school-gradebook.html?view=review&offeringId=abc");
+ assert.equal(nav("school-gradebook.html","?view=results&offeringId=abc").currentPage,"Assessment Results");
+});
+test("students get their own task and progress workspaces without staff tools",()=>{
+ assert.equal(nav("student-classroom.html","","",student).currentPage,"My Classes");
+ assert.equal(nav("student-subject.html","?offeringId=abc","",student).currentPage,"Class Stream");
+ assert.equal(nav("school-student-grades.html","?offeringId=abc","",student).currentArea,"My Progress");
+ assert.equal(nav("school-student-projects.html","","",student).currentArea,"Studio & Labs");
+ assert.equal(nav("school-student-assessments.html","","",student).currentPage,"Assignments");
+ assert.equal(nav("student-settings.html","","",student).currentPage,"Settings & Profile");
+ assert.equal(nav("wiki.html","","#privacy",student).currentPage,"Terms, Conditions & Policy");
+ assert.ok(!nav("student-home.html","","",student).workspaces.some(w=>["department","advisory"].includes(w.id)));
+ const legacy={isStudent:true,hasSchoolStudent:false};
+ assert.ok(!nav("student-home.html","","",legacy).workspaces.some(w=>w.id==="student-progress"));
+ assert.equal(nav("student-dashboard.html","","",legacy).currentPage,"My Projects");
+});
+test("administrative roles remain distinct from teaching",()=>{
+ assert.ok(!nav("school-admin.html","","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="classroom"));
+ assert.ok(nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true}).workspaces.some(w=>w.id==="classroom"));
+ assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.length,1);
+ assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).currentArea,"Platform Administration");
+});
+const load=(path,requireFn)=>{const module={exports:{}};new Function("require","module","exports",readFileSync(path,"utf8"))(requireFn,module,module.exports);return module.exports;};
+const tenant=load("functions/tenant-access.js",()=>{throw Error("Unexpected dependency");});
+const academic=load("functions/school-academics.js",p=>p==="firebase-admin/firestore"?{FieldValue:{serverTimestamp:()=>"time"}}:p==="node:crypto"?{createHash:()=>({update:()=>({digest:()=>"key"})})}:p==="./tenant-access.js"?tenant:{writeSchoolNotification:()=>{}});
+const assignment={schoolId:"school-a",yearId:"year-a",teacherUid:"teacher1",sectionId:"section-a",status:"active"};
+async function capability({role="teacher",status="active",state="pilot",row=null,sectionStatus="active",yearStatus="active",sectionSchool="school-a",platform=false}={}){
+ const prefix="schools/school-a/";
+ const records=new Map(Object.entries({"platform_schools/school-a":{state},[prefix+"memberships/teacher1"]:{schoolId:"school-a",roles:[role],status},[prefix+"sections/section-a"]:{schoolId:sectionSchool,status:sectionStatus},[prefix+"academic_years/year-a"]:{schoolId:"school-a",status:yearStatus}}));
+ if(platform)records.set("platform_admins/teacher1",{status:"active",role:"platform_admin"});
+ if(row)records.set(prefix+"section_advisers/a",row);
+ const snap=path=>({id:path.split("/").pop(),exists:records.has(path),data:()=>records.get(path)});
+ const db={doc:path=>({get:async()=>snap(path)}),collection:path=>({where:(field,op,value)=>({limit:n=>({get:async()=>{const docs=[...records.keys()].filter(k=>k.startsWith(path+"/")&&records.get(k)[field]===value).slice(0,n).map(snap);return{docs,size:docs.length};}})})})};
+ return academic.createSchoolAcademicsService({db})({auth:{uid:"teacher1",token:{email_verified:true,email:"teacher@example.invalid"}},data:{schoolId:"school-a",action:"my_advisory_navigation"}});
+}
+test("Advisory capability returns only a boolean from actual active school appointments",async()=>{
+ assert.deepEqual(await capability({row:assignment}),{schoolId:"school-a",hasAdvisory:true});
+ for(const input of [{},{row:{...assignment,status:"ended"}},{row:{...assignment,teacherUid:"teacher2"}},{row:{...assignment,schoolId:"school-b"}},{row:assignment,sectionStatus:"archived"},{row:assignment,yearStatus:"archived"},{row:assignment,sectionSchool:"school-b"}]){
+  assert.deepEqual(await capability(input),{schoolId:"school-a",hasAdvisory:false});
+ }
+ for(const input of [{role:"student"},{status:"inactive"},{state:"suspended"},{platform:true}]){
+  await assert.rejects(capability({...input,row:assignment}),{code:"permission-denied"});
+ }
+});
