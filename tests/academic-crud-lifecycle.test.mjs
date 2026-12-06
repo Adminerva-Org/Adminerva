@@ -207,3 +207,42 @@ test("attendance loads before editing and binds saves to the verified date and s
  assert.match(server,/Your school attendance authority changed/);
  assert.match(server,/rosterBasis:data\?"saved_entries":"current_active_placement"/);
 });
+
+
+test("advisory bulk marking preserves exceptions and notes, including filtered-out students",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const start=ui.indexOf('el("advisoryAttendanceAllPresent").addEventListener("click"');
+ const end=ui.indexOf('el("advisoryAttendanceSave").addEventListener("click"',start);
+ assert.ok(start>=0&&end>start);
+ const handlers={},status={textContent:""},el=id=>id==="advisoryAttendanceStatus"?status:{addEventListener:(event,handler)=>{handlers[id]=handler;}};
+ const students=["a","b","c","d","e"].map(personId=>({personId}));
+ const attendanceRows=new Map([["a",{status:"unmarked",note:"check"}],["b",{status:"absent",note:"called home"}],["c",{status:"late",note:"8:15"}],["d",{status:"excused",note:"approved"}],["e",{status:"present",note:""}]]);
+ const loadedAttendance={students,readOnly:false};let edits=0;
+ const register=new Function("el","current","busy","loadedAttendance","attendanceRows","markAttendanceDirty","renderAttendanceRows",ui.slice(start,end));
+ register(el,{},false,loadedAttendance,attendanceRows,()=>edits++,()=>{});
+ handlers.advisoryAttendanceAllPresent();
+ assert.deepEqual([...attendanceRows.values()].map(row=>row.status),["present","absent","late","excused","present"]);
+ assert.equal(attendanceRows.get("b").note,"called home");
+ assert.equal(edits,1);
+ handlers.advisoryAttendanceClear();
+ assert.ok([...attendanceRows.values()].every(row=>row.status==="unmarked"));
+ assert.equal(attendanceRows.get("a").note,"check");
+ assert.equal(attendanceRows.get("d").note,"approved");
+ loadedAttendance.readOnly=true;
+ handlers.advisoryAttendanceAllPresent();assert.equal(edits,2);
+ assert.ok([...attendanceRows.values()].every(row=>row.status==="unmarked"));
+});
+test("advisory filtering is view-only and does not narrow the official save roster",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const nodes=[{dataset:{personId:"a",search:"ana 123"},style:{}},{dataset:{personId:"b",search:"ben 456"},style:{}}];
+ const controls={advisoryAttendanceSearch:{value:""},advisoryAttendanceFilter:{value:"absent"},advisoryAttendanceRows:{querySelectorAll:()=>nodes},advisoryAttendanceMatches:{}};
+ const attendanceRows=new Map([["a",{status:"absent"}],["b",{status:"present"}]]);
+ const start=ui.indexOf("function applyAttendanceFilter()"),end=ui.indexOf("function resetAttendanceFilter()",start);
+ assert.ok(start>=0&&end>start);
+ const apply=new Function("el","attendanceRows","loadedAttendance",ui.slice(start,end)+";applyAttendanceFilter();");
+ apply(id=>controls[id],attendanceRows,{students:[{},{}]});
+ assert.equal(nodes[0].hidden,false);assert.equal(nodes[1].hidden,true);assert.equal(controls.advisoryAttendanceMatches.textContent,"Showing 1 of 2 students");
+ controls.advisoryAttendanceSearch.value="456";apply(id=>controls[id],attendanceRows,{students:[{},{}]});
+ assert.ok(nodes.every(node=>node.hidden));assert.equal(attendanceRows.size,2);
+ assert.match(ui,/const date=loadedAttendance\.date,entries=loadedAttendance\.students\.map/);
+});
