@@ -82,7 +82,7 @@
           <span id="advisoryEditHint" class="text-xs text-slate-600">View mode · scroll freely.</span>
         </div>
         <p class="text-xs text-slate-600">Edit mode: tap repeatedly to cycle □ → A (absent) → T (tardy) → E (excused) → □. Swiping does not mark cells. Outlined cells have unsaved changes. Monthly totals, print and CSV include saved records only.</p>
-        <p class="text-xs text-slate-600">Blank = present on saved instructional days; · = not recorded; ? = previously unmarked; H/S = holiday/suspension; — = not applicable; ! = calendar conflict (contact School Administration). School = special instructional date; weekends are not automatically declared holidays.</p>
+        <p class="text-xs text-slate-600">Blank = present on saved instructional days; · = not recorded; ? = previously unmarked; H/S = holiday/suspension; — = not applicable; ! = calendar conflict (contact School Administration). School = special instructional date; Off = outside the configured weekly pattern. Unscheduled saved instruction is retained; weekends are not automatically holidays.</p>
         <div id="advisoryAttendanceGrid" class="overflow-auto max-w-full max-h-[65vh] border rounded-lg" style="touch-action:pan-x pan-y pinch-zoom" tabindex="0" role="region" aria-label="Monthly attendance register, scroll horizontally for dates"></div>
         <p id="advisoryAttendanceMatches" class="text-xs text-slate-600" role="status"></p>
         <div id="advisoryAttendanceSummary" class="flex flex-wrap gap-2 text-sm font-semibold"></div>
@@ -163,6 +163,6 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-attendance7"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-attendance8"></script>
 </body>
 </html>
