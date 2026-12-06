@@ -156,6 +156,7 @@ function compactEvidence(source,snapshot={}){
     version:Number(snapshot.version||0),
     personalizedTask:compactAssignedTask(snapshot),
     checkpointSha:text(snapshot.checkpointSha,40),
+    ...(snapshot.teacherRecovered===true?{teacherRecovered:true}:{}),
     ...(snapshot.contributionBasis==="historical_approved_contributions"?{contributionBasis:snapshot.contributionBasis,originalSelectedCount:Number(snapshot.originalSelectedCount||0)}:{}),
     selectedCommitShas:Array.isArray(snapshot.selectedCommitShas)?snapshot.selectedCommitShas.slice(0,100).map(value=>text(value,40)):[],
     commits:Array.isArray(snapshot.commits)?snapshot.commits.slice(0,40).map(commit=>({
