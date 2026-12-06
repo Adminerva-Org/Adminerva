@@ -62,8 +62,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
   let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0;
+  let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
   const renderNavigation = async userRole => {
   const turn=++navigationEpoch;
+  lastRenderRole=userRole;renderedLocation=location.pathname+location.search+location.hash;
   // Retain mounted account utilities and their listeners during a verified-role
   // refresh. Only links and menus are rebuilt; notifications subscribe once.
   const accountControls = root.querySelector("#av-account-controls");
@@ -81,11 +83,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=6c0e6539e40b");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-role-navigation");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
-    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode
+    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted
   });
   const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
     workspaceSections,activeWorkspaceId}=ia;
@@ -397,7 +399,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let initialRole = root.dataset.verifiedRole;
   if (!initialRole) try { initialRole = localStorage.getItem("Adminerva_Role"); } catch { /* Presentation only; guards verify access. */ }
+  const refreshAdvisory=async()=>{
+    const uid=root.dataset.verifiedAccountUid||"",schoolId=root.dataset.verifiedAdvisorySchool||"",role=root.dataset.verifiedRole||"";
+    const key=uid&&schoolId&&["teacher","schooladmin","registrar"].includes(role)?uid+"|"+schoolId:"";
+    if(key===advisoryKey)return;
+    advisoryKey=key;const turn=++advisoryEpoch;
+    if(advisoryGranted){advisoryGranted=false;void renderNavigation(lastRenderRole);}
+    if(!key)return;
+    try{
+      const [{app,auth},{getFunctions,httpsCallable}]=await Promise.all([import("./firebase-core.js?v=1.3.0"),import("https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js")]);
+      if(turn!==advisoryEpoch||auth.currentUser?.uid!==uid)return;
+      const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
+      const {data}=await api({schoolId,action:"my_advisory_navigation"});
+      if(turn!==advisoryEpoch||auth.currentUser?.uid!==uid||root.dataset.verifiedAdvisorySchool!==schoolId)return;
+      if(data?.schoolId===schoolId&&data.hasAdvisory===true){advisoryGranted=true;void renderNavigation(lastRenderRole);}
+    }catch{ /* Fail closed. Direct pages retain independent access checks. */ }
+  };
+  const syncRoute=()=>{if(renderedLocation!==location.pathname+location.search+location.hash)void renderNavigation(lastRenderRole);};
+  window.addEventListener("hashchange",syncRoute);
+  window.addEventListener("popstate",syncRoute);
+  document.addEventListener("adminerva:navigation-context-changed",syncRoute);
+  document.addEventListener("adminerva:school-ready",event=>{
+    let eligible=[];try{eligible=JSON.parse(root.dataset.verifiedAdvisorySchools||"[]");}catch{}
+    const school=event.detail?.schoolId;
+    root.dataset.verifiedAdvisorySchool=eligible.includes(school)?school:"";
+    void refreshAdvisory();
+  });
+  document.addEventListener("adminerva:context-changed",()=>{root.dataset.verifiedAdvisorySchool="";void refreshAdvisory();});
   renderNavigation(initialRole);
+  void refreshAdvisory();
   // The guard emits this only after verified admission and page routing checks.
   // This event changes presentation; it does not authorize any data operation.
   document.addEventListener("adminerva:role-ready", event => {
@@ -407,6 +437,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // auth guard immediately before this event. Always rebuild once so newly
     // granted pilot controls are visible without requiring a reload.
     renderNavigation(role);
+    void refreshAdvisory();
   });
   document.addEventListener("click", event => {
     for (const details of disclosures) if (details.open && !details.contains(event.target)) details.open = false;
