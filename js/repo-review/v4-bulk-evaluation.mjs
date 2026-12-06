@@ -312,7 +312,11 @@ export function bulkRowBlocker(task,row){
   if(["reopened","revision_requested"].includes(row.status))return "Revision requested";
   if(task?.submissionSource==="github"){
     if(task.legacyCompatibility&&row.checkpointGradeable===true)return "";
-    if(task.legacyCompatibility&&row.hasSubmission!==true)return "No student submission · manual review only";
+    if(task.legacyCompatibility&&row.hasSubmission!==true){
+      if(row.manualCheckpointGradeable===true)return "Approved teacher-gathered checkpoint · individual grading available";
+      if(row.discoveryOnly===true)return "Teacher-gathered evidence · verification required";
+      return "No student submission · recover or review evidence";
+    }
     if(!["submitted","approved","reviewed"].includes(row.status)||!(Number(row.selectedCount)>0))return "No qualifying submitted commits";
   }else if(!["submitted","reviewed"].includes(row.status))return "No qualifying frozen submission";
   return "";
@@ -385,7 +389,10 @@ export function createV4BulkEvaluationController({
     const drafts=rows.filter(row=>row.gradeStatus==="draft"&&row.bulkReady&&row.gradeRevision>0).length;
     const excluded=rows.filter(row=>!row.bulkReady&&!row.gradeStatus).length;
     el("gbV4BulkSummary").textContent="Bulk evaluation · "+ungraded+" ungraded"+(drafts?" · "+drafts+" drafts":"");
-    el("gbV4BulkAvailability").textContent=task?.historicalRubricMode==="scalar_manual"?"Original rubric unavailable. Use manual scoring.":ungraded||drafts?(excluded?excluded+" ungraded rows require individual review.":""):"No eligible submissions or drafts for bulk evaluation. Inspect the roster for reasons.";
+    const recovered=rows.filter(row=>!row.gradeStatus&&row.manualCheckpointGradeable===true&&!row.gradeException&&!row.evidenceException).length;
+    const discovered=rows.filter(row=>!row.gradeStatus&&row.discoveryOnly===true&&row.manualCheckpointGradeable!==true&&!row.gradeException&&!row.evidenceException).length;
+    const recoveryNote=[recovered?recovered+" approved teacher-gathered checkpoints can be graded individually.":"",discovered?discovered+" teacher-gathered records need evidence review.":""].filter(Boolean).join(" ");
+    el("gbV4BulkAvailability").textContent=[task?.historicalRubricMode==="scalar_manual"?"Original rubric unavailable. Use manual scoring.":ungraded||drafts?(excluded?excluded+" ungraded rows require individual review.":""):"No eligible submissions or drafts for bulk evaluation. Inspect the roster for reasons.",recoveryNote].filter(Boolean).join(" ");
     el("gbV4BulkCounts").textContent=selection.size+"/"+maximum+
       " selected for this batch · "+ready.length+(reevaluate?" drafts · ":" ungraded · ")+
       staged.size+" suggestions staged · "+saveReady.length+
