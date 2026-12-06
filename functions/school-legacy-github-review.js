@@ -96,17 +96,24 @@ function recoveryWindow(task,section,now=Date.now()){
  return {cutoff:new Date(deadline).toISOString(),post};
 }
 function recoveryLogin(student){return String(student?.githubUsername||"").trim().replace(/^@/,"").toLowerCase();}
-async function recoverGithubHistory({repository,window,login,existing=null,fetchImpl}){
+async function recoverGithubHistory({repository,window,login,existing=null,fetchImpl,githubToken=null}){
  if(!/^[a-z0-9](?:[a-z0-9-]{0,38})$/i.test(login))deny("failed-precondition","No exact linked GitHub username.");
  const base="https://api.github.com/repos/"+repository.fullName.split("/").map(encodeURIComponent).join("/")+"/commits";
+ const headers={Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};
+ // Explicit teacher opt-in only. Use the credential for read-only GitHub requests;
+ // never persist, echo, fingerprint, or log it. No redirects or arbitrary hosts.
+ if(githubToken!==null){
+   if(typeof githubToken!=="string"||!/^[A-Za-z0-9_-]{20,512}$/.test(githubToken))deny("invalid-argument","The connected GitHub credential is invalid.");
+   headers.Authorization="Bearer "+githubToken;
+ }
  async function list({ref,until}){
    const all=[];
    for(let page=1;page<=5;page++){
      const query=new URLSearchParams({per_page:"100",page:String(page)});
      if(ref)query.set("sha",ref);
      if(until)query.set("until",until);
-     const response=await fetchImpl(base+"?"+query,{headers:{Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(8000)});
-     if(!response.ok)deny("failed-precondition","GitHub source unavailable (HTTP "+response.status+"). Private repositories and rate limits require separate review.");
+     const response=await fetchImpl(base+"?"+query,{headers,method:"GET",redirect:"error",signal:AbortSignal.timeout(8000)});
+     if(!response.ok)deny("failed-precondition","GitHub source unavailable (HTTP "+response.status+"). "+(githubToken?"Check connected account repository access or rate limits.":"Enable connected GitHub access for private repositories or rate limits."));
      const batch=await response.json();
      if(!Array.isArray(batch))deny("failed-precondition","Invalid GitHub history.");
      all.push(...batch);
@@ -201,7 +208,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
    const prefix="schools/"+ctx.schoolId+"/";
    const importRef=db.doc(prefix+"assessment_blueprints/legacy_"+hash(ctx.schoolId,ctx.uid,id).slice(0,48));
    const imported=await importRef.get();
-   if(isOwner&&(!imported.exists||imported.data().schoolId!==ctx.schoolId||
+   if(isOwner&&!custody&&(!imported.exists||imported.data().schoolId!==ctx.schoolId||
       imported.data().ownerUid!==ctx.uid||imported.data().legacyImport?.assessmentId!==id))
      deny("failed-precondition","Import this original assessment blueprint into the selected school before using V4 historical review.");
    const total=custody?custodyMaximum(taskData,custody.grant):Number(taskData.maxScore||20);
@@ -272,7 +279,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
    if(["legacy_github_recovery_candidates","legacy_github_recovery_preview","legacy_github_recovery_accept"].includes(input.action)){
      // New evidence must be attached to a verified original class/learner,
      // never inferred from a name, current section, or a client-provided URL.
-     if(!custody||!legacyOfferingId||!custody.grant.originalSection)
+     if(ctx.platformOverride===true||!custody||!legacyOfferingId||!custody.grant.originalSection)
        deny("failed-precondition","Select a verified historical class with an exact original deployment before gathering evidence.");
      const section=custody.grant.originalSection,window=recoveryWindow(taskData,section);
      const {readOfficialClassRoster,resolveHistoricalRoster}=require("./school-class-record-historical.js");
@@ -309,7 +316,9 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
      }
      const eligible=candidates.filter(recoveryEligible);
      if(input.action==="legacy_github_recovery_candidates")return {cutoff:window.cutoff,items:eligible.map(({studentId,name})=>({studentId,name,mode:existingById.has(studentId+"_"+id)?"verify":"gather"})),excluded:roster.length-eligible.length};
-     const ids=input.action==="legacy_github_recovery_preview"?input.studentIds:input.items?.map(item=>item.studentId);
+     const githubToken=input.githubRecoveryToken??null;
+     if(githubToken!==null&&(typeof githubToken!=="string"||!/^[A-Za-z0-9_-]{20,512}$/.test(githubToken)))deny("invalid-argument","The connected GitHub credential is invalid.");
+     const ids=input.action==="legacy_github_recovery_preview"?input.studentIds:Array.isArray(input.items)?input.items.map(item=>item?.studentId):null;
      if(!Array.isArray(ids)||!ids.length||ids.length>1||new Set(ids).size!==ids.length||ids.some(studentId=>typeof studentId!=="string"))deny("invalid-argument","Choose one eligible learner per recovery request.");
      const results=[];
      for(const studentId of ids){
@@ -324,7 +333,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
          const existing=raw?approvedEvidence(raw,id,evidenceId):null;
          if(raw&&(!recoveryEligible(item)||raw.source!=="teacher_discovered"||raw.submittedAt||raw.status!=="needs_review"||!custodySectionMatches(custody.grant,raw.section)||raw.schoolId&&raw.schoolId!==ctx.schoolId||existing.repository.fullName.toLowerCase()!==repository.fullName.toLowerCase()))
            deny("failed-precondition","Existing evidence changed or its repository differs. Review individually.");
-         const verified=await recoverGithubHistory({repository,window,login,existing,fetchImpl});
+         const verified=await recoverGithubHistory({repository,window,login,existing,fetchImpl,githubToken});
          const fingerprint=hash("historical_recovery_v1",ctx.schoolId,ctx.uid,id,legacyOfferingId,studentId,item.personId,item.enrollmentId,section,window,repository.fullName.toLowerCase(),login,raw?existing.revision:null,verified);
          if(input.action==="legacy_github_recovery_preview"){
            results.push({studentId,name:item.name,status:"ready",mode:raw?"verify":"gather",checkpoint:verified.checkpoint,selected:verified.selected.length,verified:verified.verified.length,digest:fingerprint});continue;
