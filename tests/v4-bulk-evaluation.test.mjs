@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   BULK_PACKAGE_FORMAT,BULK_RESPONSE_FORMAT,BULK_MAX_BATCH,BULK_GITHUB_MAX_BATCH,bulkBatchLimit,
   bulkSuggestionState,resolveBulkPendingCriterion,collapseAfterFinalCriterion,readBulkExternalResponse,bulkSaveableStages,
-  nextBulkSelection,canClearCompletedBulkExchange,
+  nextBulkSelection,canClearCompletedBulkExchange,bulkExchangeAction,
   BULK_COMPACT_PACKAGE_FORMAT,buildCompactBulkExternalEvaluationPackage,
   fitCompactBulkExternalEvaluationPackage,
   BULK_SOURCE_TYPES,BULK_MAX_PACKAGE_CHARACTERS,assertBulkEvidence,bulkRowBlocker
@@ -574,4 +574,22 @@ test("staged learner closes only after the last pending criterion is resolved, i
  assert.equal(collapseAfterFinalCriterion(last,revised),false);
  assert.equal(collapseAfterFinalCriterion(last,last),false);
  assert.throws(()=>resolveBulkPendingCriterion(first,task,1,""),/0 to 20/);
+});
+
+test("single bulk exchange action follows import, review, saving and completion without losing partial responses",()=>{
+ assert.equal(bulkExchangeAction().visible,false);
+ const awaiting={hasExchange:true,awaitingCount:10};
+ assert.deepEqual(bulkExchangeAction(awaiting),{visible:true,label:"Import evaluated batch",action:"import",disabled:false,importRemaining:false});
+ const partial={hasExchange:true,stagedCount:4,awaitingCount:6};
+ assert.equal(bulkExchangeAction(partial).label,"Open evaluated batch");
+ assert.equal(bulkExchangeAction(partial).action,"review");
+ assert.equal(bulkExchangeAction(partial).importRemaining,true);
+ assert.equal(bulkExchangeAction({...partial,saving:true}).label,"Saving drafts…");
+ assert.equal(bulkExchangeAction({...partial,saving:true}).disabled,true);
+ assert.equal(bulkExchangeAction({...partial,stagedCount:2,savedCount:2}).label,"Review remaining evaluations");
+ assert.equal(bulkExchangeAction({hasExchange:true,savedCount:4,awaitingCount:6}).action,"import");
+ assert.equal(bulkExchangeAction({hasExchange:true,stagedCount:10}).importRemaining,false);
+ assert.equal(bulkExchangeAction({stagedCount:3}).action,"review");
+ assert.deepEqual(bulkExchangeAction({savedCount:10}),{visible:true,label:"Batch completed",action:"none",disabled:true,importRemaining:false});
+ assert.equal(bulkExchangeAction({hasExchange:true,busy:true}).disabled,true);
 });
