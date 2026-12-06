@@ -59,6 +59,7 @@ export function buildNavigationIA(ctx){
       ws("student-services","Student Services",settings,"Student information, requests, documents, finance and welfare services",[
         group("My Record",[
           live("student-profile","Settings & Profile",settings,"School identity, sign-in account, connected services, notifications, display and privacy controls."),
+          ...(scope.hasSchoolStudent?[live("project-settings","Project & GitHub Settings",settings+"#connected-services","Manage linked repository services in your student settings.")]:[]),
           future("attendance","Attendance Record"),future("conduct","Conduct Record"),
           future("student-documents","Documents & Certificates","Student records, certificates and credentials · Future development"),
           future("student-clearance","Clearance","School clearance workflow · Future development")
@@ -402,6 +403,7 @@ export function buildNavigationIA(ctx){
     const query=new URLSearchParams(location.search);
     const offering=query.get("offeringId")||(route==="class-record.html"?query.get("offering"):"");
     if(offering&&/^[A-Za-z0-9_-]{1,330}$/.test(offering)){
+      activeWorkspace.route="teacher-classroom.html?offeringId="+encodeURIComponent(offering);
       for(const g of groups)for(const item of g.items){
         const path=String(item[2]||"").split(/[?#]/)[0];
         if(!["teacher-classroom.html","school-gradebook.html","class-record.html","teacher-analytics.html"].includes(path))continue;
