@@ -63,9 +63,14 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!root) return;
   let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0;
   let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
+  // Task/student IDs may change as teachers grade; those do not change the menu.
+  const navigationLocation=()=>{
+    const query=new URLSearchParams(location.search),keys=["schoolId","workspace","view","kind","offering","offeringId","subjectId","subject","legacy"];
+    return JSON.stringify([location.pathname,location.hash||"",...keys.map(key=>query.get(key)||"")]);
+  };
   const renderNavigation = async userRole => {
   const turn=++navigationEpoch;
-  lastRenderRole=userRole;renderedLocation=location.pathname+location.search+location.hash;
+  lastRenderRole=userRole;renderedLocation=navigationLocation();
   // Retain mounted account utilities and their listeners during a verified-role
   // refresh. Only links and menus are rebuilt; notifications subscribe once.
   const accountControls = root.querySelector("#av-account-controls");
@@ -83,7 +88,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-context2");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-context3");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -417,7 +422,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if(data?.schoolId===schoolId&&data.hasAdvisory===true){advisoryGranted=true;void renderNavigation(lastRenderRole);}
     }catch{if(turn===advisoryEpoch)advisoryKey=""; /* Retry on reconnect; direct pages retain independent checks. */ }
   };
-  const syncRoute=()=>{if(renderedLocation!==location.pathname+location.search+location.hash)void renderNavigation(lastRenderRole);};
+  const syncRoute=()=>{if(renderedLocation!==navigationLocation())void renderNavigation(lastRenderRole);};
   window.addEventListener("hashchange",syncRoute);
   window.addEventListener("popstate",syncRoute);
   // Navigation API catches same-document replaceState calls (including Gradebook)
