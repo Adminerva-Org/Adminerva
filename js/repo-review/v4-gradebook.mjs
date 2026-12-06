@@ -4,14 +4,14 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {createGithubEvidenceClient} from "./services/github-evidence-client.mjs?v=20261129-bulk-checkpoint";
-import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261206-recovery-integration";
+import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261207-ui-stability";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
-import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261206-recovery-integration";
+import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261207-ui-stability";
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {historicalApprovedEvaluationInput,historicalApprovedEvaluationResponse} from "./services/v4-historical-contribution-evaluation.mjs?v=20261206-recovery-integration";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261206-recovery-integration";
+import {historicalApprovedEvaluationInput,historicalApprovedEvaluationResponse} from "./services/v4-historical-contribution-evaluation.mjs?v=20261207-ui-stability";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261207-bulk-review-modal";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -371,7 +371,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   async function evaluateApprovedContribution({task,snapshot,checkingInstructions,onProgress}){
     const input=historicalApprovedEvaluationInput({task,snapshot,checkingInstructions});
     if(!input)throw Error("Verified historical contribution evidence is required.");
-    const {evaluateVerifiedEvidence}=await import("./services/adaptive-evaluation.mjs?v=20261206-historical-adaptive");
+    const {evaluateVerifiedEvidence}=await import("./services/adaptive-evaluation.mjs?v=20261207-ui-stability");
     const result=await evaluateVerifiedEvidence({...input,signal:AbortSignal.timeout(240000),onProgress});
     return historicalApprovedEvaluationResponse(result.parsed,input);
   }

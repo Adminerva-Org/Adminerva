@@ -206,3 +206,39 @@ test("historical adaptive evaluation preserves original task and only accepts su
  const large={...input.evidence,files:[{...input.evidence.files[0],text:"x".repeat(80000)}]};
  assert.equal(needsAdaptiveEvaluation(large),true);assert.ok(buildAdaptiveEvidenceChunks(large).length>1);
 });
+
+test("Android repository evaluation collects unchanged layout and manifest as frozen context, never contribution patches",async()=>{
+ const activity="app/src/main/java/example/LoginActivity.java",layout="app/src/main/res/layout/activity_login.xml",manifest="app/src/main/AndroidManifest.xml",destination="app/src/main/java/example/HomeActivity.java";
+ const source="class LoginActivity { void setup(){ setContentView(R.layout.activity_login); findViewById(R.id.login).setOnClickListener(v -> {}); if (input.isEmpty()) input.setError(\"Required\"); new Intent(this, HomeActivity.class); } }";
+ const contents={[activity]:source,[layout]:'<Button android:id="@+id/login"/>',[manifest]:'<activity android:name=".LoginActivity"/>',[destination]:"class HomeActivity {}"};
+ const requests=[];
+ const client={...mockClient(),loadCommit:async()=>({sha:changed,parents:[{}],files:[{filename:activity,status:"modified",patch:"@@ -0,0 +1 @@\n+"+source}]}),
+   listPinnedTree:async(repo,sha)=>{assert.equal(sha,checkpoint);return {complete:true,entries:Object.keys(contents).map(path=>({path,type:"blob",mode:"100644"}))};},
+   loadPinnedSource:async(repo,sha,paths)=>{assert.equal(sha,checkpoint);requests.push(paths);return {files:paths.map(path=>({path,content:contents[path]})),omitted:[]};}};
+ const result=await buildV4RepositoryEvaluationSnapshot({snapshot:frozen(),client});
+ assert.deepEqual(requests[0],[activity]);assert.equal(requests[1].length,3);
+ assert.equal(result.commits[0].files.length,1);
+ assert.deepEqual(result.dependencyContext.map(file=>file.path).sort(),[layout,manifest,destination].sort());
+ assert.ok(result.dependencyContext.every(file=>file.checkpointSha===checkpoint));
+ assert.ok(result.androidStaticInspection.findings.some(item=>item.kind==="view_id_reference_observed"));
+ assert.ok(result.androidStaticInspection.findings.some(item=>item.kind==="manifest_reference_observed"));
+ assert.ok(result.androidStaticInspection.findings.some(item=>item.kind==="defensive_pattern_observed"));
+ assert.match(result.androidStaticInspection.limitations.join(" "),/crash-free execution were not tested/);
+ const task={title:"UI",submissionSource:"github",rubric:[{name:"UI Stability",points:5}],maxScore:5};
+ const payload=buildGeneralExternalEvaluationData({task,snapshot:result});
+ assert.equal(payload.evidence.dependencyContext.length,3);
+ assert.equal(payload.evidence.automaticVerification,undefined);
+ assert.equal(payload.evidence.androidStaticInspection.kind,"android_static");
+ const prompt=buildGeneralExternalEvaluationPackage({task,snapshot:result});
+ assert.match(prompt,/Missing runtime evidence is a verification limitation/);
+ assert.match(prompt,/Never assert successful execution/);
+});
+test("unavailable Android dependencies remain limitations, not confirmed implementation defects",async()=>{
+ const {inspectFrozenAndroidContext}=await import("../js/repo-review/services/android-static-context.mjs");
+ const path="app/src/main/java/example/Main.java";
+ const result=await inspectFrozenAndroidContext({client:{listPinnedTree:async()=>({entries:[],complete:false})},repository:"student/example",checkpointSha:checkpoint,changedPaths:[path],pinnedSource:[{path,content:"class Main { void f(){ setContentView(R.layout.missing); findViewById(R.id.button); } }"}]});
+ assert.equal(result.findings,undefined);
+ assert.equal(result.inspection.findings.length,0);
+ assert.match(result.inspection.limitations.join(" "),/absence cannot establish a defect/);
+ assert.match(result.inspection.limitations.join(" "),/not located/);
+});

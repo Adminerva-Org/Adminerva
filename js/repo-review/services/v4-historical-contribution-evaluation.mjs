@@ -1,8 +1,8 @@
 /** Bridge the existing adaptive verified-evidence engine to canonical V4 suggestions.
  * No retrieval, grade writes or publication. Approved patches only, pinned files as context.
  */
-import {parseSuggestedRubric} from "./v2-grading-assistant.mjs?v=20261206-historical-adaptive";
-import {GENERAL_EXTERNAL_RESPONSE_FORMAT} from "../../assessment/general-external-evaluation.mjs?v=20261206-recovery-integration";
+import {parseSuggestedRubric} from "./v2-grading-assistant.mjs?v=20261207-ui-stability";
+import {GENERAL_EXTERNAL_RESPONSE_FORMAT} from "../../assessment/general-external-evaluation.mjs?v=20261207-ui-stability";
 
 export function historicalApprovedEvaluationInput({task,snapshot,checkingInstructions=""}={}){
   if(!task?.legacyCompatibility||task.submissionSource!=="github"||task.historicalRubricMode==="scalar_manual"||
@@ -21,16 +21,17 @@ export function historicalApprovedEvaluationInput({task,snapshot,checkingInstruc
     substantive:file.substantive===true&&!file.mergeContext&&!file.diffIncomplete&&Boolean(file.patch)
   })));
   if(!patches.some(patch=>patch.substantive))throw Error("No complete verified substantive patch is available. Inspect this learner individually.");
-  const files=(snapshot.pinnedSource||[]).map(file=>{
+  const files=[...(snapshot.pinnedSource||[]),...(snapshot.dependencyContext||[])].map(file=>{
     if(file.checkpointSha!==checkpoint)throw Error("Project source is outside the approved checkpoint.");
     return {path:file.path,text:String(file.content||""),primary:false,studentChanged:false,binary:false};
   });
-  const limitations=(snapshot.limitations||[]).map(String);
+  const limitations=[...(snapshot.limitations||[]),...(snapshot.androidStaticInspection?.limitations||[])].map(String);
+  const observations=(snapshot.androidStaticInspection?.findings||[]).map(item=>item.path+": "+item.detail);
   return {
     assessment:{evaluationProfile:"historical_v4",maxScore:Number(task.maxScore),
       taskContext:[task.instructions||task.description||"",checkingInstructions?"Original teacher checking guidance:\n"+checkingInstructions:""].filter(Boolean).join("\n\n"),
       evalCriteria:String(task.rubricText||criteria.map(row=>row.name+" | "+row.maxScore).join("\n"))},
-    criteria,evidence:{checkpointSha:checkpoint,patches,files,analysis:{summary:limitations.join("\n")}},
+    criteria,evidence:{checkpointSha:checkpoint,patches,files,analysis:{summary:[...observations,...limitations].join("\n")}},
     contributionScope:(snapshot.teacherRecovered?"Teacher-recovered original approved evidence; no student submission receipt. ":"")+"Only supplied verified non-merge changes can earn individual contribution credit; project files are context.",
     limitations
   };
