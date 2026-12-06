@@ -549,3 +549,12 @@ test("partial external draft re-evaluation retains references until each replace
 test("AI draft suggestions cannot coerce blank or boolean criterion scores to zero",()=>{for(const value of ["",false,null]){const invalid=JSON.parse(JSON.stringify(suggestion));invalid.criteria[0].awardedPoints=value;assert.throws(()=>bulkSuggestionState(invalid,task),/Invalid evaluation score/);}});
 
 test("teacher-gathered historical evidence explains recovery state without implying a submission",()=>{const task={submissionSource:"github",legacyCompatibility:true};const row={evidenceId:"e",status:"approved",hasSubmission:false,selectedCount:2,discoveryOnly:true};assert.match(bulkRowBlocker(task,{...row,manualCheckpointGradeable:true}),/individual grading available/);assert.match(bulkRowBlocker(task,row),/verification required/);assert.match(bulkRowBlocker(task,{...row,discoveryOnly:false}),/recover or review evidence/);});
+
+
+test("verified historical teacher recovery can enter bulk evaluation but competing receipts cannot",()=>{
+ const task={submissionSource:"github",legacyCompatibility:true},row={evidenceId:"e",status:"approved",hasSubmission:false,discoveryOnly:true,manualCheckpointGradeable:true,recoveredContributionGradeable:true};
+ assert.equal(bulkRowBlocker(task,row),"");
+ assert.notEqual(bulkRowBlocker(task,{...row,receiptOnly:true}),"");
+ assert.notEqual(bulkRowBlocker(task,{...row,recoveredContributionGradeable:false}),"");
+ assert.notEqual(bulkRowBlocker({...task,historicalRubricMode:"scalar_manual"},row),"");
+});
