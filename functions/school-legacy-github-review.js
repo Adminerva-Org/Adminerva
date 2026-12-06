@@ -184,11 +184,11 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
    if(taskData.schoolId&&taskData.schoolId!==ctx.schoolId)deny("permission-denied","Original assessment is outside the selected school.");
    const isOwner=originalOwnerUid(taskData)===ctx.uid;
    const legacyOfferingId=String(input.legacyOfferingId||"");
-   const custody=!isOwner&&legacyOfferingId?await authorizedTeacherCustody({
+   const custody=legacyOfferingId?await authorizedTeacherCustody({
      db,schoolId:ctx.schoolId,teacherUid:ctx.uid,assessmentId:id,
      offeringId:legacyOfferingId,task:taskData
    }):null;
-   if(!isOwner&&!custody)
+   if((!isOwner||legacyOfferingId)&&!custody)
      deny("permission-denied","Original assessment ownership or School Admin-approved class custody is required.");
    const grantedStudentIds=custody?new Set(custody.grant.verifiedLegacyStudentIds):null;
    function inScope(studentId,section){
@@ -713,7 +713,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
          freshOffering.data().schoolId===ctx.schoolId?
          await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId,
            offering:freshOffering.data(),tx}):null;
-       const ownerActive=sourceUnchanged&&isOwner&&originalOwnerUid(freshTask.data())===ctx.uid&&freshImport.exists&&
+       const ownerActive=sourceUnchanged&&isOwner&&!custody&&originalOwnerUid(freshTask.data())===ctx.uid&&freshImport.exists&&
          freshImport.data().schoolId===ctx.schoolId&&freshImport.data().ownerUid===ctx.uid&&freshImport.data().legacyImport?.assessmentId===id;
        const approved=sourceUnchanged&&!!custody&&validCustody(freshCustody?.exists?freshCustody.data():null,{
          schoolId:ctx.schoolId,assessmentId:id,offeringId:legacyOfferingId,teacherUid:ctx.uid,task:freshTask.data(),section:original.section
@@ -874,7 +874,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        freshOffering.data().schoolId===ctx.schoolId?
        await historicalTeacherLead({db,schoolId:ctx.schoolId,offeringId:legacyOfferingId,
          offering:freshOffering.data(),tx}):null;
-     const ownerActive=sourceUnchanged&&isOwner&&originalOwnerUid(freshTask.data())===ctx.uid&&
+     const ownerActive=sourceUnchanged&&isOwner&&!custody&&originalOwnerUid(freshTask.data())===ctx.uid&&
        freshImport.exists&&freshImport.data().schoolId===ctx.schoolId&&
        freshImport.data().ownerUid===ctx.uid&&freshImport.data().legacyImport?.assessmentId===id;
      const approvedCustody=sourceUnchanged&&!!custody&&
