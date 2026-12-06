@@ -149,3 +149,21 @@ test("academic workspace markup retains unique IDs and controller hosts",()=>{
   for(const [,id] of source.matchAll(/\bel\(["']([^"']+)["']\)/g))assert.ok(ids.includes(id),page+" missing "+id);
  }
 });
+
+
+test("sign-in destinations respect the selected ordinary school membership",async()=>{
+ const {sessionDestination,rememberedWorkspace,rememberWorkspace}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const store=new Map([["Adminerva_last_verified_school_u","school-b"],["Adminerva_last_workspace_u","school-gradebook.html?schoolId=school-a&task=old"]]);
+ globalThis.sessionStorage={getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value)};
+ globalThis.location=new URL("https://adminerva.test/login.html");
+ const access={v4Schools:[{schoolId:"school-a",roles:["teacher"],compatibilityMode:"v4_only"},{schoolId:"school-b",roles:["student"],compatibilityMode:"v4_only"}],role:"teacher",schoolTeacher:true,schoolStudent:true};
+ assert.equal(rememberedWorkspace("u",access),"");
+ assert.equal(sessionDestination(null,access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ assert.equal(sessionDestination("school-gradebook.html?task=old",access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ assert.equal(sessionDestination("school-gradebook.html?schoolId=school-a",access,{uid:"u"}),"school-gradebook.html?schoolId=school-a");
+ assert.equal(sessionDestination("school-gradebook.html?schoolId=unknown&task=old",access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ assert.equal(sessionDestination("https://external.test/student-classroom.html",access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ globalThis.location=new URL("https://adminerva.test/student-classroom.html");
+ rememberWorkspace("u","school-b");
+ assert.equal(rememberedWorkspace("u",access),"student-classroom.html?schoolId=school-b");
+});

@@ -1,7 +1,7 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-role-navigation";
+import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-school-return";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -346,7 +346,7 @@ async function checkAccess(user){
   if(access.schoolStudent&&activeRole==="student")
     document.querySelectorAll("[data-school-student-only]").forEach(el=>el.classList.remove("hidden"));
   // 5. Security cleared: Display the UI
-  dismissAccessRecovery();rememberWorkspace(user.uid);
+  dismissAccessRecovery();rememberWorkspace(user.uid,!accountAccess.platformAdmin&&accountAccess.legacyRole!=="admin"&&choices.length>1?schoolChoice?.schoolId||"":"");
   const pageBody = document.getElementById("pageBody");
   if (pageBody) pageBody.classList.remove("hidden");
   if(platformSchoolView){
