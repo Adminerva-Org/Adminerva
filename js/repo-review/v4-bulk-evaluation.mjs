@@ -2,7 +2,7 @@ import {
   buildGeneralExternalEvaluationData,
   GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES,
   responseShape
-} from "../assessment/general-external-evaluation.mjs?v=20261206-recovered-contributions";
+} from "../assessment/general-external-evaluation.mjs?v=20261206-recovery-integration";
 
 /**
  * Bulk assessment review on top of the authoritative V4/historical
@@ -347,7 +347,7 @@ export function canClearCompletedBulkExchange({referenceMap,staged,rows,savedIds
 export function createV4BulkEvaluationController({
   root,scoped,migrationApi,assessmentApi,submissionApi,generalSubmissionApi,
   githubEvidenceApi,gradeApi,verificationApi,prepareGithubEvidence,
-  buildPackage,parseResponse,generateContent,evaluationJSON,
+  buildPackage,parseResponse,generateContent,evaluationJSON,evaluateApprovedContribution,
   setBusy,isBusy,onSaved
 }){
   if(!root)return {onInbox(){},reset(){}};
@@ -736,7 +736,7 @@ export function createV4BulkEvaluationController({
       recoveredContributionDigest:snapshot.teacherRecovered===true?snapshot.recoveredContributionDigest:null,
       sourceLanguage:snapshot.sourceLanguage||"",
       ...(forExternal?{evaluationData:buildGeneralExternalEvaluationData(context)}:
-        {packageText:buildPackage(context)})
+        {packageText:buildPackage(context),...(typeof evaluateApprovedContribution==="function"&&snapshot.contributionBasis==="historical_approved_contributions"?{approvedEvaluationContext:context}:{})})
     };
   }
   async function execute(title,work){
@@ -760,17 +760,20 @@ export function createV4BulkEvaluationController({
         try{
           const frozen=await inspect(row);
           if(session!==scopeGeneration)break;
-          const result=await generateContent({
-            contents:[{parts:[{text:frozen.packageText}]}],
-            generationConfig:{
-              responseMimeType:"application/json",temperature:0.2,maxOutputTokens:8192
-            }
-          },{purpose:"evaluation",signal:AbortSignal.timeout(100000)});
+          const {approvedEvaluationContext,...stage}=frozen;
+          let parsed;
+          if(approvedEvaluationContext){
+            parsed=await evaluateApprovedContribution({...approvedEvaluationContext,onProgress:progress=>{
+              if(session===scopeGeneration)appendStatus("Verified contributions · "+progress.stage+" "+progress.completed+"/"+progress.total+" · "+(row.studentName||"Learner"));
+            }});
+          }else{
+            const result=await generateContent({contents:[{parts:[{text:frozen.packageText}]}],generationConfig:{responseMimeType:"application/json",temperature:0.2,maxOutputTokens:8192}},{purpose:"evaluation",signal:AbortSignal.timeout(100000)});
+            parsed=await evaluationJSON({ok:true,json:async()=>result});
+          }
           if(session!==scopeGeneration)break;
-          const parsed=await evaluationJSON({ok:true,json:async()=>result});
           const suggestion=parseResponse(JSON.stringify(parsed),{task,expectedCheckpointRef:frozen.receiptDigest||""});
           const review=bulkSuggestionState(suggestion,task);
-          staged.set(id,{...frozen,source:"internal_ai",suggestion,review});
+          staged.set(id,{...stage,source:"internal_ai",suggestion,review});
           if(review.saveEligible)saveSelection.add(id);
           else saveSelection.delete(id);
           exceptions.delete(id);
