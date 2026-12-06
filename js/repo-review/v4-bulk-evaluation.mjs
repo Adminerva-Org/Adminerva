@@ -2,7 +2,7 @@ import {
   buildGeneralExternalEvaluationData,
   GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES,
   responseShape
-} from "../assessment/general-external-evaluation.mjs?v=20261206-recovery-integration";
+} from "../assessment/general-external-evaluation.mjs?v=20261207-ui-stability";
 
 /**
  * Bulk assessment review on top of the authoritative V4/historical
