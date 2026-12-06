@@ -41,6 +41,8 @@ jobs:
               scope=studio_browser_java
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-projects.js)" ]]; then
               scope=studio_assignment_discovery
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-submissions.js)" ]]; then
+              scope=closed_exam_handoff
             elif [[ "$changes" == "functions/school-studio-submissions.js" ]]; then
               scope=studio_submission_guards
             elif [[ "$changes" == "functions/studio-assessment-variants.js" ]]; then
@@ -107,6 +109,9 @@ jobs:
       - name: Deploy exact Studio project and assignment lookup
         if: steps.deploy_scope.outputs.scope == 'studio_assignment_discovery'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolStudioProjects,functions:schoolAssessments --non-interactive
+      - name: Deploy closed exam handoff
+        if: steps.deploy_scope.outputs.scope == 'closed_exam_handoff'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAssessments,functions:schoolStudioSubmissions --non-interactive
       - name: Deploy Studio submission safeguards
         if: steps.deploy_scope.outputs.scope == 'studio_submission_guards'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolStudioSubmissions --non-interactive

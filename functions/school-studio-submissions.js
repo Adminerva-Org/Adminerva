@@ -120,15 +120,15 @@ function createSchoolStudioSubmissionService({db}){
       enrollment.data().personId!==personId||enrollment.data().offeringId!==offeringId)
      deny("permission-denied","You do not have a verified enrollment in this course.");
     const located=await resolveStudentSubmission(person.data()),submission=located.doc;
-    const savedGrade=await hasSavedGrade(person.data());
-    const canResubmit=submission.exists&&ungradedResubmissionAllowed(task.data(),submission.data(),savedGrade);
     const exam=task.data(),epoch=closedExamEpoch(exam),head=submission.exists?submission.data():null;
+    const savedGrade=(submission.exists||epoch)?await hasSavedGrade(person.data()):false;
+    const canResubmit=submission.exists&&ungradedResubmissionAllowed(exam,head,savedGrade);
     const checkpoint=epoch&&person.data().status==="active"&&enrollment.data().status==="active"?
       await closingCheckpoint(exam):null;
     const revisionOpen=head?.status==="reopened";
     const deadline=revisionOpen?(head.revisionDueAt?.toMillis?.()||0):0;
     const canSubmitClosedExam=Boolean(checkpoint&&(exam.lifecycle||"active")==="active"&&
-      (!head&&!savedGrade||revisionOpen)&&
+      (!head&&!savedGrade||revisionOpen&&checkpoint.savedAt?.toMillis?.()>=(head.updatedAt?.toMillis?.()||Infinity))&&
       (exam.allowLateSubmissions===true||Date.now()<=Math.max(exam.dueAt.toMillis(),deadline)));
     return {taskId,submitted:submission.exists,canResubmit,canSubmitClosedExam,
       closedExamCheckpoint:checkpoint?{sessionEpoch:epoch,projectRevision:checkpoint.projectRevision,
@@ -254,6 +254,8 @@ function createSchoolStudioSubmissionService({db}){
       deny("failed-precondition","The closed examination session changed. Refresh My Assessments.");
      const checkpoint=await closingCheckpoint(assessment,ref=>tx.get(ref));
      if(!checkpoint)deny("failed-precondition","No verified final cloud checkpoint exists for this session. Contact your teacher.");
+     if(revisionOpen&&!(checkpoint.savedAt?.toMillis?.()>=(submission.data().updatedAt?.toMillis?.()||Infinity)))
+      deny("failed-precondition","This checkpoint predates the teacher's revision request. A new exam session is required.");
      projectId=checkId(checkpoint.projectId,"Studio project",128);
      revision=checkpoint.projectRevision;
      project={exists:true,data:()=>({...checkpoint,ownerUid:checkpoint.studentUid,
@@ -328,7 +330,11 @@ function createSchoolStudioSubmissionService({db}){
         deny("failed-precondition","Open this personalized task from My Assignments before submitting.");
       const assignmentRef=db.doc(prefix+"studio_variant_assignments/"+submissionId+"/attempts/"+assignedAttempt),
         assigned=await tx.get(assignmentRef),data=assigned.exists?assigned.data():null;
-      if(closedHandoff)variantId=String(data?.variantId||"");
+      if(closedHandoff){
+       variantId=String(data?.variantId||"");
+       if(!(data?.createdAt?.toMillis?.()>0&&data.createdAt.toMillis()<=project.data().savedAt.toMillis()))
+        deny("failed-precondition","No matching personalized task was assigned before this checkpoint.");
+      }
       if(!assigned.exists||!/^[a-f0-9]{24}$/.test(variantId)||data.schoolId!==ctx.schoolId||data.taskId!==taskId||
          !studentRecordUidAllowed(person.data(),ctx.uid,data.studentUid)||
          data.personId!==personId||data.attempt!==assignedAttempt||

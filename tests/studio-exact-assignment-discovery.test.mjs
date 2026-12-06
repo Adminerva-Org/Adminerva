@@ -92,7 +92,7 @@ test("assessment project discovery denies foreign class, inactive identity, clos
  }
  await assert.rejects(harness().projects({data:{...projectRequest.data,offeringId:"other"}}));
 });
-test("exact assigned task lookup bypasses full catalog and exposes no closed-exam instructions",async()=>{
+test("exact assigned task lookup exposes general instructions but not closed-exam details",async()=>{
  const h=harness(),r=await h.assessments(taskRequest);
  assert.equal(r.assignment.taskId,taskId);
  assert.equal(h.queries.length,0);
@@ -100,7 +100,7 @@ test("exact assigned task lookup bypasses full catalog and exposes no closed-exa
  assert.equal((await harness({foreign:true}).assessments(taskRequest)).assignment,null);
  await assert.rejects(harness({inactive:true}).assessments(taskRequest));
  const closed=(await harness({examClosed:true}).assessments(taskRequest)).assignment;
- assert.equal(closed.instructions,"");assert.equal(closed.description,"");assert.equal(closed.windowStatus,"waiting_for_teacher");
+ assert.equal(closed.instructions,"Work");assert.equal(closed.description,"");assert.equal(closed.rubric.length,0);assert.equal(closed.rubricMax,0);assert.equal(closed.windowStatus,"waiting_for_teacher");
 });
 
 
