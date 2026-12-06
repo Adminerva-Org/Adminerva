@@ -88,7 +88,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-context3");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261207-school-scope");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -177,7 +177,18 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
       #adminerva-nav .av-workspace-card{min-height:0;padding:.55rem .65rem}
-      #adminerva-nav .av-workspace-card-main{display:block;min-height:0}
+      #adminerva-nav .av-workspace-card-main{display:flex;min-height:44px;justify-content:center}
+      #adminerva-nav .av-workspace-card{padding:0}
+      #adminerva-nav .av-workspace-card-main:focus-visible{outline:2px solid #22d3ee;outline-offset:-2px}
+      #adminerva-nav .av-nav-task-link{overflow-wrap:anywhere}
+      #adminerva-nav .av-module-label{min-height:44px}
+      #adminerva-nav .av-workspace-menu{overscroll-behavior:contain}
+      @media(max-width:767px){
+        #adminerva-nav .av-workspace-card-main{min-height:48px;padding:.6rem .7rem}
+        #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:2}
+        #adminerva-nav .av-workspace-accordion-section>summary:focus-visible{outline:2px solid #22d3ee;outline-offset:-2px}
+        #adminerva-nav #av-mobile-nav>details>summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      }
       #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:1}
       #adminerva-nav .av-workspace-quicklinks{display:none!important}
       #adminerva-nav .av-active-workspace{text-decoration:none}
@@ -399,7 +410,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=20261207-role-navigation")
+  import("./account-context-switcher.mjs?v=20261207-school-scope")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
