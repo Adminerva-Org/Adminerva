@@ -139,7 +139,13 @@ export async function mountAccountContextSwitcher(root=document){
       if(!active())return;
       rememberSchool(user.uid,schoolField.select.value);
       document.dispatchEvent(new CustomEvent("adminerva:context-changed",{detail:{schoolId:schoolField.select.value}}));
-      location.reload();
+      // A previous school's URL can otherwise override the new remembered choice.
+      // Do not carry class, task, person or assessment identifiers across schools.
+      const next=new URL(location.pathname,location.origin);
+      next.searchParams.set("schoolId",schoolField.select.value);
+      const view=new URLSearchParams(location.search).get("view");
+      if(view&&/^[a-z-]{1,32}$/.test(view))next.searchParams.set("view",view);
+      location.replace(next.href);
     });
   }else if(actualSchools.length===1){
     const school=document.createElement("div");school.className="px-3 py-2";
