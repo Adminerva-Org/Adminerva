@@ -352,6 +352,19 @@ export function canClearCompletedBulkExchange({referenceMap,staged,rows,savedIds
   });
 }
 
+// Presentation-only exchange state; canonical draft eligibility and save
+// transactions remain unchanged. Partial responses must still be importable.
+export function bulkExchangeAction({hasExchange=false,stagedCount=0,savedCount=0,awaitingCount=0,saving=false,busy=false}={}){
+  const review=stagedCount>0,active=hasExchange||review||savedCount>0||saving;
+  return {
+    visible:active,
+    label:saving?"Saving drafts…":review?(savedCount>0?"Review remaining evaluations":"Open evaluated batch"):hasExchange?"Import evaluated batch":"Batch completed",
+    action:review?"review":hasExchange?"import":"none",
+    disabled:busy||saving||(!review&&!hasExchange),
+    importRemaining:hasExchange&&review&&awaitingCount>0
+  };
+}
+
 export function createV4BulkEvaluationController({
   root,scoped,migrationApi,assessmentApi,submissionApi,generalSubmissionApi,
   githubEvidenceApi,gradeApi,verificationApi,prepareGithubEvidence,
@@ -368,7 +381,7 @@ export function createV4BulkEvaluationController({
   let task=null,rows=[],selection=new Set(),saveSelection=new Set(),staged=new Map(),
     exceptions=new Map(),batchId="",referenceMap=new Map(),stopped=false,
     running=false,schoolSignature="",scopeGeneration=0,autoSelectNext=true,reevaluate=false,
-    verifiedEvidence=new Set(),evidenceNotes=new Map();
+    verifiedEvidence=new Set(),evidenceNotes=new Map(),savedInBatch=new Set(),saving=false;
   const supported=t=>BULK_SOURCE_TYPES.includes(t?.submissionSource);
   const batchLimit=()=>bulkBatchLimit(task);
   const historicalGithub=()=>Boolean(task?.legacyCompatibility&&task.submissionSource==="github");
@@ -400,6 +413,8 @@ export function createV4BulkEvaluationController({
     }
   }
   function closeStagedReview(){if(reviewDialog.open)reviewDialog.close();}
+  function awaitingResponses(){return [...referenceMap.values()].filter(item=>!item.savedInExchange&&!staged.has(item.key)).length;}
+  function exchangeAction(){return bulkExchangeAction({hasExchange:Boolean(batchId),stagedCount:staged.size,savedCount:savedInBatch.size,awaitingCount:awaitingResponses(),saving,busy:running||isBusy()});}
 
   const taskKey=t=>t?(t.legacyCompatibility?"legacy:":"native:")+
     String(t.legacyAssessmentId||t.taskId)+":"+String(t.legacyOfferingId||""):"";
@@ -424,15 +439,20 @@ export function createV4BulkEvaluationController({
     btn("gbV4BulkExport").disabled=running||isBusy()||remaining.length===0||Boolean(batchId);
     btn("gbV4BulkDiscard").hidden=!batchId;
     btn("gbV4BulkDiscard").disabled=running||isBusy();
-    btn("gbV4BulkImport").disabled=running||isBusy()||!batchId;
+    const action=exchangeAction();
+    btn("gbV4BulkImport").textContent=action.label;
+    btn("gbV4BulkImport").disabled=action.disabled;
+    btn("gbV4BulkImportRemaining").hidden=!action.importRemaining;
+    btn("gbV4BulkImportRemaining").disabled=running||isBusy();
     updateSaveControls();
     const pendingLearners=[...staged.values()].filter(item=>item.review.criteria.some(row=>Number(row.pendingPoints)>0)).length;
-    const summary=staged.size+" evaluated · "+pendingLearners+" need final scores · "+saveReady.length+" selected to save";
-    el("gbV4BulkReviewBar").hidden=!staged.size;
+    const pendingCriteria=[...staged.values()].reduce((sum,item)=>sum+item.review.criteria.filter(row=>Number(row.pendingPoints)>0).length,0);
+    const awaiting=awaitingResponses();
+    const summary=(staged.size+savedInBatch.size)+" evaluated · "+pendingLearners+" need final scores ("+pendingCriteria+" criteria) · "+saveReady.length+" selected to save · "+savedInBatch.size+" saved"+(awaiting?" · "+awaiting+" awaiting response":"");
+    el("gbV4BulkReviewBar").hidden=!action.visible;
     el("gbV4BulkReviewSummary").textContent=summary;
     el("gbV4BulkReviewProgress").textContent=summary;
     el("gbV4BulkReviewTask").textContent=task?.title||"";
-    btn("gbV4BulkReviewOpen").disabled=running||isBusy()||!staged.size;
     btn("gbV4BulkReviewClose").disabled=running||isBusy();
     if(!staged.size&&!running)closeStagedReview();
     btn("gbV4BulkSelect").disabled=running||isBusy();
@@ -651,7 +671,7 @@ export function createV4BulkEvaluationController({
     scopeGeneration++;stopped=true;
     task=null;rows=[];selection.clear();saveSelection.clear();staged.clear();exceptions.clear();
     verifiedEvidence.clear();evidenceNotes.clear();
-    referenceMap.clear();batchId="";payload.value="";
+    referenceMap.clear();batchId="";payload.value="";savedInBatch.clear();saving=false;
     el("gbV4BulkResponse").value="";
     stopped=false;running=false;autoSelectNext=true;reevaluate=false;
     schoolSignature="";appendStatus("");closeStagedReview();stagedList.replaceChildren();reviewBody.scrollTop=0;render();
@@ -663,7 +683,7 @@ export function createV4BulkEvaluationController({
       closeStagedReview();stagedList.replaceChildren();reviewBody.scrollTop=0;appendStatus("");
       selection.clear();saveSelection.clear();staged.clear();exceptions.clear();referenceMap.clear();
       verifiedEvidence.clear();evidenceNotes.clear();
-      batchId="";payload.value="";el("gbV4BulkResponse").value="";
+      batchId="";payload.value="";el("gbV4BulkResponse").value="";savedInBatch.clear();saving=false;
       autoSelectNext=true;reevaluate=false;schoolSignature=signature;
     }
     task=next;rows=(nextRows||[]).map(row=>{
@@ -795,6 +815,7 @@ export function createV4BulkEvaluationController({
     const work=candidates().slice(0,batchLimit());
     if(!work.length){appendStatus("No selected submissions remain.");return;}
     await execute("Bulk evaluation",async()=>{
+      if(!batchId&&!staged.size)savedInBatch.clear();
       let done=0;
       for(const row of work){
         if(stopped)break;
@@ -882,7 +903,9 @@ export function createV4BulkEvaluationController({
         "-character budget. Individually oversized learners need separate review.");
       // Only included refs are valid for import; deferred students retain their
       // original submissions and grades and remain available for later batches.
+      if(!staged.size)savedInBatch.clear();
       batchId=nextBatchId;referenceMap=refs;payload.value=nextPayload;
+      el("gbV4BulkResponse").value="";
       selection=new Set(included.map(item=>refs.get(item.ref).key));
       autoSelectNext=false;
       const exchange=payload.closest("details");
@@ -898,6 +921,7 @@ export function createV4BulkEvaluationController({
     });
   }
   async function importBatch(){
+    if(running||isBusy())return;
     if(!batchId||!referenceMap.size){appendStatus("Prepare a batch package before importing.");return;}
     let incoming;
     try{
@@ -920,6 +944,7 @@ export function createV4BulkEvaluationController({
     }
     appendStatus(imported+" external suggestion(s) staged"+(skipped?" · "+skipped+" already staged, saved or changed":"")+". "+
       "Zero/pending scores remain flagged. Review the summary, then Save eligible drafts.");
+    if(imported){const exchange=el("gbV4BulkExchange");if(exchange)exchange.open=false;}
     render();if(imported)openStagedReview();
   }
   async function saveDrafts(){
@@ -927,7 +952,8 @@ export function createV4BulkEvaluationController({
     const eligible=saveable();
     if(!eligible.length){appendStatus("No eligible evaluations selected.");return;}
     if(!confirm("Save "+eligible.length+" evaluation(s) as drafts? Selected re-evaluations replace only the verified draft revision. Published grades remain protected; pending points must be completed before publication."))return;
-    await execute("Bulk save",async()=>{
+    saving=true;
+    try{await execute("Bulk save",async()=>{
       let saved=0,skipped=0;
       const savedIds=new Set();
       for(const item of eligible){
@@ -975,7 +1001,7 @@ export function createV4BulkEvaluationController({
           staged.delete(item.key);saveSelection.delete(item.key);
           verifiedEvidence.delete(item.key);evidenceNotes.delete(item.key);
           exceptions.delete(item.key);selection.delete(item.key);
-          savedIds.add(item.key);
+          savedIds.add(item.key);savedInBatch.add(item.key);
           saved++;
         }catch(error){
           if(session!==scopeGeneration)break;
@@ -1015,14 +1041,14 @@ export function createV4BulkEvaluationController({
         appendStatus(saved+" draft(s) saved; "+skipped+
           " failed or changed. Nothing was published.");
       }
-    });
+    });}finally{saving=false;render();}
   }
   btn("gbV4BulkRun").addEventListener("click",()=>void processBatch());
   btn("gbV4BulkExport").addEventListener("click",()=>void exportBatch());
-  btn("gbV4BulkImport").addEventListener("click",()=>void importBatch());
+  btn("gbV4BulkImport").addEventListener("click",()=>{const action=exchangeAction();if(action.disabled)return;if(action.action==="review")openStagedReview();else if(action.action==="import")void importBatch();});
+  btn("gbV4BulkImportRemaining").addEventListener("click",()=>void importBatch());
   btn("gbV4BulkSave").addEventListener("click",()=>void saveDrafts());
   btn("gbV4BulkReviewSave").addEventListener("click",()=>void saveDrafts());
-  btn("gbV4BulkReviewOpen").addEventListener("click",openStagedReview);
   btn("gbV4BulkReviewClose").addEventListener("click",closeStagedReview);
   reviewDialog.addEventListener("cancel",event=>{if(running||isBusy())event.preventDefault();});
   btn("gbV4BulkStop").addEventListener("click",()=>{
