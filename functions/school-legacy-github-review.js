@@ -119,7 +119,8 @@ function gradeSummary(grade,rubric,verifiedMaximum=null){
      grade.evaluationSource==="internal_ai"?"internal_ai":"teacher",
    revision:Number(grade.gradeVersion||1),
    version:Number(grade.evidenceRevision||0),
-   publishedAt:grade.publishedAt?.toMillis?.()||null};
+   publishedAt:grade.publishedAt?.toMillis?.()||null,
+   ...(typeof grade.recoveredContributionDigest==="string"?{recoveredContributionDigest:grade.recoveredContributionDigest}:{})};
 }
 function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,parseVerifiedLegacyRubric=parseLegacyRubric}){
  return async function review({ctx,input}){
@@ -246,7 +247,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        catch{unverifiedSkipped++;continue;}
        if(!inScope(evidence.studentId,row.data().section))continue;
        const current=await gradeRef(row.id).get();
-       if(!current.exists||current.data().published===true)continue;
+       if(!current.exists||current.data().published===true){if(!evidence.hasSubmission&&!current.exists)unverifiedSkipped++;continue;}
        const grade=current.data();
        const recoveredDigest=!evidence.hasSubmission&&grade.recoveredContributionDigest;
        if(!evidence.hasSubmission&&!recoveredDigest){unverifiedSkipped++;continue;}
@@ -332,6 +333,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
            gradeStatus:gradeException?null:grade?.published===true?"published":grade?"draft":null,
            reviewSuggested:!gradeException&&!!grade&&grade.published!==true,
            gradeRevision:gradeException||!grade?0:Number(grade.gradeVersion||1),
+           recoveredDraftPublishable:!gradeException&&row.recoveredContributionGradeable===true&&grade?.published===false&&typeof grade.recoveredContributionDigest==="string",
            awarded:gradeException||!grade?null:Number(grade.score),
            maxScore:gradeException||!grade?null:Number(grade.maxScore??(custody?total:null)),
            pending:gradeException||!grade?0:Number(grade.pending||0)});
@@ -403,7 +405,7 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        row.originalReceipts=list.slice(0,20);
        row.originalReceiptCount=list.length;
        if(!row.hasSubmission){
-         row.receiptOnly=true;row.status="historical_checkpoint_receipt";row.recoveredContributionGradeable=false;
+         row.receiptOnly=true;row.status="historical_checkpoint_receipt";row.recoveredContributionGradeable=false;row.recoveredDraftPublishable=false;
          const canonicalId=studentId+"_"+id;
          if(!modernIds.has(studentId)&&!row.evidenceId&&!row.gradeException&&
             (list.length===1||list[0].submittedAt!==list[1].submittedAt)&&
@@ -774,6 +776,8 @@ function createSchoolLegacyGithubReview({db,resolveUsers=null,parseLegacyRubric,
        deny("failed-precondition","Only a published original grade can be corrected.");
      if(before?.published===true&&!correcting)
        deny("failed-precondition","A published historical grade is protected from ordinary edits.");
+     if(before?.recoveredContributionDigest&&before.recoveredContributionDigest!==recoveredContributionDigest(latest,freshEvidence.data(),ctx.schoolId))
+       deny("failed-precondition","The original recovered approval no longer matches this grade. Reconcile before editing.");
      if(correcting){
        gradeSummary(before,rubric,custody?total:null);
        if(before.gradedSha&&String(before.gradedSha).toLowerCase()!==latest.checkpointSha||
