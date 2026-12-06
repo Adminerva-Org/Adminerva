@@ -570,8 +570,10 @@ function createSchoolAcademicsService({db}) {
    await db.runTransaction(async tx=>{
     await checkWriteAuthority(tx);
     const reads=[tx.get(sectionRef),tx.get(yearRef),tx.get(query)];
-    if(setting)reads.push(tx.get(schoolRoot.doc("memberships/"+teacherUid)));
+    if(setting)reads.push(tx.get(schoolRoot.doc("memberships/"+teacherUid)),
+     tx.get(db.collection("schools/"+ctx.schoolId+"/section_advisers").where("teacherUid","==",teacherUid).limit(201)));
     const records=await Promise.all(reads),section=records[0],year=records[1],assignments=records[2],teacherMember=setting?records[3]:null;
+    const teacherAdvisories=setting?records[4]:null;
     if(!section.exists||section.data().schoolId!==ctx.schoolId||section.data().status!=="active")
      deny("failed-precondition","Choose an active section in this school.");
     if(!year.exists||year.data().schoolId!==ctx.schoolId||year.data().status!=="active")
@@ -582,6 +584,19 @@ function createSchoolAcademicsService({db}) {
        teacherMember.data().status!=="active"||!Array.isArray(teacherMember.data().roles)||
        !teacherMember.data().roles.includes("teacher")))
      deny("permission-denied","The adviser must be an active teacher in this school.");
+    // One active advisory per teacher per school year. Check the canonical
+    // assignment collection inside the same transaction before any writes.
+    if(setting){
+     if(teacherAdvisories.size===201)
+      deny("resource-exhausted","This teacher's advisory history requires review before assignment.");
+     const conflicting=teacherAdvisories.docs.some(doc=>{
+      const row=doc.data();
+      return row.schoolId===ctx.schoolId&&row.yearId===yearId&&row.teacherUid===teacherUid&&
+       row.status==="active"&&row.sectionId!==sectionId;
+     });
+     if(conflicting)
+      deny("failed-precondition","This teacher already advises another section in this school year. End or transfer the existing advisory before assigning another.");
+    }
     const sameYear=assignments.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().yearId===yearId);
     const active=sameYear.find(doc=>doc.data().status==="active")||null,
      currentRevision=active?(Number(active.data().revision)||1):0;
