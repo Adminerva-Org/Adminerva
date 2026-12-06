@@ -385,3 +385,19 @@ test("weekly schedule changes remain school-admin-only, audited and revision gua
  assert.match(action,/attendance_weekly_schedule_saved/);
  assert.doesNotMatch(action,/attendance_days\//);
 });
+
+
+test("SF2 preparation flags verified consecutive absences without filling missing dates",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const prepare=new Function(ui.slice(ui.indexOf("function sf2Preparation("),ui.indexOf("function renderSf2Preparation("))+";return sf2Preparation;")();
+ const dates=Array.from({length:10},(_,i)=>"2026-12-"+String(i+1).padStart(2,"0"));
+ const days=[0,1,2,5,6,8].map(i=>({date:dates[i],dayType:"instruction",students:[{personId:"p",name:"Learner",status:"absent"}]}));
+ const month={month:"2026-12",dates,days,calendar:{[dates[4]]:"holiday"},expectations:Object.fromEntries(dates.map((d,i)=>[d,i===3?"not_expected":i===4?"closed":"expected"]))};
+ const result=prepare(month,dates[9]);
+ assert.equal(result.alerts.length,1);assert.equal(result.alerts[0].count,5);assert.equal(result.alerts[0].through,dates[6]);
+ assert.equal(result.totals.missing,2);assert.equal(result.monthEnded,false);
+ const missing={...month,days:days.filter(day=>day.date!==dates[2])};assert.deepEqual(prepare(missing,dates[9]).alerts,[]);
+ const unknown={...month,expectations:{...month.expectations,[dates[3]]:"unknown"}};assert.deepEqual(prepare(unknown,dates[9]).alerts,[]);
+ const excused={...month,days:days.map(day=>day.date===dates[1]?{...day,students:[{personId:"p",name:"Learner",status:"excused"}]}:day)};
+ assert.deepEqual(prepare(excused,dates[9]).alerts,[]);assert.equal(prepare(excused,dates[9]).totals.excused,1);
+});
