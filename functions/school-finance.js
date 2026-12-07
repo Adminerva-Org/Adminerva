@@ -5,6 +5,9 @@ const {createHash}=require("node:crypto");
 const {FieldValue,FieldPath,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const CURRENCY="PHP", MAX_AMOUNT=1000000000, MAX_BALANCE=1000000000000;
+const FINANCE_ROLES=["billing","cashier","approver","reconciler","auditor"];
+function responsibilities(member){return member?.roles?.includes("finance")&&Array.isArray(member.financeResponsibilities)?FINANCE_ROLES.filter(r=>member.financeResponsibilities.includes(r)):[];}
+function permissions(member){const roles=responsibilities(member),admin=member?.roles?.includes("school_admin")===true;return {manage:admin,account:admin||roles.some(r=>["billing","cashier","approver","auditor"].includes(r)),billing:roles.includes("billing"),cashier:roles.includes("cashier"),request:roles.some(r=>["billing","cashier"].includes(r)),approve:roles.includes("approver"),journal:admin||roles.some(r=>["reconciler","auditor"].includes(r)),queue:admin||roles.some(r=>["approver","auditor"].includes(r))};}
 function deny(code,message){throw new TenantAccessError(code,message);}
 function id(value,label="Identifier"){if(typeof value!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value))deny("invalid-argument",label+" is invalid.");return value;}
 function str(value,label,max=120){if(typeof value!=="string"||!value.trim()||value.trim().length>max||/[\x00-\x1f\x7f]/.test(value))deny("invalid-argument",label+" is required and must be valid.");return value.trim();}
@@ -12,7 +15,7 @@ function amount(value){if(!Number.isSafeInteger(value)||value<1||value>MAX_AMOUN
 function operation(value){if(typeof value!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value))deny("invalid-argument","A valid transaction request ID is required.");return value.toLowerCase();}
 function key(...parts){return createHash("sha256").update(JSON.stringify(parts)).digest("hex");}
 function scoped(doc,schoolId){return doc.exists&&doc.data().schoolId===schoolId;}
-function authority(school,member,schoolId){if(!scoped(member,schoolId)||member.data().status!=="active"||!Array.isArray(member.data().roles)||!member.data().roles.includes("school_admin")||!school.exists||!["active","pilot"].includes(school.data().state))deny("permission-denied","An active School Administrator membership is required.");}
+function authority(school,member,schoolId){if(!scoped(member,schoolId)||member.data().status!=="active"||!Array.isArray(member.data().roles)||!member.data().roles.some(r=>r==="school_admin"||r==="finance")||!school.exists||!["active","pilot"].includes(school.data().state))deny("permission-denied","An active School Administrator or Finance membership is required.");}
 function accountState(doc,schoolId,personId,yearId){
  if(!doc.exists)return {balanceMinor:0,revision:0};
  const row=doc.data();
@@ -37,12 +40,13 @@ function dayBounds(value,timeZone){
 function journalTotals(rows){const totals={chargesMinor:0,paymentsMinor:0,chargeCorrectionsMinor:0,paymentCorrectionsMinor:0,methods:{}};for(const row of rows){if(row.type==="post_charge")totals.chargesMinor+=row.amountMinor;else if(row.type==="record_payment"){totals.paymentsMinor+=row.amountMinor;totals.methods[row.method]=(totals.methods[row.method]||0)+row.amountMinor;}else if(row.originalType==="post_charge")totals.chargeCorrectionsMinor+=row.amountMinor;else if(row.originalType==="record_payment")totals.paymentCorrectionsMinor+=row.amountMinor;else deny("data-loss","Journal reversal classification is inconsistent.");}return totals;}
 function createSchoolFinanceService({db}){
  return async request=>{
-  const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["school_admin"]});
+  const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["school_admin","finance"]});
   if(ctx.platformOverride)deny("permission-denied","Platform role preview and assistance cannot access private finance records.");
   const schoolId=ctx.schoolId,root="schools/"+schoolId+"/",ref=path=>db.doc(root+path),col=path=>db.collection(root+path);
   const schoolRef=db.doc("platform_schools/"+schoolId),memberRef=ref("memberships/"+ctx.uid),platformRef=db.doc("platform_admins/"+ctx.uid);
   async function requireAuthority(read){const [school,member,platform]=await Promise.all([read(schoolRef),read(memberRef),read(platformRef)]);authority(school,member,schoolId);if(platform.exists&&platform.data().status==="active"&&platform.data().role==="platform_admin")deny("permission-denied","Platform authority cannot operate school finance.");return member.data();}
-  const atomic=fn=>db.runTransaction(async tx=>{const member=await requireAuthority(r=>tx.get(r));return fn(tx,member);});
+  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_finance_responsibilities:"manage"};
+  const atomic=fn=>db.runTransaction(async tx=>{const member=await requireAuthority(r=>tx.get(r));const capability=actionPermission[input.action];if(capability&&!permissions(member)[capability])deny("permission-denied","This financial responsibility is not assigned to your membership.");if(!member.roles.includes("school_admin"))await operator(tx,member);return fn(tx,member);});
   async function operator(tx,member){const personId=member.personId;if(typeof personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(personId))deny("permission-denied","Financial mutations require a verified staff person linked to this membership.");const person=await tx.get(ref("people/"+personId));if(!scoped(person,schoolId)||person.data().kind!=="staff"||person.data().status!=="active"||person.data().authUid!==ctx.uid||person.data().mergedIntoPersonId)deny("permission-denied","The linked financial operator identity requires review.");return personId;}
   function independent(a,personId){return Boolean(personId&&a.requestedByPersonId&&a.originalActorPersonId&&ctx.uid!==a.requestedByUid&&ctx.uid!==a.originalActorUid&&personId!==a.requestedByPersonId&&personId!==a.originalActorPersonId);}
   function checkedPerson(doc,write=false){
@@ -53,10 +57,36 @@ function createSchoolFinanceService({db}){
   function checkedYear(doc,active=false){if(!scoped(doc,schoolId)||(active&&doc.data().status!=="active"))deny("failed-precondition","Select a valid "+(active?"active ":"")+"academic year.");return {yearId:doc.id,name:doc.data().name||doc.id,status:doc.data().status};}
   async function schoolTimezone(tx){const profile=await tx.get(ref("configuration/profile"));if(!scoped(profile,schoolId)||typeof profile.data().timezone!=="string"||!profile.data().timezone) return null;localDate(profile.data().timezone);return profile.data().timezone;}
   if(input.action==="setup")return atomic(async (tx,member)=>{
-   let canPost=false;try{await operator(tx,member);canPost=true;}catch(error){if(error.code!=="permission-denied")throw error;}
+   let linked=false;try{await operator(tx,member);linked=true;}catch(error){if(error.code!=="permission-denied")throw error;}
+   const capabilities=permissions(member);for(const name of ["manage","billing","cashier","request","approve"])capabilities[name]=capabilities[name]&&linked;const canPost=capabilities.billing||capabilities.cashier||capabilities.request||capabilities.approve;
    const timezone=await schoolTimezone(tx),years=await tx.get(col("academic_years").limit(101));if(years.size>100)deny("resource-exhausted","Academic year list exceeds the supported limit.");
-   return {schoolId,currency:CURRENCY,canPost,timezone,postingDate:timezone?localDate(timezone):null,years:years.docs.filter(d=>scoped(d,schoolId)).map(d=>checkedYear(d))};
+   return {schoolId,currency:CURRENCY,canPost,capabilities,responsibilities:responsibilities(member),timezone,postingDate:timezone?localDate(timezone):null,years:years.docs.filter(d=>scoped(d,schoolId)).map(d=>checkedYear(d))};
   });
+  if(input.action==="find_finance_staff"||input.action==="set_finance_responsibilities"){
+   const personId=id(input.staffPersonId,"Staff person ID");
+   return atomic(async (tx,member)=>{
+    const actorPersonId=await operator(tx,member),person=await tx.get(ref("people/"+personId));
+    if(!scoped(person,schoolId)||person.data().kind!=="staff"||person.data().status!=="active"||person.data().mergedIntoPersonId||!person.data().authUid)deny("not-found","Select an active, linked staff person in this school.");
+    const targetUid=id(person.data().authUid,"Staff login"),targetRef=ref("memberships/"+targetUid),indexRef=db.doc("platform_users/"+targetUid+"/memberships/"+schoolId);
+    const [target,platform]=await Promise.all([tx.get(targetRef),tx.get(db.doc("platform_admins/"+targetUid))]);
+    if(!scoped(target,schoolId)||target.data().status!=="active"||target.data().personId!==personId||!Array.isArray(target.data().roles)||target.data().roles.includes("student")||!target.data().roles.some(r=>["school_admin","teacher","registrar","finance"].includes(r)))deny("failed-precondition","An active matching staff membership is required. Use People & Access first.");
+    if(platform.exists&&platform.data().status==="active"&&platform.data().role==="platform_admin")deny("permission-denied","Platform administrator accounts cannot receive school finance responsibilities.");
+    const prior=target.data(),revision=Number(prior.revision)||1,previous=responsibilities(prior);
+    if(input.action==="find_finance_staff")return {schoolId,staff:{personId,name:person.data().displayName||"Staff member",revision,responsibilities:previous,self:targetUid===ctx.uid||personId===actorPersonId}};
+    if(targetUid===ctx.uid||personId===actorPersonId)deny("permission-denied","Another School Administrator must assign or change your own finance responsibilities.");
+    if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==revision)deny("failed-precondition","Staff membership changed. Reload before assigning responsibilities.");
+    if(!Array.isArray(input.responsibilities)||input.responsibilities.length>FINANCE_ROLES.length||new Set(input.responsibilities).size!==input.responsibilities.length||input.responsibilities.some(r=>!FINANCE_ROLES.includes(r)))deny("invalid-argument","Select valid finance responsibilities.");
+    const next=FINANCE_ROLES.filter(r=>input.responsibilities.includes(r)),reason=str(input.reason,"Authorization reason",300);
+    if(JSON.stringify(previous)===JSON.stringify(next))return {schoolId,staff:{personId,name:person.data().displayName||"Staff member",revision,responsibilities:next,self:false},unchanged:true};
+    const roles=prior.roles.filter(r=>r!=="finance");if(next.length)roles.push("finance");
+    if(!roles.length)deny("failed-precondition","Suspend a finance-only membership through the canonical access lifecycle.");
+    const now=FieldValue.serverTimestamp(),newRevision=revision+1;
+    tx.update(targetRef,{roles,financeResponsibilities:next,revision:newRevision,updatedAt:now,updatedByUid:ctx.uid});
+    tx.set(indexRef,{schoolId,status:"active",roles,revision:newRevision,updatedAt:now},{merge:true});
+    tx.create(col("directory_audit").doc(),{schoolId,actorUid:ctx.uid,actorPersonId,targetUid,personId,action:"finance_responsibilities_changed",before:previous,after:next,reason,revision:newRevision,createdAt:now});
+    return {schoolId,staff:{personId,name:person.data().displayName||"Staff member",revision:newRevision,responsibilities:next,self:false}};
+   });
+  }
   if(input.action==="find_student")return atomic(async tx=>{
    const number=str(input.studentNumber,"Student number",80),snapshot=await tx.get(col("people").where("studentNumber","==",number).limit(11));
    if(snapshot.size>10)deny("failed-precondition","Student number requires Registrar review.");
@@ -94,7 +124,7 @@ function createSchoolFinanceService({db}){
    let q=col("finance_reversal_requests").where("status","==","pending").orderBy(FieldPath.documentId());
    if(input.cursor!==undefined)q=q.startAfter(operation(input.cursor));
    const snap=await tx.get(q.limit(51));
-   const requests=snap.docs.slice(0,50).map(d=>{const row=d.data();if(!scoped(d,schoolId)||row.status!=="pending"||row.accountId!==key(row.personId,row.yearId))deny("data-loss","Reversal request scope mismatch.");return {approvalId:d.id,personId:row.personId,yearId:row.yearId,studentName:row.studentName,studentNumber:row.studentNumber,entryId:row.entryId,originalSequence:row.originalSequence,amountMinor:row.amountMinor,originalType:row.originalType,reason:row.reason,requestedAt:row.requestedAt?.toMillis?.()||null,canReview:independent(row,reviewerPersonId)};});
+   const requests=snap.docs.slice(0,50).map(d=>{const row=d.data();if(!scoped(d,schoolId)||row.status!=="pending"||row.accountId!==key(row.personId,row.yearId))deny("data-loss","Reversal request scope mismatch.");return {approvalId:d.id,personId:row.personId,yearId:row.yearId,studentName:row.studentName,studentNumber:row.studentNumber,entryId:row.entryId,originalSequence:row.originalSequence,amountMinor:row.amountMinor,originalType:row.originalType,reason:row.reason,requestedAt:row.requestedAt?.toMillis?.()||null,canReview:permissions(member).approve&&independent(row,reviewerPersonId)};});
    return {schoolId,requests,nextCursor:snap.size>50?requests[requests.length-1].approvalId:null};
   });
   const yearId=id(input.yearId,"Academic year");
@@ -219,4 +249,4 @@ function createSchoolFinanceService({db}){
   });
  };
 }
-module.exports={createSchoolFinanceService,amount,nextBalance,accountState,authority,operation,dayBounds,journalTotals};
+module.exports={createSchoolFinanceService,amount,nextBalance,accountState,authority,operation,dayBounds,journalTotals,permissions};
