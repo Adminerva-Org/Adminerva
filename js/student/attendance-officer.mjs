@@ -16,7 +16,7 @@ async function call(action,details={}){
 }
 function controls(){
  el("officerUndo").disabled=busy||!context||!undo.length;el("officerSubmit").disabled=busy||!context||!rows.size||context.submitted&&!dirty;
- el("officerReload").disabled=busy;el("officerRetry").disabled=busy;for(const button of el("officerRows").querySelectorAll("button"))button.disabled=busy;
+ el("officerReload").disabled=busy;el("officerRetry").disabled=busy;el("officerRetry").hidden=Boolean(context);for(const button of el("officerRows").querySelectorAll("button"))button.disabled=busy;
  const counts={present:0,absent:0,late:0,excused:0};for(const row of rows.values())counts[row.status]++;
  el("officerSummary").textContent=Object.entries(counts).map(([key,count])=>labels[key]+" "+count).join(" · ")+(dirty?" · Unsaved":"");
 }
@@ -63,20 +63,23 @@ async function load({force=false}={}){
 }
 async function submit(){
  if(busy||!context||!rows.size||context.submitted&&!dirty)return;
- if(!confirm("Submit today's attendance draft? Unmarked exceptions are recorded as present in the draft."))return;
  const snapshot=context;busy=true;controls();status("Submitting draft…");
  try{
   const result=await call("officer_submit",{date:snapshot.date,expectedRevision:snapshot.revision,entries:[...rows].map(([personId,row])=>({personId,status:row.status}))});
   if(result.date!==snapshot.date||result.sectionId!==snapshot.sectionId||result.yearId!==snapshot.yearId||result.revision!==snapshot.revision+1)throw Error("Submission response could not be verified.");
   dirty=false;undo=[];context={...snapshot,revision:result.revision,submitted:true};status("Draft submitted. Awaiting adviser confirmation.");
- }catch(error){clear();status((error?.message||"Submission could not be confirmed.")+" Check access again to load the latest record.");}
+ }catch(error){
+  const code=String(error?.code||"").split("/").pop();
+  if(["unavailable","deadline-exceeded","internal","unknown","cancelled"].includes(code)||!code){status("Submission could not be confirmed. Your marks are still here. Retry Submit; if the draft changed, reload.");}
+  else{clear();status((error?.message||"Submission could not be confirmed.")+" Check access again to load the latest record.");}
+ }
  finally{busy=false;controls();}
 }
 el("officerSearch").addEventListener("input",render);
 el("officerUndo").addEventListener("click",()=>{if(busy||!undo.length)return;const previous=undo.pop();rows.get(previous.id).status=previous.status;dirty=true;render();});
 el("officerSubmit").addEventListener("click",()=>void submit());
 el("officerReload").addEventListener("click",()=>void load());
-el("officerRetry").addEventListener("click",()=>void picker.load());
+el("officerRetry").addEventListener("click",()=>{if(picker.scope.current)void load();else void picker.load();});
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 window.addEventListener("pageshow",e=>{if(e.persisted){clear();void picker.load();}});
 document.addEventListener("visibilitychange",async()=>{
