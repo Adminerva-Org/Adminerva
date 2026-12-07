@@ -73,11 +73,11 @@ async function handlePlanningReview({db,request,FieldValue}){
    offeringId=checkedId(input.offeringId,"class offering"),id=reviewId(resourceId,revision),
    ref=reviews.doc(id),resourceRef=db.doc(prefix+"teaching_resources/"+resourceId),
    offeringRef=db.doc(prefix+"course_offerings/"+offeringId),
-   assignmentQuery=db.collection(prefix+"staff_assignments").where("teacherUid","==",ctx.uid).where("offeringId","==",offeringId);
+   assignmentRef=db.doc(prefix+"staff_assignments/"+createHash("sha256").update(JSON.stringify([ctx.uid,offeringId])).digest("hex"));
   return db.runTransaction(async tx=>{
    await authorize(tx);
    const [previous,resource,offering,assignments]=await Promise.all([
-    tx.get(ref),tx.get(resourceRef),tx.get(offeringRef),tx.get(assignmentQuery)]);
+    tx.get(ref),tx.get(resourceRef),tx.get(offeringRef),tx.get(assignmentRef)]);
    if(previous.exists){
     const p=previous.data();
     if(p.schoolId===ctx.schoolId&&p.ownerUid===ctx.uid&&p.resourceId===resourceId&&p.offeringId===offeringId&&p.revision===revision)
@@ -85,7 +85,7 @@ async function handlePlanningReview({db,request,FieldValue}){
     deny("failed-precondition","This lesson revision already has a different review submission.");
    }
    const data=resource.data(),course=offering.data();
-   validateSubmission(data,course,assignments.docs.map(d=>d.data()),ctx,offeringId,revision);
+   validateSubmission(data,course,assignments.exists?[assignments.data()]:[],ctx,offeringId,revision);
    const now=FieldValue.serverTimestamp();
    tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,resourceId,revision,offeringId,
     subjectId:course.subjectId,yearId:course.yearId,termId:course.termId,sectionId:course.sectionId||null,
