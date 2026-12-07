@@ -15,7 +15,7 @@ function evidencePanel(host,api,current){
   }catch(e){if(current())area.textContent=e.message;}finally{trigger.disabled=false;}
  });host.append(trigger,area);
 }
-export function mountAssessmentAlignment({host,call,isCurrent,taskId,scope="teacher"}){
+export function mountAssessmentAlignment({host,call,isCurrent,taskId,scope="teacher",readOnly=false}){
  let alive=true,run=0,busy=false,dirty=false,model=null;
  const current=()=>alive&&isCurrent()&&host.isConnected,api=(action,fields={})=>call(action,{scope,taskId,...fields}),status=n("p","","text-sm"),body=n("div","","space-y-3");
  status.setAttribute("role","status");const refresh=btn("Refresh alignment",()=>{if(!busy&&(!dirty||confirm("Discard unsaved mappings?")))void load();});
@@ -29,7 +29,7 @@ export function mountAssessmentAlignment({host,call,isCurrent,taskId,scope="teac
   if(!current())return;body.replaceChildren();
   status.textContent=model.title+" · frozen blueprint revision "+(model.blueprintRevision||"unavailable")+" · alignment r"+(model.alignment?.revision||0);
   if(!model.publication){body.append(n("p","No published curriculum exists for the assigned class. Publish its official curriculum first.","text-sm"));return;}
-  const p=model.publication,old=model.alignment,edit=model.canEdit;
+  const p=model.publication,old=model.alignment,edit=model.canEdit&&!readOnly;
   body.append(n("p",p.content.title+" · curriculum v"+p.version+(p.version===model.publishedVersion?" (current)":" (older version)"),"font-semibold text-sm"),n("p","Link only the competency actually measured by each rubric criterion. Leave general or unrelated criteria unmapped. This does not change the rubric, student tasks or scores.","text-sm"));
   if(model.stale)body.append(n("p","The frozen rubric/content fingerprint changed. Existing links are not used for evidence until reconciled.","text-sm font-semibold"));
   if(old?.retrospective)body.append(n("p","Existing mapping is a retrospective curriculum annotation.","text-xs"));
@@ -70,7 +70,7 @@ export function mountAssessmentAlignment({host,call,isCurrent,taskId,scope="teac
  }
  void load();return {dispose:()=>{alive=false;++run;host.replaceChildren();},hasUnsaved:()=>dirty||busy};
 }
-export function mountClassAssessmentAlignment({host,call,isCurrent,offeringId,scope}){
+export function mountClassAssessmentAlignment({host,call,isCurrent,offeringId,scope,readOnly=false}){
  let alive=true,run=0,selected=null;
  const current=()=>alive&&isCurrent()&&host.isConnected,api=(action,fields={})=>call(action,{scope,offeringId,...fields}),status=n("p","","text-sm"),list=n("div","","space-y-2");
  status.setAttribute("role","status");const load=btn("Load class assessment links",async()=>{
@@ -79,7 +79,7 @@ export function mountClassAssessmentAlignment({host,call,isCurrent,offeringId,sc
    if(data.limited){status.textContent="Class assessment volume exceeds the report limit.";return;}
    status.textContent=data.assessments.length+" school assessments · "+data.assessments.filter(t=>t.mappedCriteria>0).length+" linked";
    for(const task of data.assessments){const card=n("article","","border rounded-lg p-3 space-y-2"),area=n("div","","space-y-2");card.append(n("h5",task.title,"font-semibold text-sm break-words"),n("p",task.mappedCriteria+" mapped criteria"+(task.version?" · curriculum v"+task.version+(task.currentVersion?"":" (older)"):""),"text-xs"),btn("Inspect alignment",()=>{
-    if(selected?.hasUnsaved()&&!confirm("Discard unsaved mapping changes?"))return;selected?.dispose();selected=mountAssessmentAlignment({host:area,call,isCurrent:current,taskId:task.taskId,scope});
+    if(selected?.hasUnsaved()&&!confirm("Discard unsaved mapping changes?"))return;selected?.dispose();selected=mountAssessmentAlignment({host:area,call,isCurrent:current,taskId:task.taskId,scope,readOnly});
    }),area);list.append(card);}
   }catch(e){if(current()&&turn===run)status.textContent=e.message;}finally{load.disabled=false;}
  });host.append(load,status,list);return ()=>{alive=false;++run;selected?.dispose();host.replaceChildren();};
