@@ -36,12 +36,35 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   await Promise.all([write("platform_schools/"+school,{state:"active"}),write("platform_schools/"+other,{state:"active"}),write(root+"memberships/"+uid,{schoolId:school,status:"active",roles:["school_admin"]}),write(root+"memberships/teacher",{schoolId:school,status:"active",roles:["teacher"]}),write(root+"memberships/registrar",{schoolId:school,status:"active",roles:["registrar"]}),write(root+"memberships/student",{schoolId:school,status:"active",roles:["student"]}),write("platform_admins/platform-test",{status:"active",role:"platform_admin"}),write(root+"academic_years/year",{schoolId:school,status:"active",name:"2026–2027"}),write(root2+"people/foreign",{schoolId:other,kind:"student",status:"active",studentNumber:"999"}),...["alice","bob","unregistered"].map(p=>write(root+"people/"+p,{schoolId:school,kind:"student",status:"active",displayName:p,studentNumber:p})),...["alice","bob"].map(p=>write(root+"student_registrations/"+p,{schoolId:school,personId:p,yearId:"year",status:"active"}))]);
   const reviewer="reviewer-"+suffix,third="third-"+suffix;
   await Promise.all([
-   ...[uid,reviewer,third].flatMap(actor=>[write(root+"memberships/"+actor,{schoolId:school,status:"active",roles:["school_admin"],personId:"person-"+actor}),write(root+"people/person-"+actor,{schoolId:school,kind:"staff",status:"active",authUid:actor,displayName:actor})]),
+   ...[uid,reviewer,third].flatMap(actor=>[write(root+"memberships/"+actor,{schoolId:school,status:"active",roles:["school_admin","finance"],financeResponsibilities:["billing","cashier","approver","reconciler","auditor"],personId:"person-"+actor}),write(root+"people/person-"+actor,{schoolId:school,kind:"staff",status:"active",authUid:actor,displayName:actor})]),
    write(root+"memberships/unlinked",{schoolId:school,status:"active",roles:["school_admin"]}),
    write(root+"configuration/profile",{schoolId:school,timezone:"Asia/Manila"})
   ]);
   assert.equal((await call("setup",{},"unlinked")).canPost,false);
   assert.equal((await call("setup")).canPost,true);
+  const cashier="cashier-"+suffix,oversight="oversight-"+suffix;
+  await Promise.all([
+   write(root+"memberships/"+cashier,{schoolId:school,status:"active",roles:["registrar"],personId:"person-"+cashier,revision:1}),
+   write(root+"people/person-"+cashier,{schoolId:school,kind:"staff",status:"active",authUid:cashier,displayName:"Cashier"}),
+   write(root+"memberships/"+oversight,{schoolId:school,status:"active",roles:["school_admin"],personId:"person-"+oversight,revision:1}),
+   write(root+"people/person-"+oversight,{schoolId:school,kind:"staff",status:"active",authUid:oversight,displayName:"Oversight"})
+  ]);
+  assert.equal((await call("setup",{},oversight)).canPost,false);
+  await assert.rejects(call("create_fee",{yearId:"year",code:"OVERSIGHT",name:"Unauthorized",amountMinor:100},oversight),{code:"permission-denied"});
+  const staff=await call("find_finance_staff",{staffPersonId:"person-"+cashier});
+  assert.deepEqual(staff.staff.responsibilities,[]);
+  const grant={staffPersonId:staff.staff.personId,expectedRevision:1,responsibilities:["cashier"],reason:"Assigned to cashier desk"};
+  await assert.rejects(call("set_finance_responsibilities",{...grant,staffPersonId:"person-"+uid}),{code:"permission-denied"});
+  await call("set_finance_responsibilities",grant);
+  assert.equal((await call("setup",{},cashier)).capabilities.cashier,true);
+  assert.equal((await call("setup",{},cashier)).capabilities.billing,false);
+  await assert.rejects(call("create_fee",{yearId:"year",code:"CASHIER",name:"Unauthorized",amountMinor:100},cashier),{code:"permission-denied"});
+  await assert.rejects(call("daily_journal",{date:"2026-12-07"},cashier),{code:"permission-denied"});
+  await assert.rejects(call("set_finance_responsibilities",{...grant,responsibilities:["approver"]},cashier),{code:"permission-denied"});
+  await assert.rejects(call("set_finance_responsibilities",grant),{code:"failed-precondition"});
+  await call("set_finance_responsibilities",{...grant,expectedRevision:2,responsibilities:[],reason:"End cashier appointment"});
+  await assert.rejects(call("setup",{},cashier),{code:"permission-denied"});
+  assert.deepEqual((await db.doc(root+"memberships/"+cashier).get()).data().roles,["registrar"]);
   await assert.rejects(call("create_fee",{yearId:"year",code:"UNLINKED",name:"Unauthorized",amountMinor:100},"unlinked"),{code:"permission-denied"});
   for(const actor of ["teacher","registrar","student","platform-test","outsider"])await assert.rejects(call("setup",{},actor),{code:"permission-denied"});
   await assert.rejects(call("setup",{},uid,other),{code:"permission-denied"});
