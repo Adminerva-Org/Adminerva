@@ -5,7 +5,7 @@ const {mapKey}=require("./school-curriculum-alignment.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {authorizeCoordinator,scopeKey}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
-const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage"]);
+const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
 function text(value,max,label,required=false){
@@ -49,8 +49,8 @@ async function handleCurriculum({db,request,FieldValue}){
    for(const doc of candidates){
     const row=doc.data(),section=await tx.get(db.doc(prefix+"sections/"+id(row.sectionId))),program=await tx.get(db.doc(prefix+"academic_programs/"+id(row.programId)));
     if(!active(section,ctx.schoolId)||!active(program,ctx.schoolId)||section.data().programId!==row.programId||!section.data().gradeLevel)continue;
-    const gradeLevel=section.data().gradeLevel,key=JSON.stringify([row.programId,gradeLevel]);if(seen.has(key))continue;seen.add(key);
-    rows.push({offeringId:doc.id,programName:String(program.data().name||row.programId),gradeLevel});
+    const gradeLevel=section.data().gradeLevel,key=JSON.stringify([row.programId,gradeLevel]);if(!input.includeSections&&seen.has(key))continue;seen.add(key);
+    rows.push({offeringId:doc.id,programName:String(program.data().name||row.programId),gradeLevel,...(input.includeSections===true?{sectionName:String(section.data().name||row.sectionId)}:{})});
    }
    return {options:rows};
   });
@@ -74,6 +74,14 @@ async function handleCurriculum({db,request,FieldValue}){
   const mapId=mapKey(scope),ref=db.doc(prefix+"curriculum_maps/"+mapId),doc=await tx.get(ref),data=doc.data(),publishedVersion=data?.publishedVersion||0;
   if(data&&(data.schoolId!==ctx.schoolId||mapKey(data.scope)!==mapId))deny("failed-precondition","Curriculum scope is inconsistent.");
   const identity={mapId,scope,schoolId:ctx.schoolId,subjectName:String(subject.data().name||scope.subjectId),programName:String(program.data().name||scope.programId),yearName:String(year.data().name||scope.yearId),termName:String(term.data().name||scope.termId)};
+  if(action==="get_curriculum_delivery_coverage"){
+   if(!publishedVersion)return {mapId,publishedVersion:0,reported:null};
+   const snapshot=await tx.get(ref.collection("versions").doc(String(publishedVersion))),publication=snapshot.data();
+   if(!publication||publication.schoolId!==ctx.schoolId||publication.mapId!==mapId||publication.version!==publishedVersion)deny("failed-precondition","Published curriculum version is missing.");
+   const records=await tx.get(db.collection(prefix+"instructional_delivery").where("offeringId","==",offeringId).select("schoolId","offeringId","status","alignment","delivered").limit(1001));
+   if(records.size>1000)return {mapId,publishedVersion,reported:null,limited:true};
+   return {mapId,publishedVersion,reported:deliveryCoverage(publication,records.docs.map(d=>d.data()),{schoolId:ctx.schoolId,offeringId})};
+  }
   if(action==="get_curriculum_planning_coverage"){
    if(!publishedVersion)return {mapId,publishedVersion:0,planned:null};
    const snapshot=await tx.get(ref.collection("versions").doc(String(publishedVersion))),publication=snapshot.data();
@@ -137,4 +145,15 @@ function planningCoverage(publication,reviews,{schoolId,offeringId=null,ownerUid
  }
  return {totalOccurrences:allowed.size,approvedOccurrences:approved.size,pendingOccurrences:[...pending].filter(k=>!approved.has(k)).length,representedClasses:classes.size,olderVersionSubmissions:oldVersions};
 }
-module.exports={ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage};
+function deliveryCoverage(publication,records,{schoolId,offeringId}){
+ const allowed=new Set((publication.content.units||[]).flatMap(u=>u.competencies.map(c=>JSON.stringify([u.unitId,c.code])))),covered=new Set();let olderVersionMeetings=0,unmappedMeetings=0,conductedMeetings=0;
+ for(const row of records){
+  if(row.schoolId!==schoolId||row.offeringId!==offeringId||!["conducted","partial"].includes(row.status))continue;
+  conductedMeetings++;
+  if(!row.alignment||row.alignment.mapId!==publication.mapId){unmappedMeetings++;continue;}
+  if(row.alignment.version!==publication.version){olderVersionMeetings++;continue;}
+  for(const item of row.delivered||[]){const key=JSON.stringify([item.unitId,item.code]);if(allowed.has(key))covered.add(key);}
+ }
+ return {totalOccurrences:allowed.size,reportedOccurrences:covered.size,conductedMeetings,olderVersionMeetings,unmappedMeetings};
+}
+module.exports={ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage,deliveryCoverage};

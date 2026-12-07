@@ -1,3 +1,4 @@
+import {mountDeliveryChooser} from "../lesson-review/instruction-delivery.mjs?v=20261207-2";
 import {mountCurriculumChooser} from "../lesson-review/curriculum-map.mjs?v=20261207-3";
 import {mountCoordinatorAppointments} from "./coordinator-appointments.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
@@ -5,13 +6,15 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createLessonReviewQueue} from "../lesson-review/lesson-review-queue.mjs?v=20261207-3";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
 const panel=document.getElementById("academicLessonReview"),host=document.getElementById("academicLessonReviewQueue");
-let scope=null,dispose=null,disposeAppointments=null,curriculum=null,curriculumRun=0;
+let scope=null,dispose=null,disposeAppointments=null,curriculum=null,curriculumRun=0,delivery=null,deliveryRun=0;
+const deliveryPanel=document.getElementById("academicInstructionDelivery");
+function clearDelivery(){++deliveryRun;delivery?.();delivery=null;deliveryPanel?.querySelector("[data-delivery-host]")?.replaceChildren();}
 const curriculumPanel=document.getElementById("academicCurriculumMaps"),academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 export function academicCurriculumUnsaved(){return Boolean(curriculum?.hasUnsaved());}
 function clearCurriculum(){++curriculumRun;curriculum?.dispose();curriculum=null;curriculumPanel?.querySelector("[data-curriculum-host]")?.replaceChildren();}
 const appointments=document.getElementById("academicCoordinatorAppointments");
 export function clearAcademicLessonReview(){
- clearCurriculum();dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;scope=null;
+ clearDelivery();clearCurriculum();dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;scope=null;
  if(panel){panel.hidden=true;panel.open=false;}
  host?.replaceChildren();
 }
@@ -43,6 +46,12 @@ function openQueue(){
  }
  if(curriculumPanel)curriculumPanel.ontoggle=()=>{if(curriculumPanel.open)void openCurriculum();};
  void openCurriculum();
+ async function openDelivery(){
+  if(!deliveryPanel?.open||delivery||!current())return;
+  const run=++deliveryRun,area=deliveryPanel.querySelector("[data-delivery-host]");area.textContent="Loading classes…";
+  try{const response=await academics({schoolId:lease.schoolId,action:"planning_options"});if(!current()||run!==deliveryRun)return;delivery=mountDeliveryChooser({host:area,call,isCurrent:current,scope:"school",options:(response.data.offerings||[]).map(r=>({offeringId:r.offeringId,label:[r.subjectName,r.sectionName,r.termName,r.yearName].join(" · ")})).sort((a,b)=>a.label.localeCompare(b.label))});}catch(e){if(current()&&run===deliveryRun)area.textContent=e.message;}
+ }
+ if(deliveryPanel)deliveryPanel.ontoggle=()=>{if(deliveryPanel.open)void openDelivery();};void openDelivery();
  if(appointments?.open&&!disposeAppointments)disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call,isCurrent:current,schoolId:lease.schoolId});
  if(appointments)appointments.ontoggle=()=>{if(appointments.open&&!disposeAppointments&&current())disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call,isCurrent:current,schoolId:lease.schoolId});else if(!appointments.open){disposeAppointments?.();disposeAppointments=null;}};
 }
@@ -53,4 +62,4 @@ export function setAcademicLessonReview(nextScope){
  if(location.hash==="#academicLessonReview")panel.open=true;
  openQueue();
 }
-panel?.addEventListener("toggle",()=>{if(panel.open)openQueue();else{dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;}});
+panel?.addEventListener("toggle",()=>{if(panel.open)openQueue();else{clearDelivery();dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;}});

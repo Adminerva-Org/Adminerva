@@ -1,4 +1,5 @@
-import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261207-3";
+import {mountDeliveryLedger} from "./instruction-delivery.mjs?v=20261207-2";
+import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261207-4";
 import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-3";
 import {mountAlignmentEditor} from "./curriculum-alignment.mjs?v=20261207-2";
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-2";
@@ -13,10 +14,19 @@ import {isLegacyScheduleYear,legacyScheduleNotice} from "./legacy-schedule-compa
 const field=id=>document.getElementById(id);
 const academicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const requestedOfferingId=String(new URL(location.href).searchParams.get("offeringId")||"");
-let officialMap=null;
+let officialMap=null,delivery=null;
+const deliveryPanel=field("plannerClassDelivery"),deliveryHost=deliveryPanel?.querySelector("[data-delivery-host]");
+function showDelivery(){
+ delivery?.();delivery=null;if(!deliveryPanel||!deliveryHost)return;
+ const scope=picker?.scope,offeringId=window.currentPlannerOfferingId;deliveryPanel.hidden=!(scope?.current&&offeringId);if(deliveryPanel.hidden||!deliveryPanel.open)return;
+ const lease=scope.lease(),current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
+ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
+ delivery=mountDeliveryLedger({host:deliveryHost,offeringId,isCurrent:current,call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
+}
+deliveryPanel?.addEventListener("toggle",()=>{if(deliveryPanel.open)showDelivery();});
 const mapPanel=field("plannerOfficialCurriculum"),mapHost=mapPanel?.querySelector("[data-curriculum-host]");
 function showOfficialMap(){
- officialMap?.dispose();officialMap=null;
+ showDelivery();officialMap?.dispose();officialMap=null;
  if(!mapPanel||!mapHost)return;
  const scope=picker?.scope,offeringId=window.currentPlannerOfferingId;
  const clear=field("plannerAlignmentClear"),alignment=window.currentCurriculumAlignment;

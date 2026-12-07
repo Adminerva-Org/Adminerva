@@ -30,7 +30,9 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
  const current=()=>alive&&isCurrent(),api=(action,fields={})=>call(action,{scope,offeringId,...fields}),status=n("p","","text-sm"),list=n("div","","space-y-2");
  status.setAttribute("role","status");
  const refresh=button("Refresh delivery records",()=>load(true)),more=button("Load more records",()=>load(false));more.hidden=true;
- host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),refresh,status,list,more);
+ const coverage=n("p","","text-sm whitespace-pre-wrap");coverage.setAttribute("role","status");
+ const check=button("Check reported curriculum delivery",async()=>{check.disabled=true;coverage.textContent="Loading class-specific reported coverage…";try{const result=await api("get_curriculum_delivery_coverage");if(!current()||!coverage.isConnected)return;if(result.limited){coverage.textContent="Record volume exceeds the current reporting limit; no incomplete counts are shown.";return;}const c=result.reported;coverage.textContent=c?c.reportedOccurrences+" of "+c.totalOccurrences+" current-version competency occurrences explicitly reported covered · "+c.conductedMeetings+" conducted/partial meeting(s) · "+c.olderVersionMeetings+" older-version and "+c.unmappedMeetings+" unaligned meeting(s). Teacher attestation only, not independent verification or mastery.":"No official published curriculum for this class.";}catch(e){if(current())coverage.textContent=e.message;}finally{check.disabled=false;}});
+ host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),check,coverage,refresh,status,list,more);
  async function load(reset){
   const run=++serial;refresh.disabled=true;more.disabled=true;
   try{const page=await api("list_delivery",{cursor:reset?null:cursor});if(!current()||run!==serial)return;
@@ -40,6 +42,14 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
   }catch(e){if(current()&&run===serial)status.textContent=e.message;}finally{if(current()&&run===serial){refresh.disabled=false;more.disabled=false;}}
  }
  void load(true);return ()=>{alive=false;++serial;host.replaceChildren();};
+}
+export function mountDeliveryChooser({host,call,isCurrent,scope,options}){
+ let active=true,dispose=null;const select=n("select","","w-full border rounded-lg min-h-11"),area=n("div","","space-y-3");
+ select.setAttribute("aria-label","Class for instructional delivery");select.add(new Option("Choose class",""));
+ for(const item of options)select.add(new Option(item.label,item.offeringId));
+ select.onchange=()=>{dispose?.();dispose=null;area.replaceChildren();if(select.value)dispose=mountDeliveryLedger({host:area,call,isCurrent:()=>active&&isCurrent(),scope,offeringId:select.value});};
+ host.replaceChildren(select,area);if(options.length===1){select.value=options[0].offeringId;select.onchange();}if(!options.length)area.textContent="No active eligible classes.";
+ return ()=>{active=false;dispose?.();host.replaceChildren();};
 }
 export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId,lessonRevision,plan,uid,initialDate=null,initialTime=null,onOpenOriginal=null}){
  let alive=true,run=0,day=null,busy=false,chosen=null;
