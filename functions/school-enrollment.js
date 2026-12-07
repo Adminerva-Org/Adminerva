@@ -348,7 +348,7 @@ function registrationMovementReview(history,review,registrationId,throughDate){
         relatedRegistrationId=opening?event.previousRegistrationId:event.registrationId;
         const other=byId.get(relatedRegistrationId);
         if(!other||other.registrationId===registrationId||lifecycle.get(relatedRegistrationId)?.state!=="audit_consistent"||
-           (opening?row.previousRegistrationId!==relatedRegistrationId:row.replacedByRegistrationId!==relatedRegistrationId))return unresolved;
+           (opening?row.previousRegistrationId!==relatedRegistrationId||other.replacedByRegistrationId!==registrationId:row.replacedByRegistrationId!==relatedRegistrationId||other.previousRegistrationId!==registrationId))return unresolved;
         type=opening?"section_change_in":"section_change_out";
       }else if(event.action==="student_registration_progressed"){
         if(!["promotion","retention","graduation"].includes(event.progressionType))return unresolved;
@@ -356,7 +356,7 @@ function registrationMovementReview(history,review,registrationId,throughDate){
         if(opening||event.progressionType!=="graduation"){
           const other=byId.get(relatedRegistrationId);
           if(!other||other.registrationId===registrationId||lifecycle.get(relatedRegistrationId)?.state!=="audit_consistent"||
-             (opening?row.previousRegistrationId!==relatedRegistrationId:row.progressedToRegistrationId!==relatedRegistrationId))return unresolved;
+             (opening?row.previousRegistrationId!==relatedRegistrationId||other.progressedToRegistrationId!==registrationId:row.progressedToRegistrationId!==relatedRegistrationId||other.previousRegistrationId!==registrationId))return unresolved;
         }else if(relatedRegistrationId)return unresolved;
         if(!opening&&(row.endReasonType!=="progression"||row.progressionType!==event.progressionType))return unresolved;
         type=event.progressionType+(opening?"_in":"_out");
