@@ -147,6 +147,7 @@ workspaceOnReady(async()=>{
     host:field("plannerSchoolSwitcher"),status:null,
     onBeforeChange:async()=>{
       if(window.currentPlan?.length)throw Error("Finish this lesson and reopen the planner before switching schools.");
+      window.invalidatePlannerLibrary?.();
       ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";
       window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;
       field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));
