@@ -20,6 +20,12 @@ const encoded=Buffer.from(adapter,"utf8").toString("base64");
 // Capacitor's ESM core bundle is staged locally; no CDN/native bridge fallback.
 copyFileSync(path.join(root,"node_modules/@capacitor/core/dist/index.js"),path.join(root,"www/capacitor-core.js"));
 if(kind==="android"){
+ const pkg=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8"));
+ const version=String(pkg.version);
+ if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,1})\.(0|[1-9]\d{0,1})$/.test(version))throw Error("Invalid pilot package version");
+ const [major,minor,patch]=version.split(".").map(Number);
+ const versionCode=major*10000+minor*100+patch;
+ if(versionCode<=0)throw Error("Invalid pilot version code");
  const dir=path.join(root,"android/app/src/main/java",...cfg.appId.split("."));
  const activity=path.join(dir,"MainActivity.java");
  const source=readFileSync(activity,"utf8");
@@ -38,7 +44,7 @@ if(kind==="android"){
   if(parsed.asymmetricKeyType!=="ed25519")throw Error("Invalid Android update key");
   spki=parsed.export({type:"spki",format:"der"}).toString("base64");
  }
- writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
+ writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String VERSION = "+JSON.stringify(version)+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
  if(school){
   const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
   const xml=readFileSync(manifest,"utf8");
@@ -53,12 +59,6 @@ if(kind==="android"){
  }
  writeFileSync(path.join(dir,"MobileBridgeScript.java"),'package '+cfg.appId+';\nfinal class MobileBridgeScript {\n static String make(org.json.JSONObject config) { return new String(android.util.Base64.decode("'+encoded+'", android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8).replace("/*__NATIVE_CONFIG__*/",config.toString()); }\n}\n');
  const gradle=path.join(root,"android/app/build.gradle");
- const pkg=JSON.parse(readFileSync(path.join(root,"package.json"),"utf8"));
- const version=String(pkg.version);
- if(!/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,1})\.(0|[1-9]\d{0,1})$/.test(version))throw Error("Invalid pilot package version");
- const [major,minor,patch]=version.split(".").map(Number);
- const versionCode=major*10000+minor*100+patch;
- if(versionCode<=0)throw Error("Invalid pilot version code");
  let gradleSource=replaceOne(readFileSync(gradle,"utf8"),/^dependencies\s*\{/m,'dependencies {\n    implementation "androidx.webkit:webkit:1.14.0"');
  gradleSource=replaceOne(gradleSource,/versionCode\s+\d+/,"versionCode "+versionCode);
  gradleSource=replaceOne(gradleSource,/versionName\s+["'][^"']+["']/,'versionName "'+version+'"');

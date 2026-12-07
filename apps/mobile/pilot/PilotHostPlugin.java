@@ -74,7 +74,10 @@ public class PilotHostPlugin extends Plugin {
         });
     }
     private SchoolSessionOwner schoolSession() {
-        if (schoolSession == null) schoolSession = new SchoolSessionOwner(getActivity(), () -> notifyListeners("privateSessionEnded", new JSObject()));
+        if (schoolSession == null) schoolSession = new SchoolSessionOwner(getActivity(), reason -> {
+            JSObject event = new JSObject(); event.put("reason", reason);
+            notifyListeners("privateSessionEnded", event);
+        });
         return schoolSession;
     }
     @Override protected void handleOnDestroy() {
@@ -268,7 +271,7 @@ public class PilotHostPlugin extends Plugin {
                 view = newAccountView(getContext(), uid);
                 bridge = new MobileGrantBridge(view, "https://adminerva-isolation.invalid", url, uid, secret, 15000, () -> {});
                 JSONObject config = new JSONObject();
-                config.put("kind", "android"); config.put("channel", "engineering-test"); config.put("version", "0.2.0");
+                config.put("kind", "android"); config.put("channel", "engineering-test"); config.put("version", SchoolPilotBuild.VERSION);
                 config.put("uid", uid); config.put("origin", "https://adminerva-isolation.invalid"); config.put("prefix", "/"); config.put("bootstrap", url);
                 WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config),
                     java.util.Collections.singleton("https://adminerva-isolation.invalid"));

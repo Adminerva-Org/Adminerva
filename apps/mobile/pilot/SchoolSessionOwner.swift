@@ -15,7 +15,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     private static let bootstrap = URL(string: "https://adminerva-org.github.io/Adminerva/mobile-session.html")!
     private static let endpoint = URL(string: "https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff")!
     private weak var host: UIViewController?
-    private let onEnded: () -> Void
+    private let onEnded: (String) -> Void
     private var generation: UInt64 = 0
     private var pending: CAPPluginCall?
     private var task: URLSessionDataTask?
@@ -30,7 +30,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     private var observers: [NSObjectProtocol] = []
     var isBusy: Bool { pending != nil || privateView != nil }
 
-    init(host: UIViewController, onEnded: @escaping () -> Void) {
+    init(host: UIViewController, onEnded: @escaping (String) -> Void) {
         self.host = host; self.onEnded = onEnded
         super.init()
         let center = NotificationCenter.default
@@ -211,7 +211,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         if webView === privateView && !active && (error as NSError).code != NSURLErrorCancelled { close() }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === privateView { close() }
+        if webView === privateView { close(reason: "recovery-required") }
     }
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(.deny)
@@ -220,7 +220,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         guard !active else { call.reject("Sign out of the school workspace first"); return }
         close(); call.resolve(["closed": true])
     }
-    private func close() {
+    private func close(reason: String = "session-ended") {
         generation &+= 1
         _ = MobileUnreadBadge.shared.set(0)
         task?.cancel(); task = nil; session?.invalidateAndCancel(); session = nil
@@ -237,6 +237,6 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         privateView = nil
         cover = nil; spinner = nil; overlay?.removeFromSuperview(); overlay = nil
         if let call = pending { pending = nil; resolve(call, "unavailable") }
-        if wasActive { onEnded() }
+        if wasActive { onEnded(reason) }
     }
 }

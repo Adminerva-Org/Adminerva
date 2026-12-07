@@ -98,3 +98,29 @@ test("cancel immediately invalidates a native admission before awaiting its resu
  await Promise.all([checking,c.cancel()]);
  assert.equal(c.getStatus().state,"canceled");
 });
+
+test("native renderer termination provides recovery guidance without retaining credentials",async()=>{
+ for(const kind of ["android","ios"]){
+  const f=fixture({kind,redeemInHost:async()=>({state:"authorized",admitted:true})}),c=f.controller;
+  await c.start();await c.check();
+  c.nativeSessionEnded({reason:"recovery-required",uid:"not for display"});
+  assert.deepEqual(c.getStatus(),{state:"error",reason:"workspace-recovery"});
+  const ui=mobileSignInPresentation(c.getStatus());
+  assert.equal(ui.canStart,true);assert.match(ui.message,/same account/);assert.match(ui.message,/Confirm cloud saving/);
+  assert.doesNotMatch(JSON.stringify(c.getStatus()),/not for display/);
+ }
+});
+test("native cleanup failure blocks another sign-in even during late admission",async()=>{
+ const pending=deferred();
+ const f=fixture({redeemInHost:()=>pending.promise}),c=f.controller;
+ await c.start();const checking=c.check();await Promise.resolve();
+ c.nativeSessionEnded({reason:"cleanup-failed"});pending.resolve({state:"authorized",admitted:true});await checking;
+ await c.start();assert.deepEqual(c.getStatus(),{state:"locked",reason:"cleanup-failed"});
+ assert.equal(mobileSignInPresentation(c.getStatus()).canStart,false);
+});
+test("native crash during admission cannot revive a late connection",async()=>{
+ const pending=deferred(),f=fixture({redeemInHost:()=>pending.promise}),c=f.controller;
+ await c.start();const checking=c.check();await Promise.resolve();
+ c.nativeSessionEnded({reason:"recovery-required"});pending.resolve({state:"authorized",admitted:true});await checking;
+ assert.deepEqual(c.getStatus(),{state:"error",reason:"workspace-recovery"});
+});

@@ -16,7 +16,7 @@ export function mobileSignInPresentation(status){
   canceled:"Sign-in canceled. You can start again.",
   expired:"This code has expired. Start again.",
   unavailable:"Authorization is unavailable. Start again.",
-  error:"Sign-in could not finish. Start again.",
+  error:reason==="workspace-recovery"?"The school workspace stopped unexpectedly. Sign in again with the same account to recover any saved device drafts. Confirm cloud saving before continuing.":"Sign-in could not finish. Start again.",
   locked:"The previous session could not be cleared. Contact your administrator before signing in again."
  };
  return {message:messages[state]||messages.error,
@@ -38,7 +38,7 @@ export async function mountMobileSignIn(root,{app,observeSessionEnded,...adapter
  }
  const controller=createMobileSignInController({...adapters,onChange:render});
  const detach=await attachMobilePairingLifecycle(controller,app);
- const detachEnded=typeof observeSessionEnded==="function"?await observeSessionEnded(()=>controller.nativeSessionEnded()):null;
+ const detachEnded=typeof observeSessionEnded==="function"?await observeSessionEnded(event=>controller.nativeSessionEnded(event)):null;
  const handlers=[["start",controller.start],["open",controller.openAuthorization],["check",controller.check],["cancel",controller.cancel]].map(([name,action])=>{
   const element=find(name),handler=()=>{void action().catch(()=>{});};
   element.addEventListener("click",handler);

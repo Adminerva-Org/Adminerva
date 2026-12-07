@@ -35,7 +35,7 @@ public class PilotHostPlugin: CAPPlugin, CAPBridgedPlugin {
     private func schoolSession() -> SchoolSessionOwner? {
         if let existing = schoolOwner as? SchoolSessionOwner { return existing }
         guard let host = bridge?.viewController else { return nil }
-        let owner = SchoolSessionOwner(host: host) { [weak self] in self?.notifyListeners("privateSessionEnded", data: [:]) }
+        let owner = SchoolSessionOwner(host: host) { [weak self] reason in self?.notifyListeners("privateSessionEnded", data: ["reason": reason]) }
         schoolOwner = owner
         return owner
     }
@@ -269,7 +269,7 @@ private final class MobileGrantProbe: NSObject, WKNavigationDelegate {
             config.websiteDataStore = WKWebsiteDataStore(forIdentifier: try MobileAccountProfile.identifier(uid))
             let gate = MobileGrantBridge(origin: origin, bootstrap: url, uid: uid, grant: UUID().uuidString, ttl: 15, onClose: {})
             config.userContentController.addScriptMessageHandler(gate, contentWorld: .page, name: "AdminervaGrantTransport")
-            let script = try MobileBridgeScript.make(["kind": "ios", "channel": "engineering-test", "version": "0.2.0", "uid": uid, "origin": origin.absoluteString, "prefix": "/", "bootstrap": url.absoluteString])
+            let script = try MobileBridgeScript.make(["kind": "ios", "channel": "engineering-test", "version": SchoolPilotBuild.version, "uid": uid, "origin": origin.absoluteString, "prefix": "/", "bootstrap": url.absoluteString])
             config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             let webView = WKWebView(frame: .zero, configuration: config)
             gate.view = webView

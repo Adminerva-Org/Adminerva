@@ -35,7 +35,7 @@ final class SchoolSessionOwner {
     static final String BOOTSTRAP = ORIGIN + PREFIX + "mobile-session.html";
     static final String ENDPOINT = "https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff";
     private final Activity activity;
-    private final Runnable onEnded;
+    private final java.util.function.Consumer<String> onEnded;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private long generation;
@@ -46,7 +46,7 @@ final class SchoolSessionOwner {
     private boolean active, disposed, locked;
     private Runnable deadline;
 
-    SchoolSessionOwner(Activity activity, Runnable onEnded) {
+    SchoolSessionOwner(Activity activity, java.util.function.Consumer<String> onEnded) {
         this.activity = activity; this.onEnded = onEnded;
     }
     static boolean supported() {
@@ -125,7 +125,7 @@ final class SchoolSessionOwner {
         view.setVisibility(View.INVISIBLE);
         grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> { if (generation == attempt) close("unavailable"); });
         JSONObject config = new JSONObject();
-        config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", "0.2.0");
+        config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", SchoolPilotBuild.VERSION);
         grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
         config.put("badge", "true");
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
@@ -169,7 +169,7 @@ final class SchoolSessionOwner {
                 if (generation == attempt && v == view && request.isForMainFrame() && !active) close("unavailable");
             }
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
-                if (generation == attempt && v == view) close("unavailable"); return true;
+                if (generation == attempt && v == view) close("unavailable", "recovery-required"); return true;
             }
         });
         // Keep the private view invisible until Firebase and the native gate
@@ -213,7 +213,8 @@ final class SchoolSessionOwner {
         if (locked) { call.reject("Workspace cleanup incomplete"); return; }
         JSObject result = new JSObject(); result.put("closed", true); call.resolve(result);
     }
-    void close(String state) {
+    void close(String state) { close(state, "session-ended"); }
+    private void close(String state, String reason) {
         ++generation;
         MobileUnreadBadge.clear(activity);
         if (deadline != null) ui.removeCallbacks(deadline);
@@ -225,7 +226,9 @@ final class SchoolSessionOwner {
             try {
                 old.setVisibility(View.INVISIBLE);
                 if (old.getParent() instanceof ViewGroup) ((ViewGroup)old.getParent()).removeView(old);
-                old.stopLoading(); old.destroy();
+                // A terminated WebView renderer must be removed and destroyed, not reused.
+                if (!"recovery-required".equals(reason)) old.stopLoading();
+                old.destroy();
             } catch (Exception failure) { locked = true; }
         }
         if (dialog != null) {
@@ -233,8 +236,11 @@ final class SchoolSessionOwner {
             dialog = null;
         }
         PluginCall call = pending; pending = null;
-        if (call != null) resolve(call,state,false);
-        if (wasActive) onEnded.run();
+        if (call != null) {
+            if (locked) call.reject("Workspace cleanup incomplete");
+            else resolve(call,state,false);
+        }
+        if (wasActive || locked) onEnded.accept(locked ? "cleanup-failed" : reason);
     }
     void dispose() { disposed = true; close("unavailable"); network.shutdownNow(); }
 }

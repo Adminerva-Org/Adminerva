@@ -145,11 +145,23 @@ export function createMobileSignInController({
   if(pending)try{await pending;}catch{}
   return f&&live(f)?check():status;
  }
- function nativeSessionEnded(){
+ function nativeSessionEnded(event){
   if(!redeemInHost)return status;
-  if(status.state==="connected")return publish("idle");
+  // Only bounded, non-sensitive host outcomes affect this presentation.
+  const reason=event?.reason;
+  if(reason==="cleanup-failed"){
+   if(flow){flow.abort.abort();flow=null;}
+   return publish("locked",{reason:"cleanup-failed"});
+  }
+  if(status.state==="connected"){
+   if(reason==="recovery-required")return publish("error",{reason:"workspace-recovery"});
+   return publish("idle");
+  }
   // Revocation can race a native admission result. Prevent late connection.
-  if(flow&&status.state==="checking"){flow.abort.abort();flow=null;return publish("error",{reason:"admission-failed"});}
+  if(flow&&status.state==="checking"){
+   flow.abort.abort();flow=null;
+   return publish("error",{reason:reason==="recovery-required"?"workspace-recovery":"admission-failed"});
+  }
   return status;
  }
  return Object.freeze({start,openAuthorization,check,resume,cancel,nativeSessionEnded,getStatus:()=>status});

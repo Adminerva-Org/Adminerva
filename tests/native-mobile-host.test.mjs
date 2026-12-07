@@ -311,3 +311,17 @@ test("signed Android initial installation does not require updater trust but pub
  assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
  assert.match(wf,/apksigner/);assert.match(wf,/Android pilot publisher mismatch/);
 });
+
+test("native lifecycle emits only recovery outcomes and uses staged application version",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const android=read("SchoolSessionOwner.java"),ios=read("SchoolSessionOwner.swift"),wire=read("wire-native-pilot.mjs");
+ assert.match(android,/onRenderProcessGone[\s\S]{0,260}close\("unavailable", "recovery-required"\)/);
+ assert.match(android,/if \(wasActive \|\| locked\) onEnded.accept\(locked \? "cleanup-failed" : reason\)/);
+ assert.match(ios,/webViewWebContentProcessDidTerminate[\s\S]{0,180}close\(reason: "recovery-required"\)/);
+ assert.match(android,/config.put\("version", SchoolPilotBuild.VERSION\)/);
+ assert.match(ios,/"version": SchoolPilotBuild.version/);
+ assert.match(wire,/static final String VERSION = "\+JSON.stringify\(version\)/);
+ assert.match(read("PilotHostPlugin.java"),/event.put\("reason", reason\)/);
+ assert.match(read("PilotHostPlugin.swift"),/data: \["reason": reason\]/);
+ for(const source of [android,ios])assert.doesNotMatch(source,/clearAllData|deleteAllData/);
+});
