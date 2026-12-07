@@ -78,6 +78,7 @@ function persistLessonDraft(){
     lessonDraftStatus("Draft protected","warning","Unsaved edits are recoverable on this device.");
   }catch(error){console.warn("Lesson draft could not be cached:",error);}
 }
+window.protectPlannerDraft=()=>{if(window.currentPlan?.length)markLessonDraftDirty();};
 function markLessonDraftDirty(){
   ++lessonDraftRevision;lessonDraftDirty=true;clearTimeout(lessonDraftTimer);
   lessonDraftTimer=setTimeout(persistLessonDraft,300);
