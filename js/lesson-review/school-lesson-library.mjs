@@ -1,3 +1,4 @@
+import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261207-1";
 import {schoolPlanningCall,decodeSchoolLesson} from "./school-planning-client.mjs?v=20261207-1";
 const el=id=>document.getElementById(id);
 function node(tag,text="",className=""){const n=document.createElement(tag);n.textContent=text;n.className=className;return n;}
@@ -8,18 +9,25 @@ export async function renderSchoolLessonLibrary({lease,container,summary,isCurre
  el("savedPlanRecoveryLink")?.classList.add("hidden");
  el("savedPlanIdentity").textContent="Your school lesson library";
  el("savedPlanScope").textContent="Private school preparation · archived lessons remain recoverable.";
- const records=[];let cursor=null,expanded=null;
+ const records=[];let cursor=null,expanded=null,queueActive=false;
+ function openSubmissions(){
+  queueActive=true;filter.disabled=true;filter.onchange=null;
+  el("savedPlanScope").textContent="My submitted revisions and review feedback.";
+  if(summary)summary.textContent="My submissions";
+  createLessonReviewQueue({host:container,uid:lease.uid,isCurrent:()=>queueActive&&isCurrent(),call:(action,fields)=>schoolPlanningCall(lease,action,fields),onBack:async()=>{queueActive=false;await window.openLoadPlanModal();}});
+ }
  async function next(){
   const page=await schoolPlanningCall(lease,"list_owned_lessons",{cursor});
   if(!isCurrent())return;
   records.push(...page.resources);cursor=page.nextCursor;render();
  }
  function render(){
-  if(!isCurrent())return;
+  if(!isCurrent()||queueActive)return;
   const current=filter.value||selection,years=[...new Set(records.map(r=>r.lesson.school_year).filter(Boolean))].sort().reverse();
   filter.replaceChildren(new Option("All school years","__all__"),...years.map(y=>new Option(y,y)));
   filter.value=years.includes(current)?current:"__all__";filter.disabled=!years.length;
   container.replaceChildren();
+  const top=node("div","","flex flex-wrap gap-2");top.append(button("My submissions",async()=>openSubmissions()));container.append(top);
   const visible=records.filter(r=>filter.value==="__all__"||r.lesson.school_year===filter.value);
   if(summary)summary.textContent=visible.length+" school lessons"+(cursor?" · more available":"")+" · includes archived";
   if(!visible.length)container.append(node("p",cursor?"No lessons on this page. Load more to continue.":"No saved school lessons yet. Create or save a private school lesson.","p-4 text-sm text-slate-600"));
@@ -34,9 +42,23 @@ export async function renderSchoolLessonLibrary({lease,container,summary,isCurre
     actions.append(button("Open",async()=>{
      const resource=await schoolPlanningCall(lease,"get",{resourceId:record.resourceId});
      if(isCurrent())window.loadSpecificPlan(decodeSchoolLesson(resource,lease.schoolId));
+    }),button("Submit for review",async()=>{
+     const resource=await schoolPlanningCall(lease,"get",{resourceId:record.resourceId});
+     if(!isCurrent()||queueActive||!card.isConnected)return;
+     if(resource.revision!==record.revision)throw Error("This lesson changed. Refresh the saved-plan library before submitting.");
+     const plan=decodeSchoolLesson(resource,lease.schoolId),offeringId=plan.offering_id;
+     if(!offeringId||plan.class_context?.offeringId!==offeringId)throw Error("Open the lesson, choose its assigned class and save before submitting.");
+     expanded?.remove();const panel=node("div","","border-t pt-3 space-y-3");expanded=panel;
+     const label=[plan.class_context.subjectName,plan.class_context.sectionName,plan.class_context.termName].filter(Boolean).join(" · ");
+     panel.append(node("h5","Submit revision "+record.revision,"font-bold"),node("p",label||"Assigned class "+offeringId,"text-sm"),node("p","Only this saved revision is submitted. Its complete saved preparation content, including instructions and notes, will be available to authorized school reviewers. Later edits remain private.","text-sm text-slate-700"),lessonReviewPreview(resource.content));
+     panel.append(button("Confirm submission",async()=>{
+      if(!isCurrent()||queueActive||!panel.isConnected)return;
+      const result=await schoolPlanningCall(lease,"submit_review",{resourceId:record.resourceId,expectedRevision:record.revision,offeringId});
+      if(isCurrent()&&!queueActive){alert(result.alreadySubmitted?"This revision was already submitted.":"Saved revision submitted for academic review.");openSubmissions();}
+     }),button("Cancel",async()=>panel.remove()));card.append(panel);
     }),button("History",async()=>{
      const result=await schoolPlanningCall(lease,"history",{resourceId:record.resourceId});
-     if(!isCurrent())return;
+     if(!isCurrent()||queueActive||!card.isConnected)return;
      expanded?.remove();
      const panel=node("div","","border-t pt-3 space-y-2");expanded=panel;
      panel.append(node("h5","Previous content revisions","text-sm font-bold"));
