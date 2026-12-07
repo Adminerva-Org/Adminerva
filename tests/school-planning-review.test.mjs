@@ -87,3 +87,22 @@ test("official curriculum requires sourced, consistently coded competencies and 
  assert.doesNotThrow(()=>validateMap({...content,units:[content.units[0],{...content.units[0],unitId:"unit-b",week:3}]},{publish:true}));
  assert.throws(()=>validateMap({...content,units:[content.units[0],{...content.units[0],unitId:"unit-b",week:3,competencies:[{code:"M1",description:"Conflicting definition"}]}]},{publish:true}),{code:"invalid-argument"});
 });
+
+const {canonicalSelection}=require("../functions/school-curriculum-alignment.js");
+const {planningCoverage}=require("../functions/school-curriculum.js");
+test("alignment accepts exact published occurrences and replaces untrusted client wording",()=>{
+ const publication={mapId:"map",version:1,content:{title:"Math",source:"Approved guide",units:[{unitId:"unit-a",week:1,title:"Algebra",competencies:[{code:"M1",description:"Original wording"}]}]}};
+ const choice={mapId:"map",version:1,selections:[{unitId:"unit-a",code:"M1",description:"Forged wording"}]};
+ assert.equal(canonicalSelection(choice,publication).selections[0].description,"Original wording");
+ for(const selections of [[],[{unitId:"unit-a",code:"unknown"}],[{unitId:"other",code:"M1"}],[choice.selections[0],choice.selections[0]]])
+  assert.throws(()=>canonicalSelection({...choice,selections},publication),{code:"invalid-argument"});
+ assert.throws(()=>canonicalSelection({...choice,version:2},publication),{code:"failed-precondition"});
+});
+test("planned coverage counts latest revisions once, excludes returned and older-version plans, and scopes teacher views",()=>{
+ const publication={mapId:"map",version:2,content:{units:[{unitId:"unit-a",competencies:[{code:"M1"},{code:"M2"},{code:"M3"}]}]}};
+ const alignment={mapId:"map",version:2,selections:[{unitId:"unit-a",code:"M1"}]};
+ const row={schoolId:"school",ownerUid:"teacher",offeringId:"class-a",resourceId:"r1",revision:1,status:"approved",curriculumAlignment:alignment};
+ const records=[row,{...row,revision:2,status:"changes_requested"},{...row,resourceId:"r2",status:"submitted",curriculumAlignment:{...alignment,selections:[{unitId:"unit-a",code:"M2"}]}},{...row,resourceId:"r3",curriculumAlignment:{...alignment,version:1}},{...row,resourceId:"r4",ownerUid:"other"},{...row,resourceId:"r5",schoolId:"other"}];
+ assert.deepEqual(planningCoverage(publication,records,{schoolId:"school",offeringId:"class-a",ownerUid:"teacher"}),{totalOccurrences:3,approvedOccurrences:0,pendingOccurrences:1,representedClasses:1,olderVersionSubmissions:1});
+ assert.equal(planningCoverage(publication,records,{schoolId:"school"}).approvedOccurrences,1);
+});
