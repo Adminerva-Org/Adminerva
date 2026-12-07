@@ -1,0 +1,114 @@
+import {app,auth} from "../core/firebase-core.js?v=1.3.0";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
+const callable=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolFinance");
+const el=id=>document.getElementById(id),money=n=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(n/100);
+let picker,student=null,statement=null,fees=[],years=[],busy=false,epoch=0,pending=null,rows=[];
+const status=(message,error=false,target="financeStatus")=>{el(target).textContent=message;el(target).dataset.error=String(error);};
+function parseAmount(raw){const value=String(raw).trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(value))throw Error("Enter a positive peso amount with up to two decimal places.");const [whole,fraction=""]=value.split(".");const cents=Number(whole)*100+Number(fraction.padEnd(2,"0"));if(!Number.isSafeInteger(cents)||cents<1||cents>1000000000)throw Error("Amount exceeds the supported transaction limit.");return cents;}
+function option(value,label){const o=document.createElement("option");o.value=value;o.textContent=label;return o;}
+function text(tag,value){const n=document.createElement(tag);n.textContent=value;return n;}
+function yearId(){return el("financeYear").value;}
+function activeYear(){return years.some(y=>y.yearId===yearId()&&y.status==="active");}
+function permitted(){const c=picker?.scope.current;return Boolean(c&&!c.platformOverride&&c.roles.includes("school_admin")&&auth.currentUser?.uid===c.uid);}
+function clearAccount(){student=null;statement=null;rows=[];el("financeAccount").hidden=true;el("financeStudent").textContent="";el("financeIdentity").textContent="";el("financeBalance").textContent="";el("financeRevision").textContent="";el("financeEntries").replaceChildren();el("financeMore").hidden=true;el("financePayment").reset();}
+function clear(){epoch++;pending=null;if(el("financeConfirm").open)el("financeConfirm").close();el("financeWorkspace").hidden=true;clearAccount();fees=[];years=[];el("financeNumber").value="";el("financeYear").replaceChildren();el("financeFeeList").replaceChildren();el("financeCharge").elements.feeId.replaceChildren();el("financeCreateFee").reset();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
+function controls(){
+ const hasYear=Boolean(yearId()),accountReady=Boolean(statement&&student&&statement.personId===student.personId&&statement.yearId===yearId());
+ el("financeYear").disabled=busy;el("financeNumber").disabled=busy||!hasYear;
+ for(const n of el("financeFind").querySelectorAll("button"))n.disabled=busy||!hasYear;
+ for(const n of el("financeCreateFee").querySelectorAll("input,button"))n.disabled=busy||!activeYear();
+ for(const n of el("financeCharge").querySelectorAll("select,button"))n.disabled=busy||!accountReady||!activeYear()||!fees.length||student?.status!=="active";
+ for(const n of el("financePayment").querySelectorAll("input,select,button"))n.disabled=busy||!accountReady||statement.balanceMinor<=0;
+ el("financeRefresh").disabled=busy||!student;el("financeMore").disabled=busy||!statement?.nextBefore;
+ for(const n of el("financeEntries").querySelectorAll("button"))n.disabled=busy||!accountReady;
+ el("financeSubmit").disabled=busy;el("financeCancel").disabled=busy;
+}
+async function api(action,data={}){
+ if(!permitted())throw Error("Active School Administrator access is required.");
+ const lease=picker.scope.lease(),run=epoch;
+ const result=(await callable({schoolId:lease.schoolId,action,...data})).data;
+ picker.scope.assertLease(lease);
+ if(run!==epoch||auth.currentUser?.uid!==lease.uid||result?.schoolId!==lease.schoolId)throw Error("School or account changed. Reload the workspace.");
+ return result;
+}
+async function work(fn,{target="financeStatus"}={}){
+ if(busy)return;const run=epoch;busy=true;controls();
+ try{await fn();}catch(error){if(run===epoch)status(error?.message||"Request could not complete.",true,target);}
+ finally{busy=false;controls();}
+}
+function renderFees(){
+ const list=el("financeFeeList"),select=el("financeCharge").elements.feeId;
+ list.replaceChildren();select.replaceChildren(option("","Choose a fee"));
+ for(const fee of fees){list.append(text("li",fee.code+" · "+fee.name+" — "+money(fee.amountMinor)));select.append(option(fee.feeId,fee.code+" · "+fee.name+" — "+money(fee.amountMinor)));}
+ if(!fees.length)list.append(text("li","No fees defined for this year."));
+}
+async function loadFees(){fees=[];renderFees();if(!yearId())return;const year=yearId(),r=await api("list_fees",{yearId:year});if(r.yearId!==year)throw Error("Fee year mismatch.");fees=r.fees;renderFees();}
+function renderStatement(){
+ const s=statement;if(!s||!student)return;
+ el("financeAccount").hidden=false;el("financeStudent").textContent=s.student.name;
+ el("financeIdentity").textContent=s.student.studentNumber+" · "+s.academicYear.name+" · "+s.student.status;
+ el("financeBalance").textContent=money(s.balanceMinor);el("financeRevision").textContent=s.revision?"Ledger revision "+s.revision:"No transactions posted yet.";
+ const list=el("financeEntries");list.replaceChildren();
+ const reversed=new Set(rows.filter(r=>r.reversesEntryId).map(r=>r.reversesEntryId));
+ if(!rows.length)list.append(text("p","No transactions recorded."));
+ for(const row of rows){
+  const card=document.createElement("article");card.className="finance-entry";
+  const header=document.createElement("header");header.append(text("strong",row.type==="post_charge"?"Charge":row.type==="record_payment"?"Payment":"Reversal"),text("strong",(row.deltaMinor>0?"+":"−")+money(Math.abs(row.deltaMinor))));card.append(header,text("p",row.description),text("p","Balance after entry: "+money(row.balanceMinor)));
+  const meta=text("p","#"+row.sequence+(row.createdAt?" · "+new Date(row.createdAt).toLocaleString():"")+(row.reference?" · Ref: "+row.reference:"")+(row.method?" · "+row.method.replaceAll("_"," "):""));meta.className="finance-help";card.append(meta);
+  if(row.reversesEntryId)card.append(text("p","Reverses: "+row.reversesEntryId));
+  if(reversed.has(row.entryId))card.append(text("p","Reversed"));
+  else if(["post_charge","record_payment"].includes(row.type)){const btn=text("button","Review reversal");btn.type="button";btn.className="finance-secondary";btn.onclick=()=>review("reverse_entry",{entryId:row.entryId},"Reverse entry #"+row.sequence+" ("+money(row.amountMinor)+"). This is a ledger correction, not a refund.");card.append(btn);}
+  list.append(card);
+ }
+ el("financeMore").hidden=!s.nextBefore;
+}
+async function loadStatement(append=false){
+ if(!student||!yearId())throw Error("Choose a student and academic year.");
+ const personId=student.personId,year=yearId(),old=statement;
+ if(!append){statement=null;rows=[];el("financeAccount").hidden=true;}
+ const r=await api("statement",{personId,yearId:year,...(append?{beforeSequence:old.nextBefore,expectedRevision:old.revision}:{})});
+ if(r.personId!==personId||r.yearId!==year||r.student?.personId!==personId)throw Error("Statement scope mismatch.");
+ statement=r;student=r.student;rows=append?[...rows,...r.entries]:r.entries;renderStatement();
+}
+function review(action,args,description){
+ if(busy||!statement||!student||!permitted())return;
+ pending={action,args,personId:student.personId,yearId:yearId(),expectedRevision:statement.revision,requestId:crypto.randomUUID(),attempted:false};
+ el("financeConfirmTitle").textContent=action==="reverse_entry"?"Review reversal":action==="record_payment"?"Review payment":"Review charge";
+ el("financeConfirmDetails").textContent=student.name+" · "+statement.academicYear.name+" · "+description;
+ el("financeReasonLabel").hidden=action!=="reverse_entry";el("financeReason").required=action==="reverse_entry";el("financeReason").disabled=false;el("financeReason").value="";
+ status("",false,"financeConfirmStatus");el("financeSubmit").textContent="Confirm posting";el("financeConfirm").showModal();
+}
+function closeReview(){if(busy)return;pending=null;el("financeConfirm").close();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
+el("financeCancel").onclick=()=>{if(pending?.attempted){statement=null;el("financeAccount").hidden=true;status("Posting outcome may be uncertain. Find the student again and check the statement before another transaction.",true);}closeReview();controls();};
+el("financeConfirm").addEventListener("cancel",e=>{e.preventDefault();el("financeCancel").click();});
+el("financeConfirmForm").onsubmit=e=>{
+ e.preventDefault();if(!pending||busy)return;
+ const p=pending;
+ if(!p.attempted&&p.action==="reverse_entry"){p.args.reason=el("financeReason").value.trim();if(!p.args.reason)return;}
+ p.attempted=true;el("financeReason").disabled=true;
+ work(async()=>{
+  status("Posting transaction…",false,"financeConfirmStatus");
+  let result;
+  try{result=await api(p.action,{...p.args,personId:p.personId,yearId:p.yearId,expectedRevision:p.expectedRevision,requestId:p.requestId});}
+  catch(error){if(pending!==p)return;status((error?.message||"Posting not confirmed.")+" Retry with the same request, or cancel and inspect the statement before posting again.",true,"financeConfirmStatus");el("financeSubmit").textContent="Retry same request";return;}
+  if(pending!==p||result.entryId!==p.requestId||result.personId!==p.personId||result.yearId!==p.yearId)throw Error("Posting response could not be verified. Check the statement.");
+  pending=null;el("financeConfirm").close();el("financeConfirmDetails").textContent="";el("financeReason").value="";el("financePayment").reset();
+  statement=null;el("financeAccount").hidden=true;
+  status("Transaction recorded. Refreshing the statement…");
+  try{await loadStatement();status(result.replayed?"Existing transaction confirmed; no duplicate posted.":"Transaction recorded successfully.");}
+  catch(error){status("Transaction was recorded, but the refreshed statement is unavailable. Find the student again; do not post a replacement.",true);}
+ },{target:"financeConfirmStatus"});
+};
+el("financeYear").onchange=()=>work(async()=>{clearAccount();await loadFees();status(yearId()?"Find a student to open the account.":"Select an academic year.");});
+el("financeFind").onsubmit=e=>{e.preventDefault();work(async()=>{clearAccount();status("Finding official student record…");const r=await api("find_student",{studentNumber:el("financeNumber").value});if(!r.student){status("No matching student in this school. Check the official number.",true);return;}student=r.student;await loadStatement();status("Student account loaded.");});};
+el("financeCreateFee").onsubmit=e=>{e.preventDefault();work(async()=>{const f=e.currentTarget||el("financeCreateFee"),data=new FormData(f),code=String(data.get("code")).trim(),name=String(data.get("name")).trim(),amountMinor=parseAmount(data.get("amount"));
+ if(!window.confirm("Create immutable fee "+code+" · "+name+" ("+money(amountMinor)+")? No student will be billed automatically."))return;
+ const year=yearId();await api("create_fee",{yearId:year,code,name,amountMinor});f.reset();await loadFees();status("Fee definition saved.");});};
+el("financeCharge").onsubmit=e=>{e.preventDefault();const fee=fees.find(f=>f.feeId===e.currentTarget.elements.feeId.value);if(fee)review("post_charge",{feeId:fee.feeId},"Post "+fee.name+" for "+money(fee.amountMinor)+".");};
+el("financePayment").onsubmit=e=>{e.preventDefault();try{const data=new FormData(e.currentTarget),amountMinor=parseAmount(data.get("amount")),method=String(data.get("method")),reference=String(data.get("reference")).trim();if(!reference)throw Error("Enter the verified receipt or reference number.");if(amountMinor>statement.balanceMinor)throw Error("Payment exceeds the outstanding balance. Unapplied credits are not supported.");review("record_payment",{amountMinor,method,reference},"Record "+money(amountMinor)+" already received via "+method.replaceAll("_"," ")+", reference "+reference+".");}catch(error){status(error.message,true);}};
+el("financeRefresh").onclick=()=>work(async()=>{await loadStatement();status("Statement refreshed.");});
+el("financeMore").onclick=()=>work(async()=>{try{await loadStatement(true);status("Older transactions loaded.");}catch(error){statement=null;el("financeAccount").hidden=true;throw Error("Statement changed or older entries could not be loaded. Find the student again.");}});
+picker=createTenantSchoolPicker({host:el("financeSchoolSwitcher"),status:el("financeStatus"),onBeforeChange:async()=>{if(busy||pending)throw Error("Finish or cancel the current transaction review before switching schools.");clear();},onReady:()=>{clear();if(!permitted()){status("Finance requires an active School Administrator membership. Platform preview and assistance are excluded.",true);return;}work(async()=>{const r=await api("setup");years=r.years;el("financeYear").append(option("","Choose academic year"));for(const y of years)el("financeYear").append(option(y.yearId,y.name+" · "+y.status));const active=years.filter(y=>y.status==="active");if(active.length===1)el("financeYear").value=active[0].yearId;el("financeWorkspace").hidden=false;await loadFees();status(yearId()?"Find a student to open the account.":"Select an academic year to continue.");});}});
+auth.onAuthStateChanged(user=>{if(!user||picker.scope.current?.uid&&picker.scope.current.uid!==user.uid){picker.signOut();clear();status("Sign in again to access finance.");}});
+picker.load().catch(error=>status(error?.message||"School access could not be verified.",true));
