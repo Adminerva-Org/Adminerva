@@ -401,3 +401,37 @@ test("SF2 preparation flags verified consecutive absences without filling missin
  const excused={...month,days:days.map(day=>day.date===dates[1]?{...day,students:[{personId:"p",name:"Learner",status:"excused"}]}:day)};
  assert.deepEqual(prepare(excused,dates[9]).alerts,[]);assert.equal(prepare(excused,dates[9]).totals.excused,1);
 });
+
+
+test("tabular XLSX exports use real workbook parts and preserve identifiers and inert text",async()=>{
+ const {buildTabularXlsx}=await import("../js/core/tabular-xlsx.mjs");
+ const bytes=buildTabularXlsx([["Name","ID"],["=2+2","0000123"],["A&B <x>",7]],{headerRow:1,freezeColumns:1});
+ const view=new DataView(bytes.buffer),decoder=new TextDecoder(),parts={};
+ let p=0;
+ while(view.getUint32(p,true)===0x04034b50){
+  const length=view.getUint16(p+26,true),size=view.getUint32(p+18,true),start=p+30+length;
+  parts[decoder.decode(bytes.slice(p+30,start))]=decoder.decode(bytes.slice(start,start+size));p=start+size;
+ }
+ assert.equal(view.getUint32(p,true),0x02014b50);
+ assert.equal(view.getUint32(bytes.length-22,true),0x06054b50);
+ assert.ok(parts["[Content_Types].xml"]);assert.ok(parts["xl/workbook.xml"]);assert.ok(parts["xl/styles.xml"]);
+ const sheet=parts["xl/worksheets/sheet1.xml"];
+ assert.match(sheet,/t="inlineStr"><is><t xml:space="preserve">0000123/);
+ assert.match(sheet,/t="inlineStr"><is><t xml:space="preserve">=2\+2/);
+ assert.doesNotMatch(sheet,/<f[ >]/);
+ assert.match(sheet,/A&amp;B &lt;x&gt;/);
+ assert.match(sheet,/<v>7<\/v>/);
+});
+test("SF2 draft exports only verified present as blank and leaves official denominators unresolved",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const draft=new Function(ui.slice(ui.indexOf("function sf2Preparation("),ui.indexOf("function renderSf2Preparation("))+ui.slice(ui.indexOf("function sf2DraftRows("),ui.indexOf("function openSf2Preview("))+";return sf2DraftRows;")();
+ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07"];
+ const student={personId:"p",name:"Learner",studentNumber:"000123"};
+ const day=(i,status)=>({date:dates[i],dayType:"instruction",students:[{...student,status}]});
+ const month={month:"2026-12",dates,days:[day(0,"present"),day(1,"absent"),day(2,"excused"),day(3,"late")],calendar:{[dates[5]]:"holiday"},expectations:Object.fromEntries(dates.map((date,i)=>[date,i===5?"closed":"expected"]))};
+ const rows=draft(month,{yearName:"Year",sectionName:"Section",students:[student,{personId:"new",name:"New learner",studentNumber:"002"}]},dates[5]);
+ assert.deepEqual(rows.find(row=>row[1]==="Learner").slice(3,10),["","X","E","T","·","—","Upcoming"]);
+ assert.deepEqual(rows.find(row=>row[1]==="New learner").slice(3,7),["N/A","N/A","N/A","N/A"]);
+ assert.equal(rows.find(row=>row[1]==="Average daily attendance")[2],"Not verified");
+ assert.equal(rows.find(row=>row[1]==="Adviser / school head certification")[2],"Not certified");
+});
