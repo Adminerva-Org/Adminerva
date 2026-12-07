@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const {requireReviewRole,reviewId,validateSubmission,decisionPatch}=require("../functions/school-planning-review.js");
+const ctx={schoolId:"school-a",uid:"teacher-a"};
+const school={state:"active"},member={schoolId:"school-a",status:"active",roles:["teacher"]};
+const lesson={schoolId:"school-a",ownerUid:"teacher-a",kind:"lesson",status:"active",revision:2};
+const offering={schoolId:"school-a",status:"active",subjectId:"math",yearId:"year",termId:"term",sectionId:"section"};
+const assignment={schoolId:"school-a",teacherUid:"teacher-a",offeringId:"class-a",status:"active",subjectId:"math"};
+const validate=(l=lesson,o=offering,a=[assignment],r=2)=>validateSubmission(l,o,a,ctx,"class-a",r);
+test("actual active membership, not a platform override or another role, is necessary",()=>{
+ assert.doesNotThrow(()=>requireReviewRole(school,member,ctx.schoolId,"teacher"));
+ for(const m of [null,{...member,schoolId:"other"},{...member,status:"ended"},{...member,roles:["student"]}])
+  assert.throws(()=>requireReviewRole(school,m,ctx.schoolId,"teacher"),{code:"permission-denied"});
+ assert.throws(()=>requireReviewRole(school,member,ctx.schoolId,"school_admin"),{code:"permission-denied"});
+ assert.throws(()=>requireReviewRole({state:"suspended"},member,ctx.schoolId,"teacher"),{code:"permission-denied"});
+});
+test("only owned active lessons and exact current assignments can be submitted",()=>{
+ assert.doesNotThrow(()=>validate());
+ for(const l of [{...lesson,ownerUid:"other"},{...lesson,schoolId:"other"},{...lesson,kind:"presentation"},{...lesson,status:"archived"}])
+  assert.throws(()=>validate(l),{code:"not-found"});
+ assert.throws(()=>validate(lesson,offering,[assignment],1),{code:"failed-precondition"});
+ for(const o of [{...offering,schoolId:"other"},{...offering,status:"ended"},{...offering,termId:""}])
+  assert.throws(()=>validate(lesson,o),{code:"failed-precondition"});
+ for(const a of [[],[{...assignment,schoolId:"other"}],[{...assignment,teacherUid:"other"}],[{...assignment,offeringId:"other"}],[{...assignment,status:"ended"}],[{...assignment,subjectId:"science"}]])
+  assert.throws(()=>validate(lesson,offering,a),{code:"permission-denied"});
+});
+test("review identifiers are stable for retries and distinct across revisions",()=>{
+ assert.equal(reviewId("resource",2),reviewId("resource",2));
+ assert.notEqual(reviewId("resource",1),reviewId("resource",2));
+ assert.throws(()=>reviewId("resource",0),{code:"invalid-argument"});
+});
+test("decision is single-use, cannot be self-approved and requires revision feedback",()=>{
+ const review={schoolId:"school-a",ownerUid:"teacher-a",status:"submitted"};
+ const admin={schoolId:"school-a",uid:"admin-a"};
+ assert.deepEqual(decisionPatch(review,admin,"approved",""),{status:"approved",feedback:"",reviewerUid:"admin-a"});
+ assert.equal(decisionPatch(review,admin,"changes_requested"," clarify objectives ").feedback,"clarify objectives");
+ assert.throws(()=>decisionPatch(review,ctx,"approved",""),{code:"permission-denied"});
+ assert.throws(()=>decisionPatch({...review,schoolId:"other"},admin,"approved",""),{code:"not-found"});
+ assert.throws(()=>decisionPatch({...review,status:"approved"},admin,"changes_requested","x"),{code:"failed-precondition"});
+ assert.throws(()=>decisionPatch(review,admin,"changes_requested"," "),{code:"invalid-argument"});
+ assert.throws(()=>decisionPatch(review,admin,"published",""),{code:"invalid-argument"});
+});
