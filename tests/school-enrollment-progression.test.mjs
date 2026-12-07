@@ -118,3 +118,52 @@ test("registration browsing is paginated while progression reads the complete se
   const frontend=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
   assert.match(frontend,/perform\("list_progression_cohort"/);
 });
+
+
+const {recordedPlacementReview}=require("../functions/school-enrollment.js");
+const placement={yearId:"year",termId:"term",programId:"program",sectionId:"section"};
+const record=(id,fields={})=>({registrationId:id,...placement,revision:1,status:"active",createdAt:100,...fields});
+const event=(id,action,createdAt,fields={})=>({auditId:id+createdAt,registrationId:id,action,createdAt,...placement,...fields});
+test("recorded lifecycle preserves end and restoration gaps without claiming effective dates",()=>{
+  const result=recordedPlacementReview([record("a",{revision:3})],[
+    event("a","student_registered_and_enrolled",100),event("a","student_registration_ended",200),event("a","student_registration_restored",300)
+  ]);
+  assert.equal(result.basis,"recorded_lifecycle_only");assert.equal(result.officialEffectiveDatesVerified,false);
+  assert.equal(result.consistentCount,1);
+  assert.deepEqual(result.registrations[0].intervals,[{recordedFrom:100,recordedUntil:200},{recordedFrom:300,recordedUntil:null}]);
+});
+test("section move connects the old and new placement without overlapping recorded intervals",()=>{
+  const result=recordedPlacementReview([record("a",{revision:2,status:"ended"}),record("b",{sectionId:"new",createdAt:200})],[
+    event("a","student_registered_and_enrolled",100),
+    event("b","student_registration_section_changed",200,{previousRegistrationId:"a",fromSectionId:"section",toSectionId:"new"})
+  ]);
+  assert.equal(result.consistentCount,2);
+  assert.equal(result.registrations[0].intervals[0].recordedUntil,200);
+  assert.equal(result.registrations[1].intervals[0].recordedFrom,200);
+});
+test("progression connects separate academic years using the exact audited source and target",()=>{
+  const result=recordedPlacementReview([record("a",{revision:2,status:"ended"}),record("b",{yearId:"next",termId:"next-term",sectionId:"next-section",createdAt:200})],[
+    event("a","student_registered_and_enrolled",100),
+    event("a","student_registration_progressed",200,{targetRegistrationId:"b",fromYearId:"year",fromTermId:"term",fromProgramId:"program",fromSectionId:"section",toYearId:"next",toTermId:"next-term",toProgramId:"program",toSectionId:"next-section"})
+  ]);
+  assert.equal(result.consistentCount,2);
+});
+test("missing events, capped reads, mismatched placements and invalid timestamps never yield intervals",()=>{
+  const opening=event("a","student_registered_and_enrolled",100);
+  for(const result of [
+    recordedPlacementReview([record("a",{revision:2})],[opening]),
+    recordedPlacementReview([record("a")],[opening],{complete:false}),
+    recordedPlacementReview([record("a")],[{...opening,sectionId:"other"}]),
+    recordedPlacementReview([record("a")],[{...opening,createdAt:null}]),
+    recordedPlacementReview([record("a",{status:"ended"})],[opening]),
+    recordedPlacementReview([record("a",{revision:2})],[opening,event("a","student_registration_restored",100)])
+  ]){
+    assert.equal(result.reviewCount,1);assert.deepEqual(result.registrations[0].intervals,[]);
+  }
+});
+test("overlapping same-period placements require review for both records",()=>{
+  const result=recordedPlacementReview([record("a"),record("b",{sectionId:"other",createdAt:150})],[
+    event("a","student_registered_and_enrolled",100),event("b","student_registered_and_enrolled",150,{sectionId:"other"})
+  ]);
+  assert.equal(result.reviewCount,2);assert.ok(result.registrations.every(row=>row.intervals.length===0));
+});
