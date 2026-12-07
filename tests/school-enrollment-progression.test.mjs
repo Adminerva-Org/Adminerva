@@ -232,8 +232,9 @@ function placementServiceFixture(){
   const db={doc,collection,runTransaction:async fn=>{
     if(beforeTransaction){beforeTransaction();beforeTransaction=null;}
     const writes=[];
-    await fn({get:ref=>ref.get(),update:(ref,value)=>writes.push([ref.path,{...rows.get(ref.path),...value}]),create:(ref,value)=>writes.push([ref.path,value])});
+    const result=await fn({get:ref=>ref.get(),update:(ref,value)=>writes.push([ref.path,{...rows.get(ref.path),...value}]),create:(ref,value)=>writes.push([ref.path,value])});
     for(const [path,value] of writes)rows.set(path,value);
+    return result;
   }};
   const service=require("../functions/school-enrollment.js").createSchoolEnrollmentService({db});
   const call=(action,extra={},uid="registrar")=>service({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:"review-school",personId,yearId:"year",termId:"term",action,...extra}});
