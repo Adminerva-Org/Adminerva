@@ -276,6 +276,7 @@ document.addEventListener("DOMContentLoaded", () => {
           </div>
         </div>
         <div id="av-mobile-nav" class="xl:hidden border-t border-slate-700"></div>
+        <div id="av-announcement-ticker" hidden></div>
       </div>
     </nav>`;
   if (accountControls) {
@@ -386,6 +387,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!details.open) return;
     for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) other.open = false;
   });
+  import("./announcement-ticker.mjs?v=20261207-comms2").then(module=>module.mountAnnouncementTicker(root)).catch(()=>{});
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');

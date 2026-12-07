@@ -6,7 +6,8 @@ const el=id=>document.getElementById("sa-"+id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements");
 const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
 const labels={all:"All school members",student:"Students",teacher:"Teachers",registrar:"Registrar personnel",school_admin:"School administrators"};
-let picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
+const requestedNotice=new URLSearchParams(location.search).get("notice");
+let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
 function say(message){status.textContent=message;}
 function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
@@ -34,7 +35,7 @@ function render(){
   list.replaceChildren();
   if(!visible.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":cursor?"No active notices on this page. Load more to check earlier notices.":"No school announcements for your role yet.","sa-muted"));return;}
   for(const row of visible){
-    const card=document.createElement("article");card.className="sa-card";
+    const card=document.createElement("article");card.className="sa-card";card.id="notice-"+row.announcementId;
     const heading=make("h2",row.title);
     const time=row.publishedAt||row.updatedAt;
     const date=time?new Date(time).toLocaleString():"";
@@ -52,13 +53,21 @@ async function load({more=false}={}){
   const run=++epoch;busy=true;controls();say(more?"Loading more…":"Loading school announcements…");
   if(!more){rows=[];cursor=null;list.replaceChildren();}
   try{
+    const deepLink=noticePending&&mode==="list"&&!more;
+    noticePending=false;
     const result=await scoped(mode,more?{cursor}:{});
+    if(deepLink&&/^[a-f0-9-]{36}$/i.test(requestedNotice)){
+      try{
+        const detail=await scoped("get",{announcementId:requestedNotice});
+        if(detail.item)result.items=[detail.item,...(result.items||[]).filter(item=>item.announcementId!==detail.item.announcementId)];
+      }catch(error){if(error?.code!=="functions/not-found")throw error;}
+    }
     if(run!==epoch)return;
     clockOffset=Number.isFinite(result.serverNow)?result.serverNow-Date.now():0;
     canManage=result.canManage===true;
     const next=Array.isArray(result.items)?result.items:[];
     rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
-    cursor=result.nextCursor||null;workspace.hidden=false;render();say(rows.length?"Announcements loaded.":"You're up to date.");return true;
+    cursor=result.nextCursor||null;workspace.hidden=false;render();if(deepLink)document.getElementById("notice-"+requestedNotice)?.scrollIntoView({block:"nearest"});say(rows.length?"Announcements loaded.":"You're up to date.");return true;
   }catch(error){
     if(run!==epoch)return;
     if(error?.code==="functions/permission-denied"||error?.code==="functions/unauthenticated"){clear();}
