@@ -83,6 +83,7 @@ function markLessonDraftDirty(){
   lessonDraftTimer=setTimeout(persistLessonDraft,300);
   lessonDraftStatus("Saving…","warning","Protecting unsaved lesson changes on this device.");
 }
+window.markRestoredLessonDraft=markLessonDraftDirty;
 function clearLessonDraft(){
   lessonDraftDirty=false;clearTimeout(lessonDraftTimer);lessonDraftTimer=null;
   try{lessonStorage.removeItem(LESSON_DRAFT_KEY);}catch{}
@@ -547,8 +548,9 @@ window.loadSpecificPlan = function (planData) {
   ++lessonDraftRevision;lessonDraftDirty=false;clearTimeout(lessonDraftTimer);
   lessonDraftStatus("Saved plan","info","Edits will be protected automatically.");
   window.closeLoadPlanModal();
-  document.dispatchEvent(new Event("adminerva:lesson-storage-changed"));
+  document.dispatchEvent?.(new Event("adminerva:lesson-storage-changed"));
   alert(planData.document_settings?"Lesson loaded with saved document settings. Account defaults are unchanged.":"Lesson loaded. This older plan has no saved coordinator settings; review signatories before exporting.");
+  return true;
 };
 
 window.generateRollingWeekDropdown = function () {
