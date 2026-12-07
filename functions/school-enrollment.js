@@ -429,6 +429,15 @@ function gradeRequiresStudentEmail(level){
 function key(...parts){
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
+// A decision is tied to the exact released grade evidence reviewed by the
+// Registrar. The digest is not a grade copy and must not be used as a score.
+function progressionEvidenceToken({schoolId,registrationId,personId,sourceRevision,progressionType,target,completion}){
+  if(!Array.isArray(completion)||!completion.length||completion.some(row=>!row.ready||!Number.isSafeInteger(row.releasedRevision)||row.releasedRevision<1||typeof row.gradeDigest!=="string"))return null;
+  const sorted=completion.map(row=>[row.offeringId,row.subjectId,row.releasedRevision,row.gradeDigest]).sort((a,b)=>a[0].localeCompare(b[0]));
+  if(new Set(sorted.map(row=>row[0])).size!==sorted.length)return null;
+  return key("progression_evidence_v1",schoolId,registrationId,personId,sourceRevision,progressionType,target?.registrationId||null,sorted);
+}
+
 function registrationOwnsEnrollment(registrationId,enrollment,offering){
   if(!enrollment||typeof enrollment!=="object")return false;
   if(enrollment.registrationId)return enrollment.registrationId===registrationId;
@@ -710,16 +719,18 @@ function createSchoolEnrollmentService({db}){
           grade=grades[index],releasedRevision=finalization.exists&&finalization.data().schoolId===ctx.schoolId?
             Number(finalization.data().releasedRevision)||0:0,
           gradeData=grade.exists&&grade.data().schoolId===ctx.schoolId?grade.data():null,
-          ready=releasedRevision>0&&gradeData&&gradeData.status==="finalized"&&
+          ready=Number.isSafeInteger(releasedRevision)&&releasedRevision>0&&gradeData&&gradeData.status==="finalized"&&
             gradeData.personId===personId&&gradeData.offeringId===enrollment.data().offeringId&&
-            Number(gradeData.finalizationRevision)===releasedRevision;
+            Number(gradeData.finalizationRevision)===releasedRevision&&typeof gradeData.finalGrade==="number"&&Number.isFinite(gradeData.finalGrade)&&
+            gradeData.yearId===source.yearId&&gradeData.termId===source.termId&&gradeData.sectionId===source.sectionId&&
+            Boolean(offering?.data().subjectId)&&gradeData.subjectId===offering.data().subjectId;
         if(!ready)blockers.push({
           type:"final_grade_not_released",offeringId:enrollment.data().offeringId,
           subjectId:offering?.data().subjectId||null,
           message:"A registration-owned class does not yet have the student's released Final Grade."
         });
         return {offeringId:enrollment.data().offeringId,subjectId:offering?.data().subjectId||null,
-          releasedRevision,ready};
+          releasedRevision,ready:Boolean(ready),gradeDigest:ready?key("progression_grade_v1",ctx.schoolId,personId,enrollment.data().offeringId,releasedRevision,gradeData.finalGrade,gradeData.sourceDigest||null):null};
       });
 
       let admissionApplication=null,admissionRef=null;
@@ -803,7 +814,9 @@ function createSchoolEnrollmentService({db}){
           accountResponsibility:targetStudentEmailRequired?"student":"guardian",
           courseCount:targetOfferings.length,registrationId:targetRegistrationId};
       }
-      return {registrationId,registrationRef,registration,source,personId,personRef,person,progressionType,
+      const evidenceToken=progressionEvidenceToken({schoolId:ctx.schoolId,registrationId,personId,sourceRevision,progressionType,target,completion});
+      if(!evidenceToken&&!blockers.length)blockers.push({type:"grade_evidence_conflict",message:"Released grade evidence is incomplete or duplicated. Refresh and reconcile before progression."});
+      return {registrationId,registrationRef,registration,source,personId,personRef,person,progressionType,evidenceToken,
         completion,sourceEnrollments,offeringMap,blockers,target,targetRegistrationRef,targetSlotRef,
         targetOfferings,targetEnrollmentRefs,targetEnrollmentDocs,targetRegistration,targetSlot,admissionApplication,admissionRef,
         canApply:blockers.length===0};
@@ -1218,6 +1231,7 @@ function createSchoolEnrollmentService({db}){
           registrationId:row.registrationId||null,previousRegistrationId:row.previousRegistrationId||null,
           targetRegistrationId:row.targetRegistrationId||null,
           progressionType:row.progressionType||null,endReasonType:row.endReasonType||null,
+          ...(row.action==="student_registration_progressed"?{gradeEvidenceState:row.gradeEvidenceVersion===1&&Array.isArray(row.gradeEvidence)&&row.gradeEvidence.length===row.completedCourseCount&&row.gradeEvidence.length>0&&typeof row.gradeEvidenceToken==="string"?"captured":"not_captured",gradeEvidenceCount:row.gradeEvidenceVersion===1&&Array.isArray(row.gradeEvidence)?row.gradeEvidence.length:0}:{}),
           fromSectionId:row.fromSectionId||null,toSectionId:row.toSectionId||null,
           yearId:row.yearId||null,termId:row.termId||null,programId:row.programId||null,sectionId:row.sectionId||null,
           fromYearId:row.fromYearId||null,fromTermId:row.fromTermId||null,fromProgramId:row.fromProgramId||null,
@@ -1958,7 +1972,7 @@ function createSchoolEnrollmentService({db}){
       const review=await reviewProgression(input);
       return {
         registrationId:review.registrationId,progressionType:review.progressionType,
-        canApply:review.canApply,blockers:review.blockers,completion:review.completion,
+        canApply:review.canApply,blockers:review.blockers,evidenceToken:review.evidenceToken,completion:review.completion.map(({gradeDigest,...row})=>row),
         target:review.target,admissionApplication:review.admissionApplication,source:{
           yearId:review.source.yearId,programId:review.source.programId,termId:review.source.termId,
           sectionId:review.source.sectionId,gradeLevel:review.source.gradeLevel||null,
@@ -1976,6 +1990,8 @@ function createSchoolEnrollmentService({db}){
         const review=await reviewProgression(input,tx);
         if(!review.canApply)
           deny("failed-precondition",review.blockers[0]?.message||"This student is not ready for progression.");
+        if(!review.evidenceToken||input.expectedEvidenceToken!==review.evidenceToken)
+          deny("failed-precondition","Released grade evidence or placement changed. Run progression preview again.");
         if((input.expectedAdmissionApplicationId||null)!==(review.admissionApplication?.applicationId||null)||
           (input.expectedAdmissionRevision||null)!==(review.admissionApplication?.revision||null))
           deny("failed-precondition","Returning admission changed. Run progression preview again.");
@@ -2055,6 +2071,7 @@ function createSchoolEnrollmentService({db}){
             toTermId:review.target.termId,toSectionId:review.target.sectionId,
             toGradeLevel:review.target.gradeLevel||null}:{}),
           completedCourseCount:review.sourceEnrollments.length,createdCourseCount:createdCourses,
+          gradeEvidenceVersion:1,gradeEvidenceToken:review.evidenceToken,gradeEvidence:review.completion.map(row=>({offeringId:row.offeringId,subjectId:row.subjectId,releasedRevision:row.releasedRevision})),
           reason,createdAt:now});
         result={registrationId,targetRegistrationId,progressionType,
           completedCourseCount:review.sourceEnrollments.length,createdCourseCount:createdCourses,
@@ -2424,7 +2441,7 @@ module.exports={
   createSchoolEnrollmentService,
   standardSchool,
   gradeRequiresStudentEmail,
-  registrationOwnsEnrollment,planCanonicalSectionChange,
+  registrationOwnsEnrollment,planCanonicalSectionChange,progressionEvidenceToken,
   progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
   canReviewApplication,
   isReviewedApplicationRevision,
