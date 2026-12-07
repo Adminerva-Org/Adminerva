@@ -28,6 +28,8 @@ function setBusy(value){
  el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":"View mode · scroll freely";
  for(const id of ["advisoryDailyView","advisoryMonthlyView","advisoryDaySettings","advisoryExportMenu","advisoryOfficers"])el(id).disabled=value||!monthData;
  el("advisoryReviewDraft").disabled=value||!canEdit()||Boolean(attendanceRevision)||attendanceDirty||dayType!=="instruction";
+ el("advisoryReviewDraft").textContent=loadedAttendance?.studentDraftPending&&!attendanceRevision?"Review student draft":"Check student draft";
+ el("advisoryReviewDraft").classList.toggle("bg-amber-100",Boolean(loadedAttendance?.studentDraftPending&&!attendanceRevision));
  for(const button of el("advisoryAttendanceGrid").querySelectorAll("button"))button.disabled=value||button.dataset.locked==="true";
 }
 async function scoped(action,details={}){
@@ -70,6 +72,7 @@ function applyAttendanceFilter(){renderAttendanceRows();}
 function updateDayType(){
  if(busy||!editing||!canEdit())return;
  const next=el("advisoryHoliday").checked?"holiday":el("advisorySuspension").checked?"suspension":"instruction";
+ if(expectedDraftRevision!==undefined&&next!=="instruction"){el("advisoryAttendanceStatus").textContent="Reload and discard the reviewed instructional draft before changing the day type.";renderAttendanceSummary();return;}
  if(next!=="instruction"&&[...attendanceRows.values()].some(row=>!["present","unmarked"].includes(row.status)||row.note)||next!=="instruction"&&attendanceRevision&&originalType==="instruction"&&loadedAttendance.students.some(row=>row.status!=="unmarked"||row.note)){
   el("advisoryAttendanceStatus").textContent="Existing student marks or notes must not be replaced by a non-instruction day. Contact School Administration for saved attendance corrections.";
   renderAttendanceSummary();return;
@@ -353,7 +356,7 @@ function renderAttendanceRows(){
  for(const student of loadedAttendance?.students||[])people.set(student.personId,student);
  const q=el("advisoryAttendanceSearch").value.trim().toLocaleLowerCase(),rows=(dailyView?(loadedAttendance?.students||[]):[...people.values()]).filter(s=>!q||[s.name,s.studentNumber].some(v=>String(v||"").toLocaleLowerCase().includes(q))).sort((a,b)=>a.name.localeCompare(b.name));
  el("advisoryDailyView").setAttribute("aria-pressed",String(dailyView));el("advisoryMonthlyView").setAttribute("aria-pressed",String(!dailyView));
- if(dailyView&&!loadedAttendance){host.append(make("p","p-4 text-sm text-slate-600","Select a date to view its verified roster."));renderSf2Preparation();return;}
+ if(dailyView&&!loadedAttendance){el("advisoryAttendanceMatches").textContent="";host.append(make("p","p-4 text-sm text-slate-600","Select a date to view its verified roster."));renderSf2Preparation();return;}
  const table=make("table","text-xs border-separate border-spacing-0 "+(dailyView?"w-full":"w-max min-w-full")),head=make("thead"),tr=make("tr");
  const sticky="sticky left-0 z-10 bg-white border-b border-r p-2 text-left min-w-[132px] max-w-[180px] break-words";
  tr.append(make("th",sticky+" top-0 !z-30","Student"));
@@ -428,7 +431,7 @@ async function loadAttendance({discard=false}={}){
   const result=await scopedAttendance("section_day",{sectionId:current.sectionId,yearId:current.yearId,date});
   if(token!==epoch)return;
   if(!Array.isArray(result.students)||result.date!==date||result.sectionId!==current.sectionId||result.yearId!==current.yearId)throw Error("Attendance scope changed. Reload the day.");
-  loadedAttendance={date,sectionId:result.sectionId,yearId:result.yearId,students:result.students,calendarType:result.calendarType,readOnly:Boolean(result.rosterChanged||result.rosterUnavailable||result.calendarType)};
+  loadedAttendance={date,sectionId:result.sectionId,yearId:result.yearId,students:result.students,studentDraftPending:Boolean(result.studentDraftPending),calendarType:result.calendarType,readOnly:Boolean(result.rosterChanged||result.rosterUnavailable||result.calendarType)};
   attendanceRevision=Number(result.revision)||0;dayType=originalType=result.calendarType||result.dayType||"instruction";
   monthData.calendar??={};if(result.calendarType)monthData.calendar[date]=result.calendarType;else delete monthData.calendar[date];
   monthData.specialDays=(monthData.specialDays||[]).filter(d=>d!==date);if(result.specialInstruction)monthData.specialDays.push(date);
@@ -449,13 +452,14 @@ async function saveAttendance(){
   const row=attendanceRows.get(student.personId)||{status:"unmarked",note:""};
   return {personId:student.personId,status:dayType!=="instruction"?"unmarked":row.status==="unmarked"?"present":row.status,note:dayType==="instruction"?row.note||"":""};
  });
+ if(!attendanceRevision&&loadedAttendance.studentDraftPending&&expectedDraftRevision===undefined&&!confirm("A student draft is awaiting review. Save your own official attendance instead? The submitted draft will remain in history."))return;
  if(!attendanceRevision&&dayType==="instruction"&&monthData.expectations?.[date]==="not_expected"&&!confirm("This date is outside the recurring school schedule. Confirm that instruction actually took place?"))return;
  if(date<schoolToday&&!attendanceRevision&&dayType==="instruction"&&!confirm("Confirm this past school day using the current official roster? Historical placement has not been reconstructed."))return;
  setBusy(true);el("advisoryAttendanceStatus").textContent="Saving selected day…";
  try{
   const result=await scopedAttendance("save_section_day",{sectionId:current.sectionId,yearId:current.yearId,date,dayType,expectedRevision:attendanceRevision,entries,...(expectedDraftRevision===undefined?{}:{expectedDraftRevision})});
   if(result.date!==date||result.sectionId!==current.sectionId||result.yearId!==current.yearId||result.dayType!==dayType)throw Error("Save response could not be verified.");
-  expectedDraftRevision=undefined;attendanceRevision=Number(result.revision);attendanceDirty=false;originalType=dayType;editing=false;undoStack=[];
+  expectedDraftRevision=undefined;loadedAttendance.studentDraftPending=false;attendanceRevision=Number(result.revision);attendanceDirty=false;originalType=dayType;editing=false;undoStack=[];
   const students=loadedAttendance.students.map(student=>({...student,...entries.find(e=>e.personId===student.personId)}));loadedAttendance.students=students;
   attendanceRows=new Map(students.map(row=>[row.personId,{status:row.status,note:row.note}]));
   monthData.days=monthData.days.filter(d=>d.date!==date);monthData.days.push({date,revision:attendanceRevision,dayType,students});
@@ -493,11 +497,11 @@ async function reviewOfficerDraft(){
  try{
   const result=await scopedAttendance("officer_review",{sectionId:current.sectionId,yearId:current.yearId,date});
   if(result.date!==date||result.sectionId!==current.sectionId||result.yearId!==current.yearId)throw Error("Draft scope changed.");
-  if(!result.draft){el("advisoryAttendanceStatus").textContent="No student draft awaiting confirmation for "+date+".";return;}
+  if(!result.draft){loadedAttendance.studentDraftPending=false;el("advisoryAttendanceStatus").textContent="No student draft awaiting confirmation for "+date+".";return;}
   const {marks,revision}=result.draft;
   if(!Number.isInteger(revision)||revision<1||!marks||Object.keys(marks).length!==attendanceRows.size||[...attendanceRows.keys()].some(id=>!["present","absent","late","excused"].includes(marks[id])))throw Error("Draft roster or marks changed. Reload.");
   for(const [id,row] of attendanceRows)row.status=marks[id];
-  expectedDraftRevision=revision;editing=true;attendanceDirty=true;undoStack=[];dailyView=true;
+  expectedDraftRevision=revision;loadedAttendance.studentDraftPending=true;editing=true;attendanceDirty=true;undoStack=[];dailyView=true;
   renderAttendanceRows();el("advisoryAttendanceStatus").textContent="Student draft revision "+revision+" loaded. Review exceptions, make corrections, then Save selected day to confirm official attendance.";
  }catch(error){el("advisoryAttendanceStatus").textContent=error?.message||"Draft review unavailable.";}
  finally{setBusy(false);}
