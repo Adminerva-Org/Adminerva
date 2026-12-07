@@ -6,6 +6,7 @@ const items=[
   {key:"classes",label:"Classes",href:"school-classes.html",group:"operate"},
   {key:"enrollment",label:"Enrollment",href:"school-enrollment.html",group:"operate"},
   {key:"student-records",label:"Student Records",href:"school-student-records.html",group:"operate"},
+  {key:"finance",label:"Finance",href:"school-finance.html",group:"operate"},
   {key:"grading",label:"Grading",href:"school-grading-schemes.html",group:"operate"},
   {key:"attendance",label:"Attendance",href:"school-attendance.html",group:"monitor"},
   {key:"records",label:"Records",href:"school-class-records.html",group:"monitor"}
@@ -19,6 +20,7 @@ const aliases={
   "school-classes.html":"classes",
   "school-enrollment.html":"enrollment",
   "school-student-records.html":"student-records",
+  "school-finance.html":"finance",
   "school-grading-schemes.html":"grading",
   "school-attendance.html":"attendance",
   "school-class-records.html":"records"
@@ -39,7 +41,7 @@ function render(explicitRoles){
     roles=verifiedRoles(explicitRoles),registrarOnly=roles.includes("registrar")&&!roles.includes("school_admin"),
     sisPage=["school-enrollment.html","school-student-records.html"].includes(file),
     visible=registrarOnly||(!roles.length&&sisPage)
-      ?items.filter(item=>["enrollment","student-records"].includes(item.key)):items;
+      ?items.filter(item=>["enrollment","student-records"].includes(item.key)):items.filter(item=>item.key!=="finance"||(roles.includes("school_admin")&&document.getElementById("adminerva-nav")?.dataset.platformAdmin!=="true"));
   const shell=document.createElement("div");shell.className="saw-shell";shell.dataset.schoolAdminWorkflow="";
   const nav=document.createElement("nav");nav.className="saw-nav";
   nav.setAttribute("aria-label",registrarOnly?"Registrar workflow":"School administration workflow");
