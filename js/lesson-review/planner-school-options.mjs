@@ -1,5 +1,6 @@
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-1";
-import {app} from "../core/firebase-core.js?v=1.3.0";
+import {app,auth} from "../core/firebase-core.js?v=1.3.0";
+import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 import {workspaceOnReady,lessonStorage} from "./workspace-session.mjs?v=1.3.0";
@@ -36,6 +37,8 @@ function openPlanContextCompatible(item){
   if(currentSubject&&nextSubject&&currentSubject!==nextSubject)return false;
   if(currentGrade&&nextGrade&&currentGrade!==nextGrade)return false;
   if(currentYear&&nextYear&&currentYear!==nextYear)return false;
+  const term=String(field("lpAcademicTerm").value||"").trim().toLowerCase();
+  if(term&&item.termName&&term!==String(item.termName).trim().toLowerCase())return false;
   return true;
 }
 function applyOffering(id,{announce=true}={}){
@@ -73,12 +76,15 @@ function applyOffering(id,{announce=true}={}){
     field("lpProgram").value=item.programName||field("lpProgram").value;
     field("lpSchoolYear").value=item.yearName||field("lpSchoolYear").value;
     if(section?.gradeLevel)setIfOption(field("lpGradeLevel"),section.gradeLevel);
-    setIfOption(field("lpAcademicTerm"),item.termName);
+    if(item.termName&&!setIfOption(field("lpAcademicTerm"),item.termName)){
+      field("lpAcademicTerm").add(new Option(item.termName,item.termName));field("lpAcademicTerm").value=item.termName;
+    }
     window.currentPlanSubject=field("lpSubject").value.trim()||window.currentPlanSubject;
     window.currentTargetGrade=field("lpGradeLevel").value||window.currentTargetGrade;
   }
   if(status)status.textContent="Class context: "+classLabel(item)+
     ". Saving keeps this association for navigation, but the lesson remains reusable private preparation.";
+  if(announce)window.protectPlannerDraft?.();
   if(announce)document.dispatchEvent(new CustomEvent("adminerva:planner-class-context",{detail:{
     schoolId:window.currentPlannerSchoolId,offeringId:item.offeringId,sectionId:item.sectionId,
     subjectId:item.subjectId,yearId:item.yearId,termId:item.termId
@@ -110,6 +116,7 @@ async function canonicalRefresh(){
     (isLegacyScheduleYear(field("lpSchoolYear").value.trim())?" "+legacyScheduleNotice():"");
 }
 async function legacyFallback(error){
+  if(picker?.scope.current?.compatibilityMode==="v4_only"||window.plannerCanonicalRequested||!await resolveStaffRole(auth.currentUser))throw Error("Verified school teaching choices are unavailable; retry.");
   const turn=++serial,label=field("plannerCatalogStatus");
   const choices=await loadSchoolOptions({schoolYear:field("lpSchoolYear").value.trim(),gradeLevel:field("lpGradeLevel").value});
   if(turn!==serial)return;
@@ -130,10 +137,11 @@ window.refreshPlannerSchoolChoices=refresh;
 
 workspaceOnReady(async()=>{
   if(!field("lpSubject").value)field("lpSubject").value=window.currentPlanSubject||lessonStorage.getItem("Adminerva_defaultSubject")||"";
-  field("lpClassOffering").addEventListener("change",()=>applyOffering(field("lpClassOffering").value));
+  field("lpClassOffering").addEventListener("change",()=>{if(applyOffering(field("lpClassOffering").value))window.protectPlannerDraft?.();});
+  for(const id of ["lpSubject","lpProgram","lpAcademicTerm"]){field(id)?.addEventListener("change",()=>{if(window.currentPlannerOfferingId)applyOffering("",{announce:false});window.protectPlannerDraft?.();});}
   for(const id of ["lpSchoolYear","lpGradeLevel"])field(id).addEventListener("change",()=>{
     if(window.currentPlannerOfferingId)applyOffering("",{announce:false});
-    void refresh();
+    window.protectPlannerDraft?.();void refresh();
   });
   picker=createTenantSchoolPicker({
     host:field("plannerSchoolSwitcher"),status:null,
