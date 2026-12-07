@@ -1,5 +1,6 @@
 import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261207-2";
-import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-1";
+import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-2";
+import {mountAlignmentEditor} from "./curriculum-alignment.mjs?v=20261207-1";
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.0";
@@ -21,9 +22,10 @@ function showOfficialMap(){
  mapPanel.hidden=!(scope?.current&&offeringId);if(mapPanel.hidden||!mapPanel.open)return;
  const lease=scope.lease(),current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
  const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
- officialMap=mountCurriculumMap({host:mapHost,offeringId,isCurrent:current,call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
+ officialMap=mountCurriculumMap({host:mapHost,offeringId,isCurrent:current,alignmentEditor:mountAlignmentEditor,call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
 }
 mapPanel?.addEventListener("toggle",()=>{if(mapPanel.open)showOfficialMap();});
+document.addEventListener("adminerva:lesson-storage-changed",()=>showOfficialMap());
 let serial=0,picker=null,offerings=[],sectionRecords=[],pendingOfferingId=requestedOfferingId||String(window.pendingPlannerOfferingId||"");
 
 function classLabel(item){
