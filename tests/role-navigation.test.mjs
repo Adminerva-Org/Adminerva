@@ -41,7 +41,7 @@ test("students get their own task and progress workspaces without staff tools",(
 test("administrative roles remain distinct from teaching",()=>{
  assert.ok(!nav("school-admin.html","","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="classroom"));
  assert.ok(nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true}).workspaces.some(w=>w.id==="classroom"));
- assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.length,1);
+ assert.deepEqual(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.map(w=>w.id),["registrar","communications"]);
  assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).currentArea,"Platform Administration");
 });
 const load=(path,requireFn)=>{const module={exports:{}};new Function("require","module","exports",readFileSync(path,"utf8"))(requireFn,module,module.exports);return module.exports;};
@@ -166,4 +166,14 @@ test("sign-in destinations respect the selected ordinary school membership",asyn
  globalThis.location=new URL("https://adminerva.test/student-classroom.html");
  rememberWorkspace("u","school-b");
  assert.equal(rememberedWorkspace("u",access),"student-classroom.html?schoolId=school-b");
+});
+
+test("school announcements use the same workspace for verified school roles",()=>{
+ for(const role of [student,teacher,{isRegistrar:true},{isSchoolAdmin:true}]){
+   const ia=nav("school-announcements.html","","",role);
+   assert.equal(ia.currentPage,"School Announcements");
+   assert.equal(ia.workspaces.filter(w=>w.id==="communications").length,1);
+ }
+ assert.ok(!nav("student-home.html","","",{isStudent:true}).workspaces.some(w=>w.id==="communications"));
+ assert.ok(!nav("owner-schools.html","","",{isPlatformOwner:true}).workspaces.some(w=>w.id==="communications"));
 });

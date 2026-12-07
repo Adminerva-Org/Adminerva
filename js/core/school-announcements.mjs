@@ -55,7 +55,7 @@ async function load({more=false}={}){
     canManage=result.canManage===true;
     const next=Array.isArray(result.items)?result.items:[];
     rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
-    cursor=result.nextCursor||null;workspace.hidden=false;render();say(rows.length?"Announcements loaded.":"You're up to date.");
+    cursor=result.nextCursor||null;workspace.hidden=false;render();say(rows.length?"Announcements loaded.":"You're up to date.");return true;
   }catch(error){
     if(run!==epoch)return;
     if(error?.code==="functions/permission-denied"||error?.code==="functions/unauthenticated"){clear();}
@@ -74,8 +74,8 @@ async function mutate(action,payload,success){
   const run=++epoch;busy=true;controls();say("Saving…");
   try{
     await scoped(action,payload);if(run!==epoch)return;
-    clearForm();busy=false;await load();
-    if(run+1===epoch)say(success);
+    clearForm();busy=false;const refreshed=await load();
+    if(refreshed&&run+1===epoch)say(success);
   }catch(error){
     if(run!==epoch)return;
     if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){clear();}

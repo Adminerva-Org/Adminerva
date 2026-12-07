@@ -1175,3 +1175,17 @@ test("operations incidents, audit and probe state are backend-only, including le
    await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
  }
 });
+
+test("school announcement records and immutable revisions are callable-only for every browser role",async()=>{
+ const parts=["schools","test-school","school_announcements","notice-1"];
+ await env.withSecurityRulesDisabled(async context=>{
+   await setDoc(doc(context.firestore(),...parts),{schoolId:"test-school",status:"published",audience:"all"});
+   await setDoc(doc(context.firestore(),...parts,"revisions","1"),{revision:1});
+ });
+ for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)]){
+   await assertFails(getDoc(doc(db,...parts)));
+   await assertFails(getDoc(doc(db,...parts,"revisions","1")));
+   await assertFails(updateDoc(doc(db,...parts),{status:"archived"}));
+   await assertFails(setDoc(doc(db,...parts,"revisions","2"),{revision:2}));
+ }
+});

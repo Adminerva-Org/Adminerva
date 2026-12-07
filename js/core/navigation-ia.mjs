@@ -436,10 +436,10 @@ export function buildNavigationIA(ctx){
       {id:"support",label:"Support",ids:["platform-support"]}
     ]):studentView?sectionize([
       {id:"learning",label:"Learning",ids:["classroom","student-progress","games","laboratory"]},
-      {id:"services",label:"Student Services",ids:["student-services"]},
+      {id:"services",label:"Student Services",ids:["student-services","communications"]},
       {id:"support",label:"Support & Information",ids:["student-other"]}
     ]):registrarOnly?sectionize([
-      {id:"registrar",label:"Registrar & SIS",ids:["registrar"]}
+      {id:"registrar",label:"Registrar & SIS",ids:["registrar","communications"]}
     ]):sectionize([
       {id:"teaching",label:"Teaching",ids:["department","classroom","advisory","preparation"]},
       {id:"technology",label:"Technology",ids:["repository"]},
