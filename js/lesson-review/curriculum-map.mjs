@@ -42,7 +42,22 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    const open=btn("View version",async()=>{open.disabled=true;try{const data=await api("get_curriculum_version",{version:Number(v.value)});if(current()&&past.isConnected)past.replaceChildren(node("h4","Version "+data.published.version,"font-bold"),renderMap(data.published.content));}catch(e){report(e.message);}finally{open.disabled=false;}});
    published.append(v,open,past);
   }
-  body.append(published);if(!edit){if(alignmentEditor)alignmentEditor({host:body,model,api,current});return;}
+  body.append(published);
+  if(model.publishedVersion){
+   const coverage=node("section","","rounded-lg border p-3 space-y-2"),result=node("p","","text-sm whitespace-pre-wrap"),loadCoverage=btn("Check planned coverage",async()=>{
+    loadCoverage.disabled=true;result.textContent="Loading submitted-plan alignment…";
+    try{
+     const data=await api("get_curriculum_planning_coverage");
+     if(!current()||!coverage.isConnected)return;
+     if(data.publishedVersion!==model.publishedVersion){result.textContent="A new curriculum version was published. Refresh curriculum.";return;}
+     if(data.limited){result.textContent="Review volume exceeds the current reporting limit. No incomplete counts are shown.";return;}
+     const c=data.planned;if(!c){result.textContent="No published curriculum available.";return;}
+     result.textContent=(data.scope==="own_class"?"Your submitted plans for this class:":"Across submitted plans in this curriculum scope (not coverage of every section):")+"\n"+c.approvedOccurrences+" of "+c.totalOccurrences+" planned competency occurrences in approved latest submissions; "+c.pendingOccurrences+" additional pending review; "+c.olderVersionSubmissions+" latest submissions linked to older publications. "+c.representedClasses+" class context(s) represented.\nThis measures planned alignment only—not actual teaching or student mastery.";
+    }catch(e){if(current())result.textContent=e.message;}finally{loadCoverage.disabled=false;}
+   });
+   result.setAttribute("role","status");coverage.append(node("h4","Planned alignment coverage","font-semibold"),loadCoverage,result);body.append(coverage);
+  }
+  if(!edit){if(alignmentEditor)alignmentEditor({host:body,model,api,current});return;}
   const draft=model.draft||{title:model.subjectName+" · "+model.scope.gradeLevel,source:"",units:[]};
   const form=node("div","","space-y-3"),title=box(draft.title),source=box(draft.source,true),units=node("div","","space-y-3");
   const mark=()=>{dirty=true;report("Unsaved curriculum draft · published version is unchanged.");publish.disabled=true;};

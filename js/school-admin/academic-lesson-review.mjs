@@ -1,8 +1,8 @@
-import {mountCurriculumChooser} from "../lesson-review/curriculum-map.mjs?v=20261207-1";
+import {mountCurriculumChooser} from "../lesson-review/curriculum-map.mjs?v=20261207-3";
 import {mountCoordinatorAppointments} from "./coordinator-appointments.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {createLessonReviewQueue} from "../lesson-review/lesson-review-queue.mjs?v=20261207-2";
+import {createLessonReviewQueue} from "../lesson-review/lesson-review-queue.mjs?v=20261207-3";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
 const panel=document.getElementById("academicLessonReview"),host=document.getElementById("academicLessonReviewQueue");
 let scope=null,dispose=null,disposeAppointments=null,curriculum=null,curriculumRun=0;

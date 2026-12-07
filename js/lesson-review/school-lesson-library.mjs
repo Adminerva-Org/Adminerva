@@ -1,5 +1,5 @@
-import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261207-2";
-import {schoolPlanningCall,decodeSchoolLesson} from "./school-planning-client.mjs?v=20261207-1";
+import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261207-3";
+import {schoolPlanningCall,decodeSchoolLesson} from "./school-planning-client.mjs?v=20261207-2";
 const el=id=>document.getElementById(id);
 function node(tag,text="",className=""){const n=document.createElement(tag);n.textContent=text;n.className=className;return n;}
 function button(text,action){const b=node("button",text,"av-secondary-button min-h-11");b.type="button";b.addEventListener("click",async()=>{b.disabled=true;try{await action();}catch(error){alert(error.message||"Lesson action failed.");}finally{b.disabled=false;}});return b;}

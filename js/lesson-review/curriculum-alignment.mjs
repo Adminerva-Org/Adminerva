@@ -53,7 +53,7 @@ export function mountAlignmentEditor({host,model,api,current}){
    document.dispatchEvent(new Event("adminerva:lesson-storage-changed"));
   }));
  }
- const clear=button("Remove alignment",()=>{if(window.currentCurriculumAlignment&&!confirm("Remove the competency link from the editable lesson? Previously submitted revisions are unchanged."))return;chosen.clear();commit(null);render();});
+ const clear=button("Remove alignment",()=>{if(window.currentCurriculumAlignment&&!confirm("Remove the competency link from the editable lesson? Previously submitted revisions are unchanged."))return;chosen.clear();commit(null);document.dispatchEvent(new Event("adminerva:lesson-storage-changed"));});
  const latest=button("Select from latest version",()=>{if(!version||version.version!==model.published?.version){chosen.clear();version=model.published;weekFilter=null;render();}});
  panel.append(clear,latest);
  async function initialize(){
