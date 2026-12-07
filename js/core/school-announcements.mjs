@@ -13,7 +13,7 @@ function say(message){status.textContent=message;}
 function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
 function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
 function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
-function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
+function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
 function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
 function controls(){
   if(el("public-editorial"))el("public-editorial").hidden=!canManage;
@@ -22,7 +22,7 @@ function controls(){
   for(const button of list.querySelectorAll("button"))button.disabled=busy;
   el("management").hidden=!canManage;el("new").hidden=!canManage||mode!=="manage";
   el("read").setAttribute("aria-pressed",String(mode==="list"));el("manage").setAttribute("aria-pressed",String(mode==="manage"));
-  el("more").hidden=!cursor;
+  el("more").hidden=!cursor;el("lifecycle-wrap").hidden=mode!=="manage"||!canManage;el("lifecycle").disabled=busy;
 }
 function guardDiscard(){return !dirty||window.confirm("Discard the unsaved announcement?");}
 async function scoped(action,details={}){
@@ -39,7 +39,7 @@ function render(){
   const now=Date.now()+clockOffset;
   const visible=rows.filter(row=>mode==="manage"||row.expiresAt==null||row.expiresAt>now);
   list.replaceChildren();
-  if(!visible.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":cursor?"No active notices on this page. Load more to check earlier notices.":"No announcements for your role yet.","sa-muted"));return;}
+  if(!visible.length){list.append(make("p",mode==="manage"?"No announcements match this status.":cursor?"No active notices on this page. Load more to check earlier notices.":"No announcements for your role yet.","sa-muted"));return;}
   for(const row of visible){
     const card=document.createElement("article");card.className="sa-card";card.id="notice-"+row.announcementId;card.dataset.priority=row.priority||"normal";
     const heading=make("h2",row.title);
@@ -63,7 +63,7 @@ async function load({more=false}={}){
   try{
     const deepLink=noticePending&&mode==="list"&&!more;
     noticePending=false;
-    const result=await scoped(mode,more?{cursor}:{});
+    const result=await scoped(mode,{...(more?{cursor}:{}),...(mode==="manage"?{statusFilter:el("lifecycle").value}:{})});
     if(deepLink&&/^[a-f0-9-]{36}$/i.test(requestedNotice)){
       try{
         const detail=await scoped("get",{announcementId:requestedNotice});
@@ -134,6 +134,7 @@ el("cancel").onclick=()=>{if(guardDiscard())clearForm();};
 el("new").onclick=()=>openForm();
 el("read").onclick=()=>{if(mode!=="list"&&guardDiscard()){clearForm();mode="list";void load();}};
 el("manage").onclick=()=>{if(canManage&&mode!=="manage"&&guardDiscard()){clearForm();mode="manage";void load();}};
+el("lifecycle").onchange=()=>{if(!busy)void load();};
 el("more").onclick=()=>void load({more:true});
 el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(platform||picker.scope.current)void load();else void picker.load().catch(error=>say(error.message));};
 if(!platform)picker=createTenantSchoolPicker({host:el("picker"),status,

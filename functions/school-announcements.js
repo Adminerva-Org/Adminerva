@@ -107,11 +107,13 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
       }
       if(action==="list"||action==="manage"){
         const manage=action==="manage",audiences=["all",...roles];
-        let query=manage?collection.orderBy("updatedAt","desc"):
+        const filter=input.statusFilter??"all";
+        if(manage&&!["all","draft","scheduled","blocked","published","archived"].includes(filter))fail("invalid-argument","Choose a supported lifecycle filter.");
+        let query=manage?(filter==="all"?collection:collection.where("status","==",filter)).orderBy("updatedAt","desc"):
           collection.where("status","==","published").where("audiences","array-contains-any",audiences).orderBy("pinned","desc").orderBy("publishedAt","desc");
         if(input.cursor){
           const cursor=await tx.get(collection.doc(id(input.cursor)));
-          if(!cursor.exists||!inScope(cursor.data())||(!manage&&!audienceMatches(cursor.data(),roles)))
+          if(!cursor.exists||!inScope(cursor.data())||(!manage&&!audienceMatches(cursor.data(),roles))||(manage&&filter!=="all"&&cursor.data().status!==filter))
             fail("failed-precondition","The announcement list changed. Refresh from the beginning.");
           query=query.startAfter(cursor);
         }

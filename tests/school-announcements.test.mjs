@@ -224,3 +224,12 @@ test("revoked publisher blocks scheduled notice and administrator can return it 
  assert.equal(rows.get(path).scheduledAt,null);
  assert.throws(()=>content({...fields,scheduledAt:at,expiresAt:at}),/follow scheduled/);
 });
+
+test("management lifecycle filter is server-side and remains restricted to publishers",async()=>{
+ const {api}=fixture(),other="b1234567-1234-4123-8123-123456789abc";
+ await api(req("admin","create",{...fields,publish:false}));
+ await api(req("admin","create",{...fields,announcementId:other,publish:true,scheduledAt:Date.now()+60000}));
+ assert.deepEqual((await api(req("admin","manage",{statusFilter:"scheduled"}))).items.map(x=>x.announcementId),[other]);
+ await assert.rejects(api(req("student","manage",{statusFilter:"scheduled"})),/Only a School Administrator/);
+ await assert.rejects(api(req("admin","manage",{statusFilter:"secret"})),/supported lifecycle/);
+});

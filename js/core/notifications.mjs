@@ -107,6 +107,7 @@ function collectionItems(){
   }
   return [...mergeNotificationHistory(rows,state.history.filter(item=>!isInstitutionalKey(item.sourceKey)),state.read).filter(visibleForRole),...liveAnnouncementItems()].sort((a,b)=>Number(b.at||0)-Number(a.at||0)).slice(0,NOTIFICATION_HISTORY_LIMIT);
 }
+const notificationControls=new WeakMap();
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
   renderedAnnouncementKeys=liveAnnouncementItems().map(item=>item.key).join("|");
@@ -115,13 +116,16 @@ function render(){
   badge.classList.toggle("hidden",count===0);
   el("av-alert-toggle").setAttribute("aria-label",count+" unread notifications");
   document.querySelectorAll("[data-av-notification-filter]").forEach(tab=>tab.setAttribute("aria-pressed",String(tab.dataset.avNotificationFilter===state.filter)));
+  const previousFocus=notificationControls.get(document.activeElement),controls=[];
+  const restoreFocus=()=>{if(previousFocus&&state.open){const match=controls.find(item=>item.key===previousFocus.key&&item.kind===previousFocus.kind);(match?.element||el("av-alert-search"))?.focus({preventScroll:true});}};
   list.replaceChildren();
   const search=state.search.toLowerCase();
   const visible=items.filter(n=>!state.muted.has(n.type) &&
     (state.filter==="all"||state.filter==="unread"&&unread(n)||state.filter==="issues"&&n.type==="issue"||state.filter==="saved"&&n.pinned) &&
     (!search||(n.title+" "+(n.body||"")).toLowerCase().includes(search)));
-  if(state.errors.has("Announcements")&&state.open)list.append(make("p","px-3 py-2 text-xs text-slate-600","Some announcements could not be checked. Open the bulletin board or try again when connected."));
-  if(!visible.length){list.append(make("p","p-4 text-sm text-slate-600","No notifications to display."));return}
+  const status=el("av-alert-status"),statusText=state.errors.size?"Some notification sources are unavailable. Available results are shown.":visible.length?visible.length+" notification"+(visible.length===1?"":"s"):"";
+  if(status&&status.textContent!==statusText)status.textContent=statusText;
+  if(!visible.length){list.append(make("p","p-4 text-sm text-slate-600",state.errors.size?"No available notifications match this view.":"No notifications to display."));restoreFocus();return;}
   const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update",announcement:"Announcement"};
   for(const n of visible){
     const wrapper=make("article","av-notification-item border-b border-slate-100 px-3 py-2.5");
@@ -157,6 +161,8 @@ function render(){
     }
     const save=make("button","ml-auto shrink-0 text-[11px] font-semibold text-indigo-700 hover:underline px-1 py-1",
       n.pinned?"Saved":"Save");
+    save.classList.add("av-notification-save");save.setAttribute("aria-pressed",String(Boolean(n.pinned)));
+    for(const [kind,element] of [["link",link],...(!n.liveAnnouncement?[["save",save]]:[])]){const entry={key:n.key,kind,element};notificationControls.set(element,entry);controls.push(entry);}
     save.type="button";save.title=n.pinned?"Remove from saved notifications":"Save for later";
     save.addEventListener("click",event=>{
       event.preventDefault();event.stopPropagation();
@@ -165,6 +171,7 @@ function render(){
     if(!n.liveAnnouncement)meta.append(save);
     wrapper.append(link,meta);list.append(wrapper);
   }
+  restoreFocus();
 }
 async function remember(item,pinned){
   if(!state.user||item.liveAnnouncement||isInstitutionalKey(item.key))return;
@@ -301,9 +308,9 @@ export function mountNotificationCenter(){
   const panel=make("section","hidden fixed right-2 sm:absolute sm:right-0 top-16 sm:top-12 w-[calc(100vw-16px)] sm:w-[390px] max-w-[95vw] rounded-xl bg-white border border-slate-200 shadow-2xl z-[130] overflow-hidden");
   panel.id="av-alert-panel";panel.setAttribute("aria-label","Notification center");
   button.setAttribute("aria-controls",panel.id);
-  const header=make("div","flex justify-between gap-2 items-center px-3 py-2.5 border-b");
+  const header=make("header","av-alert-header flex justify-between gap-2 items-center px-3 py-2.5 border-b");
   header.append(make("h2","font-bold text-base text-slate-900","Notifications"));
-  const headerActions=make("div","flex items-center gap-3");
+  const headerActions=make("div","av-alert-header-actions flex items-center gap-3");
   const preferencesLink=make("a","text-[11px] text-blue-700 font-semibold hover:underline","Settings");
   preferencesLink.id="av-alert-preferences-link";preferencesLink.href="student-settings.html#notifications";
   const all=make("button","text-[11px] text-blue-700 font-semibold hover:underline","Mark read");
@@ -316,7 +323,7 @@ export function mountNotificationCenter(){
   }
   panel.append(tabs);
   const search=make("input","w-full border-0 border-b border-slate-200 bg-white px-3 py-2 text-sm text-slate-900");
-  search.type="search";search.placeholder="Search notifications";
+  search.id="av-alert-search";search.type="search";search.placeholder="Search notifications";
   search.setAttribute("aria-label","Search notifications");
   search.addEventListener("input",()=>{state.search=search.value.trim();render()});
   panel.append(search);
@@ -336,14 +343,15 @@ export function mountNotificationCenter(){
   });
   pushPrompt.append(pushButton);panel.append(pushPrompt);
   const list=make("div","av-notification-list overflow-y-auto overscroll-contain");
-  list.id="av-alert-list";list.setAttribute("aria-live","polite");panel.append(list);root.append(panel);
+  const status=make("p","av-alert-status px-3 text-xs text-slate-600");status.id="av-alert-status";status.setAttribute("role","status");status.setAttribute("aria-atomic","true");panel.append(status);
+  list.id="av-alert-list";panel.append(list);root.append(panel);
   document.addEventListener("adminerva-menu-open",event=>{if(event.detail!==panel.id){state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");}});
   button.addEventListener("click",()=>{const opening=!state.open;document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:panel.id}));state.open=opening;panel.classList.toggle("hidden",!state.open);
     button.setAttribute("aria-expanded",String(state.open));if(opening)void refreshAnnouncements({force:true});});
   document.addEventListener("click",e=>{if(state.open&&!root.contains(e.target)){
     state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false")}});
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&state.open){
-    state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");button.focus()}});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.defaultPrevented&&state.open&&!document.querySelector("dialog[open]")){
+    state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");button.focus();e.preventDefault()}});
   onAuthStateChanged(auth,listen);
   document.addEventListener("adminerva-notification-preferences",event=>{if(event.detail?.uid===state.user?.uid){state.muted=restorePreferences();render();void refreshPushPrompt();}});
   document.addEventListener("adminerva-push-device",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
