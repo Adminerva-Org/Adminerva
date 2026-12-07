@@ -1,6 +1,7 @@
 "use strict";
 /** Explicit, immutable lesson-review submissions. No access to private teacher drafts. */
 const {createHash}=require("node:crypto");
+const {FieldPath}=require("firebase-admin/firestore");
 const {TenantAccessError,getSchoolContext}=require("./tenant-access.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const ACTIONS=new Set(["submit_review","list_reviews","get_review","decide_review"]);
@@ -32,6 +33,14 @@ function validateSubmission(resource,offering,assignments,ctx,offeringId,revisio
     ["subjectId","yearId","termId","sectionId"].every(k=>!a[k]||a[k]===offering[k])))
   deny("permission-denied","You are not assigned to this class.");
 }
+function validateLessonContext(resource,offering,ctx,offeringId){
+ const plan=resource.content?.schema==="adminerva-school-lesson-v1"?resource.content.plan:null;
+ if(!plan||!Array.isArray(plan.sessions)||!plan.sessions.length||!plan.weekly_overview||
+    plan.school_id!==ctx.schoolId||plan.offering_id!==offeringId||
+    plan.class_context?.schoolId!==ctx.schoolId||plan.class_context?.offeringId!==offeringId||
+    ["subjectId","yearId","termId","sectionId"].some(key=>plan.class_context?.[key]!==offering[key]))
+  deny("failed-precondition","Attach the matching assigned class to the lesson and save the revision before submitting.");
+}
 function decisionPatch(review,ctx,decision,feedback){
  if(!review||review.schoolId!==ctx.schoolId)deny("not-found","Review is unavailable.");
  if(review.ownerUid===ctx.uid)deny("permission-denied","You cannot review your own submitted lesson.");
@@ -58,15 +67,17 @@ async function handlePlanningReview({db,request,FieldValue}){
  async function authorize(tx){
   const [school,member]=await Promise.all([tx.get(schoolRef),tx.get(memberRef)]);
   requireReviewRole(school.data(),member.data(),ctx.schoolId,role);
+  return member.data();
  }
  if(action==="list_reviews"){
   await authorize({get:ref=>ref.get()});
   // Bounded, explicit school/own scope. Never query the private teaching_resources collection.
-  const query=role==="school_admin"?reviews:reviews.where("ownerUid","==",ctx.uid);
-  const snap=await query.limit(101).get();
-  return {reviews:snap.docs.filter(d=>d.data().schoolId===ctx.schoolId&&
-    (role==="school_admin"||d.data().ownerUid===ctx.uid)).slice(0,100).map(summary)
-    .sort((a,b)=>(b.submittedAt||0)-(a.submittedAt||0)),truncated:snap.size>100};
+  let query=(role==="school_admin"?reviews:reviews.where("ownerUid","==",ctx.uid)).orderBy(FieldPath.documentId());
+  if(input.cursor)query=query.startAfter(checkedId(input.cursor,"review cursor",128));
+  const snap=await query.limit(51).get(),docs=snap.docs.slice(0,50);
+  return {reviews:docs.filter(d=>d.data().schoolId===ctx.schoolId&&
+    (role==="school_admin"||d.data().ownerUid===ctx.uid)).map(summary)
+    .sort((a,b)=>(b.submittedAt||0)-(a.submittedAt||0)),nextCursor:snap.size>50?docs.at(-1).id:null,truncated:snap.size>50};
  }
  if(action==="submit_review"){
   const resourceId=checkedId(input.resourceId,"resource ID",128),revision=input.expectedRevision,
@@ -75,7 +86,7 @@ async function handlePlanningReview({db,request,FieldValue}){
    offeringRef=db.doc(prefix+"course_offerings/"+offeringId),
    assignmentRef=db.doc(prefix+"staff_assignments/"+createHash("sha256").update(JSON.stringify([ctx.uid,offeringId])).digest("hex"));
   return db.runTransaction(async tx=>{
-   await authorize(tx);
+   const member=await authorize(tx);
    const [previous,resource,offering,assignments]=await Promise.all([
     tx.get(ref),tx.get(resourceRef),tx.get(offeringRef),tx.get(assignmentRef)]);
    if(previous.exists){
@@ -86,10 +97,11 @@ async function handlePlanningReview({db,request,FieldValue}){
    }
    const data=resource.data(),course=offering.data();
    validateSubmission(data,course,assignments.exists?[assignments.data()]:[],ctx,offeringId,revision);
+   validateLessonContext(data,course,ctx,offeringId);
    const now=FieldValue.serverTimestamp();
-   tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,resourceId,revision,offeringId,
+   tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,ownerName:String(member.displayName||ctx.uid).slice(0,180),resourceId,revision,offeringId,
     subjectId:course.subjectId,yearId:course.yearId,termId:course.termId,sectionId:course.sectionId||null,
-    title:data.title,content:data.content,status:"submitted",submittedAt:now});
+    title:data.title,lessonSummary:{subject:String(data.content.plan.subject_title||"").slice(0,180),year:String(data.content.plan.school_year||"").slice(0,80),term:String(data.content.plan.academic_term||"").slice(0,120),week:String(data.content.plan.course_week||"").slice(0,80)},content:data.content,status:"submitted",submittedAt:now});
    tx.create(audit.doc(),{schoolId:ctx.schoolId,resourceId,reviewId:id,revision,
     actorUid:ctx.uid,action:"lesson_review_submitted",createdAt:now});
    return {reviewId:id,status:"submitted",alreadySubmitted:false};
@@ -118,4 +130,4 @@ async function handlePlanningReview({db,request,FieldValue}){
  }
  deny("invalid-argument","Unknown lesson review action.");
 }
-module.exports={ACTIONS,handlePlanningReview,requireReviewRole,reviewId,validateSubmission,decisionPatch};
+module.exports={ACTIONS,handlePlanningReview,requireReviewRole,reviewId,validateSubmission,validateLessonContext,decisionPatch};
