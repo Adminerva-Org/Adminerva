@@ -504,10 +504,11 @@ window.loadSpecificPlan = function (planData) {
   }
 
   if (document.getElementById("lpAcademicTerm")) {
-    document.getElementById("lpAcademicTerm").value =
-      planData.safeTerm ||
-      planData.academic_term ||
-      "FIRST SEMESTER/FIRST QUARTER";
+    const termField=document.getElementById("lpAcademicTerm"),term=planData.safeTerm||planData.academic_term||"FIRST SEMESTER/FIRST QUARTER";
+    if(termField.options&&![...termField.options].some(option=>option.value===term)){
+      const option=document.createElement("option");option.value=term;option.textContent=term;termField.appendChild(option);
+    }
+    termField.value=term;
   }
   if (document.getElementById("lpCourseWeek")) {
     document.getElementById("lpCourseWeek").value =
