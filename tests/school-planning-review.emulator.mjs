@@ -32,8 +32,10 @@ before(async()=>{
   [prefix+"subjects/math"]:{schoolId,status:"active",name:"Math"},
   [prefix+"subjects/science"]:{schoolId,status:"active",name:"Science"},
   [prefix+"academic_years/year-a"]:{schoolId,status:"active",name:"Test year"},
-  [prefix+"terms/term-a"]:{schoolId,status:"active",yearId:"year-a",name:"Test term",endDate:"2099-12-31"},
-  [prefix+"course_offerings/class-a"]:{schoolId,status:"active",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"},
+  [prefix+"terms/term-a"]:{schoolId,status:"active",yearId:"year-a",programId:"program-a",name:"Test term",endDate:"2099-12-31"},
+  [prefix+"academic_programs/program-a"]:{schoolId,status:"active",name:"Secondary"},
+  [prefix+"sections/section-a"]:{schoolId,status:"active",programId:"program-a",gradeLevel:"Grade 11"},
+  [prefix+"course_offerings/class-a"]:{schoolId,status:"active",programId:"program-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"},
   [prefix+"staff_assignments/"+assignmentId]:{schoolId,status:"active",teacherUid:"teacher-a",offeringId:"class-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"}
  };
  await Promise.all(Object.entries(rows).map(([path,data])=>db.doc(path).set(data)));
@@ -80,7 +82,26 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  await assert.rejects(call("teacher-b",{action:"decide_review",scope:"coordinator",reviewId,decision:"approved"}),{code:"invalid-argument"});
  await assert.rejects(call("teacher-b",{action:"get",resourceId:id}),{code:"not-found"});
  await call("teacher-b",{action:"decide_review",scope:"coordinator",reviewId,decision:"endorsed",feedback:"Aligned"});
+ const map={offeringId:"class-a"},draft={title:"Math",source:"Approved school guide",units:[{unitId:"unit-a",week:1,title:"Algebra",competencies:[{code:"M1",description:"Solve equations"}]}]};
+ const savedMap=await call("teacher-b",{action:"save_curriculum_map",scope:"coordinator",...map,expectedRevision:0,content:draft});
+ assert.equal(savedMap.revision,1);
+ assert.equal((await call("teacher-b",{action:"curriculum_coordinator_options",scope:"coordinator",...scope})).options[0].offeringId,"class-a");
+ const unpublished=await call("teacher-a",{action:"get_curriculum_map",...map});
+ assert.equal(unpublished.published,null);assert.equal("draft" in unpublished,false);
+ await assert.rejects(call("teacher-b",{action:"publish_curriculum_map",scope:"coordinator",...map,expectedRevision:1}),{code:"permission-denied"});
+ await assert.rejects(call("teacher-a",{action:"save_curriculum_map",...map,expectedRevision:1,content:draft}),{code:"permission-denied"});
+ await assert.rejects(call("platform-a",{action:"get_curriculum_map",scope:"school",...map}),{code:"permission-denied"});
+ await assert.rejects(call("teacher-b",{action:"get_curriculum_map",...map}),{code:"permission-denied"});
+ assert.equal((await call("admin-a",{action:"publish_curriculum_map",scope:"school",...map,expectedRevision:1})).publishedVersion,1);
+ const updatedMap=structuredClone(draft);updatedMap.units[0].competencies[0].description="Solve linear equations";
+ await call("teacher-b",{action:"save_curriculum_map",scope:"coordinator",...map,expectedRevision:1,content:updatedMap});
+ await assert.rejects(call("admin-a",{action:"publish_curriculum_map",scope:"school",...map,expectedRevision:1}),{code:"failed-precondition"});
+ assert.equal((await call("teacher-a",{action:"get_curriculum_map",...map})).published.content.units[0].competencies[0].description,"Solve equations");
+ assert.equal((await call("admin-a",{action:"publish_curriculum_map",scope:"school",...map,expectedRevision:2})).publishedVersion,2);
+ assert.equal((await call("teacher-a",{action:"get_curriculum_version",...map,version:1})).published.content.units[0].competencies[0].description,"Solve equations");
+ await assertFails(getDoc(doc(env.authenticatedContext("teacher-a",{email:"teacher-a@example.test",email_verified:true}).firestore(),prefix+"curriculum_maps/"+savedMap.mapId)));
  await call("admin-a",{action:"end_coordinator_appointment",...scope,expectedRevision:1});
+ await assert.rejects(call("teacher-b",{action:"get_curriculum_map",scope:"coordinator",...map}),{code:"permission-denied"});
  await assert.rejects(call("teacher-b",{action:"get_review",scope:"coordinator",reviewId}),{code:"permission-denied"});
  const frozen=await call("admin-a",{action:"get_review",reviewId,scope:"school"});
  assert.equal(frozen.coordinatorDecision.feedback,"Aligned");
