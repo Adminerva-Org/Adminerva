@@ -501,6 +501,7 @@ window.openLoadPlanModal = async function () {
       await renderSchoolLessonLibrary({lease,container,summary,isCurrent:()=>serial===savedPlanSerial&&!modal.classList.contains("hidden")});
       return;
     }
+    document.getElementById("modalSyFilter").onchange=()=>window.openLoadPlanModal();
     const viewerUid=await requireStaffWorkspace(),ownerUid=await preparePlanOwners(viewerUid),foreign=ownerUid!==viewerUid;
     if(originalTeacherSignedIn(viewerUid))await recoverOwnLegacyLessons(viewerUid);
     assertWorkspaceAccount(viewerUid);if(serial!==savedPlanSerial)return;
