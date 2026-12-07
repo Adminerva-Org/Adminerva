@@ -20,7 +20,7 @@ function canConfirmPresent(){
  return Boolean(!editing&&!attendanceRevision&&!attendanceDirty&&!loadedAttendance?.studentDraftPending&&loadedAttendance?.date===schoolToday&&dayType==="instruction"&&monthData?.expectations?.[schoolToday]!=="not_expected"&&[...attendanceRows.values()].every(row=>["present","unmarked"].includes(row.status)));
 }
 function canSave(){
- return !!((editing||expectedDraftRevision!==undefined||canConfirmPresent())&&current&&loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&loadedAttendance.date===el("advisoryAttendanceDate").value&&(dayType!=="instruction"||loadedAttendance.date<=schoolToday)&&(attendanceDirty||!attendanceRevision||dayType==="instruction"&&[...attendanceRows.values()].some(row=>row.status==="unmarked")));
+ return !!((editing||attendanceDirty||expectedDraftRevision!==undefined||canConfirmPresent())&&current&&loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&loadedAttendance.date===el("advisoryAttendanceDate").value&&(dayType!=="instruction"||loadedAttendance.date<=schoolToday)&&(attendanceDirty||!attendanceRevision||dayType==="instruction"&&[...attendanceRows.values()].some(row=>row.status==="unmarked")));
 }
 function setBusy(value){
  busy=value;select.disabled=value||!sections.length;el("advisoryRefresh").disabled=value;
@@ -28,8 +28,8 @@ function setBusy(value){
  for(const id of ["advisoryHoliday","advisorySuspension"])el(id).disabled=value||!canEdit();
  el("advisoryAttendanceSave").disabled=value||!canSave();
  el("advisoryAttendanceSave").textContent=expectedDraftRevision!==undefined?"Confirm attendance":canConfirmPresent()?"Confirm all present":dayType!=="instruction"?"Save day settings":"Save attendance";
- el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;el("advisoryExportFormat").disabled=value||!monthData;el("advisorySf2Preview").disabled=value||!monthData;el("advisoryPrint").disabled=value||!monthData;el("advisoryReports").disabled=value||!current||attendanceDirty;
- el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":"View mode · scroll freely";
+ el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!undoStack.length;el("advisoryExport").disabled=value||!monthData;el("advisoryExportFormat").disabled=value||!monthData;el("advisorySf2Preview").disabled=value||!monthData;el("advisoryPrint").disabled=value||!monthData;el("advisoryReports").disabled=value||!current||attendanceDirty;
+ el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":attendanceDirty?"View mode · unsaved marks retained":"View mode · scroll freely";
  for(const id of ["advisoryDailyView","advisoryMonthlyView","advisoryDaySettings","advisoryExportMenu","advisoryOfficers"])el(id).disabled=value||!monthData;
  el("advisoryDraftFilter").hidden=expectedDraftRevision===undefined||!dailyView;
  el("advisoryDraftFilter").disabled=value;el("advisoryDraftFilter").textContent=exceptionsOnly?"Show all learners":"Show exceptions only";
@@ -97,7 +97,7 @@ function renderAttendanceSummary(){
  for(const row of attendanceRows.values())counts[row.status in counts?row.status:"unmarked"]++;
  if(dayType==="instruction"){
   for(const [key,label] of [["absent","Absent"],["late","Tardy"],["excused","Excused"]])host.append(make("span","rounded border bg-slate-50 px-2 py-1",label+" "+counts[key]));
-  host.append(make("span","rounded border px-2 py-1", (attendanceRevision&&!editing?"Present ":expectedDraftRevision!==undefined?"Draft present ":"Present on save ")+(attendanceRevision&&!editing?counts.present:counts.present+counts.unmarked)));
+  host.append(make("span","rounded border px-2 py-1", (attendanceRevision&&!editing&&!attendanceDirty?"Present ":expectedDraftRevision!==undefined?"Draft present ":"Present on save ")+(attendanceRevision&&!editing&&!attendanceDirty?counts.present:counts.present+counts.unmarked)));
  }else host.append(make("span","rounded border bg-slate-100 px-2 py-1",dayType==="holiday"?"Holiday · no attendance":"Suspension · no attendance"));
  el("advisoryAttendanceProgress").textContent=loadedAttendance.date+" · "+(attendanceDirty?"Unsaved changes":attendanceRevision?"Saved revision "+attendanceRevision:expectedDraftRevision!==undefined?"Student draft · awaiting confirmation":"Not recorded")+(loadedAttendance.readOnly?" · Read only":"");
 }
@@ -137,7 +137,7 @@ function bindTap(button,handler){
  });
 }
 function undoEdit(){
- if(!editing||busy||!undoStack.length)return;
+ if(busy||!undoStack.length)return;
  const item=undoStack.pop();if(item.personId)attendanceRows.set(item.personId,item.previous);else{dayType=item.type;if(item.rows){attendanceRows=new Map(item.rows);expectedDraftRevision=item.draftRevision;exceptionsOnly=item.exceptionsOnly;}}
  attendanceDirty=undoStack.length>0;renderAttendanceRows();setBusy(false);
 }
@@ -393,7 +393,7 @@ function renderAttendanceRows(){
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
    const editable=editing&&active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
-   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":!saved&&monthData.expectations?.[date]==="not_expected"&&!(active&&(editing||expectedDraftRevision!==undefined))?"—":active&&!attendanceRevision&&!editing&&expectedDraftRevision===undefined?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
+   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":!saved&&monthData.expectations?.[date]==="not_expected"&&!(active&&(editing||attendanceDirty||expectedDraftRevision!==undefined))?"—":active&&!attendanceRevision&&!editing&&!attendanceDirty&&expectedDraftRevision===undefined?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
    const tone={A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800",H:"bg-slate-100 text-slate-600",S:"bg-slate-100 text-slate-600"}[value]||"";
    const td=make("td","border-b border-r text-center "+(active?" bg-amber-50":""));
    if(editable){
@@ -482,7 +482,7 @@ async function saveAttendance(){
   renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent="Saved "+date+" · revision "+attendanceRevision+".";
  }catch(error){const code=String(error?.code||"").split("/").pop(),retryable=["unavailable","deadline-exceeded","internal","unknown","cancelled"].includes(code)||!code;loadedAttendance.readOnly=!retryable;renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent=retryable?"Save could not be confirmed. Your marks remain here; retry Save or reload if a newer revision exists.":(error?.message||"Save could not be confirmed.")+" Reload before retrying; local edits remain visible.";}
 }
-function filterOfficers(){const query=el("advisoryOfficerSearch").value.trim().toLocaleLowerCase();for(const row of el("advisoryOfficerRows").children)row.hidden=Boolean(query&&!row.dataset.officerName?.includes(query));}
+function filterOfficers(){const query=el("advisoryOfficerSearch").value.trim().toLocaleLowerCase();for(const row of el("advisoryOfficerRows").children){const hidden=Boolean(query&&!row.dataset.officerName?.includes(query));row.hidden=hidden;row.style.display=hidden?"none":"";}}
 async function loadOfficers(){
  if(officerBusy||!current||!el("advisoryOfficerDialog").open)return;
  const scope={sectionId:current.sectionId,yearId:current.yearId},host=el("advisoryOfficerRows");
@@ -601,7 +601,7 @@ el("advisoryAttendanceSearch").addEventListener("input",applyAttendanceFilter);
 el("advisoryHoliday").addEventListener("change",()=>{if(el("advisoryHoliday").checked)el("advisorySuspension").checked=false;updateDayType();});
 el("advisorySuspension").addEventListener("change",()=>{if(el("advisorySuspension").checked)el("advisoryHoliday").checked=false;updateDayType();});
 el("advisoryNoteApply").addEventListener("click",()=>{const row=attendanceRows.get(notePerson);if(row&&editing&&canEdit()){undoStack.push({personId:notePerson,previous:{...row}});row.note=el("advisoryNoteValue").value;attendanceDirty=true;renderAttendanceRows();setBusy(false);}});
-el("advisoryEditMode").addEventListener("click",()=>{if(busy||!canEdit())return;if(editing&&attendanceDirty){el("advisoryAttendanceStatus").textContent="Save or undo changes before leaving edit mode.";return;}editing=!editing;if(editing&&expectedDraftRevision!==undefined)exceptionsOnly=false;renderAttendanceRows();setBusy(false);});
+el("advisoryEditMode").addEventListener("click",()=>{if(busy||!canEdit())return;editing=!editing;if(editing&&expectedDraftRevision!==undefined)exceptionsOnly=false;renderAttendanceRows();setBusy(false);});
 el("advisoryUndo").addEventListener("click",undoEdit);
 el("advisoryExport").addEventListener("click",exportMonth);
 el("advisoryMonthlyView").addEventListener("click",()=>{dailyView=false;renderAttendanceRows();setBusy(false);});
