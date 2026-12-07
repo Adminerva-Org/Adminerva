@@ -176,7 +176,7 @@ test("reviewed directory student handoff binds Enrollment to the exact person re
   assert.equal(h.requests[0].payload.action,"student_candidate");
   assert.equal(h.requests[0].payload.personId,"person-7");
   h.requests[0].resolve({
-    person:{
+    schoolId:"manila-cathedral-school",person:{
       personId:"person-7",displayName:"Existing Student",birthDate:"2012-08-10",
       studentNumber:"S-007",guardianName:"Parent Seven",guardianRelationship:"Mother",
       guardianEmail:"parent7@example.test",guardianMobile:"+639001112222",
@@ -196,7 +196,7 @@ test("reviewed directory student handoff binds Enrollment to the exact person re
 test("returning onsite application sends its exact existing person ID before enrollment",async()=>{
   const h=harness(),loading=h.context.loadStudentCandidate("person-7",{scroll:false});
   h.requests[0].resolve({
-    person:{
+    schoolId:"manila-cathedral-school",person:{
       personId:"person-7",displayName:"Existing Student",birthDate:"2012-08-10",
       studentNumber:"S-007",guardianName:"Parent Seven",guardianRelationship:"Mother",
       guardianEmail:"parent7@example.test",guardianMobile:"",
@@ -322,7 +322,7 @@ test("applicant checklist includes mandatory template items without overwriting 
 
 test("a returning student with an active placement can prepare an advance application",async()=>{
   const h=harness(),loading=h.context.loadStudentCandidate("person-8",{scroll:false});
-  h.requests[0].resolve({person:{personId:"person-8",displayName:"Returning Student",birthDate:"2012-01-01",studentNumber:"S-008"},activeRegistrations:[{registrationId:"old-registration",yearId:"old-year",termId:"old-period"}],activeLegacyEnrollments:[{registrationId:"old-registration",yearId:"old-year",termId:"old-period"}]});
+  h.requests[0].resolve({schoolId:"manila-cathedral-school",person:{personId:"person-8",displayName:"Returning Student",birthDate:"2012-01-01",studentNumber:"S-008"},activeRegistrations:[{registrationId:"old-registration",yearId:"old-year",termId:"old-period"}],activeLegacyEnrollments:[{registrationId:"old-registration",yearId:"old-year",termId:"old-period"}]});
   assert.equal(await loading,true);assert.equal(h.form.elements.personId.value,"person-8");assert.equal(h.get("en-register").hidden,false);
 });
 
@@ -348,4 +348,15 @@ test("clearance pending prevents individual and bulk enrollment selection",()=>{
   assert.equal(h.form.elements.applicationId.value,"");
   h.context.selectBulkApplication(blocked,true);
   assert.match(h.get("en-status").textContent,/complete requirements and clearance/);
+});
+
+
+test("returning student handoff rejects unverified school or mismatched person",async()=>{
+  for(const response of [{schoolId:"other-school",person:{personId:"person-7"}},{schoolId:"manila-cathedral-school",person:{personId:"other-person"}},{person:{personId:"person-7"}}]){
+    const h=harness(),loading=h.context.loadStudentCandidate("person-7",{scroll:false});
+    h.requests[0].resolve(response);
+    assert.equal(await loading,false);
+    assert.equal(h.form.elements.personId.value,"");
+    assert.match(h.get("en-status").textContent,/scope could not be verified/);
+  }
 });
