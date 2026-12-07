@@ -213,7 +213,7 @@ function createSchoolStudentRecordsService({db}){
         const doc=await profileRef.get();
         if(doc.exists&&(doc.data().schoolId!==ctx.schoolId||doc.data().personId!==personId))deny("data-loss","Student profile ownership mismatch.");
         const row=doc.exists?doc.data():{};
-        return {schoolId:ctx.schoolId,personId,revision:Number(row.revision)||0,legalNameCurrent:legalNameReviewCurrent(row.legalNameReview,a.data),profile:{legalNameReview:row.legalNameReview?normalizeLegalNameReview(row.legalNameReview):null,lrn:row.lrn||"",lrnState:row.lrnState||"unrecorded",sex:row.sex||"",
+        return {schoolId:ctx.schoolId,personId,revision:Number(row.revision)||0,legalNameCurrent:legalNameReviewCurrent(row.legalNameReview,a.data),nameIdentityBasis:legalNameIdentityBasis(a.data),profile:{legalNameReview:row.legalNameReview?normalizeLegalNameReview(row.legalNameReview):null,lrn:row.lrn||"",lrnState:row.lrnState||"unrecorded",sex:row.sex||"",
           birthPlace:row.birthPlace||"",nationality:row.nationality||"",addressLine:row.addressLine||"",barangay:row.barangay||"",
           cityMunicipality:row.cityMunicipality||"",province:row.province||"",postalCode:row.postalCode||"",country:row.country||"",previousSchool:row.previousSchool||""}};
       }
@@ -250,6 +250,8 @@ function createSchoolStudentRecordsService({db}){
           if(nameChanged){
             if(nameInput.state==="verified"&&(!person.data().displayName||!person.data().birthDate))
               deny("failed-precondition","Complete the canonical student name and birth date before verification.");
+            if(nameInput.state==="verified"&&input.expectedNameIdentityBasis!==legalNameIdentityBasis(person.data()))
+              deny("failed-precondition","The canonical identity changed since this name review was opened. Reload before verifying.");
             payload.legalNameReview={...nameInput,identityBasis:legalNameIdentityBasis(person.data()),
               verifiedByUid:nameInput.state==="verified"?ctx.uid:null,verifiedAt:nameInput.state==="verified"?now:null};
             fields.push("legalNameReview");
