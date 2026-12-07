@@ -5,13 +5,15 @@ const {createHash}=require("node:crypto");
 const {FieldValue,FieldPath,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const CURRENCY="PHP", MAX_AMOUNT=1000000000, MAX_BALANCE=1000000000000;
+const METHODS=["cash","bank_transfer","ewallet","cheque_cleared","other_verified"];
 const FINANCE_ROLES=["billing","cashier","approver","reconciler","auditor"];
 function responsibilities(member){return member?.roles?.includes("finance")&&Array.isArray(member.financeResponsibilities)?FINANCE_ROLES.filter(r=>member.financeResponsibilities.includes(r)):[];}
-function permissions(member){const roles=responsibilities(member),admin=member?.roles?.includes("school_admin")===true;return {manage:admin,account:admin||roles.some(r=>["billing","cashier","approver","auditor"].includes(r)),billing:roles.includes("billing"),cashier:roles.includes("cashier"),request:roles.some(r=>["billing","cashier"].includes(r)),approve:roles.includes("approver"),journal:admin||roles.some(r=>["reconciler","auditor"].includes(r)),queue:admin||roles.some(r=>["approver","auditor"].includes(r))};}
+function permissions(member){const roles=responsibilities(member),admin=member?.roles?.includes("school_admin")===true;return {manage:admin,account:admin||roles.some(r=>["billing","cashier","approver","auditor"].includes(r)),billing:roles.includes("billing"),cashier:roles.includes("cashier"),request:roles.some(r=>["billing","cashier"].includes(r)),approve:roles.includes("approver"),journal:admin||roles.some(r=>["reconciler","auditor"].includes(r)),reconcile:roles.includes("reconciler"),queue:admin||roles.some(r=>["approver","auditor"].includes(r))};}
 function deny(code,message){throw new TenantAccessError(code,message);}
 function id(value,label="Identifier"){if(typeof value!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value))deny("invalid-argument",label+" is invalid.");return value;}
 function str(value,label,max=120){if(typeof value!=="string"||!value.trim()||value.trim().length>max||/[\x00-\x1f\x7f]/.test(value))deny("invalid-argument",label+" is required and must be valid.");return value.trim();}
 function amount(value){if(!Number.isSafeInteger(value)||value<1||value>MAX_AMOUNT)deny("invalid-argument","Enter a positive amount in whole centavos within the transaction limit.");return value;}
+function cashCount(value){if(!Number.isSafeInteger(value)||value<0||value>MAX_BALANCE)deny("invalid-argument","Enter a nonnegative amount in whole centavos.");return value;}
 function operation(value){if(typeof value!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value))deny("invalid-argument","A valid transaction request ID is required.");return value.toLowerCase();}
 function key(...parts){return createHash("sha256").update(JSON.stringify(parts)).digest("hex");}
 function scoped(doc,schoolId){return doc.exists&&doc.data().schoolId===schoolId;}
@@ -26,7 +28,7 @@ function nextBalance(balance,delta){const next=balance+delta;if(!Number.isSafeIn
 function verifyEntry(doc,schoolId,accountId,personId,yearId){
  const row=doc.data();if(row.schoolId!==schoolId||row.accountId!==accountId||row.personId!==personId||row.yearId!==yearId||row.currency!==CURRENCY||!Number.isSafeInteger(row.sequence)||row.sequence<1||!Number.isSafeInteger(row.deltaMinor)||!row.deltaMinor||Math.abs(row.deltaMinor)!==row.amountMinor||row.amountMinor>MAX_AMOUNT||!Number.isSafeInteger(row.balanceMinor)||row.balanceMinor<0||row.balanceMinor>MAX_BALANCE||!["post_charge","record_payment","reverse_entry"].includes(row.type)||(row.type==="post_charge"&&row.deltaMinor<0)||(row.type==="record_payment"&&row.deltaMinor>0))deny("data-loss","Ledger entry integrity requires review.");return row;
 }
-function presentEntry(doc){const row=doc.data();return {entryId:doc.id,sequence:row.sequence,type:row.type,description:row.description,amountMinor:row.amountMinor,deltaMinor:row.deltaMinor,balanceMinor:row.balanceMinor,reference:row.reference||null,method:row.method||null,reversesEntryId:row.reversesEntryId||null,createdAt:row.createdAt?.toMillis?.()||null};}
+function presentEntry(doc){const row=doc.data();return {entryId:doc.id,sequence:row.sequence,type:row.type,description:row.description,amountMinor:row.amountMinor,deltaMinor:row.deltaMinor,balanceMinor:row.balanceMinor,reference:row.reference||null,method:row.method||null,cashierSessionId:row.cashierSessionId||null,reversesEntryId:row.reversesEntryId||null,createdAt:row.createdAt?.toMillis?.()||null};}
 function checkedDate(value){if(typeof value!=="string"||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value))deny("invalid-argument","Select a posting date in YYYY-MM-DD format.");const date=new Date(value+"T00:00:00.000Z");if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==value)deny("invalid-argument","Posting date is invalid.");return value;}
 function localDate(timeZone,now=new Date()){try{const parts=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}catch{deny("failed-precondition","Configure a valid school timezone before reviewing collections.");}}
 function dayBounds(value,timeZone){
@@ -45,7 +47,7 @@ function createSchoolFinanceService({db}){
   const schoolId=ctx.schoolId,root="schools/"+schoolId+"/",ref=path=>db.doc(root+path),col=path=>db.collection(root+path);
   const schoolRef=db.doc("platform_schools/"+schoolId),memberRef=ref("memberships/"+ctx.uid),platformRef=db.doc("platform_admins/"+ctx.uid);
   async function requireAuthority(read){const [school,member,platform]=await Promise.all([read(schoolRef),read(memberRef),read(platformRef)]);authority(school,member,schoolId);if(platform.exists&&platform.data().status==="active"&&platform.data().role==="platform_admin")deny("permission-denied","Platform authority cannot operate school finance.");return member.data();}
-  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_finance_responsibilities:"manage"};
+  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_finance_responsibilities:"manage",current_cashier_session:"cashier",open_cashier_session:"cashier",close_cashier_session:"cashier",list_cashier_closings:"journal",review_cashier_closing:"reconcile"};
   const atomic=fn=>db.runTransaction(async tx=>{const member=await requireAuthority(r=>tx.get(r));const capability=actionPermission[input.action];if(capability&&!permissions(member)[capability])deny("permission-denied","This financial responsibility is not assigned to your membership.");if(!member.roles.includes("school_admin"))await operator(tx,member);return fn(tx,member);});
   async function operator(tx,member){const personId=member.personId;if(typeof personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(personId))deny("permission-denied","Financial mutations require a verified staff person linked to this membership.");const person=await tx.get(ref("people/"+personId));if(!scoped(person,schoolId)||person.data().kind!=="staff"||person.data().status!=="active"||person.data().authUid!==ctx.uid||person.data().mergedIntoPersonId)deny("permission-denied","The linked financial operator identity requires review.");return personId;}
   function independent(a,personId){return Boolean(personId&&a.requestedByPersonId&&a.originalActorPersonId&&ctx.uid!==a.requestedByUid&&ctx.uid!==a.originalActorUid&&personId!==a.requestedByPersonId&&personId!==a.originalActorPersonId);}
@@ -58,10 +60,64 @@ function createSchoolFinanceService({db}){
   async function schoolTimezone(tx){const profile=await tx.get(ref("configuration/profile"));if(!scoped(profile,schoolId)||typeof profile.data().timezone!=="string"||!profile.data().timezone) return null;localDate(profile.data().timezone);return profile.data().timezone;}
   if(input.action==="setup")return atomic(async (tx,member)=>{
    let linked=false;try{await operator(tx,member);linked=true;}catch(error){if(error.code!=="permission-denied")throw error;}
-   const capabilities=permissions(member);for(const name of ["manage","billing","cashier","request","approve"])capabilities[name]=capabilities[name]&&linked;const canPost=capabilities.billing||capabilities.cashier||capabilities.request||capabilities.approve;
+   const capabilities=permissions(member);for(const name of ["manage","billing","cashier","request","approve","reconcile"])capabilities[name]=capabilities[name]&&linked;const canPost=capabilities.billing||capabilities.cashier||capabilities.request||capabilities.approve;
    const timezone=await schoolTimezone(tx),years=await tx.get(col("academic_years").limit(101));if(years.size>100)deny("resource-exhausted","Academic year list exceeds the supported limit.");
    return {schoolId,currency:CURRENCY,canPost,capabilities,responsibilities:responsibilities(member),timezone,postingDate:timezone?localDate(timezone):null,years:years.docs.filter(d=>scoped(d,schoolId)).map(d=>checkedYear(d))};
   });
+  function sessionView(doc){const s=doc.data();if(!scoped(doc,schoolId)||!["open","submitted","reviewed"].includes(s.status)||!Number.isSafeInteger(s.revision)||s.revision<1||!s.cashierPersonId||!s.cashierUid||!s.methods||typeof s.methods!=="object"||!Number.isSafeInteger(s.paymentCount)||s.paymentCount<0||!Number.isSafeInteger(s.openingFloatMinor)||s.openingFloatMinor<0||s.openingFloatMinor>MAX_BALANCE||METHODS.some(m=>!Number.isSafeInteger(s.methods[m])||s.methods[m]<0||s.methods[m]>MAX_BALANCE))deny("data-loss","Cashier session integrity requires review.");
+   const expectedCashMinor=s.openingFloatMinor+s.methods.cash;if(!Number.isSafeInteger(expectedCashMinor)||expectedCashMinor>MAX_BALANCE)deny("data-loss","Cashier cash total is invalid.");
+   return {sessionId:doc.id,cashierPersonId:s.cashierPersonId,status:s.status,revision:s.revision,openingFloatMinor:s.openingFloatMinor,expectedCashMinor,methods:s.methods,paymentCount:s.paymentCount,timezone:s.timezone,openedAt:s.openedAt?.toMillis?.()||null,closedAt:s.closedAt?.toMillis?.()||null,countedCashMinor:s.countedCashMinor??null,varianceMinor:s.varianceMinor??null,varianceReason:s.varianceReason||null,reviewOutcome:s.reviewOutcome||null,reviewReason:s.reviewReason||null,reviewedAt:s.reviewedAt?.toMillis?.()||null};
+  }
+  async function currentSession(tx,personId){const register=ref("finance_cashier_registers/"+personId),pointer=await tx.get(register);if(!pointer.exists)return {register,pointer,session:null,view:null};const p=pointer.data();if(!scoped(pointer,schoolId)||p.cashierPersonId!==personId)deny("data-loss","Cashier register integrity requires review.");if(!p.sessionId)return {register,pointer,session:null,view:null};const session=await tx.get(ref("finance_cashier_sessions/"+operation(p.sessionId)));if(!session.exists)deny("data-loss","Cashier session is missing.");const view=sessionView(session);if(view.status!=="open"||view.cashierPersonId!==personId||session.data().cashierUid!==ctx.uid)deny("failed-precondition","The current cashier session requires independent recovery.");return {register,pointer,session,view};}
+  if(input.action==="current_cashier_session")return atomic(async(tx,member)=>{const actor=await operator(tx,member),current=await currentSession(tx,actor);return {schoolId,session:current.view};});
+  if(input.action==="open_cashier_session"){
+   const sessionId=operation(input.requestId),openingFloatMinor=cashCount(input.openingFloatMinor);if(openingFloatMinor>MAX_AMOUNT)deny("invalid-argument","Opening float exceeds supported limit.");
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),sessionRef=ref("finance_cashier_sessions/"+sessionId),prior=await tx.get(sessionRef);
+    if(prior.exists){const v=sessionView(prior);if(v.cashierPersonId!==actor||prior.data().cashierUid!==ctx.uid||v.openingFloatMinor!==openingFloatMinor)deny("already-exists","Session request ID was reused.");return {schoolId,session:v,replayed:true};}
+    const timezone=await schoolTimezone(tx);if(!timezone)deny("failed-precondition","Configure the official school timezone before opening a cashier session.");
+    const current=await currentSession(tx,actor);if(current.view)deny("failed-precondition","Close the existing cashier session before opening another.");
+    const now=FieldValue.serverTimestamp(),methods=Object.fromEntries(METHODS.map(m=>[m,0]));
+    tx.create(sessionRef,{schoolId,cashierPersonId:actor,cashierUid:ctx.uid,timezone,openingFloatMinor,methods,paymentCount:0,status:"open",revision:1,openedAt:now});
+    tx.set(current.register,{schoolId,cashierPersonId:actor,sessionId,updatedAt:now});
+    return {schoolId,session:{sessionId,cashierPersonId:actor,status:"open",revision:1,timezone,openingFloatMinor,expectedCashMinor:openingFloatMinor,methods,paymentCount:0},replayed:false};
+   });
+  }
+  if(input.action==="close_cashier_session"){
+   const sessionId=operation(input.sessionId),countedCashMinor=cashCount(input.countedCashMinor),closeId=operation(input.requestId),expectedRevision=input.expectedRevision,reason=typeof input.reason==="string"?input.reason.trim():"";
+   if(reason.length>300||/[\x00-\x1f\x7f]/.test(reason))deny("invalid-argument","Enter a valid discrepancy reason.");
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),sessionRef=ref("finance_cashier_sessions/"+sessionId),doc=await tx.get(sessionRef);
+    if(!doc.exists)deny("not-found","Cashier session not found.");
+    const v=sessionView(doc);if(v.cashierPersonId!==actor||doc.data().cashierUid!==ctx.uid)deny("permission-denied","Only the original cashier may submit this closing.");
+    if(v.status!=="open"){if(doc.data().closeId===closeId&&v.countedCashMinor===countedCashMinor&&(v.varianceReason||"")===reason)return {schoolId,session:v,replayed:true};deny("failed-precondition","Session has already been closed.");}
+    const current=await currentSession(tx,actor);if(current.view?.sessionId!==sessionId||v.revision!==expectedRevision)deny("failed-precondition","Session changed. Refresh expected collections before counting and submitting.");
+    const varianceMinor=countedCashMinor-v.expectedCashMinor;if(varianceMinor!==0&&!reason)deny("invalid-argument","Explain the difference between expected and counted cash.");
+    const now=FieldValue.serverTimestamp(),revision=v.revision+1;
+    tx.update(sessionRef,{status:"submitted",revision,closeId,countedCashMinor,varianceMinor,varianceReason:reason||null,closedAt:now});
+    tx.update(current.register,{sessionId:null,updatedAt:now});
+    return {schoolId,session:{...v,status:"submitted",revision,countedCashMinor,varianceMinor,varianceReason:reason||null},replayed:false};
+   });
+  }
+  if(input.action==="list_cashier_closings")return atomic(async(tx,member)=>{
+   let q=col("finance_cashier_sessions").where("status","in",["submitted","reviewed"]).orderBy(FieldPath.documentId());if(input.cursor!==undefined)q=q.startAfter(operation(input.cursor));
+   const snap=await tx.get(q.limit(51));const rows=await Promise.all(snap.docs.slice(0,50).map(async d=>{const v=sessionView(d),p=await tx.get(ref("people/"+id(v.cashierPersonId,"Cashier ID")));return {...v,cashierName:scoped(p,schoolId)&&p.data().kind==="staff"?p.data().displayName||"Staff member":null,canReview:permissions(member).reconcile&&v.status==="submitted"&&d.data().cashierUid!==ctx.uid&&v.cashierPersonId!==member.personId};}));
+   return {schoolId,rows,nextCursor:snap.size>50?rows[rows.length-1].sessionId:null};
+  });
+  if(input.action==="review_cashier_closing"){
+   const sessionId=operation(input.sessionId),reviewId=operation(input.requestId),outcome=input.outcome,reason=typeof input.reason==="string"?input.reason.trim():"";
+   if(!["matched","discrepancy_open"].includes(outcome)||reason.length>300||/[\x00-\x1f\x7f]/.test(reason)||outcome==="discrepancy_open"&&!reason)deny("invalid-argument","Choose a review result and explain any unresolved discrepancy.");
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),sessionRef=ref("finance_cashier_sessions/"+sessionId),doc=await tx.get(sessionRef);if(!doc.exists)deny("not-found","Closing not found.");const v=sessionView(doc);
+    if(v.cashierPersonId===actor||doc.data().cashierUid===ctx.uid)deny("permission-denied","A different staff person must review the closing.");
+    if(v.status==="reviewed"&&doc.data().reviewId===reviewId&&doc.data().reviewedByPersonId===actor&&doc.data().reviewedByUid===ctx.uid&&v.reviewOutcome===outcome&&(v.reviewReason||"")===reason)return {schoolId,session:v,replayed:true};
+    if(v.status!=="submitted"||v.revision!==input.expectedRevision)deny("failed-precondition","Closing changed. Reload before reviewing.");
+    if(!Number.isSafeInteger(v.varianceMinor)||!Number.isSafeInteger(v.countedCashMinor)||v.countedCashMinor-v.expectedCashMinor!==v.varianceMinor)deny("data-loss","Closing count is inconsistent.");
+    if(v.varianceMinor!==0&&outcome==="matched")deny("failed-precondition","A nonzero cash discrepancy cannot be marked matched.");
+    const revision=v.revision+1;tx.update(sessionRef,{status:"reviewed",revision,reviewId,reviewOutcome:outcome,reviewReason:reason||null,reviewedByUid:ctx.uid,reviewedByPersonId:actor,reviewedAt:FieldValue.serverTimestamp()});
+    return {schoolId,session:{...v,status:"reviewed",revision,reviewOutcome:outcome,reviewReason:reason||null},replayed:false};
+   });
+  }
   if(input.action==="find_finance_staff"||input.action==="set_finance_responsibilities"){
    const personId=id(input.staffPersonId,"Staff person ID");
    return atomic(async (tx,member)=>{
@@ -208,7 +264,7 @@ function createSchoolFinanceService({db}){
    if((state.revision===0&&last)||(state.revision>0&&(!last||last.data().sequence!==state.revision||last.data().balanceMinor!==state.balanceMinor)))deny("data-loss","Ledger head and balance are inconsistent.");
    if(prior.exists){const p=verifyEntry(prior,schoolId,accountId,personId,yearId);if(p.schoolId!==schoolId||p.accountId!==accountId||p.personId!==personId||p.yearId!==yearId||p.fingerprint!==fingerprint||p.actorPersonId!==actorPersonId)deny("already-exists","Request ID was already used for different transaction details.");return {schoolId,personId,yearId,entryId:requestId,...state,replayed:true};}
    if(expectedRevision!==state.revision)deny("failed-precondition","Account changed. Reload the statement and review before posting.");
-   let delta,description,claimRef,approvalRef=null,extra={};
+   let delta,description,claimRef,approvalRef=null,cashierSession=null,extra={};
    if(type==="post_charge"){
     checkedYear(year,true);if(person.data().status!=="active")deny("failed-precondition","New charges require an active student.");
     const [fee,registrations]=await Promise.all([tx.get(ref("finance_fee_definitions/"+args.feeId)),tx.get(col("student_registrations").where("personId","==",personId).limit(101))]);
@@ -219,7 +275,9 @@ function createSchoolFinanceService({db}){
     claimRef=accountRef.collection("claims").doc(key("fee",args.feeId));
    }else if(type==="record_payment"){
     if(!account.exists)deny("failed-precondition","There is no posted student receivable.");
-    delta=-args.amountMinor;description="Verified payment recorded";extra={method:args.method,reference:args.reference};
+    cashierSession=await currentSession(tx,actorPersonId);if(!cashierSession.view)deny("failed-precondition","Open your cashier session before recording a payment.");
+    if(cashierSession.view.paymentCount>=1000)deny("resource-exhausted","Close this cashier session before recording more payments.");
+    delta=-args.amountMinor;description="Verified payment recorded";extra={method:args.method,reference:args.reference,cashierSessionId:cashierSession.view.sessionId};
     // Reference is unique per school, even across accounts or payment methods.
     claimRef=ref("finance_payment_references/"+key(args.reference.normalize("NFKC").toUpperCase().replace(/\s+/g,"")));
    }else{
@@ -239,6 +297,7 @@ function createSchoolFinanceService({db}){
    const balanceMinor=nextBalance(state.balanceMinor,delta),revision=state.revision+1;
    if(!Number.isSafeInteger(revision))deny("resource-exhausted","Account sequence exhausted.");
    const now=FieldValue.serverTimestamp();
+   if(cashierSession){const v=cashierSession.view,methods={...v.methods,[args.method]:v.methods[args.method]+args.amountMinor};cashCount(methods[args.method]);cashCount(v.openingFloatMinor+methods.cash);tx.update(cashierSession.session.ref,{methods,paymentCount:v.paymentCount+1,revision:v.revision+1,updatedAt:now});}
    tx.create(entryRef,{schoolId,accountId,personId,yearId,currency:CURRENCY,sequence:revision,type,description,amountMinor:Math.abs(delta),deltaMinor:delta,balanceMinor,fingerprint,...extra,actorUid:ctx.uid,actorPersonId,createdAt:now});
    tx.create(claimRef,{schoolId,accountId,personId,yearId,entryId:requestId,type,createdAt:now});
    // School-wide ordered pointer, not another financial balance or duplicate money record.
