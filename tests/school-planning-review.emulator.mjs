@@ -1,0 +1,70 @@
+/** Isolated emulator: no production planning records are accessed. */
+import test,{before,after} from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {initializeApp,deleteApp} from "firebase-admin/app";
+import {getFirestore} from "firebase-admin/firestore";
+import {initializeTestEnvironment,assertFails} from "@firebase/rules-unit-testing";
+import {doc,getDoc} from "firebase/firestore";
+import {readFileSync} from "node:fs";
+import planning from "../functions/school-planning.js";
+let app,db,env,service;
+const schoolId="planning-school",other="other-planning-school",prefix="schools/"+schoolId+"/";
+const auth=uid=>({uid,token:{email_verified:true,email:uid+"@example.test"}});
+const call=(uid,fields,school=schoolId)=>service({auth:auth(uid),data:{schoolId:school,...fields}});
+const key=JSON.stringify(["2026-2027","Grade 11","Math","Quarter 1","Week 1"]);
+const content={schema:"adminerva-school-lesson-v1",plan:{school_year:"2026-2027",grade_level:"Grade 11",subject_title:"Math",academic_term:"Quarter 1",course_week:"Week 1",school_id:schoolId,sessions:[{session_name:"Session 1",objectives:"Original"}],weekly_overview:{topic:"Math"}}};
+before(async()=>{
+ assert.match(process.env.FIRESTORE_EMULATOR_HOST||"",/^(?:127\.0\.0\.1|localhost):\d+$/);
+ const projectId="demo-adminerva-security";
+ env=await initializeTestEnvironment({projectId,firestore:{rules:readFileSync("firestore.rules","utf8")}});
+ await env.clearFirestore();app=initializeApp({projectId},"school-planning-review-test");db=getFirestore(app);service=planning.createSchoolPlanningService({db});
+ const assignmentId=createHash("sha256").update(JSON.stringify(["teacher-a","class-a"])).digest("hex");
+ const rows={
+  ["platform_schools/"+schoolId]:{state:"pilot"},
+  ["platform_schools/"+other]:{state:"pilot"},
+  ["platform_admins/platform-a"]:{status:"active",role:"platform_admin"},
+  [prefix+"memberships/teacher-a"]:{schoolId,status:"active",roles:["teacher"]},
+  [prefix+"memberships/teacher-b"]:{schoolId,status:"active",roles:["teacher"]},
+  [prefix+"memberships/admin-a"]:{schoolId,status:"active",roles:["school_admin"]},
+  [prefix+"memberships/student-a"]:{schoolId,status:"active",roles:["student"]},
+  ["schools/"+other+"/memberships/teacher-a"]:{schoolId:other,status:"active",roles:["teacher"]},
+  [prefix+"course_offerings/class-a"]:{schoolId,status:"active",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"},
+  [prefix+"staff_assignments/"+assignmentId]:{schoolId,status:"active",teacherUid:"teacher-a",offeringId:"class-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"}
+ };
+ await Promise.all(Object.entries(rows).map(([path,data])=>db.doc(path).set(data)));
+});
+after(async()=>{await env?.cleanup();if(app)await deleteApp(app);});
+test("school lesson saves, frozen reviews and history enforce ownership and real school membership",async()=>{
+ const saved=await call("teacher-a",{action:"save",kind:"lesson",title:"Math",clientKey:key,expectedRevision:0,content});
+ const id=saved.resourceId;
+ assert.equal(saved.revision,1);
+ const listed=await call("teacher-a",{action:"list_owned_lessons"});
+ assert.deepEqual(listed.resources.map(r=>r.resourceId),[id]);
+ assert.equal((await call("teacher-a",{action:"get_owned_lesson_by_key",clientKey:key})).resource.resourceId,id);
+ assert.equal((await call("teacher-b",{action:"list_owned_lessons"})).resources.length,0);
+ await assert.rejects(call("teacher-b",{action:"get",resourceId:id}),{code:"not-found"});
+ await assert.rejects(call("teacher-a",{action:"get",resourceId:id},other),{code:"not-found"});
+ await assert.rejects(call("admin-a",{action:"get",resourceId:id}),{code:"permission-denied"});
+ await assert.rejects(call("platform-a",{action:"get",resourceId:id}),{code:"permission-denied"});
+ await assertFails(getDoc(doc(env.authenticatedContext("teacher-a",{email:"teacher-a@example.test",email_verified:true}).firestore(),prefix+"teaching_resources/"+id)));
+ const submitted=await call("teacher-a",{action:"submit_review",resourceId:id,offeringId:"class-a",expectedRevision:1});
+ const reviewId=submitted.reviewId;
+ assert.equal((await call("teacher-a",{action:"submit_review",resourceId:id,offeringId:"class-a",expectedRevision:1})).alreadySubmitted,true);
+ await assert.rejects(call("teacher-b",{action:"get_review",reviewId}),{code:"not-found"});
+ await assert.rejects(call("platform-a",{action:"get_review",reviewId,scope:"school"}),{code:"permission-denied"});
+ await assert.rejects(call("student-a",{action:"get_review",reviewId}),{code:"permission-denied"});
+ const updated=structuredClone(content);updated.plan.sessions[0].objectives="Revised";
+ assert.equal((await call("teacher-a",{action:"save",kind:"lesson",title:"Math",clientKey:key,expectedRevision:1,content:updated})).revision,2);
+ await assert.rejects(call("teacher-a",{action:"save",kind:"lesson",title:"Math",clientKey:key,expectedRevision:1,content}),{code:"failed-precondition"});
+ assert.equal((await call("teacher-a",{action:"get_revision",resourceId:id,revision:1})).content.plan.sessions[0].objectives,"Original");
+ const frozen=await call("admin-a",{action:"get_review",reviewId,scope:"school"});
+ assert.equal(frozen.content.plan.sessions[0].objectives,"Original");
+ assert.equal((await call("admin-a",{action:"decide_review",reviewId,decision:"approved"})).status,"approved");
+ await assert.rejects(call("admin-a",{action:"decide_review",reviewId,decision:"approved"}),{code:"failed-precondition"});
+ await call("teacher-a",{action:"archive",resourceId:id,expectedRevision:2});
+ assert.equal((await call("teacher-a",{action:"get_review",reviewId})).status,"approved");
+ assert.equal((await call("teacher-a",{action:"list_owned_lessons"})).resources[0].status,"archived");
+ await call("teacher-a",{action:"restore",resourceId:id,expectedRevision:3});
+ assert.equal((await call("teacher-a",{action:"get",resourceId:id})).revision,4);
+});
