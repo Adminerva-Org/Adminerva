@@ -172,6 +172,19 @@ test("school document Save As is route-scoped, excludes ZIP import and uses two-
   assert.equal((await h.api.saveSchoolDocument("report.csv","YSxi",()=>++checks===1)).state,"canceled");
   assert.deepEqual(h.fileCalls.slice(2),["save:2:report.csv","cancel:2"]);
  }
- for(const patch of [{page:"student-playground.html"},{page:"school-student-records.html"},{page:"mobile-session.html"},{kind:"ios"},{frame:false},{channel:"engineering-test"}])
+ for(const patch of [{page:"student-playground.html"},{page:"school-admin.html"},{page:"mobile-session.html"},{kind:"ios"},{frame:false},{channel:"engineering-test"}])
   assert.equal(load({...options,...patch}).api?.saveSchoolDocument,undefined);
+});
+
+test("Registrar routes permit only admitted evidence formats and tabular exports",async()=>{
+ const options={documentSave:"true",zipRespond:raw=>({state:raw.startsWith("save:")?"ready":raw.startsWith("write:")?"saved":"canceled"})};
+ for(const page of ["school-enrollment.html","school-student-records.html"]){
+  const h=load({...options,page});
+  assert.equal(h.api.pickStudioZip,undefined);assert.equal(h.api.saveStudioZip,undefined);
+  for(const name of ["admission-document.pdf","admission-document.jpg","admission-document.png","internal-report.xlsx","academic-record.csv"])
+   assert.equal((await h.api.saveSchoolDocument(name,"UEsDBA==",()=>true)).state,"saved");
+  for(const name of ["private.zip","private.html","../private.pdf"])
+   assert.equal((await h.api.saveSchoolDocument(name,"UEsDBA==",()=>true)).state,"unavailable");
+  assert.equal(h.fileCalls.filter(x=>x.startsWith("write:")).length,5);
+ }
 });

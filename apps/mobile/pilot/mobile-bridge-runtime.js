@@ -57,7 +57,8 @@
  // Narrow Android picker, independent of credential/revocation message queue.
  // No filenames, paths or URI grants are returned to the renderer.
  const studioFiles=page==="student-playground.html"&&config.zipPicker==="true";
- const schoolDocuments=["teacher-advisory.html","class-record.html"].includes(page)&&config.documentSave==="true";
+ const registrarDocuments=["school-student-records.html","school-enrollment.html"].includes(page);
+ const schoolDocuments=(registrarDocuments||["teacher-advisory.html","class-record.html"].includes(page))&&config.documentSave==="true";
  if(!atBootstrap&&(studioFiles||schoolDocuments)&&config.kind==="android"&&config.channel==="restricted-pilot"){
   const files=window.AdminervaStudioFileTransport;
   let fileSequence=0,picking=false;
@@ -116,7 +117,7 @@
    if(studioFiles&&config.zipSave==="true")api.saveStudioZip=(name,base64,stillCurrent)=>
     saveDocument(name,base64,stillCurrent,/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}[.]zip$/);
    if(schoolDocuments)api.saveSchoolDocument=(name,base64,stillCurrent)=>
-    saveDocument(name,base64,stillCurrent,/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](csv|xlsx)$/);
+    saveDocument(name,base64,stillCurrent,registrarDocuments? /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](csv|xlsx|pdf|jpg|png)$/: /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](csv|xlsx)$/);
   }
  }
  // Integrated, status-only exam module. Never requests OS access or sends identifiers.

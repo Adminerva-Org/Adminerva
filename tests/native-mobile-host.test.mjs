@@ -413,7 +413,8 @@ test("school exports share the existing native picker without broad route or for
  const owner=read("SchoolSessionOwner.java"),wire=read("wire-native-pilot.mjs");
  assert.match(owner,/PREFIX \+ "teacher-advisory.html"/);
  assert.match(owner,/PREFIX \+ "class-record.html"/);
- assert.match(owner,/documentExportContext\(owner, attempt, epoch\) && \("csv".equals\(format\) \|\| "xlsx".equals\(format\)\)/);
+ assert.match(owner,/if \(!documentExportContext\(owner, attempt, epoch\)\) return null/);
+ assert.match(owner,/registrar && \("pdf".equals\(format\) \|\| "jpg".equals\(format\) \|\| "png".equals\(format\)\)/);
  assert.match(owner,/if \("zip".equals\(format\)\) return studioZipContext/);
  assert.match(owner,/newDecoder\(\).decode/);
  assert.match(owner,/zipSaveFormat = format/);
@@ -441,4 +442,32 @@ test("shared school document export requires an exact current school lease and s
  await assert.rejects(saveSchoolDocument(blob,"attendance.xlsx","xlsx",capture(),{client}));
  await assert.rejects(saveSchoolDocument(new Blob([new Uint8Array(3000001)],{type:"text/csv"}),"attendance.csv","csv",capture(),{client}));
  assert.equal(calls.length,1);
+});
+
+test("Registrar native export preserves original custody format and server receipt",async()=>{
+ const read=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
+ const owner=read("apps/mobile/pilot/SchoolSessionOwner.java"),wire=read("apps/mobile/pilot/wire-native-pilot.mjs");
+ assert.match(owner,/PREFIX \+ "school-student-records.html"/);
+ assert.match(owner,/PREFIX \+ "school-enrollment.html"/);
+ assert.match(wire,/CreateDocument\("image\/jpeg"\)/);
+ assert.match(wire,/CreateDocument\("image\/png"\)/);
+ for(const path of ["js/school-admin/student-records.mjs","js/school-admin/enrollment.mjs"]){
+  const src=read(path);
+  assert.match(src,/const result=await perform\("download_admission_document"/);
+  assert.match(src,/admissionDocumentBlob\(result,row\)/);
+  assert.match(src,/if\(!receipt.stillCurrent\(\)\)return;/);
+  assert.match(src,/saveSchoolDocument\(blob,"admission-document\."\+format,format,receipt\)/);
+  assert.match(src,/platformOverride/);
+ }
+ const {admissionDocumentBlob}=await import("../js/core/native-document-export.mjs");
+ for(const [contentType,signature,format] of [["application/pdf",[37,80,68,70,45],"pdf"],["image/jpeg",[255,216,255],"jpg"],["image/png",[137,80,78,71,13,10,26,10],"png"]]){
+  const bytes=Uint8Array.from(signature),row={documentId:"document",size:bytes.length,contentType};
+  const result={documentId:row.documentId,contentType,base64:btoa(String.fromCharCode(...bytes))};
+  const {blob,format:actual}=admissionDocumentBlob(result,row);
+  assert.equal(actual,format);assert.equal(blob.type,contentType);
+  assert.deepEqual([...new Uint8Array(await blob.arrayBuffer())],signature);
+  for(const bad of [{...result,documentId:"other"},{...result,contentType:"text/html"},{...result,base64:"AAAA"},{...result,base64:"%%%%"}])
+   assert.throws(()=>admissionDocumentBlob(bad,row));
+  assert.throws(()=>admissionDocumentBlob(result,{...row,size:2097153}));
+ }
 });

@@ -263,18 +263,22 @@ final class SchoolSessionOwner {
         if (generation != attempt || documentEpoch != epoch || owner != view || !active
             || grant == null || !grant.isConfirmed() || !grant.allowsWorkspace(owner.getUrl())) return false;
         String path = Uri.parse(owner.getUrl()).getEncodedPath();
-        return (PREFIX + "teacher-advisory.html").equals(path) || (PREFIX + "class-record.html").equals(path);
+        return (PREFIX + "teacher-advisory.html").equals(path) || (PREFIX + "class-record.html").equals(path)
+            || (PREFIX + "school-student-records.html").equals(path) || (PREFIX + "school-enrollment.html").equals(path);
     }
     private boolean saveContext(WebView owner, long attempt, long epoch) {
         return studioZipContext(owner, attempt, epoch) || documentExportContext(owner, attempt, epoch);
     }
     private String allowedSaveFormat(WebView owner, long attempt, long epoch, String name) {
-        if (name == null || !name.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](zip|csv|xlsx|pdf)")) return null;
+        if (name == null || !name.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](zip|csv|xlsx|pdf|jpg|png)")) return null;
         String format = name.substring(name.lastIndexOf('.') + 1);
         if ("zip".equals(format)) return studioZipContext(owner, attempt, epoch) ? format : null;
-        // PDF writer prepared, but PDF route admission is deliberately not enabled
-        // until a canonical authorized PDF producer is integrated.
-        return documentExportContext(owner, attempt, epoch) && ("csv".equals(format) || "xlsx".equals(format)) ? format : null;
+        if (!documentExportContext(owner, attempt, epoch)) return null;
+        String path = Uri.parse(owner.getUrl()).getEncodedPath();
+        boolean registrar = (PREFIX + "school-student-records.html").equals(path) || (PREFIX + "school-enrollment.html").equals(path);
+        if ("csv".equals(format) || "xlsx".equals(format)) return format;
+        // Original admission evidence only on Registrar routes. No generic downloads.
+        return registrar && ("pdf".equals(format) || "jpg".equals(format) || "png".equals(format)) ? format : null;
     }
 
     // Separate origin/main-frame transport; selecting a file cannot delay sign-out.
@@ -410,6 +414,8 @@ final class SchoolSessionOwner {
     private static boolean documentSignature(byte[] data, String format) {
         if ("zip".equals(format) || "xlsx".equals(format)) return zipSignature(data);
         if ("pdf".equals(format)) return data.length >= 5 && data[0] == 37 && data[1] == 80 && data[2] == 68 && data[3] == 70 && data[4] == 45;
+        if ("jpg".equals(format)) return data.length >= 3 && (data[0] & 255) == 255 && (data[1] & 255) == 216 && (data[2] & 255) == 255;
+        if ("png".equals(format)) return data.length >= 8 && (data[0] & 255) == 137 && data[1] == 80 && data[2] == 78 && data[3] == 71 && data[4] == 13 && data[5] == 10 && data[6] == 26 && data[7] == 10;
         if (!"csv".equals(format) || data.length == 0) return false;
         try {
             java.nio.CharBuffer text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data));

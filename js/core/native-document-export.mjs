@@ -1,5 +1,5 @@
 // Local document saving only. No server requests, persistent storage or generic filesystem API.
-const formats=Object.freeze({csv:"text/csv",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",pdf:"application/pdf"});
+const formats=Object.freeze({csv:"text/csv",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",pdf:"application/pdf",jpg:"image/jpeg",png:"image/png"});
 const maxNativeBytes=3000000;
 let pageEpoch=0,exportBusy=false;
 if(typeof window!=="undefined")window.addEventListener("pagehide",()=>{++pageEpoch;});
@@ -59,4 +59,21 @@ export async function saveSchoolDocument(blob,filename,format,receipt,{client=gl
 }
 export function schoolDocumentStatus(result){
  return result==="saved"?"Document saved to the selected location.":result==="download-started"?"Document download started.":"Export canceled; no document write was confirmed.";
+}
+
+/** Server custody retrieval is already authorized and audited. Bind bytes to
+ * the listed document rather than trusting an arbitrary filename or URL. */
+export function admissionDocumentBlob(result,row){
+ const allowed={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png"};
+ const format=allowed[result?.contentType],raw=result?.base64,max=2*1024*1024;
+ if(!Object.hasOwn(allowed,result?.contentType)||!row||result.documentId!==row.documentId||result.contentType!==row.contentType||
+    !Number.isSafeInteger(row.size)||row.size<=0||row.size>max||
+    typeof raw!=="string"||!raw.length||raw.length>Math.ceil(max/3)*4||
+    raw.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))throw Error("The retrieved document does not match its listed record.");
+ const decoded=atob(raw);
+ if(decoded.length!==row.size||btoa(decoded)!==raw)throw Error("The retrieved document size or encoding could not be verified.");
+ const bytes=Uint8Array.from(decoded,c=>c.charCodeAt(0));
+ const signatures={pdf:[37,80,68,70,45],jpg:[255,216,255],png:[137,80,78,71,13,10,26,10]};
+ if(!signatures[format].every((value,index)=>bytes[index]===value))throw Error("The retrieved document format could not be verified.");
+ return {blob:new Blob([bytes],{type:result.contentType}),format};
 }

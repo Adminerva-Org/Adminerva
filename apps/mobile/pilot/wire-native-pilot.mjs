@@ -48,6 +48,8 @@ public class MainActivity extends BridgeActivity {
  private final ActivityResultLauncher<String> schoolCsvLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("text/csv"), this::finishDocument);
  private final ActivityResultLauncher<String> schoolXlsxLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), this::finishDocument);
  private final ActivityResultLauncher<String> schoolPdfLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/pdf"), this::finishDocument);
+ private final ActivityResultLauncher<String> schoolJpegLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("image/jpeg"), this::finishDocument);
+ private final ActivityResultLauncher<String> schoolPngLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("image/png"), this::finishDocument);
  private void finishDocument(Uri uri) {
   java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
   if(callback != null) callback.accept(uri);
@@ -72,6 +74,8 @@ public class MainActivity extends BridgeActivity {
    case "csv": launcher = schoolCsvLauncher; break;
    case "xlsx": launcher = schoolXlsxLauncher; break;
    case "pdf": launcher = schoolPdfLauncher; break;
+   case "jpg": launcher = schoolJpegLauncher; break;
+   case "png": launcher = schoolPngLauncher; break;
    default: return false;
   }
   studioZipResult = callback;

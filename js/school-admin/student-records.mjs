@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-registrar-1";
 
 const get=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentRecords");
@@ -25,6 +26,13 @@ function perform(action,details={}){
   const lease=picker.scope.lease();
   return api({schoolId:lease.schoolId,action,...details,...(assistMode()?{platformMode:"assist"}:{})})
     .then(response=>{picker.scope.assertLease(lease);return response.data;});
+}
+function registrarExportScope(extra=()=>[]){
+  const getContext=()=>[current?.person.personId,fileRun,assistMode(),picker?.scope.current?.platformOverride,
+    picker?.scope.current?.roles.some(role=>["school_admin","registrar"].includes(role)),...extra()];
+  if(!current||picker?.scope.current?.platformOverride===true||!picker?.scope.current?.roles.some(role=>["school_admin","registrar"].includes(role)))
+    throw Error("Verified Registrar or School Administrator access is required.");
+  return captureSchoolDocumentExport(picker.scope,()=>auth.currentUser?.uid,getContext);
 }
 function setSaving(value,message=""){
   saving=value;
@@ -229,15 +237,17 @@ async function loadAdmissionDocuments(){
       const line=document.createElement("div");line.className="sr-row";
       line.append(textNode("span",row.label+" · "+Math.ceil(row.size/1024)+" KB"));
       line.append(button("Download",{tone:"secondary",onClick:()=>void (async()=>{
-        if(saving||current?.person.personId!==personId)return;
-        setSaving(true,"Downloading document…");
+        if(saving||run!==fileRun||current?.person.personId!==personId)return;
+        let receipt;
+        setSaving(true,"Retrieving authorized document…");
         try{
+          receipt=registrarExportScope(()=>[fileView,line.isConnected]);
           const result=await perform("download_admission_document",{personId,applicationId:row.applicationId,documentId:row.documentId});
-          if(run!==fileRun||current?.person.personId!==personId)return;
-          const ext=({"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png"})[result.contentType];if(!ext)throw new Error("Unsupported document format.");
-          const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0))],{type:result.contentType})),link=document.createElement("a");
-          link.href=url;link.download="admission-document."+ext;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent="Document downloaded.";
-        }catch(error){status.textContent=error?.message||"Document download failed.";}finally{setSaving(false);}
+          if(!receipt.stillCurrent())return;
+          const {blob,format}=admissionDocumentBlob(result,row);
+          const outcome=await saveSchoolDocument(blob,"admission-document."+format,format,receipt);
+          if(receipt.stillCurrent())status.textContent=schoolDocumentStatus(outcome);
+        }catch(error){if(!receipt||receipt.stillCurrent())status.textContent=error?.message||"Document download failed.";}finally{setSaving(false);}
       })()}));host.append(line);
     }
   }catch(error){if(run===fileRun)host.textContent=error?.message||"Documents unavailable.";}
@@ -456,11 +466,17 @@ get("sr-academic-form").addEventListener("submit",event=>{
 function csvCell(value){
   let s=String(value??"");if(/^[\s]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';
 }
-get("sr-academic-export").addEventListener("click",()=>{
-  if(!academicData||saving)return;
+get("sr-academic-export").addEventListener("click",async()=>{
+  if(!academicData||saving||!current||!get("sr-academic-dialog").open)return;
   const data=academicData,rows=[["WORKING DATA ONLY — NOT AN OFFICIAL SCHOOL FORM"],["Record type",data.mode,"Student",data.studentName,"Student number",data.studentNumber],["Year","Period","Subject","Section","Final grade","Released revision","Evidence status","Offering ID","Grade record ID"],...data.rows.map(row=>[row.yearName,row.termName,row.subjectName,row.sectionName,row.finalGrade,row.releasedRevision,row.state,row.offeringId,row.gradeRecordId||""]),...data.blockers.map(issue=>["REVIEW",issue]),["PREVIOUS-SCHOOL VERIFIED SOURCE EVIDENCE"],["Source school","Source year","Grade level","Source period","Subject","Result as recorded","Source reference","Evidence revision"],...(data.externalRecords||[]).flatMap(item=>item.results.map(row=>[item.sourceSchool,item.schoolYear,item.gradeLevel,item.period,row.subject,row.result,item.sourceReference,item.revision]))];
-  const url=URL.createObjectURL(new Blob([rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"})),link=document.createElement("a");
-  link.href=url;link.download="academic-record-working-data.csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const node=get("sr-academic-status");
+  let receipt;
+  try{
+    receipt=registrarExportScope(()=>[academicRun,academicData,get("sr-academic-dialog").open,get("sr-academic-mode").value,get("sr-academic-year").value]);
+    const blob=new Blob([rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"});
+    const outcome=await saveSchoolDocument(blob,"academic-record-working-data.csv","csv",receipt);
+    if(receipt.stillCurrent())node.textContent=schoolDocumentStatus(outcome)+" Working data only — not an official school form.";
+  }catch(error){if(!receipt||receipt.stillCurrent())node.textContent=error?.message||"Academic export failed.";}
 });
 function closeCertificateSettings(){++settingsRun;certificateSettings=null;get("sr-certificate-settings-form").reset();get("sr-certificate-settings-save").disabled=true;get("sr-certificate-settings-dialog").close();}
 async function loadCertificateSettings(){
