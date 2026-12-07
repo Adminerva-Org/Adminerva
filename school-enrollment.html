@@ -270,7 +270,7 @@
         <section id="en-reports" class="en-card" hidden>
           <div class="flex flex-wrap gap-2 justify-between items-start"><h2 class="text-lg font-extrabold">Registrar summary</h2><div class="flex gap-2"><button id="en-report-load" type="button" class="en-btn">Generate</button><button id="en-report-export" type="button" class="en-btn secondary" disabled>Export CSV</button></div></div>
           <div class="grid sm:grid-cols-2 gap-2 mt-3"><label class="text-sm font-bold">Academic year<select id="en-report-year" class="en-input mt-1"></select></label><label class="text-sm font-bold">Registration period<select id="en-report-term" class="en-input mt-1"></select></label></div>
-          <p id="en-report-status" class="en-muted mt-3" aria-live="polite"></p><div id="en-report-results" class="grid md:grid-cols-3 gap-3 mt-3"></div><div id="en-report-headcount" class="mt-3 space-y-2" hidden></div>
+          <p id="en-report-status" class="en-muted mt-3" aria-live="polite"></p><div id="en-report-results" class="grid md:grid-cols-3 gap-3 mt-3"></div><div id="en-report-headcount" class="mt-3 space-y-2" hidden></div><div id="en-report-annual" class="mt-3 space-y-2" hidden></div>
           <section id="en-historical-roster-review" class="en-summary mt-4">
             <h3 class="font-bold">School register preparation &amp; historical placement review</h3>
             <p class="en-muted mt-1">Choose one registration period above, then review a section on a specific date. Unverified records remain unresolved. Review SF1 core-field gaps from current canonical Student Records. Compare saved attendance row membership without exposing marks, and review learner movement through the selected date (unverified events remain visible). Export reviewed candidates as confidential internal working copies, not official SF1, SF2 or SF4 forms.</p>
@@ -523,7 +523,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-reverse-attendance-review1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-annual-coverage1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>

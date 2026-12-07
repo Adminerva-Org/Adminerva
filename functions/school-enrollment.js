@@ -76,15 +76,15 @@ function summarizeAnnualRegistrations(rows,{schoolId,yearId,terms,programs,secti
     else{
       ended.add(row.personId);endedRecords++;
       const outcome=row.endReasonType==="progression"?row.progressionType:row.endReasonType;
-      endings[Object.hasOwn(endings,outcome)&&!(["promotion","retention","graduation"].includes(outcome)&&row.endReasonType!=="progression")?outcome:"unclassified"]++;
+      endings[(row.endReasonType==="progression"?["promotion","retention","graduation"].includes(outcome):["withdrawal","transfer_out","registration_cancelled","section_change","other"].includes(outcome))?outcome:"unclassified"]++;
     }
+    if(row.status==="active"&&typeof row.termId==="string"&&row.termId){const key=JSON.stringify([row.personId,row.termId]);byPersonPeriod.set(key,(byPersonPeriod.get(key)||0)+1);}
     const term=terms.get(row.termId),program=programs.get(row.programId),section=sections.get(row.sectionId);
     if(!term||term.schoolId!==schoolId||term.yearId!==yearId||term.programId!==row.programId||
        !program||program.schoolId!==schoolId||!section||section.schoolId!==schoolId||section.programId!==row.programId||
        !String(row.gradeLevel||"").trim()||String(row.gradeLevel)!==String(section.gradeLevel||"")){unresolvedPlacementRecords++;continue;}
     add(periodPeople,row.termId,row.personId);add(programPeople,row.programId,row.personId);add(gradePeople,String(row.gradeLevel),row.personId);
     add(sectionPeople,row.sectionId,row.personId);
-    if(row.status==="active"){const key=JSON.stringify([row.personId,row.termId]);byPersonPeriod.set(key,(byPersonPeriod.get(key)||0)+1);}
   }
   const mapRows=(map,fn)=>[...map].map(([id,people])=>({...fn(id),distinctPersonIds:people.size}));
   const duplicateActivePersonPeriods=[...byPersonPeriod.values()].filter(count=>count>1).length;
