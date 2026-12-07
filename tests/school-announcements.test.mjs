@@ -181,3 +181,20 @@ test("notification projection is opt-in, scoped, title-only and removed on expir
  assert.equal((await api(req("student","notifications"))).items.length,0);
  assert.equal(rows.get(path+"/revisions/1").notify,true);
 });
+
+test("expired, revoked and platform opt-in notification projections fail closed",async()=>{
+ const {api,platform,rows}=fixture();
+ await api(req("admin","create",{...fields,publish:true,notify:true,expiresAt:Date.now()+3600000}));
+ rows.get(path).expiresAt=1;
+ assert.equal((await api(req("student","notifications"))).items.length,0);
+ rows.get(root+"memberships/student").status="revoked";
+ await assert.rejects(api(req("student","notifications")),/not active/);
+ rows.set("platform_admins/system",{status:"active",role:"platform_admin"});
+ const p=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{action,...extra}});
+ await platform(p("system","create",{...fields,audience:"all",publish:true,notify:true}));
+ const result=await platform(p("teacher","notifications"));
+ assert.equal(result.scope,"platform");assert.equal(result.schoolId,null);
+ assert.deepEqual(result.items.map(x=>x.announcementId),[id]);
+ assert.equal("body" in result.items[0],false);
+ await assert.rejects(platform({data:{action:"notifications"}}),/verified account/);
+});

@@ -11,7 +11,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, setDoc, serverTimestamp } from "./teaching-firestore.mjs?v=1.3.2";
 
-let listenEpoch=0,pushEpoch=0,announcementEpoch=0,announcementKey="",announcementLoading=false,announcementFetched=0,announcementFeeds=[],schoolOverride=null;
+let listenEpoch=0,pushEpoch=0,announcementEpoch=0,announcementKey="",announcementLoading=false,announcementFetched=0,announcementFeeds=[],schoolOverride=null,announcementContextPending=false,renderedAnnouncementKeys="";
 const announcementApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements"),platformAnnouncementApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformAnnouncements");
 const state = { user:null, notifications:[], issues:[], submissions:[], gradingAlerts:[], history:[], unsubscribe:[], read:new Set(), filter:"all", search:"", muted:new Set(), errors:new Set(), open:false, pushState:null };
 const isAdmin = () => staffRole(state.user)==="admin";
@@ -49,7 +49,7 @@ function storeRead(){try{localStorage.setItem(keyName(),JSON.stringify([...state
 function unread(item){return !item.history && !item.readAt && !state.read.has(item.key)}
 function announcementContext(){
   const root=el("adminerva-nav"),uid=state.user?.uid;
-  if(!uid||auth.currentUser?.uid!==uid||root?.dataset.verifiedAccountUid!==uid)return null;
+  if(announcementContextPending||!uid||auth.currentUser?.uid!==uid||root?.dataset.verifiedAccountUid!==uid)return null;
   return {uid,schoolId:root.dataset.platformAdmin==="true"?"":(schoolOverride??root.dataset.verifiedSchoolId??"")};
 }
 function clearAnnouncementFeed(){announcementEpoch++;announcementKey="";announcementFeeds=[];announcementLoading=false;announcementFetched=0;state.errors.delete("Announcements");}
@@ -109,6 +109,7 @@ function collectionItems(){
 }
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
+  renderedAnnouncementKeys=liveAnnouncementItems().map(item=>item.key).join("|");
   const items=collectionItems(),count=unreadNotificationCount(items,state.muted,state.read);
   badge.textContent=count>99?"99+":String(count);
   badge.classList.toggle("hidden",count===0);
@@ -136,6 +137,7 @@ function render(){
     link.append(heading);
     if(n.body)link.append(make("p","text-xs leading-5 text-slate-600 break-words mt-0.5 av-notification-body",n.body));
     link.addEventListener("click",async event=>{
+      if(n.liveAnnouncement&&!liveAnnouncementItems().some(item=>item.key===n.key)){event.preventDefault();render();void refreshAnnouncements({force:true});return;}
       // Preserve normal browser open-in-new-tab gestures.
       if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey){void markRead(n);return;}
       event.preventDefault();
@@ -200,7 +202,7 @@ async function markAllRead(){
     updateDoc(doc(db,"notifications",uid,"items",n.id),{readAt:serverTimestamp()})));
 }
 async function listen(user){
-  const current=++listenEpoch;schoolOverride=null;clearAnnouncementFeed();
+  const current=++listenEpoch;schoolOverride=null;announcementContextPending=false;clearAnnouncementFeed();
   state.unsubscribe.forEach(stop=>stop());state.unsubscribe=[];
   state.user=user;state.notifications=[];state.issues=[];state.submissions=[];state.gradingAlerts=[];state.releases=[];state.pushState=null;state.history=user?localHistory():[];
   const active=()=>current===listenEpoch&&state.user?.uid===user?.uid;
@@ -347,13 +349,13 @@ export function mountNotificationCenter(){
   document.addEventListener("adminerva-push-device",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   document.addEventListener("adminerva-push-preferences",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   window.addEventListener("storage",event=>{if(event.key===settingsKey()){state.muted=restorePreferences();render();}});
-  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;void refreshAnnouncements();});
-  document.addEventListener("adminerva:school-ready",event=>{if(typeof event.detail?.schoolId==="string"){schoolOverride=event.detail.schoolId;void refreshAnnouncements();}});
-  document.addEventListener("adminerva:context-changed",()=>{schoolOverride="";clearAnnouncementFeed();render();});
+  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;announcementContextPending=false;void refreshAnnouncements();});
+  document.addEventListener("adminerva:school-ready",event=>{if(typeof event.detail?.schoolId==="string"){schoolOverride=event.detail.schoolId;announcementContextPending=false;void refreshAnnouncements();}});
+  document.addEventListener("adminerva:context-changed",()=>{schoolOverride="";announcementContextPending=true;clearAnnouncementFeed();render();});
   window.addEventListener("offline",()=>{clearAnnouncementFeed();render();});
   window.addEventListener("online",()=>void refreshAnnouncements({force:true}));
   window.addEventListener("pageshow",event=>{if(event.persisted){clearAnnouncementFeed();render();void refreshAnnouncements({force:true});}});
   setInterval(()=>{void refreshReleases();void refreshAnnouncements();},5*60*1000);
-  setInterval(()=>{if(announcementFeeds.length&&liveAnnouncementItems().length!==announcementFeeds.reduce((n,feed)=>n+(feed.data?.items?.length||0),0))render();},15000);
+  setInterval(()=>{if(renderedAnnouncementKeys!==liveAnnouncementItems().map(item=>item.key).join("|"))render();},15000);
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){void refreshReleases();void refreshAnnouncements({force:true});}});
 }
