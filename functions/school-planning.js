@@ -8,6 +8,7 @@ const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash,randomUUID}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {verifyLessonAlignment}=require("./school-curriculum-alignment.js");
+const {ACTIONS:ASSESSMENT_CURRICULUM_ACTIONS,handleAssessmentAlignment}=require("./school-assessment-curriculum.js");
 const {ACTIONS:DELIVERY_ACTIONS,handleDelivery}=require("./school-instruction-delivery.js");
 const {ACTIONS:CURRICULUM_ACTIONS,handleCurriculum}=require("./school-curriculum.js");
 const {ACTIONS:COORDINATOR_ACTIONS,handleCoordinator}=require("./school-planning-coordinators.js");
@@ -82,6 +83,7 @@ function lessonListFields(content){
 }
 function createSchoolPlanningService({db}){
  return async request=>{
+  if(ASSESSMENT_CURRICULUM_ACTIONS.has(request.data?.action))return handleAssessmentAlignment({db,request,FieldValue});
   if(DELIVERY_ACTIONS.has(request.data?.action))return handleDelivery({db,request,FieldValue});
   if(CURRICULUM_ACTIONS.has(request.data?.action))return handleCurriculum({db,request,FieldValue});
   if(COORDINATOR_ACTIONS.has(request.data?.action))return handleCoordinator({db,request,FieldValue});
