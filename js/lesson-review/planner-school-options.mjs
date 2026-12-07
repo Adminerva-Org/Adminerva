@@ -1,4 +1,5 @@
-import {setCoordinatorReviewScope,clearCoordinatorReviewScope} from "./coordinator-review.mjs?v=20261207-1";
+import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261207-2";
+import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-1";
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.0";
@@ -11,6 +12,18 @@ import {isLegacyScheduleYear,legacyScheduleNotice} from "./legacy-schedule-compa
 const field=id=>document.getElementById(id);
 const academicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const requestedOfferingId=String(new URL(location.href).searchParams.get("offeringId")||"");
+let officialMap=null;
+const mapPanel=field("plannerOfficialCurriculum"),mapHost=mapPanel?.querySelector("[data-curriculum-host]");
+function showOfficialMap(){
+ officialMap?.dispose();officialMap=null;
+ if(!mapPanel||!mapHost)return;
+ const scope=picker?.scope,offeringId=window.currentPlannerOfferingId;
+ mapPanel.hidden=!(scope?.current&&offeringId);if(mapPanel.hidden||!mapPanel.open)return;
+ const lease=scope.lease(),current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
+ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
+ officialMap=mountCurriculumMap({host:mapHost,offeringId,isCurrent:current,call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
+}
+mapPanel?.addEventListener("toggle",()=>{if(mapPanel.open)showOfficialMap();});
 let serial=0,picker=null,offerings=[],sectionRecords=[],pendingOfferingId=requestedOfferingId||String(window.pendingPlannerOfferingId||"");
 
 function classLabel(item){
@@ -48,7 +61,7 @@ function applyOffering(id,{announce=true}={}){
     window.currentPlannerOfferingId="";
     window.currentPlannerSchoolId=picker?.scope.current?.schoolId||"";
     window.currentPlannerClassContext=null;
-    if(select)select.value="";
+    showOfficialMap();if(select)select.value="";
     if(status)status.textContent="Reusable preparation mode. Choose an assigned class when you want verified class context.";
     return true;
   }
@@ -69,7 +82,7 @@ function applyOffering(id,{announce=true}={}){
     yearId:item.yearId||"",yearName:item.yearName||"",
     termId:item.termId||"",termName:item.termName||""
   };
-  if(select)select.value=item.offeringId;
+  if(select)select.value=item.offeringId;showOfficialMap();
   const hasPlan=Array.isArray(window.currentPlan)&&window.currentPlan.length>0;
   const section=sectionRecords.find(row=>row.sectionId===item.sectionId);
   if(!hasPlan){
@@ -125,7 +138,7 @@ async function legacyFallback(error){
   fillSchoolDatalist("plannerProgramChoices",[field("lpProgram").value,...choices.programs]);
   fillSchoolDatalist("plannerSchoolYears",[field("lpSchoolYear").value,...choices.schoolYears]);
   offerings=[];sectionRecords=[];field("lpClassOffering").replaceChildren(new Option("Legacy preparation · no canonical class context",""));
-  window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;
+  window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;showOfficialMap();
   label.textContent="Canonical assigned classes are unavailable, so the planner is using legacy school choices for compatibility. "+
     (error?.message?"Reason: "+error.message+" ":"")+
     (choices.sections.length?"Legacy sections: "+choices.sections.join(", "):"No legacy sections found.")+
@@ -147,10 +160,11 @@ workspaceOnReady(async()=>{
   picker=createTenantSchoolPicker({
     host:field("plannerSchoolSwitcher"),status:null,
     onBeforeChange:async()=>{
+      if(coordinatorCurriculumUnsaved())throw Error("Save or discard your curriculum draft before switching schools.");
       if(window.currentPlan?.length)throw Error("Finish this lesson and reopen the planner before switching schools.");
       clearCoordinatorReviewScope();window.invalidatePlannerLibrary?.();
       ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";
-      window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;
+      window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;showOfficialMap();
       field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));
     },
     onReady:scope=>{void refresh();void refreshPlanningMode();setCoordinatorReviewScope(scope);}
