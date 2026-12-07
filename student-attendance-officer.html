@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Attendance Officer · Adminerva</title>
+<link rel="stylesheet" href="css/first-paint.css?v=4.0.0"><script defer src="https://cdn.tailwindcss.com"></script><link rel="stylesheet" href="css/adminerva-ui.css?v=8a49e1446f1d">
+<style>[hidden]{display:none!important}</style></head>
+<body id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900">
+<div id="adminerva-nav" data-module="student" data-page="attendance-officer"></div>
+<main class="max-w-2xl mx-auto p-3 sm:p-5 space-y-3">
+<header class="rounded-xl bg-slate-900 text-white p-4"><h1 class="text-xl font-bold">Today's attendance</h1><p id="officerScope" class="text-sm mt-1">Attendance officer access</p><div id="officerSchool" hidden></div><a href="student-home.html" class="text-xs underline">Back to Home</a></header>
+<p id="officerStatus" role="status" aria-live="polite" class="text-sm p-2">Checking your permission…</p>
+<section id="officerWorkspace" hidden class="rounded-xl border bg-white p-3 space-y-3">
+<p class="text-xs text-slate-600">Tap each mark to cycle □ → A → T → E → □. Scroll freely. Blank means present in your draft, not an official record. Your adviser must confirm it.</p>
+<div class="flex gap-2 items-center"><input id="officerSearch" type="search" aria-label="Find learner" placeholder="Find learner" class="flex-1 min-w-0 border rounded-lg px-2 min-h-[44px]"><button id="officerReload" type="button" class="min-h-[44px] px-3 border rounded-lg text-sm">Reload</button></div>
+<div id="officerRows" class="divide-y" style="touch-action:pan-y pinch-zoom"></div>
+<div class="sticky bottom-0 bg-white border rounded-xl p-2 shadow-lg space-y-2">
+<p id="officerSummary" class="text-xs font-semibold" aria-live="polite"></p>
+<div class="flex gap-2"><button id="officerUndo" type="button" class="min-h-[44px] border rounded-lg px-3" disabled>Undo</button><button id="officerSubmit" type="button" class="flex-1 min-h-[44px] rounded-lg px-3 font-bold bg-slate-900 text-white disabled:opacity-50" disabled>Submit draft to adviser</button></div>
+</div></section>
+<button id="officerRetry" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm">Check access again</button>
+</main>
+<script defer src="js/core/release-footer.js?v=8a49e1446f1d"></script><script src="js/core/adminerva-loader.js?v=8a49e1446f1d"></script><script defer src="js/core/adminerva-nav.js?v=8a49e1446f1d"></script><script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-officer1"></script><script type="module" src="js/student/attendance-officer.mjs?v=20261207-1"></script>
+</body></html>
