@@ -130,6 +130,28 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   await assert.rejects(call("daily_journal",{date:setup.postingDate},"teacher"),{code:"permission-denied"});
   const statement=await call("statement",{personId:"alice",yearId:"year"});
   assert.equal(statement.balanceMinor,9000);assert.deepEqual(statement.entries.map(x=>x.sequence),[4,3,2,1]);assert.equal(statement.entries[0].reversesEntryId,payId);
+  // Reviewed fee schedule and bounded batch use the exact same annual fee claims.
+  await Promise.all([
+   write(root+"academic_programs/basic",{schoolId:school,status:"active",name:"Basic education"}),
+   ...["alice","bob"].map(p=>db.doc(root+"student_registrations/"+p).update({programId:"basic",gradeLevel:"7",revision:1}))
+  ]);
+  const nextFee=await call("create_fee",{yearId:"year",code:"LAB",name:"Laboratory",amountMinor:1200});
+  const targets=await call("list_billing_targets",{yearId:"year"});assert.equal(targets.targets[0].registrationCount,2);
+  const created=await call("create_fee_schedule",{yearId:"year",programId:"basic",gradeLevel:"7",feeId:nextFee.feeId});
+  const scheduleId=created.schedule.scheduleId;
+  await assert.rejects(call("preview_bulk_billing",{yearId:"year",scheduleId}),{code:"failed-precondition"});
+  await assert.rejects(call("approve_fee_schedule",{yearId:"year",scheduleId,expectedRevision:1}),{code:"permission-denied"});
+  await call("approve_fee_schedule",{yearId:"year",scheduleId,expectedRevision:1},third);
+  const preview=await call("preview_bulk_billing",{yearId:"year",scheduleId});assert.equal(preview.eligibleCount,2);assert.equal(preview.totalMinor,2400);
+  const batch={yearId:"year",scheduleId,previewHash:preview.previewHash,requestId:randomUUID()};
+  await db.doc(root+"student_registrations/alice").update({revision:2});
+  await assert.rejects(call("post_bulk_billing",batch),{code:"failed-precondition"});
+  const refreshed=await call("preview_bulk_billing",{yearId:"year",scheduleId});
+  const valid={...batch,previewHash:refreshed.previewHash};const posted=await call("post_bulk_billing",valid);assert.equal(posted.eligibleCount,2);
+  assert.equal((await call("post_bulk_billing",valid)).replayed,true);
+  const repeat=await call("preview_bulk_billing",{yearId:"year",scheduleId});assert.equal(repeat.eligibleCount,0);
+  const aliceAfter=await call("statement",{personId:"alice",yearId:"year"});assert.equal(aliceAfter.balanceMinor,10200);
+  await assert.rejects(post("post_charge","alice",aliceAfter.revision,{feeId:nextFee.feeId}),{code:"already-exists"});
   await write(root+"memberships/"+uid,{schoolId:school,status:"suspended",roles:["school_admin"]});await assert.rejects(call("statement",{personId:"alice",yearId:"year"}),{code:"permission-denied"});
  }finally{await deleteApp(app);}
 });
