@@ -71,3 +71,17 @@ test("coordinator can endorse or return but never finally approve; administrator
  assert.throws(()=>decisionPatch({...review,status:"endorsed"},ctx,"endorsed","",true),{code:"failed-precondition"});
  assert.equal(decisionPatch({...review,status:"endorsed"},ctx,"approved","").status,"approved");
 });
+
+const {mapKey,validateMap}=require("../functions/school-curriculum.js");
+test("curriculum identity shares a map across sections but distinguishes program, grade and period",()=>{
+ const scope={programId:"program",gradeLevel:"Grade 11",subjectId:"math",yearId:"year",termId:"term"};
+ assert.equal(mapKey({...scope,sectionId:"a"}),mapKey({...scope,sectionId:"b"}));
+ for(const patch of [{programId:"other"},{gradeLevel:"Grade 12"},{subjectId:"science"},{yearId:"other"},{termId:"other"}])assert.notEqual(mapKey(scope),mapKey({...scope,...patch}));
+});
+test("official curriculum requires sourced, uniquely coded competencies and valid pacing",()=>{
+ const content={title:"Math",source:"School-approved guide",units:[{unitId:"unit-a",week:2,title:"Algebra",competencies:[{code:"M1",description:"Solve equations"}]}]};
+ assert.deepEqual(validateMap(content,{publish:true}).units[0].competencies,content.units[0].competencies);
+ for(const invalid of [{...content,source:""},{...content,units:[]},{...content,units:[{...content.units[0],week:0}]},{...content,units:[{...content.units[0],competencies:[]}]},{...content,units:[{...content.units[0],competencies:[...content.units[0].competencies,{code:"m1",description:"Duplicate"}]}]}])
+  assert.throws(()=>validateMap(invalid,{publish:true}),{code:"invalid-argument"});
+ assert.doesNotThrow(()=>validateMap({title:"Draft",source:"",units:[]}));
+});
