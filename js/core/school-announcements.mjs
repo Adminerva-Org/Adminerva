@@ -1,0 +1,115 @@
+import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
+import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {createTenantSchoolPicker} from "./tenant-school-picker.mjs?v=20261120";
+const el=id=>document.getElementById("sa-"+id);
+const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements");
+const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
+const labels={all:"All school members",student:"Students",teacher:"Teachers",registrar:"Registrar personnel",school_admin:"School administrators"};
+let picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null;
+function say(message){status.textContent=message;}
+function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
+function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
+function controls(){
+  el("fields").disabled=busy;
+  for(const key of ["refresh","read","manage","new","more"])el(key).disabled=busy;
+  for(const button of list.querySelectorAll("button"))button.disabled=busy;
+  el("management").hidden=!canManage;el("new").hidden=!canManage||mode!=="manage";
+  el("read").setAttribute("aria-pressed",String(mode==="list"));el("manage").setAttribute("aria-pressed",String(mode==="manage"));
+  el("more").hidden=!cursor;
+}
+function guardDiscard(){return !dirty||window.confirm("Discard the unsaved announcement?");}
+async function scoped(action,details={}){
+  const lease=picker.scope.lease();
+  const result=await api({action,schoolId:lease.schoolId,...details});
+  picker.scope.assertLease(lease);
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");
+  return result.data;
+}
+function make(tag,content,className){const node=document.createElement(tag);node.textContent=content;if(className)node.className=className;return node;}
+function button(label,handler){const b=make("button",label,"sa-btn");b.type="button";b.onclick=handler;return b;}
+function render(){
+  list.replaceChildren();
+  if(!rows.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":"No school announcements for your role yet.","sa-muted"));return;}
+  for(const row of rows){
+    const card=document.createElement("article");card.className="sa-card";
+    const heading=make("h2",row.title);
+    const time=row.publishedAt||row.updatedAt;
+    const date=time?new Date(time).toLocaleString():"";
+    card.append(heading,make("p",[labels[row.audience]||"School",mode==="manage"?row.status:"",date].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
+    if(mode==="manage"&&row.status!=="archived"){
+      const actions=document.createElement("div");actions.className="sa-actions";
+      if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
+      actions.append(button(row.status==="draft"?"Archive draft":"Archive",()=>void archive(row)));card.append(actions);
+    }
+    list.append(card);
+  }
+}
+async function load({more=false}={}){
+  if(busy||!picker.scope.current)return;
+  const run=++epoch;busy=true;controls();say(more?"Loading more…":"Loading school announcements…");
+  if(!more){rows=[];cursor=null;list.replaceChildren();}
+  try{
+    const result=await scoped(mode,more?{cursor}:{});
+    if(run!==epoch)return;
+    canManage=result.canManage===true;
+    const next=Array.isArray(result.items)?result.items:[];
+    rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
+    cursor=result.nextCursor||null;workspace.hidden=false;render();say(rows.length?"Announcements loaded.":"You're up to date.");
+  }catch(error){
+    if(run!==epoch)return;
+    if(error?.code==="functions/permission-denied"||error?.code==="functions/unauthenticated"){clear();}
+    else if(!more){list.replaceChildren();cursor=null;}
+    say(error?.message||"Announcements could not be loaded. Refresh to retry.");
+  }finally{if(run===epoch){busy=false;controls();}}
+}
+function openForm(row=null){
+  if(!canManage||busy||!guardDiscard())return;
+  clearForm();editing=row;createId=row?null:crypto.randomUUID();
+  form.elements.title.value=row?.title||"";form.elements.body.value=row?.body||"";form.elements.audience.value=row?.audience||"all";
+  el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
+}
+async function mutate(action,payload,success){
+  if(busy)return;
+  const run=++epoch;busy=true;controls();say("Saving…");
+  try{
+    await scoped(action,payload);if(run!==epoch)return;
+    clearForm();busy=false;await load();
+    if(run+1===epoch)say(success);
+  }catch(error){
+    if(run!==epoch)return;
+    if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){clear();}
+    say(error?.message||"Save could not be confirmed. Refresh to check before retrying.");
+  }finally{if(run===epoch){busy=false;controls();}}
+}
+async function archive(row){
+  if(busy||!guardDiscard()||!window.confirm("Archive this announcement? It will no longer appear to recipients."))return;
+  clearForm();await mutate("archive",{announcementId:row.announcementId,expectedRevision:row.revision},"Announcement archived.");
+}
+form.addEventListener("input",()=>{dirty=true;});
+form.addEventListener("submit",event=>{
+  event.preventDefault();if(busy||!form.reportValidity())return;
+  const publish=event.submitter?.value==="publish";
+  const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audience:form.elements.audience.value};
+  if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
+  void mutate(editing?(publish?"publish":"update"):"create",payload,publish?"Announcement published in the school workspace.":"Draft saved.");
+});
+el("cancel").onclick=()=>{if(guardDiscard())clearForm();};
+el("new").onclick=()=>openForm();
+el("read").onclick=()=>{if(mode!=="list"&&guardDiscard()){clearForm();mode="list";void load();}};
+el("manage").onclick=()=>{if(canManage&&mode!=="manage"&&guardDiscard()){clearForm();mode="manage";void load();}};
+el("more").onclick=()=>void load({more:true});
+el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(picker.scope.current)void load();else void picker.load().catch(error=>say(error.message));};
+picker=createTenantSchoolPicker({host:el("picker"),status,
+  onBeforeChange:async()=>{if(busy||!guardDiscard())throw Error("Finish the current announcement before switching schools.");clear();},
+  onReady:scope=>{
+    const current=scope.current;if(!current)return;
+    if(current.platformOverride){clear();say("School communications require an actual school membership.");return;}
+    el("school").textContent=current.name;workspace.hidden=false;void load();
+  }
+});
+onAuthStateChanged(auth,user=>{
+  if(owner===user?.uid)return;owner=user?.uid||null;clear();picker.signOut();
+  if(user)void picker.load().catch(error=>say(error.message));else say("Sign in to view school announcements.");
+});
+window.addEventListener("pageshow",event=>{if(event.persisted){clear();picker.signOut();if(auth.currentUser)void picker.load().catch(error=>say(error.message));}});

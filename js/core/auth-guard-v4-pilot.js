@@ -226,11 +226,11 @@ async function checkAccess(user){
     replacePage(roleHome(actualRole));return;
   }
   if(actualRole==="schooladmin"&&!access.platformAdmin&&!access.schoolTeacher&&
-     !/\/(teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
+     !/\/(school-announcements|teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-admin.html");return;
   }
   if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&
-     !/\/(school-enrollment|school-student-records|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
+     !/\/(school-announcements|school-enrollment|school-student-records|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-enrollment.html");return;
   }
   if(actualRole==="platformowner"&&!platformSchoolView&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher&&!access.schoolStudent&&
@@ -246,7 +246,7 @@ async function checkAccess(user){
   if(v4OnlyStudent){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
-      "student-home.html","student-attendance-officer.html","school-student-projects.html","school-student-settings.html",
+      "school-announcements.html","student-home.html","student-attendance-officer.html","school-student-projects.html","school-student-settings.html",
       "school-student-assessments.html","school-student-grades.html",
       "student-dashboard.html","student-settings.html","student-assessments.html",
       "student-classroom.html","student-subject.html",
@@ -260,7 +260,7 @@ async function checkAccess(user){
   if(v4OnlyTeacher){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
-      "teacher-home.html","teacher-classroom.html","teacher-advisory.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
+      "school-announcements.html","teacher-home.html","teacher-classroom.html","teacher-advisory.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
       "people-access.html","school-enrollment.html","school-admin.html","school-pilot.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html","future-workspace.html",
       ...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[]),
       "reclaim-inbox.html","learning-follow-up.html","teacher-analytics.html","practice-analytics.html",
@@ -279,6 +279,7 @@ async function checkAccess(user){
   if (
     activeRole === "student" &&
     !currentPath.includes("student-") &&
+    !currentPath.endsWith("/school-announcements.html") &&
     !isLoginPage &&
     !isIssuesPage &&
     !currentPath.endsWith("/wiki.html") &&

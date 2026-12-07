@@ -223,9 +223,9 @@ export function buildNavigationIA(ctx){
         future("lost-found","Lost & Found")
       ])
     ]),
-    ws("communications","Communications","future-workspace.html?workspace=communications","School announcements, messaging, forms and community communications",[
+    ws("communications","Communications","school-announcements.html","School announcements, messaging, forms and community communications",[
       group("School Communications",[
-        future("school-announcements","School Announcements"),future("class-bulletins","Class Bulletin Management"),
+        needs("school-announcements","School Announcements","school-announcements.html","Publish and read internal school notices."),future("class-bulletins","Class Bulletin Management"),
         future("messaging","Messaging"),future("email-sms","Email / SMS Broadcast"),
         future("emergency-broadcast","Emergency Broadcast")
       ]),
@@ -361,6 +361,11 @@ export function buildNavigationIA(ctx){
   const workspaces=systemDefault?system():studentView?student(modelCtx):
     registrarOnly?[registrarWorkspace()]:teacher(modelCtx).filter(w=>
       !schoolAdminView||ctx.hasSchoolTeacher||viewRole==="teacher"||!["department","classroom","advisory","preparation"].includes(w.id));
+  if(!platformAdmin&&!schoolAdminView&&(modelCtx.hasSchoolStudent||ctx.hasSchoolTeacher||registrarView)){
+    workspaces.push(ws("communications","Communications","school-announcements.html","Official school notices",[
+      group("School Communications",[needs("school-announcements","School Announcements","school-announcements.html","Read official notices for your school roles.")])
+    ]));
+  }
   // Keep planned tools in the master plan, not routine teaching/learning menus.
   for(const workspace of workspaces){
     if(studentView||["classroom","preparation","personnel-self-service","staff-other"].includes(workspace.id)){
