@@ -11,6 +11,7 @@ export async function planningStore(){
  await initialReady;
  const user=auth.currentUser,role=await resolveStaffRole(user),context=pickerScope?.current;
  if(!user?.emailVerified||auth.currentUser?.uid!==user.uid)throw Error("Sign in again to open your lesson plans.");
+ if(context&&window.plannerDraftSchoolId&&window.plannerDraftSchoolId!==context.schoolId)throw Error("Return to the school that owns this open lesson.");
  const mode=chooseLessonStore({context,legacyRole:role,requested:window.plannerCanonicalRequested,
   loaded:window.loadedPersonalPlan,draftSchoolId:window.plannerDraftSchoolId});
  if(mode==="legacy"&&context?.compatibilityMode==="v4_only")throw Error("Legacy lesson storage is not available in this school.");
