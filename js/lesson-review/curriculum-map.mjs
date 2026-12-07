@@ -18,7 +18,7 @@ function renderMap(content){
  }
  return view;
 }
-export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teacher"}){
+export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teacher",alignmentEditor=null}){
  let alive=true,serial=0,model=null,busy=false,dirty=false;
  const current=()=>alive&&isCurrent(),status=node("p","","text-sm text-slate-600"),body=node("div","","space-y-3");
  status.setAttribute("role","status");status.setAttribute("aria-live","polite");
@@ -42,7 +42,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
    const open=btn("View version",async()=>{open.disabled=true;try{const data=await api("get_curriculum_version",{version:Number(v.value)});if(current()&&past.isConnected)past.replaceChildren(node("h4","Version "+data.published.version,"font-bold"),renderMap(data.published.content));}catch(e){report(e.message);}finally{open.disabled=false;}});
    published.append(v,open,past);
   }
-  body.append(published);if(!edit)return;
+  body.append(published);if(!edit){if(alignmentEditor)alignmentEditor({host:body,model,api,current});return;}
   const draft=model.draft||{title:model.subjectName+" · "+model.scope.gradeLevel,source:"",units:[]};
   const form=node("div","","space-y-3"),title=box(draft.title),source=box(draft.source,true),units=node("div","","space-y-3");
   const mark=()=>{dirty=true;report("Unsaved curriculum draft · published version is unchanged.");publish.disabled=true;};
