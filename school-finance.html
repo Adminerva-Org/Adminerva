@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>Student Accounts · Adminerva</title>
+<link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
+<script defer src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="css/adminerva-ui.css?v=7371b7ad6288">
+<link rel="stylesheet" href="css/school-admin-workflow.css?v=7371b7ad6288">
+<link rel="stylesheet" href="css/school-finance.css?v=20261207-1">
+</head>
+<body id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900">
+<div id="adminerva-nav" data-module="admin" data-page="finance"></div>
+<main class="finance-main">
+<header class="finance-heading"><div><p>School administration · Finance</p><h1>Student accounts</h1><p>School-scoped receivables and verified payments. Philippine peso (PHP).</p></div><div id="financeSchoolSwitcher" hidden></div></header>
+<p id="financeStatus" role="status" aria-live="polite">Verifying school access…</p>
+<section id="financeWorkspace" hidden>
+<div class="finance-card">
+<label>Academic year<select id="financeYear"></select></label>
+<form id="financeFind" class="finance-row"><label>Student number<input id="financeNumber" required maxlength="80" autocomplete="off" spellcheck="false"></label><button type="submit">Find student</button></form>
+<p class="finance-help">Use the official student number from the Registrar. This workspace does not modify student identity or enrollment.</p>
+</div>
+<details class="finance-card" id="financeFees">
+<summary>Fee catalog for the selected year</summary>
+<p class="finance-help">Fee definitions are immutable. Creating a fee does not bill any student. Each fee can be posted once per student and academic year.</p>
+<ul id="financeFeeList" class="finance-list"></ul>
+<form id="financeCreateFee" class="finance-row">
+<label>Fee code<input name="code" required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,31}"></label>
+<label>Fee name<input name="name" required maxlength="120"></label>
+<label>Amount (PHP)<input name="amount" required type="text" inputmode="decimal" placeholder="0.00"></label>
+<button type="submit">Create fee</button>
+</form>
+</details>
+<section id="financeAccount" class="finance-card" hidden aria-labelledby="financeStudent">
+<div class="finance-balance"><div><h2 id="financeStudent"></h2><p id="financeIdentity" class="finance-help"></p></div><div><p>Outstanding balance</p><strong id="financeBalance"></strong></div></div>
+<button id="financeRefresh" type="button" class="finance-secondary">Refresh statement</button>
+<p id="financeRevision" class="finance-help"></p>
+<div class="finance-actions">
+<form id="financeCharge" class="finance-action"><h3>Post a charge</h3><label>Fee<select name="feeId" required></select></label><button type="submit">Review charge</button></form>
+<form id="financePayment" class="finance-action"><h3>Record a verified payment</h3><p class="finance-help">Only payments already received or cleared. No funds are moved here.</p>
+<label>Amount (PHP)<input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+<label>Payment method<select name="method"><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="ewallet">E-wallet</option><option value="cheque_cleared">Cleared cheque</option><option value="other_verified">Other verified payment</option></select></label>
+<label>Unique receipt or reference number<input name="reference" required maxlength="100" autocomplete="off"></label>
+<button type="submit">Review payment</button></form>
+</div>
+<h3>Transaction history</h3><p class="finance-help">Entries cannot be edited or deleted. Reversal records a correction, not a refund or a new payment. This statement is not an official receipt.</p>
+<div id="financeEntries" class="finance-entries"></div>
+<button type="button" id="financeMore" class="finance-secondary" hidden>Load older transactions</button>
+</section>
+</section>
+<dialog id="financeConfirm" class="finance-dialog"><form id="financeConfirmForm">
+<h2 id="financeConfirmTitle">Review transaction</h2><p id="financeConfirmDetails"></p>
+<label id="financeReasonLabel" hidden>Reason for reversal<textarea id="financeReason" maxlength="300" rows="3"></textarea></label>
+<p id="financeConfirmStatus" role="status" aria-live="polite"></p>
+<div class="finance-row"><button id="financeCancel" type="button" class="finance-secondary">Cancel</button><button id="financeSubmit" type="submit">Confirm</button></div>
+</form></dialog>
+<p class="finance-help">Foundation: manual receivables only. No online checkout, official receipts, refunds, unapplied credits or accounting export.</p>
+</main>
+<script defer src="js/core/release-footer.js?v=7371b7ad6288"></script>
+<script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
+<script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance1"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261207-1"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance1"></script>
+</body></html>
