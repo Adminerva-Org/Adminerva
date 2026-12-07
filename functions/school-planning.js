@@ -7,6 +7,7 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {createHash,randomUUID}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {ACTIONS:REVIEW_ACTIONS,handlePlanningReview}=require("./school-planning-review.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const KINDS=new Set(["lesson","presentation"]);
@@ -72,6 +73,7 @@ function summary(doc,uid){
 }
 function createSchoolPlanningService({db}){
  return async request=>{
+  if(REVIEW_ACTIONS.has(request.data?.action))return handlePlanningReview({db,request,FieldValue});
   const input=request.data||{},ctx=await getSchoolContext({
    db,request,schoolId:input.schoolId,roles:["teacher"]
   });
