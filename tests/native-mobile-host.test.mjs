@@ -399,11 +399,46 @@ test("Android Save As writes only a selected and unconsumed content destination"
  assert.match(owner,/!id.equals\(zipSaveId\) \|\| zipSaveDestination == null \|\| zipSaveEpoch != epoch/);
  assert.match(owner,/zipSaveId = null; zipSaveDestination = null;\s+fileReader.execute/);
  assert.match(owner,/zipWriteCurrent\(attempt, epoch, request\)/);
- assert.match(owner,/data.length > MAX_ZIP_BYTES \|\| !zipSignature\(data\)/);
+ assert.match(owner,/data.length > MAX_ZIP_BYTES \|\| !documentSignature\(data, format\)/);
  assert.match(owner,/openOutputStream\(destination, "wt"\)/);
  assert.match(owner,/output.flush\(\)/);
  assert.match(owner,/return zipWriteCurrent\(attempt, epoch, request\) \? "saved" : "unavailable"/);
  assert.match(owner,/ui.postDelayed\(zipSaveExpiry, 120000\)/);
  assert.match(owner,/\+\+documentEpoch; clearZipDestination\(\)/);
  assert.doesNotMatch(owner,/takePersistableUriPermission|MANAGE_EXTERNAL_STORAGE/);
+});
+
+test("school exports share the existing native picker without broad route or format privileges",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.java"),wire=read("wire-native-pilot.mjs");
+ assert.match(owner,/PREFIX \+ "teacher-advisory.html"/);
+ assert.match(owner,/PREFIX \+ "class-record.html"/);
+ assert.match(owner,/documentExportContext\(owner, attempt, epoch\) && \("csv".equals\(format\) \|\| "xlsx".equals\(format\)\)/);
+ assert.match(owner,/if \("zip".equals\(format\)\) return studioZipContext/);
+ assert.match(owner,/newDecoder\(\).decode/);
+ assert.match(owner,/zipSaveFormat = format/);
+ assert.match(wire,/CreateDocument\("text\/csv"\)/);
+ assert.match(wire,/CreateDocument\("application\/vnd.openxmlformats-officedocument.spreadsheetml.sheet"\)/);
+ assert.match(wire,/CreateDocument\("application\/pdf"\)/);
+ assert.doesNotMatch(owner,/takePersistableUriPermission|MANAGE_EXTERNAL_STORAGE/);
+});
+test("shared school document export requires an exact current school lease and source context",async()=>{
+ const {captureSchoolDocumentExport,saveSchoolDocument,documentFilename}=await import("../js/core/native-document-export.mjs");
+ let user="teacher",generation=1,context=["section-a","month-a"];
+ const scope={current:{uid:user,schoolId:"school"},lease:()=>generation,assertLease:lease=>{if(lease!==generation)throw Error("stale");}};
+ const capture=()=>captureSchoolDocumentExport(scope,()=>user,()=>context);
+ const blob=new Blob(["student,attendance"],{type:"text/csv;charset=utf-8"});
+ const calls=[],client={kind:"android",protocol:1,accountUid:"teacher",saveSchoolDocument:async(name,data,current)=>{
+  calls.push(name);assert.equal(current(),true);assert.equal(atob(data),"student,attendance");return {state:"saved"};
+ }};
+ assert.equal(documentFilename("../report.csv","csv"),"report.csv");
+ assert.equal(await saveSchoolDocument(blob,"attendance.csv","csv",capture(),{client}),"saved");
+ let receipt=capture();context=["section-b","month-a"];
+ assert.equal(await saveSchoolDocument(blob,"attendance.csv","csv",receipt,{client}),"canceled");
+ receipt=capture();generation++;
+ assert.equal(await saveSchoolDocument(blob,"attendance.csv","csv",receipt,{client}),"canceled");
+ await assert.rejects(saveSchoolDocument(blob,"attendance.csv","csv",capture(),{client:{...client,accountUid:"other"}}));
+ await assert.rejects(saveSchoolDocument(blob,"attendance.xlsx","xlsx",capture(),{client}));
+ await assert.rejects(saveSchoolDocument(new Blob([new Uint8Array(3000001)],{type:"text/csv"}),"attendance.csv","csv",capture(),{client}));
+ assert.equal(calls.length,1);
 });

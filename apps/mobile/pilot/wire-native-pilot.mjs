@@ -45,6 +45,13 @@ public class MainActivity extends BridgeActivity {
   java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
   if(callback != null) callback.accept(uri);
  });
+ private final ActivityResultLauncher<String> schoolCsvLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("text/csv"), this::finishDocument);
+ private final ActivityResultLauncher<String> schoolXlsxLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), this::finishDocument);
+ private final ActivityResultLauncher<String> schoolPdfLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/pdf"), this::finishDocument);
+ private void finishDocument(Uri uri) {
+  java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
+  if(callback != null) callback.accept(uri);
+ }
  @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }
  boolean pickStudioZip(java.util.function.Consumer<Uri> callback) {
   if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
@@ -56,6 +63,19 @@ public class MainActivity extends BridgeActivity {
   if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
   studioZipResult = callback;
   try { studioZipSaveLauncher.launch(name); return true; }
+  catch(Exception failure) { studioZipResult = null; return false; }
+ }
+ boolean saveSchoolDocument(String name, String format, java.util.function.Consumer<Uri> callback) {
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  ActivityResultLauncher<String> launcher;
+  switch(format) {
+   case "csv": launcher = schoolCsvLauncher; break;
+   case "xlsx": launcher = schoolXlsxLauncher; break;
+   case "pdf": launcher = schoolPdfLauncher; break;
+   default: return false;
+  }
+  studioZipResult = callback;
+  try { launcher.launch(name); return true; }
   catch(Exception failure) { studioZipResult = null; return false; }
  }
 }

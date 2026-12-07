@@ -41,7 +41,7 @@ final class SchoolSessionOwner {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private volatile long generation, documentEpoch, zipRequest;
     private Uri zipSaveDestination;
-    private String zipSaveId;
+    private String zipSaveId, zipSaveFormat;
     private long zipSaveEpoch;
     private Runnable zipSaveExpiry;
     private boolean zipPending;
@@ -154,6 +154,7 @@ final class SchoolSessionOwner {
         config.put("badge", "true");
         config.put("zipPicker", "true");
         config.put("zipSave", "true");
+        config.put("documentSave", "true");
         attachStudioZipPicker(view, attempt);
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
@@ -256,6 +257,26 @@ final class SchoolSessionOwner {
             && (PREFIX + "student-playground.html").equals(Uri.parse(owner.getUrl()).getEncodedPath());
     }
 
+    // Document exports remain opt-in per verified route. The web page owns its
+    // school/role authorization, record selection and generated document.
+    private boolean documentExportContext(WebView owner, long attempt, long epoch) {
+        if (generation != attempt || documentEpoch != epoch || owner != view || !active
+            || grant == null || !grant.isConfirmed() || !grant.allowsWorkspace(owner.getUrl())) return false;
+        String path = Uri.parse(owner.getUrl()).getEncodedPath();
+        return (PREFIX + "teacher-advisory.html").equals(path) || (PREFIX + "class-record.html").equals(path);
+    }
+    private boolean saveContext(WebView owner, long attempt, long epoch) {
+        return studioZipContext(owner, attempt, epoch) || documentExportContext(owner, attempt, epoch);
+    }
+    private String allowedSaveFormat(WebView owner, long attempt, long epoch, String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](zip|csv|xlsx|pdf)")) return null;
+        String format = name.substring(name.lastIndexOf('.') + 1);
+        if ("zip".equals(format)) return studioZipContext(owner, attempt, epoch) ? format : null;
+        // PDF writer prepared, but PDF route admission is deliberately not enabled
+        // until a canonical authorized PDF producer is integrated.
+        return documentExportContext(owner, attempt, epoch) && ("csv".equals(format) || "xlsx".equals(format)) ? format : null;
+    }
+
     // Separate origin/main-frame transport; selecting a file cannot delay sign-out.
     // Only the system document picker can supply the URI. No persistent URI grant.
     private void attachStudioZipPicker(WebView owner, long attempt) {
@@ -304,7 +325,7 @@ final class SchoolSessionOwner {
         if (zipSaveExpiry != null) ui.removeCallbacks(zipSaveExpiry);
         zipSaveExpiry = null;
         if (zipSaveId != null) { zipPending = false; ++zipRequest; }
-        zipSaveId = null; zipSaveDestination = null;
+        zipSaveId = null; zipSaveDestination = null; zipSaveFormat = null;
     }
     private void handleZipSave(WebView owner, long attempt, String raw, androidx.webkit.JavaScriptReplyProxy reply) {
         String[] parts = raw.split(":", 3);
@@ -312,31 +333,34 @@ final class SchoolSessionOwner {
         String action = parts[0], id = parts[1];
         long epoch = documentEpoch;
         if ("cancel".equals(action)) {
-            if (studioZipContext(owner, attempt, epoch) && id.equals(zipSaveId)) clearZipDestination();
+            if (saveContext(owner, attempt, epoch) && id.equals(zipSaveId)) clearZipDestination();
             replyZip(reply, id, "canceled", null); return;
         }
-        if (!studioZipContext(owner, attempt, epoch) || parts.length != 3) {
+        if (!saveContext(owner, attempt, epoch) || parts.length != 3) {
             replyZip(reply, id, "unavailable", null); return;
         }
         if ("save".equals(action)) {
-            if (!foreground || zipPending || !(activity instanceof MainActivity)
-                || !parts[2].matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}[.]zip")) {
+            final String format = allowedSaveFormat(owner, attempt, epoch, parts[2]);
+            if (!foreground || zipPending || !(activity instanceof MainActivity) || format == null) {
                 replyZip(reply, id, "unavailable", null); return;
             }
             final long request = ++zipRequest;
-            zipPending = true; zipSaveId = id; zipSaveEpoch = epoch;
+            zipPending = true; zipSaveId = id; zipSaveEpoch = epoch; zipSaveFormat = format;
             zipSaveExpiry = () -> { if (request == zipRequest && id.equals(zipSaveId)) clearZipDestination(); };
             ui.postDelayed(zipSaveExpiry, 120000);
-            boolean opened = ((MainActivity) activity).saveStudioZip(parts[2], uri -> {
+            java.util.function.Consumer<Uri> chosen = uri -> {
                 if (request != zipRequest || generation != attempt || !id.equals(zipSaveId)) return;
-                if (!studioZipContext(owner, attempt, epoch) || uri == null || !"content".equals(uri.getScheme())) {
+                if (!saveContext(owner, attempt, epoch) || uri == null || !"content".equals(uri.getScheme())) {
                     clearZipDestination();
-                    if (studioZipContext(owner, attempt, epoch)) replyZip(reply, id, uri == null ? "canceled" : "unavailable", null);
+                    if (saveContext(owner, attempt, epoch)) replyZip(reply, id, uri == null ? "canceled" : "unavailable", null);
                     return;
                 }
                 zipSaveDestination = uri;
                 replyZip(reply, id, "ready", null);
-            });
+            };
+            boolean opened = "zip".equals(format)
+                ? ((MainActivity) activity).saveStudioZip(parts[2], chosen)
+                : ((MainActivity) activity).saveSchoolDocument(parts[2], format, chosen);
             if (!opened) { clearZipDestination(); replyZip(reply, id, "unavailable", null); }
             return;
         }
@@ -346,17 +370,18 @@ final class SchoolSessionOwner {
         final Uri destination = zipSaveDestination;
         final long request = zipRequest;
         final String encoded = parts[2];
+        final String format = zipSaveFormat;
         // Consume this destination before queuing I/O. A repeated write cannot reuse it.
         if (zipSaveExpiry != null) ui.removeCallbacks(zipSaveExpiry);
-        zipSaveExpiry = null; zipSaveId = null; zipSaveDestination = null;
+        zipSaveExpiry = null; zipSaveFormat = null; zipSaveId = null; zipSaveDestination = null;
         fileReader.execute(() -> {
-            String state = writeZip(destination, encoded, attempt, epoch, request);
+            String state = writeZip(destination, encoded, format, attempt, epoch, request);
             ui.post(() -> {
                 if (request != zipRequest || generation != attempt) return;
                 zipPending = false;
-                if (studioZipContext(owner, attempt, epoch)) {
+                if (saveContext(owner, attempt, epoch)) {
                     replyZip(reply, id, state, null);
-                    if ("saved".equals(state) && foreground) notifyUnavailable("ZIP saved to the selected location.");
+                    if ("saved".equals(state) && foreground) notifyUnavailable("Document saved to the selected location.");
                 }
             });
         });
@@ -364,12 +389,12 @@ final class SchoolSessionOwner {
     private boolean zipWriteCurrent(long attempt, long epoch, long request) {
         return generation == attempt && documentEpoch == epoch && zipRequest == request;
     }
-    private String writeZip(Uri destination, String encoded, long attempt, long epoch, long request) {
+    private String writeZip(Uri destination, String encoded, String format, long attempt, long epoch, long request) {
         if (encoded.isEmpty() || encoded.length() > 4000000 || encoded.length() % 4 != 0
             || !encoded.matches("[A-Za-z0-9+/]+={0,2}")) return "invalid";
         try {
             byte[] data = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
-            if (data.length > MAX_ZIP_BYTES || !zipSignature(data)) return "invalid";
+            if (data.length > MAX_ZIP_BYTES || !documentSignature(data, format)) return "invalid";
             if (!zipWriteCurrent(attempt, epoch, request)) return "unavailable";
             try (java.io.OutputStream output = activity.getContentResolver().openOutputStream(destination, "wt")) {
                 if (output == null) return "unavailable";
@@ -381,6 +406,19 @@ final class SchoolSessionOwner {
             }
             return zipWriteCurrent(attempt, epoch, request) ? "saved" : "unavailable";
         } catch (Exception failure) { return "unavailable"; }
+    }
+    private static boolean documentSignature(byte[] data, String format) {
+        if ("zip".equals(format) || "xlsx".equals(format)) return zipSignature(data);
+        if ("pdf".equals(format)) return data.length >= 5 && data[0] == 37 && data[1] == 80 && data[2] == 68 && data[3] == 70 && data[4] == 45;
+        if (!"csv".equals(format) || data.length == 0) return false;
+        try {
+            java.nio.CharBuffer text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data));
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (c < 32 && c != 9 && c != 10 && c != 13) return false;
+            }
+            return true;
+        } catch (java.nio.charset.CharacterCodingException invalid) { return false; }
     }
     private static boolean zipSignature(byte[] data) {
         if (data.length < 4 || data[0] != 80 || data[1] != 75) return false;

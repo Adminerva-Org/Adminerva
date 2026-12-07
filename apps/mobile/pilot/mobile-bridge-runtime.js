@@ -56,8 +56,9 @@
   }};
  // Narrow Android picker, independent of credential/revocation message queue.
  // No filenames, paths or URI grants are returned to the renderer.
- if(!atBootstrap&&page==="student-playground.html"&&config.kind==="android"&&
-    config.channel==="restricted-pilot"&&config.zipPicker==="true"){
+ const studioFiles=page==="student-playground.html"&&config.zipPicker==="true";
+ const schoolDocuments=["teacher-advisory.html","class-record.html"].includes(page)&&config.documentSave==="true";
+ if(!atBootstrap&&(studioFiles||schoolDocuments)&&config.kind==="android"&&config.channel==="restricted-pilot"){
   const files=window.AdminervaStudioFileTransport;
   let fileSequence=0,picking=false;
   function validBase64(value){
@@ -85,15 +86,15 @@
    });
   }
   if(typeof files?.postMessage==="function"){
-   api.pickStudioZip=async()=>{
+   if(studioFiles)api.pickStudioZip=async()=>{
     if(closed||picking)return {state:"unavailable"};
     picking=true;
     const id=String(++fileSequence);
     try{return await exchangeFile("pick:"+id,id,["selected","canceled","invalid","unavailable"]);}
     finally{picking=false;}
    };
-   if(config.zipSave==="true")api.saveStudioZip=async(name,base64,stillCurrent)=>{
-    if(closed||picking||typeof name!=="string"||!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}[.]zip$/.test(name)||
+   async function saveDocument(name,base64,stillCurrent,pattern){
+    if(closed||picking||typeof name!=="string"||!pattern.test(name)||
        !validBase64(base64)||typeof stillCurrent!=="function")return {state:"unavailable"};
     if(!stillCurrent())return {state:"canceled"};
     picking=true;
@@ -111,7 +112,11 @@
      if(!committing){try{files.postMessage("cancel:"+id);}catch{}}
      picking=false;
     }
-   };
+   }
+   if(studioFiles&&config.zipSave==="true")api.saveStudioZip=(name,base64,stillCurrent)=>
+    saveDocument(name,base64,stillCurrent,/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}[.]zip$/);
+   if(schoolDocuments)api.saveSchoolDocument=(name,base64,stillCurrent)=>
+    saveDocument(name,base64,stillCurrent,/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](csv|xlsx)$/);
   }
  }
  // Integrated, status-only exam module. Never requests OS access or sends identifiers.

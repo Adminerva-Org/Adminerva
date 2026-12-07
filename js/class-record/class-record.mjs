@@ -1,4 +1,5 @@
-import {app} from "../core/firebase-core.js?v=1.3.0";
+import {app,auth} from "../core/firebase-core.js?v=1.3.0";
+import {captureSchoolDocumentExport,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-1";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
@@ -1360,14 +1361,16 @@ function openImport(){
   importDialog.showModal();
 }
 function closeImport(){if(importDialog.open)importDialog.close();}
-function downloadImportTemplate(){
+async function downloadImportTemplate(){
   const column=activeManualColumns().find(item=>item.columnId===importColumn.value);
   if(!column)return;
   const csv="\uFEFF"+[["Student","Score"],...roster.map(student=>[student.name,""])]
     .map(row=>row.map(csvEscape).join(",")).join("\r\n");
-  const blob=new Blob([csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
-  a.href=url;a.download=(column.label||"scores").replace(/[^A-Za-z0-9_-]+/g,"-")+"-import.csv";
-  a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),0);
+  try{
+    const receipt=classRecordExportScope(()=>[importColumn.value,importDialog.open]);
+    const result=await downloadBlob(new Blob([csv],{type:"text/csv;charset=utf-8"}),(column.label||"scores")+"-import.csv",receipt);
+    if(receipt.stillCurrent())el("cr-import-status").textContent=schoolDocumentStatus(result);
+  }catch(error){el("cr-import-status").textContent=error?.message||"Template export failed.";}
 }
 function stageImportedScores(){
   const column=activeManualColumns().find(item=>item.columnId===importColumn.value);
@@ -1532,29 +1535,32 @@ async function printFinalizationRevision(revisionNumber,button){
     el("cr-finalize-status").textContent=error?.message||"Frozen revision could not be prepared for printing.";
   }finally{if(button)button.disabled=false;}
 }
-function downloadBlob(blob,filename){
-  const url=URL.createObjectURL(blob),a=document.createElement("a");
-  a.href=url;a.download=filename;a.hidden=true;document.body.append(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),0);
+function classRecordExportScope(extra=()=>[]){
+  return captureSchoolDocumentExport(picker?.scope,()=>auth.currentUser?.uid,()=>
+    [currentOfferingId,currentOffering,sheetRevision,dirtyColumns.size,...extra()]);
+}
+function downloadBlob(blob,filename,receipt){
+  const format=filename.endsWith(".xlsx")?"xlsx":"csv";
+  return saveSchoolDocument(blob,filename,format,receipt);
 }
 function exportBaseName(max=70){
   return (offeringSelect.selectedOptions[0]?.textContent||"class-record")
     .replace(/[^A-Za-z0-9_-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,max)||"class-record";
 }
-function downloadFinalizationRevisionCsv(revision){
+function downloadFinalizationRevisionCsv(revision,receipt){
   const rows=finalizationExportRows(revision);
   const csv="\uFEFF"+rows.map(row=>row.map(csvEscape).join(",")).join("\r\n");
-  downloadBlob(new Blob([csv],{type:"text/csv;charset=utf-8"}),
-    exportBaseName()+"-finalized-rev-"+revision.revision+".csv");
+  return downloadBlob(new Blob([csv],{type:"text/csv;charset=utf-8"}),
+    exportBaseName()+"-finalized-rev-"+revision.revision+".csv",receipt);
 }
-async function downloadFinalizationRevisionXlsx(revision){
+async function downloadFinalizationRevisionXlsx(revision,receipt){
   const {classRecordWorkbook}=await import("./xlsx-export.mjs?v=1.0.0");
   const rows=finalizationExportRows(revision);
   const blob=classRecordWorkbook(rows,{
     sheetName:"Finalized rev "+revision.revision,
     headerRowIndex:Math.max(0,rows.findIndex(row=>row[0]==="Student"))
   });
-  downloadBlob(blob,exportBaseName()+"-finalized-rev-"+revision.revision+".xlsx");
+  return downloadBlob(blob,exportBaseName()+"-finalized-rev-"+revision.revision+".xlsx",receipt);
 }
 async function loadFinalizationRevision(revisionNumber){
   return scoped(classRecordApi,"finalization_revision",{
@@ -1564,11 +1570,12 @@ async function loadFinalizationRevision(revisionNumber){
 async function exportFinalizationRevision(revisionNumber,format,button){
   if(button)button.disabled=true;
   try{
+    const receipt=classRecordExportScope();
     const revision=await loadFinalizationRevision(revisionNumber);
-    if(format==="xlsx")await downloadFinalizationRevisionXlsx(revision);
-    else downloadFinalizationRevisionCsv(revision);
-    el("cr-finalize-status").textContent="Finalized revision "+revisionNumber+
-      " exported as "+(format==="xlsx"?"Excel":"CSV")+".";
+    if(!receipt.stillCurrent())return;
+    const result=format==="xlsx"?await downloadFinalizationRevisionXlsx(revision,receipt):
+      await downloadFinalizationRevisionCsv(revision,receipt);
+    if(receipt.stillCurrent())el("cr-finalize-status").textContent=schoolDocumentStatus(result);
   }catch(error){
     el("cr-finalize-status").textContent=error?.message||"Finalized revision could not be exported.";
   }finally{if(button)button.disabled=false;}
@@ -1832,26 +1839,30 @@ function liveExportRows(){
   }
   return rows;
 }
-function exportCsv(){
-  if(!currentOfferingId||dirtyColumns.size)return;
-  const rows=liveExportRows();
-  const csv="\uFEFF"+rows.map(row=>row.map(csvEscape).join(",")).join("\r\n");
-  downloadBlob(new Blob([csv],{type:"text/csv;charset=utf-8"}),exportBaseName(80)+".csv");
-  say("Class Record CSV exported.");
+async function exportCsv(){
+  if(!currentOfferingId||dirtyColumns.size||busy)return;
+  try{
+    const receipt=classRecordExportScope(),rows=liveExportRows();
+    const csv="\uFEFF"+rows.map(row=>row.map(csvEscape).join(",")).join("\r\n");
+    const result=await downloadBlob(new Blob([csv],{type:"text/csv;charset=utf-8"}),exportBaseName(80)+".csv",receipt);
+    if(receipt.stillCurrent())say(schoolDocumentStatus(result));
+  }catch(error){say(error?.message||"CSV export failed.");}
 }
 async function exportXlsx(){
   if(!currentOfferingId||dirtyColumns.size)return;
   exportXlsxButton.disabled=true;
   const finish=window.beginLoading?.("Preparing Excel Class Record…")||(()=>{});
   try{
+    const receipt=classRecordExportScope();
     const {classRecordWorkbook}=await import("./xlsx-export.mjs?v=1.0.0");
+    if(!receipt.stillCurrent())return;
     const rows=liveExportRows();
     const blob=classRecordWorkbook(rows,{
       sheetName:"Class Record",
       headerRowIndex:Math.max(0,rows.findIndex(row=>row[0]==="Student"))
     });
-    downloadBlob(blob,exportBaseName(80)+".xlsx");
-    say("Class Record Excel workbook exported.");
+    const result=await downloadBlob(blob,exportBaseName(80)+".xlsx",receipt);
+    if(receipt.stillCurrent())say(schoolDocumentStatus(result));
   }catch(error){
     say(error?.message||"Excel export could not be created.");
   }finally{

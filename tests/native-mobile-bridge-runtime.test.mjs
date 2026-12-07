@@ -5,12 +5,12 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../apps/mobile/pilot/mobile-bridge-runtime.js",import.meta.url),"utf8");
 const root="https://adminerva-org.github.io/Adminerva/";
 const uid="verified-uid",token="synthetic-grant-".repeat(4);
-function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipSave="false",zipRespond,respond}={}){
+function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipSave="false",documentSave="false",zipRespond,respond}={}){
  const calls=[],fileCalls=[],window={};
  const reply=request=>{calls.push(request);return respond?respond(request):request.action==="consume"?{uid,customToken:token}:{accepted:true};};
  const transport={postMessage(raw){const request=JSON.parse(raw);queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({id:"stale",accepted:false})}));queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({...reply(request),id:request.id})}));}};
  window.top=frame?window:{};
- if(zipPicker==="true"){
+ if(zipPicker==="true"||documentSave==="true"){
   const fileTransport={postMessage(raw){
    fileCalls.push(raw);const id=raw.split(":")[1];
    Promise.resolve(zipRespond?.(raw)||{state:"selected",base64:"UEsDBA=="}).then(result=>
@@ -22,7 +22,7 @@ function load({kind="android",page="mobile-session.html",frame=true,origin="http
  else window.webkit={messageHandlers:{AdminervaGrantTransport:{postMessage:async request=>reply(request)}}};
  const location=new URL(root+page);
  const context=vm.createContext({window,location,setTimeout,clearTimeout});
- vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,zipSave,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
+ vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,zipSave,documentSave,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
  return {api:window.adminervaClient,calls,fileCalls};
 }
 test("both native document adapters expose a transient one-use grant only on the bootstrap",async()=>{
@@ -154,4 +154,24 @@ test("Android Save As cancels after late sign-out or canceled destination",async
  const c=load({page:"student-playground.html",zipPicker:"true",zipSave:"true",zipRespond:()=>({state:"canceled"})});
  assert.equal((await c.api.saveStudioZip("Project.zip","UEsDBA==",()=>true)).state,"canceled");
  assert.ok(!c.fileCalls.some(x=>x.startsWith("write:")));
+});
+
+test("school document Save As is route-scoped, excludes ZIP import and uses two-phase commit",async()=>{
+ const options={page:"teacher-advisory.html",documentSave:"true",
+  zipRespond:raw=>({state:raw.startsWith("save:")?"ready":raw.startsWith("write:")?"saved":"canceled"})};
+ for(const page of ["teacher-advisory.html","class-record.html"]){
+  const h=load({...options,page});
+  assert.equal(h.api.pickStudioZip,undefined);
+  assert.equal(h.api.saveStudioZip,undefined);
+  for(const filename of ["../private.csv","private.zip","private.pdf","private.exe"])
+   assert.equal((await h.api.saveSchoolDocument(filename,"UEsDBA==",()=>true)).state,"unavailable");
+  assert.deepEqual(h.fileCalls,[]);
+  assert.equal((await h.api.saveSchoolDocument("report.xlsx","UEsDBA==",()=>true)).state,"saved");
+  assert.deepEqual(h.fileCalls,["save:1:report.xlsx","write:1:UEsDBA=="]);
+  let checks=0;
+  assert.equal((await h.api.saveSchoolDocument("report.csv","YSxi",()=>++checks===1)).state,"canceled");
+  assert.deepEqual(h.fileCalls.slice(2),["save:2:report.csv","cancel:2"]);
+ }
+ for(const patch of [{page:"student-playground.html"},{page:"school-student-records.html"},{page:"mobile-session.html"},{kind:"ios"},{frame:false},{channel:"engineering-test"}])
+  assert.equal(load({...options,...patch}).api?.saveSchoolDocument,undefined);
 });
