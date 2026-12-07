@@ -65,6 +65,9 @@ function persistLessonDraft(){
       lessonSettings:window.currentLessonSettings||null,referenceFolders:window.currentLessonReferenceFolders||[],
       loadedPersonalPlan:window.loadedPersonalPlan||null,legacySourcePlanId:window.legacySourcePlanId||null,
       loadedPersonalIdentity:window.loadedPersonalIdentity||null,
+      plannerCanonicalRequested:window.plannerCanonicalRequested===true,
+      plannerDraftSchoolId:window.plannerDraftSchoolId||window.currentPlannerSchoolId||"",
+      currentSavedSchedule:window.currentSavedSchedule||"",
       plannerSchoolId:window.currentPlannerSchoolId||"",
       plannerOfferingId:window.currentPlannerOfferingId||"",
       plannerClassContext:window.currentPlannerClassContext||null,
@@ -452,7 +455,10 @@ window.loadSpecificPlan = function (planData) {
     alert("This saved record has no editable lesson sessions.");
     return;
   }
-  window.loadedPersonalPlan=planData.ownerUid===workspaceUid() ? {id:planData.id,version:Number(planData.version||1)} : null;
+  window.loadedPersonalPlan=planData.ownerUid===workspaceUid() ? {id:planData.id,version:Number(planData.version||1),...(planData.canonicalLesson?{schoolId:planData.canonicalLesson.schoolId,clientKey:planData.canonicalLesson.clientKey}: {})} : null;
+  window.plannerCanonicalRequested=Boolean(planData.canonicalLesson);
+  window.plannerDraftSchoolId=String(planData.school_id||planData.class_context?.schoolId||"");
+  window.currentSavedSchedule=String(planData.schedule||"");
   window.legacySourcePlanId=planData.source_legacy_plan||null;
   window.currentLessonSettings=savedLessonSettings(planData);
   window.currentLessonReferenceFolders=Array.isArray(planData.reference_folders)?[...planData.reference_folders]:[];
@@ -496,13 +502,9 @@ window.loadSpecificPlan = function (planData) {
   document
     .querySelectorAll(".folder-checkbox")
     .forEach((cb) => (cb.checked = false));
-  if (planData.reference_folders && Array.isArray(planData.reference_folders)) {
-    planData.reference_folders.forEach((folderId) => {
-      const checkbox = document.querySelector(
-        `.folder-checkbox[value="${folderId}"]`,
-      );
-      if (checkbox) checkbox.checked = true;
-    });
+  if (Array.isArray(planData.reference_folders)) {
+    const selected=new Set(planData.reference_folders);
+    document.querySelectorAll(".folder-checkbox").forEach(cb=>{cb.checked=selected.has(cb.value);});
   }
 
   if (document.getElementById("lpAcademicTerm")) {
@@ -545,6 +547,7 @@ window.loadSpecificPlan = function (planData) {
   ++lessonDraftRevision;lessonDraftDirty=false;clearTimeout(lessonDraftTimer);
   lessonDraftStatus("Saved plan","info","Edits will be protected automatically.");
   window.closeLoadPlanModal();
+  document.dispatchEvent(new Event("adminerva:lesson-storage-changed"));
   alert(planData.document_settings?"Lesson loaded with saved document settings. Account defaults are unchanged.":"Lesson loaded. This older plan has no saved coordinator settings; review signatories before exporting.");
 };
 
@@ -617,6 +620,9 @@ workspaceOnReady(()=>{
   window.currentLessonReferenceFolders=Array.isArray(draft.referenceFolders)?draft.referenceFolders:[];
   window.loadedPersonalPlan=draft.loadedPersonalPlan||null;window.legacySourcePlanId=draft.legacySourcePlanId||null;
   window.loadedPersonalIdentity=draft.loadedPersonalIdentity||null;
+  window.plannerCanonicalRequested=draft.plannerCanonicalRequested===true||Boolean(window.loadedPersonalPlan?.schoolId);
+  window.plannerDraftSchoolId=String(draft.plannerDraftSchoolId||draft.plannerSchoolId||"");
+  window.currentSavedSchedule=String(draft.currentSavedSchedule||"");
   window.cachedInstructionMap=draft.instructionMap||null;
   window.setCurrentLessonMeetings(draft.lessonMeetings||[],draft.requiredSessions||[]);
   lessonDraftDirty=true;
