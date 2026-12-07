@@ -76,8 +76,10 @@
         <div class="flex flex-wrap gap-2 items-center">
           <button id="advisoryEditMode" type="button" aria-pressed="false" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm">Edit selected day</button>
           <button id="advisoryUndo" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Undo</button>
-          <button id="advisoryExport" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Monthly CSV</button>
-          <button id="advisoryPrint" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Print register</button>
+          <label class="text-xs font-bold">Export format<select id="advisoryExportFormat" class="block min-h-[44px] rounded-lg border px-2 text-sm" disabled><option value="xlsx">Excel / Google Sheets (.xlsx)</option><option value="csv">CSV</option></select></label>
+          <button id="advisoryExport" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Download monthly report</button>
+          <button id="advisoryPrint" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Print / Save PDF</button>
+          <button id="advisorySf2Preview" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>SF2 draft preview</button>
           <button id="advisoryReports" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Period reports</button>
           <span id="advisoryEditHint" class="text-xs text-slate-600">View mode · scroll freely.</span>
         </div>
@@ -100,6 +102,10 @@
           <div id="advisorySf2Alerts" class="space-y-2"></div>
           <p class="text-xs mt-3"><a class="underline" href="https://lis.deped.gov.ph/" target="_blank" rel="noopener noreferrer">Official DepEd LIS</a> · <a class="underline" href="https://catanduanes.deped.gov.ph/files/SF2-Daily-Attendance-Report-of-Learners.pdf" target="_blank" rel="noopener noreferrer">Published SF2 reference</a></p>
         </details>
+        <dialog id="advisorySf2Dialog" class="rounded-xl border p-0 w-[min(96vw,1100px)] max-h-[90vh] overflow-auto">
+          <div class="p-3 sm:p-5 space-y-3"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-lg">SF2 preparation preview</h3><button id="advisorySf2Close" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
+          <p id="advisorySf2PreviewStatus" class="text-sm text-slate-700" role="status"></p><div class="flex flex-wrap gap-2"><button id="advisorySf2Excel" type="button" class="min-h-[44px] rounded bg-slate-900 text-white px-3 text-sm font-bold">Download Excel draft</button><button id="advisorySf2Print" type="button" class="min-h-[44px] rounded border px-3 text-sm font-bold">Print / Save PDF</button></div><p class="text-xs text-slate-600">To use Google Sheets, import the downloaded Excel file into an authorized school account. No records are sent to Google automatically.</p><div id="advisorySf2PreviewRows" class="overflow-x-auto max-w-full"></div></div>
+        </dialog>
         <dialog id="advisoryReportDialog" class="rounded-xl border p-0 w-[min(94vw,960px)] max-h-[90vh] overflow-auto">
           <div class="p-3 sm:p-5 space-y-3">
             <div class="flex justify-between items-center gap-2"><h3 class="text-lg font-bold">Attendance reports</h3><button id="advisoryReportClose" type="button" class="min-h-[44px] border rounded px-3 text-sm">Close</button></div>
@@ -107,7 +113,7 @@
             <div class="flex flex-wrap items-end gap-2">
               <label class="grow min-w-0 text-xs font-bold">Academic period<select id="advisoryReportPeriod" class="block w-full min-h-[44px] rounded border p-2 text-base mt-1"></select></label>
               <button id="advisoryReportLoad" type="button" class="min-h-[44px] rounded bg-slate-900 px-3 text-white text-sm font-bold">Load report</button>
-              <button id="advisoryReportExport" type="button" class="min-h-[44px] rounded border px-3 text-sm" disabled>Summary CSV</button>
+              <label class="text-xs font-bold">Export format<select id="advisoryReportFormat" class="block min-h-[44px] rounded border px-2 text-sm" disabled><option value="xlsx">Excel / Google Sheets (.xlsx)</option><option value="csv">CSV</option></select></label><button id="advisoryReportExport" type="button" class="min-h-[44px] rounded border px-3 text-sm" disabled>Download summary</button>
             </div>
             <p id="advisoryReportStatus" role="status" aria-live="polite" class="text-sm text-slate-700"></p>
             <p class="text-xs text-slate-600">Saved records only. Unrecorded calendar dates are not absences or verified school days. Includes this section's historical saved roster; not a school-wide student history.</p>
@@ -172,6 +178,6 @@
 <script src="js/core/adminerva-loader.js?v=6c0e6539e40b"></script>
 <script defer src="js/core/adminerva-nav.js?v=6c0e6539e40b"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=6c0e6539e40b"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-attendance9"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-attendance10"></script>
 </body>
 </html>
