@@ -57,7 +57,7 @@ window.switchPlannerStorage=async()=>{
    window.plannerCanonicalRequested=true;
    if(window.currentPlan?.length)window.plannerDraftSchoolId=store.context.schoolId;
   }else{
-   if(window.currentPlan?.length)throw Error("Close or reload the current planner before returning to older personal plans.");
+   if(window.currentPlan?.length||window.currentCurriculumAlignment)throw Error("Close or reload the current planner before returning to older personal plans.");
    window.plannerCanonicalRequested=false;window.plannerDraftSchoolId="";
   }
   window.protectPlannerDraft?.();
