@@ -1,0 +1,93 @@
+"use strict";
+/** Official school curriculum: one map per program/grade/subject/year/term, independent of section. */
+const {createHash}=require("node:crypto");
+const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {authorizeCoordinator}=require("./school-planning-coordinators.js");
+const {requireReviewRole}=require("./school-planning-review.js");
+const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version"]);
+const deny=(code,message)=>{throw new TenantAccessError(code,message);};
+function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
+function text(value,max,label,required=false){
+ if(typeof value!=="string"||value.length>max||required&&!value.trim())deny("invalid-argument",label+" is missing or too long.");
+ return value.trim();
+}
+function mapKey(scope){
+ return createHash("sha256").update(JSON.stringify([id(scope.programId),text(scope.gradeLevel,80,"Grade level",true),id(scope.subjectId),id(scope.yearId),id(scope.termId)])).digest("hex");
+}
+function validateMap(input,{publish=false}={}){
+ if(!input||!Array.isArray(input.units)||input.units.length>60||publish&&!input.units.length)deny("invalid-argument","Include up to 60 curriculum units.");
+ const title=text(input.title,180,"Curriculum title",true),source=text(input.source??"",1000,"Curriculum source",publish),codes=new Set(),unitIds=new Set();
+ const units=input.units.map(unit=>{
+  if(!unit||!Array.isArray(unit.competencies)||unit.competencies.length>40||publish&&!unit.competencies.length)deny("invalid-argument","Each published unit needs 1–40 competencies.");
+  const unitId=id(unit.unitId),week=unit.week;
+  if(unitIds.has(unitId)||!Number.isSafeInteger(week)||week<1||week>60)deny("invalid-argument","Unit identifiers must be unique and weeks must be 1–60.");
+  unitIds.add(unitId);
+  return {unitId,week,title:text(unit.title,180,"Unit title",true),contentStandard:text(unit.contentStandard??"",4000,"Content standard"),performanceStandard:text(unit.performanceStandard??"",4000,"Performance standard"),competencies:unit.competencies.map(c=>{
+   const code=text(c?.code,100,"Competency code",true),key=code.toLowerCase();
+   if(codes.has(key))deny("invalid-argument","Competency codes must be unique within this map: "+code);
+   codes.add(key);
+   return {code,description:text(c?.description,2000,"Competency description",true)};
+  })};
+ });
+ const value={title,source,units:units.sort((a,b)=>a.week-b.week)};
+ if(Buffer.byteLength(JSON.stringify(value),"utf8")>300000)deny("invalid-argument","Curriculum map exceeds 300 KB.");
+ return value;
+}
+function revision(value){if(!Number.isSafeInteger(value)||value<0)deny("invalid-argument","Current curriculum revision is required.");return value;}
+function publicationNumber(value){if(!Number.isSafeInteger(value)||value<1)deny("invalid-argument","Choose a published curriculum version.");return value;}
+function active(doc,schoolId){return doc.exists&&doc.data().schoolId===schoolId&&doc.data().status==="active";}
+async function handleCurriculum({db,request,FieldValue}){
+ const input=request.data||{},action=input.action,mode=input.scope==="school"?"school":input.scope==="coordinator"?"coordinator":"teacher";
+ const role=mode==="school"?"school_admin":"teacher",ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]}),prefix="schools/"+ctx.schoolId+"/",offeringId=id(input.offeringId);
+ if((action==="save_curriculum_map"&&mode==="teacher")||(action==="publish_curriculum_map"&&mode!=="school"))deny("permission-denied","This curriculum operation is not granted for your school role.");
+ return db.runTransaction(async tx=>{
+  const [school,member,offering]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"course_offerings/"+offeringId))]);
+  requireReviewRole(school.data(),member.data(),ctx.schoolId,role);
+  if(!active(offering,ctx.schoolId))deny("not-found","An active class offering is required.");
+  const row=offering.data(),scope={programId:id(row.programId),subjectId:id(row.subjectId),yearId:id(row.yearId),termId:id(row.termId)};
+  const [section,program,subject,year,term]=await Promise.all([tx.get(db.doc(prefix+"sections/"+id(row.sectionId))),tx.get(db.doc(prefix+"academic_programs/"+scope.programId)),tx.get(db.doc(prefix+"subjects/"+scope.subjectId)),tx.get(db.doc(prefix+"academic_years/"+scope.yearId)),tx.get(db.doc(prefix+"terms/"+scope.termId))]);
+  if(![section,program,subject,year,term].every(d=>active(d,ctx.schoolId))||section.data().programId!==scope.programId||term.data().programId!==scope.programId||term.data().yearId!==scope.yearId)deny("failed-precondition","Class academic structure is incomplete or inactive.");
+  scope.gradeLevel=text(section.data().gradeLevel,80,"Grade level",true);
+  if(mode==="coordinator")await authorizeCoordinator({tx,db,ctx,scope});
+  if(mode==="teacher"){
+   const assignmentId=createHash("sha256").update(JSON.stringify([ctx.uid,offeringId])).digest("hex"),assignment=await tx.get(db.doc(prefix+"staff_assignments/"+assignmentId));
+   const a=assignment.data();
+   if(!active(assignment,ctx.schoolId)||a.teacherUid!==ctx.uid||a.offeringId!==offeringId||["subjectId","yearId","termId","sectionId"].some(k=>a[k]&&a[k]!==row[k]))deny("permission-denied","You are not assigned to this class.");
+  }
+  const mapId=mapKey(scope),ref=db.doc(prefix+"curriculum_maps/"+mapId),doc=await tx.get(ref),data=doc.data(),publishedVersion=data?.publishedVersion||0;
+  if(data&&(data.schoolId!==ctx.schoolId||mapKey(data.scope)!==mapId))deny("failed-precondition","Curriculum scope is inconsistent.");
+  const identity={mapId,scope,schoolId:ctx.schoolId,subjectName:String(subject.data().name||scope.subjectId),programName:String(program.data().name||scope.programId),yearName:String(year.data().name||scope.yearId),termName:String(term.data().name||scope.termId)};
+  if(action==="get_curriculum_map"||action==="get_curriculum_version"){
+   const version=action==="get_curriculum_version"?publicationNumber(input.version):publishedVersion;
+   if(version>publishedVersion)deny("not-found","Published curriculum version is unavailable.");
+   let published=null;
+   if(version){
+    const snap=await tx.get(ref.collection("versions").doc(String(version))),p=snap.data();
+    if(!p||p.schoolId!==ctx.schoolId||p.mapId!==mapId||p.version!==version)deny("failed-precondition","Published curriculum version is missing.");
+    published={version,content:p.content,publishedAt:p.publishedAt?.toMillis?.()||null};
+   }
+   return {...identity,publishedVersion,published,...(mode!=="teacher"?{draft:data?.draft||null,revision:data?.revision||0,publishedFromRevision:data?.publishedFromRevision||0,canPublish:mode==="school"}:{})};
+  }
+  const expected=revision(input.expectedRevision);
+  if((data?.revision||0)!==expected)deny("failed-precondition","Curriculum draft changed. Refresh before continuing.");
+  const now=FieldValue.serverTimestamp(),audit=db.collection(prefix+"planning_audit");
+  if(action==="save_curriculum_map"){
+   const draft=validateMap(input.content);
+   if(data&&JSON.stringify(data.draft)===JSON.stringify(draft))return {mapId,revision:expected,publishedVersion,unchanged:true};
+   tx.set(ref,{...identity,draft,revision:expected+1,publishedVersion,publishedFromRevision:data?.publishedFromRevision||0,updatedAt:now,updatedBy:ctx.uid});
+   tx.create(audit.doc(),{schoolId:ctx.schoolId,mapId,revision:expected+1,actorUid:ctx.uid,action:"curriculum_draft_saved",createdAt:now});
+   return {mapId,revision:expected+1,publishedVersion};
+  }
+  if(action==="publish_curriculum_map"){
+   if(!data?.draft)deny("failed-precondition","Save a curriculum draft first.");
+   if(data.publishedFromRevision===expected)return {mapId,revision:expected,publishedVersion,unchanged:true};
+   const content=validateMap(data.draft,{publish:true}),version=publishedVersion+1;
+   tx.create(ref.collection("versions").doc(String(version)),{...identity,version,sourceRevision:expected,content,publishedAt:now,publishedBy:ctx.uid});
+   tx.update(ref,{publishedVersion:version,publishedFromRevision:expected,updatedAt:now});
+   tx.create(audit.doc(),{schoolId:ctx.schoolId,mapId,revision:expected,version,actorUid:ctx.uid,action:"curriculum_published",createdAt:now});
+   return {mapId,revision:expected,publishedVersion:version};
+  }
+  deny("invalid-argument","Unknown curriculum operation.");
+ });
+}
+module.exports={ACTIONS,handleCurriculum,mapKey,validateMap};
