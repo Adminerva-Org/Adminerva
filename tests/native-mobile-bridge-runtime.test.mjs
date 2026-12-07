@@ -5,7 +5,7 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../apps/mobile/pilot/mobile-bridge-runtime.js",import.meta.url),"utf8");
 const root="https://adminerva-org.github.io/Adminerva/";
 const uid="verified-uid",token="synthetic-grant-".repeat(4);
-function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipSave="false",documentSave="false",zipRespond,respond}={}){
+function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipSave="false",documentSave="false",iosFiles="false",zipRespond,respond}={}){
  const calls=[],fileCalls=[],window={};
  const reply=request=>{calls.push(request);return respond?respond(request):request.action==="consume"?{uid,customToken:token}:{accepted:true};};
  const transport={postMessage(raw){const request=JSON.parse(raw);queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({id:"stale",accepted:false})}));queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({...reply(request),id:request.id})}));}};
@@ -19,10 +19,17 @@ function load({kind="android",page="mobile-session.html",frame=true,origin="http
   window.AdminervaStudioFileTransport=fileTransport;
  }
  if(kind==="android")window.AdminervaGrantTransport=transport;
- else window.webkit={messageHandlers:{AdminervaGrantTransport:{postMessage:async request=>reply(request)}}};
+ else {
+  window.webkit={messageHandlers:{AdminervaGrantTransport:{postMessage:async request=>reply(request)}}};
+  if(iosFiles==="true")window.webkit.messageHandlers.AdminervaStudioFileTransport={postMessage:async raw=>{
+   fileCalls.push(raw);const id=raw.split(":")[1];
+   const result=await (zipRespond?.(raw)||{state:"selected",base64:"UEsDBA=="});
+   return {...result,id};
+  }};
+ }
  const location=new URL(root+page);
  const context=vm.createContext({window,location,setTimeout,clearTimeout});
- vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,zipSave,documentSave,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
+ vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,zipSave,documentSave,iosFiles,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
  return {api:window.adminervaClient,calls,fileCalls};
 }
 test("both native document adapters expose a transient one-use grant only on the bootstrap",async()=>{
@@ -187,4 +194,43 @@ test("Registrar routes permit only admitted evidence formats and tabular exports
    assert.equal((await h.api.saveSchoolDocument(name,"UEsDBA==",()=>true)).state,"unavailable");
   assert.equal(h.fileCalls.filter(x=>x.startsWith("write:")).length,5);
  }
+});
+
+test("iOS opt-in file replies reuse the scoped Studio and Registrar protocol",async()=>{
+ const options={kind:"ios",iosFiles:"true",zipPicker:"true",zipSave:"true",documentSave:"true",
+  zipRespond:raw=>raw.startsWith("pick:")?{state:"selected",base64:"UEsDBA=="}:
+   {state:raw.startsWith("save:")?"ready":raw.startsWith("write:")?"saved":"canceled"}};
+ const studio=load({...options,page:"student-playground.html"});
+ assert.equal((await studio.api.pickStudioZip()).base64,"UEsDBA==");
+ assert.equal((await studio.api.saveStudioZip("Project.zip","UEsDBA==",()=>true)).state,"saved");
+ assert.deepEqual(studio.fileCalls,["pick:1","save:2:Project.zip","write:2:UEsDBA=="]);
+ assert.equal(studio.api.saveSchoolDocument,undefined);
+ for(const page of ["teacher-advisory.html","class-record.html","school-enrollment.html","school-student-records.html"]){
+  const h=load({...options,page});
+  assert.equal(h.api.pickStudioZip,undefined);
+  assert.equal((await h.api.saveSchoolDocument("Report.xlsx","UEsDBA==",()=>true)).state,"saved");
+  const registrar=page.startsWith("school-");
+  assert.equal((await h.api.saveSchoolDocument("Evidence.pdf","JVBERi0=",()=>true)).state,registrar?"saved":"unavailable");
+ }
+ for(const patch of [{iosFiles:"false"},{channel:"engineering-test"},{page:"mobile-session.html"},{page:"student-home.html"},{frame:false}]){
+  const h=load({...options,page:"student-playground.html",...patch});
+  assert.equal(h.api?.pickStudioZip,undefined);
+  assert.equal(h.api?.saveStudioZip,undefined);
+ }
+});
+test("iOS pending import/export replies are independent of revoke and never leak after closure",async()=>{
+ let resolvePick;const pending=new Promise(resolve=>resolvePick=resolve);
+ const h=load({kind:"ios",iosFiles:"true",page:"student-playground.html",zipPicker:"true",zipSave:"true",zipRespond:()=>pending});
+ const operation=h.api.pickStudioZip();
+ assert.equal((await h.api.saveStudioZip("Project.zip","UEsDBA==",()=>true)).state,"unavailable");
+ await h.api.reportSignedOut();
+ resolvePick({state:"selected",base64:"UEsDBA=="});
+ assert.equal((await operation).state,"unavailable");
+ assert.deepEqual(h.calls.map(x=>x.action),["revoke"]);
+ const c=load({kind:"ios",iosFiles:"true",page:"class-record.html",documentSave:"true",
+  zipRespond:raw=>({state:raw.startsWith("save:")?"ready":"canceled"})});
+ assert.equal((await c.api.saveSchoolDocument("Report.csv","YSxi",()=>true)).state,"canceled");
+ let checks=0;
+ assert.equal((await c.api.saveSchoolDocument("Report.csv","YSxi",()=>++checks===1)).state,"canceled");
+ assert.deepEqual(c.fileCalls,["save:1:Report.csv","write:1:YSxi","save:2:Report.csv","cancel:2"]);
 });

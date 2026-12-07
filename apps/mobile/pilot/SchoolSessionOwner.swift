@@ -1,4 +1,6 @@
 
+import UniformTypeIdentifiers
+
 // The restricted iOS/iPadOS candidate owns redemption and the private WKWebView.
 // This owner is unreachable in engineering builds, and never clears recovery stores.
 private final class SchoolNoRedirect: NSObject, URLSessionTaskDelegate {
@@ -9,7 +11,7 @@ private final class SchoolNoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 @available(iOS 17.0, *)
-private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate {
+private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate {
     private static let origin = URL(string: "https://adminerva-org.github.io")!
     private static let prefix = "/Adminerva/"
     private static let bootstrap = URL(string: "https://adminerva-org.github.io/Adminerva/mobile-session.html")!
@@ -17,6 +19,20 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     private weak var host: UIViewController?
     private let onEnded: (String) -> Void
     private var generation: UInt64 = 0
+    private var documentEpoch: UInt64 = 0
+    private var documentReady = false
+    private var fileId: String?
+    private var filePhase = ""
+    private var fileName = ""
+    private var fileFormat = ""
+    private var fileReply: ((Any?, String?) -> Void)?
+    private var fileExpiry: DispatchWorkItem?
+    private var filePicker: UIDocumentPickerViewController?
+    private var stagedDirectory: URL?
+    private var fileCleanupReady = false
+    private let fileQueue = DispatchQueue(label: "io.adminerva.school-document-read", qos: .userInitiated)
+    private static let maxFileBytes = 3000000
+    private static var stagingRoot: URL { FileManager.default.temporaryDirectory.appendingPathComponent("AdminervaNativeExport-v1", isDirectory: true) }
     private var pending: CAPPluginCall?
     private var task: URLSessionDataTask?
     private var session: URLSession?
@@ -33,6 +49,14 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     init(host: UIViewController, onEnded: @escaping (String) -> Void) {
         self.host = host; self.onEnded = onEnded
         super.init()
+        // Only the dedicated temporary export directory belongs to this owner.
+        // Recover abandoned staging files after a process termination.
+        do {
+            if FileManager.default.fileExists(atPath: Self.stagingRoot.path) {
+                try FileManager.default.removeItem(at: Self.stagingRoot)
+            }
+            fileCleanupReady = true
+        } catch { fileCleanupReady = false }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.concealForBackground()
@@ -139,7 +163,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "AdminervaGrantTransport")
         let script = try MobileBridgeScript.make(["kind": "ios", "channel": "restricted-pilot", "version": SchoolPilotBuild.version,
-            "badge": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
+            "badge": "true", "iosFiles": "true", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.isInspectable = false
@@ -148,6 +172,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         web.translatesAutoresizingMaskIntoConstraints = false
         bridge.view = web
         gate = bridge; privateView = web
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "AdminervaStudioFileTransport")
         let panel = UIView(frame: .zero)
         panel.translatesAutoresizingMaskIntoConstraints = false
         panel.backgroundColor = UIColor(red: 16/255, green: 38/255, blue: 61/255, alpha: 1)
@@ -238,10 +263,16 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         decisionHandler(.allow)
     }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard webView === privateView else { return }
+        documentEpoch &+= 1; documentReady = false
+        finishFile("unavailable")
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === privateView, let address = webView.url, let gate else { return }
         if address == Self.bootstrap && !active { return }
         guard gate.confirmed, !gate.closed, gate.allowsWorkspace(address) else { close(); return }
+        documentReady = true
         if !active {
             active = true; deadline?.cancel(); deadline = nil
             spinner?.removeFromSuperview(); spinner = nil
@@ -263,12 +294,184 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(.deny)
     }
+    // Same bounded message protocol as Android. WKWebView uses reply promises,
+    // not the Android callback proxy, and never returns a path or a scoped URL.
+    private func fileRoute(_ web: WKWebView) -> String? {
+        guard SchoolPilotBuild.enabled, active, documentReady, web === privateView,
+              let gate, gate.confirmed, !gate.closed, let address = web.url, gate.allowsWorkspace(address),
+              let parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
+        let routes = ["student-playground.html", "teacher-advisory.html", "class-record.html",
+                      "school-student-records.html", "school-enrollment.html"]
+        return routes.first { parts.percentEncodedPath == Self.prefix + $0 }
+    }
+    private func fileContext(_ attempt: UInt64, _ epoch: UInt64, _ id: String) -> Bool {
+        guard generation == attempt, documentEpoch == epoch, fileId == id,
+              let web = privateView, fileRoute(web) != nil else { return false }
+        return true
+    }
+    private func fileType(_ name: String, route: String) -> String? {
+        guard name.range(of: "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}[.](zip|csv|xlsx|pdf|jpg|png)$", options: .regularExpression) != nil,
+              let format = name.split(separator: ".").last.map(String.init) else { return nil }
+        if route == "student-playground.html" { return format == "zip" && name.utf8.count <= 84 ? format : nil }
+        if ["csv", "xlsx"].contains(format) { return format }
+        if ["school-student-records.html", "school-enrollment.html"].contains(route),
+           ["pdf", "jpg", "png"].contains(format) { return format }
+        return nil
+    }
+    private func beginFile(_ id: String, phase: String, reply: ((Any?, String?) -> Void)? = nil) {
+        fileId = id; filePhase = phase; fileReply = reply
+        let attempt = generation, epoch = documentEpoch
+        let expiry = DispatchWorkItem { [weak self] in
+            guard let self, self.fileContext(attempt, epoch, id) else { return }
+            self.finishFile("unavailable")
+        }
+        fileExpiry = expiry; DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: expiry)
+    }
+    private func finishFile(_ state: String, data: String? = nil) {
+        fileExpiry?.cancel(); fileExpiry = nil
+        let reply = fileReply, id = fileId
+        fileReply = nil; fileId = nil; filePhase = ""; fileName = ""; fileFormat = ""
+        if let picker = filePicker {
+            filePicker = nil; picker.delegate = nil
+            if picker.presentingViewController != nil { picker.dismiss(animated: false) }
+        }
+        if let directory = stagedDirectory {
+            stagedDirectory = nil
+            do { try FileManager.default.removeItem(at: directory) }
+            catch { fileCleanupReady = false }
+        }
+        if let reply, let id {
+            var result = ["id": id, "state": state]
+            if let data { result["base64"] = data }
+            reply(result, nil)
+        }
+    }
+    private func presentFilePicker(_ picker: UIDocumentPickerViewController) -> Bool {
+        guard UIApplication.shared.applicationState == .active, let host,
+              host.viewIfLoaded?.window != nil, host.presentedViewController == nil else { return false }
+        picker.delegate = self; picker.allowsMultipleSelection = false
+        filePicker = picker; host.present(picker, animated: true)
+        return true
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        let frame = message.frameInfo
+        guard let web = privateView, message.webView === web, message.name == "AdminervaStudioFileTransport",
+              frame.isMainFrame, frame.securityOrigin.protocol == "https", frame.securityOrigin.host == Self.origin.host,
+              [0, 443].contains(frame.securityOrigin.port), frame.request.url == web.url,
+              let route = fileRoute(web), let raw = message.body as? String, raw.utf8.count <= 4000200 else {
+            replyHandler([String: String](), nil); return
+        }
+        let parts = raw.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, parts[1].range(of: "^[0-9]{1,12}$", options: .regularExpression) != nil else {
+            replyHandler([String: String](), nil); return
+        }
+        let action = parts[0], id = parts[1]
+        func reply(_ state: String) { replyHandler(["id": id, "state": state], nil) }
+        if action == "cancel" {
+            if id == fileId, filePhase == "ready" { finishFile("canceled") }
+            reply("canceled"); return
+        }
+        if action == "pick" {
+            guard parts.count == 2, route == "student-playground.html", fileId == nil else { reply("unavailable"); return }
+            beginFile(id, phase: "pick", reply: replyHandler)
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip], asCopy: false)
+            if !presentFilePicker(picker) { finishFile("unavailable") }
+            return
+        }
+        if action == "save" {
+            guard parts.count == 3, fileId == nil, fileCleanupReady,
+                  UIApplication.shared.applicationState == .active,
+                  let format = fileType(parts[2], route: route) else { reply("unavailable"); return }
+            // No destination exists yet on iOS. A ready receipt allows the web
+            // caller to revalidate before passing bytes to the protected staging area.
+            beginFile(id, phase: "ready"); fileName = parts[2]; fileFormat = format
+            reply("ready"); return
+        }
+        guard action == "write", parts.count == 3, id == fileId, filePhase == "ready",
+              fileType(fileName, route: route) == fileFormat else { reply("unavailable"); return }
+        filePhase = "export"; fileReply = replyHandler
+        let encoded = parts[2]
+        guard UIApplication.shared.applicationState == .active, fileCleanupReady,
+              !encoded.isEmpty, encoded.utf8.count <= 4000000, encoded.utf8.count % 4 == 0,
+              let bytes = Data(base64Encoded: encoded), bytes.count <= Self.maxFileBytes,
+              bytes.base64EncodedString() == encoded, Self.validFile(bytes, format: fileFormat) else { finishFile("invalid"); return }
+        // UIKit exports an app-owned copy using a system-selected destination.
+        // No arbitrary paths, bookmark storage, or externally supplied URLs.
+        let directory = Self.stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        stagedDirectory = directory
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.protectionKey: FileProtectionType.complete])
+            let file = directory.appendingPathComponent(fileName, isDirectory: false)
+            try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+            let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+            if !presentFilePicker(picker) { finishFile("unavailable") }
+        } catch { finishFile("unavailable") }
+    }
+    private static func validFile(_ bytes: Data, format: String) -> Bool {
+        switch format {
+        case "zip", "xlsx": return bytes.starts(with: [80, 75, 3, 4]) || bytes.starts(with: [80, 75, 5, 6])
+        case "pdf": return bytes.starts(with: [37, 80, 68, 70, 45])
+        case "jpg": return bytes.starts(with: [255, 216, 255])
+        case "png": return bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+        case "csv":
+            guard !bytes.isEmpty, let text = String(data: bytes, encoding: .utf8) else { return false }
+            return text.unicodeScalars.allSatisfy { $0.value >= 32 || [9, 10, 13].contains($0.value) }
+        default: return false
+        }
+    }
+    private static func readSelectedZip(_ url: URL) -> String? {
+        guard url.isFileURL, url.startAccessingSecurityScopedResource() else { return nil }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var result: String?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { selected in
+            do {
+                let input = try FileHandle(forReadingFrom: selected)
+                defer { try? input.close() }
+                var bytes = Data()
+                while let chunk = try input.read(upToCount: 65536), !chunk.isEmpty {
+                    guard bytes.count + chunk.count <= maxFileBytes else { return }
+                    bytes.append(chunk)
+                }
+                if validFile(bytes, format: "zip") { result = bytes.base64EncodedString() }
+            } catch { result = nil }
+        }
+        return coordinationError == nil ? result : nil
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        guard controller === filePicker else { return }
+        filePicker = nil; finishFile("canceled")
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard controller === filePicker, let id = fileId else { return }
+        filePicker = nil
+        let attempt = generation, epoch = documentEpoch
+        guard fileContext(attempt, epoch, id), urls.count == 1, let url = urls.first else { finishFile("unavailable"); return }
+        if filePhase == "export" {
+            // The provider reports the completed export. Never read or retain its destination.
+            finishFile("saved"); return
+        }
+        guard filePhase == "pick" else { finishFile("unavailable"); return }
+        filePhase = "reading"
+        fileQueue.async { [weak self] in
+            let encoded = Self.readSelectedZip(url)
+            DispatchQueue.main.async {
+                guard let self, self.fileContext(attempt, epoch, id), self.filePhase == "reading" else { return }
+                self.finishFile(encoded == nil ? "invalid" : "selected", data: encoded)
+            }
+        }
+    }
+
     func cancelAdmission(_ call: CAPPluginCall) {
         guard !active else { call.reject("Sign out of the school workspace first"); return }
         close(); call.resolve(["closed": true])
     }
     private func close(reason: String = "session-ended") {
-        generation &+= 1
+        generation &+= 1; documentEpoch &+= 1; documentReady = false
+        finishFile("unavailable")
         _ = MobileUnreadBadge.shared.set(0)
         task?.cancel(); task = nil; session?.invalidateAndCancel(); session = nil
         deadline?.cancel(); deadline = nil
@@ -278,6 +481,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             web.isHidden = true
             web.stopLoading(); web.navigationDelegate = nil; web.uiDelegate = nil
             web.configuration.userContentController.removeScriptMessageHandler(forName: "AdminervaGrantTransport", contentWorld: .page)
+            web.configuration.userContentController.removeScriptMessageHandler(forName: "AdminervaStudioFileTransport", contentWorld: .page)
             web.configuration.userContentController.removeAllUserScripts()
             web.removeFromSuperview()
         }

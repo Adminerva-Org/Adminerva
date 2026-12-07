@@ -59,8 +59,8 @@
  const studioFiles=page==="student-playground.html"&&config.zipPicker==="true";
  const registrarDocuments=["school-student-records.html","school-enrollment.html"].includes(page);
  const schoolDocuments=(registrarDocuments||["teacher-advisory.html","class-record.html"].includes(page))&&config.documentSave==="true";
- if(!atBootstrap&&(studioFiles||schoolDocuments)&&config.kind==="android"&&config.channel==="restricted-pilot"){
-  const files=window.AdminervaStudioFileTransport;
+ if(!atBootstrap&&(studioFiles||schoolDocuments)&&(config.kind==="android"||config.kind==="ios"&&config.iosFiles==="true")&&config.channel==="restricted-pilot"){
+  const files=config.kind==="android"?window.AdminervaStudioFileTransport:window.webkit?.messageHandlers?.AdminervaStudioFileTransport;
   let fileSequence=0,picking=false;
   function validBase64(value){
    return typeof value==="string"&&value.length>0&&value.length<=4000000&&
@@ -70,20 +70,24 @@
    return new Promise(resolve=>{
     let done=false;
     const finish=result=>{
-     if(done)return;done=true;clearTimeout(timer);files.onmessage=null;
+     if(done)return;done=true;clearTimeout(timer);if(config.kind==="android")files.onmessage=null;
      resolve(closed?{state:"unavailable"}:result);
     };
     const timer=setTimeout(()=>finish({state:"unavailable"}),timeout);
-    files.onmessage=event=>{
+    const accept=result=>{
      try{
-      const result=JSON.parse(event.data);
       if(result?.id!==id)return;
       if(result.state==="selected"&&allowed.includes("selected")&&validBase64(result.base64))
        finish({state:"selected",base64:result.base64});
       else finish({state:allowed.includes(result.state)&&result.state!=="selected"?result.state:"invalid"});
      }catch{finish({state:"invalid"});}
     };
-    try{files.postMessage(raw);}catch{finish({state:"unavailable"});}
+    try{
+     if(config.kind==="android"){
+      files.onmessage=event=>{try{accept(JSON.parse(event.data));}catch{finish({state:"invalid"});}};
+      files.postMessage(raw);
+     }else Promise.resolve(files.postMessage(raw)).then(accept,()=>finish({state:"unavailable"}));
+    }catch{finish({state:"unavailable"});}
    });
   }
   if(typeof files?.postMessage==="function"){
@@ -106,11 +110,11 @@
      if(destination.state!=="ready")return destination;
      if(closed||!stillCurrent())return {state:"canceled"};
      committing=true;
-     return await exchangeFile("write:"+id+":"+base64,id,["saved","invalid","unavailable"],30000);
+     return await exchangeFile("write:"+id+":"+base64,id,["saved","canceled","invalid","unavailable"],config.kind==="ios"?120000:30000);
     }finally{
      // Cancel only a not-yet-committed destination. A provider may already have
      // created an empty document; never retry a write whose outcome is unknown.
-     if(!committing){try{files.postMessage("cancel:"+id);}catch{}}
+     if(!committing){try{const canceled=files.postMessage("cancel:"+id);if(config.kind==="ios")Promise.resolve(canceled).catch(()=>{});}catch{}}
      picking=false;
     }
    }

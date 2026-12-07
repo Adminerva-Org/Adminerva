@@ -471,3 +471,28 @@ test("Registrar native export preserves original custody format and server recei
   assert.throws(()=>admissionDocumentBlob(result,{...row,size:2097153}));
  }
 });
+
+test("iOS Files picker stays bound to confirmed main-frame workspace, operation and private staging",()=>{
+ const source=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.swift",import.meta.url),"utf8");
+ assert.match(source,/WKScriptMessageHandlerWithReply, UIDocumentPickerDelegate/);
+ assert.match(source,/message.webView === web, message.name == "AdminervaStudioFileTransport"/);
+ assert.match(source,/frame.isMainFrame, frame.securityOrigin.protocol == "https"/);
+ assert.match(source,/frame.request.url == web.url/);
+ assert.match(source,/generation == attempt, documentEpoch == epoch, fileId == id/);
+ assert.match(source,/gate.confirmed, !gate.closed/);
+ assert.match(source,/route == "student-playground.html", fileId == nil/);
+ assert.match(source,/UIDocumentPickerViewController\(forOpeningContentTypes: \[.zip\], asCopy: false\)/);
+ assert.match(source,/startAccessingSecurityScopedResource\(\)/);
+ assert.match(source,/defer \{ url.stopAccessingSecurityScopedResource\(\) \}/);
+ assert.match(source,/NSFileCoordinator\(filePresenter: nil\)/);
+ assert.match(source,/bytes.count \+ chunk.count <= maxFileBytes/);
+ assert.match(source,/bytes.count <= Self.maxFileBytes/);
+ assert.match(source,/bytes.base64EncodedString\(\) == encoded/);
+ assert.match(source,/bytes.write\(to: file, options: \[.atomic, .completeFileProtection\]\)/);
+ assert.match(source,/UIDocumentPickerViewController\(forExporting: \[file\], asCopy: true\)/);
+ assert.match(source,/AdminervaNativeExport-v1/);
+ assert.match(source,/removeItem\(at: directory\)/);
+ assert.match(source,/documentEpoch &\+= 1; documentReady = false\s+finishFile\("unavailable"\)/);
+ assert.match(source,/removeScriptMessageHandler\(forName: "AdminervaStudioFileTransport"/);
+ assert.doesNotMatch(source,/bookmarkData\(|resolvingBookmarkData|removeItem\(at: url\)/);
+});

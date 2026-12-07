@@ -2,8 +2,8 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
-import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-registrar-1";
-import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,appendCandidatePage,registerWorkingRows} from "./register-working-report.mjs?v=20261207-1";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-ios-files1";
+import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,registerWorkingRows} from "./register-working-report.mjs?v=20261207-2";
 
 const get=id=>document.getElementById(id);
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
@@ -1463,6 +1463,9 @@ async function loadHistoricalRoster(more=false){
       detail.textContent=preparationLabel(preparation);
       const attendance=document.createElement("p");attendance.className="en-muted";attendance.textContent=attendanceComparisonLabel(item.attendanceComparison);info.append(attendance);
       info.append(detail);
+      const movement=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Learner movement evidence";summary.className="font-bold text-sm";movement.append(summary);
+      for(const text of movementLabels(item.movement)){const line=document.createElement("p");line.className="en-muted";line.textContent=text;movement.append(line);}
+      info.append(movement);
       const records=document.createElement("a");records.className="en-btn secondary";records.textContent="Student records";
       records.href="school-student-records.html?"+new URLSearchParams({schoolId,personId:item.personId});
       const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";actions.append(link,records);
@@ -1496,7 +1499,7 @@ get("en-historical-roster-xlsx").addEventListener("click",async()=>{
     const rows=currentWorkingRegisterRows();if(!rows)return;
     receipt=registrarExportScope(()=>[historicalReport,historicalRosterRun,get("en-report-year").value,get("en-report-term").value,get("en-historical-roster-section").value,get("en-historical-roster-date").value]);
     const date=historicalReport.scope.date;
-    const blob=new Blob([buildTabularXlsx(rows,{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,26]})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+    const blob=new Blob([buildTabularXlsx(rows,{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,72,26]})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
     const outcome=await saveSchoolDocument(blob,"internal-register-review-"+date+".xlsx","xlsx",receipt);
     if(receipt.stillCurrent())get("en-historical-roster-status").textContent=schoolDocumentStatus(outcome)+" Internal working copy only — not an official roster or attendance denominator.";
   }catch(error){if(!receipt||receipt.stillCurrent())get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}

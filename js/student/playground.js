@@ -1645,12 +1645,12 @@ async function exportZIP() {
   const btn = document.getElementById("exportZipBtn"),scope=captureZipExportScope();
   if (!btn||!scope||zipExportBusy) return;
   const label=btn.innerHTML;
-  const native=!guestMode&&window.adminervaClient?.kind==="android"?window.adminervaClient:null;
+  const native=!guestMode&&["android","ios"].includes(window.adminervaClient?.kind)?window.adminervaClient:null;
   zipExportBusy=true;
   btn.textContent = "Packing...";
   try {
     if(native&&(native.protocol!==1||native.accountUid!==scope.uid||typeof native.saveStudioZip!=="function"))
-      throw Error("ZIP export is unavailable in this Android build. Use Adminerva in your browser.");
+      throw Error("ZIP export is unavailable in this app build. Use Adminerva in your browser.");
     const zip = new JSZip();
     workspaceFolders.forEach(folder=>zip.folder(folder));
     for (const [name, file] of Object.entries(workspaceFiles)) {
@@ -3332,10 +3332,10 @@ function bindUIEvents() {
     if(!scope||zipImportBusy){event.preventDefault();return;}
     zipSelection=scope;zipInput.value='';
     const native=window.adminervaClient;
-    if(!guestMode&&native?.kind==="android"){
+    if(!guestMode&&["android","ios"].includes(native?.kind)){
       event.preventDefault();zipSelection=null;
       if(native.protocol!==1||native.accountUid!==scope.uid||typeof native.pickStudioZip!=="function")
-        return alert("ZIP selection is unavailable in this Android build. Use Adminerva in your browser.");
+        return alert("ZIP selection is unavailable in this app build. Use Adminerva in your browser.");
       zipImportBusy=true;
       void (async()=>{
         try{

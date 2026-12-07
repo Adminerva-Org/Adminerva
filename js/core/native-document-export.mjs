@@ -36,9 +36,9 @@ export async function saveSchoolDocument(blob,filename,format,receipt,{client=gl
  if(!(blob instanceof Blob)||!blob.size||!Object.hasOwn(formats,format)||blob.type.split(";")[0]!==formats[format])
   throw Error("Invalid document format.");
  const name=documentFilename(filename,format);
- if(client?.kind==="android"){
+ if(["android","ios"].includes(client?.kind)){
   if(client.protocol!==1||client.accountUid!==receipt.uid||typeof client.saveSchoolDocument!=="function")
-   throw Error("Native document export is unavailable in this Android build. Use Adminerva in your browser.");
+   throw Error("Native document export is unavailable in this app build. Use Adminerva in your browser.");
   if(exportBusy)throw Error("Finish the current document export first.");
   if(blob.size>maxNativeBytes)throw Error("This document exceeds the 3 MB native export limit. Use Adminerva in your browser.");
   exportBusy=true;

@@ -1,5 +1,5 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
-import {captureSchoolDocumentExport,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-1";
+import {captureSchoolDocumentExport,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-ios-files1";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
