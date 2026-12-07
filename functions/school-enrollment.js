@@ -282,6 +282,34 @@ function schoolRegisterCoreIssues({schoolId,personId,person,profile,claim,guardi
   return issues;
 }
 
+
+// Compare registration eligibility with the presence of a saved advisory row.
+// No attendance marks, notes, or other students' identifiers are disclosed.
+function savedAttendanceMembership(snapshot,scope){
+  if(!snapshot.exists)return {state:"not_saved",revision:null,people:new Set()};
+  const day=snapshot.data()||{},type=day.dayType??"instruction";
+  if(day.schoolId!==scope.schoolId||day.yearId!==scope.yearId||day.sectionId!==scope.sectionId||day.date!==scope.date||
+     day.status!=="active"||!Number.isSafeInteger(day.revision)||day.revision<1||!["instruction","holiday","suspension"].includes(type)||
+     !day.entries||typeof day.entries!=="object"||Array.isArray(day.entries)||Object.keys(day.entries).length>220)
+    return {state:"unavailable",revision:null,people:new Set()};
+  const ids=Object.keys(day.entries);
+  if(ids.some(id=>!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id))||
+     type!=="instruction"&&ids.length||type==="instruction"&&(!ids.length||ids.some(id=>!["unmarked","present","late","absent","excused"].includes(day.entries[id]?.status))))
+    return {state:"unavailable",revision:null,people:new Set()};
+  return {state:type==="instruction"?"saved_instruction":"saved_non_instruction",revision:day.revision,people:new Set(ids)};
+}
+function compareSavedAttendanceMembership(eligibility,membership,personId){
+  if(!membership||membership.state==="unavailable")return "unavailable";
+  if(membership.state==="not_saved")return "no_saved_day";
+  if(membership.state==="saved_non_instruction")return "saved_non_instruction";
+  if(membership.state!=="saved_instruction")return "unavailable";
+  const present=membership.people.has(personId);
+  // Registration-level negative evidence is not proof that another registration
+  // for this person in this section/period is also ineligible.
+  if(eligibility==="eligible")return present?"eligible_row_saved":"eligible_row_missing";
+  return present?"saved_row_needs_period_review":"no_saved_row_for_candidate";
+}
+
 function normalizedEmail(value,label,required=true){
   const out=typeof value==="string"?value.trim().toLowerCase():"";
   if(!out&&!required)return null;
@@ -1214,6 +1242,13 @@ function createSchoolEnrollmentService({db}){
         deny("not-found","Choose a section in this academic period's program.");
       if(!validPlacementDate(date)||date<calendar.startDate||date>calendar.endDate||date>calendar.today)
         deny("invalid-argument","Choose a school date within the academic period, no later than today.");
+      // Read the same canonical attendance day used by the adviser, never officer drafts.
+      const attendanceScope={schoolId:ctx.schoolId,yearId,sectionId,date};
+      let attendance={state:"unavailable",revision:null,people:new Set()};
+      try{
+        const saved=await db.doc(root+"attendance_days/"+key(yearId,sectionId,date)).get();
+        attendance=savedAttendanceMembership(saved,attendanceScope);
+      }catch{/* Candidate review remains available if attendance is unavailable. */}
       let query=db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId)
         .where("sectionId","==",sectionId).orderBy(FieldPath.documentId()).limit(pageSize+1);
       if(cursor)query=query.startAfter(cursor);
@@ -1246,11 +1281,12 @@ function createSchoolEnrollmentService({db}){
           if(!(error instanceof TenantAccessError))state="unavailable";
         }
         items.push({personId:row.personId,registrationId:doc.id,displayName:core?.displayName||"Student record requires review",
-          studentNumber:core?.studentNumber||"",state,reviewId,registerPreparation:core?.registerPreparation||{state:"unavailable",issues:[],officialFormReady:false,basis:"current_canonical_profile"}});
+          studentNumber:core?.studentNumber||"",state,reviewId,attendanceComparison:compareSavedAttendanceMembership(state,attendance,row.personId),registerPreparation:core?.registerPreparation||{state:"unavailable",issues:[],officialFormReady:false,basis:"current_canonical_profile"}});
       }
       return {schoolId:ctx.schoolId,yearId,termId,sectionId,date,items,invalidRecords,
         nextCursor:snap.size>pageSize?page.at(-1).id:null,asOf:Date.now(),basis:"canonical_registration_candidates",
-        officialRosterVerified:false,attendanceDenominatorAvailable:false};
+        officialRosterVerified:false,attendanceDenominatorAvailable:false,
+        attendanceComparison:{state:attendance.state,revision:attendance.revision,savedRowCount:attendance.state==="saved_instruction"?attendance.people.size:null,completeReconciliation:false}};
     }
 
     async function registrationRows(docs){
@@ -2217,7 +2253,7 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,planCanonicalSectionChange,
-  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,schoolRegisterCoreIssues,
+  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,
   canReviewApplication,
   isReviewedApplicationRevision,
   normalizeAdmissionRequirements,
