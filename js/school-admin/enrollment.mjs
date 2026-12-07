@@ -1450,7 +1450,7 @@ async function loadHistoricalRoster(more=false){
       link.href="school-enrollment.html?"+new URLSearchParams({schoolId,personId:item.personId,registrationId:item.registrationId,intent:"history"});
       const preparation=item.registerPreparation;
       const detail=document.createElement("p");detail.className="en-muted";
-      const labels={identity_ownership:"Student identity ownership",identity_details:"Name or birth date",student_number_missing:"Student number",registrar_profile_missing_or_conflicting:"Registrar profile",lrn_review:"LRN verification",demographic_details:"Sex or birthplace",address_details:"Address details",grade_placement_review:"Grade/section placement",guardian_contact_review:"Guardian relationship or contact"};
+      const labels={identity_ownership:"Student identity ownership",identity_details:"Name or birth date",student_number_missing:"Student number",legal_name_review:"Structured legal name",registrar_profile_missing_or_conflicting:"Registrar profile",lrn_review:"LRN verification",demographic_details:"Sex or birthplace",address_details:"Address details",grade_placement_review:"Grade/section placement",guardian_contact_review:"Guardian relationship or contact"};
       detail.textContent=preparation?.state==="core_fields_available"?"SF1 core fields available · not an official form":preparation?.state==="review_required"?"SF1 core field review: "+preparation.issues.map(code=>labels[code]||"Record review").join(", "):"SF1 core field verification unavailable";
       info.append(detail);
       const records=document.createElement("a");records.className="en-btn secondary";records.textContent="Student records";
