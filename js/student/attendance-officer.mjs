@@ -79,8 +79,19 @@ el("officerReload").addEventListener("click",()=>void load());
 el("officerRetry").addEventListener("click",()=>void picker.load());
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 window.addEventListener("pageshow",e=>{if(e.persisted){clear();void picker.load();}});
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&context&&!dirty&&!busy)void load({force:true});});
+document.addEventListener("visibilitychange",async()=>{
+ if(document.visibilityState!=="visible"||!context||busy)return;
+ if(!dirty){void load({force:true});return;}
+ const turn=generation;
+ try{const result=await call("officer_access");if(turn===generation&&result.available!==true){clear();status("Your attendance officer access has ended.");}}
+ catch(error){if(turn===generation){clear();status(error?.message||"Officer access cannot be verified. Check access again.");}}
+});
 picker=createTenantSchoolPicker({host:el("officerSchool"),status:null,onBeforeChange:async()=>{if(busy||dirty&&!confirm("Discard unsaved attendance draft?"))throw Error("Finish your current draft before switching schools.");clear();},onReady:()=>void load()});
 await auth.authStateReady();
-auth.onAuthStateChanged(user=>{if(!user){clear();status("Sign in with an authorized student account.");}});
+let accountUid=auth.currentUser?.uid||null;
+auth.onAuthStateChanged(user=>{
+ const uid=user?.uid||null;
+ if(uid===accountUid)return;
+ accountUid=uid;clear();picker.signOut();status(uid?"Account changed. Check access again.":"Sign in with an authorized student account.");
+});
 try{const state=await picker.load();if(!auth.currentUser)status("Sign in with an authorized student account.");else if(state?.state==="choose_school")status("Choose your school.");}catch(error){status(error?.message||"Verified school access unavailable.");}
