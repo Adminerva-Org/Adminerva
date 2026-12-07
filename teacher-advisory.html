@@ -99,6 +99,7 @@
           <p class="text-xs text-slate-600 my-2">Grant only to selected, currently enrolled students with linked accounts. They may submit today's marks, never official attendance, notes, reports or historical records.</p>
           <p id="advisoryOfficerStatus" class="text-sm my-2" role="status"></p>
           <a id="advisoryOfficerLink" class="underline text-sm break-all" href="student-attendance-officer.html">Student attendance link</a>
+          <input id="advisoryOfficerSearch" type="search" aria-label="Find attendance officer" class="w-full mt-3 min-h-[44px] rounded-lg border px-3 text-base" placeholder="Find learner (optional)">
           <div id="advisoryOfficerRows" class="divide-y mt-3"></div>
         </dialog>
         <dialog id="advisoryDayDialog" class="rounded-xl border p-4 w-[min(94vw,420px)]">
@@ -139,7 +140,7 @@
             <p id="advisoryReportContext" class="text-sm text-slate-600"></p>
             <div class="flex flex-wrap items-end gap-2">
               <label class="grow min-w-0 text-xs font-bold">Academic period<select id="advisoryReportPeriod" class="block w-full min-h-[44px] rounded border p-2 text-base mt-1"></select></label>
-              <button id="advisoryReportLoad" type="button" class="min-h-[44px] rounded bg-slate-900 px-3 text-white text-sm font-bold">Load report</button>
+              <button id="advisoryReportLoad" type="button" class="min-h-[44px] rounded bg-slate-900 px-3 text-white text-sm font-bold">Refresh report</button>
               <label class="text-xs font-bold">Export format<select id="advisoryReportFormat" class="block min-h-[44px] rounded border px-2 text-sm" disabled><option value="xlsx">Excel / Google Sheets (.xlsx)</option><option value="csv">CSV</option></select></label><button id="advisoryReportExport" type="button" class="min-h-[44px] rounded border px-3 text-sm" disabled>Download summary</button><button id="advisoryReportPrint" type="button" class="min-h-[44px] rounded border px-3 text-sm" disabled>Print / Save PDF</button>
             </div>
             <p id="advisoryReportStatus" role="status" aria-live="polite" class="text-sm text-slate-700"></p>
@@ -205,6 +206,6 @@
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7371b7ad6288"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact3"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact4"></script>
 </body>
 </html>
