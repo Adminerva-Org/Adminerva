@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const {createSchoolAnnouncementsService,content,canRead}=require("../functions/school-announcements.js");
+const school="test-school",root="schools/"+school+"/",id="a1234567-1234-4123-8123-123456789abc",path=root+"school_announcements/"+id;
+const req=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:school,action,...extra}});
+const fields={announcementId:id,title:"School bulletin",body:"No classes tomorrow.",audience:"student"};
+function fixture(){
+ const rows=new Map([["platform_schools/"+school,{state:"active"}],...["admin","student","teacher"].map(uid=>[root+"memberships/"+uid,{schoolId:school,status:"active",roles:[uid==="admin"?"school_admin":uid]}])]);
+ const doc=p=>({path:p,id:p.split("/").at(-1),get:async()=>snap(p),collection:n=>collection(p+"/"+n)});
+ const snap=p=>({...doc(p),exists:rows.has(p),data:()=>rows.get(p)});
+ const collection=p=>({doc:id=>doc(p+"/"+id)});
+ const db={doc,collection,runTransaction:async cb=>{
+   const writes=[];const result=await cb({get:async ref=>snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
+   for(const [p,v] of writes)rows.set(p,v);return result;
+ }};
+ return {rows,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
+}
+test("draft, publication, immutable published content, archive and revision history",async()=>{
+ const {api,rows}=fixture();
+ await api(req("admin","create",{...fields,publish:false}));
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
+ await assert.rejects(api(req("teacher","publish",{...fields,expectedRevision:1})),/Only a School Administrator/);
+ await api(req("admin","publish",{...fields,expectedRevision:1}));
+ const visible=await api(req("student","get",{announcementId:id}));
+ assert.equal(visible.item.body,fields.body);assert.equal("createdBy" in visible.item,false);
+ await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+ await assert.rejects(api(req("admin","update",{...fields,expectedRevision:2})),/immutable/);
+ await assert.rejects(api(req("admin","archive",{announcementId:id,expectedRevision:1})),/changed/);
+ await api(req("admin","archive",{announcementId:id,expectedRevision:2}));
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
+ assert.equal(rows.get(path).status,"archived");assert.equal(rows.get(path+"/revisions/2").status,"published");
+});
+test("creation retry, malformed audience, cross-school and revoked membership denial",async()=>{
+ const {api,rows}=fixture();
+ await api(req("admin","create",{...fields,publish:true}));
+ assert.equal((await api(req("admin","create",{...fields,publish:true}))).replayed,true);
+ await assert.rejects(api(req("admin","create",{...fields,body:"Different",publish:true})),/already in use/);
+ await assert.rejects(api(req("admin","create",{...fields,audience:"guardian",publish:true})),/supported audience/);
+ await assert.rejects(api(req("student","get",{schoolId:"other-school",announcementId:id})),/not active/);
+ rows.get(root+"memberships/student").status="revoked";
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not active/);
+ rows.set("platform_admins/platform",{status:"active",role:"platform_admin"});
+ await assert.rejects(api(req("platform","get",{announcementId:id})),/actual school membership/);
+});
+test("audience and content validation",()=>{
+ assert.equal(canRead({status:"published",audience:"all"},["teacher"]),true);
+ assert.equal(canRead({status:"published",audience:"student"},["teacher"]),false);
+ assert.equal(canRead({status:"draft",audience:"all"},["teacher"]),false);
+ assert.throws(()=>content({...fields,body:" "}),/Message/);
+ assert.throws(()=>content({...fields,title:"x".repeat(161)}),/Title/);
+});
