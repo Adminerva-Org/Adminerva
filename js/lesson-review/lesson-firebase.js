@@ -318,6 +318,7 @@ async function saveLessonPlanSnapshot(){
       school_id:String(window.currentPlannerSchoolId||""),
       offering_id:String(window.currentPlannerOfferingId||""),
       class_context:window.currentPlannerClassContext?JSON.parse(JSON.stringify(window.currentPlannerClassContext)):null,
+      ...(store.mode==="school"&&window.currentCurriculumAlignment?{curriculum_alignment:JSON.parse(JSON.stringify(window.currentCurriculumAlignment))}:{}),
       subject_title: subject,
       school_year: document.getElementById("lpSchoolYear").value,
       academic_term: academicTerm,
@@ -347,6 +348,7 @@ async function saveLessonPlanSnapshot(){
     const snapshot=JSON.parse(JSON.stringify(planData));
     if(store.mode==="school"){
       assertSchoolPlanningLease(lease);
+      if(snapshot.curriculum_alignment&&(snapshot.curriculum_alignment.schoolId!==lease.schoolId||snapshot.curriculum_alignment.offeringId!==snapshot.offering_id))throw Error("The competency alignment belongs to another class. Open Official Curriculum and select or remove the alignment before saving.");
       if(snapshot.school_id&&snapshot.school_id!==lease.schoolId)throw Error("This lesson is associated with another school.");
       if(window.plannerDraftSchoolId&&window.plannerDraftSchoolId!==lease.schoolId)throw Error("Return to the school that owns this draft.");
       // Use captured lesson context; do not import an unscoped legacy timetable while saving.
