@@ -47,7 +47,7 @@ function createSchoolFinanceService({db}){
   const schoolId=ctx.schoolId,root="schools/"+schoolId+"/",ref=path=>db.doc(root+path),col=path=>db.collection(root+path);
   const schoolRef=db.doc("platform_schools/"+schoolId),memberRef=ref("memberships/"+ctx.uid),platformRef=db.doc("platform_admins/"+ctx.uid);
   async function requireAuthority(read){const [school,member,platform]=await Promise.all([read(schoolRef),read(memberRef),read(platformRef)]);authority(school,member,schoolId);if(platform.exists&&platform.data().status==="active"&&platform.data().role==="platform_admin")deny("permission-denied","Platform authority cannot operate school finance.");return member.data();}
-  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_finance_responsibilities:"manage",current_cashier_session:"cashier",open_cashier_session:"cashier",close_cashier_session:"cashier",list_cashier_closings:"journal",review_cashier_closing:"reconcile"};
+  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_finance_responsibilities:"manage",current_cashier_session:"cashier",open_cashier_session:"cashier",close_cashier_session:"cashier",list_cashier_closings:"journal",review_cashier_closing:"reconcile",list_fee_schedules:"account",create_fee_schedule:"billing",approve_fee_schedule:"approve",preview_bulk_billing:"billing",post_bulk_billing:"billing"};
   const atomic=fn=>db.runTransaction(async tx=>{const member=await requireAuthority(r=>tx.get(r));const capability=actionPermission[input.action];if(capability&&!permissions(member)[capability])deny("permission-denied","This financial responsibility is not assigned to your membership.");if(!member.roles.includes("school_admin"))await operator(tx,member);return fn(tx,member);});
   async function operator(tx,member){const personId=member.personId;if(typeof personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(personId))deny("permission-denied","Financial mutations require a verified staff person linked to this membership.");const person=await tx.get(ref("people/"+personId));if(!scoped(person,schoolId)||person.data().kind!=="staff"||person.data().status!=="active"||person.data().authUid!==ctx.uid||person.data().mergedIntoPersonId)deny("permission-denied","The linked financial operator identity requires review.");return personId;}
   function independent(a,personId){return Boolean(personId&&a.requestedByPersonId&&a.originalActorPersonId&&ctx.uid!==a.requestedByUid&&ctx.uid!==a.originalActorUid&&personId!==a.requestedByPersonId&&personId!==a.originalActorPersonId);}
@@ -196,6 +196,82 @@ function createSchoolFinanceService({db}){
    return {schoolId,requests,nextCursor:snap.size>50?requests[requests.length-1].approvalId:null};
   });
   const yearId=id(input.yearId,"Academic year");
+  // A schedule binds one immutable fee to the official program/grade/year.
+  // Posting uses the same account, fee claim, journal and append-only entries as individual charges.
+  const BULK_PAGE=20;
+  function checkedSchedule(doc){if(!scoped(doc,schoolId))deny("not-found","Fee schedule not found.");const s=doc.data();if(s.yearId!==yearId||s.currency!==CURRENCY||!["draft","approved"].includes(s.status)||!Number.isSafeInteger(s.revision)||s.revision<1||doc.id!==key(yearId,s.programId,s.gradeLevel,s.feeId)||!s.createdByPersonId)deny("data-loss","Fee schedule integrity requires review.");return {...s,scheduleId:doc.id};}
+  function scheduleView(s,member){return {scheduleId:s.scheduleId,yearId:s.yearId,programId:s.programId,gradeLevel:s.gradeLevel,feeId:s.feeId,feeName:s.feeName,amountMinor:s.amountMinor,status:s.status,revision:s.revision,canApprove:permissions(member).approve&&s.status==="draft"&&s.createdByUid!==ctx.uid&&s.createdByPersonId!==member.personId};}
+  async function scheduleFee(tx,s){const fee=await tx.get(ref("finance_fee_definitions/"+id(s.feeId,"Fee")));if(!scoped(fee,schoolId)||fee.data().yearId!==yearId||fee.data().currency!==CURRENCY||fee.data().amountMinor!==s.amountMinor||fee.data().name!==s.feeName)deny("data-loss","Schedule fee no longer matches its definition.");return fee.data();}
+  if(input.action==="list_fee_schedules")return atomic(async(tx,member)=>{
+   checkedYear(await tx.get(ref("academic_years/"+yearId)));
+   const snap=await tx.get(col("finance_fee_schedules").where("yearId","==",yearId).limit(201));if(snap.size>200)deny("resource-exhausted","Fee schedule list exceeds the supported limit.");
+   return {schoolId,yearId,schedules:snap.docs.map(d=>scheduleView(checkedSchedule(d),member))};
+  });
+  if(input.action==="create_fee_schedule"){
+   const programId=id(input.programId,"Program"),gradeLevel=str(input.gradeLevel,"Official grade level",80),feeId=id(input.feeId,"Fee"),scheduleId=key(yearId,programId,gradeLevel,feeId),scheduleRef=ref("finance_fee_schedules/"+scheduleId);
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),[year,fee,program,prior]=await Promise.all([tx.get(ref("academic_years/"+yearId)),tx.get(ref("finance_fee_definitions/"+feeId)),tx.get(ref("programs/"+programId)),tx.get(scheduleRef)]);checkedYear(year,true);
+    if(!scoped(fee,schoolId)||fee.data().yearId!==yearId||fee.data().currency!==CURRENCY)deny("not-found","Choose a fee from this academic year.");
+    if(!scoped(program,schoolId)||program.data().status!=="active")deny("failed-precondition","Choose an active official academic program.");
+    const sample=await tx.get(col("student_registrations").where("schoolId","==",schoolId).where("yearId","==",yearId).where("status","==","active").where("programId","==",programId).where("gradeLevel","==",gradeLevel).limit(1));
+    if(sample.empty)deny("failed-precondition","No active official registration matches this program and grade. Check Registrar placement.");
+    if(prior.exists){const s=checkedSchedule(prior);await scheduleFee(tx,s);return {schoolId,schedule:scheduleView(s,member),replayed:true};}
+    const existing=await tx.get(col("finance_fee_schedules").where("yearId","==",yearId).limit(200));if(existing.size>=200)deny("resource-exhausted","Fee schedule catalog is full.");
+    const s={schoolId,yearId,programId,gradeLevel,feeId,feeName:fee.data().name,amountMinor:amount(fee.data().amountMinor),currency:CURRENCY,status:"draft",revision:1,createdByUid:ctx.uid,createdByPersonId:actor};
+    tx.create(scheduleRef,{...s,createdAt:FieldValue.serverTimestamp()});return {schoolId,schedule:scheduleView({...s,scheduleId},member),replayed:false};
+   });
+  }
+  if(input.action==="approve_fee_schedule"){
+   const scheduleId=id(input.scheduleId,"Schedule"),scheduleRef=ref("finance_fee_schedules/"+scheduleId);
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),[doc,year]=await Promise.all([tx.get(scheduleRef),tx.get(ref("academic_years/"+yearId))]);checkedYear(year,true);const s=checkedSchedule(doc);await scheduleFee(tx,s);
+    if(s.createdByUid===ctx.uid||s.createdByPersonId===actor)deny("permission-denied","A different authorized approver must approve this fee schedule.");
+    if(s.status==="approved"&&s.approvedByUid===ctx.uid&&s.approvedByPersonId===actor&&s.revision===input.expectedRevision+1)return {schoolId,schedule:scheduleView(s,member),replayed:true};
+    if(s.status!=="draft"||s.revision!==input.expectedRevision)deny("failed-precondition","Fee schedule changed. Reload before approval.");
+    const revision=s.revision+1;tx.update(scheduleRef,{status:"approved",revision,approvedByUid:ctx.uid,approvedByPersonId:actor,approvedAt:FieldValue.serverTimestamp()});return {schoolId,schedule:scheduleView({...s,status:"approved",revision},member),replayed:false};
+   });
+  }
+  if(input.action==="preview_bulk_billing"||input.action==="post_bulk_billing"){
+   const scheduleId=id(input.scheduleId,"Schedule"),cursor=input.cursor==null?null:id(input.cursor,"Registration cursor"),posting=input.action==="post_bulk_billing",requestId=posting?operation(input.requestId):null;
+   if(posting&&(typeof input.previewHash!=="string"||!/^([a-f0-9]{64})$/.test(input.previewHash)))deny("invalid-argument","Review a current billing preview before posting.");
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),scheduleRef=ref("finance_fee_schedules/"+scheduleId),batchRef=posting?ref("finance_billing_batches/"+requestId):null;
+    const fingerprint=posting?key(scheduleId,yearId,cursor,input.previewHash,ctx.uid,actor):null;
+    if(posting){const prior=await tx.get(batchRef);if(prior.exists){const p=prior.data();if(!scoped(prior,schoolId)||p.fingerprint!==fingerprint)deny("already-exists","Billing request was reused with different details.");return {schoolId,...p.result,replayed:true};}}
+    const [doc,year]=await Promise.all([tx.get(scheduleRef),tx.get(ref("academic_years/"+yearId))]);checkedYear(year,true);const s=checkedSchedule(doc);if(s.status!=="approved"||!s.approvedByPersonId)deny("failed-precondition","An independent approver must approve the fee schedule first.");await scheduleFee(tx,s);
+    let q=col("student_registrations").where("schoolId","==",schoolId).where("yearId","==",yearId).where("status","==","active").where("programId","==",s.programId).where("gradeLevel","==",s.gradeLevel).orderBy(FieldPath.documentId());if(cursor)q=q.startAfter(cursor);
+    const snap=await tx.get(q.limit(BULK_PAGE+1)),page=snap.docs.slice(0,BULK_PAGE),seen=new Set(),items=[];
+    for(const reg of page){
+     const p=reg.data(),personId=id(p.personId,"Registered person"),accountId=key(personId,yearId),accountRef=ref("finance_student_accounts/"+accountId),claimRef=accountRef.collection("claims").doc(key("fee",s.feeId)),entryRef=posting?accountRef.collection("entries").doc(requestId):null;
+     if(!scoped(reg,schoolId)||p.yearId!==yearId||p.status!=="active"||p.programId!==s.programId||p.gradeLevel!==s.gradeLevel)deny("data-loss","Official registration scope mismatch.");
+     const [person,account,claim,latest]=await Promise.all([tx.get(ref("people/"+personId)),tx.get(accountRef),tx.get(claimRef),tx.get(accountRef.collection("entries").orderBy("sequence","desc").limit(1))]);
+     const student=checkedPerson(person),state=accountState(account,schoolId,personId,yearId),last=latest.docs[0];if(last)verifyEntry(last,schoolId,accountId,personId,yearId);
+     if((!state.revision&&last)||(state.revision&&(!last||last.data().sequence!==state.revision||last.data().balanceMinor!==state.balanceMinor)))deny("data-loss","Student ledger head is inconsistent.");
+     let disposition="eligible";
+     if(person.data().status!=="active"||person.data().mergedIntoPersonId)disposition="identity_review";
+     else if(seen.has(personId))disposition="duplicate_registration";
+     else if(claim.exists){const cl=claim.data();if(!scoped(claim,schoolId)||cl.accountId!==accountId||cl.personId!==personId||cl.yearId!==yearId||cl.type!=="post_charge")deny("data-loss","Fee claim is inconsistent.");const existing=await tx.get(accountRef.collection("entries").doc(operation(cl.entryId)));if(!existing.exists||verifyEntry(existing,schoolId,accountId,personId,yearId).feeId!==s.feeId)deny("data-loss","Fee claim does not match ledger evidence.");disposition="already_billed";}
+     else if(state.balanceMinor+s.amountMinor>MAX_BALANCE)disposition="balance_limit";
+     if(posting&&disposition==="eligible"&&(await tx.get(entryRef)).exists)deny("already-exists","Billing request entry already exists.");
+     seen.add(personId);items.push({registrationId:reg.id,registrationRevision:Number(p.revision)||0,personId,studentName:student.name,studentNumber:student.studentNumber,accountId,accountRef,claimRef,entryRef,state,disposition});
+    }
+    const rows=items.map(i=>({registrationId:i.registrationId,registrationRevision:i.registrationRevision,personId:i.personId,studentName:i.studentName,studentNumber:i.studentNumber,revision:i.state.revision,balanceMinor:i.state.balanceMinor,disposition:i.disposition})),eligible=items.filter(i=>i.disposition==="eligible"),nextCursor=snap.size>BULK_PAGE?page.at(-1).id:null;
+    const previewHash=key(schoolId,ctx.uid,actor,scheduleId,s.revision,cursor,nextCursor,rows),result={scheduleId,rows,eligibleCount:eligible.length,totalMinor:eligible.length*s.amountMinor,previewHash,nextCursor};
+    if(!posting)return {schoolId,...result};
+    if(previewHash!==input.previewHash)deny("failed-precondition","Registrations or accounts changed. Review a fresh billing preview.");
+    if(!eligible.length)deny("failed-precondition","No eligible student charges on this page.");
+    const now=FieldValue.serverTimestamp();
+    for(const i of eligible){const revision=i.state.revision+1,balanceMinor=nextBalance(i.state.balanceMinor,s.amountMinor);if(!Number.isSafeInteger(revision))deny("resource-exhausted","Account sequence exhausted.");
+     tx.create(i.entryRef,{schoolId,accountId:i.accountId,personId:i.personId,yearId,currency:CURRENCY,sequence:revision,type:"post_charge",description:s.feeName,amountMinor:s.amountMinor,deltaMinor:s.amountMinor,balanceMinor,feeId:s.feeId,feeCode:null,scheduleId,batchId:requestId,fingerprint:key("post_charge",{feeId:s.feeId},ctx.uid,i.personId,yearId),actorUid:ctx.uid,actorPersonId:actor,createdAt:now});
+     tx.create(i.claimRef,{schoolId,accountId:i.accountId,personId:i.personId,yearId,entryId:requestId,type:"post_charge",createdAt:now});
+     tx.create(ref("finance_transaction_journal/"+key(i.accountId,requestId)),{schoolId,accountId:i.accountId,personId:i.personId,yearId,entryId:requestId,type:"post_charge",postedAt:now});
+     tx.set(i.accountRef,{schoolId,personId:i.personId,yearId,currency:CURRENCY,balanceMinor,revision,updatedAt:now},{merge:true});
+    }
+    // Keep source registration/revision and outcomes in the audit record, not a second balance.
+    const posted={scheduleId,eligibleCount:eligible.length,totalMinor:result.totalMinor,nextCursor,rows:rows.map(({registrationId,registrationRevision,personId,disposition})=>({registrationId,registrationRevision,personId,disposition}))};
+    tx.create(batchRef,{schoolId,yearId,scheduleId,actorUid:ctx.uid,actorPersonId:actor,fingerprint,result:posted,createdAt:now});return {schoolId,...posted,replayed:false};
+   });
+  }
   if(input.action==="list_fees")return atomic(async tx=>{
    checkedYear(await tx.get(ref("academic_years/"+yearId)));
    const snap=await tx.get(col("finance_fee_definitions").where("yearId","==",yearId).limit(201));
