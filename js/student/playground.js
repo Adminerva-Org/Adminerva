@@ -6,7 +6,7 @@ import {readPracticeTransfer,practiceBridgeKey,recordPracticeRun,practiceReturnU
 import {projectPath,parentFolders,bundleWebProject} from "./playground-project.mjs?v=1.3.0";
 import {createProjectStudio} from "./project-studio.mjs?v=20261207-native-lifecycle-1";
 import {formatJavaSource} from "./studio-formatter.mjs?v=1.0.0";
-import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession} from "./v4-studio-service.mjs?v=20261204-receipt-1";
+import {currentV4StudioSchool,retryV4StudioSchool,listV4StudioAssignments,getV4StudioExamSession,v4StudioBridgeState} from "./v4-studio-service.mjs?v=20261204-receipt-1";
 import {chooseCompilerEntry} from "./playground-entry.mjs?v=2.1.3";
 import {createExamNoticeView} from "./exam-notice-view.mjs?v=20261205-companion-recheck1";
 import {createCodeProject,saveCodeProject} from "./code-projects.mjs?v=2.1.0";
@@ -114,6 +114,7 @@ const browserAutoEligible=()=>javaEngine==="auto"&&currentLang==="java"&&!isJava
 const browserFallbackReady=()=>browserAutoEligible()&&javaCloudCircuit.unavailable();
 let loadedOwnerUid=null;
 let projectStudio=null;
+let zipImportEpoch=0;
 let studioRuntimeIntegration=null;
 const STUDIO_EDITOR_FONT_KEY="Adminerva_Studio_Editor_Font_Size_v1";
 const STUDIO_EDITOR_BASE_FONT=14;
@@ -509,12 +510,13 @@ window.addEventListener("online",()=>{
 });
 window.addEventListener("pagehide",()=>stopStudioExamWatcher());
 
-const examRestrictedActions=["importZipBtn","legacyImportBtn","undoRestoreBtn",
+const examRestrictedActions=["importZipBtn","importCodeProjectBtn","legacyImportBtn","undoRestoreBtn",
   "cloudLoadProjectBtn","loadProjectBtn","snapshotBtn","aiTutorBtn","resetBtn","restoreSubmittedSourceBtn","studioXmlLabLink"];
 function examRestrictionsActive(){return !guestMode&&(examPolicyPending||examPolicy?.practicalExam===true);}
 function refreshExamControls(){
   studentExamNoticeView?.refreshScope();
   const active=examRestrictionsActive(),banner=document.getElementById("studioExamBanner");
+  if(active)++zipImportEpoch;
   const indicator=document.getElementById("studioExamIndicator");
   const indicatorButton=document.getElementById("studioExamIndicatorButton");
   const indicatorLabel=document.getElementById("studioExamIndicatorLabel");
@@ -3268,18 +3270,74 @@ function bindUIEvents() {
     projectStudio?.updateConfig({runMode:javaRunMode});
     updateOutputView();
   });
-  document.getElementById('importZipBtn')?.addEventListener('click',()=>document.getElementById('projectZipInput')?.click());
-  document.getElementById('projectZipInput')?.addEventListener('change',async event=>{
-    const upload=event.target.files[0];event.target.value='';if(!upload)return;
+  const zipInput=document.getElementById('projectZipInput');
+  let zipSelection=null,zipImportBusy=false;
+  for(const name of ["adminerva:studio-home","adminerva:studio-ready","adminerva:school-ready","pagehide"])
+    window.addEventListener(name,()=>{++zipImportEpoch;zipSelection=null;});
+  function captureZipImportScope(){
+    const uid=ownerUid(),school=guestMode?null:v4StudioBridgeState().school;
+    if(!uid||(auth.currentUser?.uid||(guestMode?"public-visitor-v1":null))!==uid||practiceMode||
+       examRestrictionsActive()||(school?.uid&&school.uid!==uid))return null;
+    return {uid,schoolId:school?.schoolId||"",studio:projectStudio,projectId:projectStudio?.getActiveProject?.()?.id||null,
+      assessmentId:activeAssessmentId(),epoch:zipImportEpoch};
+  }
+  function zipScopeCurrent(scope){
+    const current=captureZipImportScope();
+    return Boolean(scope&&current&&current.uid===scope.uid&&current.schoolId===scope.schoolId&&
+      current.studio===scope.studio&&current.projectId===scope.projectId&&
+      current.assessmentId===scope.assessmentId&&current.epoch===scope.epoch);
+  }
+  document.getElementById('importZipBtn')?.addEventListener('click',()=>zipInput?.click());
+  // Both project-library and editor import buttons use this same hidden input.
+  // Capture the destination before showing any OS/browser file picker.
+  zipInput?.addEventListener('click',event=>{
+    if(examRestrictionsActive()){event.preventDefault();return alert('Import is unavailable during this examination.');}
+    const scope=captureZipImportScope();
+    if(!scope||zipImportBusy){event.preventDefault();return;}
+    zipSelection=scope;zipInput.value='';
+    const native=window.adminervaClient;
+    if(!guestMode&&native?.kind==="android"){
+      event.preventDefault();zipSelection=null;
+      if(native.protocol!==1||native.accountUid!==scope.uid||typeof native.pickStudioZip!=="function")
+        return alert("ZIP selection is unavailable in this Android build. Use Adminerva in your browser.");
+      zipImportBusy=true;
+      void (async()=>{
+        try{
+          const result=await native.pickStudioZip();
+          if(!zipScopeCurrent(scope))return;
+          if(result?.state==="canceled")return;
+          if(result?.state!=="selected")throw Error(result?.state==="invalid"?"Choose a valid ZIP no larger than 3 MB.":"The native file picker is unavailable. Try again or use your browser.");
+          const data=atob(result.base64);
+          if(data.length>3000000)throw Error("Import a ZIP smaller than 3 MB.");
+          await importStudioZip(new Blob([Uint8Array.from(data,c=>c.charCodeAt(0))],{type:"application/zip"}),scope);
+        }catch(error){if(zipScopeCurrent(scope))alert("Import failed: "+error.message);}
+        finally{zipImportBusy=false;}
+      })();
+    }
+  });
+  zipInput?.addEventListener('cancel',()=>{zipSelection=null;});
+  zipInput?.addEventListener('change',async event=>{
+    const upload=event.target.files[0],scope=zipSelection;event.target.value='';zipSelection=null;
+    if(!upload||zipImportBusy||!zipScopeCurrent(scope))return;
+    zipImportBusy=true;
+    try{await importStudioZip(upload,scope);}finally{zipImportBusy=false;}
+  });
+  async function importStudioZip(upload,scope){
     if(examRestrictionsActive())return alert('Import is unavailable during this examination.');
-    const importProjectId=projectStudio?.getActiveProject?.()?.id||null;
+    if(!zipScopeCurrent(scope))return;
     try{
       if(upload.size>3000000)throw Error('Import a ZIP smaller than 3 MB.');
       const zip=await JSZip.loadAsync(upload),files={},folders=[];let size=0,bundle=null;
       const limits=projectStudio?.getLimits?.()||{maxFiles:100,maxProjectBytes:700000};
       const manifestEntry=zip.file("adminerva-project.json");
       if(manifestEntry){
-        try{bundle=JSON.parse(await manifestEntry.async("string"));}catch{throw Error("adminerva-project.json is invalid.");}
+        const manifestBytes=manifestEntry._data?.uncompressedSize;
+        if(!Number.isFinite(manifestBytes)||manifestBytes>limits.maxProjectBytes)throw Error("Project metadata exceeds the size limit.");
+        try{
+          const raw=await manifestEntry.async("string");
+          if(new TextEncoder().encode(raw).length>limits.maxProjectBytes)throw Error("Metadata too large");
+          bundle=JSON.parse(raw);
+        }catch{throw Error("adminerva-project.json is invalid or too large.");}
         if(bundle?.format!=="adminerva-project-bundle")throw Error("Unsupported Adminerva project bundle.");
       }
       for(const entry of Object.values(zip.files)){
@@ -3303,7 +3361,7 @@ function bindUIEvents() {
       const message=projectStudio&&!hasProject
         ?'Create a new project from '+Object.keys(files).length+' imported files'+bundleLabel+'?'
         :'Replace this project\'s editor with '+Object.keys(files).length+' imported files'+bundleLabel+'? The current code will be kept in Undo Restore.';
-      if(!confirm(message))return;
+      if(!zipScopeCurrent(scope)||!confirm(message)||!zipScopeCurrent(scope))return;
       const inferredLang=Object.keys(files).some(path=>path.endsWith(".java"))?"java":
         Object.keys(files).some(path=>path.endsWith(".py"))?"python":
         Object.keys(files).some(path=>/\.html?$/i.test(path))?"web":
@@ -3315,13 +3373,13 @@ function bindUIEvents() {
       const preferred=bundle?.entry&&Object.hasOwn(files,bundle.entry)?bundle.entry:(Object.hasOwn(files,"Main.java")?"Main.java":order[0]);
       const imported={lang:nextLang,files,folders,fileOrder:order,activeFilename:preferred,projectOrder:[...folders,...order]};
       if(projectStudio){
-        if(examRestrictionsActive()||(projectStudio?.getActiveProject?.()?.id||null)!==importProjectId)throw Error('The active project or exam policy changed. Import cancelled.');
+        if(!zipScopeCurrent(scope))throw Error('The active account, school, project or exam policy changed. Import cancelled.');
         if(hasProject&&!persistWorkspace())throw Error("Could not save current project. Export a ZIP before importing.");
         projectStudio.importZipWorkspace(imported,bundle);
-      }else if(!window.adminervaRestorePlayground({...currentState(),...imported}))
+      }else if(!zipScopeCurrent(scope)||!window.adminervaRestorePlayground({...currentState(),...imported}))
         throw Error("The current draft could not be backed up. Export it first.");
-    }catch(error){alert('Import failed: '+error.message);}
-  });
+    }catch(error){if(zipScopeCurrent(scope))alert('Import failed: '+error.message);}
+  }
   document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void saveProjectToCloud();}if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();document.getElementById('runBtn')?.click();}});
   // Optional controls can be omitted in the guest interface.
   document

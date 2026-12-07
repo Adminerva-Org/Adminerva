@@ -30,7 +30,26 @@ if(kind==="android"){
  const activity=path.join(dir,"MainActivity.java");
  const source=readFileSync(activity,"utf8");
  if(!source.includes("extends BridgeActivity"))throw Error("Unexpected Android activity");
- writeFileSync(activity,"package "+cfg.appId+";\nimport android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;\npublic class MainActivity extends BridgeActivity {\n @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }\n}\n");
+ writeFileSync(activity,"package "+cfg.appId+";\n"+`import android.os.Bundle;
+import android.net.Uri;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import com.getcapacitor.BridgeActivity;
+public class MainActivity extends BridgeActivity {
+ private java.util.function.Consumer<Uri> studioZipResult;
+ private final ActivityResultLauncher<String> studioZipLauncher = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
+  java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
+  if(callback != null) callback.accept(uri);
+ });
+ @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }
+ boolean pickStudioZip(java.util.function.Consumer<Uri> callback) {
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  studioZipResult = callback;
+  try { studioZipLauncher.launch("application/zip"); return true; }
+  catch(Exception failure) { studioZipResult = null; return false; }
+ }
+}
+`);
  for(const file of ["PilotHostPlugin.java","MobileGrantBridge.java","SchoolSessionOwner.java","AndroidPilotUpdate.java","PilotUpdateReceiver.java","MobileUnreadBadge.java"]){
   const source=readFileSync(path.join(here,file),"utf8").replace("package io.adminerva.mobilepilot;","package "+cfg.appId+";");
   writeFileSync(path.join(dir,file),source);

@@ -5,17 +5,25 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../apps/mobile/pilot/mobile-bridge-runtime.js",import.meta.url),"utf8");
 const root="https://adminerva-org.github.io/Adminerva/";
 const uid="verified-uid",token="synthetic-grant-".repeat(4);
-function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",respond}={}){
- const calls=[],window={};
+function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipRespond,respond}={}){
+ const calls=[],fileCalls=[],window={};
  const reply=request=>{calls.push(request);return respond?respond(request):request.action==="consume"?{uid,customToken:token}:{accepted:true};};
  const transport={postMessage(raw){const request=JSON.parse(raw);queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({id:"stale",accepted:false})}));queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({...reply(request),id:request.id})}));}};
  window.top=frame?window:{};
+ if(zipPicker==="true"){
+  const fileTransport={postMessage(raw){
+   fileCalls.push(raw);const id=raw.slice(5);
+   Promise.resolve(zipRespond?.(raw)||{state:"selected",base64:"UEsDBA=="}).then(result=>
+    fileTransport.onmessage?.({data:JSON.stringify({...result,id})}));
+  }};
+  window.AdminervaStudioFileTransport=fileTransport;
+ }
  if(kind==="android")window.AdminervaGrantTransport=transport;
  else window.webkit={messageHandlers:{AdminervaGrantTransport:{postMessage:async request=>reply(request)}}};
  const location=new URL(root+page);
  const context=vm.createContext({window,location,setTimeout,clearTimeout});
- vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
- return {api:window.adminervaClient,calls};
+ vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
+ return {api:window.adminervaClient,calls,fileCalls};
 }
 test("both native document adapters expose a transient one-use grant only on the bootstrap",async()=>{
  for(const kind of ["android","ios"]){
@@ -88,4 +96,31 @@ test("late mobile status response is discarded after sign-out begins",async()=>{
   const pending=api.getCompanionStatus(),closing=api.reportSignedOut();
   assert.equal(await pending,null);await closing;
  }
+});
+
+test("Android ZIP picker is scoped to the restricted school Studio and returns bounded data only",async()=>{
+ for(const options of [{kind:"ios"},{page:"mobile-session.html"},{page:"student-home.html"},{channel:"engineering-test"},{zipPicker:"false"},{frame:false}]){
+  const {api}=load({page:"student-playground.html",zipPicker:"true",...options});
+  assert.equal(api?.pickStudioZip,undefined);
+ }
+ const h=load({page:"student-playground.html",zipPicker:"true"});
+ const result=await h.api.pickStudioZip();
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),{state:"selected",base64:"UEsDBA=="});
+ assert.deepEqual(h.fileCalls,["pick:1"]);assert.deepEqual(h.calls,[]);
+ for(const reply of [{state:"selected",base64:"../secret"},{state:"selected",base64:"A".repeat(4000004)}]){
+  const bad=load({page:"student-playground.html",zipPicker:"true",zipRespond:()=>reply});
+  assert.equal((await bad.api.pickStudioZip()).state,"invalid");
+ }
+ const canceled=load({page:"student-playground.html",zipPicker:"true",zipRespond:()=>({state:"canceled"})});
+ assert.equal((await canceled.api.pickStudioZip()).state,"canceled");
+});
+test("pending Android ZIP picker never serializes or blocks sign-out",async()=>{
+ let finish;const pending=new Promise(resolve=>finish=resolve);
+ const h=load({page:"student-playground.html",zipPicker:"true",zipRespond:()=>pending});
+ const picked=h.api.pickStudioZip();
+ assert.equal((await h.api.pickStudioZip()).state,"unavailable");
+ await h.api.reportSignedOut();assert.deepEqual(h.calls.map(x=>x.action),["revoke"]);
+ finish({state:"selected",base64:"UEsDBA=="});
+ assert.equal((await picked).state,"unavailable");
+ assert.equal((await h.api.pickStudioZip()).state,"unavailable");
 });

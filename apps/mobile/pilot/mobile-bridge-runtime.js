@@ -54,6 +54,37 @@
    }).catch(error=>{closePromise=null;throw error;});
    return closePromise;
   }};
+ // Narrow Android picker, independent of credential/revocation message queue.
+ // No filenames, paths or URI grants are returned to the renderer.
+ if(!atBootstrap&&page==="student-playground.html"&&config.kind==="android"&&
+    config.channel==="restricted-pilot"&&config.zipPicker==="true"){
+  const files=window.AdminervaStudioFileTransport;
+  let fileSequence=0,picking=false;
+  if(typeof files?.postMessage==="function")api.pickStudioZip=async()=>{
+   if(closed||picking)return {state:"unavailable"};
+   picking=true;
+   const id=String(++fileSequence);
+   return new Promise(resolve=>{
+    let done=false;
+    const finish=result=>{
+     if(done)return;done=true;clearTimeout(timer);files.onmessage=null;picking=false;
+     resolve(closed?{state:"unavailable"}:result);
+    };
+    const timer=setTimeout(()=>finish({state:"unavailable"}),120000);
+    files.onmessage=event=>{
+     try{
+      const result=JSON.parse(event.data);
+      if(result?.id!==id)return;
+      if(result.state==="selected"&&typeof result.base64==="string"&&result.base64.length<=4000000&&
+         /^[A-Za-z0-9+/]+={0,2}$/.test(result.base64)&&result.base64.length%4===0){
+       finish({state:"selected",base64:result.base64});
+      }else finish({state:["canceled","invalid","unavailable"].includes(result.state)?result.state:"invalid"});
+     }catch{finish({state:"invalid"});}
+    };
+    try{files.postMessage("pick:"+id);}catch{finish({state:"unavailable"});}
+   });
+  };
+ }
  // Integrated, status-only exam module. Never requests OS access or sends identifiers.
  if(!atBootstrap&&page==="student-playground.html"&&config.channel!=="engineering-test"){
   api.getCompanionStatus=async()=>{

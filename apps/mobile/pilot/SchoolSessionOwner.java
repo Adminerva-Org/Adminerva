@@ -39,7 +39,10 @@ final class SchoolSessionOwner {
     private final java.util.function.Consumer<String> onEnded;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
-    private long generation;
+    private long generation, documentEpoch, zipRequest;
+    private boolean zipPending;
+    private final ExecutorService fileReader = Executors.newSingleThreadExecutor();
+    private static final int MAX_ZIP_BYTES = 3000000;
     private PluginCall pending;
     private WebView view;
     private MobileGrantBridge grant;
@@ -145,6 +148,8 @@ final class SchoolSessionOwner {
         config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", SchoolPilotBuild.VERSION);
         grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
         config.put("badge", "true");
+        config.put("zipPicker", "true");
+        attachStudioZipPicker(view, attempt);
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
         view.setWebChromeClient(new WebChromeClient() {
@@ -170,6 +175,7 @@ final class SchoolSessionOwner {
                 return true;
             }
             @Override public void onPageStarted(WebView v, String address, android.graphics.Bitmap icon) {
+                if (generation == attempt && v == view) ++documentEpoch;
                 if (generation == attempt && v == view && (grant == null || !grant.allowsNavigation(address)))
                     ui.post(() -> { if (generation == attempt && v == view) close("unavailable"); });
             }
@@ -239,6 +245,73 @@ final class SchoolSessionOwner {
             activity.startActivity(intent);
         } catch (Exception failure) { notifyUnavailable("Could not open the browser. Try again."); }
     }
+    private boolean studioZipContext(WebView owner, long attempt, long epoch) {
+        return generation == attempt && documentEpoch == epoch && owner == view && active
+            && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl())
+            && (PREFIX + "student-playground.html").equals(Uri.parse(owner.getUrl()).getEncodedPath());
+    }
+
+    // Separate origin/main-frame transport; selecting a file cannot delay sign-out.
+    // Only the system document picker can supply the URI. No persistent URI grant.
+    private void attachStudioZipPicker(WebView owner, long attempt) {
+        WebViewCompat.addWebMessageListener(owner, "AdminervaStudioFileTransport", Collections.singleton(ORIGIN),
+            (sender, message, sourceOrigin, isMainFrame, reply) -> {
+                if (sender != owner || !isMainFrame || sourceOrigin == null
+                    || !"https".equals(sourceOrigin.getScheme()) || !"adminerva-org.github.io".equals(sourceOrigin.getHost())
+                    || (sourceOrigin.getPort() != -1 && sourceOrigin.getPort() != 443)) return;
+                String raw = message.getData();
+                if (raw == null || !raw.matches("pick:[0-9]{1,12}")) return;
+                String id = raw.substring(5);
+                final long epoch = documentEpoch;
+                if (!foreground || !studioZipContext(owner, attempt, epoch) || zipPending
+                    || !(activity instanceof MainActivity)) {
+                    replyZip(reply, id, "unavailable", null); return;
+                }
+                final long request = ++zipRequest;
+                zipPending = true;
+                boolean opened = ((MainActivity) activity).pickStudioZip(uri -> {
+                    if (request != zipRequest || generation != attempt) return;
+                    if (!studioZipContext(owner, attempt, epoch) || uri == null || !"content".equals(uri.getScheme())) {
+                        zipPending = false;
+                        if (studioZipContext(owner, attempt, epoch)) replyZip(reply, id, uri == null ? "canceled" : "unavailable", null);
+                        return;
+                    }
+                    fileReader.execute(() -> {
+                        String encoded = readZip(uri);
+                        ui.post(() -> {
+                            if (request != zipRequest || generation != attempt) return;
+                            zipPending = false;
+                            if (studioZipContext(owner, attempt, epoch))
+                                replyZip(reply, id, encoded == null ? "invalid" : "selected", encoded);
+                        });
+                    });
+                });
+                if (!opened) { zipPending = false; replyZip(reply, id, "unavailable", null); }
+            });
+    }
+    private String readZip(Uri uri) {
+        try (InputStream input = activity.getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            if (input == null) return null;
+            byte[] buffer = new byte[8192]; int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (count == 0 || bytes.size() + count > MAX_ZIP_BYTES) return null;
+                bytes.write(buffer, 0, count);
+            }
+            byte[] data = bytes.toByteArray();
+            if (data.length < 4 || data[0] != 80 || data[1] != 75
+                || !((data[2] == 3 && data[3] == 4) || (data[2] == 5 && data[3] == 6))) return null;
+            return android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP);
+        } catch (Exception failure) { return null; }
+    }
+    private static void replyZip(androidx.webkit.JavaScriptReplyProxy reply, String id, String state, String data) {
+        try {
+            JSONObject result = new JSONObject();
+            result.put("id", id); result.put("state", state);
+            if (data != null) result.put("base64", data);
+            reply.postMessage(result.toString());
+        } catch (Exception staleDocument) { /* Never log file contents or identifiers. */ }
+    }
     private static boolean isLogin(String address) {
         Uri u = Uri.parse(address);
         return "https".equals(u.getScheme()) && "adminerva-org.github.io".equals(u.getHost())
@@ -259,6 +332,7 @@ final class SchoolSessionOwner {
     void close(String state) { close(state, "session-ended"); }
     private void close(String state, String reason) {
         ++generation;
+        ++zipRequest; zipPending = false;
         MobileUnreadBadge.clear(activity);
         if (deadline != null) ui.removeCallbacks(deadline);
         deadline = null;
@@ -285,5 +359,5 @@ final class SchoolSessionOwner {
         }
         if (wasActive || locked) onEnded.accept(locked ? "cleanup-failed" : reason);
     }
-    void dispose() { disposed = true; close("unavailable"); network.shutdownNow(); }
+    void dispose() { disposed = true; close("unavailable"); network.shutdownNow(); fileReader.shutdownNow(); }
 }

@@ -52,7 +52,7 @@ test("cache keys preserve the released task UI while advancing Studio runtime be
   const shared=html.match(/css\/adminerva-ui\.css\?v=([^"]+)"/)?.[1];
   const workspace=html.match(/css\/playground-workspace\.css\?v=([^"]+)"/)?.[1];
   assert.ok(workspace&&(workspace==="20261204-library-controls-1"||workspace===shared),"workspace CSS must use the released library revision or current shared release key");
-  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-lifecycle-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-zip-1/);
   assert.match(ui,/No Exam Integrity observation or Companion monitoring is active/);
   assert.match(ui,/project-studio\.mjs\?v=20261207-native-lifecycle-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
@@ -330,4 +330,21 @@ test("historical personalized hand-in accepts an unbound existing project only f
  assert.match(source,/!legacyRouteAllowed\(assessment\)/);
  assert.match(source,/!legacyPersonalizedVariantMatches\(task,chosen\.student,/);
  assert.match(source,/!legacyPersonalizedVariantMatches\(assessment,student,/);
+});
+
+test("ZIP import captures its exact destination before file selection and denies stale identity, policy or context",()=>{
+ const start=ui.indexOf("  function captureZipImportScope(){"),end=ui.indexOf("  document.getElementById('importZipBtn')?.addEventListener",start);
+ assert.ok(start>=0&&end>start);
+ const fixture=new Function(
+ 'let uid="student",school={uid:"student",schoolId:"s1"},project={id:"p1"},assessment="a1",zipImportEpoch=0,guestMode=false,practiceMode=false,restricted=false; const auth={currentUser:{uid}};let projectStudio={getActiveProject:()=>project};const ownerUid=()=>uid,v4StudioBridgeState=()=>({school}),activeAssessmentId=()=>assessment,examRestrictionsActive=()=>restricted;\n'+ui.slice(start,end)+
+ '\nreturn {capture:captureZipImportScope,current:zipScopeCurrent,change(p){if("auth" in p)auth.currentUser={uid:p.auth};if("school" in p)school=p.school;if("project" in p)project=p.project;if("assessment" in p)assessment=p.assessment;if("epoch" in p)zipImportEpoch=p.epoch;if("restricted" in p)restricted=p.restricted;if("practice" in p)practiceMode=p.practice;}};');
+ for(const patch of [{auth:"other"},{school:{uid:"student",schoolId:"s2"}},{project:{id:"p2"}},{assessment:"a2"},{epoch:1},{restricted:true},{practice:true}]){
+  const f=fixture(),scope=f.capture();assert.equal(f.current(scope),true);
+  f.change(patch);assert.equal(f.current(scope),false);
+ }
+ assert.match(ui,/zipSelection=scope;zipInput.value=''/);
+ assert.match(ui,/if\(!zipScopeCurrent\(scope\)\|\|!confirm\(message\)\|\|!zipScopeCurrent\(scope\)\)return/);
+ assert.match(ui,/native.accountUid!==scope.uid/);
+ assert.match(ui,/manifestBytes>limits.maxProjectBytes/);
+ assert.match(projects,/if\(!canTransferCode\(\)\)throw Error\("Import is unavailable/);
 });

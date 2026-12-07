@@ -368,3 +368,24 @@ test("mobile school link handoff is deliberate, scoped to public repository URLs
   assert.match(source,/This link cannot open in the school app/);
  }
 });
+
+test("Android ZIP selection is origin-bound, single-flight, scoped to the current document and bounded",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.java"),wire=read("wire-native-pilot.mjs");
+ assert.match(wire,/new ActivityResultContracts.GetContent\(\)/);
+ assert.match(wire,/studioZipLauncher.launch\("application\/zip"\)/);
+ assert.match(wire,/SchoolPilotBuild.ENABLED \|\| studioZipResult != null/);
+ assert.match(owner,/addWebMessageListener\(owner, "AdminervaStudioFileTransport", Collections.singleton\(ORIGIN\)/);
+ assert.match(owner,/sender != owner \|\| !isMainFrame/);
+ assert.match(owner,/generation == attempt && documentEpoch == epoch && owner == view && active/);
+ assert.match(owner,/grant.isConfirmed\(\) && grant.allowsWorkspace\(owner.getUrl\(\)\)/);
+ assert.match(owner,/PREFIX \+ "student-playground.html"/);
+ assert.match(owner,/!foreground \|\| !studioZipContext/);
+ assert.match(owner,/request != zipRequest \|\| generation != attempt/);
+ assert.match(owner,/"content".equals\(uri.getScheme\(\)\)/);
+ assert.match(owner,/bytes.size\(\) \+ count > MAX_ZIP_BYTES/);
+ assert.match(owner,/MAX_ZIP_BYTES = 3000000/);
+ assert.match(owner,/data\[0\] != 80 \|\| data\[1\] != 75/);
+ assert.match(owner,/\+\+zipRequest; zipPending = false/);
+ assert.doesNotMatch(owner,/takePersistableUriPermission|READ_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|onShowFileChooser/);
+});
