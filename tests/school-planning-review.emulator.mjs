@@ -29,6 +29,10 @@ before(async()=>{
   [prefix+"memberships/admin-a"]:{schoolId,status:"active",roles:["school_admin"]},
   [prefix+"memberships/student-a"]:{schoolId,status:"active",roles:["student"]},
   ["schools/"+other+"/memberships/teacher-a"]:{schoolId:other,status:"active",roles:["teacher"]},
+  [prefix+"subjects/math"]:{schoolId,status:"active",name:"Math"},
+  [prefix+"subjects/science"]:{schoolId,status:"active",name:"Science"},
+  [prefix+"academic_years/year-a"]:{schoolId,status:"active",name:"Test year"},
+  [prefix+"terms/term-a"]:{schoolId,status:"active",yearId:"year-a",name:"Test term",endDate:"2099-12-31"},
   [prefix+"course_offerings/class-a"]:{schoolId,status:"active",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"},
   [prefix+"staff_assignments/"+assignmentId]:{schoolId,status:"active",teacherUid:"teacher-a",offeringId:"class-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"}
  };
@@ -62,12 +66,30 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  assert.equal((await call("teacher-a",{action:"save",kind:"lesson",title:"Math",clientKey:key,expectedRevision:1,content:updated})).revision,2);
  await assert.rejects(call("teacher-a",{action:"save",kind:"lesson",title:"Math",clientKey:key,expectedRevision:1,content}),{code:"failed-precondition"});
  assert.equal((await call("teacher-a",{action:"get_revision",resourceId:id,revision:1})).content.plan.sessions[0].objectives,"Original");
+ const scope={subjectId:"math",yearId:"year-a",termId:"term-a"};
+ const appoint={action:"set_coordinator_appointment",...scope,coordinatorUid:"teacher-b",expectedRevision:0};
+ await assert.rejects(call("teacher-b",appoint),{code:"permission-denied"});
+ await assert.rejects(call("platform-a",appoint),{code:"permission-denied"});
+ await assert.rejects(call("teacher-b",{action:"get_review",scope:"coordinator",reviewId}),{code:"permission-denied"});
+ const appointment=await call("admin-a",appoint);
+ assert.equal(appointment.revision,1);
+ await assert.rejects(call("admin-a",appoint),{code:"failed-precondition"});
+ assert.equal((await call("teacher-b",{action:"my_coordinator_appointments"})).appointments[0].appointmentId,appointment.appointmentId);
+ assert.equal((await call("teacher-b",{action:"list_reviews",scope:"coordinator",...scope})).reviews[0].reviewId,reviewId);
+ await assert.rejects(call("teacher-b",{action:"list_reviews",scope:"coordinator",...scope,subjectId:"science"}),{code:"permission-denied"});
+ await assert.rejects(call("teacher-b",{action:"decide_review",scope:"coordinator",reviewId,decision:"approved"}),{code:"invalid-argument"});
+ await assert.rejects(call("teacher-b",{action:"get",resourceId:id}),{code:"not-found"});
+ await call("teacher-b",{action:"decide_review",scope:"coordinator",reviewId,decision:"endorsed",feedback:"Aligned"});
+ await call("admin-a",{action:"end_coordinator_appointment",...scope,expectedRevision:1});
+ await assert.rejects(call("teacher-b",{action:"get_review",scope:"coordinator",reviewId}),{code:"permission-denied"});
  const frozen=await call("admin-a",{action:"get_review",reviewId,scope:"school"});
+ assert.equal(frozen.coordinatorDecision.feedback,"Aligned");
  assert.equal(frozen.content.plan.sessions[0].objectives,"Original");
  assert.equal((await call("admin-a",{action:"decide_review",reviewId,decision:"approved"})).status,"approved");
  await assert.rejects(call("admin-a",{action:"decide_review",reviewId,decision:"approved"}),{code:"failed-precondition"});
  await call("teacher-a",{action:"archive",resourceId:id,expectedRevision:2});
  assert.equal((await call("teacher-a",{action:"get_review",reviewId})).status,"approved");
+ assert.equal((await call("teacher-a",{action:"get_review",reviewId})).coordinatorDecision.feedback,"Aligned");
  assert.equal((await call("teacher-a",{action:"list_owned_lessons"})).resources[0].status,"archived");
  await call("teacher-a",{action:"restore",resourceId:id,expectedRevision:3});
  assert.equal((await call("teacher-a",{action:"get",resourceId:id})).revision,4);
