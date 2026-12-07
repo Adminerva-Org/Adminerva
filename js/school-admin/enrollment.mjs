@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
-import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,appendCandidatePage,registerWorkingRows} from "./register-working-report.mjs?v=20261207-1";
+import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
@@ -1417,13 +1417,27 @@ let historicalRosterRun=0,historicalRosterCursor=null,historicalRosterBusy=false
 function clearHistoricalRoster(){
   ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;historicalReport=null;
   get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;get("en-register-print-report").replaceChildren();
-  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";
+  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";get("en-saved-roster-review").hidden=true;get("en-saved-roster-results").replaceChildren();get("en-saved-roster-status").textContent="";
   get("en-historical-roster-more").hidden=true;get("en-historical-roster-load").disabled=false;
 }
 function refreshHistoricalRosterSections(){
   clearHistoricalRoster();
   const term=(catalog.terms||[]).find(row=>row.id===get("en-report-term").value);
   options(get("en-historical-roster-section"),term?(catalog.sections||[]).filter(row=>row.programId===term.programId):[],"Choose section");
+}
+function renderSavedRosterReview(report){
+  const panel=get("en-saved-roster-review"),host=get("en-saved-roster-results");
+  panel.hidden=false;host.replaceChildren();get("en-saved-roster-status").textContent=reverseReviewLabel(report);
+  for(const item of report.reverseReview?.items||[]){
+    const row=document.createElement("article");row.className="en-row";
+    const info=document.createElement("div"),name=document.createElement("strong"),detail=document.createElement("p");
+    name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");
+    detail.className="en-muted";detail.textContent="Saved attendance row without a selected-period registration candidate. Review the student's complete registration history.";
+    info.append(name,detail);
+    const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Student records";
+    link.href="school-student-records.html?"+new URLSearchParams({schoolId:report.scope.schoolId,personId:item.personId});
+    row.append(info,link);host.append(row);
+  }
 }
 async function loadHistoricalRoster(more=false){
   if(saving||historicalRosterBusy)return;
@@ -1437,12 +1451,17 @@ async function loadHistoricalRoster(more=false){
   historicalRosterBusy=true;get("en-historical-roster-load").disabled=true;get("en-historical-roster-more").disabled=true;get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;
   notice.textContent="Reviewing recorded candidates and official date evidence…";
   try{
-    const result=await perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null});
+    const [result,reverse]=await Promise.all([
+      perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null}),
+      more?Promise.resolve(null):perform("historical_saved_roster_review",scope).catch(()=>null)
+    ]);
     if(run!==historicalRosterRun)return;
     if(result.schoolId!==schoolId||Object.keys(scope).some(key=>result[key]!==scope[key])||result.officialRosterVerified!==false)
       throw Error("Historical roster review scope could not be verified.");
     const reportScope={schoolId,...scope};
     historicalReport=appendCandidatePage(more?historicalReport:null,result,reportScope);
+    if(reverse&&reverse.attendanceRevision===result.attendanceComparison?.revision){try{historicalReport=attachReverseReview(historicalReport,reverse);}catch{/* Keep the forward report, without unverified reverse detail. */}}
+    renderSavedRosterReview(historicalReport);
     if(!more)host.replaceChildren();
     for(const item of result.items||[]){
       const row=document.createElement("article");row.className="en-row";
@@ -1455,6 +1474,9 @@ async function loadHistoricalRoster(more=false){
       detail.textContent=preparationLabel(preparation);
       const attendance=document.createElement("p");attendance.className="en-muted";attendance.textContent=attendanceComparisonLabel(item.attendanceComparison);info.append(attendance);
       info.append(detail);
+      const movement=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Learner movement evidence";summary.className="font-bold text-sm";movement.append(summary);
+      for(const text of movementLabels(item.movement)){const line=document.createElement("p");line.className="en-muted";line.textContent=text;movement.append(line);}
+      info.append(movement);
       const records=document.createElement("a");records.className="en-btn secondary";records.textContent="Student records";
       records.href="school-student-records.html?"+new URLSearchParams({schoolId,personId:item.personId});
       const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";actions.append(link,records);
@@ -1485,7 +1507,7 @@ function currentWorkingRegisterRows(){
 get("en-historical-roster-xlsx").addEventListener("click",()=>{
   try{
     const rows=currentWorkingRegisterRows();if(!rows)return;
-    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,26]});
+    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,72,26]});
   }catch(error){get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}
 });
 get("en-historical-roster-print").addEventListener("click",()=>{

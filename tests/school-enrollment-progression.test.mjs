@@ -378,3 +378,101 @@ test("working register export contains scope and coverage warnings, rejects chan
   assert.match(zipText,/t="inlineStr"/);assert.match(zipText,/=1\+1/);assert.doesNotMatch(zipText,/<f>/);
   assert.equal(zipText.includes("PRIVATE-"),false);
 });
+
+
+test("movement review distinguishes recorded event time from attested enrollment boundaries and restoration gaps",()=>{
+  const {registrationMovementReview}=require("../functions/school-enrollment.js");
+  const registrations=[record("a",{revision:3})],events=[event("a","student_registered_and_enrolled",100),event("a","student_registration_ended",200,{endReasonType:"withdrawal"}),event("a","student_registration_restored",300)];
+  const history={complete:true,registrations,events,placementReview:recordedPlacementReview(registrations,events)};
+  const unverified=registrationMovementReview(history,null,"a","2026-06-15");
+  assert.equal(unverified.state,"effective_dates_required");
+  assert.deepEqual(unverified.events.map(row=>row.type),["registration_opened","withdrawal","registration_restored"]);
+  assert.ok(unverified.events.every(row=>row.enrollmentDate===null));
+  const review={current:true,records:[{registrationId:"a",revision:3,prior:{intervals:[{firstDate:"2026-06-01",lastDate:"2026-06-30"},{firstDate:"2026-07-05",lastDate:null}]}}]};
+  const verified=registrationMovementReview(history,review,"a","2026-06-30");
+  assert.equal(verified.state,"verified_enrollment_boundaries");assert.equal(verified.events.length,2);
+  assert.equal(verified.events[1].enrollmentDate,"2026-06-30");assert.equal(verified.events[1].dateBasis,"last_enrolled_day");
+  assert.equal(registrationMovementReview(history,review,"a","2026-07-05").events.at(-1).type,"registration_restored");
+  assert.equal(registrationMovementReview({...history,complete:false},review,"a","2026-07-05").state,"review_required");
+});
+test("movement review verifies reciprocal section replacement and progression links, never guesses transfer-in",()=>{
+  const {registrationMovementReview}=require("../functions/school-enrollment.js");
+  const registrations=[record("a",{revision:2,status:"ended",endReasonType:"section_change",replacedByRegistrationId:"b"}),record("b",{sectionId:"new",createdAt:200,revision:2,status:"ended",previousRegistrationId:"a",progressedToRegistrationId:"c",endReasonType:"progression",progressionType:"promotion"}),record("c",{yearId:"next",termId:"next-term",sectionId:"next-section",createdAt:300,previousRegistrationId:"b"})];
+  const events=[event("a","student_registered_and_enrolled",100),event("b","student_registration_section_changed",200,{previousRegistrationId:"a",fromSectionId:"section",toSectionId:"new"}),event("b","student_registration_progressed",300,{progressionType:"promotion",targetRegistrationId:"c",fromYearId:"year",fromTermId:"term",fromProgramId:"program",fromSectionId:"new",toYearId:"next",toTermId:"next-term",toProgramId:"program",toSectionId:"next-section"})];
+  const history={complete:true,registrations,events,placementReview:recordedPlacementReview(registrations,events)};
+  assert.deepEqual(registrationMovementReview(history,null,"a","2026-06-30").events.map(row=>row.type),["registration_opened","section_change_out"]);
+  assert.deepEqual(registrationMovementReview(history,null,"b","2026-06-30").events.map(row=>row.type),["section_change_in","promotion_out"]);
+  assert.deepEqual(registrationMovementReview(history,null,"c","2026-06-30").events.map(row=>row.type),["promotion_in"]);
+  const conflict={...history,registrations:registrations.map(row=>row.registrationId==="b"?{...row,previousRegistrationId:"wrong"}:row)};
+  assert.equal(registrationMovementReview(conflict,null,"a","2026-06-30").state,"review_required");
+});
+test("historical candidate callable exposes only movement classification and enrollment boundary",async()=>{
+  const h=placementServiceFixture(),scope={sectionId:"section",date:"2020-06-05"};
+  const initial=await h.call("historical_section_roster_review",scope);
+  assert.equal(initial.items[0].movement.state,"effective_dates_required");
+  assert.equal(initial.items[0].movement.events[0].type,"registration_opened");
+  const preview=await h.call("preview_effective_placement_dates");
+  await h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Private evidence reference",reason:"Private attestation reason",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]});
+  const verified=await h.call("historical_section_roster_review",scope);
+  assert.equal(verified.items[0].movement.state,"verified_enrollment_boundaries");
+  assert.equal(verified.items[0].movement.events[0].enrollmentDate,"2020-06-05");
+  assert.equal(JSON.stringify(verified).includes("Private evidence reference"),false);
+  assert.equal(JSON.stringify(verified).includes("Private attestation reason"),false);
+});
+test("movement working copy uses allowlisted event labels and does not imply official transfer dates",async()=>{
+  const {movementLabels}=await import("../js/school-admin/register-working-report.mjs");
+  const labels=movementLabels({state:"verified_enrollment_boundaries",complete:true,events:[{type:"transfer_out",dateBasis:"last_enrolled_day",enrollmentDate:"2026-06-30",recordedAt:200,reason:"Private transfer reason"}]});
+  assert.match(labels[0],/Transfer out · Last enrolled day: 2026-06-30/);
+  assert.equal(JSON.stringify(labels).includes("Private transfer reason"),false);
+  assert.match(movementLabels({state:"effective_dates_required",events:[{type:"registration_opened",recordedAt:100}]})[0],/unverified/);
+});
+
+
+test("reverse saved roster review distinguishes missing selected-period candidates from unresolved identity, without marks or cross-school data",async()=>{
+  const h=placementServiceFixture(),scope={sectionId:"section",date:"2020-06-05"};
+  const path=h.root+"attendance_days/"+createHash("sha256").update(JSON.stringify(["year","section",scope.date])).digest("hex");
+  assert.equal((await h.call("historical_saved_roster_review",scope)).state,"not_saved");
+  const day={schoolId:"review-school",yearId:"year",sectionId:"section",date:scope.date,status:"active",dayType:"instruction",revision:3,entries:{learner:{status:"present"},savedOnly:{status:"absent",note:"Private note"},foreign:{status:"late"},missing:{status:"excused"}}};
+  h.rows.set(path,day);
+  h.rows.set(h.root+"people/savedOnly",{schoolId:"review-school",kind:"student",displayName:"Saved learner",studentNumber:"002"});
+  h.rows.set(h.root+"people/foreign",{schoolId:"other-school",kind:"student",displayName:"Foreign private identity"});
+  let result=await h.call("historical_saved_roster_review",scope);
+  assert.equal(result.state,"reviewed");assert.equal(result.savedRowCount,4);assert.equal(result.matchedSavedCount,1);assert.equal(result.unmatchedSavedCount,3);
+  assert.equal(result.unresolvedIdentityCount,2);assert.equal(result.omittedDetailCount,0);assert.equal(result.items.length,1);
+  assert.equal(result.items[0].personId,"savedOnly");assert.equal(result.attendanceDenominatorAvailable,false);
+  for(const value of ["Foreign private identity",'"foreign"','"missing"',"Private note",'"absent"','"present"'])assert.equal(JSON.stringify(result).includes(value),false);
+  h.rows.set(h.root+"student_registrations/otherPeriod",{...h.rows.get(h.root+"student_registrations/"+h.registrationId),personId:"savedOnly",termId:"different"});
+  result=await h.call("historical_saved_roster_review",scope);
+  assert.equal(result.unmatchedSavedCount,3);
+  h.rows.set(h.root+"student_registrations/conflict",{...h.rows.get(h.root+"student_registrations/"+h.registrationId),schoolId:"other-school"});
+  result=await h.call("historical_saved_roster_review",scope);
+  assert.equal(result.state,"candidate_conflict");assert.equal(result.unmatchedSavedCount,null);assert.deepEqual(result.items,[]);
+  await assert.rejects(h.call("historical_saved_roster_review",scope,"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("historical_saved_roster_review",scope,"platform"),e=>e.code==="permission-denied");
+});
+test("reverse scan fails closed at registration cap and detects invalid day ownership",async()=>{
+  const h=placementServiceFixture(),scope={sectionId:"section",date:"2020-06-05"};
+  const path=h.root+"attendance_days/"+createHash("sha256").update(JSON.stringify(["year","section",scope.date])).digest("hex");
+  const day={schoolId:"review-school",yearId:"year",sectionId:"section",date:scope.date,status:"active",dayType:"instruction",revision:1,entries:{learner:{status:"present"}}};
+  h.rows.set(path,day);
+  for(let i=0;i<500;i++)h.rows.set(h.root+"student_registrations/extra"+i,{...h.rows.get(h.root+"student_registrations/"+h.registrationId)});
+  let result=await h.call("historical_saved_roster_review",scope);
+  assert.equal(result.state,"candidate_limit");assert.equal(result.candidateScanComplete,false);assert.equal(result.unmatchedSavedCount,null);
+  h.rows.set(path,{...day,schoolId:"other-school"});
+  result=await h.call("historical_saved_roster_review",scope);
+  assert.equal(result.state,"unavailable");assert.equal(result.savedRowCount,null);
+});
+test("reverse working report preserves selected-period limitation and rejects changed scope or invalid counts",async()=>{
+  const {appendCandidatePage,attachReverseReview,registerWorkingRows}=await import("../js/school-admin/register-working-report.mjs");
+  const scope={schoolId:"school",yearId:"year",termId:"term",sectionId:"section",date:"2020-06-05"};
+  const page={...scope,officialRosterVerified:false,attendanceDenominatorAvailable:false,asOf:1591315200000,invalidRecords:0,nextCursor:"r1",attendanceComparison:{revision:3},items:[]};
+  const report=appendCandidatePage(null,page,scope);
+  const reverse={...scope,state:"reviewed",officialRosterVerified:false,attendanceDenominatorAvailable:false,asOf:1591315200000,candidateScanComplete:true,attendanceRevision:3,savedRowCount:2,candidateRecordCount:1,matchedSavedCount:1,unmatchedSavedCount:1,unresolvedIdentityCount:0,omittedDetailCount:0,items:[{personId:"p2",displayName:"Saved only",studentNumber:"002",state:"saved_row_without_selected_period_candidate",note:"PRIVATE-NOTE"}]};
+  const joined=attachReverseReview(report,reverse),rows=registerWorkingRows(joined);
+  assert.match(rows[6][1],/Candidate presence is not enrollment eligibility/);
+  assert.equal(rows.at(-1)[2],"Saved row only");assert.match(rows.at(-1)[3],/eligibility unresolved/);
+  assert.equal(JSON.stringify(rows).includes("PRIVATE-NOTE"),false);
+  assert.throws(()=>attachReverseReview(report,{...reverse,schoolId:"other"}),/scope/);
+  assert.throws(()=>attachReverseReview(report,{...reverse,unmatchedSavedCount:2}),/coverage/);
+  assert.equal(appendCandidatePage(joined,{...page,nextCursor:null,attendanceComparison:{revision:4}},scope).reverseReview,null);
+});
