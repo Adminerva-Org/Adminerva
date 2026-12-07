@@ -1,3 +1,5 @@
+import {planningStore,schoolPlanningLease,schoolPlanningCall,assertSchoolPlanningLease,canonicalLessonKey,schoolLessonEnvelope,decodeSchoolLesson,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-1";
+import {renderSchoolLessonLibrary} from "./school-lesson-library.mjs?v=20261207-1";
 import {ownedDoc,ownedCollection,lessonStorage,workspaceUid,assertWorkspaceAccount,workspaceOnReady,requireStaffWorkspace} from "./workspace-session.mjs?v=1.3.0";
 import {captureLessonSettings} from "./lesson-settings.mjs?v=1.3.0";
 import {resolveReferenceLibrary,assertReferenceOwner,referenceFolders,referenceFolder,normalizeReferenceFolder,cacheReferenceFolders} from "./reference-library.mjs?v=1.3.4";
@@ -94,8 +96,17 @@ window.initFirebase = function () {
   }
 };
 workspaceOnReady(async()=>{
-  const parameters=new URLSearchParams(location.search),legacyId=parameters.get("legacyPlan"),
+  const parameters=new URLSearchParams(location.search),canonicalId=parameters.get("schoolLesson"),legacyId=parameters.get("legacyPlan"),
     savedPlanId=parameters.get("savedPlan"),requestedOfferingId=parameters.get("offeringId")||"";
+  if(canonicalId){
+    try{
+      const lease=await schoolPlanningLease();
+      if(parameters.get("schoolId")!==lease.schoolId)throw Error("Select the school in this lesson link.");
+      const resource=await schoolPlanningCall(lease,"get",{resourceId:canonicalId});
+      window.loadSpecificPlan(decodeSchoolLesson(resource,lease.schoolId));
+    }catch(error){alert("Could not open school lesson: "+error.message);}
+    return;
+  }
   if(savedPlanId){
     try{
       if(savedPlanId.includes("/")||savedPlanId.length>180)throw Error("This saved-plan link has an invalid record ID.");
@@ -225,6 +236,12 @@ window.fetchPreviousPlan = async function (
   const prevWeekStr = `Week ${currentWeekNum - 1}`;
   // New school-year key first, then a compatible legacy key.
   const options={grade,subject,term:academicTerm,week:prevWeekStr,schoolYear};
+  const store=await planningStore();
+  if(store.mode==="school"){
+    const lease=await schoolPlanningLease(),clientKey=canonicalLessonKey({school_year:schoolYear,grade_level:grade,subject_title:subject,academic_term:academicTerm,course_week:prevWeekStr});
+    const result=await schoolPlanningCall(lease,"get_owned_lesson_by_key",{clientKey});
+    return result.resource?.status==="active"?decodeSchoolLesson(result.resource,lease.schoolId):null;
+  }
   for(const id of [personalPlanId(options)]){
     try{
       const result=await getDoc(ownedDoc(db,"lesson_plans",id));
@@ -241,8 +258,8 @@ window.saveLessonPlan = async function () {
   try{return await saveLessonPlanSnapshot();}finally{lessonSaveBusy=false;}
 };
 async function saveLessonPlanSnapshot(){
-  let ownerUid;
-  try{ownerUid=await requireStaffWorkspace();}catch(error){alert(error.message);return false;}
+  let ownerUid,store,lease;
+  try{store=await planningStore();ownerUid=store.mode==="school"?store.uid:await requireStaffWorkspace();if(store.mode==="school")lease=await schoolPlanningLease();}catch(error){alert(error.message);return false;}
   if (typeof window.syncOutputToData === "function") {
     window.syncOutputToData();
   }
@@ -278,7 +295,7 @@ async function saveLessonPlanSnapshot(){
     safeDocId = personalPlanId({
       grade, subject, term: academicTerm, week: courseWeek, schoolYear
     });
-    if(window.loadedPersonalPlan?.id&&window.loadedPersonalIdentity===JSON.stringify([schoolYear,grade,subject,academicTerm,courseWeek]))safeDocId=window.loadedPersonalPlan.id;
+    if(store.mode==="legacy"&&window.loadedPersonalPlan?.id&&!window.loadedPersonalPlan.schoolId&&window.loadedPersonalIdentity===JSON.stringify([schoolYear,grade,subject,academicTerm,courseWeek]))safeDocId=window.loadedPersonalPlan.id;
   } catch (error) {
     alert("Cannot save lesson plan: " + error.message);
     return false;
@@ -326,6 +343,27 @@ async function saveLessonPlanSnapshot(){
 
     // Capture the draft before the timetable request yields, so later edits cannot alter this save.
     const snapshot=JSON.parse(JSON.stringify(planData));
+    if(store.mode==="school"){
+      assertSchoolPlanningLease(lease);
+      if(snapshot.school_id&&snapshot.school_id!==lease.schoolId)throw Error("This lesson is associated with another school.");
+      if(window.plannerDraftSchoolId&&window.plannerDraftSchoolId!==lease.schoolId)throw Error("Return to the school that owns this draft.");
+      // Use captured lesson context; do not import an unscoped legacy timetable while saving.
+      snapshot.school_year=schoolYear;snapshot.schedule=window.currentSavedSchedule||"";
+      const identity=JSON.stringify([schoolYear,grade,subject,academicTerm,courseWeek]);
+      const same=planIdentity?.schoolId===lease.schoolId&&window.loadedPersonalIdentity===identity;
+      const clientKey=same?planIdentity.clientKey:canonicalLessonKey(snapshot);
+      const content=schoolLessonEnvelope(snapshot,lease.schoolId);
+      const title=[grade,subject,courseWeek].join(" · ").slice(0,180);
+      const result=await schoolPlanningCall(lease,"save",{kind:"lesson",title,clientKey,expectedRevision:same?planIdentity.version:0,content});
+      if(window.loadedPersonalPlan===planIdentity&&window.currentPlan===planSessions){
+        window.loadedPersonalPlan={id:result.resourceId,version:result.revision,schoolId:lease.schoolId,clientKey};
+        window.loadedPersonalIdentity=identity;window.plannerCanonicalRequested=true;window.plannerDraftSchoolId=lease.schoolId;
+        window.currentLessonSettings=snapshot.document_settings;window.currentSavedSchedule=snapshot.schedule;
+      }
+      alert(result.unchanged?"No changes since the last school save.":"Private school lesson saved · revision "+result.revision+".");
+      document.dispatchEvent(new CustomEvent("adminerva:lesson-saved",{detail:{id:result.resourceId,action:result.unchanged?"unchanged":"saved",draftRevision}}));
+      void refreshPlanningMode();return true;
+    }
     snapshot.schedule=await window.fetchScheduleForLesson(schoolYear, academicTerm, grade, subject, dateRange);
     assertWorkspaceAccount(ownerUid);
     const currentRef=ownedDoc(db,"lesson_plans",safeDocId);
@@ -455,6 +493,14 @@ window.openLoadPlanModal = async function () {
   }
 
   try {
+    const store=await planningStore();
+    if(serial!==savedPlanSerial)return;
+    if(store.mode==="school"){
+      const lease=await schoolPlanningLease();
+      if(serial!==savedPlanSerial)return;
+      await renderSchoolLessonLibrary({lease,container,summary,isCurrent:()=>serial===savedPlanSerial&&!modal.classList.contains("hidden")});
+      return;
+    }
     const viewerUid=await requireStaffWorkspace(),ownerUid=await preparePlanOwners(viewerUid),foreign=ownerUid!==viewerUid;
     if(originalTeacherSignedIn(viewerUid))await recoverOwnLegacyLessons(viewerUid);
     assertWorkspaceAccount(viewerUid);if(serial!==savedPlanSerial)return;
