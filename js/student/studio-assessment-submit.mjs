@@ -150,6 +150,22 @@ if(button){
     for(const row of rows)choices.set("v4:"+row.task.taskId,row);
     return true;
   }
+  // Ordinary historical tasks may accept an existing personal project from the
+  // exact assessment launch, but only with a verified matching assigned variant.
+  // Never treat a URL as a practical-exam binding or override another assignment.
+  function legacyPersonalizedRouteAllowed(assessment,binding,routeId){
+    const linked=String(binding?.assessmentId||"");
+    if(linked)return linked===assessment.id&&binding?.assessmentOrigin!=="school";
+    return assessment.practicalExam!==true&&assessment.manualOpenRequired!==true&&
+      binding?.assessmentOrigin!=="school"&&routeId===assessment.id;
+  }
+  function legacyPersonalizedVariantMatches(assessment,student,variant){
+    return variant?.canonicalV4!==true&&variant?.assessmentId===assessment.id&&
+      variant?.studentId===student.id&&typeof variant?.variantId==="string"&&
+      variant.variantId.length>0&&Number.isInteger(variant.attempt)&&variant.attempt>0;
+  }
+  const legacyRouteAllowed=assessment=>legacyPersonalizedRouteAllowed(assessment,
+    activeBinding()?.assessment,new URL(location.href).searchParams.get("assessment"));
   function legacyAllowed(choice,variant=window.adminervaStudioAssessmentVariant){
     if(!choice?.status||choice.status.error)return {allowed:false,reason:"Submission status is unavailable. Check status again."};
     const {assessment,student,status}=choice;
@@ -311,20 +327,25 @@ if(button){
     if(typeField)typeField.textContent=type;
     if(classField)classField.textContent=String(chosen.student.section||"Assigned class");
     if(dueField)dueField.textContent=deadline;
-    if(task?.practicalExam&&linkedAssessmentId()!==task.id){
+    if((task?.practicalExam===true||task?.manualOpenRequired===true)&&linkedAssessmentId()!==task.id){
       confirmButton.disabled=true;
       notice("To start a practical exam, open the assignment in My Assessments, then choose Open Adminerva Studio. Exam restrictions must begin before you work.");
       return;
     }
-    if(task?.personalizedTask?.enabled===true&&linkedAssessmentId()!==task.id){
+    if(task?.personalizedTask?.enabled===true&&!legacyRouteAllowed(task)){
       confirmButton.disabled=true;
       notice("This assessment has a personalized task. Open it from My Assessments so Adminerva can issue your unique version before you submit.");
       return;
     }
     if(task?.personalizedTask?.enabled===true&&
-      window.adminervaStudioAssessmentVariant?.assessmentId!==task.id){
+      !legacyPersonalizedVariantMatches(task,chosen.student,window.adminervaStudioAssessmentVariant)){
       confirmButton.disabled=true;
-      notice(window.adminervaStudioAssessmentContext?.status==="unavailable"?"Your personalized task could not load. Open the Task panel and retry.":"Your personalized task is loading. Check the Task panel.");
+      const variant=window.adminervaStudioAssessmentVariant;
+      notice(variant?.assessmentId===task.id&&variant?.studentId!==chosen.student.id
+        ?"Choose the class associated with your assigned personalized task."
+        :window.adminervaStudioAssessmentContext?.status==="unavailable"
+          ?"Your personalized task could not load. Save your work, then reopen this assessment and retry."
+          :"Verifying your existing personalized task. Your project remains unchanged.");
       return;
     }
     // Submission choices are not authoritative for the editor exam policy.
@@ -411,12 +432,12 @@ if(button){
     const owner=captured.project?.assessment;
     if(owner?.assessmentId&&owner.assessmentId!==assessment.id)
       throw Error("This Studio project belongs to another assessment. Open the assigned project from My Assessments.");
-    if(assessment.practicalExam&&linkedAssessmentId()!==assessment.id)
+    if((assessment.practicalExam===true||assessment.manualOpenRequired===true)&&linkedAssessmentId()!==assessment.id)
       throw Error("Open this practical exam from My Assessments before working on it.");
-    if(assessment.personalizedTask?.enabled===true&&linkedAssessmentId()!==assessment.id)
+    if(assessment.personalizedTask?.enabled===true&&!legacyRouteAllowed(assessment))
       throw Error("Open this personalized task from My Assessments before submitting.");
     if(assessment.personalizedTask?.enabled===true&&
-      window.adminervaStudioAssessmentVariant?.assessmentId!==assessment.id)
+      !legacyPersonalizedVariantMatches(assessment,student,window.adminervaStudioAssessmentVariant))
       throw Error("Your personalized task is still loading. Wait for the task panel before submitting.");
     const eligibility=studioSubmissionAllowed(assessment,student.section);
     if(!eligibility.allowed)throw Error(eligibility.reason);
