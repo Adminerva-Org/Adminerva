@@ -430,7 +430,7 @@ test("SF2 draft exports only verified present as blank and leaves official denom
  const day=(i,status)=>({date:dates[i],dayType:"instruction",students:[{...student,status}]});
  const month={month:"2026-12",dates,days:[day(0,"present"),day(1,"absent"),day(2,"excused"),day(3,"late")],calendar:{[dates[5]]:"holiday"},expectations:Object.fromEntries(dates.map((date,i)=>[date,i===5?"closed":"expected"]))};
  const rows=draft(month,{yearName:"Year",sectionName:"Section",students:[student,{personId:"new",name:"New learner",studentNumber:"002"}]},dates[5]);
- assert.deepEqual(rows.find(row=>row[1]==="Learner").slice(3,10),["","X","E","T","·","—","Upcoming"]);
+ assert.deepEqual(rows.find(row=>Number.isInteger(row[0])&&row[1]==="Learner").slice(3,10),["","X","E","T","·","—","Upcoming"]);
  assert.deepEqual(rows.find(row=>row[1]==="New learner").slice(3,7),["N/A","N/A","N/A","N/A"]);
  assert.equal(rows.find(row=>row[1]==="Average daily attendance")[2],"Not verified");
  assert.equal(rows.find(row=>row[1]==="Adviser / school head certification")[2],"Not certified");
