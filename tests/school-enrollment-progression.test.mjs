@@ -214,6 +214,7 @@ function placementServiceFixture(){
     [root+"configuration/profile"]:{schoolId:"review-school",timezone:"Asia/Manila"},
     [root+"academic_years/year"]:{schoolId:"review-school",startDate:"2020-06-01",endDate:"2021-03-31"},
     [root+"terms/term"]:{schoolId:"review-school",yearId:"year",programId:"program",startDate:"2020-06-01",endDate:"2021-03-31"},
+    [root+"sections/section"]:{schoolId:"review-school",programId:"program",name:"Section A"},
     [root+"people/"+personId]:{schoolId:"review-school",kind:"student",displayName:"Fixture student"},
     [root+"student_registrations/"+registrationId]:{schoolId:"review-school",personId,...placement,status:"active",revision:1,createdAt:100},
     [root+"directory_audit/registered"]:{schoolId:"review-school",personId,registrationId,...placement,action:"student_registered_and_enrolled",createdAt:100}
@@ -221,11 +222,12 @@ function placementServiceFixture(){
   let sequence=0,beforeTransaction=null;
   const snapshot=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
   const doc=path=>({path,id:path.split("/").at(-1),get:async()=>snapshot(path)});
-  const collection=(path,filters=[],cap=Infinity)=>({
+  const collection=(path,filters=[],cap=Infinity,cursor=null)=>({
     doc:(id)=>doc(path+"/"+(id||"audit-"+(++sequence))),
-    where:(field,op,value)=>collection(path,[...filters,[field,value]],cap),
-    limit:n=>collection(path,filters,n),
-    get:async()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&!k.slice(path.length+1).includes("/")&&filters.every(([field,value])=>rows.get(k)[field]===value)).slice(0,cap).map(snapshot);return {docs,size:docs.length};}
+    where:(field,op,value)=>collection(path,[...filters,[field,value]],cap,cursor),
+    limit:n=>collection(path,filters,n,cursor),
+    orderBy:()=>collection(path,filters,cap,cursor),startAfter:id=>collection(path,filters,cap,id),
+    get:async()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&!k.slice(path.length+1).includes("/")&&filters.every(([field,value])=>rows.get(k)[field]===value)).sort().filter(k=>!cursor||k.split("/").at(-1)>cursor).slice(0,cap).map(snapshot);return {docs,size:docs.length};}
   });
   const db={doc,collection,runTransaction:async fn=>{
     if(beforeTransaction){beforeTransaction();beforeTransaction=null;}
@@ -261,4 +263,36 @@ test("official date callable denies teacher, platform override, other school and
   h.onTransaction(()=>h.rows.set(h.root+"memberships/registrar",{schoolId:"review-school",status:"suspended",roles:["registrar"]}));
   await assert.rejects(h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Official register",reason:"Verified official register",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]}),e=>e.code==="permission-denied");
   assert.equal(h.rows.get(h.root+"student_registrations/"+h.registrationId).effectiveDateReview,undefined);
+});
+
+
+test("historical candidate review never treats missing or stale date evidence as non-enrollment",async()=>{
+  const h=placementServiceFixture(),scope={sectionId:"section",date:"2020-06-04"};
+  let result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].state,"review_required");
+  assert.equal(result.officialRosterVerified,false);assert.equal(result.attendanceDenominatorAvailable,false);
+  const preview=await h.call("preview_effective_placement_dates");
+  const receipt=await h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Official register",reason:"Verified register",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].state,"not_enrolled_on_date");
+  result=await h.call("historical_section_roster_review",{...scope,date:"2020-06-05"});
+  assert.equal(result.items[0].state,"eligible");assert.equal(result.items[0].reviewId,receipt.reviewId);
+  result=await h.call("historical_section_roster_review",{...scope,date:"2021-03-31"});
+  assert.equal(result.items[0].state,"eligible");
+  const auditPath=h.root+"directory_audit/"+receipt.reviewId;
+  h.rows.set(auditPath,{...h.rows.get(auditPath),changes:[]});
+  result=await h.call("historical_section_roster_review",{...scope,date:"2020-06-05"});
+  assert.equal(result.items[0].state,"review_required");
+  await assert.rejects(h.call("historical_section_roster_review",scope,"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("historical_section_roster_review",scope,"platform"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("historical_section_roster_review",{...scope,date:"2021-04-01"}),e=>e.code==="invalid-argument");
+});
+test("historical placement date resolver keeps restored gaps and inclusive endpoints distinct",()=>{
+  const {resolveEffectivePlacementOnDate}=require("../functions/school-enrollment.js");
+  const review={current:true,startDate:"2020-06-01",endDate:"2021-03-31",today:"2021-03-31",records:[{registrationId:"r",revision:3,prior:{reviewId:"review",lifecycleRevision:3,intervals:[{firstDate:"2020-06-05",lastDate:"2020-07-01"},{firstDate:"2020-08-01",lastDate:null}]}}]};
+  assert.equal(resolveEffectivePlacementOnDate(review,"2020-07-01","r").state,"eligible");
+  assert.equal(resolveEffectivePlacementOnDate(review,"2020-07-02","r").state,"not_enrolled_on_date");
+  assert.equal(resolveEffectivePlacementOnDate(review,"2020-08-01","r").state,"eligible");
+  assert.equal(resolveEffectivePlacementOnDate({...review,current:false},"2020-08-01","r").state,"review_required");
+  assert.equal(resolveEffectivePlacementOnDate(review,"2020-08-01","unknown").state,"review_required");
 });
