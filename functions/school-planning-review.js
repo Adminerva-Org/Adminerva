@@ -4,6 +4,7 @@ const {createHash}=require("node:crypto");
 const {FieldPath}=require("firebase-admin/firestore");
 const {TenantAccessError,getSchoolContext}=require("./tenant-access.js");
 const {scopeKey,authorizeCoordinator}=require("./school-planning-coordinators.js");
+const {verifyLessonAlignment}=require("./school-curriculum-alignment.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const ACTIONS=new Set(["submit_review","list_reviews","get_review","decide_review"]);
 function requireReviewRole(school,member,schoolId,role){
@@ -111,10 +112,11 @@ async function handlePlanningReview({db,request,FieldValue}){
    const data=resource.data(),course=offering.data();
    validateSubmission(data,course,assignments.exists?[assignments.data()]:[],ctx,offeringId,revision);
    validateLessonContext(data,course,ctx,offeringId);
+   const curriculumAlignment=await verifyLessonAlignment({db,tx,ctx,content:data.content});
    const now=FieldValue.serverTimestamp();
    tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,ownerName:String(member.displayName||ctx.uid).slice(0,180),resourceId,revision,offeringId,
     subjectId:course.subjectId,yearId:course.yearId,termId:course.termId,sectionId:course.sectionId||null,reviewScopeKey:scopeKey(course),
-    title:data.title,lessonSummary:{subject:String(data.content.plan.subject_title||"").slice(0,180),year:String(data.content.plan.school_year||"").slice(0,80),term:String(data.content.plan.academic_term||"").slice(0,120),week:String(data.content.plan.course_week||"").slice(0,80)},content:data.content,status:"submitted",submittedAt:now});
+    title:data.title,curriculumAlignment,lessonSummary:{subject:String(data.content.plan.subject_title||"").slice(0,180),year:String(data.content.plan.school_year||"").slice(0,80),term:String(data.content.plan.academic_term||"").slice(0,120),week:String(data.content.plan.course_week||"").slice(0,80)},content:data.content,status:"submitted",submittedAt:now});
    tx.create(audit.doc(),{schoolId:ctx.schoolId,resourceId,reviewId:id,revision,
     actorUid:ctx.uid,action:"lesson_review_submitted",createdAt:now});
    return {reviewId:id,status:"submitted",alreadySubmitted:false};
