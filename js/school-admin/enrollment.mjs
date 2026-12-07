@@ -425,7 +425,7 @@ async function openHistoryDateEditor(item,record){
       const entries=controls.map(row=>({registrationId:row.registrationId,intervals:row.intervals.map(i=>({firstDate:i.first.value,lastDate:i.last?i.last.value:null}))}));
       if(!confirm("Attest these dates for every reviewed placement in this academic period? Prior evidence will be retained."))return;
       void (async()=>{
-        historyDateSaving=true;save.disabled=true;cancel.disabled=true;message.textContent="Saving reviewed official dates…";
+        historyDateSaving=true;clearHistoricalRoster();save.disabled=true;cancel.disabled=true;message.textContent="Saving reviewed official dates…";
         for(const control of form.querySelectorAll("input"))control.disabled=true;
         try{
           const result=await perform("save_effective_placement_dates",{...payload,token:review.token,entries,evidenceReference:reference.input.value.trim(),reason:reason.input.value.trim()});
@@ -1474,7 +1474,7 @@ get("en-historical-roster-more").addEventListener("click",()=>void loadHistorica
 get("en-historical-roster-section").addEventListener("change",clearHistoricalRoster);
 get("en-historical-roster-date").addEventListener("change",clearHistoricalRoster);
 function currentWorkingRegisterRows(){
-  if(saving||historicalRosterBusy||!historicalReport)return null;
+  if(saving||historyDateSaving||historicalRosterBusy||!historicalReport)return null;
   const scope=historicalReport.scope,current=picker.scope.current;
   if(current?.schoolId!==scope.schoolId||current.platformOverride===true||!current.roles.some(role=>["school_admin","registrar"].includes(role)))return null;
   const selection={yearId:get("en-report-year").value,termId:get("en-report-term").value,sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};

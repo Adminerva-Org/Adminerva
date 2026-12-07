@@ -287,7 +287,7 @@ function schoolRegisterCoreIssues({schoolId,personId,person,profile,claim,guardi
 // No attendance marks, notes, or other students' identifiers are disclosed.
 function savedAttendanceMembership(snapshot,scope){
   if(!snapshot.exists)return {state:"not_saved",revision:null,people:new Set()};
-  const day=snapshot.data()||{},type=day.dayType||"instruction";
+  const day=snapshot.data()||{},type=day.dayType??"instruction";
   if(day.schoolId!==scope.schoolId||day.yearId!==scope.yearId||day.sectionId!==scope.sectionId||day.date!==scope.date||
      day.status!=="active"||!Number.isSafeInteger(day.revision)||day.revision<1||!["instruction","holiday","suspension"].includes(type)||
      !day.entries||typeof day.entries!=="object"||Array.isArray(day.entries)||Object.keys(day.entries).length>220)
