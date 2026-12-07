@@ -1,0 +1,169 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {buildNavigationIA} from "../js/core/navigation-ia.mjs";
+import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "../js/core/school-navigation-context.mjs";
+
+function nav(path,search="",hash="",ctx={hasSchoolTeacher:true}){
+ globalThis.location={pathname:"/"+path,search,hash};
+ globalThis.sessionStorage={getItem:()=>null};
+ return buildNavigationIA(ctx);
+}
+const teacher={hasSchoolTeacher:true},adviser={...teacher,hasAdvisory:true},student={isStudent:true,hasSchoolStudent:true};
+const teaching=ia=>ia.workspaceSections.find(s=>s.id==="teaching")?.items.map(w=>w.id);
+test("teacher navigation reserves Department but verifies Advisory independently",()=>{
+ assert.deepEqual(teaching(nav("teacher-home.html")),["department","classroom","preparation"]);
+ assert.deepEqual(teaching(nav("teacher-home.html","","",adviser)),["department","classroom","advisory","preparation"]);
+ assert.equal(nav("teacher-advisory.html","","#attendance",adviser).currentPage,"Attendance");
+ assert.ok(!nav("teacher-advisory.html").workspaces.some(w=>w.id==="advisory"));
+ assert.ok(nav("future-workspace.html","?workspace=department").groups.every(g=>g.items.every(i=>i[3].future)));
+});
+test("Class Progress and assessment navigation retain the class and view context",()=>{
+ assert.equal(nav("teacher-analytics.html","","#practice").currentPage,"Practice Progress");
+ assert.equal(nav("teacher-analytics.html","?workspace=analytics").currentPage,"Class Progress");
+ assert.equal(nav("teacher-classroom.html","?offeringId=abc").groups.flatMap(g=>g.items).find(i=>i[0]==="class-record")[2],"class-record.html?offering=abc");
+ assert.equal(nav("class-record.html","?offering=abc").groups.flatMap(g=>g.items).find(i=>i[0]==="assessment-review")[2],"school-gradebook.html?view=review&offeringId=abc");
+ assert.equal(nav("school-gradebook.html","?view=results&offeringId=abc").currentPage,"Assessment Results");
+});
+test("students get their own task and progress workspaces without staff tools",()=>{
+ assert.equal(nav("student-classroom.html","","",student).currentPage,"My Classes");
+ assert.equal(nav("student-subject.html","?offeringId=abc","",student).currentPage,"Class Stream");
+ assert.equal(nav("school-student-grades.html","?offeringId=abc","",student).currentArea,"My Progress");
+ assert.equal(nav("school-student-projects.html","","",student).currentArea,"Studio & Labs");
+ assert.equal(nav("school-student-assessments.html","","",student).currentPage,"Assignments");
+ assert.equal(nav("student-settings.html","","",student).currentPage,"Settings & Profile");
+ assert.equal(nav("wiki.html","","#privacy",student).currentPage,"Terms, Conditions & Policy");
+ assert.ok(!nav("student-home.html","","",student).workspaces.some(w=>["department","advisory"].includes(w.id)));
+ const legacy={isStudent:true,hasSchoolStudent:false};
+ assert.ok(!nav("student-home.html","","",legacy).workspaces.some(w=>w.id==="student-progress"));
+ assert.equal(nav("student-dashboard.html","","",legacy).currentPage,"My Projects");
+});
+test("administrative roles remain distinct from teaching",()=>{
+ assert.ok(!nav("school-admin.html","","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="classroom"));
+ assert.ok(nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true}).workspaces.some(w=>w.id==="classroom"));
+ assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.length,1);
+ assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).currentArea,"Platform Administration");
+});
+const load=(path,requireFn)=>{const module={exports:{}};new Function("require","module","exports",readFileSync(path,"utf8"))(requireFn,module,module.exports);return module.exports;};
+const tenant=load("functions/tenant-access.js",()=>{throw Error("Unexpected dependency");});
+const academic=load("functions/school-academics.js",p=>p==="firebase-admin/firestore"?{FieldValue:{serverTimestamp:()=>"time"}}:p==="node:crypto"?{createHash:()=>({update:()=>({digest:()=>"key"})})}:p==="./tenant-access.js"?tenant:{writeSchoolNotification:()=>{}});
+const assignment={schoolId:"school-a",yearId:"year-a",teacherUid:"teacher1",sectionId:"section-a",status:"active"};
+async function capability({role="teacher",status="active",state="pilot",row=null,sectionStatus="active",yearStatus="active",sectionSchool="school-a",platform=false}={}){
+ const prefix="schools/school-a/";
+ const records=new Map(Object.entries({"platform_schools/school-a":{state},[prefix+"memberships/teacher1"]:{schoolId:"school-a",roles:[role],status},[prefix+"sections/section-a"]:{schoolId:sectionSchool,status:sectionStatus},[prefix+"academic_years/year-a"]:{schoolId:"school-a",status:yearStatus}}));
+ if(platform)records.set("platform_admins/teacher1",{status:"active",role:"platform_admin"});
+ if(row)records.set(prefix+"section_advisers/a",row);
+ const snap=path=>({id:path.split("/").pop(),exists:records.has(path),data:()=>records.get(path)});
+ const db={doc:path=>({get:async()=>snap(path)}),collection:path=>({where:(field,op,value)=>({limit:n=>({get:async()=>{const docs=[...records.keys()].filter(k=>k.startsWith(path+"/")&&records.get(k)[field]===value).slice(0,n).map(snap);return{docs,size:docs.length};}})})})};
+ return academic.createSchoolAcademicsService({db})({auth:{uid:"teacher1",token:{email_verified:true,email:"teacher@example.invalid"}},data:{schoolId:"school-a",action:"my_advisory_navigation"}});
+}
+test("Advisory capability returns only a boolean from actual active school appointments",async()=>{
+ assert.deepEqual(await capability({row:assignment}),{schoolId:"school-a",hasAdvisory:true});
+ for(const input of [{},{row:{...assignment,status:"ended"}},{row:{...assignment,teacherUid:"teacher2"}},{row:{...assignment,schoolId:"school-b"}},{row:assignment,sectionStatus:"archived"},{row:assignment,yearStatus:"archived"},{row:assignment,sectionSchool:"school-b"}]){
+  assert.deepEqual(await capability(input),{schoolId:"school-a",hasAdvisory:false});
+ }
+ for(const input of [{role:"student"},{status:"inactive"},{state:"suspended"},{platform:true}]){
+  await assert.rejects(capability({...input,row:assignment}),{code:"permission-denied"});
+ }
+});
+
+test("GitHub settings remain accessible under Student Services, not a separate project workflow",()=>{
+ const ia=nav("school-student-settings.html","","#connected-services",student);
+ assert.equal(ia.currentPage,"Project & GitHub Settings");
+ assert.equal(ia.currentArea,"Student Services");
+ const link=ia.groups.flatMap(g=>g.items).find(i=>i[0]==="project-settings");
+ assert.equal(link[2],"school-student-settings.html#connected-services");
+ assert.ok(!nav("student-home.html","","",{isStudent:true}).workspaces.flatMap(w=>w.groups).flatMap(g=>g.items).some(i=>i[0]==="project-settings"));
+});
+test("current class workspace destination tracks the active class, without task or person identifiers",()=>{
+ const first=nav("teacher-classroom.html","?offeringId=first&task=private-task");
+ const second=nav("class-record.html","?offering=second&assessment=private-task");
+ assert.equal(first.workspaceRoute,"teacher-classroom.html?offeringId=first");
+ assert.equal(second.workspaceRoute,"teacher-classroom.html?offeringId=second");
+ assert.equal(second.groups.flatMap(g=>g.items).find(i=>i[0]==="class-analytics")[2],"teacher-analytics.html?offeringId=second");
+ assert.equal(nav("teacher-classroom.html","?offeringId=bad%2Fid").workspaceRoute,"teacher-classroom.html");
+});
+test("academic pages notify shared navigation of selection changes without intercepting history",()=>{
+ const read=p=>readFileSync(p,"utf8");
+ for(const p of ["js/assessment/classroom-stream.mjs","js/class-record/class-record.mjs","js/analytics/teacher-v4-analytics.mjs"]){
+  assert.match(read(p),/dispatchEvent\(new Event\("adminerva:navigation-context-changed"\)\)/);
+ }
+ assert.match(read("js/core/adminerva-nav.js"),/window\.navigation\?\.addEventListener\("currententrychange",syncRoute\)/);
+ assert.match(read("js/analytics/teacher-v4-analytics.mjs"),/view=results&offeringId=/);
+});
+
+test("normal school choice uses verified memberships, URL preference, then remembered school",()=>{
+ const a={schoolId:"school-a",roles:["school_admin","teacher"],compatibilityMode:"v4_only"};
+ const b={schoolId:"school-b",roles:["student"],compatibilityMode:"v4_only"};
+ const c={schoolId:"school-c",roles:["registrar"],compatibilityMode:"legacy_allowed"};
+ const override={schoolId:"school-z",roles:["school_admin"],platformOverride:true};
+ const schools=[a,b,c,override];
+ assert.deepEqual(actualSchoolChoices(schools),[a,b,c]);
+ assert.equal(chooseSchool(schools,{requested:"school-b",remembered:"school-a"}),b);
+ assert.equal(chooseSchool(schools,{requested:"school-z",remembered:"school-c"}),c);
+ assert.equal(chooseSchool(schools,{}),a);
+ assert.equal(chooseSchool([override]),null);
+ assert.equal(schoolHome(a),"school-admin.html");
+ assert.equal(schoolHome(b),"student-home.html");
+ assert.equal(schoolHome(c),"school-enrollment.html");
+ assert.equal(schoolHome({roles:["teacher"]}),"teacher-home.html");
+});
+test("school roles do not accumulate across memberships, while dual roles remain together",()=>{
+ const a={schoolId:"school-a",roles:["school_admin","teacher"],compatibilityMode:"v4_only"};
+ const b={schoolId:"school-b",roles:["student"],compatibilityMode:"v4_only"};
+ const c={schoolId:"school-c",roles:["registrar"],compatibilityMode:"legacy_allowed"};
+ const access={v4Schools:[a,b,c],role:"teacher",legacyRole:"teacher",schoolAdmin:true,schoolTeacher:true,schoolStudent:true,schoolRegistrar:true,teachers:[1],students:[1]};
+ const studentAccess=scopeMultiSchoolAccess(access,b);
+ assert.deepEqual([studentAccess.schoolAdmin,studentAccess.schoolTeacher,studentAccess.schoolStudent,studentAccess.schoolRegistrar,studentAccess.role,studentAccess.legacyRole],[false,false,true,false,null,null]);
+ assert.deepEqual(studentAccess.teachers,[]);
+ assert.deepEqual(studentAccess.students,[]);
+ assert.equal(studentAccess.v4Cutover,true);
+ const teacherAccess=scopeMultiSchoolAccess(access,a);
+ assert.deepEqual([teacherAccess.schoolAdmin,teacherAccess.schoolTeacher,teacherAccess.schoolStudent,teacherAccess.schoolRegistrar],[true,true,false,false]);
+ const registrarAccess=scopeMultiSchoolAccess(access,c);
+ assert.deepEqual([registrarAccess.schoolAdmin,registrarAccess.schoolTeacher,registrarAccess.schoolStudent,registrarAccess.schoolRegistrar],[false,false,false,true]);
+ assert.equal(registrarAccess.role,null);
+ assert.equal(registrarAccess.v4Cutover,false);
+ assert.equal(access.schoolAdmin,true);
+ const platform={...access,platformAdmin:true},legacy={...access,legacyRole:"admin"},single={...access,v4Schools:[a]};
+ assert.equal(scopeMultiSchoolAccess(platform,b),platform);
+ assert.equal(scopeMultiSchoolAccess(legacy,b),legacy);
+ assert.equal(scopeMultiSchoolAccess(single,a),single);
+});
+test("normal school navigation ignores old platform preview selection",()=>{
+ globalThis.location={pathname:"/teacher-home.html",search:"",hash:""};
+ globalThis.sessionStorage={getItem:()=>"student"};
+ const ia=buildNavigationIA({hasSchoolTeacher:true});
+ assert.equal(ia.studentView,false);
+ assert.ok(ia.workspaces.some(w=>w.id==="preparation"));
+ assert.ok(!ia.workspaces.some(w=>w.id==="student-progress"));
+});
+
+
+test("academic workspace markup retains unique IDs and controller hosts",()=>{
+ for(const [page,controller] of [["teacher-classroom.html","js/assessment/classroom-stream.mjs"],["student-subject.html","js/student/classroom-subject.mjs"],["teacher-analytics.html","js/analytics/teacher-v4-analytics.mjs"]]){
+  const html=readFileSync(new URL("../"+page,import.meta.url),"utf8");
+  const source=readFileSync(new URL("../"+controller,import.meta.url),"utf8");
+  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(new Set(ids).size,ids.length,page+" duplicate IDs");
+  for(const [,id] of source.matchAll(/\bel\(["']([^"']+)["']\)/g))assert.ok(ids.includes(id),page+" missing "+id);
+ }
+});
+
+
+test("sign-in destinations respect the selected ordinary school membership",async()=>{
+ const {sessionDestination,rememberedWorkspace,rememberWorkspace}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const store=new Map([["Adminerva_last_verified_school_u","school-b"],["Adminerva_last_workspace_u","school-gradebook.html?schoolId=school-a&task=old"]]);
+ globalThis.sessionStorage={getItem:key=>store.get(key)||null,setItem:(key,value)=>store.set(key,value)};
+ globalThis.location=new URL("https://adminerva.test/login.html");
+ const access={v4Schools:[{schoolId:"school-a",roles:["teacher"],compatibilityMode:"v4_only"},{schoolId:"school-b",roles:["student"],compatibilityMode:"v4_only"}],role:"teacher",schoolTeacher:true,schoolStudent:true};
+ assert.equal(rememberedWorkspace("u",access),"");
+ assert.equal(sessionDestination(null,access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ assert.equal(sessionDestination("school-gradebook.html?task=old",access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ assert.equal(sessionDestination("school-gradebook.html?schoolId=school-a",access,{uid:"u"}),"school-gradebook.html?schoolId=school-a");
+ assert.equal(sessionDestination("school-gradebook.html?schoolId=unknown&task=old",access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ assert.equal(sessionDestination("https://external.test/student-classroom.html",access,{uid:"u"}),"student-home.html?schoolId=school-b");
+ globalThis.location=new URL("https://adminerva.test/student-classroom.html");
+ rememberWorkspace("u","school-b");
+ assert.equal(rememberedWorkspace("u",access),"student-classroom.html?schoolId=school-b");
+});

@@ -4,13 +4,14 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 import {createGithubEvidenceClient} from "./services/github-evidence-client.mjs?v=20261129-bulk-checkpoint";
-import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261129-bulk-checkpoint";
+import {buildV4RepositoryEvaluationSnapshot,buildHistoricalCheckpointEvaluationSnapshot,classifyCommitAttribution} from "./services/v4-repository-evidence.mjs?v=20261207-ui-stability";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
-import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261129-bulk-checkpoint";
+import {buildGeneralExternalEvaluationPackage,parseGeneralExternalEvaluationResponse} from "../assessment/general-external-evaluation.mjs?v=20261207-ui-stability";
 import {generateSchoolContent} from "../core/school-ai.mjs?v=1.3.0";
 import {evaluationJSON} from "./services/request-backoff.mjs?v=1.3.0";
 import {clearEvaluationReview,renderEvaluationReview} from "../assessment/evaluation-review-ui.mjs?v=1.0.0";
-import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261129-bulk-checkpoint";
+import {historicalApprovedEvaluationInput,historicalApprovedEvaluationResponse} from "./services/v4-historical-contribution-evaluation.mjs?v=20261207-ui-stability";
+import {createV4BulkEvaluationController} from "./v4-bulk-evaluation.mjs?v=20261207-bulk-review-modal";
 
 const panel=document.getElementById("gbV4Panel");
 const taskSelect=document.getElementById("gbV4Task");
@@ -92,7 +93,125 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let queueRows=[],reviewRows=[],savedForm=null,checkpointPackageDigest=null,allOffset=0,allTasks=[];
   const ALL_TASKS="__all_assessments__";
   const queueTools=document.getElementById("gbV4QueueTools"),queueSearch=document.getElementById("gbV4QueueSearch"),queueFilter=document.getElementById("gbV4QueueFilter"),queueCount=document.getElementById("gbV4QueueCount");
-  function resetQueue(){queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
+  const recoveryPanel=document.getElementById("gbV4HistoricalRecovery"),recoveryPreview=document.getElementById("gbV4RecoveryPreview"),recoveryAccept=document.getElementById("gbV4RecoveryAccept"),recoveryRetry=document.getElementById("gbV4RecoveryRetry"),recoveryStatus=document.getElementById("gbV4RecoveryStatus"),recoveryRows=document.getElementById("gbV4RecoveryRows");
+  const recoveryConnectedGithub=document.getElementById("gbV4RecoveryConnectedGithub"),recoveryClassLabel=document.getElementById("gbV4RecoveryClassLabel"),recoveryClass=document.getElementById("gbV4RecoveryClass"),recoveryClear=document.getElementById("gbV4RecoveryClear");
+  let recoveryContext="",recoveryBatch=[],recoveryExceptions=new Set(),recoveryClassesLoaded=false;
+  function recoveryAvailable(){return Boolean(currentTask?.legacyCompatibility&&currentTask.submissionSource==="github"&&(!currentTask.legacyOfferingId||currentTask.custodyApproved&&currentTask.originalSection));}
+  function ownerRecoveryView(){return recoveryAvailable()&&!currentTask.legacyOfferingId;}
+  function recoveryRequestKey(){return recoveryKey()+"|"+(ownerRecoveryView()?recoveryClass?.value||"":"");}
+  function recoveryKey(){return [picker?.scope.current?.schoolId||"",currentTask?.taskId||"",currentTask?.legacyOfferingId||""].join("|");}
+  function clearRecovery(){recoveryContext="";recoveryBatch=[];recoveryExceptions.clear();recoveryClassesLoaded=false;if(recoveryClass)recoveryClass.replaceChildren(new Option("Find linked classes",""));if(recoveryConnectedGithub)recoveryConnectedGithub.checked=false;if(recoveryPanel)recoveryPanel.hidden=true;if(recoveryRows)recoveryRows.replaceChildren();if(recoveryStatus)recoveryStatus.textContent="";}
+  function renderRecovery(){
+    if(!recoveryPanel)return;
+    if(!recoveryAvailable()){clearRecovery();return;}
+    if(recoveryContext!==recoveryKey()){clearRecovery();recoveryContext=recoveryKey();}
+    recoveryPanel.hidden=false;
+    const ready=recoveryBatch.filter(item=>item.status==="ready");
+    const owner=ownerRecoveryView();
+    if(recoveryClassLabel)recoveryClassLabel.hidden=!owner;
+    if(recoveryClass)recoveryClass.disabled=busy||dialog.open||ready.length>0||!recoveryClassesLoaded;
+    if(recoveryClear){recoveryClear.hidden=!ready.length;recoveryClear.disabled=busy||dialog.open;}
+    recoveryPreview.disabled=busy||dialog.open||ready.length>0||(owner&&recoveryClassesLoaded&&!recoveryClass.value);
+    if(recoveryConnectedGithub)recoveryConnectedGithub.disabled=busy||dialog.open||ready.length>0;
+    recoveryPreview.textContent=owner&&!recoveryClassesLoaded?"Find linked classes":"Preview next "+(recoveryConnectedGithub?.checked?10:3);
+    recoveryAccept.hidden=!ready.length;
+    recoveryAccept.disabled=busy||dialog.open||!ready.length;
+    recoveryAccept.textContent="Accept "+ready.length+" verified record"+(ready.length===1?"":"s");
+    recoveryRetry.hidden=!recoveryExceptions.size;
+    recoveryRetry.disabled=busy||dialog.open||ready.length>0;
+    recoveryRows.replaceChildren();
+    for(const item of recoveryBatch){
+      const row=make("div","rounded border border-slate-200 p-2 text-xs break-words");
+      row.append(make("p","font-bold",item.name||"Learner"));
+      if(item.status==="ready"){
+        row.append(make("p","text-slate-700",(item.mode==="gather"?"Recover missing evidence":"Verify gathered evidence")+" · "+item.verified+" / "+item.selected+" verified commit(s)"));
+        row.append(make("p","text-slate-600",(item.repository?item.repository+" · ":"")+"Frozen checkpoint "+String(item.checkpoint||"").slice(0,12)));
+      }else if(item.status==="accepted")row.append(make("p","text-emerald-800","Accepted · "+item.verified+" verified contribution(s)"));
+      else row.append(make("p","text-amber-800",item.message||"Individual review required."));
+      recoveryRows.append(row);
+    }
+  }
+  async function runRecovery(accept=false){
+    if(!recoveryAvailable()||busy||dialog.open||bulkEvaluator?.hasUnsaved()){
+      if(recoveryStatus&&bulkEvaluator?.hasUnsaved())recoveryStatus.textContent="Save or discard the current AI suggestions or external exchange before changing evidence.";
+      return;
+    }
+    const task=currentTask,owner=ownerRecoveryView();
+    if(owner&&!recoveryClassesLoaded){
+      const key=recoveryKey();setBusy(true);
+      try{
+        recoveryStatus.textContent="Finding active classes already linked to this original assessment…";
+        const result=await scoped(migrationApi,"legacy_github_recovery_classes",{legacyAssessmentId:task.legacyAssessmentId});
+        if(key!==recoveryKey())return;
+        const classes=result.items||[];
+        recoveryClass.replaceChildren(new Option("Choose original class",""),...classes.map(item=>new Option(item.section,item.offeringId)));
+        if(classes.length===1)recoveryClass.value=classes[0].offeringId;
+        recoveryClassesLoaded=classes.length>0;
+        recoveryStatus.textContent=classes.length?"Choose the verified class, then preview missing or unapproved evidence.":"No active, linked historical Class Record with an original deadline was found. Link or reconcile the assessment through Class Record first.";
+      }catch(error){if(key===recoveryKey())recoveryStatus.textContent=error?.message||"Verified classes are unavailable.";}
+      finally{setBusy(false);renderRecovery();}
+      return;
+    }
+    if(owner&&!recoveryClass.value)return;
+    const context=recoveryRequestKey(),details={legacyAssessmentId:task.legacyAssessmentId,...(owner?{recoveryOfferingId:recoveryClass.value}:{legacyOfferingId:task.legacyOfferingId})};
+    const ready=recoveryBatch.filter(item=>item.status==="ready");
+    if(accept&&!ready.length)return;
+    if(accept&&!confirm("Accept "+ready.length+" verified historical evidence record(s)? This creates or updates only teacher-recovered evidence and its audit history; no grades or student submission receipts will be created."))return;
+    let githubRecoveryToken=null;
+    if(recoveryConnectedGithub?.checked){
+      try{githubRecoveryToken=auth.currentUser?activateConnectionOwner(auth.currentUser.uid).githubToken:null;}catch{}
+      if(!githubRecoveryToken){recoveryStatus.textContent="No connected GitHub credential is available for this account. Connect GitHub in Settings or turn off connected access.";return;}
+    }
+    const credential=githubRecoveryToken?{githubRecoveryToken}:{};
+    setBusy(true);
+    try{
+      if(accept){
+        recoveryStatus.textContent="Revalidating and accepting exact frozen contributions…";
+        const results=[];
+        for(const item of ready){
+          if(recoveryRequestKey()!==context)break;
+          try{
+            const result=await scoped(migrationApi,"legacy_github_recovery_accept",{...details,...credential,items:[{studentId:item.studentId,digest:item.digest}]});
+            results.push(...result.items);
+          }catch(error){results.push({...item,status:"exception",message:error?.message||"Recovery acceptance failed."});}
+        }
+        if(recoveryRequestKey()!==context)return;
+        recoveryBatch=[...recoveryBatch.filter(item=>item.status!=="ready"),...results];
+        for(const item of results)if(item.status!=="accepted")recoveryExceptions.add(item.studentId);
+        const count=results.filter(item=>item.status==="accepted").length;
+        recoveryStatus.textContent=count+" record(s) accepted · "+(results.length-count)+" exception(s). No grades changed.";
+        await loadInbox({openBulk:true});
+      }else{
+        recoveryStatus.textContent="Checking original class roster and evidence…";
+        const queue=await scoped(migrationApi,"legacy_github_recovery_candidates",details);
+        if(recoveryRequestKey()!==context)return;
+        const next=queue.items.filter(item=>!recoveryExceptions.has(item.studentId)).slice(0,githubRecoveryToken?10:3);
+        if(!next.length){recoveryBatch=[];recoveryStatus.textContent="No further eligible records in this class."+(recoveryExceptions.size?" Retry or review the "+recoveryExceptions.size+" exception(s) individually.":"");return;}
+        const results=[];
+        for(const item of next){
+          if(recoveryRequestKey()!==context)break;
+          recoveryStatus.textContent="Verifying "+(results.length+1)+" / "+next.length+" against original deadline "+new Date(queue.cutoff).toLocaleString()+"…";
+          try{
+            const result=await scoped(migrationApi,"legacy_github_recovery_preview",{...details,...credential,studentIds:[item.studentId]});
+            results.push(...result.items.map(row=>({...row,name:row.name||item.name})));
+          }catch(error){results.push({...item,status:"exception",message:error?.message||"Repository verification failed."});}
+        }
+        if(recoveryRequestKey()!==context)return;
+        recoveryBatch=results;
+        for(const item of results)if(item.status!=="ready")recoveryExceptions.add(item.studentId);
+        const count=results.filter(item=>item.status==="ready").length;
+        recoveryStatus.textContent=count+" ready · "+(results.length-count)+" exceptions. Deadline: "+new Date(queue.cutoff).toLocaleString()+". Git commit dates do not prove push time.";
+      }
+    }catch(error){if(recoveryRequestKey()===context)recoveryStatus.textContent=error?.message||"Historical recovery unavailable.";}
+    finally{setBusy(false);renderRecovery();}
+  }
+  recoveryConnectedGithub?.addEventListener("change",renderRecovery);
+  recoveryClass?.addEventListener("change",()=>{recoveryBatch=[];recoveryExceptions.clear();recoveryStatus.textContent="Class selected. Preview its missing or unapproved evidence.";renderRecovery();});
+  recoveryClear?.addEventListener("click",()=>{if(busy)return;recoveryBatch=[];recoveryStatus.textContent="Preview discarded. No evidence changed.";renderRecovery();});
+  recoveryPreview?.addEventListener("click",()=>void runRecovery());
+  recoveryAccept?.addEventListener("click",()=>void runRecovery(true));
+  recoveryRetry?.addEventListener("click",()=>{if(busy||recoveryBatch.some(item=>item.status==="ready"))return;recoveryExceptions.clear();recoveryBatch=[];void runRecovery();});
+  function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
   function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
   queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
   function clearTaskContext(){resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
@@ -212,6 +331,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     refreshQueueNavigation();
     if(bulkPublish)bulkPublish.disabled=busy||bulkPublish.dataset.ready!=="true";
     if(document.getElementById("gbV4ConversationForm"))renderConversation();
+    renderRecovery();
   }
   function setBusy(value,message=""){
     busy=value;taskSelect.disabled=value;document.getElementById("gbV4Close").disabled=value;refreshReviewControls();
@@ -222,7 +342,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let githubClient=null,githubClientOwner="";
   async function prepareGithubEvaluation({task,snapshot}){
     if(!["submitted","approved","reviewed"].includes(snapshot?.status)||
-       snapshot?.hasSubmission===false||(!snapshot?.selectedCommitShas?.length&&!snapshot?.checkpointOnly))
+       (snapshot?.hasSubmission===false&&!(task?.legacyCompatibility&&snapshot?.recoveredContributionDigest))||(!snapshot?.selectedCommitShas?.length&&!snapshot?.checkpointOnly))
       throw Error("No student-submitted commits are available. Instructor discoveries do not authorize grades.");
     if(!auth.currentUser)throw Error("Sign in again before reviewing repository evidence.");
     const owner=auth.currentUser.uid;
@@ -241,20 +361,27 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(historical&&verified.some(sha=>!selected.includes(sha)))
       throw Error("Existing verified commit annotations do not match the frozen student submission.");
     const result=await buildV4RepositoryEvaluationSnapshot({snapshot,client:githubClient});
-    if(historical&&verified.length&&verified.length!==selected.length)
-      result.limitations.push("Earlier teacher annotations are preserved as historical context. All student-selected commits are eligible for inspection; attribution remains advisory.");
+    if(historical&&result.contributionBasis!=="historical_approved_contributions"&&verified.length)
+      result.limitations.push("Earlier teacher annotations are not a current approval of this frozen selection; individual attribution remains advisory.");
     if(result.analysis.substantiveChanges===0&&result.analysis.uncertainChanges===0)
       throw Error("No substantive code changes were detected in this submitted commit selection. Inspect the GitHub diff individually; no bulk grade is inferred.");
     return result;
   }
 
+  async function evaluateApprovedContribution({task,snapshot,checkingInstructions,onProgress}){
+    const input=historicalApprovedEvaluationInput({task,snapshot,checkingInstructions});
+    if(!input)throw Error("Verified historical contribution evidence is required.");
+    const {evaluateVerifiedEvidence}=await import("./services/adaptive-evaluation.mjs?v=20261207-ui-stability");
+    const result=await evaluateVerifiedEvidence({...input,signal:AbortSignal.timeout(240000),onProgress});
+    return historicalApprovedEvaluationResponse(result.parsed,input);
+  }
   bulkEvaluator=createV4BulkEvaluationController({
     root:document.getElementById("gbV4BulkPanel"),
     scoped,migrationApi,assessmentApi,submissionApi,generalSubmissionApi,githubEvidenceApi,
     gradeApi,verificationApi,prepareGithubEvidence:prepareGithubEvaluation,
     buildPackage:buildGeneralExternalEvaluationPackage,
     parseResponse:parseGeneralExternalEvaluationResponse,
-    generateContent:generateSchoolContent,evaluationJSON,
+    generateContent:generateSchoolContent,evaluationJSON,evaluateApprovedContribution,
     setBusy,isBusy:()=>busy||dialog.open,
     onSaved:()=>loadInbox()
   });
@@ -387,7 +514,10 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const heading=make("div","flex flex-wrap items-center justify-between gap-2");
         heading.append(make("h3","font-bold text-sm break-words",(task.legacyCompatibility?"Historical · ":"")+task.title+" · "+assessmentClassLabel(task)));
         const open=make("button","text-xs font-bold text-indigo-700 underline","Open assessment");open.type="button";
-        open.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox();});heading.append(open);group.append(heading);
+        open.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox();});
+        const actions=make("div","flex flex-wrap items-center gap-3");actions.append(open);
+        if(task.submissionSource==="github"&&!error){const bulk=make("button","rounded border border-indigo-300 px-3 py-2 text-xs font-bold text-indigo-800","Bulk evaluation");bulk.type="button";bulk.addEventListener("click",()=>{if(busy)return;taskSelect.value=task.taskId;pendingStudentDeepLink="";void loadInbox({openBulk:true});});actions.append(bulk);}
+        heading.append(actions);group.append(heading);
         if(error)group.append(make("p","text-xs text-amber-800",error));
         else if(!rows.length)group.append(make("p","text-xs text-slate-500","No recorded submissions"));
         else for(const row of rows){
@@ -407,7 +537,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     status.textContent=allOffset+" / "+allTasks.length+" assessments loaded";
     if(allOffset<allTasks.length){const button=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Load more assessments");button.id="gbV4MoreAssessments";button.type="button";button.addEventListener("click",()=>{button.disabled=true;void loadAllAssessmentQueue(true);});inbox.append(button);}
   }
-  async function loadInbox(){
+  async function loadInbox({openBulk=false}={}){
     if(taskSelect.value===ALL_TASKS){await loadAllAssessmentQueue();return;}
     queueSearch.placeholder="Search learner or section";
     const token=++generation;
@@ -463,7 +593,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const published=[...gradeMap.values()].filter(item=>item.status==="published").length;
       const draftRows=[...gradeMap.values()].filter(item=>item.status==="draft");
       const drafts=draftRows.length;
-      const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable)).map(row=>row.studentUid));
+      const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable&&!row.recoveredDraftPublishable)).map(row=>row.studentUid));
       const publishableDrafts=draftRows.filter(item=>!individualCheckpointIds.has(item.studentUid)&&typeof item.awarded==="number"&&Number.isFinite(item.awarded)&&item.awarded>=0&&Number(item.pending||0)===0).length;
       const zeroDrafts=draftRows.filter(item=>Number(item.awarded)===0).length;
       if(bulkPublish){
@@ -476,6 +606,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         task:currentTask,rows,gradeMap,
         schoolId:picker.scope.current?.schoolId||picker.scope.lease().schoolId
       });
+      renderRecovery();
+      if(openBulk){const details=document.getElementById("gbV4BulkDetails");if(details){details.open=true;details.scrollIntoView({block:"nearest"});details.querySelector("summary")?.focus({preventScroll:true});}}
       if(historicalGithub&&result.coverage){
         const c=result.coverage,notice=make("details","rounded-lg border border-violet-200 bg-violet-50 p-2 text-xs text-violet-950");
         notice.append(make("summary","cursor-pointer font-bold","Historical sources · "+c.gradeCount+" grades · "+(c.originalReceiptCount||0)+" earlier receipts"),
@@ -550,7 +682,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
           (grade.historicalManual?"Manual Class Record score":grade.status==="published"?"Published result":"Draft")+" · "+grade.awarded+" / "+grade.total+
             (grade.pending?" · "+grade.pending+" pending":"")+(grade.status==="draft"&&grade.reviewSuggested?" · Review suggested":""):
           (row.rosterOnly?"No matched grade · not a zero":row.gradeException?"Grade conflict · excluded from evaluation":row.receiptOnly?"Submitted checkpoint · inspect original source":row.evidenceException?"Incompatible original evidence · excluded from evaluation":
-          historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
+          historicalGithub&&row.recoveredContributionGradeable?"Approved recovered contributions · bulk AI available":historicalGithub&&row.manualCheckpointGradeable?"Manual grading available · excluded from bulk":historicalGithub&&row.hasSubmission===false?
             "No student submission · excluded from evaluation":"Needs grading");
         details.append(make("p","text-xs font-bold mt-1 "+(grade?.status==="published"?"text-emerald-700":grade?"text-amber-700":"text-slate-600"),resultLine));
         const button=make("button","rounded-lg bg-indigo-700 text-white font-bold px-4 py-2.5 text-sm",
@@ -604,7 +736,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
     }catch(error){
       if(token!==generation)return;
-      bulkEvaluator?.reset();
+      bulkEvaluator?.reset();clearRecovery();
       status.textContent=error?.message||"Submission inbox is unavailable.";
       if(task?.legacyCompatibility&&task.submissionSource==="github"&&
          /Import this original assessment blueprint/i.test(error?.message||"")){
@@ -820,8 +952,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       " pinned source files loaded."+
       (result.analysis.complete?"":" Coverage is partial; see the evaluator limitations.")+
       " These signals do not independently establish individual authorship."+
-      (currentTask.legacyCompatibility&&currentSnapshot?.verifiedContributionCommits?.length?
-         " Previously annotated individual contribution scope was preserved.":"");
+      (result.contributionBasis==="historical_approved_contributions"?
+         " Individual credit is restricted to the original approved contribution commits.":"");
     return result;
   }
   function applyEvaluationSuggestion(suggestion,label){
@@ -1170,15 +1302,15 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     output.textContent="Running Internal AI against the exact frozen submission…";
     try{
       const evaluationSnapshot=await evaluationSnapshotForCurrent();
-      const packageText=buildGeneralExternalEvaluationPackage({
-        task:currentTask,snapshot:evaluationSnapshot,
-        checkingInstructions:currentPrivateConfig?.checkingInstructions||""
-      });
-      const result=await generateSchoolContent({
-        contents:[{parts:[{text:packageText}]}],
-        generationConfig:{responseMimeType:"application/json",temperature:0.2,maxOutputTokens:8192}
-      },{purpose:"evaluation",signal:AbortSignal.timeout(100000)});
-      const parsed=await evaluationJSON({ok:true,json:async()=>result});
+      const context={task:currentTask,snapshot:evaluationSnapshot,checkingInstructions:currentPrivateConfig?.checkingInstructions||""};
+      let parsed;
+      if(evaluationSnapshot.contributionBasis==="historical_approved_contributions"){
+        parsed=await evaluateApprovedContribution({...context,onProgress:progress=>{output.textContent="Verified contributions · "+progress.stage+" "+progress.completed+"/"+progress.total;}});
+      }else{
+        const packageText=buildGeneralExternalEvaluationPackage(context);
+        const result=await generateSchoolContent({contents:[{parts:[{text:packageText}]}],generationConfig:{responseMimeType:"application/json",temperature:0.2,maxOutputTokens:8192}},{purpose:"evaluation",signal:AbortSignal.timeout(100000)});
+        parsed=await evaluationJSON({ok:true,json:async()=>result});
+      }
       const suggestion=parseGeneralExternalEvaluationResponse(JSON.stringify(parsed),{task:currentTask,expectedCheckpointRef:currentSnapshot.checkpointOnly?currentSnapshot.receiptDigest:""});
       showEvaluationReview("gbV4SystemReview","Internal AI",suggestion);
       output.textContent="Internal AI review is ready below. It has not changed the teacher draft.";
@@ -1358,7 +1490,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
             expectedEvidenceRevision:Number(currentSnapshot.evidenceRevision||0),
             expectedCheckpointSha:currentSnapshot.checkpointSha,
           ...(currentSnapshot.checkpointOnly?{expectedReceiptDigest:currentSnapshot.receiptDigest}:{}),
-          ...(currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),
+          ...(currentGrade?.recoveredContributionDigest?{expectedRecoveredContributionDigest:currentGrade.recoveredContributionDigest,expectedEvidenceRevisionMode:"canonical"}:currentSnapshot.manualCheckpointGradeable?{manualCheckpointReview:true}:{}),
             expectedGradeRevision:currentGrade?.revision
           }:{
             legacySubmissionId:currentRow.recordId,

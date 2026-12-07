@@ -211,3 +211,36 @@ test("cohort roster review deduplicates active references and records malformed 
  const result=coverageRoster({docs:[base,base,{...base,schoolId:"other"},{...base,personId:""},{...base,status:"ended"}].map(row=>({data:()=>row}))},"s","o");
  assert.deepEqual(result,{people:["p"],invalidRows:2,duplicateRows:1});
 });
+
+
+test("cohort academic evidence deduplicates people across offerings and suppresses incomplete totals",()=>{
+ const {cohortAcademicCoverage}=require("../functions/pilot-studio-research.js");
+ const observed=new Set();
+ const scope={schoolId:"s",source:"studio_submissions",personIds:["a","b"],observedPeople:observed};
+ const row=(offeringId,personId)=>({schoolId:"s",offeringId,personId,status:"submitted",currentVersion:2});
+ const first=ordinaryRecordCoverage([row("o1","a")],{...scope,offeringId:"o1"});
+ const second=ordinaryRecordCoverage([row("o2","a"),row("o2","b"),row("o2","outsider")],{...scope,offeringId:"o2"});
+ const sets=new Map([["studio_submissions",observed]]);
+ const complete=cohortAcademicCoverage([{studio_submissions:first},{studio_submissions:second}],sets).studio_submissions;
+ assert.equal(complete.records,3);assert.equal(complete.learners,2);assert.equal(complete.revisedRecords,3);assert.equal(complete.availableOfferings,2);
+ const capped=cohortAcademicCoverage([{studio_submissions:first},{studio_submissions:{state:"capped"}}],sets).studio_submissions;
+ assert.equal(capped.state,"capped");assert.equal(capped.learners,null);assert.equal(capped.records,null);assert.equal(capped.availableOfferings,1);
+ const missing=cohortAcademicCoverage([{studio_submissions:first},{}],sets).studio_submissions;
+ assert.equal(missing.state,"unavailable");assert.equal(missing.learners,null);assert.equal(missing.totalOfferings,2);
+ assert.equal(JSON.stringify(complete).includes("outsider"),false);
+});
+
+
+test("published-task consistency counts stable learner-task pairs and never mistakes historical or ambiguous evidence for confirmed current grades",()=>{
+ const {assessmentConsistency}=require("../functions/pilot-studio-research.js");
+ const base={schoolId:"s",offeringId:"o"},task={...base,id:"t",status:"deployed",published:true,lifecycle:"active",submissionSource:"studio"};
+ const evidence=(personId,id,version)=>({...base,taskId:"t",personId,id,studentUid:personId,status:"submitted",currentVersion:version});
+ const grade=(personId,id,version)=>({...base,taskId:"t",personId,studentUid:personId,status:"published",evidenceType:"studio",submissionId:id,submissionVersion:version});
+ const states=Object.fromEntries(["assessments","studio_submissions","github_evidence","assessment_submissions","student_grades"].map(key=>[key,"available"]));
+ const input={...base,personIds:["a","b","c","d","e"],tasks:[task,{...task,id:"hidden",published:false}],states,rowsBySource:{studio_submissions:[evidence("a","sa",2),evidence("b","sb",2),evidence("c","sc",1),evidence("c","other",1),evidence("outsider","sx",1),{...evidence("e","wrong",1),offeringId:"elsewhere"}],student_grades:[grade("a","sa",2),grade("b","sb",1),grade("c","sc",1),grade("d","missing",1),grade("e","wrong",1),grade("e","other",1)]}};
+ const result=assessmentConsistency(input);
+ assert.equal(result.publishedTasks,1);assert.equal(result.submittedPairs,3);assert.equal(result.revisedPairs,2);assert.equal(result.currentEvidenceGradePairs,1);assert.equal(result.olderVersionGradePairs,1);assert.equal(result.unmatchedGradePairs,1);assert.equal(result.ambiguousSubmissionPairs,1);assert.equal(result.ambiguousGradePairs,1);
+ assert.equal(assessmentConsistency({...input,states:{...states,github_evidence:"capped"}}).submittedPairs,null);
+ assert.equal(assessmentConsistency({...input,states:{...states,student_grades:"unavailable"}}).state,"unavailable");
+ assert.doesNotMatch(JSON.stringify(result),/outsider|studentUid|submissionId/);
+});

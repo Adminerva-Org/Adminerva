@@ -156,6 +156,8 @@ function compactEvidence(source,snapshot={}){
     version:Number(snapshot.version||0),
     personalizedTask:compactAssignedTask(snapshot),
     checkpointSha:text(snapshot.checkpointSha,40),
+    ...(snapshot.teacherRecovered===true?{teacherRecovered:true}:{}),
+    ...(snapshot.contributionBasis==="historical_approved_contributions"?{contributionBasis:snapshot.contributionBasis,originalSelectedCount:Number(snapshot.originalSelectedCount||0)}:{}),
     selectedCommitShas:Array.isArray(snapshot.selectedCommitShas)?snapshot.selectedCommitShas.slice(0,100).map(value=>text(value,40)):[],
     commits:Array.isArray(snapshot.commits)?snapshot.commits.slice(0,40).map(commit=>({
       sha:text(commit?.sha,40),
@@ -177,6 +179,7 @@ function compactEvidence(source,snapshot={}){
       checkpointSha:text(file?.checkpointSha,40),
       content:String(file?.content||"").slice(0,32000)
     })):[],
+    ...(snapshot.androidStaticInspection?{androidStaticInspection:snapshot.androidStaticInspection,dependencyContext:(snapshot.dependencyContext||[]).slice(0,12).map(file=>({path:text(file.path,500),checkpointSha:text(file.checkpointSha,40),content:String(file.content||"").slice(0,32000)}))}:{}),
     analysis:snapshot.analysis&&typeof snapshot.analysis==="object"?{
       selectedCount:Number(snapshot.analysis.selectedCount||0),
       inspectedCount:Number(snapshot.analysis.inspectedCount||0),
@@ -235,7 +238,7 @@ export function buildGeneralExternalEvaluationData({task={},snapshot={},checking
         "Do not claim facts about linked external content unless the evaluator actually accessed it. The frozen URL/note alone may be insufficient for some criteria.":
         "Evaluate only the frozen content supplied in this package.",
       repositoryBoundary:assessment.submissionSource==="github"?
-        "For selected-commit evidence, use selected SHA/path diffs for change-specific claims and pinned source for code context. For github_historical_checkpoint_source, inspect only the submitted source scope; there are no selected contribution commits. Do not infer individual authorship or contribution from source quality. Neither Git authors nor a teacher-approved commit set independently prove individual authorship. Treat unsupported contribution criteria as unresolved. Static source does not prove execution or timing; cite exact SHA/path evidence and disclose incomplete coverage.":
+        "For selected-commit evidence, use selected SHA/path diffs for change-specific claims and pinned source for code context. If contributionBasis is historical_approved_contributions, only the included teacher-verified commit diffs may support individual contribution credit; other selected commits are excluded and pinned project files are context only. For github_historical_checkpoint_source, inspect only the submitted source scope; there are no selected contribution commits. Do not infer individual authorship or contribution from source quality. Neither Git authors nor a teacher-approved commit set independently prove individual authorship. Treat unsupported contribution criteria as unresolved. Static source does not prove execution or timing; cite exact SHA/path evidence and disclose incomplete coverage.":
         "Not applicable."
     }
   };
@@ -247,6 +250,7 @@ export const GENERAL_EXTERNAL_EVALUATION_REQUIRED_RULES=Object.freeze([
     "3. Use pendingPoints only for genuinely unresolved evidence; confirmed deficiencies are unearned points, not pending credit.",
     "4. Inspect every supplied file relevant to each criterion. Base comments and rationales on concrete file/class/method evidence, not keyword presence alone.",
     "5. For code submissions, distinguish static evidence from runtime evidence. Treat compilation/output as evidence for the submitted version only when either automaticVerification.matchesSubmittedSource=true or executionEvidence contains a run with matchesSubmittedSource=true. Automatic verification is platform-generated from the frozen submission and takes precedence over older student run history. A historical or unmatched run does not prove the frozen submission compiles or runs. Obvious compile blockers visible in the frozen files are confirmed deficiencies, not pending uncertainty.",
+    "5a. For repository submissions, score demonstrable static implementation against the original rubric, including UI event handling, input validation, defensive checks and source-level navigation. Missing runtime evidence is a verification limitation, not a defect or automatic reason to defer all points. Award defensible supported points and hold only the specifically unresolved portion when the rubric actually requires runtime or when source evidence is insufficient. Full static credit is possible only when the published criterion is fully supported without runtime proof. Never assert successful execution or invent fixed point splits. Dependency context and static checks corroborate source relationships, not individual ownership or execution. Unavailable or ambiguous dependencies are not confirmed defects.",
     "6. Requirements that are not separate rubric criteria may inform whether a published criterion is functional or meaningful, but never create extra point categories or change criterion weights.",
     "7. Do not infer authorship, plagiarism, misconduct, or AI use from coding style or identifiers.",
     "8. Return only one valid JSON object matching REQUIRED RESPONSE JSON. No Markdown fences or surrounding commentary.",

@@ -52,9 +52,9 @@ test("cache keys preserve the released task UI while advancing Studio runtime be
   const shared=html.match(/css\/adminerva-ui\.css\?v=([^"]+)"/)?.[1];
   const workspace=html.match(/css\/playground-workspace\.css\?v=([^"]+)"/)?.[1];
   assert.ok(workspace&&(workspace==="20261204-library-controls-1"||workspace===shared),"workspace CSS must use the released library revision or current shared release key");
-  assert.match(html,/js\/student\/playground\.js\?v=20261205-companion-recheck1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-historical-1/);
   assert.match(ui,/No Exam Integrity observation or Companion monitoring is active/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-receipt-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261207-native-historical-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
@@ -303,4 +303,31 @@ test("submission uses one confirmed save and an exact scoped receipt rather than
  assert.match(submit,/row\.snapshotHash===attempt\.snapshotHash/);
  assert.match(submit,/if\(receipt\)\{finishReceipt\(receipt,attempt\);return;\}/);
  assert.equal((submit.match(/new CustomEvent\("adminerva:studio-submitted"/g)||[]).length,1);
+});
+
+
+test("historical personalized hand-in accepts an unbound existing project only from the exact task with verified variant",()=>{
+ const source=read("js/student/studio-assessment-submit.mjs");
+ const start=source.indexOf("  function legacyPersonalizedRouteAllowed("),end=source.indexOf("  const legacyRouteAllowed=",start);
+ assert.ok(start>=0&&end>start);
+ const {route,variant}=new Function(source.slice(start,end)+";return {route:legacyPersonalizedRouteAllowed,variant:legacyPersonalizedVariantMatches};")();
+ const task={id:"oop"},student={id:"student"},assigned={assessmentId:"oop",studentId:"student",variantId:"original",attempt:1};
+ assert.equal(route(task,null,"oop"),true);
+ assert.equal(route(task,null,"other"),false);
+ assert.equal(route(task,{assessmentId:"other"},"oop"),false);
+ assert.equal(route(task,{assessmentId:"oop",assessmentOrigin:"legacy"},""),true);
+ assert.equal(route(task,{assessmentOrigin:"school"},"oop"),false);
+ assert.equal(route(task,{assessmentId:"oop",assessmentOrigin:"school"},"oop"),false);
+ for(const exam of [{practicalExam:true},{manualOpenRequired:true}]){
+   assert.equal(route({...task,...exam},null,"oop"),false);
+   assert.equal(route({...task,...exam},{assessmentId:"oop",assessmentOrigin:"legacy"},"oop"),true);
+ }
+ assert.equal(variant(task,student,assigned),true);
+ for(const wrong of [null,{...assigned,studentId:"other"},{...assigned,assessmentId:"other"},
+   {...assigned,canonicalV4:true},{...assigned,variantId:""},{...assigned,attempt:0}])
+   assert.equal(variant(task,student,wrong),false);
+ assert.match(source,/!legacyRouteAllowed\(task\)/);
+ assert.match(source,/!legacyRouteAllowed\(assessment\)/);
+ assert.match(source,/!legacyPersonalizedVariantMatches\(task,chosen\.student,/);
+ assert.match(source,/!legacyPersonalizedVariantMatches\(assessment,student,/);
 });

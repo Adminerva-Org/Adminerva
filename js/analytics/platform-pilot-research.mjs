@@ -29,8 +29,21 @@ function coverageText(label,row){
     const labels={studio_submissions:"Studio",github_evidence:"GitHub",assessment_submissions:"Other submissions",student_grades:"Published grades",class_record_period_grades:"Released period grades"};
     for(const [key,value] of Object.entries(row.academicCoverage)){
       const detail=document.createElement("span");detail.className="block mt-1";
-      detail.textContent=labels[key]+": "+(value.state==="available"?value.records+" records / "+value.learners+" learners"+(value.revisedRecords===null?"":" / "+value.revisedRecords+" revised records"):value.state+" — not zero");
+      const denominator=row.activeDirectoryStudents;
+      const missing=value.state==="available"&&Number.isSafeInteger(denominator)&&Number.isSafeInteger(value.learners)&&denominator>=value.learners?denominator-value.learners:null;
+      detail.textContent=labels[key]+": "+(value.state==="available"?value.records+" records / "+value.learners+" distinct learners"+(value.revisedRecords===null?"":" / "+value.revisedRecords+" revised records")+(missing===null?"":" / "+missing+" without matching records"):value.state+" — not zero")+(Number.isInteger(value.totalOfferings)?" · "+value.availableOfferings+"/"+value.totalOfferings+" offerings available":"");
       card.append(detail);
+    }
+  }
+  const consistency=row.assessmentConsistency;
+  if(consistency){
+    const detail=document.createElement("span");detail.className="block mt-2 font-semibold";
+    detail.textContent=consistency.state==="available"?"Published canonical tasks: "+consistency.publishedTasks+" · tasks with matching evidence: "+consistency.tasksWithEvidence+" · distinct submitted learner-task pairs: "+consistency.submittedPairs+" · unambiguous revised pairs: "+consistency.revisedPairs+" · published-grade pairs: "+consistency.publishedGradePairs+".":"Assessment consistency: "+consistency.state+" — not zero.";
+    card.append(detail);
+    if(consistency.state==="available"){
+      const links=document.createElement("span");links.className="block";
+      links.textContent="Grade reference checks: "+consistency.currentEvidenceGradePairs+" match current evidence · "+consistency.olderVersionGradePairs+" reference older versions · "+consistency.unmatchedGradePairs+" unmatched · "+consistency.ambiguousSubmissionPairs+" ambiguous submission pairs · "+consistency.ambiguousGradePairs+" ambiguous grade pairs. Review leads only; not a score or completion audit.";
+      card.append(links);
     }
   }
   return card;
@@ -44,7 +57,7 @@ async function checkCoverage(event){
     if(turn!==coverageTurn||auth.currentUser?.uid!==uid||coverageSchool.value!==schoolId)return;
     if(result.state==="not_configured"){coverageStatus.textContent="No authorized study invitation is configured for this school.";return;}
     if(result.state!=="available"||result.schoolId!==schoolId)throw Error("Invalid coverage result");
-    coverageStatus.textContent="Current roster and academic availability, not a consented study dataset. Diagnostic and test sample window: "+timestampText(result.windowStart)+" to "+timestampText(result.windowEnd)+". Test sample: "+(result.sampleState==="unavailable"?"unavailable":result.sampleTruncated?"capped at "+result.sampleLimit+" events":(result.sampleEvents??"unknown")+" events")+". No observation is not proof of inactivity.";
+    coverageStatus.textContent="Current roster and academic availability, not a consented study dataset. Coverage generated: "+timestampText(result.generatedAt)+". Academic records are not date-limited. No matching record is not proof of nonparticipation. Diagnostic and test sample window: "+timestampText(result.windowStart)+" to "+timestampText(result.windowEnd)+". Test sample: "+(result.sampleState==="unavailable"?"unavailable":result.sampleTruncated?"capped at "+result.sampleLimit+" events":(result.sampleEvents??"unknown")+" events")+". No observation is not proof of inactivity.";
     coverageReport=result;coverageExport.disabled=false;
     coverageResult.append(coverageText("Unique cohort total",result.cohort));
     for(const row of result.offerings||[])coverageResult.append(coverageText(row.label+(row.active?"":" (inactive offering)"),row));
@@ -55,11 +68,12 @@ async function checkCoverage(event){
 coverageExport.addEventListener("click",()=>{
  if(!coverageReport||!auth.currentUser)return;
  const sourceNames=["studio_submissions","github_evidence","assessment_submissions","student_grades","class_record_period_grades"];
- const header=["Generated UTC","School","Study","Wave","Invitation enabled","Scheduled start UTC","Scheduled end UTC","Diagnostic window start UTC","Diagnostic window end UTC","Test sample state","Test sample capped","Test sample limit","Row scope","Class","Offering active","Active enrollment person references","Verified active directory students","Unverified person references","Invalid roster rows","Duplicate roster rows","Active linked accounts","Designation state","Designated enabled","Designated opted out","Designated observed in sample","Diagnostic state","Recent platform diagnostic accounts","Browser diagnostics off","Preference state","Optional activity enabled",...sourceNames.flatMap(name=>[name+" state",name+" records",name+" learners",name+" revised records"]),"Scope"];
+ const consistencyKeys=["publishedTasks","tasksWithEvidence","submittedPairs","revisedPairs","publishedGradePairs","currentEvidenceGradePairs","olderVersionGradePairs","unmatchedGradePairs","ambiguousSubmissionPairs","ambiguousGradePairs"];
+ const header=["Generated UTC","School","Study","Wave","Invitation enabled","Scheduled start UTC","Scheduled end UTC","Diagnostic window start UTC","Diagnostic window end UTC","Test sample state","Test sample capped","Test sample limit","Row scope","Class","Offering active","Active enrollment person references","Verified active directory students","Unverified person references","Invalid roster rows","Duplicate roster rows","Active linked accounts","Designation state","Designated enabled","Designated opted out","Designated observed in sample","Diagnostic state","Recent platform diagnostic accounts","Browser diagnostics off","Preference state","Optional activity enabled",...sourceNames.flatMap(name=>[name+" state",name+" records",name+" learners",name+" revised records",name+" verified learners without matching records",name+" available offerings",name+" total offerings"]),"Assessment consistency state",...consistencyKeys,"Scope"];
  const report=coverageReport,reportRows=[{...report.cohort,label:"All configured offerings",rowScope:"unique cohort"},...(report.offerings||[]).map(row=>({...row,rowScope:"offering"}))];
  const data=[header,...reportRows.map(row=>[
  timestampText(report.generatedAt),coverageSchool.selectedOptions[0]?.textContent,report.studyId,report.waveId,report.invitationEnabled,timestampText(report.scheduledStart),timestampText(report.scheduledEnd),timestampText(report.windowStart),timestampText(report.windowEnd),report.sampleState||"unavailable",report.sampleTruncated,report.sampleLimit,row.rowScope,row.label,row.active,row.rosterPeople,row.activeDirectoryStudents,row.unverifiedPersonReferences,row.invalidRosterRows,row.duplicateRosterRows,row.linkedActiveAccounts,row.designationState||"unavailable",row.designatedEnabled,row.designatedOptedOut,row.designatedObservedInSample,row.operational?.diagnosticState||"unavailable",row.operational?.diagnosticAccounts,row.operational?.browserDiagnosticsOff,row.operational?.preferenceState||"unavailable",row.operational?.optionalActivityEnabled,
- ...sourceNames.flatMap(name=>{const item=row.academicCoverage?.[name];return [item?.state||(row.rowScope==="unique cohort"?"not_aggregated":"unavailable"),item?.records,item?.learners,item?.revisedRecords];}),report.note
+ ...sourceNames.flatMap(name=>{const item=row.academicCoverage?.[name];const denominator=row.activeDirectoryStudents,missing=item?.state==="available"&&Number.isSafeInteger(denominator)&&Number.isSafeInteger(item.learners)&&denominator>=item.learners?denominator-item.learners:null;return [item?.state||(row.rowScope==="unique cohort"?"not_aggregated":"unavailable"),item?.records,item?.learners,item?.revisedRecords,missing,item?.availableOfferings,item?.totalOfferings];}),row.assessmentConsistency?.state||(row.rowScope==="unique cohort"?"not_aggregated":"unavailable"),...consistencyKeys.map(key=>row.assessmentConsistency?.[key]),report.note
  ])].map(row=>row.map(csvCell).join(",")).join("\r\n");
  const url=URL.createObjectURL(new Blob(["\ufeff",data],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
  a.href=url;a.download="adminerva-cohort-record-coverage-"+new Date(coverageReport.generatedAt).toISOString().slice(0,10)+".csv";

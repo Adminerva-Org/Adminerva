@@ -31,6 +31,7 @@ function subjectQuery(item=current){
   if(item?.subjectId)q.set("subjectId",item.subjectId);
   if(item?.subject)q.set("subject",item.subject);
   if(item?.offeringId)q.set("offeringId",item.offeringId);
+  if(!legacyMode&&picker?.scope.current?.schoolId)q.set("schoolId",picker.scope.current.schoolId);
   return q.toString()?"?"+q.toString():"";
 }
 function isProgramming(item=current){return /computer\s*programming|programming/i.test(String(item?.subject||""));}
@@ -58,19 +59,18 @@ function resolveClass(classes){
 }
 function courseLabel(item){return [item?.section,item?.term,item?.year].filter(Boolean).join(" · ");}
 function updateLinks(){
-  const controls=["subjectAssignmentsLink","subjectAllWorkLink","subjectQuickAssignments","subjectGradesLink","subjectQuickGrades","subjectProjectsLink","subjectQuickProjects","subjectQuickStudio"];
+  const controls=["subjectAssignmentsLink","subjectAllWorkLink","subjectGradesLink","subjectProjectsLink","subjectQuickStudio"];
   for(const id of controls){const link=el(id);if(!current){link.removeAttribute("href");link.setAttribute("aria-disabled","true");link.setAttribute("tabindex","-1");link.classList.add("opacity-50","pointer-events-none");}else{link.removeAttribute("aria-disabled");link.removeAttribute("tabindex");link.classList.remove("opacity-50","pointer-events-none");}}
   if(!current)return;
   const q=subjectQuery(),assign="student-assessments.html"+q;
   const grades=legacyMode?assign:"school-student-grades.html"+q;
   const projects=legacyMode?"student-dashboard.html":"school-student-projects.html"+q;
-  for(const id of ["subjectAssignmentsLink","subjectAllWorkLink","subjectQuickAssignments"])el(id).href=assign;
-  for(const id of ["subjectGradesLink","subjectQuickGrades"])el(id).href=grades;
-  for(const id of ["subjectProjectsLink","subjectQuickProjects"])el(id).href=projects;
+  for(const id of ["subjectAssignmentsLink","subjectAllWorkLink"])el(id).href=assign;
+  for(const id of ["subjectGradesLink"])el(id).href=grades;
+  for(const id of ["subjectProjectsLink"])el(id).href=projects;
   el("subjectGradesLink").textContent=legacyMode?"Results":"Grades";
-  el("subjectQuickGrades").firstChild.textContent=legacyMode?"Results ":"My Grades ";
   const studio=el("subjectQuickStudio");
-  studio.href=current?.offeringId&&!legacyMode?"student-playground.html?offeringId="+encodeURIComponent(current.offeringId):"student-playground.html";
+  studio.href=current?.offeringId&&!legacyMode?"student-playground.html"+subjectQuery():"student-playground.html";
 }
 function renderHeader(){
   el("subjectClassroomTitle").textContent=current?.subject||requestedSubjectName||"Subject";
@@ -251,6 +251,9 @@ async function refresh(){
     profile=await scoped(profileApi,"my_profile");if(turn!==epoch)return;
     current=resolveClass(profile.classes||[]);
     if(!current){renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());setStatus("The requested class is not available in this school. Return to All subjects to choose an active class.",true);return;}
+    const url=new URL(location.href);
+    for(const [key,value] of new URLSearchParams(subjectQuery()))url.searchParams.set(key,value);
+    if(url.href!==location.href){history.replaceState(history.state,"",url.pathname+url.search+url.hash);document.dispatchEvent(new Event("adminerva:navigation-context-changed"));}
     renderHeader();
     const [assignmentResult,gradeResult,streamResult]=await Promise.all([
       scoped(assessmentApi,"list_student").catch(error=>({assignments:[],error:error?.message||"Classwork unavailable"})),
@@ -276,6 +279,7 @@ el("subjectOfferingSelect").addEventListener("change",event=>{
   const selected=(profile?.classes||[]).find(item=>item.offeringId===event.target.value);
   if(!selected)return;const q=new URLSearchParams();q.set("subjectId",selected.subjectId);q.set("subject",selected.subject);q.set("offeringId",selected.offeringId);
   if(legacyMode)q.set("legacy","1");
+  else if(picker?.scope.current?.schoolId)q.set("schoolId",picker.scope.current.schoolId);
   location.href="student-subject.html?"+q.toString();
 });
 el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy():refresh()));

@@ -200,10 +200,238 @@ test("saved attendance retains historical students and rejects partial or change
 });
 test("attendance loads before editing and binds saves to the verified date and school context",()=>{
  const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8"),server=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
- assert.match(ui,/setBusy\(false\);await loadAttendance\(\{discard:true\}\)/);
+ assert.match(ui,/if\(date\)await loadAttendance\(\{discard:true\}\)/);
  assert.match(ui,/loadedAttendance\.date!==el\("advisoryAttendanceDate"\)\.value/);
  assert.match(ui,/const date=loadedAttendance\.date,entries=loadedAttendance\.students\.map/);
  assert.match(server,/const latest=await roster\(tx\)/);
  assert.match(server,/Your school attendance authority changed/);
  assert.match(server,/rosterBasis:data\?"saved_entries":"current_active_placement"/);
+});
+
+
+
+test("monthly attendance dates respect leap years and reject invalid months",()=>{
+ const {attendanceMonth,schoolToday}=require("../functions/school-attendance.js");
+ assert.equal(attendanceMonth("2028-02").length,29);
+ assert.equal(attendanceMonth("2026-02").length,28);
+ assert.equal(attendanceMonth("2026-12").at(-1),"2026-12-31");
+ assert.throws(()=>attendanceMonth("2026-13"),/invalid/i);
+ assert.equal(schoolToday("Asia/Manila",new Date("2026-12-31T16:01:00Z")),"2027-01-01");
+});
+test("non-instruction days never overwrite saved marks, and future attendance is rejected",()=>{
+ const {assertDayTypeChange}=require("../functions/school-attendance.js");
+ const blank={a:{status:"unmarked",note:""}},present={a:{status:"present",note:""}};
+ assert.doesNotThrow(()=>assertDayTypeChange(null,"holiday",blank,true,"2026-12-07","2026-12-06"));
+ assert.throws(()=>assertDayTypeChange(null,"instruction",present,true,"2026-12-07","2026-12-06"),/Future/);
+ assert.throws(()=>assertDayTypeChange({entries:present},"holiday",blank,true,"2026-12-06","2026-12-06"),/cannot be replaced/);
+ assert.throws(()=>assertDayTypeChange(null,"suspension",present,true,"2026-12-06","2026-12-06"),/individual attendance/);
+ assert.throws(()=>assertDayTypeChange({dayType:"holiday",entries:blank},"instruction",present,false,"2026-12-06","2026-12-06"),/monthly register/);
+ assert.doesNotThrow(()=>assertDayTypeChange({dayType:"holiday",entries:blank},"instruction",present,true,"2026-12-06","2026-12-06"));
+});
+test("monthly register saves the full verified day, never the visible search results",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const html=readFileSync(new URL("../teacher-advisory.html",import.meta.url),"utf8");
+ const server=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ assert.match(html,/type="month"/);
+ assert.match(ui,/scopedAttendance\("section_month"/);
+ assert.match(ui,/const date=loadedAttendance\.date,entries=loadedAttendance\.students\.map/);
+ assert.match(ui,/row\.status==="unmarked"\?"present":row\.status/);
+ assert.match(ui,/if\(result\.date!==date\|\|result\.sectionId!==current\.sectionId/);
+ assert.match(server,/assertDayTypeChange\(prior,dayType,entries/);
+ assert.match(server,/await db\.getAll\(\.\.\.refs\)/);
+});
+
+
+test("attendance cell tap cycles without marking a swipe or cancelled pointer",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const cycle=new Function(ui.slice(ui.indexOf("function cycleStatus("),ui.indexOf("function setCell("))+";return cycleStatus;")();
+ assert.deepEqual(["present","absent","late","excused","unmarked"].map(cycle),["absent","late","excused","present","absent"]);
+ const grid={scrollLeft:0,scrollTop:0},win={scrollX:0,scrollY:0},handlers={};
+ const bind=new Function("el","window",ui.slice(ui.indexOf("function bindTap("),ui.indexOf("function undoEdit("))+";return bindTap;")(()=>grid,win);
+ let count=0;bind({addEventListener:(name,fn)=>handlers[name]=fn},()=>count++);
+ const pointer={isPrimary:true,button:0,pointerId:1,clientX:20,clientY:30};
+ const click={detail:1,pointerType:"touch"};
+ handlers.pointerdown(pointer);handlers.pointerup(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);handlers.pointermove({...pointer,clientX:40});handlers.pointerup(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);grid.scrollTop=20;handlers.pointerup(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);handlers.pointercancel();handlers.click(click);assert.equal(count,1);
+ handlers.pointerdown(pointer);handlers.click(click);assert.equal(count,1);
+ handlers.click({detail:0});assert.equal(count,2);
+});
+test("monthly totals exclude unsaved, section closure and school closure dates",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const totals=new Function(ui.slice(ui.indexOf("function monthlyTotals("),ui.indexOf("function csvCell("))+";return monthlyTotals;")();
+ const day=(date,dayType,status)=>({date,dayType,students:[{personId:"p",status}]});
+ const days=[day("2026-12-01","instruction","present"),day("2026-12-02","instruction","absent"),day("2026-12-03","holiday","unmarked"),day("2026-12-04","instruction","late"),day("2026-12-05","instruction","unmarked")];
+ assert.deepEqual(totals(days,"p",{"2026-12-02":"suspension"}),{present:1,absent:0,late:1,excused:0,unmarked:1});
+ assert.deepEqual(totals(days,"other"),{present:0,absent:0,late:0,excused:0,unmarked:0});
+ const csv=new Function(ui.slice(ui.indexOf("function csvCell("),ui.indexOf("function reportRows("))+";return csvCell;")();
+ assert.equal(csv("=1+1"),"\"'=1+1\"");
+});
+test("school-wide closures cannot overwrite an existing instructional attendance record",()=>{
+ const {assertCalendarDeclaration,calendarRecord}=require("../functions/school-attendance.js");
+ const {createHash}=require("node:crypto"),date="2026-12-07",row={schoolId:"s",date,yearId:"y",sectionId:"x",status:"active",dayType:"instruction"};
+ const id=createHash("sha256").update(JSON.stringify(["y","x",date])).digest("hex");
+ assert.throws(()=>assertCalendarDeclaration("holiday",[{id,data:()=>row}],"s",date),/Saved instructional/);
+ assert.doesNotThrow(()=>assertCalendarDeclaration("instruction",[{id,data:()=>row}],"s",date));
+ assert.throws(()=>assertCalendarDeclaration("suspension",[{id,data:()=>({...row,schoolId:"other"})}],"s",date),/scope/);
+ assert.deepEqual(calendarRecord({exists:false},"s",date),{type:"instruction",revision:0});
+});
+
+
+test("attendance reporting dates use official period boundaries and exclude future dates",()=>{
+ const {reportDates,reportPeriod}=require("../functions/school-attendance.js");
+ assert.deepEqual(reportDates("2026-12-01","2026-12-31","2026-12-02"),["2026-12-01","2026-12-02"]);
+ assert.equal(reportDates("2028-01-01","2028-12-31","2028-12-31").length,366);
+ assert.deepEqual(reportDates("2026-12-10","2026-12-31","2026-12-02"),[]);
+ assert.throws(()=>reportDates("2026-01-01","2027-12-31","2026-12-02"),/366/);
+ assert.throws(()=>reportDates("2026-12-31","2026-12-01","2026-12-02"),/reversed/);
+ assert.equal(reportPeriod({startDate:"2026-07-01",endDate:"2026-09-30"},{startDate:"2026-07-01",endDate:"2027-05-31"}),true);
+ assert.equal(reportPeriod({startDate:"2026-06-01",endDate:"2026-09-30"},{startDate:"2026-07-01",endDate:"2027-05-31"}),false);
+ assert.equal(reportPeriod({startDate:"2026-07-01"},{}),false);
+});
+test("attendance period summary preserves historical membership without inferring absences",()=>{
+ const {summarizeAttendanceReport}=require("../functions/school-attendance.js");
+ const p=(personId,status,note="")=>({personId,name:personId,status,note});
+ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06"];
+ const days=[
+  {date:dates[0],dayType:"instruction",revision:2,students:[p("former","absent","verified"),p("current","unmarked")]},
+  {date:dates[1],dayType:"instruction",revision:1,students:[p("current","present")]},
+  {date:dates[2],dayType:"instruction",revision:1,students:[p("current","late")]},
+  {date:dates[3],dayType:"holiday",revision:1,students:[p("current","unmarked")]}
+ ];
+ const args={dates,days,calendar:{[dates[2]]:"suspension",[dates[4]]:"holiday"},students:[p("current","unmarked"),p("new","unmarked")]};
+ const result=summarizeAttendanceReport(args);
+ assert.deepEqual(result.coverage,{instructionDays:2,nonInstructionDays:2,unrecordedDates:1,conflictDates:1,incompleteDays:1});
+ assert.equal(result.students.find(s=>s.personId==="former").absent,1);
+ assert.equal(result.students.find(s=>s.personId==="current").late,0);
+ assert.equal(result.students.find(s=>s.personId==="current").unmarked,1);
+ assert.equal(result.students.find(s=>s.personId==="new").absent,0);
+ assert.deepEqual(result.history,[]);
+ const history=summarizeAttendanceReport({...args,personId:"former"});
+ assert.equal(history.students.length,1);
+ assert.deepEqual(history.history,[{date:dates[0],status:"absent",note:"verified",revision:2}]);
+ assert.throws(()=>summarizeAttendanceReport({...args,personId:"outside"}),/verified roster/);
+});
+
+
+test("historical corrections patch only original saved roster entries",()=>{
+ const {prepareHistoricalCorrection}=require("../functions/school-attendance.js");
+ const original={dayType:"instruction",entries:{former:{status:"absent",note:"old"},other:{status:"late",note:"retain"}},rosterSnapshot:{former:{name:"Former student"},other:{name:"Other student"}}};
+ const result=prepareHistoricalCorrection(original,[{personId:"former",status:"excused",note:"verified"}]," Verified correction ");
+ assert.deepEqual(result.changed,["former"]);
+ assert.deepEqual(result.entries.former,{status:"excused",note:"verified"});
+ assert.deepEqual(result.entries.other,original.entries.other);
+ assert.equal(original.entries.former.status,"absent");
+ assert.equal(result.reason,"Verified correction");
+ assert.throws(()=>prepareHistoricalCorrection(original,[{personId:"new",status:"present"}],"reason"),/outside/);
+ assert.throws(()=>prepareHistoricalCorrection(original,[{personId:"former",status:"present"}],""),/reason/);
+ assert.throws(()=>prepareHistoricalCorrection({...original,dayType:"holiday"},[{personId:"former",status:"present"}],"reason"),/saved instructional/);
+ assert.throws(()=>prepareHistoricalCorrection(original,[{personId:"former",status:"absent",note:"old"}],"reason"),/No attendance changes/);
+});
+test("special school days retain instructional semantics without creating attendance",()=>{
+ const {calendarRecord}=require("../functions/school-attendance.js");
+ const date="2026-12-12",row={schoolId:"s",date,type:"instruction",revision:2,specialInstruction:true};
+ assert.deepEqual(calendarRecord({exists:true,data:()=>row},"s",date),{type:"instruction",revision:2,specialInstruction:true});
+ assert.throws(()=>calendarRecord({exists:true,data:()=>({...row,type:"holiday"})},"s",date),/special-day/);
+ assert.throws(()=>calendarRecord({exists:true,data:()=>({...row,schoolId:"other"})},"s",date),/institutional review/);
+});
+test("historical correction transaction retains revision archive and rechecks real School Admin",()=>{
+ const source=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ const action=source.slice(source.indexOf('if(action==="correct_saved_day")'),source.indexOf('if(input.action==="save_section_day")'));
+ assert.match(action,/!admin\|\|ctx\.platformOverride/);
+ assert.match(action,/member\.data\(\)\.roles\.includes\("school_admin"\)/);
+ assert.match(action,/revision!==expected/);
+ assert.match(action,/prepareHistoricalCorrection\(prior,input\.changes,input\.reason\)/);
+ assert.match(action,/tx\.create\(dayRef\.collection\("revisions"\)/);
+ assert.match(action,/tx\.update\(dayRef,\{entries,revision:nextRevision/);
+ assert.doesNotMatch(action,/await roster\(/);
+});
+
+
+test("recurring attendance schedules are effective-dated and never rewrite past dates",()=>{
+ const {checkedWeekdays,weeklySchedule,updateWeeklySchedule,dayExpectation}=require("../functions/school-attendance.js");
+ const empty=weeklySchedule({exists:false},"s");
+ assert.equal(dayExpectation("2026-12-06",empty),"unknown");
+ const first=updateWeeklySchedule(empty,"2026-12-07",[5,1,2,3,4],"2026-12-07");
+ assert.deepEqual(first,{revision:1,versions:[{effectiveFrom:"2026-12-07",weekdays:[1,2,3,4,5]}]});
+ assert.equal(dayExpectation("2026-12-06",first),"unknown");
+ assert.equal(dayExpectation("2026-12-07",first),"expected");
+ assert.equal(dayExpectation("2026-12-12",first),"not_expected");
+ assert.equal(dayExpectation("2026-12-12",first,{type:"instruction",specialInstruction:true}),"expected");
+ assert.equal(dayExpectation("2026-12-07",first,{type:"holiday"}),"closed");
+ const next=updateWeeklySchedule(first,"2026-12-14",[1,2,3,4,5,6],"2026-12-08");
+ assert.equal(dayExpectation("2026-12-12",next),"not_expected");
+ assert.equal(dayExpectation("2026-12-19",next),"expected");
+ assert.throws(()=>updateWeeklySchedule(next,"2026-12-07",[1],"2026-12-08"),/past/);
+ assert.throws(()=>checkedWeekdays([1,1]),/distinct/);
+ assert.throws(()=>checkedWeekdays([7]),/distinct/);
+ assert.throws(()=>weeklySchedule({exists:true,data:()=>({schoolId:"other",...first})},"s"),/review/);
+});
+test("expected attendance coverage separates missing school days, unknown dates and saved instruction outside schedule",()=>{
+ const {expectedCoverage}=require("../functions/school-attendance.js");
+ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07","2026-12-08"];
+ const instruction=date=>({date,dayType:"instruction",students:[{status:"unmarked"}]});
+ const days=[instruction(dates[0]),instruction(dates[2]),instruction(dates[3]),{date:dates[4],dayType:"holiday",students:[]}];
+ const expectation=Object.fromEntries(dates.map((date,i)=>[date,["unknown","expected","expected","not_expected","expected","closed","not_expected","unknown"][i]]));
+ assert.deepEqual(expectedCoverage(dates,days,expectation),{expected:2,recorded:1,missing:1,incomplete:1,notExpected:2,unknown:2,recordedOutsideSchedule:1,closures:2,conflicts:0});
+});
+test("weekly schedule changes remain school-admin-only, audited and revision guarded",()=>{
+ const source=readFileSync(new URL("../functions/school-attendance.js",import.meta.url),"utf8");
+ const action=source.slice(source.indexOf('if(action==="save_weekly_schedule")'),source.indexOf('if(action==="save_calendar_day")'));
+ assert.match(action,/!admin\|\|ctx\.platformOverride/);
+ assert.match(action,/prior\.revision!==expected/);
+ assert.match(action,/tx\.create\(scheduleRef\.collection\("revisions"\)/);
+ assert.match(action,/attendance_weekly_schedule_saved/);
+ assert.doesNotMatch(action,/attendance_days\//);
+});
+
+
+test("SF2 preparation flags verified consecutive absences without filling missing dates",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const prepare=new Function(ui.slice(ui.indexOf("function sf2Preparation("),ui.indexOf("function renderSf2Preparation("))+";return sf2Preparation;")();
+ const dates=Array.from({length:10},(_,i)=>"2026-12-"+String(i+1).padStart(2,"0"));
+ const days=[0,1,2,5,6,8].map(i=>({date:dates[i],dayType:"instruction",students:[{personId:"p",name:"Learner",status:"absent"}]}));
+ const month={month:"2026-12",dates,days,calendar:{[dates[4]]:"holiday"},expectations:Object.fromEntries(dates.map((d,i)=>[d,i===3?"not_expected":i===4?"closed":"expected"]))};
+ const result=prepare(month,dates[9]);
+ assert.equal(result.alerts.length,1);assert.equal(result.alerts[0].count,5);assert.equal(result.alerts[0].through,dates[6]);
+ assert.equal(result.totals.missing,2);assert.equal(result.monthEnded,false);
+ const missing={...month,days:days.filter(day=>day.date!==dates[2])};assert.deepEqual(prepare(missing,dates[9]).alerts,[]);
+ const unknown={...month,expectations:{...month.expectations,[dates[3]]:"unknown"}};assert.deepEqual(prepare(unknown,dates[9]).alerts,[]);
+ const excused={...month,days:days.map(day=>day.date===dates[1]?{...day,students:[{personId:"p",name:"Learner",status:"excused"}]}:day)};
+ assert.deepEqual(prepare(excused,dates[9]).alerts,[]);assert.equal(prepare(excused,dates[9]).totals.excused,1);
+});
+
+
+test("tabular XLSX exports use real workbook parts and preserve identifiers and inert text",async()=>{
+ const {buildTabularXlsx}=await import("../js/core/tabular-xlsx.mjs");
+ const bytes=buildTabularXlsx([["Name","ID"],["=2+2","0000123"],["A&B <x>",7]],{headerRow:1,freezeColumns:1});
+ const view=new DataView(bytes.buffer),decoder=new TextDecoder(),parts={};
+ let p=0;
+ while(view.getUint32(p,true)===0x04034b50){
+  const length=view.getUint16(p+26,true),size=view.getUint32(p+18,true),start=p+30+length;
+  parts[decoder.decode(bytes.slice(p+30,start))]=decoder.decode(bytes.slice(start,start+size));p=start+size;
+ }
+ assert.equal(view.getUint32(p,true),0x02014b50);
+ assert.equal(view.getUint32(bytes.length-22,true),0x06054b50);
+ assert.ok(parts["[Content_Types].xml"]);assert.ok(parts["xl/workbook.xml"]);assert.ok(parts["xl/styles.xml"]);
+ const sheet=parts["xl/worksheets/sheet1.xml"];
+ assert.match(sheet,/t="inlineStr"><is><t xml:space="preserve">0000123/);
+ assert.match(sheet,/t="inlineStr"><is><t xml:space="preserve">=2\+2/);
+ assert.doesNotMatch(sheet,/<f[ >]/);
+ assert.match(sheet,/A&amp;B &lt;x&gt;/);
+ assert.match(sheet,/<v>7<\/v>/);
+});
+test("SF2 draft exports only verified present as blank and leaves official denominators unresolved",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const draft=new Function(ui.slice(ui.indexOf("function sf2Preparation("),ui.indexOf("function renderSf2Preparation("))+ui.slice(ui.indexOf("function sf2DraftRows("),ui.indexOf("function openSf2Preview("))+";return sf2DraftRows;")();
+ const dates=["2026-12-01","2026-12-02","2026-12-03","2026-12-04","2026-12-05","2026-12-06","2026-12-07"];
+ const student={personId:"p",name:"Learner",studentNumber:"000123"};
+ const day=(i,status)=>({date:dates[i],dayType:"instruction",students:[{...student,status}]});
+ const month={month:"2026-12",dates,days:[day(0,"present"),day(1,"absent"),day(2,"excused"),day(3,"late")],calendar:{[dates[5]]:"holiday"},expectations:Object.fromEntries(dates.map((date,i)=>[date,i===5?"closed":"expected"]))};
+ const rows=draft(month,{yearName:"Year",sectionName:"Section",students:[student,{personId:"new",name:"New learner",studentNumber:"002"}]},dates[5]);
+ assert.deepEqual(rows.find(row=>Number.isInteger(row[0])&&row[1]==="Learner").slice(3,10),["","X","E","T","·","—","Upcoming"]);
+ assert.deepEqual(rows.find(row=>row[1]==="New learner").slice(3,7),["N/A","N/A","N/A","N/A"]);
+ assert.equal(rows.find(row=>row[1]==="Average daily attendance")[2],"Not verified");
+ assert.equal(rows.find(row=>row[1]==="Adviser / school head certification")[2],"Not certified");
 });

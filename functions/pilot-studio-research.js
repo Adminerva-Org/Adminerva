@@ -177,7 +177,7 @@ function coverageCounts(personIds,identities,observed){
 }
 const RECORD_LIMIT=1000;
 const ORDINARY_SOURCES=["studio_submissions","github_evidence","assessment_submissions","student_grades","class_record_period_grades"];
-function ordinaryRecordCoverage(rows,{schoolId,offeringId,personIds,source,truncated=false}){
+function ordinaryRecordCoverage(rows,{schoolId,offeringId,personIds,source,truncated=false,observedPeople=null}){
  if(truncated)return {state:"capped",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};
  const people=new Set(personIds),seen=new Set();let records=0,revisedRecords=0;
  for(const row of rows){
@@ -189,14 +189,15 @@ function ordinaryRecordCoverage(rows,{schoolId,offeringId,personIds,source,trunc
   records++;seen.add(row.personId);
   if(!["student_grades","class_record_period_grades"].includes(source)&&Number(row.currentVersion)>1)revisedRecords++;
  }
+ if(observedPeople)for(const personId of seen)observedPeople.add(personId);
  return {state:"available",limit:RECORD_LIMIT,records,learners:seen.size,revisedRecords:["student_grades","class_record_period_grades"].includes(source)?null:revisedRecords};
 }
-function releasedGradeCoverage(rows,{schoolId,offeringId,personIds,revision}){
+function releasedGradeCoverage(rows,{schoolId,offeringId,personIds,revision,observedPeople=null}){
  if(!Number.isSafeInteger(revision)||revision<0)return {state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};
  if(revision===0)return {state:"available",limit:RECORD_LIMIT,records:0,learners:0,revisedRecords:null};
- return ordinaryRecordCoverage(rows.filter(row=>Number(row.finalizationRevision)===revision),{schoolId,offeringId,personIds,source:"class_record_period_grades"});
+ return ordinaryRecordCoverage(rows.filter(row=>Number(row.finalizationRevision)===revision),{schoolId,offeringId,personIds,source:"class_record_period_grades",observedPeople});
 }
-async function readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds){
+async function readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds,observedPeople){
  const unavailable={state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};
  const ref=db.doc(root+"class_record_finalizations/"+offeringId),current=await ref.get();
  if(!current.exists)return releasedGradeCoverage([],{schoolId,offeringId,personIds,revision:0});
@@ -216,19 +217,82 @@ async function readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds){
   const docs=await db.getAll(...refs.slice(i,i+50),{fieldMask:["schoolId","offeringId","personId","finalizationRevision"]});
   for(const doc of docs){if(!doc.exists)return unavailable;rows.push(doc.data());}
  }
- const result=releasedGradeCoverage(rows,{schoolId,offeringId,personIds:eligible,revision});
- if(result.learners!==eligible.length)return unavailable;
+ const confirmed=new Set();
+ const result=releasedGradeCoverage(rows,{schoolId,offeringId,personIds:eligible,revision,observedPeople:confirmed});
+ if(result.learners!==eligible.length||result.records!==eligible.length)return unavailable;
+ for(const id of confirmed)observedPeople?.add(id);
  return result;
 }
-async function ordinaryOfferingCoverage(db,root,schoolId,offeringId,personIds){
- const result={};
+const CONSISTENCY_FIELDS=["publishedTasks","tasksWithEvidence","submittedPairs","revisedPairs","publishedGradePairs","currentEvidenceGradePairs","olderVersionGradePairs","unmatchedGradePairs","ambiguousSubmissionPairs","ambiguousGradePairs"];
+const SOURCE_BY_TYPE={studio:"studio_submissions",github:"github_evidence",text:"assessment_submissions",link:"assessment_submissions"};
+const emptyConsistency=state=>({state,...Object.fromEntries(CONSISTENCY_FIELDS.map(key=>[key,null]))});
+function assessmentConsistency({schoolId,offeringId,personIds,tasks,rowsBySource,states}){
+ const sources=["assessments","studio_submissions","github_evidence","assessment_submissions","student_grades"];
+ if(sources.some(source=>!states[source]||states[source]==="unavailable"))return emptyConsistency("unavailable");
+ if(sources.some(source=>states[source]==="capped"))return emptyConsistency("capped");
+ const people=new Set(personIds),scope=row=>row.schoolId===schoolId&&row.offeringId===offeringId;
+ const catalog=new Map(tasks.filter(row=>scope(row)&&safeId(row.id)&&row.status==="deployed"&&row.published===true&&!["archived","cancelled"].includes(row.lifecycle)&&Object.hasOwn(SOURCE_BY_TYPE,row.submissionSource)).map(row=>[row.id,row.submissionSource]));
+ const pair=row=>JSON.stringify([row.taskId,row.personId]),submissions=new Map(),grades=new Map(),taskEvidence=new Set();
+ const append=(map,key,row)=>map.set(key,[...(map.get(key)||[]),row]);
+ for(const source of sources.slice(1,4))for(const row of rowsBySource[source]||[]){
+   const type=catalog.get(row.taskId);
+   if(!scope(row)||!people.has(row.personId)||!type||SOURCE_BY_TYPE[type]!==source||!safeId(row.id)||!Number.isSafeInteger(row.currentVersion)||row.currentVersion<1||!["submitted","reviewed","approved","reopened"].includes(row.status))continue;
+   if(source==="assessment_submissions"&&row.submissionSource!==type)continue;
+   append(submissions,pair(row),row);taskEvidence.add(row.taskId);
+ }
+ for(const row of rowsBySource.student_grades||[]){
+   if(scope(row)&&people.has(row.personId)&&catalog.has(row.taskId)&&row.status==="published")append(grades,pair(row),row);
+ }
+ const result={state:"available",...Object.fromEntries(CONSISTENCY_FIELDS.map(key=>[key,0])),publishedTasks:catalog.size,tasksWithEvidence:taskEvidence.size,submittedPairs:submissions.size,publishedGradePairs:grades.size};
+ for(const items of submissions.values()){
+   if(items.length>1)result.ambiguousSubmissionPairs++;
+   else if(items[0].currentVersion>1)result.revisedPairs++;
+ }
+ for(const [key,items] of grades){
+   if(items.length!==1){result.ambiguousGradePairs++;continue;}
+   const grade=items[0],evidence=submissions.get(key)||[];
+   if(evidence.length>1)continue;
+   const row=evidence[0],type=catalog.get(grade.taskId);
+   if(!row||grade.evidenceType!==type||grade.submissionId!==row.id||grade.studentUid!==row.studentUid||!Number.isSafeInteger(grade.submissionVersion)||grade.submissionVersion<1||grade.submissionVersion>row.currentVersion){result.unmatchedGradePairs++;continue;}
+   if(grade.submissionVersion===row.currentVersion)result.currentEvidenceGradePairs++;
+   else result.olderVersionGradePairs++;
+ }
+ return result;
+}
+async function ordinaryOfferingCoverage(db,root,schoolId,offeringId,personIds,observedBySource){
+ const result={},rowsBySource={},states={};
  for(const source of ORDINARY_SOURCES){
   try{
-   if(source==="class_record_period_grades"){result[source]=await readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds);continue;}
+   if(source==="class_record_period_grades"){result[source]=await readReleasedGradeCoverage(db,root,schoolId,offeringId,personIds,observedBySource.get(source));continue;}
    const snap=await db.collection(root+source).where("offeringId","==",offeringId)
-    .select("schoolId","offeringId","personId","status","currentVersion","releasedRevision").limit(RECORD_LIMIT+1).get();
-   result[source]=ordinaryRecordCoverage(snap.docs.map(doc=>doc.data()),{schoolId,offeringId,personIds,source,truncated:snap.size>RECORD_LIMIT});
-  }catch{result[source]={state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};}
+    .select("schoolId","offeringId","personId","status","currentVersion","taskId","studentUid","submissionSource","evidenceType","submissionId","submissionVersion").limit(RECORD_LIMIT+1).get();
+   const rows=snap.docs.map(doc=>({...doc.data(),id:doc.id}));
+   result[source]=ordinaryRecordCoverage(rows,{schoolId,offeringId,personIds,source,truncated:snap.size>RECORD_LIMIT,observedPeople:observedBySource.get(source)});
+   states[source]=result[source].state;rowsBySource[source]=rows;
+  }catch{result[source]={state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null};states[source]="unavailable";}
+ }
+ let tasks=[];
+ try{
+   const snap=await db.collection(root+"assessments").where("offeringId","==",offeringId).select("schoolId","offeringId","status","published","lifecycle","submissionSource").limit(RECORD_LIMIT+1).get();
+   states.assessments=snap.size>RECORD_LIMIT?"capped":"available";tasks=snap.docs.map(doc=>({...doc.data(),id:doc.id}));
+ }catch{states.assessments="unavailable";}
+ return {coverage:result,consistency:assessmentConsistency({schoolId,offeringId,personIds,tasks,rowsBySource,states})};
+}
+// Only aggregate counts leave the server. A single missing or capped offering makes the
+// corresponding cohort total unknown; never sum per-offering learner counts.
+function cohortAcademicCoverage(offerings,observedBySource){
+ const result={};
+ for(const source of ORDINARY_SOURCES){
+  const rows=offerings.map(offering=>offering[source]);
+  const available=rows.filter(row=>row?.state==="available");
+  const state=rows.some(row=>!row||row.state==="unavailable")?"unavailable":rows.some(row=>row.state==="capped")?"capped":"available";
+  const complete=rows.length>0&&state==="available"&&available.length===rows.length;
+  const revisions=complete&&rows.every(row=>Number.isSafeInteger(row.revisedRecords));
+  result[source]={state:complete?"available":state==="available"?"unavailable":state,limit:RECORD_LIMIT,
+    records:complete?rows.reduce((sum,row)=>sum+row.records,0):null,
+    learners:complete?(observedBySource.get(source)?.size||0):null,
+    revisedRecords:revisions?rows.reduce((sum,row)=>sum+row.revisedRecords,0):null,
+    availableOfferings:available.length,totalOfferings:rows.length};
  }
  return result;
 }
@@ -323,16 +387,16 @@ async function researchCoverage({db,request,authority,now}){
       designatedObservedInSample:designationRead.state==="available"&&sampleRead.state==="available"?counts.designatedObservedInSample:null,
       operational:availabilityCounts(personIds,identities,diagnostics,preferences,until)};
   };
-  const ordinary=[];
-  // Read only narrow metadata; no grade values, source, payload or student identifiers leave the server.
-  for(let i=0;i<ids.length;i++)ordinary.push(await ordinaryOfferingCoverage(db,root,schoolId,ids[i],personLists[i].filter(id=>activePeople.has(id))));
+  const ordinary=[],observedBySource=new Map(ORDINARY_SOURCES.map(source=>[source,new Set()]));
+  // Read only narrow metadata; retain deduplication sets inside this request, never export identities.
+  for(let i=0;i<ids.length;i++)ordinary.push(await ordinaryOfferingCoverage(db,root,schoolId,ids[i],personLists[i].filter(id=>activePeople.has(id)),observedBySource));
   const result={state:"available",schoolId,generatedAt:until,windowStart:since,windowEnd:until,
     scheduledStart:Number.isFinite(config.startsAt)?config.startsAt:null,scheduledEnd:Number.isFinite(config.endsAt)?config.endsAt:null,
     invitationEnabled:config.enabled===true,studyId:safeId(config.studyId)?config.studyId:null,waveId:safeId(config.waveId)?config.waveId:null,
     sampleState:sampleRead.state,sampleEvents:sample?Math.min(sample.size,SAMPLE_LIMIT):null,sampleTruncated:sample?sample.size>SAMPLE_LIMIT:null,sampleLimit:SAMPLE_LIMIT,
-    cohort:{...summarize(peopleIds),invalidRosterRows:rosterChecks.reduce((n,row)=>n+row.invalidRows,0),duplicateRosterRows:rosterChecks.reduce((n,row)=>n+row.duplicateRows,0)},
-    offerings:offerings.map((doc,i)=>({label:String(doc.data().displayName||doc.data().name||doc.data().title||("Configured class "+(i+1))).slice(0,140),active:doc.data().status==="active",...summarize(personLists[i]),invalidRosterRows:rosterChecks[i].invalidRows,duplicateRosterRows:rosterChecks[i].duplicateRows,academicCoverage:ordinary[i]})),
-    note:"Ordinary enrolled learners are the cohort. Academic coverage counts current canonical records for selected offerings and verified active directory students referenced by active class relationships; not a date-limited study dataset or a consented participant list. Unverified person references and invalid/duplicate roster rows are reported separately. Historical/legacy-only evidence may be absent. Diagnostic account availability is platform-wide, not class-attributed activity; optional activity preference is not proof of event collection or study consent. Designated test telemetry is separate. No raw grades, student identities, research codes or survey responses are returned."};
+    cohort:{...summarize(peopleIds),academicCoverage:cohortAcademicCoverage(ordinary.map(row=>row.coverage),observedBySource),invalidRosterRows:rosterChecks.reduce((n,row)=>n+row.invalidRows,0),duplicateRosterRows:rosterChecks.reduce((n,row)=>n+row.duplicateRows,0)},
+    offerings:offerings.map((doc,i)=>({label:String(doc.data().displayName||doc.data().name||doc.data().title||("Configured class "+(i+1))).slice(0,140),active:doc.data().status==="active",...summarize(personLists[i]),invalidRosterRows:rosterChecks[i].invalidRows,duplicateRosterRows:rosterChecks[i].duplicateRows,academicCoverage:ordinary[i].coverage,assessmentConsistency:ordinary[i].consistency})),
+    note:"Ordinary enrolled learners are the cohort. Academic coverage counts current canonical records for selected offerings and verified active directory students referenced by active class relationships; not a date-limited study dataset or a consented participant list. Unverified person references and invalid/duplicate roster rows are reported separately. Cohort learner counts are deduplicated across offerings; record totals count separate offering records, not unique tasks. A capped or unavailable offering makes the corresponding cohort total unknown. Assessment consistency covers currently published, non-archived/non-cancelled canonical tasks and current roster learner-task pairs; it is not assignment completion or a historical study denominator. Matching metadata is not an immutable-version or score audit; older/ambiguous/unmatched grade references require school-authorized review, not automatic correction. Historical/legacy-only evidence may be absent. Diagnostic account availability is platform-wide, not class-attributed activity; optional activity preference is not proof of event collection or study consent. Designated test telemetry is separate. No raw grades, student identities, research codes or survey responses are returned."};
   await db.collection("platform_operations_audit").doc().set({action:"research_coverage_read",actorUid:authority.uid,schoolId,reason,createdAt:new Date(until)});
   return result;
 }
@@ -411,5 +475,5 @@ async function cleanupPilotResearch({db,Timestamp,now=Date.now,maxPerSchool=400}
 
 module.exports={
   EVENT_TYPES,RUN_MODES,RUN_OUTCOMES,MAX_EVENTS_PER_DAY,RETENTION_DAYS,checkedEvent,summarizePilotEvents,
-  createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage,optionalCoverage,coverageRoster,availabilityCounts,boundedCount
+  createPilotStudioResearchService,platformPilotResearchOverview,cleanupPilotResearch,coverageCounts,ordinaryRecordCoverage,operationalAccountCoverage,releasedGradeCoverage,optionalCoverage,coverageRoster,availabilityCounts,boundedCount,cohortAcademicCoverage,assessmentConsistency
 };
