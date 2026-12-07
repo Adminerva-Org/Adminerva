@@ -13,7 +13,7 @@ let picker=null,sections=[],current=null,busy=false,epoch=0,attendanceRevision=0
 function make(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n;}
 function say(message,error=false){status.textContent=message;status.className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
 let monthData=null,dayType="instruction",originalType="instruction",notePerson=null,schoolToday=null,monthTouched=false;
-let editing=false,undoStack=[];
+let editing=false,undoStack=[],dailyView=window.matchMedia("(max-width: 639px)").matches;
 function canEdit(){return Boolean(loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&!loadedAttendance.calendarType);}
 function canSave(){
  return !!(editing&&current&&loadedAttendance&&!loadedAttendance.readOnly&&loadedAttendance.students.length&&loadedAttendance.date===el("advisoryAttendanceDate").value&&(dayType!=="instruction"||loadedAttendance.date<=schoolToday)&&(attendanceDirty||!attendanceRevision||dayType==="instruction"&&[...attendanceRows.values()].some(row=>row.status==="unmarked")));
@@ -25,6 +25,7 @@ function setBusy(value){
  el("advisoryAttendanceSave").disabled=value||!canSave();
  el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;el("advisoryExportFormat").disabled=value||!monthData;el("advisorySf2Preview").disabled=value||!monthData;el("advisoryPrint").disabled=value||!monthData;el("advisoryReports").disabled=value||!current||attendanceDirty;
  el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":"View mode · scroll freely";
+ for(const id of ["advisoryDailyView","advisoryMonthlyView","advisoryDaySettings","advisoryExportMenu"])el(id).disabled=value||!monthData;
  for(const button of el("advisoryAttendanceGrid").querySelectorAll("button"))button.disabled=value||button.dataset.locked==="true";
 }
 async function scoped(action,details={}){
@@ -58,7 +59,7 @@ function discardAllowed(){return !attendanceDirty||confirm("Discard unsaved atte
 function navigateMonth(offset){
  if(busy||!current)return;
  const input=el("advisoryAttendanceMonth"),d=new Date(input.value+"-01T00:00:00Z");
- if(offset===0)input.value=(schoolToday||localDate()).slice(0,7);
+ if(offset===0){const today=schoolToday||localDate();input.value=today.slice(0,7);if(monthData?.month===input.value&&monthData.dates.includes(today)){void chooseDate(today);return;}}
  else if(Number.isFinite(d.getTime())){d.setUTCMonth(d.getUTCMonth()+offset);input.value=d.toISOString().slice(0,7);}
  else return;
  monthTouched=true;void loadMonth();
@@ -344,12 +345,14 @@ function editNote(personId){
 function renderAttendanceRows(){
  const host=el("advisoryAttendanceGrid"),scroll=host.scrollLeft,scrollY=host.scrollTop;host.replaceChildren();renderAttendanceSummary();
  if(!monthData){el("advisoryAttendanceMatches").textContent="";renderSf2Preparation();return;}
- const dates=dateList(monthData.month),available=new Set(monthData.dates),days=new Map(monthData.days.map(day=>[day.date,day]));
+ const dates=dailyView?(loadedAttendance?[loadedAttendance.date]:[]):dateList(monthData.month),available=new Set(monthData.dates),days=new Map(monthData.days.map(day=>[day.date,day]));
  const people=new Map((current?.students||[]).map(student=>[student.personId,student]));
  for(const day of monthData.days)for(const student of day.students)if(!people.has(student.personId))people.set(student.personId,student);
  for(const student of loadedAttendance?.students||[])people.set(student.personId,student);
- const q=el("advisoryAttendanceSearch").value.trim().toLocaleLowerCase(),rows=[...people.values()].filter(s=>!q||[s.name,s.studentNumber].some(v=>String(v||"").toLocaleLowerCase().includes(q))).sort((a,b)=>a.name.localeCompare(b.name));
- const table=make("table","text-xs border-separate border-spacing-0 w-max min-w-full"),head=make("thead"),tr=make("tr");
+ const q=el("advisoryAttendanceSearch").value.trim().toLocaleLowerCase(),rows=(dailyView?(loadedAttendance?.students||[]):[...people.values()]).filter(s=>!q||[s.name,s.studentNumber].some(v=>String(v||"").toLocaleLowerCase().includes(q))).sort((a,b)=>a.name.localeCompare(b.name));
+ el("advisoryDailyView").setAttribute("aria-pressed",String(dailyView));el("advisoryMonthlyView").setAttribute("aria-pressed",String(!dailyView));
+ if(dailyView&&!loadedAttendance){host.append(make("p","p-4 text-sm text-slate-600","Select a date to view its verified roster."));renderSf2Preparation();return;}
+ const table=make("table","text-xs border-separate border-spacing-0 "+(dailyView?"w-full":"w-max min-w-full")),head=make("thead"),tr=make("tr");
  const sticky="sticky left-0 z-10 bg-white border-b border-r p-2 text-left min-w-[132px] max-w-[180px] break-words";
  tr.append(make("th",sticky+" top-0 !z-30","Student"));
  const headerClass="sticky top-0 z-20 border-b border-r text-center align-middle min-w-[46px]";
@@ -360,14 +363,14 @@ function renderAttendanceRows(){
   button.setAttribute("aria-label",date+(saved?" saved":" not recorded")+(type&&type!=="instruction"?" "+type:""));button.setAttribute("aria-pressed",String(active));bindTap(button,()=>void chooseDate(date));
   th.append(button,make("span","block pb-1 text-[10px] font-normal",conflict?"!":type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":monthData.specialDays?.includes(date)?"School":monthData.expectations?.[date]==="not_expected"?"Off":available.has(date)?"·":"—"));tr.append(th);
  }
- for(const label of ["P","A","T","E","?"])tr.append(make("th",headerClass+" bg-slate-100",label));
+ if(!dailyView)for(const label of ["P","A","T","E","?"])tr.append(make("th",headerClass+" bg-slate-100",label));
  head.append(tr);table.append(head);
  const body=make("tbody"),savedMaps=new Map(monthData.days.map(day=>[day.date,new Map(day.students.map(s=>[s.personId,s]))]));
  for(const student of rows){
   const row=make("tr"),name=make("th",sticky,student.name);
   name.scope="row";if(editing&&loadedAttendance&&attendanceRows.has(student.personId)&&dayType==="instruction"&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
-   const note=make("button","block text-[11px] underline min-h-[28px] text-slate-600",attendanceRows.get(student.personId).note?"Edit note":"Add note");
-   note.type="button";bindTap(note,()=>editNote(student.personId));name.append(note);
+   const note=make("button","inline-flex ml-1 items-center justify-center min-w-[44px] min-h-[44px] text-slate-600",attendanceRows.get(student.personId).note?"●":"✎");
+   note.type="button";note.setAttribute("aria-label","Attendance note for "+student.name);note.title=attendanceRows.get(student.personId).note?"Edit note":"Add note";bindTap(note,()=>editNote(student.personId));name.append(note);
   }
   row.append(name);
   for(const date of dates){
@@ -382,11 +385,11 @@ function renderAttendanceRows(){
    }else td.append(make("span","flex min-h-[44px] items-center justify-center font-semibold "+tone,value));
    row.append(td);
   }
-  const totals=monthlyTotals(monthData.days,student.personId,monthData.calendar);for(const key of ["present","absent","late","excused","unmarked"])row.append(make("td","border-b border-r text-center bg-slate-50 font-semibold",totals[key]));
+  const totals=monthlyTotals(monthData.days,student.personId,monthData.calendar);if(!dailyView)for(const key of ["present","absent","late","excused","unmarked"])row.append(make("td","border-b border-r text-center bg-slate-50 font-semibold",totals[key]));
   body.append(row);
  }
  table.append(body);host.append(table);host.scrollLeft=scroll;host.scrollTop=scrollY;
- el("advisoryAttendanceMatches").textContent="Showing "+rows.length+" of "+people.size+" students, including saved historical roster members.";
+ el("advisoryAttendanceMatches").textContent="Showing "+rows.length+" of "+(dailyView?loadedAttendance.students.length:people.size)+" learners"+(dailyView?" on selected date.":", including saved historical roster members.");
  renderSf2Preparation();
 }
 async function loadMonth({discard=false,auto=false}={}){
@@ -434,7 +437,7 @@ async function loadAttendance({discard=false}={}){
   if(attendanceRevision)monthData.days.push({date,revision:attendanceRevision,dayType:result.dayType||"instruction",students:result.students,rosterChanged:Boolean(result.rosterChanged||result.rosterUnavailable)});
   renderAttendanceRows();setBusy(false);
   el("advisoryAttendanceStatus").textContent=loadedAttendance.calendarType?"School-wide "+loadedAttendance.calendarType+" · declared by School Administration.":loadedAttendance.readOnly?"Read only: saved roster differs from current placement. Historical records are preserved.":date>schoolToday?"Future date: only a section holiday or suspension can be saved.":result.specialInstruction?"Special instructional day declared by School Administration. Mark attendance normally.":result.expectation==="not_expected"?"Not a scheduled school day. Verify any exceptional instruction before recording; saved attendance remains valid.":attendanceRevision?"Select exceptions to correct this saved day.":"Verify the current roster, then mark exceptions. Saving confirms other students present; past unsaved days are not reconstructed.";
-  const index=dateList(monthData.month).indexOf(date),grid=el("advisoryAttendanceGrid");grid.scrollLeft=Math.max(0,index*46-grid.clientWidth/2+132);
+  const index=dateList(monthData.month).indexOf(date),grid=el("advisoryAttendanceGrid");grid.scrollLeft=dailyView?0:Math.max(0,index*46-grid.clientWidth/2+132);
  }catch(error){if(token===epoch){clearDay();renderAttendanceRows();el("advisoryAttendanceStatus").textContent=error?.message||"Attendance could not load.";setBusy(false);}}
 }
 async function saveAttendance(){
@@ -545,13 +548,19 @@ el("advisoryNoteApply").addEventListener("click",()=>{const row=attendanceRows.g
 el("advisoryEditMode").addEventListener("click",()=>{if(busy||!canEdit())return;if(editing&&attendanceDirty){el("advisoryAttendanceStatus").textContent="Save or undo changes before leaving edit mode.";return;}editing=!editing;renderAttendanceRows();setBusy(false);});
 el("advisoryUndo").addEventListener("click",undoEdit);
 el("advisoryExport").addEventListener("click",exportMonth);
-el("advisoryPrint").addEventListener("click",printMonth);
-el("advisorySf2Preview").addEventListener("click",openSf2Preview);
+el("advisoryMonthlyView").addEventListener("click",()=>{dailyView=false;renderAttendanceRows();setBusy(false);});
+el("advisoryDailyView").addEventListener("click",()=>{dailyView=true;renderAttendanceRows();el("advisoryAttendanceGrid").scrollLeft=0;setBusy(false);});
+el("advisoryDaySettings").addEventListener("click",()=>el("advisoryDayDialog").showModal());
+el("advisoryDayClose").addEventListener("click",()=>el("advisoryDayDialog").close());
+el("advisoryExportMenu").addEventListener("click",()=>el("advisoryExportDialog").showModal());
+el("advisoryExportClose").addEventListener("click",()=>el("advisoryExportDialog").close());
+el("advisoryPrint").addEventListener("click",()=>{el("advisoryExportDialog").close();printMonth();});
+el("advisorySf2Preview").addEventListener("click",()=>{el("advisoryExportDialog").close();openSf2Preview();});
 el("advisorySf2Close").addEventListener("click",()=>el("advisorySf2Dialog").close());
 el("advisorySf2Dialog").addEventListener("close",()=>el("advisorySf2PreviewRows").replaceChildren());
 el("advisorySf2Excel").addEventListener("click",exportSf2Draft);
 el("advisorySf2Print").addEventListener("click",printSf2Draft);
-el("advisoryReports").addEventListener("click",()=>void openReports());
+el("advisoryReports").addEventListener("click",()=>{el("advisoryExportDialog").close();void openReports();});
 el("advisoryReportClose").addEventListener("click",()=>{if(!reportBusy)el("advisoryReportDialog").close();});
 el("advisoryReportDialog").addEventListener("cancel",event=>{if(reportBusy)event.preventDefault();});
 el("advisoryReportDialog").addEventListener("close",clearReport);
@@ -567,7 +576,7 @@ window.addEventListener("beforeunload",event=>{if(attendanceDirty){event.prevent
 picker=createTenantSchoolPicker({
  host:el("advisorySchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
-  if(busy||reportBusy||(el("advisoryReportDialog").open||el("advisorySf2Dialog").open))throw Error("Finish the current advisory operation before switching schools.");
+  if(busy||reportBusy||(el("advisoryReportDialog").open||el("advisorySf2Dialog").open||el("advisoryExportDialog").open||el("advisoryDayDialog").open))throw Error("Finish the current advisory operation before switching schools.");
   if(attendanceDirty)throw Error("Save or discard unsaved advisory attendance before switching schools.");
   ++epoch;sections=[];current=null;clearDay();monthData=null;schoolToday=null;monthTouched=false;el("advisoryAttendanceMonth").value=localDate().slice(0,7);select.replaceChildren();render();renderAttendanceRows();
 },
