@@ -1185,7 +1185,9 @@ test("Finance accounts, entries, uniqueness claims and approval requests are cal
   ["schools",school,"finance_fee_definitions","fee"],
   ["schools",school,"finance_payment_references","reference"],
   ["schools",school,"finance_reversal_requests","request"],
-  ["schools",school,"finance_transaction_journal","pointer"]
+  ["schools",school,"finance_transaction_journal","pointer"],
+  ["schools",school,"finance_cashier_sessions","session"],
+  ["schools",school,"finance_cashier_registers","register"]
  ];
  await env.withSecurityRulesDisabled(async ctx=>{
   const db=ctx.firestore();
