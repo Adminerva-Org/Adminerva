@@ -1,11 +1,18 @@
 name: Google Play Android App Bundle candidate
 on:
   workflow_dispatch:
+    inputs:
+      previous_version_code:
+        description: 'Highest versionCode ever used in Play Console (0 only for first upload)'
+        required: true
+        type: string
   pull_request:
     branches: [main]
     paths:
       - "apps/mobile/pilot/**"
       - "scripts/generate-native-icons.py"
+      - "scripts/check-store-version.mjs"
+      - "tests/native-store-version.test.mjs"
       - "assets/adminerva-brand-badge-192.png"
       - ".github/workflows/native-google-play-aab.yml"
 permissions:
@@ -43,8 +50,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install Pillow==11.3.0
-      - run: node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs
+      - run: node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs tests/native-store-version.test.mjs
       - name: Build Play-managed school candidate without the direct APK updater
+        env:
+          PREVIOUS_STORE_VERSION: ${{ inputs.previous_version_code }}
         run: |
           set -euo pipefail
           unset ANDROID_PILOT_UPDATE_PUBLIC_KEY ANDROID_PILOT_CERT_SHA256
@@ -55,6 +64,9 @@ jobs:
           npx cap add android
           cd "$GITHUB_WORKSPACE"
           node apps/mobile/pilot/wire-native-pilot.mjs "$root" android
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            node scripts/check-store-version.mjs play "$PREVIOUS_STORE_VERSION" "$root/android/app/build.gradle"
+          fi
           python scripts/generate-native-icons.py android "$root"
           cd "$root"
           npx cap sync android
