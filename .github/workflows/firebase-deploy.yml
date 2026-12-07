@@ -59,7 +59,7 @@ jobs:
               scope=historical_repository_recovery
             elif [[ "$changes" == "$(printf '%s\n' functions/school-academics.js functions/school-teacher-analytics.js)" ]]; then
               scope=teaching_navigation
-            elif [[ "$changes" == "$(printf '%s\n' functions/school-planning-coordinators.js functions/school-planning-review.js functions/school-planning.js)" ]]; then
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-curriculum.js functions/school-planning-coordinators.js functions/school-planning-review.js functions/school-planning.js)" ]]; then
               scope=school_planning
             elif [[ "$changes" == "functions/school-academics.js" ]]; then
               scope=school_academics
