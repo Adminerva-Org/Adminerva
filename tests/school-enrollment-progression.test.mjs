@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
+import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 
 const require=createRequire(import.meta.url);
@@ -271,6 +272,7 @@ test("historical candidate review never treats missing or stale date evidence as
   const h=placementServiceFixture(),scope={sectionId:"section",date:"2020-06-04"};
   let result=await h.call("historical_section_roster_review",scope);
   assert.equal(result.items[0].state,"review_required");
+  assert.equal(result.items[0].registerPreparation.state,"review_required");
   assert.equal(result.officialRosterVerified,false);assert.equal(result.attendanceDenominatorAvailable,false);
   const preview=await h.call("preview_effective_placement_dates");
   const receipt=await h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Official register",reason:"Verified register",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]});
@@ -296,4 +298,31 @@ test("historical placement date resolver keeps restored gaps and inclusive endpo
   assert.equal(resolveEffectivePlacementOnDate(review,"2020-08-01","r").state,"eligible");
   assert.equal(resolveEffectivePlacementOnDate({...review,current:false},"2020-08-01","r").state,"review_required");
   assert.equal(resolveEffectivePlacementOnDate(review,"2020-08-01","unknown").state,"review_required");
+});
+
+
+test("SF1 core readiness uses school-owned canonical profile, LRN claim and guardian contact without exposing private values",async()=>{
+  const h=placementServiceFixture(),root=h.root,personId="learner",lrn="123456789012";
+  h.rows.set(root+"people/"+personId,{schoolId:"review-school",kind:"student",displayName:"Canonical student",studentNumber:"S-001",birthDate:"2010-01-01"});
+  h.rows.set(root+"student_registrar_profiles/"+personId,{schoolId:"review-school",personId,lrn,lrnState:"verified",sex:"female",birthPlace:"Fixture province",addressLine:"Fixture address",barangay:"Fixture barangay",cityMunicipality:"Fixture city",province:"Fixture province"});
+  const claimId=createHash("sha256").update(JSON.stringify(["lrn",lrn])).digest("hex");
+  h.rows.set(root+"student_lrn_claims/"+claimId,{schoolId:"review-school",personId,status:"active"});
+  h.rows.set(root+"guardian_relationships/relationship",{schoolId:"review-school",studentPersonId:personId,guardianContactId:"contact",relationship:"Guardian",isPrimary:true,status:"active"});
+  h.rows.set(root+"guardian_contacts/contact",{schoolId:"review-school",status:"active",displayName:"Fixture guardian",mobile:"09123456789"});
+  h.rows.set(root+"sections/section",{...h.rows.get(root+"sections/section"),gradeLevel:"7"});
+  h.rows.set(root+"student_registrations/"+h.registrationId,{...h.rows.get(root+"student_registrations/"+h.registrationId),gradeLevel:"7",displayName:"Old snapshot"});
+  const scope={sectionId:"section",date:"2020-06-05"};
+  let result=await h.call("historical_section_roster_review",scope),item=result.items[0];
+  assert.equal(item.displayName,"Canonical student");
+  assert.equal(item.registerPreparation.state,"core_fields_available");
+  assert.equal(item.registerPreparation.officialFormReady,false);
+  assert.equal(item.state,"review_required");
+  for(const privateValue of [lrn,"Fixture address","09123456789","Fixture guardian","2010-01-01"])assert.equal(JSON.stringify(result).includes(privateValue),false);
+  h.rows.set(root+"student_lrn_claims/"+claimId,{schoolId:"review-school",personId:"other",status:"active"});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.ok(result.items[0].registerPreparation.issues.includes("lrn_review"));
+  h.rows.set(root+"guardian_contacts/contact",{schoolId:"other-school",status:"active",displayName:"Other school contact",mobile:"09123456789"});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.ok(result.items[0].registerPreparation.issues.includes("guardian_contact_review"));
+  assert.equal(JSON.stringify(result).includes("Other school contact"),false);
 });
