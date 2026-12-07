@@ -16,17 +16,18 @@ function mapKey(scope){
 }
 function validateMap(input,{publish=false}={}){
  if(!input||!Array.isArray(input.units)||input.units.length>60||publish&&!input.units.length)deny("invalid-argument","Include up to 60 curriculum units.");
- const title=text(input.title,180,"Curriculum title",true),source=text(input.source??"",1000,"Curriculum source",publish),codes=new Set(),unitIds=new Set();
+ const title=text(input.title,180,"Curriculum title",true),source=text(input.source??"",1000,"Curriculum source",publish),codes=new Map(),unitIds=new Set();
  const units=input.units.map(unit=>{
   if(!unit||!Array.isArray(unit.competencies)||unit.competencies.length>40||publish&&!unit.competencies.length)deny("invalid-argument","Each published unit needs 1–40 competencies.");
   const unitId=id(unit.unitId),week=unit.week;
   if(unitIds.has(unitId)||!Number.isSafeInteger(week)||week<1||week>60)deny("invalid-argument","Unit identifiers must be unique and weeks must be 1–60.");
-  unitIds.add(unitId);
+  unitIds.add(unitId);const unitCodes=new Set();
   return {unitId,week,title:text(unit.title,180,"Unit title",true),contentStandard:text(unit.contentStandard??"",4000,"Content standard"),performanceStandard:text(unit.performanceStandard??"",4000,"Performance standard"),competencies:unit.competencies.map(c=>{
    const code=text(c?.code,100,"Competency code",true),key=code.toLowerCase();
-   if(codes.has(key))deny("invalid-argument","Competency codes must be unique within this map: "+code);
-   codes.add(key);
-   return {code,description:text(c?.description,2000,"Competency description",true)};
+   const description=text(c?.description,2000,"Competency description",true);
+   if(unitCodes.has(key)||codes.has(key)&&codes.get(key)!==description)deny("invalid-argument","Repeated competency codes must use the same wording and occur only once per unit: "+code);
+   unitCodes.add(key);codes.set(key,description);
+   return {code,description};
   })};
  });
  const value={title,source,units:units.sort((a,b)=>a.week-b.week)};
