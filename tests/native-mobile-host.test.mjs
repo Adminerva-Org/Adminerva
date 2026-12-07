@@ -560,3 +560,22 @@ test("annual Registrar coverage and native CSV save use the same guarded report 
  assert.doesNotMatch(handler,/URL\.createObjectURL/);
  assert.match(page,/id="en-report-annual"/);
 });
+
+
+test("Android Back only requests cancellation of the focused or sole modal, never native navigation",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const literal=java.match(/private static final String BACK_MODAL_SCRIPT = ("[^"\\n]*");/)?.[1];
+ assert.ok(literal);const script=JSON.parse(literal);
+ const run=(dialogs,focused)=>new Function("document","Event","return "+script)({querySelectorAll:()=>dialogs,activeElement:{closest:()=>focused}},class {constructor(type,options){this.type=type;this.cancelable=options.cancelable;}});
+ let requested=0,closed=0;
+ const first={requestClose:()=>requested++},veto={dispatchEvent:event=>{assert.equal(event.type,"cancel");assert.equal(event.cancelable,true);return false;},close:()=>closed++};
+ const allowed={dispatchEvent:()=>true,close:()=>closed++};
+ assert.equal(run([],null),false);
+ assert.equal(run([first,veto],null),false);
+ assert.equal(run([first,veto],first),true);assert.equal(requested,1);
+ assert.equal(run([veto],null),true);assert.equal(closed,0);
+ assert.equal(run([allowed],null),true);assert.equal(closed,1);
+ assert.match(java,/backPending \|\| zipPending \|\| !workspaceBackCurrent/);
+ assert.match(java,/generation == attempt && documentEpoch == epoch &&\s+active && foreground && grant != null && grant.isConfirmed\(\)/);
+ assert.doesNotMatch(java,/\.goBack\(|\.goBackOrForward\(/);
+});

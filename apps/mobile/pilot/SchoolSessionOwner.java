@@ -47,6 +47,8 @@ final class SchoolSessionOwner {
     private boolean zipPending;
     private final ExecutorService fileReader = Executors.newSingleThreadExecutor();
     private static final int MAX_ZIP_BYTES = 3000000;
+    private static final String BACK_MODAL_SCRIPT = "(()=>{try{const dialogs=Array.from(document.querySelectorAll('dialog:modal'));const focused=document.activeElement?.closest?.('dialog:modal');const modal=dialogs.includes(focused)?focused:dialogs.length===1?dialogs[0]:null;if(!modal)return false;if(typeof modal.requestClose==='function'){modal.requestClose();return true;}if(modal.dispatchEvent(new Event('cancel',{cancelable:true})))modal.close();return true;}catch{return false;}})()";
+    private boolean backPending;
     private PluginCall pending;
     private WebView view;
     private MobileGrantBridge grant;
@@ -223,18 +225,37 @@ final class SchoolSessionOwner {
         frame.addView(progress, centered);
         dialog.setContentView(frame); dialog.setCancelable(false);
         dialog.setOnKeyListener((d,key,event) -> {
-            if (key == android.view.KeyEvent.KEYCODE_BACK && event.getAction() == android.view.KeyEvent.ACTION_UP) {
+            if (key != android.view.KeyEvent.KEYCODE_BACK) return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
                 if (!active) close("unavailable");
-                else Toast.makeText(activity, "Save your work and sign out in Adminerva.", Toast.LENGTH_SHORT).show();
-                return true;
+                else requestWorkspaceBack();
             }
-            return false;
+            return true;
         });
         dialog.show();
         if (dialog.getWindow() != null) dialog.getWindow().setLayout(-1, -1);
         deadline = () -> { if (generation == attempt && !active) close("unavailable"); };
         ui.postDelayed(deadline, 60000);
         view.loadUrl(BOOTSTRAP);
+    }
+    // Android Back dismisses a current HTML modal through its ordinary cancel
+    // contract, never WebView history (which can revisit bootstrap or old school
+    // context) or force a workspace exit. A native system picker owns its Back.
+    private void requestWorkspaceBack() {
+        final WebView owner = view;
+        final long attempt = generation, epoch = documentEpoch;
+        if (backPending || zipPending || !workspaceBackCurrent(owner, attempt, epoch)) return;
+        backPending = true;
+        owner.evaluateJavascript(BACK_MODAL_SCRIPT, result -> {
+            if (generation != attempt || owner != view) return;
+            backPending = false;
+            if (workspaceBackCurrent(owner, attempt, epoch) && !"true".equals(result))
+                notifyUnavailable("Use Adminerva navigation to change pages. Save your work before signing out.");
+        });
+    }
+    private boolean workspaceBackCurrent(WebView owner, long attempt, long epoch) {
+        return owner != null && owner == view && generation == attempt && documentEpoch == epoch &&
+            active && foreground && grant != null && grant.isConfirmed() && grant.allowsWorkspace(owner.getUrl());
     }
     // Explicit public documentation links only. Never pass school URLs, tokens,
     // query strings or fragments from the UID-bound WebView to another app.
@@ -530,7 +551,7 @@ final class SchoolSessionOwner {
     void close(String state) { close(state, "session-ended"); }
     private void close(String state, String reason) {
         ++generation;
-        ++zipRequest; zipPending = false;
+        ++zipRequest; zipPending = false; backPending = false;
         clearZipDestination();
         MobileUnreadBadge.clear(activity);
         if (deadline != null) ui.removeCallbacks(deadline);

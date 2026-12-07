@@ -510,3 +510,26 @@ test("annual registration coverage callable is school scoped and withholds cappe
   result=await h.call("annual_registration_coverage");
   assert.equal(result.state,"limit");assert.equal(result.coverage,null);
 });
+
+
+test("progression evidence binds exact released revisions, roster, identity, decision and destination",()=>{
+  const {progressionEvidenceToken}=require("../functions/school-enrollment.js");
+  const completion=[{offeringId:"math",subjectId:"s1",ready:true,releasedRevision:2,gradeDigest:"a"},{offeringId:"science",subjectId:"s2",ready:true,releasedRevision:1,gradeDigest:"b"}];
+  const scope={schoolId:"school",personId:"learner",registrationId:"registration",sourceRevision:3,progressionType:"promotion",target:{registrationId:"next"},completion};
+  const token=progressionEvidenceToken(scope);
+  assert.match(token,/^[a-f0-9]{64}$/);
+  assert.equal(progressionEvidenceToken({...scope,completion:[...completion].reverse()}),token);
+  for(const change of [{schoolId:"other"},{personId:"other"},{sourceRevision:4},{progressionType:"retention"},{target:{registrationId:"different"}},{completion:[{...completion[0],releasedRevision:3},completion[1]]},{completion:[{...completion[0],gradeDigest:"changed"},completion[1]]}])
+    assert.notEqual(progressionEvidenceToken({...scope,...change}),token);
+  assert.equal(progressionEvidenceToken({...scope,completion:[completion[0],completion[0]]}),null);
+  assert.equal(progressionEvidenceToken({...scope,completion:[{...completion[0],ready:false}]}),null);
+});
+test("progression commit checks reviewed evidence and captures references without copying grades",()=>{
+  const frontend=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+  assert.match(source,/input.expectedEvidenceToken!==review.evidenceToken/);
+  assert.match(source,/typeof gradeData.finalGrade==="number"&&Number.isFinite\(gradeData.finalGrade\)/);
+  assert.match(source,/gradeData.sectionId===source.sectionId/);
+  assert.match(source,/gradeEvidence:review.completion.map\(row=>\(\{offeringId:row.offeringId,subjectId:row.subjectId,releasedRevision:row.releasedRevision\}\)\)/);
+  assert.equal((frontend.match(/expectedEvidenceToken:preview.evidenceToken/g)||[]).length,2);
+  assert.match(frontend,/not revalidated/);
+});
