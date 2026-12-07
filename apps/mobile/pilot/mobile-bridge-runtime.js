@@ -54,12 +54,13 @@
    }).catch(error=>{closePromise=null;throw error;});
    return closePromise;
   }};
- // Narrow Android picker, independent of credential/revocation message queue.
+ // Narrow native picker, independent of credential/revocation message queue.
  // No filenames, paths or URI grants are returned to the renderer.
  const studioFiles=page==="student-playground.html"&&config.zipPicker==="true";
  const registrarDocuments=["school-student-records.html","school-enrollment.html"].includes(page);
  const schoolDocuments=(registrarDocuments||["teacher-advisory.html","class-record.html"].includes(page))&&config.documentSave==="true";
- if(!atBootstrap&&(studioFiles||schoolDocuments)&&(config.kind==="android"||config.kind==="ios"&&config.iosFiles==="true")&&config.channel==="restricted-pilot"){
+ const admissionPicker=page==="school-enrollment.html"&&config.admissionPicker==="true";
+ if(!atBootstrap&&(studioFiles||schoolDocuments||admissionPicker)&&(config.kind==="android"||config.kind==="ios"&&config.iosFiles==="true")&&config.channel==="restricted-pilot"){
   const files=config.kind==="android"?window.AdminervaStudioFileTransport:window.webkit?.messageHandlers?.AdminervaStudioFileTransport;
   let fileSequence=0,picking=false;
   function validBase64(value){
@@ -97,6 +98,16 @@
     const id=String(++fileSequence);
     try{return await exchangeFile("pick:"+id,id,["selected","canceled","invalid","unavailable"]);}
     finally{picking=false;}
+   };
+   if(admissionPicker)api.pickAdmissionDocument=async()=>{
+    if(closed||picking)return {state:"unavailable"};
+    picking=true;
+    const id=String(++fileSequence);
+    try{
+     const result=await exchangeFile("pick-admission:"+id,id,["selected","canceled","invalid","unavailable"]);
+     if(result.state==="selected"&&result.base64.length>2796204)return {state:"invalid"};
+     return result;
+    }finally{picking=false;}
    };
    async function saveDocument(name,base64,stillCurrent,pattern){
     if(closed||picking||typeof name!=="string"||!pattern.test(name)||

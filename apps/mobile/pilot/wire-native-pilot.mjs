@@ -45,6 +45,7 @@ public class MainActivity extends BridgeActivity {
   java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
   if(callback != null) callback.accept(uri);
  });
+ private final ActivityResultLauncher<String[]> admissionDocumentLauncher = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::finishDocument);
  private final ActivityResultLauncher<String> schoolCsvLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("text/csv"), this::finishDocument);
  private final ActivityResultLauncher<String> schoolXlsxLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), this::finishDocument);
  private final ActivityResultLauncher<String> schoolPdfLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/pdf"), this::finishDocument);
@@ -59,6 +60,12 @@ public class MainActivity extends BridgeActivity {
   if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
   studioZipResult = callback;
   try { studioZipLauncher.launch("application/zip"); return true; }
+  catch(Exception failure) { studioZipResult = null; return false; }
+ }
+ boolean pickAdmissionDocument(java.util.function.Consumer<Uri> callback) {
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  studioZipResult = callback;
+  try { admissionDocumentLauncher.launch(new String[]{"application/pdf","image/jpeg","image/png"}); return true; }
   catch(Exception failure) { studioZipResult = null; return false; }
  }
  boolean saveStudioZip(String name, java.util.function.Consumer<Uri> callback) {

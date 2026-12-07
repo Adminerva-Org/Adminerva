@@ -2,8 +2,8 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
-import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-ios-files1";
-import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,registerWorkingRows} from "./register-working-report.mjs?v=20261207-2";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload} from "../core/native-document-export.mjs?v=20261207-admission-picker1";
+import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
@@ -112,6 +112,7 @@ function setSaving(value){
     get("en-cohort-apply").disabled=!cohortReady;
     updateBulkControls();updateRegistrationControls();
   }
+  syncAdmissionPicker();
 }
 function discardDraft(){
   return !draftDirty||confirm("Discard the unsaved enrollment details for the current student?");
@@ -1212,21 +1213,40 @@ get("en-correction-form").addEventListener("submit",event=>{
     finally{setSaving(false);}
   })();
 });
-let documentReview=null,documentRun=0;
+let documentReview=null,documentRun=0,selectedAdmission=null,admissionPickRun=0,admissionPicking=false;
+const nativeAdmission=()=>["android","ios"].includes(window.adminervaClient?.kind);
+function clearAdmissionSelection(){
+  ++admissionPickRun;admissionPicking=false;selectedAdmission=null;
+  get("en-documents-file").value="";
+  get("en-documents-native-summary").textContent="No file selected.";
+}
+function syncAdmissionPicker(){
+  const native=nativeAdmission(),ready=Boolean(documentReview&&get("en-documents-requirement").value);
+  get("en-documents-browser-file").hidden=native;
+  get("en-documents-file").required=!native;
+  get("en-documents-native-field").hidden=!native;
+  get("en-documents-native-select").disabled=saving||admissionPicking||!ready;
+  get("en-documents-upload").disabled=saving||admissionPicking||(native&&(!selectedAdmission||!selectedAdmission.receipt.stillCurrent()));
+}
+function admissionSelectionScope(){
+  return registrarExportScope(()=>[documentReview,documentReview?.applicationId,documentReview?.revision,documentRun,
+    get("en-documents-dialog").open,get("en-documents-requirement").value,admissionPickRun]);
+}
 function closeDocuments(){
-  ++documentRun;documentReview=null;get("en-documents-file").value="";get("en-documents-list").replaceChildren();get("en-documents-dialog").close();
+  ++documentRun;documentReview=null;clearAdmissionSelection();get("en-documents-list").replaceChildren();get("en-documents-dialog").close();syncAdmissionPicker();
 }
 async function openDocuments(item){
   if(saving)return;
   const run=++documentRun;documentReview=item;
   get("en-documents-target").textContent=item.displayName+" · "+item.reference;
   get("en-documents-list").replaceChildren();get("en-documents-status").textContent="Loading…";
-  get("en-documents-file").value="";
+  clearAdmissionSelection();
   const select=get("en-documents-requirement");select.replaceChildren(new Option("Choose requirement",""));
   for(const requirement of item.requirements||[])select.append(new Option(requirement.label,requirement.label));
   const editable=["submitted","needs_information"].includes(item.status);
   get("en-documents-form").hidden=!editable||!(item.requirements||[]).length;
   if(!get("en-documents-dialog").open)get("en-documents-dialog").showModal();
+  syncAdmissionPicker();
   try{
     const result=await perform("list_admission_documents",{applicationId:item.applicationId});
     if(run!==documentRun)return;
@@ -1262,20 +1282,48 @@ async function openDocuments(item){
 }
 get("en-documents-close").addEventListener("click",()=>{if(!saving)closeDocuments();});
 get("en-documents-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeDocuments();});
+get("en-documents-requirement").addEventListener("change",()=>{
+  clearAdmissionSelection();syncAdmissionPicker();
+  get("en-documents-status").textContent="";
+});
+window.addEventListener("pagehide",clearAdmissionSelection);
+get("en-documents-native-select").addEventListener("click",async()=>{
+  if(saving||admissionPicking||!documentReview||!get("en-documents-requirement").value)return;
+  clearAdmissionSelection();const run=admissionPickRun;
+  let receipt;
+  try{
+    receipt=admissionSelectionScope();admissionPicking=true;syncAdmissionPicker();
+    get("en-documents-status").textContent="Choose a document…";
+    const payload=await chooseAdmissionUpload(receipt);
+    if(!receipt.stillCurrent())return;
+    if(!payload){get("en-documents-status").textContent="Selection canceled.";return;}
+    selectedAdmission={receipt,payload};
+    const type=({"application/pdf":"PDF","image/jpeg":"JPEG","image/png":"PNG"})[payload.contentType];
+    get("en-documents-native-summary").textContent=type+" · "+Math.ceil(payload.size/1024)+" KB · Ready to upload";
+    get("en-documents-status").textContent="File selected. Upload to store it in the school's admission record.";
+  }catch(error){if(!receipt||receipt.stillCurrent())get("en-documents-status").textContent=error?.message||"File selection failed.";}
+  finally{if(run===admissionPickRun){admissionPicking=false;syncAdmissionPicker();}}
+});
 get("en-documents-form").addEventListener("submit",event=>{
   event.preventDefault();
-  if(saving||!documentReview)return;
-  const item=documentReview,file=get("en-documents-file").files?.[0],label=get("en-documents-requirement").value;
-  if(!file||!label||file.size>2*1024*1024){get("en-documents-status").textContent="Choose a requirement and a supported file up to 2 MB.";return;}
+  if(saving||admissionPicking||!documentReview)return;
+  const item=documentReview,label=get("en-documents-requirement").value;
+  const native=nativeAdmission(),selection=selectedAdmission,file=get("en-documents-file").files?.[0];
+  if(!label||(native?!selection?.receipt.stillCurrent():!file||file.size>2*1024*1024)){
+    get("en-documents-status").textContent="Choose a requirement and a supported file up to 2 MB.";return;
+  }
   void (async()=>{
-    setSaving(true);get("en-documents-status").textContent="Uploading…";
+    let receipt;
     try{
-      const bytes=new Uint8Array(await file.arrayBuffer());let binary="";
-      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-      await perform("save_admission_document",{applicationId:item.applicationId,expectedRevision:item.revision,label,contentType:file.type,base64:btoa(binary)});
+      receipt=native?selection.receipt:admissionSelectionScope();
+      setSaving(true);get("en-documents-status").textContent="Uploading…";
+      const payload=native?selection.payload:await readAdmissionUpload(file,receipt);
+      if(!payload||!receipt.stillCurrent())return;
+      await perform("save_admission_document",{applicationId:item.applicationId,expectedRevision:item.revision,label,contentType:payload.contentType,base64:payload.base64});
+      if(!receipt.stillCurrent())return;
       closeDocuments();await loadApplications({refreshItem:item.applicationId});status.textContent="Document stored. Verify the requirement.";
-    }catch(error){get("en-documents-status").textContent=(error?.message||"Upload failed.")+" Close and refresh before retrying the same file.";}
-    finally{setSaving(false);}
+    }catch(error){if(!receipt||receipt.stillCurrent())get("en-documents-status").textContent=(error?.message||"Upload failed.")+" Close and refresh before retrying the same file.";}
+    finally{clearAdmissionSelection();setSaving(false);}
   })();
 });
 function renderTemplateEditor(){
@@ -1425,13 +1473,27 @@ let historicalRosterRun=0,historicalRosterCursor=null,historicalRosterBusy=false
 function clearHistoricalRoster(){
   ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;historicalReport=null;
   get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;get("en-register-print-report").replaceChildren();
-  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";
+  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";get("en-saved-roster-review").hidden=true;get("en-saved-roster-results").replaceChildren();get("en-saved-roster-status").textContent="";
   get("en-historical-roster-more").hidden=true;get("en-historical-roster-load").disabled=false;
 }
 function refreshHistoricalRosterSections(){
   clearHistoricalRoster();
   const term=(catalog.terms||[]).find(row=>row.id===get("en-report-term").value);
   options(get("en-historical-roster-section"),term?(catalog.sections||[]).filter(row=>row.programId===term.programId):[],"Choose section");
+}
+function renderSavedRosterReview(report){
+  const panel=get("en-saved-roster-review"),host=get("en-saved-roster-results");
+  panel.hidden=false;host.replaceChildren();get("en-saved-roster-status").textContent=reverseReviewLabel(report);
+  for(const item of report.reverseReview?.items||[]){
+    const row=document.createElement("article");row.className="en-row";
+    const info=document.createElement("div"),name=document.createElement("strong"),detail=document.createElement("p");
+    name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");
+    detail.className="en-muted";detail.textContent="Saved attendance row without a selected-period registration candidate. Review the student's complete registration history.";
+    info.append(name,detail);
+    const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Student records";
+    link.href="school-student-records.html?"+new URLSearchParams({schoolId:report.scope.schoolId,personId:item.personId});
+    row.append(info,link);host.append(row);
+  }
 }
 async function loadHistoricalRoster(more=false){
   if(saving||historicalRosterBusy)return;
@@ -1445,12 +1507,17 @@ async function loadHistoricalRoster(more=false){
   historicalRosterBusy=true;get("en-historical-roster-load").disabled=true;get("en-historical-roster-more").disabled=true;get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;
   notice.textContent="Reviewing recorded candidates and official date evidence…";
   try{
-    const result=await perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null});
+    const [result,reverse]=await Promise.all([
+      perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null}),
+      more?Promise.resolve(null):perform("historical_saved_roster_review",scope).catch(()=>null)
+    ]);
     if(run!==historicalRosterRun)return;
     if(result.schoolId!==schoolId||Object.keys(scope).some(key=>result[key]!==scope[key])||result.officialRosterVerified!==false)
       throw Error("Historical roster review scope could not be verified.");
     const reportScope={schoolId,...scope};
     historicalReport=appendCandidatePage(more?historicalReport:null,result,reportScope);
+    if(reverse&&reverse.attendanceRevision===result.attendanceComparison?.revision){try{historicalReport=attachReverseReview(historicalReport,reverse);}catch{/* Keep the forward report, without unverified reverse detail. */}}
+    renderSavedRosterReview(historicalReport);
     if(!more)host.replaceChildren();
     for(const item of result.items||[]){
       const row=document.createElement("article");row.className="en-row";

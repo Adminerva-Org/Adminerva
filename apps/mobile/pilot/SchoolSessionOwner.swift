@@ -163,7 +163,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         }
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "AdminervaGrantTransport")
         let script = try MobileBridgeScript.make(["kind": "ios", "channel": "restricted-pilot", "version": SchoolPilotBuild.version,
-            "badge": "true", "iosFiles": "true", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
+            "badge": "true", "iosFiles": "true", "admissionPicker": "true", "zipPicker": "true", "zipSave": "true", "documentSave": "true", "uid": uid, "origin": Self.origin.absoluteString, "prefix": Self.prefix, "bootstrap": Self.bootstrap.absoluteString])
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.isInspectable = false
@@ -379,6 +379,13 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             if !presentFilePicker(picker) { finishFile("unavailable") }
             return
         }
+        if action == "pick-admission" {
+            guard parts.count == 2, route == "school-enrollment.html", fileId == nil else { reply("unavailable"); return }
+            beginFile(id, phase: "admission-pick", reply: replyHandler)
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf, .jpeg, .png], asCopy: false)
+            if !presentFilePicker(picker) { finishFile("unavailable") }
+            return
+        }
         if action == "save" {
             guard parts.count == 3, fileId == nil, fileCleanupReady,
                   UIApplication.shared.applicationState == .active,
@@ -421,7 +428,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         default: return false
         }
     }
-    private static func readSelectedZip(_ url: URL) -> String? {
+    private static func readSelectedZip(_ url: URL, admission: Bool = false) -> String? {
         guard url.isFileURL, url.startAccessingSecurityScopedResource() else { return nil }
         defer { url.stopAccessingSecurityScopedResource() }
         let coordinator = NSFileCoordinator(filePresenter: nil)
@@ -434,9 +441,11 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
                 var bytes = Data()
                 while let chunk = try input.read(upToCount: 65536), !chunk.isEmpty {
                     guard bytes.count + chunk.count <= maxFileBytes else { return }
+                    if admission && bytes.count + chunk.count > 2 * 1024 * 1024 { return }
                     bytes.append(chunk)
                 }
-                if validFile(bytes, format: "zip") { result = bytes.base64EncodedString() }
+                let formats = admission ? ["pdf", "jpg", "png"] : ["zip"]
+                if formats.contains(where: { validFile(bytes, format: $0) }) { result = bytes.base64EncodedString() }
             } catch { result = nil }
         }
         return coordinationError == nil ? result : nil
@@ -454,10 +463,11 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             // The provider reports the completed export. Never read or retain its destination.
             finishFile("saved"); return
         }
-        guard filePhase == "pick" else { finishFile("unavailable"); return }
+        let admission = filePhase == "admission-pick"
+        guard filePhase == "pick" || admission else { finishFile("unavailable"); return }
         filePhase = "reading"
         fileQueue.async { [weak self] in
-            let encoded = Self.readSelectedZip(url)
+            let encoded = Self.readSelectedZip(url, admission: admission)
             DispatchQueue.main.async {
                 guard let self, self.fileContext(attempt, epoch, id), self.filePhase == "reading" else { return }
                 self.finishFile(encoded == nil ? "invalid" : "selected", data: encoded)

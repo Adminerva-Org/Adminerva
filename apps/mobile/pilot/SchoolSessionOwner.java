@@ -155,6 +155,7 @@ final class SchoolSessionOwner {
         config.put("zipPicker", "true");
         config.put("zipSave", "true");
         config.put("documentSave", "true");
+        config.put("admissionPicker", "true");
         attachStudioZipPicker(view, attempt);
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
@@ -266,6 +267,10 @@ final class SchoolSessionOwner {
         return (PREFIX + "teacher-advisory.html").equals(path) || (PREFIX + "class-record.html").equals(path)
             || (PREFIX + "school-student-records.html").equals(path) || (PREFIX + "school-enrollment.html").equals(path);
     }
+    private boolean admissionPickContext(WebView owner, long attempt, long epoch) {
+        return documentExportContext(owner, attempt, epoch)
+            && (PREFIX + "school-enrollment.html").equals(Uri.parse(owner.getUrl()).getEncodedPath());
+    }
     private boolean saveContext(WebView owner, long attempt, long epoch) {
         return studioZipContext(owner, attempt, epoch) || documentExportContext(owner, attempt, epoch);
     }
@@ -293,6 +298,9 @@ final class SchoolSessionOwner {
                 if (raw == null || raw.length() > 4000200) return;
                 if (raw.startsWith("save:") || raw.startsWith("write:") || raw.startsWith("cancel:")) {
                     handleZipSave(owner, attempt, raw, reply); return;
+                }
+                if (raw.matches("pick-admission:[0-9]{1,12}")) {
+                    pickAdmissionDocument(owner, attempt, raw.substring(15), reply); return;
                 }
                 if (!raw.matches("pick:[0-9]{1,12}")) return;
                 String id = raw.substring(5);
@@ -429,6 +437,56 @@ final class SchoolSessionOwner {
     private static boolean zipSignature(byte[] data) {
         if (data.length < 4 || data[0] != 80 || data[1] != 75) return false;
         return (data[2] == 3 && data[3] == 4) || (data[2] == 5 && data[3] == 6);
+    }
+    private void pickAdmissionDocument(WebView owner, long attempt, String id, androidx.webkit.JavaScriptReplyProxy reply) {
+        final long epoch = documentEpoch;
+        if (!foreground || !admissionPickContext(owner, attempt, epoch) || zipPending || !(activity instanceof MainActivity)) {
+            replyZip(reply, id, "unavailable", null); return;
+        }
+        final long request = ++zipRequest;
+        zipPending = true;
+        // Expire the response even if the provider hangs. The activity retains
+        // its single outstanding picker until the OS returns.
+        final Runnable expiry = () -> {
+            if (request != zipRequest || generation != attempt) return;
+            ++zipRequest; zipPending = false;
+            if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, "unavailable", null);
+        };
+        ui.postDelayed(expiry, 120000);
+        boolean opened = ((MainActivity) activity).pickAdmissionDocument(uri -> {
+            if (request != zipRequest || generation != attempt) return;
+            if (!admissionPickContext(owner, attempt, epoch) || uri == null || !"content".equals(uri.getScheme())) {
+                ui.removeCallbacks(expiry); zipPending = false;
+                if (admissionPickContext(owner, attempt, epoch)) replyZip(reply, id, uri == null ? "canceled" : "invalid", null);
+                return;
+            }
+            fileReader.execute(() -> {
+                String encoded = readAdmissionDocument(uri, attempt, epoch, request);
+                ui.post(() -> {
+                    if (request != zipRequest || generation != attempt) return;
+                    ui.removeCallbacks(expiry); zipPending = false;
+                    if (admissionPickContext(owner, attempt, epoch))
+                        replyZip(reply, id, encoded == null ? "invalid" : "selected", encoded);
+                });
+            });
+        });
+        if (!opened) { ui.removeCallbacks(expiry); zipPending = false; replyZip(reply, id, "unavailable", null); }
+    }
+    private String readAdmissionDocument(Uri uri, long attempt, long epoch, long request) {
+        final int max = 2 * 1024 * 1024;
+        if (!zipWriteCurrent(attempt, epoch, request)) return null;
+        try (InputStream input = activity.getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            if (input == null) return null;
+            byte[] buffer = new byte[8192]; int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (!zipWriteCurrent(attempt, epoch, request) || count == 0 || bytes.size() + count > max) return null;
+                bytes.write(buffer, 0, count);
+            }
+            byte[] data = bytes.toByteArray();
+            if (!documentSignature(data, "pdf") && !documentSignature(data, "jpg") && !documentSignature(data, "png")) return null;
+            return zipWriteCurrent(attempt, epoch, request) ? android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP) : null;
+        } catch (Exception failure) { return null; }
     }
     private String readZip(Uri uri) {
         try (InputStream input = activity.getContentResolver().openInputStream(uri);

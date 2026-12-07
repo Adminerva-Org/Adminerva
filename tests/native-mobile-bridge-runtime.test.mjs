@@ -5,12 +5,12 @@ import vm from "node:vm";
 const source=readFileSync(new URL("../apps/mobile/pilot/mobile-bridge-runtime.js",import.meta.url),"utf8");
 const root="https://adminerva-org.github.io/Adminerva/";
 const uid="verified-uid",token="synthetic-grant-".repeat(4);
-function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipSave="false",documentSave="false",iosFiles="false",zipRespond,respond}={}){
+function load({kind="android",page="mobile-session.html",frame=true,origin="https://adminerva-org.github.io",channel="restricted-pilot",badge="false",zipPicker="false",zipSave="false",documentSave="false",iosFiles="false",admissionPicker="false",zipRespond,respond}={}){
  const calls=[],fileCalls=[],window={};
  const reply=request=>{calls.push(request);return respond?respond(request):request.action==="consume"?{uid,customToken:token}:{accepted:true};};
  const transport={postMessage(raw){const request=JSON.parse(raw);queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({id:"stale",accepted:false})}));queueMicrotask(()=>transport.onmessage?.({data:JSON.stringify({...reply(request),id:request.id})}));}};
  window.top=frame?window:{};
- if(zipPicker==="true"||documentSave==="true"){
+ if(zipPicker==="true"||documentSave==="true"||admissionPicker==="true"){
   const fileTransport={postMessage(raw){
    fileCalls.push(raw);const id=raw.split(":")[1];
    Promise.resolve(zipRespond?.(raw)||{state:"selected",base64:"UEsDBA=="}).then(result=>
@@ -29,7 +29,7 @@ function load({kind="android",page="mobile-session.html",frame=true,origin="http
  }
  const location=new URL(root+page);
  const context=vm.createContext({window,location,setTimeout,clearTimeout});
- vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,zipSave,documentSave,iosFiles,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
+ vm.runInContext(source.replace("/*__NATIVE_CONFIG__*/",JSON.stringify({kind,channel,uid,origin,badge,zipPicker,zipSave,documentSave,iosFiles,admissionPicker,prefix:"/Adminerva/",bootstrap:root+"mobile-session.html",version:"0.2.0"})),context);
  return {api:window.adminervaClient,calls,fileCalls};
 }
 test("both native document adapters expose a transient one-use grant only on the bootstrap",async()=>{
@@ -233,4 +233,24 @@ test("iOS pending import/export replies are independent of revoke and never leak
  let checks=0;
  assert.equal((await c.api.saveSchoolDocument("Report.csv","YSxi",()=>++checks===1)).state,"canceled");
  assert.deepEqual(c.fileCalls,["save:1:Report.csv","write:1:YSxi","save:2:Report.csv","cancel:2"]);
+});
+
+test("admission selection is restricted to Enrollment and shares the native single flight",async()=>{
+ for(const kind of ["android","ios"]){
+  const options={kind,iosFiles:"true",admissionPicker:"true",documentSave:"true",page:"school-enrollment.html"};
+  const h=load({...options,zipRespond:()=>({state:"selected",base64:"JVBERi0="})});
+  assert.equal((await h.api.pickAdmissionDocument()).base64,"JVBERi0=");
+  assert.deepEqual(h.fileCalls,["pick-admission:1"]);
+  for(const patch of [{page:"school-student-records.html"},{page:"student-playground.html"},{page:"mobile-session.html"},{frame:false},{channel:"engineering-test"},{admissionPicker:"false"}])
+   assert.equal(load({...options,...patch}).api?.pickAdmissionDocument,undefined);
+  const oversized=load({...options,zipRespond:()=>({state:"selected",base64:"A".repeat(2796208)})});
+  assert.equal((await oversized.api.pickAdmissionDocument()).state,"invalid");
+  let finish;const pending=new Promise(resolve=>finish=resolve);
+  const closed=load({...options,zipRespond:()=>pending});
+  const selection=closed.api.pickAdmissionDocument();
+  assert.equal((await closed.api.saveSchoolDocument("Report.csv","YSxi",()=>true)).state,"unavailable");
+  await closed.api.reportSignedOut();finish({state:"selected",base64:"JVBERi0="});
+  assert.equal((await selection).state,"unavailable");
+  assert.deepEqual(closed.calls.map(x=>x.action),["revoke"]);
+ }
 });

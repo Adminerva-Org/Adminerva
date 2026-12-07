@@ -77,3 +77,33 @@ export function admissionDocumentBlob(result,row){
  if(!signatures[format].every((value,index)=>bytes[index]===value))throw Error("The retrieved document format could not be verified.");
  return {blob:new Blob([bytes],{type:result.contentType}),format};
 }
+
+/** Admission selection is local only. The caller still invokes the existing
+ * authorized custody mutation with the captured application revision. */
+export function admissionUploadPayload(raw,declaredType=""){
+ const max=2*1024*1024;
+ if(typeof raw!=="string"||!raw.length||raw.length>Math.ceil(max/3)*4||
+    raw.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))throw Error("Choose a PDF, JPEG or PNG up to 2 MB.");
+ const decoded=atob(raw);
+ if(!decoded.length||decoded.length>max||btoa(decoded)!==raw)throw Error("Invalid file encoding or size.");
+ const signatures=[["application/pdf",[37,80,68,70,45]],["image/jpeg",[255,216,255]],["image/png",[137,80,78,71,13,10,26,10]]];
+ const match=signatures.find(([,signature])=>signature.every((value,index)=>decoded.charCodeAt(index)===value));
+ if(!match||(declaredType&&declaredType!==match[0]))throw Error("Choose a valid PDF, JPEG or PNG.");
+ return Object.freeze({base64:raw,contentType:match[0],size:decoded.length});
+}
+export async function readAdmissionUpload(file,receipt){
+ if(!receipt?.stillCurrent?.())return null;
+ if(!(file instanceof Blob)||!file.size||file.size>2*1024*1024)throw Error("Choose a PDF, JPEG or PNG up to 2 MB.");
+ const bytes=new Uint8Array(await file.arrayBuffer());
+ if(!receipt.stillCurrent())return null;
+ return admissionUploadPayload(base64(bytes),file.type);
+}
+export async function chooseAdmissionUpload(receipt,{client=globalThis.window?.adminervaClient}={}){
+ if(!receipt?.stillCurrent?.())return null;
+ if(!["android","ios"].includes(client?.kind)||client.protocol!==1||client.accountUid!==receipt.uid||
+    typeof client.pickAdmissionDocument!=="function")throw Error("Native admission file selection is unavailable in this app build. Use Adminerva in your browser.");
+ const result=await client.pickAdmissionDocument();
+ if(!receipt.stillCurrent()||result?.state==="canceled")return null;
+ if(result?.state!=="selected")throw Error(result?.state==="invalid"?"Choose a PDF, JPEG or PNG up to 2 MB.":"File selection was not completed. Try again.");
+ return admissionUploadPayload(result.base64);
+}

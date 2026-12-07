@@ -496,3 +496,34 @@ test("iOS Files picker stays bound to confirmed main-frame workspace, operation 
  assert.match(source,/removeScriptMessageHandler\(forName: "AdminervaStudioFileTransport"/);
  assert.doesNotMatch(source,/bookmarkData\(|resolvingBookmarkData|removeItem\(at: url\)/);
 });
+
+test("admission picker is bounded, route-specific, read-only and does not grant upload authority",async()=>{
+ const read=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
+ const java=read("apps/mobile/pilot/SchoolSessionOwner.java"),swift=read("apps/mobile/pilot/SchoolSessionOwner.swift"),wire=read("apps/mobile/pilot/wire-native-pilot.mjs");
+ assert.match(java,/raw.matches\("pick-admission:\[0-9\]\{1,12\}"\)/);
+ assert.match(java,/admissionPickContext\(owner, attempt, epoch\)/);
+ assert.match(java,/readAdmissionDocument\(uri, attempt, epoch, request\)/);
+ assert.match(java,/final int max = 2 \* 1024 \* 1024/);
+ assert.match(wire,/admissionDocumentLauncher.launch\(new String\[\]\{"application\/pdf","image\/jpeg","image\/png"\}\)/);
+ assert.match(swift,/route == "school-enrollment.html", fileId == nil/);
+ assert.match(swift,/forOpeningContentTypes: \[.pdf, .jpeg, .png\], asCopy: false/);
+ assert.match(swift,/admission && bytes.count \+ chunk.count > 2 \* 1024 \* 1024/);
+ const ui=read("js/school-admin/enrollment.mjs");
+ assert.match(ui,/documentReview\?\.revision,documentRun/);
+ assert.match(ui,/selectedAdmission=\{receipt,payload\}/);
+ assert.match(ui,/if\(!payload\|\|!receipt.stillCurrent\(\)\)return;/);
+ assert.match(ui,/await perform\("save_admission_document",\{applicationId:item.applicationId,expectedRevision:item.revision,label,contentType:payload.contentType,base64:payload.base64\}\)/);
+ assert.match(ui,/finally\{clearAdmissionSelection\(\);setSaving\(false\);\}/);
+ const {admissionUploadPayload,readAdmissionUpload,chooseAdmissionUpload}=await import("../js/core/native-document-export.mjs");
+ const raw="JVBERi0=",pdf=admissionUploadPayload(raw);
+ assert.equal(pdf.contentType,"application/pdf");assert.equal(pdf.size,5);
+ for(const bad of ["UEsDBA==","%%%%","A".repeat(2796208)])assert.throws(()=>admissionUploadPayload(bad));
+ assert.throws(()=>admissionUploadPayload(raw,"image/png"));
+ let current=true,receipt={uid:"registrar",stillCurrent:()=>current};
+ const client={kind:"ios",protocol:1,accountUid:"registrar",pickAdmissionDocument:async()=>({state:"selected",base64:raw})};
+ assert.deepEqual(await chooseAdmissionUpload(receipt,{client}),pdf);
+ assert.deepEqual(await readAdmissionUpload(new Blob(["%PDF-"],{type:"application/pdf"}),receipt),pdf);
+ await assert.rejects(chooseAdmissionUpload(receipt,{client:{...client,accountUid:"other"}}));
+ const switched={...client,pickAdmissionDocument:async()=>{current=false;return {state:"selected",base64:raw};}};
+ assert.equal(await chooseAdmissionUpload(receipt,{client:switched}),null);
+});
