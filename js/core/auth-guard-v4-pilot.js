@@ -206,7 +206,9 @@ async function checkAccess(user){
      !(access.platformAdmin||admittedRole==="admin")){
     replacePage(roleHome(actualRole));return;
   }
-  if(currentPath.endsWith("/school-finance.html")&&(!access.schoolAdmin||access.platformAdmin||platformSchoolView)){
+  const financeSchool=schoolChoice||choices[0];
+  const financeAdmitted=Boolean(financeSchool?.roles?.some(role=>role==="finance"||role==="school_admin")&&!access.platformAdmin&&!platformSchoolView);
+  if(currentPath.endsWith("/school-finance.html")&&!financeAdmitted){
     replacePage(roleHome(actualRole));return;
   }
   if(/\/(school-enrollment|school-student-records)\.html$/.test(currentPath)&&
@@ -233,6 +235,7 @@ async function checkAccess(user){
     replacePage("school-admin.html");return;
   }
   if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&
+     !(financeAdmitted&&currentPath.endsWith("/school-finance.html"))&&
      !/\/(school-enrollment|school-student-records|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-enrollment.html");return;
   }
@@ -266,7 +269,7 @@ async function checkAccess(user){
       "teacher-home.html","teacher-classroom.html","teacher-advisory.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
       "people-access.html","school-enrollment.html","school-admin.html","school-pilot.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html","future-workspace.html",
       ...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[]),
-      ...(access.schoolAdmin&&!access.platformAdmin?["school-finance.html"]:[]),
+      ...(financeAdmitted?["school-finance.html"]:[]),
       "reclaim-inbox.html","learning-follow-up.html","teacher-analytics.html","practice-analytics.html",
       "assessment-studio.html","submissions.html","gradebook.html","repofetch.html","repobank.html",
       "grading.html","activity-grader.html","group-inspector.html","contribution-inspector.html",
