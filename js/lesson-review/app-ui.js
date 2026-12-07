@@ -490,12 +490,6 @@ window.loadSpecificPlan = function (planData) {
   window.currentPlannerSchoolId=String(planData.school_id||planData.class_context?.schoolId||"");
   window.currentPlannerOfferingId=String(planData.offering_id||planData.class_context?.offeringId||"");
   window.currentPlannerClassContext=planData.class_context&&typeof planData.class_context==="object"?{...planData.class_context}:null;
-  if(window.currentPlannerOfferingId){
-    if(typeof window.setPlannerOfferingContext==="function"){
-      if(!window.setPlannerOfferingContext(window.currentPlannerOfferingId))
-        window.pendingPlannerOfferingId=window.currentPlannerOfferingId;
-    }else window.pendingPlannerOfferingId=window.currentPlannerOfferingId;
-  }else if(typeof window.setPlannerOfferingContext==="function")window.setPlannerOfferingContext("");
   window.loadedPersonalIdentity=JSON.stringify([planData.school_year||"2026-2027",planData.grade_level||window.currentTargetGrade,window.currentPlanSubject,planData.safeTerm||planData.academic_term||"FIRST SEMESTER/FIRST QUARTER",planData.safeWeek||planData.course_week||"Week 1"]);
 
   document.getElementById("lpSchoolYear").value =
@@ -541,6 +535,12 @@ window.loadSpecificPlan = function (planData) {
 
   if (planData.grade_level)
     document.getElementById("lpGradeLevel").value = planData.grade_level;
+  if(window.currentPlannerOfferingId){
+    if(typeof window.setPlannerOfferingContext==="function"){
+      if(!window.setPlannerOfferingContext(window.currentPlannerOfferingId))
+        window.pendingPlannerOfferingId=window.currentPlannerOfferingId;
+    }else window.pendingPlannerOfferingId=window.currentPlannerOfferingId;
+  }else if(typeof window.setPlannerOfferingContext==="function")window.setPlannerOfferingContext("");
   // Historical lessons retain their saved schedule as part of the plan.
   // Loading one must not replace the active semester timetable.
 
@@ -549,7 +549,7 @@ window.loadSpecificPlan = function (planData) {
   ++lessonDraftRevision;lessonDraftDirty=false;clearTimeout(lessonDraftTimer);
   lessonDraftStatus("Saved plan","info","Edits will be protected automatically.");
   window.closeLoadPlanModal();
-  document.dispatchEvent?.(new Event("adminerva:lesson-storage-changed"));
+  if(typeof Event!=="undefined")document.dispatchEvent?.(new Event("adminerva:lesson-storage-changed"));
   alert(planData.document_settings?"Lesson loaded with saved document settings. Account defaults are unchanged.":"Lesson loaded. This older plan has no saved coordinator settings; review signatories before exporting.");
   return true;
 };
