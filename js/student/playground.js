@@ -114,7 +114,7 @@ const browserAutoEligible=()=>javaEngine==="auto"&&currentLang==="java"&&!isJava
 const browserFallbackReady=()=>browserAutoEligible()&&javaCloudCircuit.unavailable();
 let loadedOwnerUid=null;
 let projectStudio=null;
-let zipImportEpoch=0;
+let zipImportEpoch=0,zipExportEpoch=0,zipExportPolicyKey=null;
 let studioRuntimeIntegration=null;
 const STUDIO_EDITOR_FONT_KEY="Adminerva_Studio_Editor_Font_Size_v1";
 const STUDIO_EDITOR_BASE_FONT=14;
@@ -525,6 +525,8 @@ function refreshExamControls(){
   const assessmentTab=document.querySelector('[data-studio-ribbon-tab="assessment"]');
   const pending=Boolean(examPolicyPending);
   const practical=examPolicy?.practicalExam===true;
+  const exportPolicyKey=JSON.stringify([pending,practical,activeAssessmentId()]);
+  if(exportPolicyKey!==zipExportPolicyKey){zipExportPolicyKey=exportPolicyKey;++zipExportEpoch;}
   if(banner){
     document.getElementById("studioExamNotice").textContent=pending
       ?"Checking this assessment. Code import and clipboard actions are temporarily restricted."
@@ -1625,11 +1627,30 @@ window.adminervaImportLegacyPlayground = function () {
 };
 
 
+// Export remains a recovery operation even in the existing practical exam UI.
+ // This snapshot guard prevents a pending OS dialog from crossing contexts.
+function captureZipExportScope(){
+  const uid=ownerUid(),school=guestMode?null:v4StudioBridgeState().school;
+  if(!uid||(auth.currentUser?.uid||(guestMode?"public-visitor-v1":null))!==uid||
+     (school?.uid&&school.uid!==uid))return null;
+  return {uid,schoolId:school?.schoolId||"",studio:projectStudio,projectId:projectStudio?.getActiveProject?.()?.id||null,
+    assessmentId:activeAssessmentId(),practice:practiceMode,policy:zipExportPolicyKey,epoch:zipExportEpoch};
+}
+function zipExportScopeCurrent(scope){
+  const current=captureZipExportScope();
+  return Boolean(scope&&current&&Object.keys(scope).every(key=>scope[key]===current[key]));
+}
+let zipExportBusy=false;
 async function exportZIP() {
-  const btn = document.getElementById("exportZipBtn");
-  if (!btn) return;
+  const btn = document.getElementById("exportZipBtn"),scope=captureZipExportScope();
+  if (!btn||!scope||zipExportBusy) return;
+  const label=btn.innerHTML;
+  const native=!guestMode&&window.adminervaClient?.kind==="android"?window.adminervaClient:null;
+  zipExportBusy=true;
   btn.textContent = "Packing...";
   try {
+    if(native&&(native.protocol!==1||native.accountUid!==scope.uid||typeof native.saveStudioZip!=="function"))
+      throw Error("ZIP export is unavailable in this Android build. Use Adminerva in your browser.");
     const zip = new JSZip();
     workspaceFolders.forEach(folder=>zip.folder(folder));
     for (const [name, file] of Object.entries(workspaceFiles)) {
@@ -1649,19 +1670,34 @@ async function exportZIP() {
         entry:activeFilename
       },null,2));
     }
+    const projectName=activeProject?.title||"Adminerva Project";
+    const safeName=String(projectName).replace(/[^a-z0-9._-]+/gi,"_").replace(/^[._]+|[._]+$/g,"").slice(0,80)||"Adminerva_Project";
+    const name=safeName+".zip";
+    if(native){
+      const data=await zip.generateAsync({type:"base64",compression:"DEFLATE"});
+      if(!zipExportScopeCurrent(scope))return;
+      if(data.length>4000000)throw Error("This ZIP exceeds the 3 MB native export limit. Use Adminerva in your browser.");
+      btn.textContent="Choose save location…";
+      const result=await native.saveStudioZip(name,data,()=>zipExportScopeCurrent(scope));
+      if(!zipExportScopeCurrent(scope)||result?.state==="canceled")return;
+      if(result?.state!=="saved")throw Error("ZIP save was not confirmed. Check the selected location for an incomplete file before retrying.");
+      return;
+    }
     const blob = await zip.generateAsync({ type: "blob" });
+    if(!zipExportScopeCurrent(scope))return;
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    const projectName=projectStudio?.getActiveProject()?.title||"Adminerva Project";
-    const safeName=String(projectName).replace(/[^a-z0-9._-]+/gi,"_").replace(/^_+|_+$/g,"").slice(0,80)||"Adminerva_Project";
-    a.download = safeName+".zip";
-    a.click();
-    URL.revokeObjectURL(url);
+    try{
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+    }finally{URL.revokeObjectURL(url);}
   } catch (e) {
-    alert("Failed to export ZIP.");
+    if(zipExportScopeCurrent(scope))alert(e.message||"Failed to export ZIP.");
+  }finally{
+    zipExportBusy=false;
+    btn.innerHTML=label;
   }
-  btn.innerHTML = `📥 Export ZIP`;
 }
 
 // Expose only an in-memory snapshot to the authenticated cloud backup module.
@@ -3273,7 +3309,7 @@ function bindUIEvents() {
   const zipInput=document.getElementById('projectZipInput');
   let zipSelection=null,zipImportBusy=false;
   for(const name of ["adminerva:studio-home","adminerva:studio-ready","adminerva:school-ready","pagehide"])
-    window.addEventListener(name,()=>{++zipImportEpoch;zipSelection=null;});
+    window.addEventListener(name,()=>{++zipImportEpoch;++zipExportEpoch;zipSelection=null;});
   function captureZipImportScope(){
     const uid=ownerUid(),school=guestMode?null:v4StudioBridgeState().school;
     if(!uid||(auth.currentUser?.uid||(guestMode?"public-visitor-v1":null))!==uid||practiceMode||

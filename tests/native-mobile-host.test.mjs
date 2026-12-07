@@ -389,3 +389,21 @@ test("Android ZIP selection is origin-bound, single-flight, scoped to the curren
  assert.match(owner,/\+\+zipRequest; zipPending = false/);
  assert.doesNotMatch(owner,/takePersistableUriPermission|READ_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|onShowFileChooser/);
 });
+
+test("Android Save As writes only a selected and unconsumed content destination",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const owner=read("SchoolSessionOwner.java"),wire=read("wire-native-pilot.mjs");
+ assert.match(wire,/new ActivityResultContracts.CreateDocument\("application\/zip"\)/);
+ assert.match(wire,/studioZipSaveLauncher.launch\(name\)/);
+ assert.match(owner,/zipSaveDestination = uri/);
+ assert.match(owner,/!id.equals\(zipSaveId\) \|\| zipSaveDestination == null \|\| zipSaveEpoch != epoch/);
+ assert.match(owner,/zipSaveId = null; zipSaveDestination = null;\s+fileReader.execute/);
+ assert.match(owner,/zipWriteCurrent\(attempt, epoch, request\)/);
+ assert.match(owner,/data.length > MAX_ZIP_BYTES \|\| !zipSignature\(data\)/);
+ assert.match(owner,/openOutputStream\(destination, "wt"\)/);
+ assert.match(owner,/output.flush\(\)/);
+ assert.match(owner,/return zipWriteCurrent\(attempt, epoch, request\) \? "saved" : "unavailable"/);
+ assert.match(owner,/ui.postDelayed\(zipSaveExpiry, 120000\)/);
+ assert.match(owner,/\+\+documentEpoch; clearZipDestination\(\)/);
+ assert.doesNotMatch(owner,/takePersistableUriPermission|MANAGE_EXTERNAL_STORAGE/);
+});

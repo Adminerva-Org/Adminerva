@@ -41,11 +41,21 @@ public class MainActivity extends BridgeActivity {
   java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
   if(callback != null) callback.accept(uri);
  });
+ private final ActivityResultLauncher<String> studioZipSaveLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/zip"), uri -> {
+  java.util.function.Consumer<Uri> callback = studioZipResult; studioZipResult = null;
+  if(callback != null) callback.accept(uri);
+ });
  @Override public void onCreate(Bundle state) { registerPlugin(PilotHostPlugin.class); super.onCreate(state); }
  boolean pickStudioZip(java.util.function.Consumer<Uri> callback) {
   if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
   studioZipResult = callback;
   try { studioZipLauncher.launch("application/zip"); return true; }
+  catch(Exception failure) { studioZipResult = null; return false; }
+ }
+ boolean saveStudioZip(String name, java.util.function.Consumer<Uri> callback) {
+  if(!SchoolPilotBuild.ENABLED || studioZipResult != null || isFinishing() || isDestroyed()) return false;
+  studioZipResult = callback;
+  try { studioZipSaveLauncher.launch(name); return true; }
   catch(Exception failure) { studioZipResult = null; return false; }
  }
 }

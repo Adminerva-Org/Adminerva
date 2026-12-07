@@ -52,7 +52,7 @@ test("cache keys preserve the released task UI while advancing Studio runtime be
   const shared=html.match(/css\/adminerva-ui\.css\?v=([^"]+)"/)?.[1];
   const workspace=html.match(/css\/playground-workspace\.css\?v=([^"]+)"/)?.[1];
   assert.ok(workspace&&(workspace==="20261204-library-controls-1"||workspace===shared),"workspace CSS must use the released library revision or current shared release key");
-  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-zip-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-save-1/);
   assert.match(ui,/No Exam Integrity observation or Companion monitoring is active/);
   assert.match(ui,/project-studio\.mjs\?v=20261207-native-lifecycle-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
@@ -347,4 +347,21 @@ test("ZIP import captures its exact destination before file selection and denies
  assert.match(ui,/native.accountUid!==scope.uid/);
  assert.match(ui,/manifestBytes>limits.maxProjectBytes/);
  assert.match(projects,/if\(!canTransferCode\(\)\)throw Error\("Import is unavailable/);
+});
+
+test("ZIP export captures its source and rechecks after packaging and destination selection",()=>{
+ const start=ui.indexOf("function captureZipExportScope(){"),end=ui.indexOf("let zipExportBusy=false;",start);
+ assert.ok(start>=0&&end>start);
+ const fixture=new Function(
+ 'let uid="student",school={uid:"student",schoolId:"s1"},project={id:"p1"},assessment="a1",zipExportEpoch=0,zipExportPolicyKey="practical",guestMode=false,practiceMode=false; const auth={currentUser:{uid}},projectStudio={getActiveProject:()=>project};const ownerUid=()=>uid,v4StudioBridgeState=()=>({school}),activeAssessmentId=()=>assessment;\n'+ui.slice(start,end)+
+ '\nreturn {capture:captureZipExportScope,current:zipExportScopeCurrent,change(p){if("auth" in p)auth.currentUser={uid:p.auth};if("school" in p)school=p.school;if("project" in p)project=p.project;if("assessment" in p)assessment=p.assessment;if("epoch" in p)zipExportEpoch=p.epoch;if("policy" in p)zipExportPolicyKey=p.policy;}};');
+ for(const patch of [{auth:"other"},{school:{uid:"student",schoolId:"s2"}},{project:{id:"p2"}},{assessment:"a2"},{epoch:1},{policy:"pending"}]){
+  const f=fixture(),scope=f.capture();assert.equal(f.current(scope),true);
+  f.change(patch);assert.equal(f.current(scope),false);
+ }
+ assert.match(ui,/native.saveStudioZip\(name,data,\(\)=>zipExportScopeCurrent\(scope\)\)/);
+ assert.match(ui,/native.accountUid!==scope.uid/);
+ assert.match(ui,/data.length>4000000/);
+ assert.match(ui,/result\?\.state!=="saved"/);
+ assert.match(ui,/check the selected location for an incomplete file/i);
 });

@@ -60,30 +60,59 @@
     config.channel==="restricted-pilot"&&config.zipPicker==="true"){
   const files=window.AdminervaStudioFileTransport;
   let fileSequence=0,picking=false;
-  if(typeof files?.postMessage==="function")api.pickStudioZip=async()=>{
-   if(closed||picking)return {state:"unavailable"};
-   picking=true;
-   const id=String(++fileSequence);
+  function validBase64(value){
+   return typeof value==="string"&&value.length>0&&value.length<=4000000&&
+     value.length%4===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(value);
+  }
+  function exchangeFile(raw,id,allowed,timeout=120000){
    return new Promise(resolve=>{
     let done=false;
     const finish=result=>{
-     if(done)return;done=true;clearTimeout(timer);files.onmessage=null;picking=false;
+     if(done)return;done=true;clearTimeout(timer);files.onmessage=null;
      resolve(closed?{state:"unavailable"}:result);
     };
-    const timer=setTimeout(()=>finish({state:"unavailable"}),120000);
+    const timer=setTimeout(()=>finish({state:"unavailable"}),timeout);
     files.onmessage=event=>{
      try{
       const result=JSON.parse(event.data);
       if(result?.id!==id)return;
-      if(result.state==="selected"&&typeof result.base64==="string"&&result.base64.length<=4000000&&
-         /^[A-Za-z0-9+/]+={0,2}$/.test(result.base64)&&result.base64.length%4===0){
+      if(result.state==="selected"&&allowed.includes("selected")&&validBase64(result.base64))
        finish({state:"selected",base64:result.base64});
-      }else finish({state:["canceled","invalid","unavailable"].includes(result.state)?result.state:"invalid"});
+      else finish({state:allowed.includes(result.state)&&result.state!=="selected"?result.state:"invalid"});
      }catch{finish({state:"invalid"});}
     };
-    try{files.postMessage("pick:"+id);}catch{finish({state:"unavailable"});}
+    try{files.postMessage(raw);}catch{finish({state:"unavailable"});}
    });
-  };
+  }
+  if(typeof files?.postMessage==="function"){
+   api.pickStudioZip=async()=>{
+    if(closed||picking)return {state:"unavailable"};
+    picking=true;
+    const id=String(++fileSequence);
+    try{return await exchangeFile("pick:"+id,id,["selected","canceled","invalid","unavailable"]);}
+    finally{picking=false;}
+   };
+   if(config.zipSave==="true")api.saveStudioZip=async(name,base64,stillCurrent)=>{
+    if(closed||picking||typeof name!=="string"||!/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}[.]zip$/.test(name)||
+       !validBase64(base64)||typeof stillCurrent!=="function")return {state:"unavailable"};
+    if(!stillCurrent())return {state:"canceled"};
+    picking=true;
+    const id=String(++fileSequence);
+    let committing=false;
+    try{
+     const destination=await exchangeFile("save:"+id+":"+name,id,["ready","canceled","invalid","unavailable"]);
+     if(destination.state!=="ready")return destination;
+     if(closed||!stillCurrent())return {state:"canceled"};
+     committing=true;
+     return await exchangeFile("write:"+id+":"+base64,id,["saved","invalid","unavailable"],30000);
+    }finally{
+     // Cancel only a not-yet-committed destination. A provider may already have
+     // created an empty document; never retry a write whose outcome is unknown.
+     if(!committing){try{files.postMessage("cancel:"+id);}catch{}}
+     picking=false;
+    }
+   };
+  }
  }
  // Integrated, status-only exam module. Never requests OS access or sends identifiers.
  if(!atBootstrap&&page==="student-playground.html"&&config.channel!=="engineering-test"){

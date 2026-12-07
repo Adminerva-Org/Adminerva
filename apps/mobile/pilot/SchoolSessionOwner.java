@@ -39,7 +39,11 @@ final class SchoolSessionOwner {
     private final java.util.function.Consumer<String> onEnded;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
-    private long generation, documentEpoch, zipRequest;
+    private volatile long generation, documentEpoch, zipRequest;
+    private Uri zipSaveDestination;
+    private String zipSaveId;
+    private long zipSaveEpoch;
+    private Runnable zipSaveExpiry;
     private boolean zipPending;
     private final ExecutorService fileReader = Executors.newSingleThreadExecutor();
     private static final int MAX_ZIP_BYTES = 3000000;
@@ -149,6 +153,7 @@ final class SchoolSessionOwner {
         grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
         config.put("badge", "true");
         config.put("zipPicker", "true");
+        config.put("zipSave", "true");
         attachStudioZipPicker(view, attempt);
         config.put("uid", uid); config.put("origin", ORIGIN); config.put("prefix", PREFIX); config.put("bootstrap", BOOTSTRAP);
         WebViewCompat.addDocumentStartJavaScript(view, MobileBridgeScript.make(config), Collections.singleton(ORIGIN));
@@ -175,7 +180,7 @@ final class SchoolSessionOwner {
                 return true;
             }
             @Override public void onPageStarted(WebView v, String address, android.graphics.Bitmap icon) {
-                if (generation == attempt && v == view) ++documentEpoch;
+                if (generation == attempt && v == view) { ++documentEpoch; clearZipDestination(); }
                 if (generation == attempt && v == view && (grant == null || !grant.allowsNavigation(address)))
                     ui.post(() -> { if (generation == attempt && v == view) close("unavailable"); });
             }
@@ -260,7 +265,11 @@ final class SchoolSessionOwner {
                     || !"https".equals(sourceOrigin.getScheme()) || !"adminerva-org.github.io".equals(sourceOrigin.getHost())
                     || (sourceOrigin.getPort() != -1 && sourceOrigin.getPort() != 443)) return;
                 String raw = message.getData();
-                if (raw == null || !raw.matches("pick:[0-9]{1,12}")) return;
+                if (raw == null || raw.length() > 4000200) return;
+                if (raw.startsWith("save:") || raw.startsWith("write:") || raw.startsWith("cancel:")) {
+                    handleZipSave(owner, attempt, raw, reply); return;
+                }
+                if (!raw.matches("pick:[0-9]{1,12}")) return;
                 String id = raw.substring(5);
                 final long epoch = documentEpoch;
                 if (!foreground || !studioZipContext(owner, attempt, epoch) || zipPending
@@ -289,6 +298,94 @@ final class SchoolSessionOwner {
                 if (!opened) { zipPending = false; replyZip(reply, id, "unavailable", null); }
             });
     }
+    // Save As has two phases: select a destination, then commit bytes after the
+    // web workspace rechecks its current school/project. Never accept a URI from JS.
+    private void clearZipDestination() {
+        if (zipSaveExpiry != null) ui.removeCallbacks(zipSaveExpiry);
+        zipSaveExpiry = null;
+        if (zipSaveId != null) { zipPending = false; ++zipRequest; }
+        zipSaveId = null; zipSaveDestination = null;
+    }
+    private void handleZipSave(WebView owner, long attempt, String raw, androidx.webkit.JavaScriptReplyProxy reply) {
+        String[] parts = raw.split(":", 3);
+        if (parts.length < 2 || !parts[1].matches("[0-9]{1,12}")) return;
+        String action = parts[0], id = parts[1];
+        long epoch = documentEpoch;
+        if ("cancel".equals(action)) {
+            if (studioZipContext(owner, attempt, epoch) && id.equals(zipSaveId)) clearZipDestination();
+            replyZip(reply, id, "canceled", null); return;
+        }
+        if (!studioZipContext(owner, attempt, epoch) || parts.length != 3) {
+            replyZip(reply, id, "unavailable", null); return;
+        }
+        if ("save".equals(action)) {
+            if (!foreground || zipPending || !(activity instanceof MainActivity)
+                || !parts[2].matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}[.]zip")) {
+                replyZip(reply, id, "unavailable", null); return;
+            }
+            final long request = ++zipRequest;
+            zipPending = true; zipSaveId = id; zipSaveEpoch = epoch;
+            zipSaveExpiry = () -> { if (request == zipRequest && id.equals(zipSaveId)) clearZipDestination(); };
+            ui.postDelayed(zipSaveExpiry, 120000);
+            boolean opened = ((MainActivity) activity).saveStudioZip(parts[2], uri -> {
+                if (request != zipRequest || generation != attempt || !id.equals(zipSaveId)) return;
+                if (!studioZipContext(owner, attempt, epoch) || uri == null || !"content".equals(uri.getScheme())) {
+                    clearZipDestination();
+                    if (studioZipContext(owner, attempt, epoch)) replyZip(reply, id, uri == null ? "canceled" : "unavailable", null);
+                    return;
+                }
+                zipSaveDestination = uri;
+                replyZip(reply, id, "ready", null);
+            });
+            if (!opened) { clearZipDestination(); replyZip(reply, id, "unavailable", null); }
+            return;
+        }
+        if (!"write".equals(action) || !id.equals(zipSaveId) || zipSaveDestination == null || zipSaveEpoch != epoch) {
+            replyZip(reply, id, "unavailable", null); return;
+        }
+        final Uri destination = zipSaveDestination;
+        final long request = zipRequest;
+        final String encoded = parts[2];
+        // Consume this destination before queuing I/O. A repeated write cannot reuse it.
+        if (zipSaveExpiry != null) ui.removeCallbacks(zipSaveExpiry);
+        zipSaveExpiry = null; zipSaveId = null; zipSaveDestination = null;
+        fileReader.execute(() -> {
+            String state = writeZip(destination, encoded, attempt, epoch, request);
+            ui.post(() -> {
+                if (request != zipRequest || generation != attempt) return;
+                zipPending = false;
+                if (studioZipContext(owner, attempt, epoch)) {
+                    replyZip(reply, id, state, null);
+                    if ("saved".equals(state) && foreground) notifyUnavailable("ZIP saved to the selected location.");
+                }
+            });
+        });
+    }
+    private boolean zipWriteCurrent(long attempt, long epoch, long request) {
+        return generation == attempt && documentEpoch == epoch && zipRequest == request;
+    }
+    private String writeZip(Uri destination, String encoded, long attempt, long epoch, long request) {
+        if (encoded.isEmpty() || encoded.length() > 4000000 || encoded.length() % 4 != 0
+            || !encoded.matches("[A-Za-z0-9+/]+={0,2}")) return "invalid";
+        try {
+            byte[] data = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
+            if (data.length > MAX_ZIP_BYTES || !zipSignature(data)) return "invalid";
+            if (!zipWriteCurrent(attempt, epoch, request)) return "unavailable";
+            try (java.io.OutputStream output = activity.getContentResolver().openOutputStream(destination, "wt")) {
+                if (output == null) return "unavailable";
+                for (int offset = 0; offset < data.length; offset += 8192) {
+                    if (!zipWriteCurrent(attempt, epoch, request)) return "unavailable";
+                    output.write(data, offset, Math.min(8192, data.length - offset));
+                }
+                output.flush();
+            }
+            return zipWriteCurrent(attempt, epoch, request) ? "saved" : "unavailable";
+        } catch (Exception failure) { return "unavailable"; }
+    }
+    private static boolean zipSignature(byte[] data) {
+        if (data.length < 4 || data[0] != 80 || data[1] != 75) return false;
+        return (data[2] == 3 && data[3] == 4) || (data[2] == 5 && data[3] == 6);
+    }
     private String readZip(Uri uri) {
         try (InputStream input = activity.getContentResolver().openInputStream(uri);
              ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
@@ -299,8 +396,7 @@ final class SchoolSessionOwner {
                 bytes.write(buffer, 0, count);
             }
             byte[] data = bytes.toByteArray();
-            if (data.length < 4 || data[0] != 80 || data[1] != 75
-                || !((data[2] == 3 && data[3] == 4) || (data[2] == 5 && data[3] == 6))) return null;
+            if (!zipSignature(data)) return null;
             return android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP);
         } catch (Exception failure) { return null; }
     }
@@ -333,6 +429,7 @@ final class SchoolSessionOwner {
     private void close(String state, String reason) {
         ++generation;
         ++zipRequest; zipPending = false;
+        clearZipDestination();
         MobileUnreadBadge.clear(activity);
         if (deadline != null) ui.removeCallbacks(deadline);
         deadline = null;
