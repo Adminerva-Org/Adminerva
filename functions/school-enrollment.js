@@ -133,6 +133,60 @@ function millis(value){
   const numeric=Number(value);
   return Number.isFinite(numeric)?numeric:null;
 }
+
+// Audit timestamps describe when Adminerva recorded a lifecycle change, not the
+// school's legal effective enrollment date. Never use these intervals as an
+// attendance denominator or as proof of enrollment on a historical school day.
+function recordedPlacementReview(registrations,events,{complete=true}={}){
+  const byId=new Map(registrations.map(row=>[row.registrationId,row]));
+  const transitions=new Map(registrations.map(row=>[row.registrationId,[]]));
+  const add=(registrationId,kind,event,yearId,termId,sectionId,programId)=>{
+    const row=byId.get(registrationId);
+    if(!row)return;
+    transitions.get(registrationId).push({kind,at:event.createdAt,auditId:event.auditId,
+      matches:row.yearId===yearId&&row.termId===termId&&row.sectionId===sectionId&&row.programId===programId});
+  };
+  for(const event of events){
+    const {action,registrationId,previousRegistrationId,targetRegistrationId}=event;
+    if(action==="student_registered_and_enrolled"||action==="student_registration_restored"||action==="student_registration_ended"){
+      add(registrationId,action==="student_registration_ended"?"end":action==="student_registration_restored"?"restore":"register",event,event.yearId,event.termId,event.sectionId,event.programId);
+    }else if(action==="student_registration_section_changed"){
+      add(previousRegistrationId,"end",event,event.yearId,event.termId,event.fromSectionId,event.programId);
+      add(registrationId,"register",event,event.yearId,event.termId,event.toSectionId,event.programId);
+    }else if(action==="student_registration_progressed"){
+      add(registrationId,"end",event,event.fromYearId,event.fromTermId,event.fromSectionId,event.fromProgramId);
+      if(targetRegistrationId)add(targetRegistrationId,"register",event,event.toYearId,event.toTermId,event.toSectionId,event.toProgramId);
+    }
+  }
+  const reviews=registrations.map(row=>{
+    const steps=transitions.get(row.registrationId).sort((a,b)=>(a.at||0)-(b.at||0)),issues=[];
+    if(!complete)issues.push("History scan is incomplete.");
+    if(!Number.isSafeInteger(row.revision)||row.revision<1||steps.length!==row.revision)issues.push("Lifecycle audit count does not match the registration revision.");
+    if(!steps.length||steps[0].kind!=="register"||steps[0].at!==row.createdAt)issues.push("Original registration creation is not confirmed by its audit.");
+    let open=null,last=null;const intervals=[];
+    for(const step of steps){
+      if(!Number.isFinite(step.at)||step.at<=0||!step.matches||last!==null&&step.at<=last){
+        issues.push("A lifecycle event has an invalid timestamp, placement or sequence.");break;
+      }
+      if(step.kind==="end"){
+        if(open===null){issues.push("A registration ended without a confirmed open interval.");break;}
+        intervals.push({recordedFrom:open,recordedUntil:step.at});open=null;
+      }else{
+        if(open!==null){issues.push("A registration was opened twice without an intervening end.");break;}
+        open=step.at;
+      }
+      last=step.at;
+    }
+    if(!["active","ended"].includes(row.status)||(row.status==="active")!==(open!==null))issues.push("Recorded lifecycle does not match the current registration state.");
+    if(open!==null)intervals.push({recordedFrom:open,recordedUntil:null});
+    return {registrationId:row.registrationId,state:issues.length?"review_required":"audit_consistent",
+      issues:[...new Set(issues)],intervals:issues.length?[]:intervals};
+  });
+  return {basis:"recorded_lifecycle_only",officialEffectiveDatesVerified:false,complete,
+    consistentCount:reviews.filter(row=>row.state==="audit_consistent").length,
+    reviewCount:reviews.filter(row=>row.state==="review_required").length,registrations:reviews};
+}
+
 function normalizedEmail(value,label,required=true){
   const out=typeof value==="string"?value.trim().toLowerCase():"";
   if(!out&&!required)return null;
@@ -891,17 +945,17 @@ function createSchoolEnrollmentService({db}){
         [person,registrationSnap,auditSnap]=await Promise.all([
           personRef.get(),
           db.collection(root+"student_registrations").where("personId","==",personId).limit(101).get(),
-          db.collection(root+"directory_audit").where("personId","==",personId).limit(101).get()
+          db.collection(root+"directory_audit").where("personId","==",personId).limit(501).get()
         ]);
       if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().kind!=="student")
         deny("not-found","The student record was not found in this school.");
-      if(registrationSnap.size===101||auditSnap.size===101)
-        deny("resource-exhausted","Student placement history requires pagination before it can be shown safely.");
-      const registrations=registrationSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
+      const complete=registrationSnap.size<101&&auditSnap.size<501;
+      // Capped histories remain inspectable but cannot establish audit consistency.
+      const registrations=registrationSnap.docs.slice(0,100).filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().personId===personId)
         .map(doc=>{
           const row=doc.data();
           return {
-            registrationId:doc.id,status:row.status||"active",revision:Number(row.revision)||1,
+            registrationId:doc.id,status:row.status||"unknown",revision:Number.isSafeInteger(row.revision)?row.revision:null,
             yearId:row.yearId,programId:row.programId,termId:row.termId,sectionId:row.sectionId,
             gradeLevel:row.gradeLevel||null,courseCount:Number(row.courseCount)||0,
             source:row.source||"onsite",endReasonType:row.endReasonType||null,
@@ -913,8 +967,8 @@ function createSchoolEnrollmentService({db}){
           };
         }).sort((a,b)=>(b.createdAt||b.progressedAt||0)-(a.createdAt||a.progressedAt||0));
       const registrationIds=new Set(registrations.map(row=>row.registrationId));
-      const events=auditSnap.docs.map(doc=>({auditId:doc.id,...doc.data()}))
-        .filter(row=>row.schoolId===ctx.schoolId&&(
+      const events=auditSnap.docs.slice(0,500).map(doc=>({...doc.data(),auditId:doc.id}))
+        .filter(row=>row.schoolId===ctx.schoolId&&row.personId===personId&&(
           registrationIds.has(row.registrationId)||
           registrationIds.has(row.previousRegistrationId)||
           registrationIds.has(row.targetRegistrationId)))
@@ -925,12 +979,16 @@ function createSchoolEnrollmentService({db}){
           targetRegistrationId:row.targetRegistrationId||null,
           progressionType:row.progressionType||null,endReasonType:row.endReasonType||null,
           fromSectionId:row.fromSectionId||null,toSectionId:row.toSectionId||null,
+          yearId:row.yearId||null,termId:row.termId||null,programId:row.programId||null,sectionId:row.sectionId||null,
+          fromYearId:row.fromYearId||null,fromTermId:row.fromTermId||null,fromProgramId:row.fromProgramId||null,
+          toYearId:row.toYearId||null,toTermId:row.toTermId||null,toProgramId:row.toProgramId||null,
           reason:String(row.reason||"").slice(0,500),createdAt:millis(row.createdAt)
         })).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
       return {
         person:{personId,displayName:person.data().displayName||"Student",
           studentNumber:person.data().studentNumber||"",status:person.data().status||"active"},
-        registrations,events,
+        schoolId:ctx.schoolId,registrations,events,complete,
+        placementReview:recordedPlacementReview(registrations,events,{complete}),
         activeRegistrationCount:registrations.filter(row=>row.status==="active").length
       };
     }
@@ -1899,7 +1957,7 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,planCanonicalSectionChange,
-  progressionGradeValid,
+  progressionGradeValid,recordedPlacementReview,
   canReviewApplication,
   isReviewedApplicationRevision,
   normalizeAdmissionRequirements,
