@@ -305,6 +305,9 @@ test("SF1 core readiness uses school-owned canonical profile, LRN claim and guar
   const h=placementServiceFixture(),root=h.root,personId="learner",lrn="123456789012";
   h.rows.set(root+"people/"+personId,{schoolId:"review-school",kind:"student",displayName:"Canonical student",studentNumber:"S-001",birthDate:"2010-01-01"});
   h.rows.set(root+"student_registrar_profiles/"+personId,{schoolId:"review-school",personId,lrn,lrnState:"verified",sex:"female",birthPlace:"Fixture province",addressLine:"Fixture address",barangay:"Fixture barangay",cityMunicipality:"Fixture city",province:"Fixture province"});
+  const {legalNameIdentityBasis}=require("../functions/school-student-records.js");
+  const person=h.rows.get(root+"people/"+personId),profilePath=root+"student_registrar_profiles/"+personId;
+  h.rows.set(profilePath,{...h.rows.get(profilePath),legalNameReview:{state:"verified",givenName:"Fixture",familyName:"Learner",middleNameState:"none",suffixState:"none",evidenceReference:"Private evidence R-1",verifiedAt:123,verifiedByUid:"registrar",identityBasis:legalNameIdentityBasis(person)}});
   const claimId=createHash("sha256").update(JSON.stringify(["lrn",lrn])).digest("hex");
   h.rows.set(root+"student_lrn_claims/"+claimId,{schoolId:"review-school",personId,status:"active"});
   h.rows.set(root+"guardian_relationships/relationship",{schoolId:"review-school",studentPersonId:personId,guardianContactId:"contact",relationship:"Guardian",isPrimary:true,status:"active"});
@@ -317,7 +320,10 @@ test("SF1 core readiness uses school-owned canonical profile, LRN claim and guar
   assert.equal(item.registerPreparation.state,"core_fields_available");
   assert.equal(item.registerPreparation.officialFormReady,false);
   assert.equal(item.state,"review_required");
-  for(const privateValue of [lrn,"Fixture address","09123456789","Fixture guardian","2010-01-01"])assert.equal(JSON.stringify(result).includes(privateValue),false);
+  for(const privateValue of [lrn,"Fixture address","09123456789","Fixture guardian","2010-01-01","Private evidence R-1"])assert.equal(JSON.stringify(result).includes(privateValue),false);
+  h.rows.set(root+"people/"+personId,{...person,displayName:"Corrected canonical student"});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.ok(result.items[0].registerPreparation.issues.includes("legal_name_review"));
   h.rows.set(root+"student_lrn_claims/"+claimId,{schoolId:"review-school",personId:"other",status:"active"});
   result=await h.call("historical_section_roster_review",scope);
   assert.ok(result.items[0].registerPreparation.issues.includes("lrn_review"));

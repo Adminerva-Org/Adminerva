@@ -65,6 +65,8 @@ jobs:
               scope=registrar_sis
             elif [[ "$changes" == "$(printf '%s\n' firestore.indexes.json functions/school-enrollment.js)" ]]; then
               scope=school_enrollment_indexes
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-enrollment.js functions/school-student-records.js)" ]]; then
+              scope=registrar_profile
             elif [[ "$changes" == "functions/school-enrollment.js" ]]; then
               scope=school_enrollment
             elif [[ "$changes" == "functions/school-roster-activation.js" ]]; then
@@ -161,6 +163,9 @@ jobs:
       - name: Deploy historical Registrar query index and enrollment service
         if: steps.deploy_scope.outputs.scope == 'school_enrollment_indexes'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:indexes,functions:schoolEnrollment --non-interactive
+      - name: Deploy Registrar profile and enrollment review
+        if: steps.deploy_scope.outputs.scope == 'registrar_profile'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolEnrollment,functions:schoolStudentRecords --non-interactive
       - name: Deploy canonical enrollment only
         if: steps.deploy_scope.outputs.scope == 'school_enrollment'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolEnrollment --non-interactive
