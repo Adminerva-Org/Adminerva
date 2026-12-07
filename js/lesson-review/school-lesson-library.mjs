@@ -62,6 +62,7 @@ export async function renderSchoolLessonLibrary({lease,container,summary,isCurre
   }
   if(cursor)container.append(button("Load more lessons",next));
  }
+ filter.onchange=render;
  container.textContent="Loading private school lessons…";
  await next();
 }
