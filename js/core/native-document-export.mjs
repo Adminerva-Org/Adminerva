@@ -6,14 +6,14 @@ if(typeof window!=="undefined")window.addEventListener("pagehide",()=>{++pageEpo
 
 export function captureSchoolDocumentExport(scope,getUid,getContext){
  if(!scope?.current||typeof getUid!=="function"||typeof getContext!=="function")throw Error("Choose your verified school first.");
- const uid=getUid(),lease=scope.lease(),context=getContext(),epoch=pageEpoch;
- if(!uid||scope.current.uid!==uid||!Array.isArray(context))throw Error("Verified export context is unavailable.");
+ const uid=getUid(),schoolId=scope.current.schoolId,lease=scope.lease(),context=getContext(),epoch=pageEpoch;
+ if(!uid||typeof schoolId!=="string"||!schoolId||scope.current.uid!==uid||scope.current.schoolId!==schoolId||!Array.isArray(context))throw Error("Verified export context is unavailable.");
  const snapshot=[...context];
  const stillCurrent=()=>{
   try{
    scope.assertLease(lease);
    const now=getContext();
-   return epoch===pageEpoch&&getUid()===uid&&scope.current?.uid===uid&&Array.isArray(now)&&
+   return epoch===pageEpoch&&getUid()===uid&&scope.current?.uid===uid&&scope.current.schoolId===schoolId&&Array.isArray(now)&&
     now.length===snapshot.length&&snapshot.every((value,index)=>value===now[index]);
   }catch{return false;}
  };

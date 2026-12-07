@@ -1,7 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
-import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-ios-files1";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 
 const get=id=>document.getElementById(id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentRecords");

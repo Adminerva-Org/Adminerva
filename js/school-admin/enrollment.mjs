@@ -2,7 +2,7 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
-import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload} from "../core/native-document-export.mjs?v=20261207-admission-picker1";
+import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus,readAdmissionUpload,chooseAdmissionUpload} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);

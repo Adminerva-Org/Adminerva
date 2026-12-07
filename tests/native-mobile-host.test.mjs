@@ -527,3 +527,36 @@ test("admission picker is bounded, route-specific, read-only and does not grant 
  const switched={...client,pickAdmissionDocument:async()=>{current=false;return {state:"selected",base64:raw};}};
  assert.equal(await chooseAdmissionUpload(receipt,{client:switched}),null);
 });
+
+
+test("native export independently rejects a same-UID school switch even if the lease is unchanged",async()=>{
+ const {captureSchoolDocumentExport,saveSchoolDocument}=await import("../js/core/native-document-export.mjs");
+ const scope={current:{uid:"registrar",schoolId:"school-a"},lease:()=>1,assertLease:()=>{}};
+ const capture=()=>captureSchoolDocumentExport(scope,()=>"registrar",()=>["same-report"]);
+ const receipt=capture();
+ scope.current={uid:"registrar",schoolId:"school-b"};
+ assert.equal(receipt.stillCurrent(),false);
+ let writes=0;
+ const client={kind:"ios",protocol:1,accountUid:"registrar",saveSchoolDocument:async()=>{writes++;return {state:"saved"};}};
+ const blob=new Blob(["registration"],{type:"text/csv"});
+ assert.equal(await saveSchoolDocument(blob,"report.csv","csv",receipt,{client}),"canceled");
+ assert.equal(writes,0);
+ assert.equal(await saveSchoolDocument(blob,"report.csv","csv",capture(),{client}),"saved");
+ assert.equal(writes,1);
+ scope.current={uid:"registrar"};
+ assert.throws(capture,/Verified export context/);
+});
+
+test("annual Registrar coverage and native CSV save use the same guarded report action",()=>{
+ const src=readFileSync(new URL("../js/school-admin/enrollment.mjs",import.meta.url),"utf8");
+ const page=readFileSync(new URL("../school-enrollment.html",import.meta.url),"utf8");
+ const handler=src.split('get("en-report-export").addEventListener("click",async()=>{')[1]?.split("\nlet applications=")[0];
+ assert.ok(handler);
+ assert.match(src,/perform\("annual_registration_coverage",\{yearId\}\)/);
+ assert.match(handler,/picker\.scope\.current\?\.schoolId!==reportData\.schoolId/);
+ assert.match(handler,/annual_coverage/);
+ assert.match(handler,/registrarExportScope\(\(\)=>\[reportData,reportRun/);
+ assert.match(handler,/await saveSchoolDocument\(new Blob\(\[csv\]/);
+ assert.doesNotMatch(handler,/URL\.createObjectURL/);
+ assert.match(page,/id="en-report-annual"/);
+});
