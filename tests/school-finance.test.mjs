@@ -4,7 +4,7 @@ import {randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 const require=createRequire(new URL("../functions/package.json",import.meta.url));
-const {createSchoolFinanceService,amount,nextBalance,operation}=require("./school-finance.js");
+const {createSchoolFinanceService,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
 test("money accepts only bounded positive whole centavos",()=>{
  for(const v of [0,-1,0.01,NaN,Infinity,"100",Number.MAX_SAFE_INTEGER,1000000001])assert.throws(()=>amount(v),{code:"invalid-argument"});
  assert.equal(amount(101),101);assert.equal(nextBalance(101,-101),0);assert.throws(()=>nextBalance(100,-101),{code:"failed-precondition"});assert.throws(()=>operation("not-a-uuid"),{code:"invalid-argument"});
@@ -14,6 +14,14 @@ test("private finance paths remain within server-owned school namespace",()=>{
  assert.match(rules,/match \/schools\/\{schoolId\}\/\{record=\*\*\} \{ allow read, write: if false; \}/);
  const recovery=readFileSync(new URL("../functions/people-directory.js",import.meta.url),"utf8");
  assert.match(recovery,/finance_student_accounts.*replacementPersonId/);
+});
+test("posting date boundaries and collection corrections stay distinct",()=>{
+ const bounds=dayBounds("2026-12-07","Asia/Manila");
+ assert.equal(new Date(bounds.start).toISOString(),"2026-12-06T16:00:00.000Z");
+ assert.equal(new Date(bounds.end).toISOString(),"2026-12-07T16:00:00.000Z");
+ const dst=dayBounds("2026-03-08","America/New_York");assert.equal(dst.end-dst.start,23*3600000);
+ const totals=journalTotals([{type:"post_charge",amountMinor:10000},{type:"record_payment",amountMinor:4000,method:"cash"},{type:"reverse_entry",amountMinor:4000,originalType:"record_payment"}]);
+ assert.equal(totals.paymentsMinor,4000);assert.equal(totals.paymentCorrectionsMinor,4000);assert.equal(totals.methods.cash,4000);
 });
 const emulator=process.env.FIRESTORE_EMULATOR_HOST||"";
 test("Firestore emulator: posting, races, isolation, revocation and reversals",{skip:!emulator,timeout:90000},async()=>{
@@ -27,7 +35,14 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
  try{
   await Promise.all([write("platform_schools/"+school,{state:"active"}),write("platform_schools/"+other,{state:"active"}),write(root+"memberships/"+uid,{schoolId:school,status:"active",roles:["school_admin"]}),write(root+"memberships/teacher",{schoolId:school,status:"active",roles:["teacher"]}),write(root+"memberships/registrar",{schoolId:school,status:"active",roles:["registrar"]}),write(root+"memberships/student",{schoolId:school,status:"active",roles:["student"]}),write("platform_admins/platform-test",{status:"active",role:"platform_admin"}),write(root+"academic_years/year",{schoolId:school,status:"active",name:"2026–2027"}),write(root2+"people/foreign",{schoolId:other,kind:"student",status:"active",studentNumber:"999"}),...["alice","bob","unregistered"].map(p=>write(root+"people/"+p,{schoolId:school,kind:"student",status:"active",displayName:p,studentNumber:p})),...["alice","bob"].map(p=>write(root+"student_registrations/"+p,{schoolId:school,personId:p,yearId:"year",status:"active"}))]);
   const reviewer="reviewer-"+suffix,third="third-"+suffix;
-  await Promise.all([write(root+"memberships/"+reviewer,{schoolId:school,status:"active",roles:["school_admin"]}),write(root+"memberships/"+third,{schoolId:school,status:"active",roles:["school_admin"]})]);
+  await Promise.all([
+   ...[uid,reviewer,third].flatMap(actor=>[write(root+"memberships/"+actor,{schoolId:school,status:"active",roles:["school_admin"],personId:"person-"+actor}),write(root+"people/person-"+actor,{schoolId:school,kind:"staff",status:"active",authUid:actor,displayName:actor})]),
+   write(root+"memberships/unlinked",{schoolId:school,status:"active",roles:["school_admin"]}),
+   write(root+"configuration/profile",{schoolId:school,timezone:"Asia/Manila"})
+  ]);
+  assert.equal((await call("setup",{},"unlinked")).canPost,false);
+  assert.equal((await call("setup")).canPost,true);
+  await assert.rejects(call("create_fee",{yearId:"year",code:"UNLINKED",name:"Unauthorized",amountMinor:100},"unlinked"),{code:"permission-denied"});
   for(const actor of ["teacher","registrar","student","platform-test","outsider"])await assert.rejects(call("setup",{},actor),{code:"permission-denied"});
   await assert.rejects(call("setup",{},uid,other),{code:"permission-denied"});
   await assert.rejects(call("statement",{personId:"foreign",yearId:"year"}),{code:"not-found"});
@@ -70,6 +85,9 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   assert.equal((await call("approve_reversal",approval,reviewer)).replayed,true);
   await assert.rejects(post("request_reversal","alice",4,{entryId:payId,reason:"Repeat"}),{code:"already-exists"});
   assert.equal((await call("list_reversal_requests",{},third)).requests.length,0);
+  const setup=await call("setup");const journal=await call("daily_journal",{date:setup.postingDate});
+  assert.equal(journal.rows.length,5);assert.equal(journal.pageTotals.chargesMinor,20000);assert.equal(journal.pageTotals.paymentsMinor,5000);assert.equal(journal.pageTotals.paymentCorrectionsMinor,4000);assert.equal(journal.pageTotals.methods.cash,5000);assert.ok(journal.rows.every(row=>row.actorName&&row.studentName));
+  await assert.rejects(call("daily_journal",{date:setup.postingDate},"teacher"),{code:"permission-denied"});
   const statement=await call("statement",{personId:"alice",yearId:"year"});
   assert.equal(statement.balanceMinor,9000);assert.deepEqual(statement.entries.map(x=>x.sequence),[4,3,2,1]);assert.equal(statement.entries[0].reversesEntryId,payId);
   await write(root+"memberships/"+uid,{schoolId:school,status:"suspended",roles:["school_admin"]});await assert.rejects(call("statement",{personId:"alice",yearId:"year"}),{code:"permission-denied"});
