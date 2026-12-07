@@ -1,3 +1,4 @@
+import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-1";
 import {app} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
@@ -137,11 +138,12 @@ workspaceOnReady(async()=>{
   picker=createTenantSchoolPicker({
     host:field("plannerSchoolSwitcher"),status:null,
     onBeforeChange:async()=>{
+      if(window.currentPlan?.length)throw Error("Finish this lesson and reopen the planner before switching schools.");
       ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";
       window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;
       field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));
     },
-    onReady:()=>void refresh()
+    onReady:()=>{void refresh();void refreshPlanningMode();}
   });
   try{
     const state=await picker.load();
@@ -151,5 +153,6 @@ workspaceOnReady(async()=>{
       pendingOfferingId=String(window.pendingPlannerOfferingId);window.pendingPlannerOfferingId="";
       if(offerings.some(item=>item.offeringId===pendingOfferingId))applyOffering(pendingOfferingId,{announce:false});
     }
-  }catch(error){await legacyFallback(error);}
+  }catch(error){try{await legacyFallback(error);}catch{field("plannerCatalogStatus").textContent="Teaching context is unavailable.";}}
+  finally{finishPlannerSchoolLookup(picker?.scope);void refreshPlanningMode();}
 });
