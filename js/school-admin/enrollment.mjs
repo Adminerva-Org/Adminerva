@@ -1529,7 +1529,7 @@ get("en-historical-roster-print").addEventListener("click",()=>{
 
 
 function clearReport(){
-  ++reportRun;reportData=null;get("en-report-results").replaceChildren();get("en-report-headcount").replaceChildren();get("en-report-headcount").hidden=true;get("en-report-export").disabled=true;get("en-report-status").textContent="";
+  ++reportRun;reportData=null;get("en-report-results").replaceChildren();get("en-report-headcount").replaceChildren();get("en-report-headcount").hidden=true;get("en-report-annual").replaceChildren();get("en-report-annual").hidden=true;get("en-report-export").disabled=true;get("en-report-status").textContent="";
 }
 function refreshReportTerms(){
   const yearId=get("en-report-year").value,term=get("en-report-term");term.replaceChildren(new Option("All periods",""));
@@ -1543,6 +1543,31 @@ get("en-report-year").addEventListener("change",refreshReportTerms);
 get("en-report-term").addEventListener("change",()=>{clearReport();refreshHistoricalRosterSections();});
 const reportGroups=[["applications","Admissions · academic year"],["registrations","Registration records · selected period"],["documentRequests","Document requests · all years"]];
 function reportLabel(value){return value.replaceAll("_"," ");}
+function renderAnnualCoverage(data){
+  const host=get("en-report-annual");host.replaceChildren();host.hidden=Boolean(data.termId);
+  if(data.termId)return;
+  const title=document.createElement("h3");title.className="font-bold";title.textContent="School-wide academic-year registration coverage";host.append(title);
+  const annual=data.annualCoverage;
+  if(annual?.state!=="reviewed"||!annual.coverage){
+    const notice=document.createElement("p");notice.className="en-notice";
+    notice.textContent=annual?.state==="limit"?"Annual scan exceeds the supported 5,000 registration / 500 configuration record limit. No annual distinct total is reported.":annual?.state==="configuration_conflict"?"School configuration ownership requires review. Annual totals are withheld.":"Annual coverage unavailable. Refresh the report to retry.";
+    host.append(notice);return;
+  }
+  const c=annual.coverage;
+  const summary=document.createElement("div");summary.className="en-summary";
+  const metric=document.createElement("strong");metric.textContent=c.distinctPersonIds+" distinct student person IDs with stored registrations this year";summary.append(metric);
+  const description=document.createElement("p");description.className="en-muted";description.textContent=c.distinctWithActiveRecord+" with active records · "+c.distinctWithEndedRecord+" with ended records · "+c.distinctWithBoth+" with both. These are not current or historical enrollment headcounts.";summary.append(description);host.append(summary);
+  const warning=document.createElement("p");warning.className="en-muted";warning.textContent=c.invalidRecords+" invalid records · "+c.unresolvedPlacementRecords+" unresolved placement records · "+c.duplicateActivePersonPeriods+" duplicate active learner-period combinations. Identity ownership is not independently verified; program, grade, period and section totals overlap and must not be summed.";host.append(warning);
+  for(const [heading,rows,label] of [
+    ["Programs",c.byProgram,r=>r.name],["Grades",c.byGrade,r=>levelLabel(r.gradeLevel)],["Periods",c.byPeriod,r=>r.programName+" · "+r.name],["Sections",c.bySection,r=>levelLabel(r.gradeLevel)+" · "+r.name]
+  ]){
+    const details=document.createElement("details");details.className="en-summary";const h=document.createElement("summary");h.className="font-bold";h.textContent=heading;details.append(h);
+    for(const row of rows){const p=document.createElement("p");p.className="en-muted";p.textContent=label(row)+" · "+row.distinctPersonIds+" distinct IDs";details.append(p);}
+    if(!rows.length){const p=document.createElement("p");p.className="en-muted";p.textContent="No resolved records in this group.";details.append(p);}host.append(details);
+  }
+  const endings=document.createElement("details");endings.className="en-summary";const heading=document.createElement("summary");heading.className="font-bold";heading.textContent="Stored ending reasons (records, not movement event totals)";endings.append(heading);
+  for(const [state,count] of Object.entries(c.endings)){const p=document.createElement("p");p.className="en-muted";p.textContent=reportLabel(state)+" · "+count;endings.append(p);}host.append(endings);
+}
 function renderReport(data){
   const host=get("en-report-results");host.replaceChildren();
   for(const [key,label] of reportGroups){
@@ -1563,24 +1588,47 @@ function renderReport(data){
     for(const row of counts.byGrade){const line=document.createElement("p");line.className="en-muted";line.textContent=levelLabel(row.gradeLevel)+" · "+row.learnerCount+" learners";head.append(line);}
     for(const row of counts.bySection){const line=document.createElement("div");line.className="en-row";const name=document.createElement("strong"),total=document.createElement("span");name.textContent=row.sectionName+" · "+levelLabel(row.gradeLevel);total.textContent=String(row.learnerCount);line.append(name,total);head.append(line);}
   }
-  get("en-report-status").textContent="Generated "+dateLabel(data.asOf)+(data.headcount?" · Active registration records as currently stored; headcount is distinct person IDs for the selected period.":" · Record counts. Choose one registration period for distinct headcount.");
+  renderAnnualCoverage(data);
+  get("en-report-status").textContent="Generated "+dateLabel(data.asOf)+(data.headcount?" · Active registration records as currently stored; headcount is distinct person IDs for the selected period.":" · Annual stored registration coverage, not an as-of-date headcount. Choose a period for the active placement summary.");
   get("en-report-export").disabled=false;
 }
 get("en-report-load").addEventListener("click",()=>void (async()=>{
   if(saving)return;const yearId=get("en-report-year").value,termId=get("en-report-term").value;
   if(!yearId){get("en-report-status").textContent="Choose an academic year.";return;}
   clearReport();const run=reportRun;get("en-report-status").textContent="Generating…";
-  try{const result=await perform("registrar_summary",{yearId,termId});if(run!==reportRun)return;reportData=result;renderReport(result);}
+  try{
+    const schoolId=picker.scope.current?.schoolId;
+    const [result,annual]=await Promise.all([perform("registrar_summary",{yearId,termId}),
+      termId?Promise.resolve(null):perform("annual_registration_coverage",{yearId}).catch(()=>null)]);
+    if(run!==reportRun)return;
+    if(picker.scope.current?.schoolId!==schoolId||result.yearId!==yearId||(result.termId||"")!==termId)throw Error("Report scope could not be verified.");
+    reportData={...result,schoolId,annualCoverage:annual?.schoolId===schoolId&&annual.yearId===yearId&&annual.officialHistoricalHeadcount===false?annual:null};
+    renderReport(reportData);
+  }
   catch(error){if(run===reportRun)get("en-report-status").textContent=error?.message||"Summary unavailable.";}
 })());
 get("en-report-export").addEventListener("click",()=>{
-  if(!reportData||saving)return;
+  if(!reportData||saving||picker.scope.current?.schoolId!==reportData.schoolId)return;
   const rows=[["year_id","term_id","scope","status","record_count","generated_at"],...reportGroups.flatMap(([key])=>[["total",reportData[key].total],...Object.entries(reportData[key].statuses)].map(([state,count])=>[key==="documentRequests"?"all":reportData.yearId,key==="registrations"?reportData.termId||"all":"all",key,state,count,new Date(reportData.asOf).toISOString()]))];
   const counts=reportData.headcount;
   if(counts){
     for(const key of ["activeRegistrationCount","uniqueLearners","assignedLearners","duplicateLearners","unresolvedLearners","invalidRecords"])rows.push([reportData.yearId,reportData.termId,"headcount",key,counts[key],new Date(reportData.asOf).toISOString()]);
     for(const row of counts.byGrade)rows.push([reportData.yearId,reportData.termId,"headcount_grade",row.gradeLevel,row.learnerCount,new Date(reportData.asOf).toISOString()]);
     for(const row of counts.bySection)rows.push([reportData.yearId,reportData.termId,"headcount_section",row.sectionName+" ("+row.sectionId+")",row.learnerCount,new Date(reportData.asOf).toISOString()]);
+  }
+  const annual=reportData.annualCoverage;
+  if(!reportData.termId){
+    const stamp=annual?.asOf?new Date(annual.asOf).toISOString():new Date(reportData.asOf).toISOString();
+    const add=(group,label,count)=>rows.push([reportData.yearId,"all",group,label,count,stamp]);
+    add("annual_coverage","internal working summary; stored records; not official historical headcount; identity ownership not independently verified",annual?.state||"unavailable");
+    if(annual?.state==="reviewed"&&annual.coverage){
+      const c=annual.coverage;
+      for(const key of ["recordCount","validRecordCount","distinctPersonIds","activeRecordCount","endedRecordCount","distinctWithActiveRecord","distinctWithEndedRecord","distinctWithBoth","duplicateActivePersonPeriods","invalidRecords","unresolvedPlacementRecords"])add("annual_coverage",key,c[key]);
+      for(const [key,count] of Object.entries(c.endings))add("stored_ending_records_not_movement_events",key,count);
+      for(const [group,items,label] of [["program",c.byProgram,r=>r.name+" ("+r.programId+")"],["grade",c.byGrade,r=>r.gradeLevel],["period",c.byPeriod,r=>r.programName+" · "+r.name+" ("+r.termId+")"],["section",c.bySection,r=>r.name+" ("+r.sectionId+")"]]){
+        for(const item of items)add("annual_"+group+"_distinct_ids_nonadditive",label(item),item.distinctPersonIds);
+      }
+    }
   }
   const csv=rows.map(row=>row.map(value=>{let cell=String(value??"");if(/^[\s]*[=+@-]/.test(cell)||/^[\t\r\n]/.test(cell))cell="'"+cell;return '"'+cell.replaceAll('"','""')+'"';}).join(",")).join("\r\n");
   const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),link=document.createElement("a");link.href=url;link.download="registrar-summary.csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
