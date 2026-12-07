@@ -477,7 +477,7 @@ async function loadOfficers(){
    box.addEventListener("change",async()=>{
     if(officerBusy)return;officerBusy=true;
     for(const input of host.querySelectorAll("input"))input.disabled=true;
-    try{const response=await scopedAttendance("officer_set",{...scope,personId:student.personId,enabled:box.checked});if(response.personId!==student.personId||response.enabled!==box.checked||response.sectionId!==scope.sectionId||response.yearId!==scope.yearId)throw Error("Permission update could not be verified.");el("advisoryOfficerStatus").textContent="Attendance permission saved.";}
+    try{const response=await scopedAttendance("officer_set",{...scope,personId:student.personId,enabled:box.checked,expectedRevision:student.revision});if(response.personId!==student.personId||response.enabled!==box.checked||response.sectionId!==scope.sectionId||response.yearId!==scope.yearId)throw Error("Permission update could not be verified.");student.revision=response.revision;el("advisoryOfficerStatus").textContent="Attendance permission saved.";}
     catch(error){box.checked=!box.checked;el("advisoryOfficerStatus").textContent=error?.message||"Permission change failed. Reload.";}
     finally{officerBusy=false;for(const input of host.querySelectorAll("input"))input.disabled=false;}
    });
