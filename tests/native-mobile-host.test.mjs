@@ -564,7 +564,7 @@ test("annual Registrar coverage and native CSV save use the same guarded report 
 
 test("Android Back only requests cancellation of the focused or sole modal, never native navigation",()=>{
  const java=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
- const literal=java.match(/private static final String BACK_MODAL_SCRIPT = ("[^"\\n]*");/)?.[1];
+ const literal=java.match(/private static final String BACK_MODAL_SCRIPT = (".*");/)?.[1];
  assert.ok(literal);const script=JSON.parse(literal);
  const run=(dialogs,focused)=>new Function("document","Event","return "+script)({querySelectorAll:()=>dialogs,activeElement:{closest:()=>focused}},class {constructor(type,options){this.type=type;this.cancelable=options.cancelable;}});
  let requested=0,closed=0;
