@@ -13,7 +13,7 @@ const schoolId="planning-school",other="other-planning-school",prefix="schools/"
 const auth=uid=>({uid,token:{email_verified:true,email:uid+"@example.test"}});
 const call=(uid,fields,school=schoolId)=>service({auth:auth(uid),data:{schoolId:school,...fields}});
 const key=JSON.stringify(["2026-2027","Grade 11","Math","Quarter 1","Week 1"]);
-const content={schema:"adminerva-school-lesson-v1",plan:{school_year:"2026-2027",grade_level:"Grade 11",subject_title:"Math",academic_term:"Quarter 1",course_week:"Week 1",school_id:schoolId,sessions:[{session_name:"Session 1",objectives:"Original"}],weekly_overview:{topic:"Math"}}};
+const content={schema:"adminerva-school-lesson-v1",plan:{school_year:"2026-2027",grade_level:"Grade 11",subject_title:"Math",academic_term:"Quarter 1",course_week:"Week 1",school_id:schoolId,offering_id:"class-a",class_context:{schoolId,offeringId:"class-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"},sessions:[{session_name:"Session 1",objectives:"Original"}],weekly_overview:{topic:"Math"}}};
 before(async()=>{
  assert.match(process.env.FIRESTORE_EMULATOR_HOST||"",/^(?:127\.0\.0\.1|localhost):\d+$/);
  const projectId="demo-adminerva-security";
@@ -48,8 +48,12 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  await assert.rejects(call("admin-a",{action:"get",resourceId:id}),{code:"permission-denied"});
  await assert.rejects(call("platform-a",{action:"get",resourceId:id}),{code:"permission-denied"});
  await assertFails(getDoc(doc(env.authenticatedContext("teacher-a",{email:"teacher-a@example.test",email_verified:true}).firestore(),prefix+"teaching_resources/"+id)));
+ await assert.rejects(call("teacher-a",{action:"submit_review",resourceId:id,offeringId:"class-b",expectedRevision:1}),{code:"failed-precondition"});
  const submitted=await call("teacher-a",{action:"submit_review",resourceId:id,offeringId:"class-a",expectedRevision:1});
  const reviewId=submitted.reviewId;
+ assert.equal((await call("teacher-a",{action:"list_reviews"})).reviews[0].reviewId,reviewId);
+ assert.equal((await call("teacher-b",{action:"list_reviews"})).reviews.length,0);
+ assert.equal((await call("admin-a",{action:"list_reviews",scope:"school"})).reviews[0].reviewId,reviewId);
  assert.equal((await call("teacher-a",{action:"submit_review",resourceId:id,offeringId:"class-a",expectedRevision:1})).alreadySubmitted,true);
  await assert.rejects(call("teacher-b",{action:"get_review",reviewId}),{code:"not-found"});
  await assert.rejects(call("platform-a",{action:"get_review",reviewId,scope:"school"}),{code:"permission-denied"});
