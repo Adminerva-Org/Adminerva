@@ -730,7 +730,7 @@ function createSchoolEnrollmentService({db}){
           message:"A registration-owned class does not yet have the student's released Final Grade."
         });
         return {offeringId:enrollment.data().offeringId,subjectId:offering?.data().subjectId||null,
-          releasedRevision,ready:Boolean(ready),gradeDigest:ready?key("progression_grade_v1",gradeData.finalGrade):null};
+          releasedRevision,ready:Boolean(ready),gradeDigest:ready?key("progression_grade_v1",ctx.schoolId,personId,enrollment.data().offeringId,releasedRevision,gradeData.finalGrade,gradeData.sourceDigest||null):null};
       });
 
       let admissionApplication=null,admissionRef=null;
@@ -2071,7 +2071,7 @@ function createSchoolEnrollmentService({db}){
             toTermId:review.target.termId,toSectionId:review.target.sectionId,
             toGradeLevel:review.target.gradeLevel||null}:{}),
           completedCourseCount:review.sourceEnrollments.length,createdCourseCount:createdCourses,
-          gradeEvidenceVersion:1,gradeEvidenceToken:review.evidenceToken,gradeEvidence:review.completion.map(row=>({offeringId:row.offeringId,subjectId:row.subjectId,releasedRevision:row.releasedRevision,gradeDigest:row.gradeDigest})),
+          gradeEvidenceVersion:1,gradeEvidenceToken:review.evidenceToken,gradeEvidence:review.completion.map(row=>({offeringId:row.offeringId,subjectId:row.subjectId,releasedRevision:row.releasedRevision})),
           reason,createdAt:now});
         result={registrationId,targetRegistrationId,progressionType,
           completedCourseCount:review.sourceEnrollments.length,createdCourseCount:createdCourses,
