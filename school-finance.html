@@ -31,6 +31,7 @@
 <button type="submit">Create fee</button>
 </form>
 </details>
+<details class="finance-card" id="financeApprovals"><summary>Independent reversal approvals</summary><p class="finance-help">A different authorized reviewer must approve or reject a correction. The original posting officer and request author cannot decide it. No money is transferred.</p><button id="financeLoadQueue" type="button" class="finance-secondary">Load pending requests</button><div id="financeQueue" class="finance-entries"></div><button id="financeQueueMore" type="button" class="finance-secondary" hidden>Load more requests</button></details>
 <section id="financeAccount" class="finance-card" hidden aria-labelledby="financeStudent">
 <div class="finance-balance"><div><h2 id="financeStudent"></h2><p id="financeIdentity" class="finance-help"></p></div><div><p>Outstanding balance</p><strong id="financeBalance"></strong></div></div>
 <button id="financeRefresh" type="button" class="finance-secondary">Refresh statement</button>
@@ -43,14 +44,14 @@
 <label>Unique receipt or reference number<input name="reference" required maxlength="100" autocomplete="off"></label>
 <button type="submit">Review payment</button></form>
 </div>
-<h3>Transaction history</h3><p class="finance-help">Entries cannot be edited or deleted. Reversal records a correction, not a refund or a new payment. This statement is not an official receipt.</p>
+<h3>Transaction history</h3><p class="finance-help">Entries cannot be edited or deleted. A reversal requires independent approval and records a correction, not a refund or a new payment. This statement is not an official receipt.</p>
 <div id="financeEntries" class="finance-entries"></div>
 <button type="button" id="financeMore" class="finance-secondary" hidden>Load older transactions</button>
 </section>
 </section>
 <dialog id="financeConfirm" class="finance-dialog"><form id="financeConfirmForm">
 <h2 id="financeConfirmTitle">Review transaction</h2><p id="financeConfirmDetails"></p>
-<label id="financeReasonLabel" hidden>Reason for reversal<textarea id="financeReason" maxlength="300" rows="3"></textarea></label>
+<label id="financeReasonLabel" hidden>Reason<textarea id="financeReason" maxlength="300" rows="3"></textarea></label>
 <p id="financeConfirmStatus" role="status" aria-live="polite"></p>
 <div class="finance-row"><button id="financeCancel" type="button" class="finance-secondary">Cancel</button><button id="financeSubmit" type="submit">Confirm</button></div>
 </form></dialog>
@@ -60,6 +61,6 @@
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance1"></script>
-<script type="module" src="js/school-admin/finance.mjs?v=20261207-1"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261207-2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance1"></script>
 </body></html>
