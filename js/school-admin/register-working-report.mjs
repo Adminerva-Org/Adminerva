@@ -33,7 +33,35 @@ export function appendCandidatePage(prior,result,scope){
  }
  if(result.nextCursor!==null&&(typeof result.nextCursor!=="string"||!result.nextCursor||result.nextCursor===prior?.nextCursor))throw Error("Candidate cursor did not advance. Reload the review.");
  return {scope:{...scope},records:[...records,...next],invalidRecords:(prior?.invalidRecords||0)+result.invalidRecords,pages:(prior?.pages||0)+1,
-   nextCursor:result.nextCursor,firstRead:prior?.firstRead??result.asOf,lastRead:result.asOf};
+   nextCursor:result.nextCursor,firstRead:prior?.firstRead??result.asOf,lastRead:result.asOf,
+   reverseReview:prior?.reverseReview?.attendanceRevision===result.attendanceComparison?.revision?prior?.reverseReview:null};
+}
+export function attachReverseReview(report,result){
+ if(!report||!result||["schoolId","yearId","termId","sectionId","date"].some(key=>report.scope[key]!==result[key])||
+    result.officialRosterVerified!==false||result.attendanceDenominatorAvailable!==false||!Array.isArray(result.items)||!Number.isFinite(result.asOf))
+    throw Error("Saved roster response scope could not be verified.");
+ const states=["reviewed","not_saved","saved_non_instruction","unavailable","candidate_limit","candidate_conflict"];
+ if(!states.includes(result.state))throw Error("Saved roster review state is invalid.");
+ if(result.state==="reviewed"){
+  const counts=[result.savedRowCount,result.matchedSavedCount,result.unmatchedSavedCount,result.unresolvedIdentityCount,result.omittedDetailCount,result.candidateRecordCount];
+  if(result.candidateScanComplete!==true||counts.some(n=>!Number.isSafeInteger(n)||n<0)||result.matchedSavedCount+result.unmatchedSavedCount!==result.savedRowCount||
+     result.items.length+result.unresolvedIdentityCount+result.omittedDetailCount!==result.unmatchedSavedCount||result.items.length>50)
+    throw Error("Saved roster coverage could not be verified.");
+ }else if(result.items.length)throw Error("Unverified saved roster cannot contain detail rows.");
+ const ids=new Set(),items=result.items.map(row=>{
+  if(typeof row.personId!=="string"||!row.personId||ids.has(row.personId)||row.state!=="saved_row_without_selected_period_candidate")throw Error("Saved roster identity detail is invalid.");
+  ids.add(row.personId);
+  return {personId:row.personId,displayName:String(row.displayName||"Student"),studentNumber:String(row.studentNumber||"")};
+ });
+ return {...report,reverseReview:{state:result.state,attendanceRevision:result.attendanceRevision,asOf:result.asOf,
+    savedRowCount:result.savedRowCount,matchedSavedCount:result.matchedSavedCount,unmatchedSavedCount:result.unmatchedSavedCount,
+    unresolvedIdentityCount:result.unresolvedIdentityCount,omittedDetailCount:result.omittedDetailCount,items}};
+}
+export function reverseReviewLabel(report){
+ const review=report?.reverseReview;
+ if(!review)return "Reverse saved-row review unavailable or not loaded.";
+ if(review.state==="reviewed")return review.savedRowCount+" saved rows; "+review.matchedSavedCount+" with a selected-period candidate; "+review.unmatchedSavedCount+" without a selected-period candidate; "+review.unresolvedIdentityCount+" unresolved identities; "+review.omittedDetailCount+" details beyond limit. Candidate presence is not enrollment eligibility.";
+ return ({not_saved:"No saved attendance day.",saved_non_instruction:"Saved non-instruction day.",unavailable:"Saved attendance unavailable.",candidate_limit:"Registration scan exceeds 500 records; no reverse classification.",candidate_conflict:"Registration ownership or scope conflict; no reverse classification."})[review.state]||"Reverse review unavailable.";
 }
 export function registerWorkingRows(report,labels={}){
  if(!report||!report.pages)throw Error("Review candidates before exporting.");
@@ -46,8 +74,9 @@ export function registerWorkingRows(report,labels={}){
  ["Coverage",report.nextCursor?"PARTIAL — more candidate pages available":"Last candidate page reached; population completeness NOT verified",
  "Pages: "+report.pages,"Loaded rows: "+report.records.length,"Invalid rows: "+report.invalidRecords],
  ["Review window (UTC)",stamp(report.firstRead),stamp(report.lastRead)],
- ["Limitations","Current profile checks; pages are not a single snapshot. Attendance comparison is row presence only, not marks or an official denominator. Movement uses selected registration first/last enrolled days; unverified events are not date-filtered."],
+ ["Reverse comparison",reverseReviewLabel(report),...(report.reverseReview?["Saved day revision",report.reverseReview.attendanceRevision??"","Reviewed UTC",stamp(report.reverseReview.asOf)]:[]),"Current profile checks; pages are not a single snapshot. Attendance comparison is row presence only, not marks or an official denominator. Movement uses selected registration first/last enrolled days; unverified events are not date-filtered."],
  ["Student number","Student display name","Registration reference","Historical enrollment","SF1 core-field preparation","Saved attendance row comparison","Saved day revision","Learner movement evidence","Reviewed at (UTC)"],
- ...report.records.map(row=>[row.studentNumber,row.displayName,row.registrationId,row.placement,row.preparation,row.attendance,row.attendanceRevision,row.movement,stamp(row.reviewedAt)])
+ ...report.records.map(row=>[row.studentNumber,row.displayName,row.registrationId,row.placement,row.preparation,row.attendance,row.attendanceRevision,row.movement,stamp(row.reviewedAt)]),
+ ...(report.reverseReview?.items||[]).map(row=>[row.studentNumber,row.displayName,"Saved row only","No selected-period candidate; eligibility unresolved","Not evaluated","Saved row without selected-period candidate",report.reverseReview.attendanceRevision,"Not evaluated",stamp(report.reverseReview.asOf)])
  ];
 }

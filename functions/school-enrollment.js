@@ -61,6 +61,43 @@ function summarizeActivePlacements(rows,sections,scope){
   return {activeRegistrationCount,uniqueLearners:people.size,assignedLearners:people.size-duplicateLearners-unresolvedLearners,duplicateLearners,unresolvedLearners,invalidRecords,
     byGrade:[...grades].map(([gradeLevel,learnerCount])=>({gradeLevel,learnerCount})),bySection};
 }
+
+// Annual coverage is distinct canonical person IDs, not a point-in-time headcount.
+// Program/grade totals can overlap because a learner may have several placements.
+function summarizeAnnualRegistrations(rows,{schoolId,yearId,terms,programs,sections}){
+  const all=new Set(),active=new Set(),ended=new Set(),periodPeople=new Map(),programPeople=new Map(),gradePeople=new Map(),byPersonPeriod=new Map(),sectionPeople=new Map();
+  let invalidRecords=0,unresolvedPlacementRecords=0,activeRecords=0,endedRecords=0;
+  const endings={withdrawal:0,transfer_out:0,registration_cancelled:0,section_change:0,promotion:0,retention:0,graduation:0,other:0,unclassified:0};
+  const add=(map,id,personId)=>{if(!map.has(id))map.set(id,new Set());map.get(id).add(personId);};
+  for(const row of rows){
+    if(row.schoolId!==schoolId||row.yearId!==yearId||!["active","ended"].includes(row.status)||typeof row.personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.personId)){invalidRecords++;continue;}
+    all.add(row.personId);
+    if(row.status==="active"){active.add(row.personId);activeRecords++;}
+    else{
+      ended.add(row.personId);endedRecords++;
+      const outcome=row.endReasonType==="progression"?row.progressionType:row.endReasonType;
+      endings[(row.endReasonType==="progression"?["promotion","retention","graduation"].includes(outcome):["withdrawal","transfer_out","registration_cancelled","section_change","other"].includes(outcome))?outcome:"unclassified"]++;
+    }
+    if(row.status==="active"&&typeof row.termId==="string"&&row.termId){const key=JSON.stringify([row.personId,row.termId]);byPersonPeriod.set(key,(byPersonPeriod.get(key)||0)+1);}
+    const term=terms.get(row.termId),program=programs.get(row.programId),section=sections.get(row.sectionId);
+    if(!term||term.schoolId!==schoolId||term.yearId!==yearId||term.programId!==row.programId||
+       !program||program.schoolId!==schoolId||!section||section.schoolId!==schoolId||section.programId!==row.programId||
+       !String(row.gradeLevel||"").trim()||String(row.gradeLevel)!==String(section.gradeLevel||"")){unresolvedPlacementRecords++;continue;}
+    add(periodPeople,row.termId,row.personId);add(programPeople,row.programId,row.personId);add(gradePeople,String(row.gradeLevel),row.personId);
+    add(sectionPeople,row.sectionId,row.personId);
+  }
+  const mapRows=(map,fn)=>[...map].map(([id,people])=>({...fn(id),distinctPersonIds:people.size}));
+  const duplicateActivePersonPeriods=[...byPersonPeriod.values()].filter(count=>count>1).length;
+  return {basis:"stored_year_registration_records",officialHistoricalHeadcount:false,canonicalIdentityOwnershipVerified:false,
+    recordCount:rows.length,validRecordCount:activeRecords+endedRecords,distinctPersonIds:all.size,activeRecordCount:activeRecords,endedRecordCount:endedRecords,
+    distinctWithActiveRecord:active.size,distinctWithEndedRecord:ended.size,distinctWithBoth:[...active].filter(id=>ended.has(id)).length,
+    duplicateActivePersonPeriods,invalidRecords,unresolvedPlacementRecords,endings,
+    byProgram:mapRows(programPeople,id=>({programId:id,name:String(programs.get(id).name||id).slice(0,160)})).sort((a,b)=>a.name.localeCompare(b.name)),
+    byGrade:mapRows(gradePeople,id=>({gradeLevel:id})).sort((a,b)=>a.gradeLevel.localeCompare(b.gradeLevel,undefined,{numeric:true})),
+    byPeriod:mapRows(periodPeople,id=>({termId:id,name:String(terms.get(id).name||id).slice(0,160),programId:terms.get(id).programId,programName:String(programs.get(terms.get(id).programId)?.name||terms.get(id).programId).slice(0,160)})).sort((a,b)=>a.programName.localeCompare(b.programName)||a.name.localeCompare(b.name)),
+    bySection:mapRows(sectionPeople,id=>({sectionId:id,name:String(sections.get(id).name||id).slice(0,160),gradeLevel:String(sections.get(id).gradeLevel||""),programId:sections.get(id).programId})).sort((a,b)=>a.gradeLevel.localeCompare(b.gradeLevel,undefined,{numeric:true})||a.name.localeCompare(b.name))};
+}
+
 function admissionType(value){
   if(!ADMISSION_TYPES.includes(value))deny("invalid-argument","Choose a valid applicant type.");
   return value;
@@ -780,6 +817,27 @@ function createSchoolEnrollmentService({db}){
       const results=await Promise.all(groups.map(async ([key,query,states])=>[key,Object.fromEntries(await Promise.all(states.map(async state=>[state,await count(query,state)])))]));
       return {asOf:Date.now(),...Object.fromEntries(results)};
     }
+    if(input.action==="annual_registration_coverage"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for annual registration coverage.");
+      const yearId=checkId(input.yearId,"Academic year");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const year=await tx.get(db.doc(root+"academic_years/"+yearId));
+        if(!year.exists||year.data().schoolId!==ctx.schoolId)deny("not-found","Academic year not found.");
+        const [registrations,termSnap,programSnap,sectionSnap]=await Promise.all([
+          tx.get(db.collection(root+"student_registrations").where("yearId","==",yearId).select("schoolId","yearId","termId","programId","sectionId","gradeLevel","personId","status","endReasonType","progressionType").limit(5001)),
+          tx.get(db.collection(root+"terms").where("yearId","==",yearId).select("schoolId","yearId","programId","name").limit(501)),
+          tx.get(db.collection(root+"academic_programs").select("schoolId","name").limit(501)),
+          tx.get(db.collection(root+"sections").select("schoolId","programId","gradeLevel","name").limit(501))
+        ]);
+        const base={schoolId:ctx.schoolId,yearId,asOf:Date.now(),officialHistoricalHeadcount:false};
+        if(registrations.size>5000||[termSnap,programSnap,sectionSnap].some(snap=>snap.size>500))return {...base,state:"limit",coverage:null};
+        if([termSnap,programSnap,sectionSnap].some(snap=>snap.docs.some(doc=>doc.data().schoolId!==ctx.schoolId)))return {...base,state:"configuration_conflict",coverage:null};
+        const map=snap=>new Map(snap.docs.map(doc=>[doc.id,doc.data()]));
+        return {...base,state:"reviewed",coverage:summarizeAnnualRegistrations(registrations.docs.map(doc=>doc.data()),{schoolId:ctx.schoolId,yearId,terms:map(termSnap),programs:map(programSnap),sections:map(sectionSnap)})};
+      },{readOnly:true});
+    }
+
     if(input.action==="registrar_summary"){
       const yearId=checkId(input.yearId,"Academic year"),termId=input.termId?checkId(input.termId,"Academic period"):null;
       const year=await db.doc(root+"academic_years/"+yearId).get();
@@ -1287,6 +1345,56 @@ function createSchoolEnrollmentService({db}){
       const issues=schoolRegisterCoreIssues({schoolId:ctx.schoolId,personId,person,profile,claim:claimSnap?.data(),guardians,contact:contactSnap?.data(),date,sectionGrade,registrationGrade});
       return {displayName:String(person.displayName||"Student").slice(0,140),studentNumber:String(person.studentNumber||"").slice(0,80),
         registerPreparation:{state:issues.length?"review_required":"core_fields_available",issues,officialFormReady:false,basis:"current_canonical_profile"}};
+    }
+
+    // Reverse comparison uses a bounded single read snapshot of the selected
+    // section/period candidates and canonical saved attendance day.
+    async function reverseAttendanceReview({yearId,termId,sectionId,date,read}){
+      const calendar=await effectiveCalendarContext(yearId,termId,read);
+      const section=await read(db.doc(root+"sections/"+sectionId));
+      if(!section.exists||section.data().schoolId!==ctx.schoolId||section.data().programId!==calendar.programId)
+        deny("not-found","Choose a section in this academic period's program.");
+      if(!validPlacementDate(date)||date<calendar.startDate||date>calendar.endDate||date>calendar.today)
+        deny("invalid-argument","Choose a school date within the academic period, no later than today.");
+      const scope={schoolId:ctx.schoolId,yearId,termId,sectionId,date},base={...scope,officialRosterVerified:false,attendanceDenominatorAvailable:false};
+      const [day,candidates]=await Promise.all([
+        read(db.doc(root+"attendance_days/"+key(yearId,sectionId,date))),
+        read(db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId).where("sectionId","==",sectionId).limit(501))
+      ]);
+      const attendance=savedAttendanceMembership(day,scope);
+      const result={...base,attendanceState:attendance.state,attendanceRevision:attendance.revision,
+        candidateScanComplete:false,savedRowCount:attendance.state==="saved_instruction"?attendance.people.size:null,
+        candidateRecordCount:null,matchedSavedCount:null,unmatchedSavedCount:null,unresolvedIdentityCount:null,omittedDetailCount:null,items:[],asOf:Date.now()};
+      if(attendance.state!=="saved_instruction")return {...result,state:attendance.state};
+      if(candidates.size>=501)return {...result,state:"candidate_limit"};
+      const rows=candidates.docs.map(doc=>doc.data());
+      if(rows.some(row=>row.schoolId!==ctx.schoolId||row.yearId!==yearId||row.termId!==termId||row.sectionId!==sectionId||
+        row.programId!==calendar.programId||typeof row.personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.personId)))
+        return {...result,state:"candidate_conflict"};
+      const ids=new Set(rows.map(row=>row.personId)),unmatched=[...attendance.people].filter(id=>!ids.has(id)).sort();
+      // Identity details are bounded; never use saved display-name snapshots or disclose
+      // identifiers of unowned/missing people. Counts remain diagnostic.
+      const detailIds=unmatched.slice(0,50),items=[];
+      let unresolvedIdentityCount=0;
+      for(const personId of detailIds){
+        const person=await read(db.doc(root+"people/"+personId)),row=person.data()||{};
+        if(!person.exists||row.schoolId!==ctx.schoolId||row.kind!=="student"){
+          unresolvedIdentityCount++;continue;
+        }
+        items.push({personId,displayName:String(row.displayName||"Student").slice(0,140),studentNumber:String(row.studentNumber||"").slice(0,80),
+          state:"saved_row_without_selected_period_candidate"});
+      }
+      return {...result,state:"reviewed",candidateScanComplete:true,candidateRecordCount:rows.length,matchedSavedCount:attendance.people.size-unmatched.length,
+        unmatchedSavedCount:unmatched.length,unresolvedIdentityCount,omittedDetailCount:unmatched.length-detailIds.length,items};
+    }
+
+    if(input.action==="historical_saved_roster_review"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for saved roster review.");
+      const scope={yearId:checkId(input.yearId,"Academic year"),termId:checkId(input.termId,"Academic period"),sectionId:checkId(input.sectionId,"Section"),date:input.date};
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        return reverseAttendanceReview({...scope,read:ref=>tx.get(ref)});
+      },{readOnly:true});
     }
 
     if(input.action==="historical_section_roster_review"){
@@ -2325,7 +2433,7 @@ module.exports={
   normalizeRequirementTemplate,
   templateCovered,
   pendingRequirementsReady,
-  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,
+  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,
   admissionApplicationId,
   acceptedIdentityMatches
 };
