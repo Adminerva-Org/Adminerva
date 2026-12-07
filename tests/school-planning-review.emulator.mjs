@@ -32,7 +32,7 @@ before(async()=>{
   [prefix+"subjects/math"]:{schoolId,status:"active",name:"Math"},
   [prefix+"subjects/science"]:{schoolId,status:"active",name:"Science"},
   [prefix+"academic_years/year-a"]:{schoolId,status:"active",name:"Test year"},
-  [prefix+"terms/term-a"]:{schoolId,status:"active",yearId:"year-a",programId:"program-a",name:"Test term",endDate:"2099-12-31"},
+  [prefix+"terms/term-a"]:{schoolId,status:"active",yearId:"year-a",programId:"program-a",name:"Test term",startDate:"2025-01-01",endDate:"2099-12-31"},
   [prefix+"academic_programs/program-a"]:{schoolId,status:"active",name:"Secondary"},
   [prefix+"sections/section-a"]:{schoolId,status:"active",programId:"program-a",gradeLevel:"Grade 11"},
   [prefix+"course_offerings/class-a"]:{schoolId,status:"active",programId:"program-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-a"},
@@ -142,6 +142,23 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  await assert.rejects(call("teacher-a",{...delivery,expectedRevision:1,lessonRevision:3}),{code:"failed-precondition"});
  await call("teacher-a",{...delivery,expectedRevision:1,status:"rescheduled",delivered:[],followUpDate:"2025-01-07"});
  assert.equal((await call("teacher-a",{action:"get_curriculum_delivery_coverage",...map})).reported.reportedOccurrences,0);
+ const pacing=await call("teacher-a",{action:"get_curriculum_pacing",...map});
+ assert.equal(pacing.pacing.totals.pastDueMissing,1);
+ assert.equal(pacing.pacing.counts.pastProposedDate,1);
+ assert.deepEqual(pacing.pacing.followUps[0].outstandingCodes,["M1"]);
+ await db.doc(prefix+"sections/section-b").set({schoolId,status:"active",name:"Section B",programId:"program-a",gradeLevel:"Grade 11"});
+ await db.doc(prefix+"course_offerings/class-b").set({schoolId,status:"active",programId:"program-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-b"});
+ await db.doc(prefix+"sections/section-c").set({schoolId,status:"active",name:"Different grade",programId:"program-a",gradeLevel:"Grade 12"});
+ await db.doc(prefix+"course_offerings/class-c").set({schoolId,status:"active",programId:"program-a",subjectId:"math",yearId:"year-a",termId:"term-a",sectionId:"section-c"});
+ await assert.rejects(call("teacher-a",{action:"compare_curriculum_pacing",...map}),{code:"permission-denied"});
+ await assert.rejects(call("teacher-a",{action:"get_curriculum_pacing",offeringId:"class-b"}),{code:"permission-denied"});
+ const comparison=await call("teacher-b",{action:"compare_curriculum_pacing",scope:"coordinator",...map});
+ assert.deepEqual(comparison.comparison.map(c=>c.offeringId).sort(),["class-a","class-b"]);
+ assert.equal(comparison.comparison.find(c=>c.offeringId==="class-b").recordCount,0);
+ assert.equal((await call("admin-a",{action:"compare_curriculum_pacing",scope:"school",...map})).comparison.length,2);
+ const followUp=await call("teacher-a",{...delivery,date:"2025-01-07",startTime:"08:00",unscheduled:true});
+ assert.equal(followUp.revision,1);
+ assert.equal((await call("teacher-a",{action:"get_curriculum_pacing",...map})).pacing.counts.subsequentlyReported,1);
  assert.equal((await call("admin-a",{action:"delivery_history",scope:"school",offeringId:"class-a",deliveryId:recorded.deliveryId})).records[0].status,"conducted");
  await call("teacher-a",{...delivery,expectedRevision:2,status:"voided",delivered:[],note:"Wrong session"});
  await assertFails(getDoc(doc(env.authenticatedContext("teacher-a",{email:"teacher-a@example.test",email_verified:true}).firestore(),prefix+"instructional_delivery/"+recorded.deliveryId)));
@@ -149,6 +166,7 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  await call("admin-a",{action:"end_coordinator_appointment",...scope,expectedRevision:1});
  await assert.rejects(call("teacher-b",{action:"get_curriculum_map",scope:"coordinator",...map}),{code:"permission-denied"});
  await assert.rejects(call("teacher-b",{action:"list_delivery",scope:"coordinator",offeringId:"class-a"}),{code:"permission-denied"});
+ await assert.rejects(call("teacher-b",{action:"compare_curriculum_pacing",scope:"coordinator",...map}),{code:"permission-denied"});
  await assert.rejects(call("teacher-b",{action:"get_review",scope:"coordinator",reviewId}),{code:"permission-denied"});
  const frozen=await call("admin-a",{action:"get_review",reviewId,scope:"school"});
  assert.equal(frozen.coordinatorDecision.feedback,"Aligned");
