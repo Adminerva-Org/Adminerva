@@ -195,6 +195,7 @@ function createPeopleDirectoryService({db}) {
         ...queries.map(query=>read(query))
       ];
       const registrarRoot="schools/"+ctx.schoolId+"/";
+      const financeEvidence=await read(db.collection(registrarRoot+"finance_student_accounts").where("personId","==",replacementPersonId).limit(1));
       const registrarEvidence=await Promise.all([
         read(db.doc(registrarRoot+"student_registrar_profiles/"+replacementPersonId)),
         ...["student_document_requests","student_external_academic_records","enrollment_applications","student_lrn_claims"].map(name=>read(db.collection(registrarRoot+name).where("personId","==",replacementPersonId).limit(1))),
@@ -215,6 +216,7 @@ function createPeopleDirectoryService({db}) {
         blockers.push("The replacement login has another school role. Resolve that role before student account recovery.");
       if(linkedPeople.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).length!==1)
         blockers.push("The replacement login is linked to more than one school person. Resolve the directory integrity issue first.");
+      if(financeEvidence.size>0)blockers.push("The replacement student has financial history. Manual identity and finance reconciliation is required before account recovery.");
       if(registrarEvidence[0].exists||registrarEvidence.slice(1).some(snapshot=>snapshot.size>0))blockers.push("The replacement student has Registrar identity, admission, guardian or institutional evidence. Manual reconciliation is required before account recovery.");
       if(registrations.size===51||enrollments.size===101)
         blockers.push("The duplicate student has too much academic history for automatic recovery.");
