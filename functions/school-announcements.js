@@ -1,7 +1,8 @@
 "use strict";
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,activeRoles,TenantAccessError,verifiedUid,platformAuthority}=require("./tenant-access.js");
-const AUDIENCES=new Set(["all","student","teacher","registrar","school_admin"]);
+const {audienceRoles}=require("./staff-appointments.js");
+const AUDIENCES=new Set(["all","student","teacher","faculty","non_teaching","middle_management","registrar","school_admin"]);
 const PAGE_SIZE=25;
 function fail(code,message){throw new TenantAccessError(code,message);}
 function id(value){if(typeof value!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value))fail("invalid-argument","Invalid announcement identifier.");return value.toLowerCase();}
@@ -75,6 +76,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           fail("permission-denied","Your school access has changed.");
         canManage=roles.includes("school_admin");
         if(adminAction&&!canManage)fail("permission-denied","Only a School Administrator can manage school announcements.");
+        if(!adminAction)roles=await audienceRoles({db,tx,schoolId:ctx.schoolId,uid:ctx.uid,membership,roles});
       }
       const inScope=row=>row?.schoolId===ctx.schoolId&&(!platform||row.scope==="platform");
       const currentTime=now();

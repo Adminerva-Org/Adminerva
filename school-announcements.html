@@ -52,11 +52,13 @@
           <legend>Audience</legend>
           <label><input type="checkbox" name="audiences" value="all" checked> All school users</label>
           <label><input type="checkbox" name="audiences" value="student"> Students</label>
-          <label><input type="checkbox" name="audiences" value="teacher"> Faculty (verified teacher role)</label>
+          <label><input type="checkbox" name="audiences" value="faculty"> Faculty</label>
+          <label><input type="checkbox" name="audiences" value="non_teaching"> Non-Teaching Personnel</label>
+          <label><input type="checkbox" name="audiences" value="middle_management"> Middle Management</label>
           <label><input type="checkbox" name="audiences" value="registrar"> Registrar personnel</label>
           <label><input type="checkbox" name="audiences" value="school_admin"> School administrators</label>
           <p class="sa-muted">Select one or more groups. Users in several selected groups see the notice once. All school users includes every currently authorized school member.</p>
-          <p class="sa-muted">Non-teaching personnel and middle management require verified personnel appointments; they are not inferred from access roles.</p>
+          <p class="sa-muted">Staff classifications and middle-management appointments are maintained in People &amp; Access. Unclassified linked teachers are provisionally included in Faculty; other personnel require an explicit active appointment.</p>
         </fieldset>
         <label>Title<input name="title" required maxlength="160"></label>
         <label>Message<textarea name="body" required maxlength="6000"></textarea></label>

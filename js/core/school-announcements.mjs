@@ -6,7 +6,7 @@ const el=id=>document.getElementById("sa-"+id);
 const platform=location.pathname.endsWith("/platform-announcements.html");
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),platform?"platformAnnouncements":"schoolAnnouncements");
 const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
-const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Faculty",registrar:"Registrar personnel",school_admin:"School administrators"};
+const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teacher access (earlier notices)",faculty:"Faculty",non_teaching:"Non-Teaching Personnel",middle_management:"Middle Management",registrar:"Registrar personnel",school_admin:"School administrators"};
 const requestedNotice=new URLSearchParams(location.search).get("notice");
 let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
 function say(message){status.textContent=message;}
