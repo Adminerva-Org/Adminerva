@@ -53,6 +53,8 @@ export function sessionDestination(candidate,access,{uid=""}={}){
       };
       page=v4Routes[page]||page;
     }
+    const financeSchool=school||actualSchoolChoices(access.v4Schools).find(s=>!requested||s.schoolId===requested);
+    if(page==="school-finance.html")return !access.platformAdmin&&financeSchool?.roles?.some(r=>r==="finance"||r==="school_admin")?page+target.search+target.hash:fallback;
     const allowed=page==="join-school.html"||page==="issues.html"||page==="owner-schools.html"&&(access.platformAdmin||access.role==="admin")||studentPages.has(page)&&(Boolean(access.role)||access.schoolAdmin||access.schoolStudent||access.students?.length)||staffPages.has(page)&&(Boolean(access.role)||access.schoolAdmin||access.schoolTeacher)||registrarPages.has(page)&&Boolean(access.schoolRegistrar)||schoolAdminPages.has(page)&&(access.schoolAdmin||access.role==="admin")||adminPages.has(page)&&access.role==="admin"||guestPages.has(page)&&!access.role&&!access.platformAdmin&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolStudent&&!access.students?.length;
     return allowed?page+target.search+target.hash:fallback;
   }catch{return fallback;}
