@@ -130,3 +130,30 @@ test("reported coverage is deduplicated per exact class and publication, excludi
  const records=[row,{...row,status:"partial"},{...row,status:"voided"},{...row,status:"rescheduled"},{...row,offeringId:"class-b"},{...row,schoolId:"other"},{...row,alignment:{mapId:"map",version:1}},{...row,alignment:null,delivered:[]}];
  assert.deepEqual(deliveryCoverage(publication,records,{schoolId:"school",offeringId:"class-a"}),{totalOccurrences:2,reportedOccurrences:1,conductedMeetings:4,olderVersionMeetings:1,unmappedMeetings:1});
 });
+
+const {deadline,pacingReport}=require("../functions/school-curriculum-pacing.js");
+test("pacing deadlines respect period bounds, global week numbering and explicit targets",()=>{
+ const p={startDate:"2025-01-06",endDate:"2025-01-24"};
+ assert.equal(deadline({week:10},p,10),"2025-01-12");
+ assert.equal(deadline({week:12},p,10),"2025-01-24");
+ assert.equal(deadline({week:13},p,10),null);
+ assert.equal(deadline({week:9},p,10),null);
+ assert.equal(deadline({week:10,targetDate:"2025-01-20"},p,10),"2025-01-20");
+ assert.equal(deadline({week:10,targetDate:"2025-01-25"},p,10),null);
+ assert.equal(deadline({week:1},{endDate:"2025-01-24"}),null);
+ assert.throws(()=>validateMap({title:"Draft",source:"",pacingStartWeek:0,units:[]}),{code:"invalid-argument"});
+ assert.throws(()=>validateMap({title:"Draft",source:"",units:[{unitId:"a",week:1,title:"A",targetDate:"2025-02-30",competencies:[]}]}),{code:"invalid-argument"});
+});
+test("pacing distinguishes due today, past target missing evidence, and later reported carryover",()=>{
+ const m1={unitId:"a",code:"M1"},m2={unitId:"b",code:"M2"},m3={unitId:"c",code:"M3"};
+ const publication={mapId:"map",version:2,content:{pacingStartWeek:10,units:[{unitId:"a",week:10,title:"A",competencies:[{code:"M1",description:"One"}]},{unitId:"b",week:11,title:"B",competencies:[{code:"M2",description:"Two"}]},{unitId:"c",week:12,title:"C",targetDate:"2025-01-19",competencies:[{code:"M3",description:"Three"}]}]}};
+ const row={schoolId:"s",offeringId:"a",date:"2025-01-06",startTime:"08:00",status:"rescheduled",alignment:{mapId:"map",version:2},planned:[m1,m2],delivered:[],followUpDate:"2025-01-07"};
+ const opts={schoolId:"s",offeringId:"a",period:{startDate:"2025-01-06",endDate:"2025-01-31"},today:"2025-01-19"};
+ const records=[row,{...row,date:"2025-01-08",status:"conducted",delivered:[m1]},{...row,date:"2025-01-08",startTime:"09:00",status:"voided",delivered:[m2]},{...row,offeringId:"other",date:"2025-01-08",status:"conducted",delivered:[m2]},{...row,date:"2025-01-09",status:"conducted",alignment:{mapId:"map",version:1},delivered:[m2]},{...row,date:"2025-01-20",status:"conducted",delivered:[m2]}];
+ let report=pacingReport(publication,records,opts);
+ assert.equal(report.totals.pastDue,1);assert.equal(report.totals.pastDueMissing,0);assert.equal(report.totals.dueTodayMissing,2);assert.equal(report.counts.pastProposedDate,1);assert.deepEqual(report.followUps[0].outstandingCodes,["M2"]);
+ report=pacingReport(publication,[...records,{...row,date:"2025-01-10",status:"conducted",delivered:[m2]}],opts);
+ assert.equal(report.counts.subsequentlyReported,1);assert.equal(report.counts.pastProposedDate,0);assert.equal(report.totals.reported,2);
+ report=pacingReport(publication,[{...row,planned:undefined}],opts);
+ assert.equal(report.counts.unlinkedInterruptions,1);assert.equal(report.counts.unreportedFollowUps,0);
+});
