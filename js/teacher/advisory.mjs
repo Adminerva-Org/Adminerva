@@ -1,5 +1,6 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
+import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
 const el=id=>document.getElementById(id);
@@ -22,7 +23,7 @@ function setBusy(value){
  for(const id of ["advisoryAttendanceMonth","advisoryAttendanceDate","advisoryAttendanceLoad","advisoryAttendancePrevious","advisoryAttendanceToday","advisoryAttendanceNext"])el(id).disabled=value;
  for(const id of ["advisoryHoliday","advisorySuspension"])el(id).disabled=value||!editing||!canEdit();
  el("advisoryAttendanceSave").disabled=value||!canSave();
- el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;el("advisoryPrint").disabled=value||!monthData;el("advisoryReports").disabled=value||!current||attendanceDirty;
+ el("advisoryEditMode").disabled=value||!canEdit();el("advisoryUndo").disabled=value||!editing||!undoStack.length;el("advisoryExport").disabled=value||!monthData;el("advisoryExportFormat").disabled=value||!monthData;el("advisorySf2Preview").disabled=value||!monthData;el("advisoryPrint").disabled=value||!monthData;el("advisoryReports").disabled=value||!current||attendanceDirty;
  el("advisoryEditMode").textContent=editing?"Finish editing":"Edit selected day";el("advisoryEditMode").setAttribute("aria-pressed",String(editing));el("advisoryEditHint").textContent=editing?"Edit mode · selected date only":"View mode · scroll freely";
  for(const button of el("advisoryAttendanceGrid").querySelectorAll("button"))button.disabled=value||button.dataset.locked==="true";
 }
@@ -197,25 +198,74 @@ function reportRows(){
 function exportMonth(){
  if(!monthData||busy)return;
  const rows=reportRows();
+ if(el("advisoryExportFormat").value==="xlsx"){try{downloadTabularXlsx(rows,"advisory-attendance-"+monthData.month+".xlsx",{sheetName:"Monthly attendance",headerRow:3,freezeColumns:2,widths:[30,20,...dateList(monthData.month).map(()=>12),12,12,12,12,12]});}catch(error){el("advisoryAttendanceStatus").textContent=error?.message||"Excel export failed.";}return;}
  const blob=new Blob(["\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download="advisory-attendance-"+monthData.month+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function printMonth(){
- if(!monthData||busy)return;
- const report=el("advisoryPrintReport"),rows=reportRows();report.replaceChildren();
- report.append(make("h1","","Monthly advisory attendance"),make("p","",rows[0].join(" · ")),make("p","",rows[1][0]));
+function printRows(rows,title,headerRow=2){
+ const report=el("advisoryPrintReport");report.replaceChildren();
+ report.append(make("h1","",title));for(const metadata of rows.slice(0,headerRow))report.append(make("p","",metadata.join(" · ")));
  const table=make("table"),head=make("thead"),header=make("tr");
- for(const value of rows[2])header.append(make("th","",value.replace(/^\d{4}-\d{2}-(\d{2})/,"$1")));
+ for(const value of rows[headerRow])header.append(make("th","",value.replace(/^\d{4}-\d{2}-(\d{2})/,"$1")));
  head.append(header);table.append(head);
- const body=make("tbody");for(const values of rows.slice(3)){const row=make("tr");for(const value of values)row.append(make("td","",value));body.append(row);}
+ const body=make("tbody");for(const values of rows.slice(headerRow+1)){const row=make("tr");for(const value of values)row.append(make("td","",value));body.append(row);}
  table.append(body);report.append(table);
  document.body.classList.add("advisory-printing");
  try{window.print();}finally{document.body.classList.remove("advisory-printing");report.replaceChildren();}
+}
+function printMonth(){
+ if(!monthData||busy)return;printRows(reportRows(),"Monthly advisory attendance");
+}
+function sf2DraftRows(month,section,today){
+ const dates=month.dates,days=new Map(month.days.map(day=>[day.date,day])),people=new Map((section.students||[]).map(row=>[row.personId,row]));
+ for(const day of month.days)for(const student of day.students)if(!people.has(student.personId))people.set(student.personId,student);
+ const statuses=new Map(month.days.map(day=>[day.date,new Map(day.students.map(student=>[student.personId,student.status]))]));
+ const cells=(id,date)=>{
+  const day=days.get(date),closed=Boolean(month.calendar?.[date]),expectation=month.expectations?.[date]||"unknown";
+  if(closed&&day?.dayType==="instruction")return "!";
+  if(closed||day&&day.dayType!=="instruction")return "—";
+  if(!day)return date>today?"Upcoming":expectation==="not_expected"?"—":"·";
+  const status=statuses.get(date)?.get(id);
+  return status===undefined?"N/A":({present:"",absent:"X",late:"T",excused:"E",unmarked:"?"}[status]??"?");
+ };
+ const ordered=[...people.values()].sort((a,b)=>a.name.localeCompare(b.name));
+ const rows=[["SF2 preparation draft — NOT an official School Form 2"],["Academic year",section.yearName,"Month",month.month,"Section",section.sectionName],["Saved records only; blank = saved present; X = absent; T = tardy; E = excused (mapping pending); · = unrecorded; ? = unmarked; — = non-instruction; N/A = not in saved roster; ! = conflict"],["School ID, legal names, reporting sex, enrollment movement, denominator and signatures require Registrar verification. No official percentage or certification is generated."],["No.","Learner","Student number",...dates.map(date=>date.slice(-2)+" "+new Date(date+"T00:00:00Z").toLocaleDateString("en",{weekday:"short",timeZone:"UTC"})+(month.calendar?.[date]?" "+month.calendar[date]:"")),"Absent (X)","Tardy (T)","Excused (E)","Unmarked"]];
+ ordered.forEach((student,i)=>{
+  const marks=dates.map(date=>cells(student.personId,date));
+  rows.push([i+1,student.name,student.studentNumber,...marks,...["X","T","E","?"].map(mark=>marks.filter(value=>value===mark).length)]);
+ });
+ for(const [label,mark] of [["Saved present (P only)",""],["Saved absent","X"],["Saved tardy","T"],["Saved excused (unresolved)","E"],["Saved unmarked","?"]]){
+  rows.push(["",label,"",...dates.map(date=>{
+   const day=days.get(date);if(!day||day.dayType!=="instruction"||month.calendar?.[date])return "—";
+   return ordered.reduce((count,student)=>count+(cells(student.personId,date)===mark?1:0),0);
+  })]);
+ }
+ const {totals}=sf2Preparation(month,today);
+ rows.push(["","Expected instructional dates",totals.expected],["","Recorded expected dates",totals.recorded],["","Missing expected dates",totals.missing],["","Unclassified dates",totals.unknown],["","Registered learners at month end","Not verified"],["","Average daily attendance","Not verified"],["","Attendance percentage","Not verified"],["","Transfers / dropouts","Not verified"],["","Adviser / school head certification","Not certified"]);
+ return rows;
+}
+function openSf2Preview(){
+ if(busy||!monthData||!schoolToday)return;
+ const rows=sf2DraftRows(monthData,current,schoolToday),host=el("advisorySf2PreviewRows");host.replaceChildren();
+ for(const metadata of rows.slice(0,4))host.append(make("p","text-xs text-slate-600 mb-2",metadata.join(" · ")));
+ host.append(reportTable(rows[4],rows.slice(5)));
+ el("advisorySf2PreviewStatus").textContent=attendanceDirty?"Unsaved edits are not included.":"Saved records only. Preparation draft, not certified.";
+ el("advisorySf2Dialog").showModal();
+}
+function exportSf2Draft(){
+ if(busy||!monthData||!schoolToday||!el("advisorySf2Dialog").open)return;
+ try{downloadTabularXlsx(sf2DraftRows(monthData,current,schoolToday),"sf2-preparation-"+monthData.month+".xlsx",{sheetName:"SF2 preparation",headerRow:5,freezeColumns:3,widths:[7,30,20,...monthData.dates.map(()=>12),14,14,14,14]});}
+ catch(error){el("advisorySf2PreviewStatus").textContent=error?.message||"Excel export failed.";}
+}
+function printSf2Draft(){
+ if(busy||!monthData||!schoolToday||!el("advisorySf2Dialog").open)return;
+ // Close before printing so the native modal backdrop cannot cover the printed report.
+ el("advisorySf2Dialog").close();printRows(sf2DraftRows(monthData,current,schoolToday),"SF2 preparation draft",4);
 }
 let reportData=null,reportBusy=false;
 function reportControls(value){
  reportBusy=value;
  for(const id of ["advisoryReportClose","advisoryReportPeriod","advisoryReportLoad"])el(id).disabled=value;
- el("advisoryReportExport").disabled=value||!reportData;
+ el("advisoryReportExport").disabled=value||!reportData;el("advisoryReportFormat").disabled=value||!reportData;
  for(const node of el("advisoryReportRows").querySelectorAll("button"))node.disabled=value;
 }
 function clearReport(){
@@ -275,6 +325,7 @@ async function openStudentHistory(student){
 function exportPeriodReport(){
  if(reportBusy||!reportData)return;const {period,students,coverage,expectedCoverage:e,through,rosterUnavailable}=reportData;
  const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Period",period.name,"Start",period.startDate,"End",period.endDate,"Through",through||"Not started"],["Saved instructional days",coverage.instructionDays,"Incomplete",coverage.incompleteDays,"Closures",coverage.nonInstructionDays,"Unrecorded calendar dates",coverage.unrecordedDates,"Calendar conflicts excluded",coverage.conflictDates,"Current roster unavailable",rosterUnavailable?"Yes":"No"],["Scheduled days",e?.expected??"Unknown","Expected days unrecorded",e?.missing??"Unknown","Not scheduled",e?.notExpected??"Unknown","Schedule unknown",e?.unknown??"Unknown","Recorded outside schedule",e?.recordedOutsideSchedule??"Unknown"],["Saved records only; unrecorded calendar dates are not absences."],["Student","Student number","Present","Absent","Tardy","Excused","Unmarked"],...students.map(row=>[row.name,row.studentNumber,...reportKeys.map(k=>row[k])])];
+ if(el("advisoryReportFormat").value==="xlsx"){try{downloadTabularXlsx(rows,"advisory-period-"+period.startDate+"-"+period.endDate+".xlsx",{sheetName:"Period summary",headerRow:5,freezeColumns:2,widths:[32,20,14,14,14,14,14]});}catch(error){el("advisoryReportStatus").textContent=error?.message||"Excel export failed.";}return;}
  const blob=new Blob(["\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download="advisory-period-"+period.startDate+"-"+period.endDate+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
@@ -488,6 +539,11 @@ el("advisoryEditMode").addEventListener("click",()=>{if(busy||!canEdit())return;
 el("advisoryUndo").addEventListener("click",undoEdit);
 el("advisoryExport").addEventListener("click",exportMonth);
 el("advisoryPrint").addEventListener("click",printMonth);
+el("advisorySf2Preview").addEventListener("click",openSf2Preview);
+el("advisorySf2Close").addEventListener("click",()=>el("advisorySf2Dialog").close());
+el("advisorySf2Dialog").addEventListener("close",()=>el("advisorySf2PreviewRows").replaceChildren());
+el("advisorySf2Excel").addEventListener("click",exportSf2Draft);
+el("advisorySf2Print").addEventListener("click",printSf2Draft);
 el("advisoryReports").addEventListener("click",()=>void openReports());
 el("advisoryReportClose").addEventListener("click",()=>{if(!reportBusy)el("advisoryReportDialog").close();});
 el("advisoryReportDialog").addEventListener("cancel",event=>{if(reportBusy)event.preventDefault();});
@@ -503,7 +559,7 @@ window.addEventListener("beforeunload",event=>{if(attendanceDirty){event.prevent
 picker=createTenantSchoolPicker({
  host:el("advisorySchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
-  if(busy||reportBusy||el("advisoryReportDialog").open)throw Error("Finish the current advisory operation before switching schools.");
+  if(busy||reportBusy||(el("advisoryReportDialog").open||el("advisorySf2Dialog").open))throw Error("Finish the current advisory operation before switching schools.");
   if(attendanceDirty)throw Error("Save or discard unsaved advisory attendance before switching schools.");
   ++epoch;sections=[];current=null;clearDay();monthData=null;schoolToday=null;monthTouched=false;el("advisoryAttendanceMonth").value=localDate().slice(0,7);select.replaceChildren();render();renderAttendanceRows();
 },
