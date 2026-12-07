@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
+const {activateScheduledNotice}=require("../functions/scheduled-announcements.js");
 const {createSchoolAnnouncementsService,createPlatformAnnouncementsService,content,canRead}=require("../functions/school-announcements.js");
 const school="test-school",root="schools/"+school+"/",id="a1234567-1234-4123-8123-123456789abc",path=root+"school_announcements/"+id;
 const req=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:school,action,...extra}});
@@ -38,7 +39,7 @@ function fixture(){
    const writes=[];const result=await cb({get:async ref=>ref.query?ref.read():snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
    for(const [p,v] of writes)rows.set(p,v);return result;
  }};
- return {rows,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
+ return {rows,db,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
 }
 test("draft, publication, immutable published content, archive and revision history",async()=>{
  const {api,rows}=fixture();
@@ -197,4 +198,29 @@ test("expired, revoked and platform opt-in notification projections fail closed"
  assert.deepEqual(result.items.map(x=>x.announcementId),[id]);
  assert.equal("body" in result.items[0],false);
  await assert.rejects(platform({data:{action:"notifications"}}),/verified account/);
+});
+
+test("scheduled notice is invisible until authorized activation; retry does not republish",async()=>{
+ const {api,rows,db}=fixture(),at=Date.now()+60000;
+ await api(req("admin","create",{...fields,publish:true,scheduledAt:at,notify:true,tickerUntil:at+60000}));
+ assert.equal(rows.get(path).status,"scheduled");
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
+ assert.equal((await api(req("student","notifications"))).items.length,0);
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at-1}),"skipped");
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at,stamp:()=>({toMillis:()=>at})}),"published");
+ assert.equal((await api(req("student","get",{announcementId:id}))).item.title,fields.title);
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at+1}),"skipped");
+ assert.equal(rows.get(path+"/revisions/2").action,"scheduled_publication");
+});
+test("revoked publisher blocks scheduled notice and administrator can return it to draft",async()=>{
+ const {api,rows,db}=fixture(),at=Date.now()+60000;
+ await api(req("admin","create",{...fields,publish:true,scheduledAt:at}));
+ rows.get(root+"memberships/admin").status="revoked";
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at,stamp:()=>123}),"blocked");
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
+ rows.get(root+"memberships/admin").status="active";
+ await api(req("admin","return_to_draft",{announcementId:id,expectedRevision:2}));
+ assert.equal(rows.get(path).status,"draft");
+ assert.equal(rows.get(path).scheduledAt,null);
+ assert.throws(()=>content({...fields,scheduledAt:at,expiresAt:at}),/follow scheduled/);
 });

@@ -171,6 +171,8 @@ exports.schoolClassroomStream=onCall(callOptions,safeCallable(createSchoolClassr
 const {createSchoolAnnouncementsService,createPlatformAnnouncementsService}=require("./school-announcements.js");
 exports.schoolAnnouncements=onCall(callOptions,safeCallable(createSchoolAnnouncementsService({db})));
 exports.platformAnnouncements=onCall(callOptions,safeCallable(createPlatformAnnouncementsService({db})));
+const {runScheduledAnnouncements}=require("./scheduled-announcements.js");
+exports.scheduledAnnouncements=onSchedule({region:"asia-southeast1",schedule:"every 5 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"scheduledAnnouncements",run:()=>runScheduledAnnouncements({db})}));
 const {createSchoolStudioProjectService}=require("./school-studio-projects.js");
 const {createSchoolStudioSubmissionService}=require("./school-studio-submissions.js");
 const {createStudioAssessmentVariantService}=require("./studio-assessment-variants.js");

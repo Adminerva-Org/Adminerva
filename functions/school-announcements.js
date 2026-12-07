@@ -26,14 +26,16 @@ function normalizeAudiences(input){
 function content(input){
   const audiences=normalizeAudiences(input),priority=input.priority??"normal",pinned=input.pinned??false,notify=input.notify??false;
   if(!PRIORITIES.includes(priority)||typeof pinned!=="boolean"||typeof notify!=="boolean")fail("invalid-argument","Choose a valid priority and display setting.");
-  const expiresAt=deadline(input.expiresAt,"announcement deadline"),tickerUntil=deadline(input.tickerUntil,"ticker end");
+  const expiresAt=deadline(input.expiresAt,"announcement deadline"),tickerUntil=deadline(input.tickerUntil,"ticker end"),scheduledAt=deadline(input.scheduledAt,"publication time");
+  if(scheduledAt!==null&&((expiresAt!==null&&expiresAt<=scheduledAt)||(tickerUntil!==null&&tickerUntil<=scheduledAt)))fail("invalid-argument","Deadline and ticker end must follow scheduled publication.");
   if(expiresAt!==null&&tickerUntil!==null&&tickerUntil>expiresAt)fail("invalid-argument","Ticker end cannot be after the announcement deadline.");
-  return {title:text(input.title,160,"Title"),body:text(input.body,6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify};
+  return {title:text(input.title,160,"Title"),body:text(input.body,6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt};
 }
 function rowAudiences(row){return Array.isArray(row?.audiences)?row.audiences:[row?.audience].filter(value=>AUDIENCES.has(value));}
 function audienceMatches(row,roles){return row?.status==="published"&&rowAudiences(row).some(value=>value==="all"||roles.includes(value));}
 function canRead(row,roles,now=Date.now()){return audienceMatches(row,roles)&&(row.expiresAt==null||row.expiresAt>now);}
 function validatePublication(fields,now){
+  if(fields.scheduledAt!==null&&fields.scheduledAt<=now)fail("invalid-argument","Choose a future publication time or publish now.");
   if(fields.expiresAt!==null&&fields.expiresAt<=now)fail("invalid-argument","Announcement deadline must be in the future.");
   if(fields.tickerUntil!==null&&fields.tickerUntil<=now)fail("invalid-argument","Ticker end must be in the future.");
 }
@@ -41,12 +43,12 @@ function project(doc,manage=false){
   const row=doc.data();
   return {announcementId:doc.id,title:row.title,body:row.body,audiences:rowAudiences(row),status:row.status,priority:row.priority||"normal",pinned:row.pinned===true,notify:row.notify===true,
     publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null,tickerUntil:row.tickerUntil??null,
-    ...(manage?{revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
+    ...(manage?{scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
 }
 function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school"}){
   return async request=>{
     const input=request.data||{},action=input.action||"list";
-    if(!["list","get","ticker","notifications","manage","create","update","publish","archive","set_pin"].includes(action))fail("invalid-argument","Unknown announcement action.");
+    if(!["list","get","ticker","notifications","manage","create","update","publish","archive","set_pin","return_to_draft"].includes(action))fail("invalid-argument","Unknown announcement action.");
     const platform=scope==="platform";
     if(platform&&(input.schoolId!=null||input.platformMode!=null))fail("invalid-argument","Platform announcements do not use a school or assistance context.");
     const ctx=platform?{uid:verifiedUid(request),schoolId:null}:await getSchoolContext({db,request,schoolId:input.schoolId});
@@ -129,7 +131,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
       if(action==="create"){
         const fields=fieldsFor(input);
         if(typeof input.publish!=="boolean")fail("invalid-argument","Choose Save draft or Publish.");
-        const status=input.publish?"published":"draft";
+        const status=input.publish?(fields.scheduledAt!==null?"scheduled":"published"):"draft";
         if(snap.exists){
           // A timed-out creation can be retried without making another bulletin.
           const original=await tx.get(ref.collection("revisions").doc("1"));
@@ -140,28 +142,32 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         }
         if(input.publish)validatePublication(fields,currentTime);
         next={scope,schoolId:ctx.schoolId,...fields,status,revision:1,createdBy:ctx.uid,createdAt:stamp(),updatedAt:stamp(),updatedBy:ctx.uid};
-        if(input.publish){next.publishedAt=stamp();next.publishedBy=ctx.uid;}
+        if(status==="published"){next.publishedAt=stamp();next.publishedBy=ctx.uid;}
+        if(status==="scheduled")next.scheduledBy=ctx.uid;
       }else{
         if(!snap.exists)fail("not-found","Announcement not found.");
         if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==row.revision)
           fail("failed-precondition","This announcement changed. Refresh before retrying.");
-        if(action==="set_pin"){
+        if(action==="return_to_draft"){
+          if(!["scheduled","blocked"].includes(row.status))fail("failed-precondition","Only scheduled or blocked announcements can return to draft.");
+          next={...row,status:"draft",scheduledAt:null,scheduledBy:null,blockedReason:null};
+        }else if(action==="set_pin"){
           if(row.status!=="published"||(row.expiresAt!=null&&row.expiresAt<=currentTime))fail("failed-precondition","Only active published notices can be pinned or unpinned.");
           if(typeof input.pinned!=="boolean")fail("invalid-argument","Choose a valid pin setting.");
           if(row.pinned===input.pinned)return {announcementId:ref.id,revision:row.revision,status:row.status};
           next={...row,pinned:input.pinned};
         }else if(action==="archive"){
-          if(!["draft","published"].includes(row.status))fail("failed-precondition","This announcement is already archived.");
+          if(!["draft","published","scheduled","blocked"].includes(row.status))fail("failed-precondition","This announcement is already archived.");
           next={...row,status:"archived",archivedAt:stamp(),archivedBy:ctx.uid};
         }else{
           if(row.status!=="draft")fail("failed-precondition","Published and archived announcements are immutable. Create a correction instead.");
           next={...row,...fieldsFor(input)};
-          if(action==="publish"){validatePublication(next,currentTime);next.status="published";next.publishedAt=stamp();next.publishedBy=ctx.uid;}
+          if(action==="publish"){validatePublication(next,currentTime);next.status=next.scheduledAt!==null?"scheduled":"published";if(next.status==="published"){next.publishedAt=stamp();next.publishedBy=ctx.uid;}else next.scheduledBy=ctx.uid;}
         }
         next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
       }
       const revision={scope,schoolId:ctx.schoolId,title:next.title,body:next.body,audiences:rowAudiences(next),status:next.status,
-        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
+        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
       tx.create(ref.collection("revisions").doc(String(next.revision)),revision);
       if(snap.exists)tx.set(ref,next);else tx.create(ref,next);
       return {announcementId:ref.id,revision:next.revision,status:next.status};

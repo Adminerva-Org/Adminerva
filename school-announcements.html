@@ -71,6 +71,8 @@
         <label class="sa-pin"><input type="checkbox" name="notify"> Show in Notification Center</label>
         <p class="sa-muted">The bell shows a live announcement link while you are eligible to read it. This does not send a device push, email or SMS.</p>
         <p class="sa-muted">Priority controls ticker order and appearance. Pinning keeps this notice above ordinary notices until it is unpinned, archived or expires.</p>
+        <label>Publish at (optional, your device time)<input name="scheduledAt" type="datetime-local"></label>
+        <p class="sa-muted">Leave blank to publish now. Scheduled notices are checked every five minutes and require the publisher to retain authority.</p>
         <label>Announcement deadline (optional, your device time)
           <input name="expiresAt" type="datetime-local">
         </label>
@@ -89,7 +91,7 @@
 <script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms5"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261207-comms5"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms6"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261207-comms6"></script>
 </body>
 </html>
