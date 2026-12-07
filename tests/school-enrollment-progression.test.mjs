@@ -167,3 +167,98 @@ test("overlapping same-period placements require review for both records",()=>{
   ]);
   assert.equal(result.reviewCount,2);assert.ok(result.registrations.every(row=>row.intervals.length===0));
 });
+
+
+const {validateEffectivePlacementDates}=require("../functions/school-enrollment.js");
+const dateBounds={startDate:"2026-06-01",endDate:"2027-03-31",today:"2026-12-07"};
+const reviewed=(registrationId,intervals)=>({registrationId,state:"audit_consistent",intervals});
+test("effective date review verifies the entire academic period with explicit inclusive dates",()=>{
+  const records=[reviewed("a",[{recordedFrom:100,recordedUntil:200}]),reviewed("b",[{recordedFrom:200,recordedUntil:null}])];
+  const entries=[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-07-31"}]},{registrationId:"b",intervals:[{firstDate:"2026-08-01",lastDate:null}]}];
+  assert.deepEqual(validateEffectivePlacementDates({...dateBounds,records,entries}),entries);
+  for(const bad of [
+    [entries[0]], [entries[0],entries[0]],
+    [entries[0],{...entries[1],intervals:[{firstDate:"2026-07-31",lastDate:null}]}],
+    [entries[0],{...entries[1],intervals:[{firstDate:"2027-01-01",lastDate:null}]}],
+    [entries[0],{...entries[1],intervals:[{firstDate:"2026-08-01",lastDate:"2026-09-01"}]}],
+    [{...entries[0],intervals:[{firstDate:"2026-06-01",lastDate:null}]},entries[1]],
+    [{...entries[0],intervals:[{firstDate:"2026-05-31",lastDate:"2026-07-31"}]},entries[1]],
+    [{...entries[0],intervals:[{firstDate:"2026-06-31",lastDate:"2026-07-31"}]},entries[1]]
+  ])assert.throws(()=>validateEffectivePlacementDates({...dateBounds,records,entries:bad}));
+  assert.throws(()=>validateEffectivePlacementDates({...dateBounds,records:[{...records[0],state:"review_required"},records[1]],entries}));
+});
+test("restoration requires separate non-overlapping reviewed enrollment intervals",()=>{
+  const records=[reviewed("a",[{recordedFrom:100,recordedUntil:200},{recordedFrom:300,recordedUntil:null}])];
+  const entries=[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-07-01"},{firstDate:"2026-08-01",lastDate:null}]}];
+  assert.deepEqual(validateEffectivePlacementDates({...dateBounds,records,entries}),entries);
+  assert.throws(()=>validateEffectivePlacementDates({...dateBounds,records,entries:[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-08-01"},{firstDate:"2026-08-01",lastDate:null}]}]}));
+});
+test("attestation is revision-bound, requires school membership, and preserves prior evidence in the transaction",()=>{
+  assert.match(source,/if\(ctx\.platformOverride\)deny\("permission-denied","A school Registrar or School Administrator membership is required for official date review/);
+  assert.match(source,/await requireCurrentAdmin\(tx\);\s*const review=await effectiveDateContext/);
+  assert.match(source,/review\.token!==input\.token/);
+  assert.match(source,/row\.prior\.lifecycleRevision===row\.revision/);
+  assert.match(source,/previousReviews:prior,changes,createdAt:now/);
+  assert.match(source,/\{effectiveDateReview:evidence\}/);
+});
+
+
+// Exercise the actual callable with a small transactional document adapter.
+function placementServiceFixture(){
+  const root="schools/review-school/",personId="learner",registrationId="registration";
+  const rows=new Map(Object.entries({
+    "platform_schools/review-school":{state:"active",compatibilityMode:"v4_only"},
+    [root+"memberships/registrar"]:{schoolId:"review-school",status:"active",roles:["registrar"]},
+    [root+"memberships/teacher"]:{schoolId:"review-school",status:"active",roles:["teacher"]},
+    "platform_admins/platform":{status:"active",role:"platform_admin"},
+    [root+"configuration/profile"]:{schoolId:"review-school",timezone:"Asia/Manila"},
+    [root+"academic_years/year"]:{schoolId:"review-school",startDate:"2020-06-01",endDate:"2021-03-31"},
+    [root+"terms/term"]:{schoolId:"review-school",yearId:"year",programId:"program",startDate:"2020-06-01",endDate:"2021-03-31"},
+    [root+"people/"+personId]:{schoolId:"review-school",kind:"student",displayName:"Fixture student"},
+    [root+"student_registrations/"+registrationId]:{schoolId:"review-school",personId,...placement,status:"active",revision:1,createdAt:100},
+    [root+"directory_audit/registered"]:{schoolId:"review-school",personId,registrationId,...placement,action:"student_registered_and_enrolled",createdAt:100}
+  }));
+  let sequence=0,beforeTransaction=null;
+  const snapshot=path=>({id:path.split("/").at(-1),exists:rows.has(path),data:()=>rows.get(path)});
+  const doc=path=>({path,id:path.split("/").at(-1),get:async()=>snapshot(path)});
+  const collection=(path,filters=[],cap=Infinity)=>({
+    doc:(id)=>doc(path+"/"+(id||"audit-"+(++sequence))),
+    where:(field,op,value)=>collection(path,[...filters,[field,value]],cap),
+    limit:n=>collection(path,filters,n),
+    get:async()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&!k.slice(path.length+1).includes("/")&&filters.every(([field,value])=>rows.get(k)[field]===value)).slice(0,cap).map(snapshot);return {docs,size:docs.length};}
+  });
+  const db={doc,collection,runTransaction:async fn=>{
+    if(beforeTransaction){beforeTransaction();beforeTransaction=null;}
+    const writes=[];
+    await fn({get:ref=>ref.get(),update:(ref,value)=>writes.push([ref.path,{...rows.get(ref.path),...value}]),create:(ref,value)=>writes.push([ref.path,value])});
+    for(const [path,value] of writes)rows.set(path,value);
+  }};
+  const service=require("../functions/school-enrollment.js").createSchoolEnrollmentService({db});
+  const call=(action,extra={},uid="registrar")=>service({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:"review-school",personId,yearId:"year",termId:"term",action,...extra}});
+  return {call,rows,root,registrationId,onTransaction:fn=>{beforeTransaction=fn;}};
+}
+test("official date callable binds evidence to exact revision, rejects stale writes and preserves lifecycle",async()=>{
+  const h=placementServiceFixture(),preview=await h.call("preview_effective_placement_dates");
+  assert.equal(preview.current,false);
+  const data={token:preview.token,evidenceReference:"Official register R-1",reason:"Verified official register",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]};
+  const receipt=await h.call("save_effective_placement_dates",data);
+  const path=h.root+"student_registrations/"+h.registrationId,row=h.rows.get(path);
+  assert.equal(row.revision,1);assert.equal(row.createdAt,100);assert.equal(row.status,"active");
+  assert.equal(row.effectiveDateReview.reviewId,receipt.reviewId);
+  assert.equal((await h.call("preview_effective_placement_dates")).current,true);
+  await assert.rejects(h.call("save_effective_placement_dates",data),/changed/);
+  const next=await h.call("preview_effective_placement_dates");
+  const correction=await h.call("save_effective_placement_dates",{...data,token:next.token,entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-06",lastDate:null}]}]});
+  assert.equal(h.rows.get(h.root+"directory_audit/"+correction.reviewId).previousReviews[0].review.reviewId,receipt.reviewId);
+  h.rows.set(path,{...h.rows.get(path),revision:2,status:"ended"});
+  await assert.rejects(h.call("preview_effective_placement_dates"),/conflicting registration history/);
+});
+test("official date callable denies teacher, platform override, other school and revoked membership",async()=>{
+  const h=placementServiceFixture();
+  for(const uid of ["teacher","platform"])await assert.rejects(h.call("preview_effective_placement_dates",{},uid),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("preview_effective_placement_dates",{schoolId:"other-school"}),e=>e.code==="permission-denied");
+  const preview=await h.call("preview_effective_placement_dates");
+  h.onTransaction(()=>h.rows.set(h.root+"memberships/registrar",{schoolId:"review-school",status:"suspended",roles:["registrar"]}));
+  await assert.rejects(h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Official register",reason:"Verified official register",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]}),e=>e.code==="permission-denied");
+  assert.equal(h.rows.get(h.root+"student_registrations/"+h.registrationId).effectiveDateReview,undefined);
+});
