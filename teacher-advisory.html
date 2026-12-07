@@ -88,7 +88,7 @@
             <button id="advisoryUndo" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Undo</button>
             <button id="advisoryDaySettings" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Day settings</button>
             <button id="advisoryOfficers" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Attendance officers</button>
-            <button id="advisoryReviewDraft" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Check student draft</button>
+            <button id="advisoryDraftFilter" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" hidden>Show all learners</button>
             <button id="advisoryExportMenu" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Reports &amp; export</button>
             <button id="advisoryAttendanceSave" type="button" class="ml-auto min-h-[44px] rounded-lg bg-amber-700 text-white px-4 text-sm font-extrabold disabled:opacity-50" disabled>Save selected day</button>
           </div>
@@ -103,7 +103,7 @@
         </dialog>
         <dialog id="advisoryDayDialog" class="rounded-xl border p-4 w-[min(94vw,420px)]">
           <div class="flex items-center justify-between gap-2"><h3 class="font-bold">Selected day settings</h3><button id="advisoryDayClose" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
-          <p class="text-xs text-slate-600">Enter edit mode first. Non-instruction days do not count as student attendance.</p>
+          <p class="text-xs text-slate-600">Non-instruction days do not count as student attendance.</p>
           <fieldset class="flex flex-wrap gap-3"><legend class="sr-only">Section calendar</legend>
             <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input id="advisoryHoliday" type="checkbox" class="!w-5 !h-5"> Holiday</label>
             <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input id="advisorySuspension" type="checkbox" class="!w-5 !h-5"> Suspension</label>
@@ -205,6 +205,6 @@
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7371b7ad6288"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact2"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact3"></script>
 </body>
 </html>
