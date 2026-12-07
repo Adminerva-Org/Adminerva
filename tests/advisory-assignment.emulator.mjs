@@ -94,9 +94,15 @@ test("attendance officers are limited to an authorized current-day draft; advise
  await assert.rejects(invoke("officer","officer_submit",{...mark(0),entries:mark(0).entries.map(row=>({...row,note:"private"}))}),{code:"invalid-argument"});
  const submitted=await invoke("officer","officer_submit",mark(0,"absent"));assert.equal(submitted.revision,1);
  assert.equal((await db.collection(root+"attendance_days").get()).size,0);
+ const loaded=await invoke("adviser","section_day",{...section,date:today});
+ assert.equal(loaded.studentDraftPending,true);assert.equal(loaded.draftPendingRevision,1);
+ assert.equal(loaded.studentDraft.marks.ordinary,"absent");
+ assert.equal(loaded.students.find(row=>row.personId==="ordinary").status,"unmarked");
+ await assert.rejects(invoke("adviser","save_section_day",{...section,...mark(0),dayType:"instruction"}),{code:"failed-precondition"});
  const review=await invoke("adviser","officer_review",{...section,date:today});
  assert.equal(review.draft.marks.ordinary,"absent");assert.equal(review.draft.revision,1);
  await invoke("other-officer","officer_submit",mark(1,"late"));
+ await assert.rejects(invoke("adviser","save_section_day",{...section,...mark(0),acknowledgedDraftRevision:1,dayType:"instruction"}),{code:"failed-precondition"});
  await assert.rejects(invoke("officer","officer_submit",mark(1,"excused")),{code:"failed-precondition"});
  await assert.rejects(invoke("adviser","save_section_day",{...section,...mark(0),expectedDraftRevision:1,dayType:"instruction"}),{code:"failed-precondition"});
  await grant("adviser","officer",false,1);
