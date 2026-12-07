@@ -52,7 +52,7 @@ async function handleDelivery({db,request,FieldValue}){
   const [school,member,offering,profile]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"course_offerings/"+offeringId)),tx.get(db.doc(prefix+"configuration/profile"))]);
   requireReviewRole(school.data(),member.data(),ctx.schoolId,role);
   if(!active(offering,ctx.schoolId))deny("not-found","Select an active class offering.");
-  const row=offering.data(),scope={subjectId:row.subjectId,yearId:row.yearId,termId:row.termId,sectionId:row.sectionId,programId:row.programId};
+  const row=offering.data(),scope={subjectId:id(row.subjectId),yearId:id(row.yearId),termId:id(row.termId),sectionId:id(row.sectionId),programId:id(row.programId)};
   if(mode==="coordinator")await authorizeCoordinator({tx,db,ctx,scope});
   if(mode==="teacher"){
    const assignment=await tx.get(db.doc(prefix+"staff_assignments/"+hash([ctx.uid,offeringId]))),a=assignment.data();

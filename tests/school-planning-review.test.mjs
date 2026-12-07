@@ -106,3 +106,27 @@ test("planned coverage counts latest revisions once, excludes returned and older
  assert.deepEqual(planningCoverage(publication,records,{schoolId:"school",offeringId:"class-a",ownerUid:"teacher"}),{totalOccurrences:3,approvedOccurrences:0,pendingOccurrences:1,representedClasses:1,olderVersionSubmissions:1});
  assert.equal(planningCoverage(publication,records,{schoolId:"school"}).approvedOccurrences,1);
 });
+
+const {deliveryId,dayMeetings,validateOutcome,today}=require("../functions/school-instruction-delivery.js");
+const {deliveryCoverage}=require("../functions/school-curriculum.js");
+test("delivery identity is class/date/slot scoped and official weekday matching uses the date",()=>{
+ assert.equal(deliveryId("class-a","2025-01-06","08:00"),deliveryId("class-a","2025-01-06","08:00"));
+ for(const args of [["class-b","2025-01-06","08:00"],["class-a","2025-01-07","08:00"],["class-a","2025-01-06","09:00"]])assert.notEqual(deliveryId(...args),deliveryId("class-a","2025-01-06","08:00"));
+ assert.throws(()=>deliveryId("class-a","2025-02-30","08:00"),{code:"invalid-argument"});
+ assert.deepEqual(dayMeetings({meetings:[{day:"mon",startTime:"08:00",endTime:"08:50",room:"Lab"},{day:"tue",startTime:"08:00",endTime:"08:50"}]},"2025-01-06"),[{startTime:"08:00",endTime:"08:50",room:"Lab"}]);
+ assert.equal(today("Asia/Manila",new Date("2025-01-05T16:00:00Z")),"2025-01-06");
+});
+test("instruction outcomes only count explicitly reported saved competencies, never cancelled meetings",()=>{
+ const alignment={selections:[{unitId:"unit-a",code:"M1"}]},base={status:"conducted",mode:"in_person",delivered:[{unitId:"unit-a",code:"M1"}]};
+ assert.equal(validateOutcome(base,alignment,"2025-01-06").delivered.length,1);
+ assert.deepEqual(validateOutcome({...base,delivered:[]},alignment,"2025-01-06").delivered,[]);
+ for(const patch of [{status:"not_conducted"},{status:"rescheduled"},{status:"voided",note:"Correction"},{delivered:[{unitId:"unit-a",code:"M2"}]},{delivered:[base.delivered[0],base.delivered[0]]}])assert.throws(()=>validateOutcome({...base,...patch},alignment,"2025-01-06"),{code:"invalid-argument"});
+ assert.throws(()=>validateOutcome({...base,status:"voided",delivered:[]},alignment,"2025-01-06"),{code:"invalid-argument"});
+ assert.throws(()=>validateOutcome({...base,status:"rescheduled",delivered:[],followUpDate:"2025-01-05"},alignment,"2025-01-06"),{code:"invalid-argument"});
+});
+test("reported coverage is deduplicated per exact class and publication, excluding non-delivery and old versions",()=>{
+ const publication={mapId:"map",version:2,content:{units:[{unitId:"unit-a",competencies:[{code:"M1"},{code:"M2"}]}]}};
+ const row={schoolId:"school",offeringId:"class-a",status:"conducted",alignment:{mapId:"map",version:2},delivered:[{unitId:"unit-a",code:"M1"}]};
+ const records=[row,{...row,status:"partial"},{...row,status:"voided"},{...row,status:"rescheduled"},{...row,offeringId:"class-b"},{...row,schoolId:"other"},{...row,alignment:{mapId:"map",version:1}},{...row,alignment:null,delivered:[]}];
+ assert.deepEqual(deliveryCoverage(publication,records,{schoolId:"school",offeringId:"class-a"}),{totalOccurrences:2,reportedOccurrences:1,conductedMeetings:4,olderVersionMeetings:1,unmappedMeetings:1});
+});
