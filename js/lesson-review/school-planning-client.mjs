@@ -44,12 +44,14 @@ export async function refreshPlanningMode(){
   button.disabled=Boolean(window.loadedPersonalPlan?.schoolId);
  }catch(error){status.textContent=error.message;button.hidden=true;}
 }
+document.addEventListener("adminerva:lesson-storage-changed",()=>void refreshPlanningMode());
 window.switchPlannerStorage=async()=>{
  try{
   const store=await planningStore();
   if(window.loadedPersonalPlan?.schoolId)throw Error("This open lesson is already school-scoped. Reopen the planner to inspect older personal plans.");
   if(store.mode==="legacy"){
    if(!store.context?.roles.includes("teacher"))throw Error("Select your teaching school.");
+   if(window.plannerDraftSchoolId&&window.plannerDraftSchoolId!==store.context.schoolId)throw Error("This draft belongs to another school. Reopen its original school.");
    if(window.currentPlan?.length&&!confirm("Save this preparation as a new private school lesson? The older personal record and its revisions will remain unchanged."))return;
    window.plannerCanonicalRequested=true;
    if(window.currentPlan?.length)window.plannerDraftSchoolId=store.context.schoolId;
@@ -57,6 +59,7 @@ window.switchPlannerStorage=async()=>{
    if(window.currentPlan?.length)throw Error("Close or reload the current planner before returning to older personal plans.");
    window.plannerCanonicalRequested=false;window.plannerDraftSchoolId="";
   }
+  window.protectPlannerDraft?.();
   await refreshPlanningMode();
  }catch(error){alert(error.message);}
 };
