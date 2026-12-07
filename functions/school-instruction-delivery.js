@@ -6,7 +6,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {requireReviewRole,validateLessonContext}=require("./school-planning-review.js");
 const {authorizeCoordinator}=require("./school-planning-coordinators.js");
 const {verifyLessonAlignment}=require("./school-curriculum-alignment.js");
-const ACTIONS=new Set(["delivery_day","record_delivery","list_delivery","delivery_history"]);
+const ACTIONS=new Set(["delivery_context","delivery_day","record_delivery","list_delivery","delivery_history"]);
 const STATUSES=new Set(["conducted","partial","not_conducted","rescheduled","voided"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const hash=parts=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -59,6 +59,11 @@ async function handleDelivery({db,request,FieldValue}){
    if(!active(assignment,ctx.schoolId)||a.teacherUid!==ctx.uid||a.offeringId!==offeringId||Object.keys(scope).some(k=>a[k]&&a[k]!==scope[k]))deny("permission-denied","You are not assigned to this class.");
   }
   const schoolToday=today(profile.data()?.timezone);
+  if(action==="delivery_context"){
+   const term=await tx.get(db.doc(prefix+"terms/"+id(scope.termId))),p=term.data();
+   if(!active(term,ctx.schoolId)||p.yearId!==scope.yearId||p.programId!==scope.programId)deny("failed-precondition","The academic period is unavailable.");
+   return {today:schoolToday,startDate:p.startDate||null,endDate:p.endDate||null};
+  }
   if(action==="list_delivery"){
    let q=ledger.where("offeringId","==",offeringId).orderBy(FieldPath.documentId());
    if(input.cursor)q=q.startAfter(id(input.cursor));

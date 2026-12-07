@@ -20,6 +20,7 @@ function addHistory(card,record,api,current){
 function recordCard(record,api,current){
  const card=n("article","","border rounded-lg p-3 space-y-2");
  card.append(n("h5",summary(record),"font-semibold text-sm break-words"),n("p",(record.slot?.source==="official_current_schedule"?"Matched official timetable revision "+record.slot.scheduleRevision:"Teacher-reported unscheduled meeting")+" · "+(record.delivered?.length||0)+" explicitly reported competency occurrence(s)","text-xs text-slate-600"));
+ if(record.delivered?.length)card.append(n("p","Reported covered: "+record.delivered.map(c=>c.code).join(", "),"text-sm break-words"));
  if(record.followUpDate)card.append(n("p","Proposed follow-up: "+record.followUpDate,"text-sm"));
  if(record.note)card.append(n("p",record.note,"text-sm whitespace-pre-wrap break-words"));
  addHistory(card,record,api,current);return card;
@@ -40,7 +41,7 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
  }
  void load(true);return ()=>{alive=false;++serial;host.replaceChildren();};
 }
-export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId,lessonRevision,plan,uid}){
+export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId,lessonRevision,plan,uid,initialDate=null,initialTime=null,onOpenOriginal=null}){
  let alive=true,run=0,day=null,busy=false,chosen=null;
  const current=()=>alive&&isCurrent()&&host.isConnected,api=(action,fields={})=>call(action,{offeringId,scope:"teacher",...fields}),status=n("p","","text-sm"),form=n("div","","space-y-3"),date=n("input"),slot=n("select"),details=n("div","","space-y-3"),records=n("div","","space-y-2");
  date.type="date";status.setAttribute("role","status");
@@ -48,7 +49,7 @@ export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId
  const start=button("Load meetings",()=>loadDay());
  form.append(field("Instructional date",date),start,details,records);host.replaceChildren(n("h5","Record instructional delivery · saved lesson r"+lessonRevision,"font-bold"),n("p","Choose the meeting that actually occurred. Approval is not required; your record is a teacher attestation.","text-sm"),status,form);
  async function initialize(){
-  try{const page=await api("list_delivery");if(!current())return;date.value=page.today;date.max=page.today;await loadDay();}
+  try{const page=await api("delivery_context");if(!current())return;date.max=page.endDate&&page.endDate<page.today?page.endDate:page.today;if(page.startDate)date.min=page.startDate;date.value=initialDate||date.max;await loadDay();}
   catch(e){report(e.message);}
  }
  async function loadDay(){
@@ -68,7 +69,8 @@ export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId
   slot.add(new Option("Unscheduled / asynchronous meeting","__manual"));
   const editor=n("div","","space-y-2");details.append(field("Class meeting",slot),editor);
   slot.onchange=()=>{if(busy)return;chosen=slot.value;renderEditor(editor);};
-  if(choices.size===1){slot.value=[...choices.keys()][0];slot.onchange();}
+  if(initialTime&&choices.has(initialTime)){slot.value=initialTime;initialTime=null;slot.onchange();}
+  else if(choices.size===1){slot.value=[...choices.keys()][0];slot.onchange();}
   else if(!choices.size){slot.value="__manual";slot.onchange();}
   report("Date "+day.date+" · "+day.meetings.length+" official slot(s). Current timetable is a suggestion; it does not certify past schedules.");
   for(const record of day.records)records.append(recordCard(record,api,current));
@@ -78,7 +80,8 @@ export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId
   const manual=chosen==="__manual",time=n("input");time.type="time";time.value=manual?"":chosen;
   const prior=manual?null:day.records.find(r=>r.startTime===chosen);
   if(prior&&(prior.recordedBy!==uid||prior.status!=="voided"&&(prior.resourceId!==resourceId||prior.lessonRevision!==lessonRevision))){
-   editor.append(n("p","This slot is already linked to another teacher or saved lesson revision. Open that original saved revision to correct it; it cannot be silently replaced.","text-sm"));return;
+   editor.append(n("p","This slot is already linked to another teacher or saved lesson revision. Its record cannot be silently replaced.","text-sm"));
+   if(prior.recordedBy===uid&&onOpenOriginal)editor.append(button("Open original saved revision to correct",()=>onOpenOriginal(prior)));return;
   }
   if(manual)editor.append(field("Actual start time",time),n("p","This is an unscheduled teacher-reported slot, not an official timetable change.","text-xs text-slate-600"));
   const session=n("select"),outcome=n("select"),mode=n("select"),note=n("textarea"),follow=n("input"),competencies=n("div","","space-y-2");
@@ -94,7 +97,7 @@ export function mountDeliveryRecorder({host,call,isCurrent,offeringId,resourceId
   }
   if(checks.length)competencies.append(button("Mark all planned competencies covered",()=>{for(const {check} of checks)check.checked=true;}),button("Clear covered competencies",()=>{for(const {check} of checks)check.checked=false;}));
   else competencies.append(n("p","This saved lesson has no official competency link. The meeting can still be recorded.","text-xs text-slate-600"));
-  function sync(){competencies.hidden=!["conducted","partial"].includes(outcome.value);followField.hidden=outcome.value!=="rescheduled";note.placeholder=outcome.value==="voided"?"Reason required to void record":"Optional note";if(plan.sessions[Number(session.value)]?.session_name==="Session Flex")mode.value="asynchronous";}
+  function sync(){competencies.hidden=!["conducted","partial"].includes(outcome.value);followField.hidden=outcome.value!=="rescheduled";note.placeholder=outcome.value==="voided"?"Reason required to void record":"Optional note visible to academic supervisors";if(plan.sessions[Number(session.value)]?.session_name==="Session Flex")mode.value="asynchronous";}
   session.onchange=sync;outcome.onchange=sync;sync();
   const save=button(prior?"Save correction":"Record delivery",async()=>{
    if(busy||!current())return;

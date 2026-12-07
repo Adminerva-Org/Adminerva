@@ -1,15 +1,30 @@
+import {mountDeliveryRecorder} from "./instruction-delivery.mjs?v=20261207-1";
 import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261207-3";
 import {schoolPlanningCall,decodeSchoolLesson} from "./school-planning-client.mjs?v=20261207-2";
 const el=id=>document.getElementById(id);
 function node(tag,text="",className=""){const n=document.createElement(tag);n.textContent=text;n.className=className;return n;}
 function button(text,action){const b=node("button",text,"av-secondary-button min-h-11");b.type="button";b.addEventListener("click",async()=>{b.disabled=true;try{await action();}catch(error){alert(error.message||"Lesson action failed.");}finally{b.disabled=false;}});return b;}
-export async function renderSchoolLessonLibrary({lease,container,summary,isCurrent}){
+export async function renderSchoolLessonLibrary({lease,container,summary,isCurrent,deliveryTarget=null}){
  const filter=el("modalSyFilter"),selection=filter.value||"__all__";
  for(const id of ["modalOwnerControl","teacherLessonRecoveryPanel","lessonArchiveBtn"])if(el(id))el(id).hidden=true;
  el("savedPlanRecoveryLink")?.classList.add("hidden");
  el("savedPlanIdentity").textContent="Your school lesson library";
  el("savedPlanScope").textContent="Private school preparation · archived lessons remain recoverable.";
  const records=[];let cursor=null,expanded=null,queueActive=false;
+ const call=(action,fields)=>schoolPlanningCall(lease,action,fields);
+ async function openDelivery(target){
+  let resource;
+  try{resource=await call("get",{resourceId:target.resourceId});}catch(error){if(!target.lessonRevision)throw error;}
+  if(target.lessonRevision&&resource?.revision!==target.lessonRevision)resource=await call("get_revision",{resourceId:target.resourceId,revision:target.lessonRevision});
+  if(!isCurrent())return;
+  const plan=decodeSchoolLesson(resource,lease.schoolId),offeringId=plan.offering_id,revision=resource.contentRevision||resource.revision;
+  if(!offeringId||plan.class_context?.offeringId!==offeringId)throw Error("Attach this lesson to its assigned class and save before recording delivery.");
+  queueActive=true;filter.disabled=true;filter.onchange=null;
+  el("savedPlanScope").textContent="Record actual instruction for the saved class context. Private lesson preparation remains private.";
+  if(summary)summary.textContent="Instructional delivery";
+  const area=node("div","","space-y-3");container.replaceChildren(button("Back to lessons",async()=>{queueActive=false;await window.openLoadPlanModal();}),area);
+  mountDeliveryRecorder({host:area,call,isCurrent:()=>queueActive&&isCurrent()&&area.isConnected,offeringId,resourceId:target.resourceId,lessonRevision:revision,plan,uid:lease.uid,initialDate:target.date,initialTime:target.startTime,onOpenOriginal:async prior=>{try{await openDelivery(prior);}catch(e){alert(e.message);}}});
+ }
  function openSubmissions(){
   queueActive=true;filter.disabled=true;filter.onchange=null;
   el("savedPlanScope").textContent="My submitted revisions and review feedback.";
@@ -42,7 +57,7 @@ export async function renderSchoolLessonLibrary({lease,container,summary,isCurre
     actions.append(button("Open",async()=>{
      const resource=await schoolPlanningCall(lease,"get",{resourceId:record.resourceId});
      if(isCurrent())window.loadSpecificPlan(decodeSchoolLesson(resource,lease.schoolId));
-    }),button("Submit for review",async()=>{
+    }),button("Record delivery",async()=>openDelivery({resourceId:record.resourceId,lessonRevision:record.revision})),button("Submit for review",async()=>{
      const resource=await schoolPlanningCall(lease,"get",{resourceId:record.resourceId});
      if(!isCurrent()||queueActive||!card.isConnected)return;
      if(resource.revision!==record.revision)throw Error("This lesson changed. Refresh the saved-plan library before submitting.");
@@ -71,7 +86,7 @@ export async function renderSchoolLessonLibrary({lease,container,summary,isCurre
        if(!isCurrent())return;
        if(historical.status!=="active")throw Error("Restore the archived lesson first.");
        if(window.loadSpecificPlan(decodeSchoolLesson(historical,lease.schoolId)))window.markRestoredLessonDraft?.();
-      }));panel.append(row);
+      }),button("Record delivery",async()=>openDelivery({resourceId:record.resourceId,lessonRevision:entry.revision})));panel.append(row);
      }
      card.append(panel);
     }),button("Archive",async()=>{
@@ -86,5 +101,6 @@ export async function renderSchoolLessonLibrary({lease,container,summary,isCurre
  }
  filter.onchange=render;
  container.textContent="Loading private school lessons…";
+ if(deliveryTarget){try{await openDelivery(deliveryTarget);return;}catch(error){if(isCurrent())container.replaceChildren(node("p",error.message,"text-sm"),button("Back to lessons",async()=>window.openLoadPlanModal()));return;}}
  await next();
 }

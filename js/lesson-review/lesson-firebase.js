@@ -1,5 +1,5 @@
 import {planningStore,schoolPlanningLease,schoolPlanningCall,assertSchoolPlanningLease,canonicalLessonKey,schoolLessonEnvelope,decodeSchoolLesson,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-2";
-import {renderSchoolLessonLibrary} from "./school-lesson-library.mjs?v=20261207-2";
+import {renderSchoolLessonLibrary} from "./school-lesson-library.mjs?v=20261207-3";
 import {ownedDoc,ownedCollection,lessonStorage,workspaceUid,assertWorkspaceAccount,workspaceOnReady,requireStaffWorkspace} from "./workspace-session.mjs?v=1.3.0";
 import {captureLessonSettings} from "./lesson-settings.mjs?v=1.3.0";
 import {resolveReferenceLibrary,assertReferenceOwner,referenceFolders,referenceFolder,normalizeReferenceFolder,cacheReferenceFolders} from "./reference-library.mjs?v=1.3.4";
@@ -477,7 +477,12 @@ async function preparePlanOwners(viewerUid){
   return select.value||viewerUid;
 }
 window.changeLessonPlanOwner=()=>{const filter=document.getElementById("modalSyFilter");filter.replaceChildren(new Option("All school years",ALL_SCHOOL_YEARS));window.openLoadPlanModal();};
-window.openLoadPlanModal = async function () {
+window.openLessonDelivery=async()=>{
+ const saved=window.loadedPersonalPlan;
+ if(!saved?.schoolId||!saved.id||!saved.version){alert("Save this lesson to the private school library before recording delivery.");return;}
+ await window.openLoadPlanModal({resourceId:saved.id,lessonRevision:saved.version});
+};
+window.openLoadPlanModal = async function (deliveryTarget=null) {
   const serial=++savedPlanSerial;
   const modal = document.getElementById("loadPlanModal");
   if (!modal) return alert("Modal HTML is missing!");
@@ -504,9 +509,10 @@ window.openLoadPlanModal = async function () {
     if(store.mode==="school"){
       const lease=await schoolPlanningLease();
       if(serial!==savedPlanSerial)return;
-      await renderSchoolLessonLibrary({lease,container,summary,isCurrent:()=>serial===savedPlanSerial&&!modal.classList.contains("hidden")});
+      await renderSchoolLessonLibrary({lease,container,summary,deliveryTarget,isCurrent:()=>serial===savedPlanSerial&&!modal.classList.contains("hidden")});
       return;
     }
+    if(deliveryTarget)throw Error("Select the school lesson library to record instructional delivery.");
     document.getElementById("modalSyFilter").onchange=()=>window.openLoadPlanModal();
     const viewerUid=await requireStaffWorkspace(),ownerUid=await preparePlanOwners(viewerUid),foreign=ownerUid!==viewerUid;
     if(originalTeacherSignedIn(viewerUid))await recoverOwnLegacyLessons(viewerUid);
