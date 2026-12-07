@@ -31,6 +31,8 @@
 <button type="submit">Create fee</button>
 </form>
 </details>
+<p id="financeOperatorStatus" class="finance-help" hidden></p>
+<details class="finance-card" id="financeJournal"><summary>Daily posting journal</summary><p class="finance-help">School-wide records of posted collections and corrections, based on server posting time. This is a reconciliation aid, not proof of actual cash on hand or bank settlement. Page subtotals cover displayed entries only.</p><form id="financeJournalForm" class="finance-row"><label>Posting date<input id="financeJournalDate" type="date" required></label><button type="submit" class="finance-secondary">Load journal</button></form><p id="financeJournalZone" class="finance-help"></p><div id="financeJournalTotals" class="finance-list"></div><div id="financeJournalRows" class="finance-entries"></div><button id="financeJournalMore" type="button" class="finance-secondary" hidden>Load next page</button></details>
 <details class="finance-card" id="financeApprovals"><summary>Independent reversal approvals</summary><p class="finance-help">A different authorized reviewer must approve or reject a correction. The original posting officer and request author cannot decide it. No money is transferred.</p><button id="financeLoadQueue" type="button" class="finance-secondary">Load pending requests</button><div id="financeQueue" class="finance-entries"></div><button id="financeQueueMore" type="button" class="finance-secondary" hidden>Load more requests</button></details>
 <section id="financeAccount" class="finance-card" hidden aria-labelledby="financeStudent">
 <div class="finance-balance"><div><h2 id="financeStudent"></h2><p id="financeIdentity" class="finance-help"></p></div><div><p>Outstanding balance</p><strong id="financeBalance"></strong></div></div>
@@ -61,6 +63,6 @@
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance1"></script>
-<script type="module" src="js/school-admin/finance.mjs?v=20261207-2"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261207-3"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance1"></script>
 </body></html>
