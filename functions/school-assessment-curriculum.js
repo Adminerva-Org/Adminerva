@@ -60,8 +60,9 @@ async function handleAssessmentAlignment({db,request,FieldValue}){
  return db.runTransaction(async tx=>{
   const [school,member,taskDoc]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),taskId?tx.get(db.doc(prefix+"assessments/"+taskId)):Promise.resolve(null)]);
   requireReviewRole(school.data(),member.data(),ctx.schoolId,role);
-  const task=taskDoc?.data(),offeringId=taskId?id(task?.offeringId):id(input.offeringId);
+  const task=taskDoc?.data();
   if(taskId&&(!task||task.schoolId!==ctx.schoolId||task.status!=="deployed"||task.lifecycle==="cancelled"||!["studio","github","text","link"].includes(task.submissionSource)))deny("not-found","School assessment unavailable.");
+  const offeringId=taskId?id(task.offeringId):id(input.offeringId);
   const offering=await tx.get(db.doc(prefix+"course_offerings/"+offeringId)),o=offering.data();
   if(!active(offering,ctx.schoolId)||task&&["yearId","termId","subjectId","sectionId"].some(k=>task[k]!==o[k]))deny("failed-precondition","Assessment class context is unavailable.");
   const scope={programId:id(o.programId),subjectId:id(o.subjectId),yearId:id(o.yearId),termId:id(o.termId)};
@@ -95,7 +96,7 @@ async function handleAssessmentAlignment({db,request,FieldValue}){
   const stale=Boolean(prior&&prior.rubricFingerprint!==fingerprint);
   if(action==="get_assessment_alignment"){
    const requested=input.version??prior?.version??publishedVersion,p=requested?await publication(requested):null;
-   return {taskId,offeringId,title:task.title,rubric,blueprintRevision:task.blueprintRevision||null,rubricFingerprint:fingerprint,publishedVersion,publication:p?{mapId,version:p.version,content:p.content}:null,alignment:prior?view(doc):null,stale,canEdit:mode==="teacher"&&task.lifecycle!=="archived"};
+   return {taskId,offeringId,title:task.title,rubric,blueprintRevision:task.blueprintRevision||null,rubricFingerprint:fingerprint,publishedVersion,publication:p?{mapId,version:p.version,content:p.content}:null,alignment:prior?view(doc):null,stale,assessmentPublished:task.published===true,canEdit:mode==="teacher"&&task.lifecycle!=="archived"};
   }
   if(action==="assessment_alignment_history"){
    const history=await tx.get(ref.collection("revisions").limit(101));

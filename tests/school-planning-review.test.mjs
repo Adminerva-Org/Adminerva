@@ -157,3 +157,23 @@ test("pacing distinguishes due today, past target missing evidence, and later re
  report=pacingReport(publication,[{...row,planned:undefined}],opts);
  assert.equal(report.counts.unlinkedInterruptions,1);assert.equal(report.counts.unreportedFollowUps,0);
 });
+
+const {rubricOf,rubricIdentity,canonicalMappings,summarizeEvidence}=require("../functions/school-assessment-curriculum.js");
+test("criterion mappings pin exact published competency occurrences and frozen rubric identity",()=>{
+ const task={blueprintId:"b",blueprintRevision:1,title:"Assessment",rubric:[{name:"Correctness",points:5},{name:"Style",points:5}]};
+ const publication={mapId:"map",version:2,content:{title:"Math",source:"School guide",units:[{unitId:"unit",week:1,title:"Unit",competencies:[{code:"M1",description:"Official"}]}]}};
+ const mapping={criterionIndex:0,unitId:"unit",code:"M1",description:"Forged"};
+ assert.equal(canonicalMappings([mapping],publication,rubricOf(task))[0].description,"Official");
+ assert.throws(()=>canonicalMappings([mapping,mapping],publication,rubricOf(task)),{code:"invalid-argument"});
+ assert.throws(()=>canonicalMappings([{...mapping,code:"wrong"}],publication,rubricOf(task)),{code:"invalid-argument"});
+ assert.equal(rubricIdentity(task),rubricIdentity({...task,revision:4,published:true,lifecycle:"closed"}));
+ assert.notEqual(rubricIdentity(task),rubricIdentity({...task,rubric:[{name:"Changed",points:5},task.rubric[1]]}));
+});
+test("competency evidence uses only published unambiguous rubric results without multiplying criterion scores",()=>{
+ const task={offeringId:"class",submissionSource:"studio",rubric:[{name:"Correctness",points:5},{name:"Design",points:3},{name:"General",points:2}]};
+ const grade={schoolId:"s",taskId:"t",offeringId:"class",status:"published",personId:"p",studentUid:"u",gradeSchema:"rubric_v1",evidenceType:"studio",submissionId:"sub",submissionVersion:1,submissionDigest:"digest",revision:2,pending:0,criteria:[{name:"Correctness",maximum:5,awardedPoints:4,pendingPoints:0},{name:"Design",maximum:3,awardedPoints:2,pendingPoints:0},{name:"General",maximum:2,awardedPoints:2,pendingPoints:0}],awarded:8,total:10};
+ const alignment={mappings:[{criterionIndex:0,unitId:"unit",code:"M1",description:"Official"},{criterionIndex:1,unitId:"unit",code:"M1",description:"Official"}]};
+ const grades=[grade,{...grade,personId:"draft",status:"draft"},{...grade,personId:"scalar",gradeSchema:"legacy_scalar_v1"},{...grade,personId:"converted",legacyScalarConvertedAt:1},{...grade,personId:"dup"},{...grade,personId:"dup",studentUid:"replacement"},{...grade,personId:"bad",total:100},{...grade,personId:"other",schoolId:"other"}];
+ const result=summarizeEvidence({grades,task,taskId:"t",schoolId:"s",alignment});
+ assert.equal(result.eligibleRows,1);assert.equal(result.excludedRows,5);assert.equal(result.unpublishedRows,1);assert.equal(result.competencies[0].awarded,6);assert.equal(result.competencies[0].possible,8);
+});
