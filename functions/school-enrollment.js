@@ -247,6 +247,9 @@ function validateEffectivePlacementDates({records,entries,startDate,endDate,toda
 
 // Consume only a current, whole-period attestation. A missing or stale
 // attestation is unknown, never equivalent to not enrolled on the date.
+function sameEffectiveIntervals(a,b){
+  return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((row,i)=>row?.firstDate===b[i]?.firstDate&&row?.lastDate===b[i]?.lastDate);
+}
 function resolveEffectivePlacementOnDate(review,date,registrationId){
   const unresolved={state:"review_required",reviewId:null};
   if(!review?.current||!validPlacementDate(date)||date<review.startDate||date>review.endDate||date>review.today)return unresolved;
@@ -1109,14 +1112,14 @@ function createSchoolEnrollmentService({db}){
       let current=false;
       if(sameReview&&records.every(row=>row.prior?.reviewId===sameReview&&row.prior.lifecycleRevision===row.revision&&
          row.prior.startDate===startDate&&row.prior.endDate===endDate&&row.prior.yearStartDate===yearStartDate&&row.prior.yearEndDate===yearEndDate&&
-         row.prior.registrationCount===records.length)){
+         row.prior.registrationCount===records.length&&row.prior.timezone===timezone)){
         try{
           validateEffectivePlacementDates({records,entries:records.map(row=>({registrationId:row.registrationId,intervals:row.prior.intervals})),startDate,endDate,today});
           const receipt=await read(db.doc(root+"directory_audit/"+checkId(sameReview,"Date review ID",128))),audit=receipt.data()||{};
-          current=receipt.exists&&audit.schoolId===ctx.schoolId&&audit.personId===personId&&audit.yearId===yearId&&audit.termId===termId&&audit.action==="placement_effective_dates_attested"&&Array.isArray(audit.changes)&&audit.changes.length===records.length&&records.every(row=>audit.changes.some(change=>change.registrationId===row.registrationId&&change.lifecycleRevision===row.revision&&JSON.stringify(change.intervals)===JSON.stringify(row.prior.intervals))&&row.prior.attestedByUid===audit.actorUid&&row.prior.evidenceReference===audit.evidenceReference&&row.prior.reason===audit.reason);
+          current=receipt.exists&&audit.schoolId===ctx.schoolId&&audit.personId===personId&&audit.yearId===yearId&&audit.termId===termId&&audit.action==="placement_effective_dates_attested"&&audit.timezone===timezone&&audit.startDate===startDate&&audit.endDate===endDate&&audit.yearStartDate===yearStartDate&&audit.yearEndDate===yearEndDate&&Array.isArray(audit.changes)&&audit.changes.length===records.length&&records.every(row=>audit.changes.some(change=>change.registrationId===row.registrationId&&change.lifecycleRevision===row.revision&&sameEffectiveIntervals(change.intervals,row.prior.intervals))&&row.prior.attestedByUid===audit.actorUid&&row.prior.evidenceReference===audit.evidenceReference&&row.prior.reason===audit.reason);
         }catch{/* A stale or malformed review must not appear verified. */}
       }
-      return {schoolId:ctx.schoolId,personId,yearId,termId,startDate,endDate,yearStartDate:yearStartDate,yearEndDate:yearEndDate,today,token,
+      return {schoolId:ctx.schoolId,personId,yearId,termId,startDate,endDate,yearStartDate:yearStartDate,yearEndDate:yearEndDate,today,timezone,token,
         current,records};
     }
 
@@ -1141,13 +1144,13 @@ function createSchoolEnrollmentService({db}){
         const changes=dates.map(row=>{
           const record=byId.get(row.registrationId);
           const evidence={reviewId:auditRef.id,lifecycleRevision:record.revision,registrationCount:dates.length,
-            startDate:review.startDate,endDate:review.endDate,yearStartDate:review.yearStartDate,yearEndDate:review.yearEndDate,
+            startDate:review.startDate,endDate:review.endDate,yearStartDate:review.yearStartDate,yearEndDate:review.yearEndDate,timezone:review.timezone,
             intervals:row.intervals,evidenceReference,reason,attestedByUid:ctx.uid,attestedAt:now};
           tx.update(db.doc(root+"student_registrations/"+row.registrationId),{effectiveDateReview:evidence});
           return {registrationId:row.registrationId,lifecycleRevision:record.revision,intervals:row.intervals};
         });
         tx.create(auditRef,{schoolId:ctx.schoolId,personId,actorUid:ctx.uid,action:"placement_effective_dates_attested",
-          yearId,termId,evidenceReference,reason,previousReviews:prior,changes,createdAt:now});
+          yearId,termId,startDate:review.startDate,endDate:review.endDate,yearStartDate:review.yearStartDate,yearEndDate:review.yearEndDate,timezone:review.timezone,evidenceReference,reason,previousReviews:prior,changes,createdAt:now});
         result={schoolId:ctx.schoolId,personId,yearId,termId,reviewId:auditRef.id,registrationCount:dates.length};
       });
       return result;
