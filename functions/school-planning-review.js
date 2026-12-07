@@ -112,11 +112,13 @@ async function handlePlanningReview({db,request,FieldValue}){
    const data=resource.data(),course=offering.data();
    validateSubmission(data,course,assignments.exists?[assignments.data()]:[],ctx,offeringId,revision);
    validateLessonContext(data,course,ctx,offeringId);
-   const curriculumAlignment=await verifyLessonAlignment({db,tx,ctx,content:data.content});
+   const verifiedAlignment=await verifyLessonAlignment({db,tx,ctx,content:data.content});
+   const curriculumAlignment=verifiedAlignment?{mapId:verifiedAlignment.mapId,version:verifiedAlignment.version,selections:verifiedAlignment.selections.map(({unitId,code})=>({unitId,code}))}:null;
+   const frozenContent=verifiedAlignment?{...data.content,plan:{...data.content.plan,curriculum_alignment:verifiedAlignment}}:data.content;
    const now=FieldValue.serverTimestamp();
    tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,ownerName:String(member.displayName||ctx.uid).slice(0,180),resourceId,revision,offeringId,
     subjectId:course.subjectId,yearId:course.yearId,termId:course.termId,sectionId:course.sectionId||null,reviewScopeKey:scopeKey(course),
-    title:data.title,curriculumAlignment,lessonSummary:{subject:String(data.content.plan.subject_title||"").slice(0,180),year:String(data.content.plan.school_year||"").slice(0,80),term:String(data.content.plan.academic_term||"").slice(0,120),week:String(data.content.plan.course_week||"").slice(0,80)},content:data.content,status:"submitted",submittedAt:now});
+    title:data.title,curriculumAlignment,lessonSummary:{subject:String(data.content.plan.subject_title||"").slice(0,180),year:String(data.content.plan.school_year||"").slice(0,80),term:String(data.content.plan.academic_term||"").slice(0,120),week:String(data.content.plan.course_week||"").slice(0,80)},content:frozenContent,status:"submitted",submittedAt:now});
    tx.create(audit.doc(),{schoolId:ctx.schoolId,resourceId,reviewId:id,revision,
     actorUid:ctx.uid,action:"lesson_review_submitted",createdAt:now});
    return {reviewId:id,status:"submitted",alreadySubmitted:false};
