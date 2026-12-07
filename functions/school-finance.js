@@ -2,7 +2,7 @@
 // School-scoped student receivables subledger. No card data, payment initiation,
 // general ledger, official tax receipt or automatic enrollment side effect.
 const {createHash}=require("node:crypto");
-const {FieldValue,FieldPath}=require("firebase-admin/firestore");
+const {FieldValue,FieldPath,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const CURRENCY="PHP", MAX_AMOUNT=1000000000, MAX_BALANCE=1000000000000;
 function deny(code,message){throw new TenantAccessError(code,message);}
@@ -24,6 +24,17 @@ function verifyEntry(doc,schoolId,accountId,personId,yearId){
  const row=doc.data();if(row.schoolId!==schoolId||row.accountId!==accountId||row.personId!==personId||row.yearId!==yearId||row.currency!==CURRENCY||!Number.isSafeInteger(row.sequence)||row.sequence<1||!Number.isSafeInteger(row.deltaMinor)||!row.deltaMinor||Math.abs(row.deltaMinor)!==row.amountMinor||row.amountMinor>MAX_AMOUNT||!Number.isSafeInteger(row.balanceMinor)||row.balanceMinor<0||row.balanceMinor>MAX_BALANCE||!["post_charge","record_payment","reverse_entry"].includes(row.type)||(row.type==="post_charge"&&row.deltaMinor<0)||(row.type==="record_payment"&&row.deltaMinor>0))deny("data-loss","Ledger entry integrity requires review.");return row;
 }
 function presentEntry(doc){const row=doc.data();return {entryId:doc.id,sequence:row.sequence,type:row.type,description:row.description,amountMinor:row.amountMinor,deltaMinor:row.deltaMinor,balanceMinor:row.balanceMinor,reference:row.reference||null,method:row.method||null,reversesEntryId:row.reversesEntryId||null,createdAt:row.createdAt?.toMillis?.()||null};}
+function checkedDate(value){if(typeof value!=="string"||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value))deny("invalid-argument","Select a posting date in YYYY-MM-DD format.");const date=new Date(value+"T00:00:00.000Z");if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==value)deny("invalid-argument","Posting date is invalid.");return value;}
+function localDate(timeZone,now=new Date()){try{const parts=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}catch{deny("failed-precondition","Configure a valid school timezone before reviewing collections.");}}
+function dayBounds(value,timeZone){
+ const day=checkedDate(value),midnight=Date.parse(day+"T00:00:00Z"),next=new Date(midnight+86400000).toISOString().slice(0,10);
+ // Find the first instant of each local day, including 23/25-hour DST days.
+ const boundary=(target,center)=>{let lo=center-36*3600000,hi=center+36*3600000;while(lo<hi){const mid=Math.floor((lo+hi)/2);if(localDate(timeZone,new Date(mid))<target)lo=mid+1;else hi=mid;}return lo;};
+ const start=boundary(day,midnight),end=boundary(next,midnight+86400000);
+ if(localDate(timeZone,new Date(start))!==day||end<=start)deny("failed-precondition","This local posting date is not supported in the selected timezone.");
+ return {start,end};
+}
+function journalTotals(rows){const totals={chargesMinor:0,paymentsMinor:0,chargeCorrectionsMinor:0,paymentCorrectionsMinor:0,methods:{}};for(const row of rows){if(row.type==="post_charge")totals.chargesMinor+=row.amountMinor;else if(row.type==="record_payment"){totals.paymentsMinor+=row.amountMinor;totals.methods[row.method]=(totals.methods[row.method]||0)+row.amountMinor;}else if(row.originalType==="post_charge")totals.chargeCorrectionsMinor+=row.amountMinor;else if(row.originalType==="record_payment")totals.paymentCorrectionsMinor+=row.amountMinor;else deny("data-loss","Journal reversal classification is inconsistent.");}return totals;}
 function createSchoolFinanceService({db}){
  return async request=>{
   const input=request.data||{},ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["school_admin"]});
@@ -38,9 +49,10 @@ function createSchoolFinanceService({db}){
    return {personId:doc.id,name:doc.data().displayName||"Student",studentNumber:doc.data().studentNumber||"",status:doc.data().status||"unknown"};
   }
   function checkedYear(doc,active=false){if(!scoped(doc,schoolId)||(active&&doc.data().status!=="active"))deny("failed-precondition","Select a valid "+(active?"active ":"")+"academic year.");return {yearId:doc.id,name:doc.data().name||doc.id,status:doc.data().status};}
+  async function schoolTimezone(tx){const profile=await tx.get(ref("configuration/profile"));if(!scoped(profile,schoolId)||typeof profile.data().timezone!=="string"||!profile.data().timezone) return null;localDate(profile.data().timezone);return profile.data().timezone;}
   if(input.action==="setup")return atomic(async tx=>{
-   const years=await tx.get(col("academic_years").limit(101));if(years.size>100)deny("resource-exhausted","Academic year list exceeds the supported limit.");
-   return {schoolId,currency:CURRENCY,years:years.docs.filter(d=>scoped(d,schoolId)).map(d=>checkedYear(d))};
+   const timezone=await schoolTimezone(tx),years=await tx.get(col("academic_years").limit(101));if(years.size>100)deny("resource-exhausted","Academic year list exceeds the supported limit.");
+   return {schoolId,currency:CURRENCY,timezone,postingDate:timezone?localDate(timezone):null,years:years.docs.filter(d=>scoped(d,schoolId)).map(d=>checkedYear(d))};
   });
   if(input.action==="find_student")return atomic(async tx=>{
    const number=str(input.studentNumber,"Student number",80),snapshot=await tx.get(col("people").where("studentNumber","==",number).limit(11));
@@ -48,6 +60,27 @@ function createSchoolFinanceService({db}){
    const matches=snapshot.docs.filter(d=>scoped(d,schoolId)&&d.data().kind==="student"&&!d.data().mergedIntoPersonId);
    if(matches.length>1)deny("failed-precondition","Student number is ambiguous. Resolve it with the Registrar.");
    return {schoolId,student:matches.length?checkedPerson(matches[0]):null};
+  });
+  if(input.action==="daily_journal")return atomic(async tx=>{
+   const timezone=await schoolTimezone(tx);if(!timezone)deny("failed-precondition","Set the school's official timezone before reviewing daily collections.");
+   const day=checkedDate(input.date);if(day>localDate(timezone))deny("invalid-argument","Posting date cannot be in the future.");
+   const {start,end}=dayBounds(day,timezone);
+   let q=col("finance_transaction_journal").where("postedAt",">=",Timestamp.fromMillis(start)).where("postedAt","<",Timestamp.fromMillis(end)).orderBy("postedAt").orderBy(FieldPath.documentId());
+   if(input.cursor!==undefined){const cur=input.cursor;if(!cur||typeof cur.id!=="string"||!/^([a-f0-9]{64})$/.test(cur.id)||!Number.isSafeInteger(cur.seconds)||!Number.isInteger(cur.nanoseconds)||cur.nanoseconds<0||cur.nanoseconds>=1000000000)deny("invalid-argument","Invalid journal cursor.");const stamp=new Timestamp(cur.seconds,cur.nanoseconds);if(stamp.toMillis()<start||stamp.toMillis()>=end)deny("invalid-argument","Journal cursor is outside this date.");q=q.startAfter(stamp,cur.id);}
+   const snapshot=await tx.get(q.limit(51)),pointers=snapshot.docs.slice(0,50),rows=[];
+   for(const pointer of pointers){
+    const j=pointer.data();if(!scoped(pointer,schoolId)||j.accountId!==key(j.personId,j.yearId)||pointer.id!==key(j.accountId,j.entryId))deny("data-loss","Journal pointer ownership mismatch.");
+    const account=ref("finance_student_accounts/"+j.accountId),entry=await tx.get(account.collection("entries").doc(operation(j.entryId)));
+    if(!entry.exists)deny("data-loss","A journal transaction is missing.");
+    const e=verifyEntry(entry,schoolId,j.accountId,j.personId,j.yearId);
+    if(!e.createdAt?.isEqual?.(j.postedAt)||e.type!==j.type)deny("data-loss","Journal timestamp or transaction type mismatch.");
+    let originalType=null;
+    if(e.type==="reverse_entry"){const original=await tx.get(account.collection("entries").doc(operation(e.reversesEntryId)));if(!original.exists)deny("data-loss","Original reversal transaction is missing.");const originalRow=verifyEntry(original,schoolId,j.accountId,j.personId,j.yearId);if(originalRow.deltaMinor!==-e.deltaMinor||!["post_charge","record_payment"].includes(originalRow.type))deny("data-loss","Journal reversal does not match original transaction.");originalType=originalRow.type;}
+    if(e.type==="record_payment"&&!["cash","bank_transfer","ewallet","cheque_cleared","other_verified"].includes(e.method))deny("data-loss","Journal payment method is invalid.");
+    rows.push({...presentEntry(entry),personId:j.personId,yearId:j.yearId,originalType,actorUid:e.actorUid});
+   }
+   const last=pointers[pointers.length-1],stamp=last?.data().postedAt;
+   return {schoolId,date:day,timezone,rows,pageTotals:journalTotals(rows),nextCursor:snapshot.size>50?{id:last.id,seconds:stamp.seconds,nanoseconds:stamp.nanoseconds}:null,completePageOnly:true};
   });
   if(input.action==="list_reversal_requests")return atomic(async tx=>{
    let q=col("finance_reversal_requests").where("status","==","pending").orderBy(FieldPath.documentId());
@@ -166,10 +199,12 @@ function createSchoolFinanceService({db}){
    const now=FieldValue.serverTimestamp();
    tx.create(entryRef,{schoolId,accountId,personId,yearId,currency:CURRENCY,sequence:revision,type,description,amountMinor:Math.abs(delta),deltaMinor:delta,balanceMinor,fingerprint,...extra,actorUid:ctx.uid,createdAt:now});
    tx.create(claimRef,{schoolId,accountId,personId,yearId,entryId:requestId,type,createdAt:now});
+   // School-wide ordered pointer, not another financial balance or duplicate money record.
+   tx.create(ref("finance_transaction_journal/"+key(accountId,requestId)),{schoolId,accountId,personId,yearId,entryId:requestId,type,postedAt:now});
    if(approvalRef)tx.update(approvalRef,{status:"approved",reviewedByUid:ctx.uid,reviewedAt:now,reversalEntryId:requestId,approvedRevision:revision});
    tx.set(accountRef,{schoolId,personId,yearId,currency:CURRENCY,balanceMinor,revision,updatedAt:now},{merge:true});
    return {schoolId,personId,yearId,entryId:requestId,balanceMinor,revision,replayed:false};
   });
  };
 }
-module.exports={createSchoolFinanceService,amount,nextBalance,accountState,authority,operation};
+module.exports={createSchoolFinanceService,amount,nextBalance,accountState,authority,operation,dayBounds,journalTotals};
