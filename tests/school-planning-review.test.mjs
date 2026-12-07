@@ -78,10 +78,12 @@ test("curriculum identity shares a map across sections but distinguishes program
  assert.equal(mapKey({...scope,sectionId:"a"}),mapKey({...scope,sectionId:"b"}));
  for(const patch of [{programId:"other"},{gradeLevel:"Grade 12"},{subjectId:"science"},{yearId:"other"},{termId:"other"}])assert.notEqual(mapKey(scope),mapKey({...scope,...patch}));
 });
-test("official curriculum requires sourced, uniquely coded competencies and valid pacing",()=>{
+test("official curriculum requires sourced, consistently coded competencies and valid pacing",()=>{
  const content={title:"Math",source:"School-approved guide",units:[{unitId:"unit-a",week:2,title:"Algebra",competencies:[{code:"M1",description:"Solve equations"}]}]};
  assert.deepEqual(validateMap(content,{publish:true}).units[0].competencies,content.units[0].competencies);
  for(const invalid of [{...content,source:""},{...content,units:[]},{...content,units:[{...content.units[0],week:0}]},{...content,units:[{...content.units[0],competencies:[]}]},{...content,units:[{...content.units[0],competencies:[...content.units[0].competencies,{code:"m1",description:"Duplicate"}]}]}])
   assert.throws(()=>validateMap(invalid,{publish:true}),{code:"invalid-argument"});
  assert.doesNotThrow(()=>validateMap({title:"Draft",source:"",units:[]}));
+ assert.doesNotThrow(()=>validateMap({...content,units:[content.units[0],{...content.units[0],unitId:"unit-b",week:3}]},{publish:true}));
+ assert.throws(()=>validateMap({...content,units:[content.units[0],{...content.units[0],unitId:"unit-b",week:3,competencies:[{code:"M1",description:"Conflicting definition"}]}]},{publish:true}),{code:"invalid-argument"});
 });
