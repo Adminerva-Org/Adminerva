@@ -14,7 +14,6 @@ export function alignmentPrompt(){
 export function mountAlignmentEditor({host,model,api,current}){
  const panel=n("section","","rounded-lg border p-3 space-y-3"),status=n("p","","text-sm"),list=n("div","","space-y-2");
  status.setAttribute("role","status");
- const previous=window.currentCurriculumAlignment;
  panel.append(n("h4","Planned competency alignment","font-bold"),n("p","Select what this lesson intends to teach. This does not record actual delivery or student mastery.","text-sm"),status,list);
  host.append(panel);
  let version=model.published,chosen=new Set(),run=0,weekFilter=null;
@@ -48,7 +47,10 @@ export function mountAlignmentEditor({host,model,api,current}){
   list.append(button("Use selected competencies",()=>{
    if(!chosen.size){status.textContent="Select at least one competency, or remove the alignment.";return;}
    const selections=version.content.units.flatMap(u=>u.competencies.filter(c=>chosen.has(key(u.unitId,c.code))).map(c=>({unitId:u.unitId,code:c.code,description:c.description,week:u.week,unitTitle:u.title})));
+   if(window.loadedPersonalPlan&&!window.loadedPersonalPlan.schoolId&&!window.plannerCanonicalRequested&&!confirm("Linking official curriculum will save this preparation to the private school lesson library. The old personal plan stays unchanged. Continue?"))return;
+   window.plannerCanonicalRequested=true;window.plannerDraftSchoolId=model.schoolId;
    commit({mapId:model.mapId,version:version.version,schoolId:model.schoolId,offeringId:window.currentPlannerOfferingId,title:version.content.title,source:version.content.source,selections});
+   document.dispatchEvent(new Event("adminerva:lesson-storage-changed"));
   }));
  }
  const clear=button("Remove alignment",()=>{if(window.currentCurriculumAlignment&&!confirm("Remove the competency link from the editable lesson? Previously submitted revisions are unchanged."))return;chosen.clear();commit(null);render();});
