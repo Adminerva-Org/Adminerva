@@ -97,7 +97,7 @@ function renderAttendanceSummary(){
  for(const row of attendanceRows.values())counts[row.status in counts?row.status:"unmarked"]++;
  if(dayType==="instruction"){
   for(const [key,label] of [["absent","Absent"],["late","Tardy"],["excused","Excused"]])host.append(make("span","rounded border bg-slate-50 px-2 py-1",label+" "+counts[key]));
-  host.append(make("span","rounded border px-2 py-1", "Present on save "+(counts.present+counts.unmarked)));
+  host.append(make("span","rounded border px-2 py-1", (attendanceRevision&&!editing?"Present ":expectedDraftRevision!==undefined?"Draft present ":"Present on save ")+(attendanceRevision&&!editing?counts.present:counts.present+counts.unmarked)));
  }else host.append(make("span","rounded border bg-slate-100 px-2 py-1",dayType==="holiday"?"Holiday · no attendance":"Suspension · no attendance"));
  el("advisoryAttendanceProgress").textContent=loadedAttendance.date+" · "+(attendanceDirty?"Unsaved changes":attendanceRevision?"Saved revision "+attendanceRevision:expectedDraftRevision!==undefined?"Student draft · awaiting confirmation":"Not recorded")+(loadedAttendance.readOnly?" · Read only":"");
 }
@@ -300,9 +300,11 @@ async function openReports(){
  try{
   const result=await scopedAttendance("section_report_periods",{sectionId:current.sectionId,yearId:current.yearId});verifyReport(result);
   for(const period of result.periods||[])select.add(new Option(period.name+" · "+period.startDate+" to "+period.endDate,period.id));
-  el("advisoryReportStatus").textContent=select.options.length?"Choose an academic period, then load the saved records.":"No academic periods with complete dates. Ask School Administration to configure academic dates.";
+  const active=(result.periods||[]).filter(p=>p.id!=="year"&&p.startDate<=result.today&&p.endDate>=result.today).sort((a,b)=>b.startDate.localeCompare(a.startDate));if(active.length)select.value=active[0].id;
+  el("advisoryReportStatus").textContent=select.options.length?"Loading selected period…":"No academic periods with complete dates. Ask School Administration to configure academic dates.";
  }catch(error){el("advisoryReportStatus").textContent=error?.message||"Academic periods could not load.";}
  finally{reportControls(false);el("advisoryReportLoad").disabled=!select.options.length;}
+ if(select.options.length&&dialog.open)await loadPeriodReport();
 }
 function reportTable(headers,rows){
  const table=make("table","min-w-full text-sm border-collapse"),head=make("thead"),header=make("tr");
@@ -376,7 +378,7 @@ function renderAttendanceRows(){
   const button=make("button","block w-full min-h-[44px] px-1 font-bold disabled:opacity-50",date.slice(-2)+" "+new Date(date+"T00:00:00Z").toLocaleDateString("en",{weekday:"short",timeZone:"UTC"}).slice(0,2));
   button.type="button";button.dataset.locked=String(!available.has(date));button.disabled=busy||!available.has(date);
   button.setAttribute("aria-label",date+(saved?" saved":" not recorded")+(type&&type!=="instruction"?" "+type:""));button.setAttribute("aria-pressed",String(active));bindTap(button,()=>void chooseDate(date));
-  th.append(button,make("span","block pb-1 text-[10px] font-normal",conflict?"!":type==="holiday"?"H":type==="suspension"?"S":active&&attendanceDirty?"Draft":saved?"Saved":monthData.specialDays?.includes(date)?"School":monthData.expectations?.[date]==="not_expected"?"Off":available.has(date)?"·":"—"));tr.append(th);
+  th.append(button,make("span","block pb-1 text-[10px] font-normal",conflict?"!":type==="holiday"?"H":type==="suspension"?"S":active&&(attendanceDirty||expectedDraftRevision!==undefined)?"Draft":saved?"Saved":monthData.specialDays?.includes(date)?"School":monthData.expectations?.[date]==="not_expected"?"Off":available.has(date)?"·":"—"));tr.append(th);
  }
  if(!dailyView)for(const label of ["P","A","T","E","?"])tr.append(make("th",headerClass+" bg-slate-100",label));
  head.append(tr);table.append(head);
@@ -391,7 +393,7 @@ function renderAttendanceRows(){
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
    const editable=editing&&active&&entry&&!loadedAttendance.readOnly&&type==="instruction"&&date<=schoolToday;
-   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":!saved&&monthData.expectations?.[date]==="not_expected"&&!(active&&editing)?"—":active&&!attendanceRevision&&!editing&&expectedDraftRevision===undefined?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
+   const value=monthData.calendar?.[date]&&saved?.dayType==="instruction"?"!":!available.has(date)||type==="holiday"||type==="suspension"?"—":!saved&&monthData.expectations?.[date]==="not_expected"&&!(active&&(editing||expectedDraftRevision!==undefined))?"—":active&&!attendanceRevision&&!editing&&expectedDraftRevision===undefined?"·":entry?({present:"",absent:"A",late:"T",excused:"E",unmarked:active&&!attendanceRevision?(date<=schoolToday&&!loadedAttendance.readOnly?"":"·"):"?"}[entry.status]??"?"):saved?"—":"·";
    const tone={A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800",H:"bg-slate-100 text-slate-600",S:"bg-slate-100 text-slate-600"}[value]||"";
    const td=make("td","border-b border-r text-center "+(active?" bg-amber-50":""));
    if(editable){
@@ -478,8 +480,9 @@ async function saveAttendance(){
   attendanceRows=new Map(students.map(row=>[row.personId,{status:row.status,note:row.note}]));
   monthData.days=monthData.days.filter(d=>d.date!==date);monthData.days.push({date,revision:attendanceRevision,dayType,students});
   renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent="Saved "+date+" · revision "+attendanceRevision+".";
- }catch(error){loadedAttendance.readOnly=true;renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent=(error?.message||"Save could not be confirmed.")+" Reload before retrying; local edits remain visible.";}
+ }catch(error){const code=String(error?.code||"").split("/").pop(),retryable=["unavailable","deadline-exceeded","internal","unknown","cancelled"].includes(code)||!code;loadedAttendance.readOnly=!retryable;renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent=retryable?"Save could not be confirmed. Your marks remain here; retry Save or reload if a newer revision exists.":(error?.message||"Save could not be confirmed.")+" Reload before retrying; local edits remain visible.";}
 }
+function filterOfficers(){const query=el("advisoryOfficerSearch").value.trim().toLocaleLowerCase();for(const row of el("advisoryOfficerRows").children)row.hidden=Boolean(query&&!row.dataset.officerName?.includes(query));}
 async function loadOfficers(){
  if(officerBusy||!current||!el("advisoryOfficerDialog").open)return;
  const scope={sectionId:current.sectionId,yearId:current.yearId},host=el("advisoryOfficerRows");
@@ -489,8 +492,8 @@ async function loadOfficers(){
   if(result.sectionId!==scope.sectionId||result.yearId!==scope.yearId||!Array.isArray(result.students))throw Error("Officer scope changed.");
   const url=new URL("student-attendance-officer.html",location.href);url.searchParams.set("schoolId",picker.scope.current.schoolId);
   el("advisoryOfficerLink").href=url.href;
-  for(const student of result.students){
-   const row=make("label","flex items-center justify-between gap-3 py-2 min-h-[44px] text-sm");row.append(make("span","min-w-0 break-words",student.name));
+  for(const student of [...result.students].sort((a,b)=>Number(b.enabled)-Number(a.enabled)||a.name.localeCompare(b.name))){
+   const row=make("label","flex items-center justify-between gap-3 py-2 min-h-[44px] text-sm");row.dataset.officerName=student.name.toLocaleLowerCase();row.append(make("span","min-w-0 break-words",student.name));
    const box=make("input","!w-5 !h-5");box.type="checkbox";box.checked=student.enabled;
    box.addEventListener("change",async()=>{
     if(officerBusy)return;officerBusy=true;
@@ -501,7 +504,7 @@ async function loadOfficers(){
    });
    row.append(box);host.append(row);
   }
-  el("advisoryOfficerStatus").textContent=result.students.length?"Enable attendance draft access for selected students.":"No eligible linked learners.";
+  el("advisoryOfficerStatus").textContent=result.students.length?"Select learners once. Permissions save immediately.":"No eligible linked learners.";filterOfficers();
  }catch(error){el("advisoryOfficerStatus").textContent=error?.message||"Officer permissions unavailable.";}
  finally{officerBusy=false;}
 }
@@ -605,7 +608,8 @@ el("advisoryMonthlyView").addEventListener("click",()=>{dailyView=false;renderAt
 el("advisoryDailyView").addEventListener("click",()=>{dailyView=true;renderAttendanceRows();el("advisoryAttendanceGrid").scrollLeft=0;setBusy(false);});
 el("advisoryDaySettings").addEventListener("click",()=>el("advisoryDayDialog").showModal());
 el("advisoryDayClose").addEventListener("click",()=>el("advisoryDayDialog").close());
-el("advisoryOfficers").addEventListener("click",()=>{el("advisoryOfficerDialog").showModal();void loadOfficers();});
+el("advisoryOfficers").addEventListener("click",()=>{el("advisoryOfficerSearch").value="";el("advisoryOfficerDialog").showModal();void loadOfficers();});
+el("advisoryOfficerSearch").addEventListener("input",filterOfficers);
 el("advisoryOfficerClose").addEventListener("click",()=>{if(!officerBusy)el("advisoryOfficerDialog").close();});
 el("advisoryOfficerDialog").addEventListener("cancel",event=>{if(officerBusy)event.preventDefault();});
 el("advisoryDraftFilter").addEventListener("click",()=>{exceptionsOnly=!exceptionsOnly;renderAttendanceRows();setBusy(false);});
@@ -621,7 +625,7 @@ el("advisoryReports").addEventListener("click",()=>{el("advisoryExportDialog").c
 el("advisoryReportClose").addEventListener("click",()=>{if(!reportBusy)el("advisoryReportDialog").close();});
 el("advisoryReportDialog").addEventListener("cancel",event=>{if(reportBusy)event.preventDefault();});
 el("advisoryReportDialog").addEventListener("close",clearReport);
-el("advisoryReportPeriod").addEventListener("change",()=>{clearReport();el("advisoryReportStatus").textContent="Load the selected academic period.";});
+el("advisoryReportPeriod").addEventListener("change",()=>void loadPeriodReport());
 el("advisoryReportLoad").addEventListener("click",()=>void loadPeriodReport());
 el("advisoryReportExport").addEventListener("click",exportPeriodReport);
 el("advisoryReportPrint").addEventListener("click",printPeriodReport);
