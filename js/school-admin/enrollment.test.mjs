@@ -360,3 +360,19 @@ test("returning student handoff rejects unverified school or mismatched person",
     assert.match(h.get("en-status").textContent,/scope could not be verified/);
   }
 });
+
+
+test("an older student directory response cannot replace a newer selection",async()=>{
+  const h=harness(),older=h.context.loadStudentCandidate("person-old",{scroll:false}),newer=h.context.loadStudentCandidate("person-new",{scroll:false});
+  const response=personId=>({schoolId:"manila-cathedral-school",person:{personId,displayName:personId},activeRegistrations:[]});
+  h.requests[1].resolve(response("person-new"));assert.equal(await newer,true);
+  h.requests[0].resolve(response("person-old"));assert.equal(await older,false);
+  assert.equal(h.form.elements.personId.value,"person-new");
+});
+test("opening an accepted application cancels a pending returning-student selection",async()=>{
+  const h=harness(),pending=h.context.loadStudentCandidate("person-old",{scroll:false});
+  h.context.loadApplicationIntoForm(h.applicant);
+  h.requests[0].resolve({schoolId:"manila-cathedral-school",person:{personId:"person-old",displayName:"Old"},activeRegistrations:[]});
+  assert.equal(await pending,false);
+  assert.equal(h.form.elements.applicationId.value,"app-new");
+});
