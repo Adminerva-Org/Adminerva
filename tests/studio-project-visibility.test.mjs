@@ -52,9 +52,9 @@ test("cache keys preserve the released task UI while advancing Studio runtime be
   const shared=html.match(/css\/adminerva-ui\.css\?v=([^"]+)"/)?.[1];
   const workspace=html.match(/css\/playground-workspace\.css\?v=([^"]+)"/)?.[1];
   assert.ok(workspace&&(workspace==="20261204-library-controls-1"||workspace===shared),"workspace CSS must use the released library revision or current shared release key");
-  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-historical-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261207-native-lifecycle-1/);
   assert.match(ui,/No Exam Integrity observation or Companion monitoring is active/);
-  assert.match(ui,/project-studio\.mjs\?v=20261207-native-historical-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261207-native-lifecycle-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 

@@ -150,6 +150,11 @@ function renderRegistrations(data){
     const meta=[record.gradeLevel?(/^\d+$/.test(String(record.gradeLevel))?"Grade "+record.gradeLevel:record.gradeLevel):"",
       record.createdAt?"created "+fmt(record.createdAt):"",record.endedAt?"ended "+fmt(record.endedAt):""].filter(Boolean).join(" · ");
     info.append(title,textNode("p",meta,"sr-muted"));row.append(info);
+    if(picker.scope.current.enrollmentMode==="canonical"){
+      const history=document.createElement("a");history.className="sr-btn secondary";history.textContent="Placement history";
+      history.href="school-enrollment.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:data.person.personId,registrationId:record.registrationId,intent:"history"});
+      row.append(history);
+    }
     if(record.status==="active"&&picker.scope.current.enrollmentMode==="canonical"){
       const link=document.createElement("a");link.className="sr-btn secondary";link.textContent="Transfer out";link.href="school-enrollment.html?schoolId="+encodeURIComponent(picker.scope.current.schoolId)+"&personId="+encodeURIComponent(data.person.personId)+"&registrationId="+encodeURIComponent(record.registrationId)+"&intent=transfer_out";row.append(link);
     }

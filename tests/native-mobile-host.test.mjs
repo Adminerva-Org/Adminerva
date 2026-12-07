@@ -343,3 +343,28 @@ test("mobile background lifecycle preserves the workspace and only sends bounded
   assert.doesNotMatch(source,/loadUrl\(|reload\(|\.load\(|destroy\(|clearAllData|deleteAllData/);
  }
 });
+
+test("mobile school link handoff is deliberate, scoped to public repository URLs and does not export credentials",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const android=read("SchoolSessionOwner.java"),ios=read("SchoolSessionOwner.swift");
+ assert.match(android,/request.hasGesture\(\) && !request.isRedirect\(\) && "GET".equals\(request.getMethod\(\)\)/);
+ assert.match(android,/active && foreground && grant != null && grant.isConfirmed\(\)/);
+ assert.match(ios,/navigationAction.sourceFrame.isMainFrame, navigationAction.navigationType == .linkActivated/);
+ assert.match(ios,/navigationAction.request.httpMethod == "GET"/);
+ const javaPattern=android.match(/address\.matches\("([^"]+github[^"]+)"\)/)?.[1];
+ const swiftPattern=ios.match(/raw\.range\(of: "([^"]+github[^"]+)", options: .regularExpression\)/)?.[1];
+ assert.ok(javaPattern&&swiftPattern);
+ const valid=["https://github.com/Adminerva-Org/Adminerva","https://github.com/Adminerva-Org/Adminerva/actions","https://www.github.com/Adminerva-Org/Adminerva/pull/295"];
+ const rejected=["http://github.com/Adminerva-Org/Adminerva","https://github.com/Adminerva-Org/Adminerva?token=secret","https://github.com/Adminerva-Org/Adminerva#secret","https://github.com/Adminerva-Org/Adminerva-Other","https://github.com.evil.example/Adminerva-Org/Adminerva","https://user@github.com/Adminerva-Org/Adminerva","https://github.com/Adminerva-Org/Adminerva/%2e%2e","https://adminerva-org.github.io/Adminerva/student-playground.html?student=x","file:///tmp/x","javascript:alert(1)"];
+ for(const pattern of [javaPattern,swiftPattern]){
+  const allow=new RegExp("^(?:"+pattern+")$");
+  for(const url of valid)assert.equal(allow.test(url),true,url);
+  for(const url of rejected)assert.equal(allow.test(url),false,url);
+ }
+ assert.match(android,/setDownloadListener/);
+ assert.match(ios,/!navigationResponse.canShowMIMEType/);
+ for(const source of [android,ios]){
+  assert.match(source,/Native downloads are not available yet/);
+  assert.match(source,/This link cannot open in the school app/);
+ }
+});

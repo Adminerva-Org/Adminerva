@@ -182,18 +182,46 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         web.load(URLRequest(url: Self.bootstrap))
     }
     @objc private func cancelHiddenView() { if !active { close() } }
+    // Only deliberate public repository links leave the isolated account view.
+    private func publicRepositoryLink(_ address: URL) -> Bool {
+        let raw = address.absoluteString
+        return raw.range(of: "^https://(?:www[.])?github[.]com/Adminerva-Org/Adminerva(?:/[A-Za-z0-9_.-]+)*/?$", options: .regularExpression) != nil
+            && raw.range(of: "/[.]{1,2}(?:/|$)", options: .regularExpression) == nil
+    }
+    private func notifyUnavailable(_ message: String) {
+        guard UIApplication.shared.applicationState == .active, let host, host.presentedViewController == nil else { return }
+        let alert = UIAlertController(title: "Adminerva", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        host.present(alert, animated: true)
+    }
     private func isLogin(_ url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         return parts.scheme == "https" && parts.host == Self.origin.host && (parts.port == nil || parts.port == 443)
             && parts.user == nil && parts.password == nil && parts.path == Self.prefix + "login.html"
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard webView === privateView, let address = navigationAction.request.url, let frame = navigationAction.targetFrame else {
+        guard webView === privateView, let address = navigationAction.request.url else {
             decisionHandler(.cancel); return
         }
-        if !frame.isMainFrame { decisionHandler(.allow); return }
-        if isLogin(address) { decisionHandler(.cancel); close(); return }
-        decisionHandler(gate?.allowsNavigation(address) == true ? .allow : .cancel)
+        if let frame = navigationAction.targetFrame, !frame.isMainFrame { decisionHandler(.allow); return }
+        if isLogin(address), navigationAction.targetFrame?.isMainFrame == true { decisionHandler(.cancel); close(); return }
+        if navigationAction.targetFrame?.isMainFrame == true, gate?.allowsNavigation(address) == true {
+            decisionHandler(.allow); return
+        }
+        decisionHandler(.cancel)
+        // New-window links never create an unisolated WKWebView. Do not export
+        // redirects, script-initiated requests or subframe-originated links.
+        guard active, gate?.confirmed == true, gate?.closed == false,
+              UIApplication.shared.applicationState == .active,
+              navigationAction.sourceFrame.isMainFrame, navigationAction.navigationType == .linkActivated,
+              navigationAction.request.httpMethod == "GET" else { return }
+        if publicRepositoryLink(address) {
+            UIApplication.shared.open(address, options: [:]) { [weak self] opened in
+                if !opened { self?.notifyUnavailable("Could not open the browser. Try again.") }
+            }
+        } else {
+            notifyUnavailable("This link cannot open in the school app. Use Adminerva in your browser for unsupported links.")
+        }
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         guard webView === privateView else { decisionHandler(.cancel); return }
@@ -201,7 +229,12 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         guard let address = navigationResponse.response.url, gate?.allowsNavigation(address) == true,
               (navigationResponse.response as? HTTPURLResponse).map({ $0.statusCode < 400 }) ?? false,
               navigationResponse.canShowMIMEType else {
-            decisionHandler(.cancel); if !active { close() }; return
+            decisionHandler(.cancel)
+            if !active { close() }
+            else if !navigationResponse.canShowMIMEType {
+                notifyUnavailable("Native downloads are not available yet. Use the verified web workspace to export files.")
+            }
+            return
         }
         decisionHandler(.allow)
     }

@@ -2,6 +2,7 @@ package io.adminerva.mobilepilot;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
@@ -150,13 +151,23 @@ final class SchoolSessionOwner {
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
             @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) { callback.invoke(origin, false, false); }
         });
+        view.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            if (generation == attempt && active && foreground && grant != null && grant.isConfirmed())
+                notifyUnavailable("Native downloads are not available yet. Use the verified web workspace to export files.");
+        });
         view.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 if (generation != attempt || v != view) return true;
                 if (!request.isForMainFrame()) return false;
                 String address = request.getUrl().toString();
                 if (isLogin(address)) { ui.post(() -> { if (generation == attempt && v == view) close("unavailable"); }); return true; }
-                return grant == null || !grant.allowsNavigation(address);
+                if (grant != null && grant.allowsNavigation(address)) return false;
+                if (active && foreground && grant != null && grant.isConfirmed()
+                    && request.hasGesture() && !request.isRedirect() && "GET".equals(request.getMethod())) {
+                    if (publicRepositoryLink(address)) openPublicRepository(address);
+                    else notifyUnavailable("This link cannot open in the school app. Use Adminerva in your browser for unsupported links.");
+                }
+                return true;
             }
             @Override public void onPageStarted(WebView v, String address, android.graphics.Bitmap icon) {
                 if (generation == attempt && v == view && (grant == null || !grant.allowsNavigation(address)))
@@ -211,6 +222,22 @@ final class SchoolSessionOwner {
         deadline = () -> { if (generation == attempt && !active) close("unavailable"); };
         ui.postDelayed(deadline, 60000);
         view.loadUrl(BOOTSTRAP);
+    }
+    // Explicit public documentation links only. Never pass school URLs, tokens,
+    // query strings or fragments from the UID-bound WebView to another app.
+    private static boolean publicRepositoryLink(String address) {
+        return address != null && address.matches("https://(?:www[.])?github[.]com/Adminerva-Org/Adminerva(?:/[A-Za-z0-9_.-]+)*/?")
+            && !address.matches(".*(?:/\\.{1,2})(?:/|$).*");
+    }
+    private void notifyUnavailable(String message) {
+        Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+    }
+    private void openPublicRepository(String address) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(address));
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            activity.startActivity(intent);
+        } catch (Exception failure) { notifyUnavailable("Could not open the browser. Try again."); }
     }
     private static boolean isLogin(String address) {
         Uri u = Uri.parse(address);
