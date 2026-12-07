@@ -7,6 +7,7 @@
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash,randomUUID}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {verifyLessonAlignment}=require("./school-curriculum-alignment.js");
 const {ACTIONS:CURRICULUM_ACTIONS,handleCurriculum}=require("./school-curriculum.js");
 const {ACTIONS:COORDINATOR_ACTIONS,handleCoordinator}=require("./school-planning-coordinators.js");
 const {ACTIONS:REVIEW_ACTIONS,handlePlanningReview}=require("./school-planning-review.js");
@@ -159,6 +160,9 @@ function createSchoolPlanningService({db}){
    await db.runTransaction(async tx=>{
     await currentTeacher(tx);
     const current=await tx.get(ref),now=FieldValue.serverTimestamp();
+    if(kind==="lesson"&&content.schema==="adminerva-school-lesson-v1"&&content.plan?.curriculum_alignment!=null){
+     content.plan.curriculum_alignment=await verifyLessonAlignment({db,tx,ctx,content});validateContent(content);
+    }
     if(!current.exists){
      if(expected!==0)deny("failed-precondition","The school planning resource does not exist at that revision.");
      tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,creatorUid:ctx.uid,kind,title,clientKey,
