@@ -28,6 +28,7 @@ let refreshVersion=0,progressionPreviewRun=0,historyRun=0,cohortRun=0;
 let activeEnrollmentView="overview",overviewRun=0;
 let requestedRegistrationId=(()=>{try{const value=new URL(location.href).searchParams.get("registrationId")||"";return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)?value:"";}catch{return "";}})();
 let requestedTransfer=(()=>{try{return new URL(location.href).searchParams.get("intent")==="transfer_out";}catch{return false;}})();
+let requestedHistory=(()=>{try{return new URL(location.href).searchParams.get("intent")==="history";}catch{return false;}})();
 const enrollmentViews={overview:["en-overview"],registrations:["en-registrations","en-legacy-reconciliation-card","en-admin-tools"],applications:["en-applications"],register:["en-register"],progression:["en-progression"],activation:["en-activation"],reports:["en-reports"]};
 function showEnrollmentView(view){
   if(!Object.hasOwn(enrollmentViews,view))return;
@@ -386,8 +387,11 @@ async function openStudentHistory(item){
   try{
     const result=await perform("student_history",{personId:item.personId});
     if(run!==historyRun||!dialog.open)return;
+    if(result.schoolId!==picker.scope.current?.schoolId||result.person?.personId!==item.personId)throw Error("Student history scope could not be verified.");
+    const review=result.placementReview,reviewById=new Map((review?.registrations||[]).map(row=>[row.registrationId,row]));
     message.textContent=result.registrations.length+" registration record"+(result.registrations.length===1?"":"s")+
-      " · "+result.activeRegistrationCount+" active official placement"+(result.activeRegistrationCount===1?"":"s")+".";
+      " · "+result.activeRegistrationCount+" active official placement"+(result.activeRegistrationCount===1?"":"s")+(result.complete===false?" in loaded records. History is incomplete; further review is required.":".");
+    if(review)message.textContent+=" "+review.consistentCount+" audit-consistent · "+review.reviewCount+" require review. Recorded dates are not verified official effective dates.";
     for(const record of result.registrations){
       const card=document.createElement("article");card.className="en-row";card.setAttribute("role","listitem");
       const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
@@ -407,6 +411,12 @@ async function openStudentHistory(item){
           (record.previousRegistrationId&&record.progressedToRegistrationId?" · ":"")+
           (record.progressedToRegistrationId?"Progressed to a later registration":"");
         info.append(chain);
+      }
+      const placement=reviewById.get(record.registrationId);
+      if(placement){
+        const summary=document.createElement("p");summary.className="en-muted";summary.textContent=placement.state==="audit_consistent"?"Recorded lifecycle consistent":"Placement history requires review";info.append(summary);
+        for(const issue of placement.issues||[]){const note=document.createElement("p");note.className="en-muted";note.textContent=issue;info.append(note);}
+        for(const interval of placement.intervals||[]){const note=document.createElement("p");note.className="en-muted";note.textContent="Recorded active: "+dateLabel(interval.recordedFrom)+" → "+(interval.recordedUntil?dateLabel(interval.recordedUntil):"currently open");info.append(note);}
       }
       card.append(info);host.append(card);
     }
@@ -1551,8 +1561,8 @@ async function refreshAll(){
       status.textContent="The linked student belongs to a different school. Select the intended school.";return;
     }
     if(requestedRegistrationId){
-      const registrationId=requestedRegistrationId,transfer=requestedTransfer;requestedRegistrationId="";requestedTransfer=false;
-      try{const result=await perform("list_registrations",{personId,registrationId});if(version!==refreshVersion)return;const item=result.items?.[0];if(result.schoolId!==picker.scope.current?.schoolId||item?.personId!==personId||item?.registrationId!==registrationId)throw new Error("Registration scope could not be verified.");registrations=[item,...registrations.filter(row=>row.registrationId!==item.registrationId)];get("en-registration-search").value=item.displayName;showEnrollmentView("registrations");renderRegistrations();if(transfer&&item.status==="active"){openRegistrationChange(item,"end");get("en-registration-change-form").elements.endReasonType.value="transfer_out";}else if(transfer)status.textContent="This registration is no longer active.";}catch(error){status.textContent=error?.message||"Linked registration unavailable.";}
+      const registrationId=requestedRegistrationId,transfer=requestedTransfer,history=requestedHistory;requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;
+      try{const result=await perform("list_registrations",{personId,registrationId});if(version!==refreshVersion)return;const item=result.items?.[0];if(result.schoolId!==picker.scope.current?.schoolId||item?.personId!==personId||item?.registrationId!==registrationId)throw new Error("Registration scope could not be verified.");registrations=[item,...registrations.filter(row=>row.registrationId!==item.registrationId)];get("en-registration-search").value=item.displayName;showEnrollmentView("registrations");renderRegistrations();if(transfer&&item.status==="active"){openRegistrationChange(item,"end");get("en-registration-change-form").elements.endReasonType.value="transfer_out";}else if(transfer)status.textContent="This registration is no longer active.";else if(history)void openStudentHistory(item);}catch(error){status.textContent=error?.message||"Linked registration unavailable.";}
     }else await loadStudentCandidate(personId);
   }
 }
@@ -1664,7 +1674,7 @@ picker=createTenantSchoolPicker({
     if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();
     if(get("en-template-dialog").open&&!confirm("Discard the open template editor?"))throw new Error("Finish the template edit before switching schools.");
     closeTemplateEditor();get("en-template-open").hidden=true;closeClearance();closeClearancePolicy();get("en-clearance-policy-open").hidden=true;
-    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;activeEnrollmentView="overview";clearOverview();
+    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
     loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];
     ++progressionPreviewRun;++historyRun;++cohortRun;
