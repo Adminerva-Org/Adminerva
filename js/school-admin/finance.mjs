@@ -102,7 +102,7 @@ el("financeConfirmForm").onsubmit=e=>{
 };
 el("financeYear").onchange=()=>work(async()=>{clearAccount();await loadFees();status(yearId()?"Find a student to open the account.":"Select an academic year.");});
 el("financeFind").onsubmit=e=>{e.preventDefault();work(async()=>{clearAccount();status("Finding official student record…");const r=await api("find_student",{studentNumber:el("financeNumber").value});if(!r.student){status("No matching student in this school. Check the official number.",true);return;}student=r.student;await loadStatement();status("Student account loaded.");});};
-el("financeCreateFee").onsubmit=e=>{e.preventDefault();work(async()=>{const f=e.currentTarget||el("financeCreateFee"),data=new FormData(f),code=String(data.get("code")).trim(),name=String(data.get("name")).trim(),amountMinor=parseAmount(data.get("amount"));
+el("financeCreateFee").onsubmit=e=>{e.preventDefault();const f=e.currentTarget,data=new FormData(f);work(async()=>{const code=String(data.get("code")).trim(),name=String(data.get("name")).trim(),amountMinor=parseAmount(data.get("amount"));
  if(!window.confirm("Create immutable fee "+code+" · "+name+" ("+money(amountMinor)+")? No student will be billed automatically."))return;
  const year=yearId();await api("create_fee",{yearId:year,code,name,amountMinor});f.reset();await loadFees();status("Fee definition saved.");});};
 el("financeCharge").onsubmit=e=>{e.preventDefault();const fee=fees.find(f=>f.feeId===e.currentTarget.elements.feeId.value);if(fee)review("post_charge",{feeId:fee.feeId},"Post "+fee.name+" for "+money(fee.amountMinor)+".");};
