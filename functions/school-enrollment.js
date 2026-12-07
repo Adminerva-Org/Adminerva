@@ -13,6 +13,7 @@ const {ACTIONS:ADMISSION_DOCUMENT_ACTIONS,admissionDocumentAction}=require("./sc
 const {rosterEmailHash,normalizedRosterEmail}=require("./school-roster-identity.js");
 const {guardianContactIdForEmail,guardianRelationshipId}=require("./school-guardian-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
+const {legalNameReviewCurrent}=require("./school-student-records.js");
 
 const EMAIL_TYPES=new Set(["personal","institutional"]);
 const APPLICATION_REVIEW_TRANSITIONS={
@@ -268,6 +269,7 @@ function schoolRegisterCoreIssues({schoolId,personId,person,profile,claim,guardi
   if(!hasText(person.displayName)||!validPlacementDate(person.birthDate)||person.birthDate>=date)issues.push("identity_details");
   if(!hasText(person.studentNumber))issues.push("student_number_missing");
   if(!profile||profile.schoolId!==schoolId||profile.personId!==personId)return [...issues,"registrar_profile_missing_or_conflicting"];
+  if(!legalNameReviewCurrent(profile.legalNameReview,person))issues.push("legal_name_review");
   if(typeof profile.lrn!=="string"||!/^\d{12}$/.test(profile.lrn)||profile.lrnState!=="verified"||
      !claim||claim.schoolId!==schoolId||claim.personId!==personId||claim.status!=="active")issues.push("lrn_review");
   if(!["male","female"].includes(profile.sex)||!hasText(profile.birthPlace))issues.push("demographic_details");
