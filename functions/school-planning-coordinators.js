@@ -9,7 +9,7 @@ function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(va
 function scopeKey({subjectId,yearId,termId}){return createHash("sha256").update(JSON.stringify([id(subjectId),id(yearId),id(termId)])).digest("hex");}
 function activeRecord(data,schoolId){return data?.schoolId===schoolId&&data.status==="active";}
 function actualRole(school,member,schoolId,role){
- if(!["active","pilot"].includes(school?.state)||!activeRecord(member,schoolId)||!member.roles?.includes(role))deny("permission-denied","An actual active school membership is required.");
+ if(!["active","pilot"].includes(school?.state)||!activeRecord(member,schoolId)||!Array.isArray(member.roles)||!member.roles.includes(role))deny("permission-denied","An actual active school membership is required.");
 }
 function expiryForTerm(term){
  const date=term?.endDate;
@@ -83,7 +83,7 @@ async function handleCoordinator({db,request,FieldValue}){
   if(prior?.status==="active")deny("failed-precondition","End the existing appointment before assigning another coordinator.");
   const [subject,year,term,teacher]=await Promise.all([tx.get(db.doc(prefix+"subjects/"+scope.subjectId)),tx.get(db.doc(prefix+"academic_years/"+scope.yearId)),tx.get(db.doc(prefix+"terms/"+scope.termId)),tx.get(db.doc(prefix+"memberships/"+coordinatorUid))]);
   if(![subject,year,term].every(d=>activeRecord(d.data(),ctx.schoolId))||term.data().yearId!==scope.yearId)deny("failed-precondition","Choose an active subject and valid academic period.");
-  if(!activeRecord(teacher.data(),ctx.schoolId)||!teacher.data().roles?.includes("teacher"))deny("permission-denied","Select an active teacher in this school.");
+  if(!activeRecord(teacher.data(),ctx.schoolId)||!Array.isArray(teacher.data().roles)||!teacher.data().roles.includes("teacher"))deny("permission-denied","Select an active teacher in this school.");
   const expiresAtMs=expiryForTerm(term.data());
   if(Date.now()>=expiresAtMs)deny("failed-precondition","The academic period has ended.");
   const data={...scope,schoolId:ctx.schoolId,subjectName:String(subject.data().name||scope.subjectId).slice(0,180),yearName:String(year.data().name||scope.yearId).slice(0,180),termName:String(term.data().name||scope.termId).slice(0,180),coordinatorUid,coordinatorName:String(teacher.data().displayName||coordinatorUid).slice(0,180),status:"active",revision:expected+1,expiresAtMs,appointedAt:now,appointedBy:ctx.uid};
