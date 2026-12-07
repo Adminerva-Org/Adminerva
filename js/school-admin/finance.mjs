@@ -3,32 +3,34 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 const callable=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolFinance");
 const el=id=>document.getElementById(id),money=n=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(n/100);
-let picker,student=null,statement=null,fees=[],years=[],busy=false,epoch=0,pending=null,rows=[],queue=[],queueCursor=null,canPost=false,journalCursor=null,journalDate=null,journalZone=null;
+let picker,student=null,statement=null,fees=[],years=[],busy=false,epoch=0,pending=null,rows=[],queue=[],queueCursor=null,canPost=false,journalCursor=null,journalDate=null,journalZone=null,caps={},staff=null;
 const status=(message,error=false,target="financeStatus")=>{el(target).textContent=message;el(target).dataset.error=String(error);};
 function parseAmount(raw){const value=String(raw).trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(value))throw Error("Enter a positive peso amount with up to two decimal places.");const [whole,fraction=""]=value.split(".");const cents=Number(whole)*100+Number(fraction.padEnd(2,"0"));if(!Number.isSafeInteger(cents)||cents<1||cents>1000000000)throw Error("Amount exceeds the supported transaction limit.");return cents;}
 function option(value,label){const o=document.createElement("option");o.value=value;o.textContent=label;return o;}
 function text(tag,value){const n=document.createElement(tag);n.textContent=value;return n;}
 function yearId(){return el("financeYear").value;}
 function activeYear(){return years.some(y=>y.yearId===yearId()&&y.status==="active");}
-function permitted(){const c=picker?.scope.current;return Boolean(c&&!c.platformOverride&&c.roles.includes("school_admin")&&auth.currentUser?.uid===c.uid);}
+function permitted(){const c=picker?.scope.current;return Boolean(c&&!c.platformOverride&&c.roles.some(role=>role==="school_admin"||role==="finance")&&auth.currentUser?.uid===c.uid);}
 function clearAccount(){student=null;statement=null;rows=[];el("financeAccount").hidden=true;renderQueue();el("financeStudent").textContent="";el("financeIdentity").textContent="";el("financeBalance").textContent="";el("financeRevision").textContent="";el("financeEntries").replaceChildren();el("financeMore").hidden=true;el("financePayment").reset();}
-function clear(){canPost=false;journalCursor=null;journalDate=null;journalZone=null;el("financeJournalDate").value="";el("financeJournalZone").textContent="";el("financeJournalRows").replaceChildren();el("financeJournalTotals").replaceChildren();el("financeJournalMore").hidden=true;el("financeOperatorStatus").hidden=true;queue=[];queueCursor=null;el("financeQueue").replaceChildren();el("financeQueueMore").hidden=true;epoch++;pending=null;if(el("financeConfirm").open)el("financeConfirm").close();el("financeWorkspace").hidden=true;clearAccount();fees=[];years=[];el("financeNumber").value="";el("financeYear").replaceChildren();el("financeFeeList").replaceChildren();el("financeCharge").elements.feeId.replaceChildren();el("financeCreateFee").reset();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
+function clear(){caps={};staff=null;el("financeStaffGrant").hidden=true;el("financeStaffGrant").reset();el("financeStaffFind").reset();el("financeStaffName").textContent="";el("financeAccess").hidden=true;canPost=false;journalCursor=null;journalDate=null;journalZone=null;el("financeJournalDate").value="";el("financeJournalZone").textContent="";el("financeJournalRows").replaceChildren();el("financeJournalTotals").replaceChildren();el("financeJournalMore").hidden=true;el("financeOperatorStatus").hidden=true;queue=[];queueCursor=null;el("financeQueue").replaceChildren();el("financeQueueMore").hidden=true;epoch++;pending=null;if(el("financeConfirm").open)el("financeConfirm").close();el("financeWorkspace").hidden=true;clearAccount();fees=[];years=[];el("financeNumber").value="";el("financeYear").replaceChildren();el("financeFeeList").replaceChildren();el("financeCharge").elements.feeId.replaceChildren();el("financeCreateFee").reset();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
 function controls(){
  const hasYear=Boolean(yearId()),accountReady=Boolean(statement&&student&&statement.personId===student.personId&&statement.yearId===yearId());
  el("financeYear").disabled=busy;el("financeNumber").disabled=busy||!hasYear;
  for(const n of el("financeFind").querySelectorAll("button"))n.disabled=busy||!hasYear;
- for(const n of el("financeCreateFee").querySelectorAll("input,button"))n.disabled=busy||!canPost||!activeYear();
- for(const n of el("financeCharge").querySelectorAll("select,button"))n.disabled=busy||!canPost||!accountReady||!activeYear()||!fees.length||student?.status!=="active";
- for(const n of el("financePayment").querySelectorAll("input,select,button"))n.disabled=busy||!canPost||!accountReady||statement.balanceMinor<=0;
+ for(const n of el("financeCreateFee").querySelectorAll("input,button"))n.disabled=busy||!caps.billing||!activeYear();
+ for(const n of el("financeCharge").querySelectorAll("select,button"))n.disabled=busy||!caps.billing||!accountReady||!activeYear()||!fees.length||student?.status!=="active";
+ for(const n of el("financePayment").querySelectorAll("input,select,button"))n.disabled=busy||!caps.cashier||!accountReady||statement.balanceMinor<=0;
  el("financeRefresh").disabled=busy||!student;el("financeMore").disabled=busy||!statement?.nextBefore;
- for(const n of el("financeEntries").querySelectorAll("button"))n.disabled=busy||!canPost||!accountReady;
+ for(const n of el("financeEntries").querySelectorAll("button"))n.disabled=busy||!caps.request||!accountReady;
  el("financeLoadQueue").disabled=busy;el("financeQueueMore").disabled=busy;
  for(const n of el("financeQueue").querySelectorAll("button"))n.disabled=busy;
  el("financeJournalDate").disabled=busy||!journalZone;el("financeJournalForm").querySelector("button").disabled=busy||!journalZone;el("financeJournalMore").disabled=busy||!journalCursor;
- el("financeSubmit").disabled=busy||!canPost;el("financeCancel").disabled=busy;
+ el("financeSubmit").disabled=busy||!canPost;
+ for(const n of el("financeStaffFind").querySelectorAll("input,button"))n.disabled=busy||!caps.manage;
+ for(const n of el("financeStaffGrant").querySelectorAll("input,textarea,button"))n.disabled=busy||!caps.manage||!staff||staff.self;el("financeCancel").disabled=busy;
 }
 async function api(action,data={}){
- if(!permitted())throw Error("Active School Administrator access is required.");
+ if(!permitted())throw Error("Verified school finance access is required.");
  const lease=picker.scope.lease(),run=epoch;
  const result=(await callable({schoolId:lease.schoolId,action,...data})).data;
  picker.scope.assertLease(lease);
@@ -40,6 +42,19 @@ async function work(fn,{target="financeStatus"}={}){
  try{await fn();}catch(error){if(run===epoch)status(error?.message||"Request could not complete.",true,target);}
  finally{busy=false;controls();}
 }
+function renderStaff(result){
+ staff=result;el("financeStaffGrant").hidden=!staff;
+ if(!staff)return;
+ el("financeStaffName").textContent=staff.name+(staff.self?" · Another administrator must manage your responsibilities.":" · Membership revision "+staff.revision);
+ const form=el("financeStaffGrant");form.reset();
+ for(const box of form.querySelectorAll('input[name="responsibility"]'))box.checked=staff.responsibilities.includes(box.value);
+}
+el("financeStaffFind").onsubmit=e=>{e.preventDefault();const staffPersonId=String(new FormData(e.currentTarget).get("personId")).trim();work(async()=>{renderStaff(null);const r=await api("find_finance_staff",{staffPersonId});renderStaff(r.staff);status("Staff membership loaded.");});};
+el("financeStaffGrant").onsubmit=e=>{e.preventDefault();if(!staff||staff.self||!caps.manage)return;const data=new FormData(e.currentTarget),responsibilities=data.getAll("responsibility"),reason=String(data.get("reason")).trim(),target=staff;
+ if(!reason){status("Enter the authorization reason.",true);return;}
+ if(!window.confirm("Change finance responsibilities for "+target.name+" to "+(responsibilities.join(", ")||"none")+"? Academic access remains unchanged."))return;
+ work(async()=>{const r=await api("set_finance_responsibilities",{staffPersonId:target.personId,expectedRevision:target.revision,responsibilities,reason});renderStaff(r.staff);status("Finance responsibilities saved. Access is checked on every request.");});
+};
 function renderFees(){
  const list=el("financeFeeList"),select=el("financeCharge").elements.feeId;
  list.replaceChildren();select.replaceChildren(option("","Choose a fee"));
@@ -61,7 +76,7 @@ function renderStatement(){
   const meta=text("p","#"+row.sequence+(row.createdAt?" · "+new Date(row.createdAt).toLocaleString():"")+(row.reference?" · Ref: "+row.reference:"")+(row.method?" · "+row.method.replaceAll("_"," "):""));meta.className="finance-help";card.append(meta);
   if(row.reversesEntryId)card.append(text("p","Reverses: "+row.reversesEntryId));
   if(reversed.has(row.entryId))card.append(text("p","Reversed"));
-  else if(["post_charge","record_payment"].includes(row.type)){const btn=text("button","Request reversal");btn.type="button";btn.className="finance-secondary";btn.onclick=()=>review("request_reversal",{entryId:row.entryId},"Request reversal of entry #"+row.sequence+" ("+money(row.amountMinor)+"). This is a ledger correction, not a refund.");card.append(btn);}
+  else if(caps.request&&["post_charge","record_payment"].includes(row.type)){const btn=text("button","Request reversal");btn.type="button";btn.className="finance-secondary";btn.onclick=()=>review("request_reversal",{entryId:row.entryId},"Request reversal of entry #"+row.sequence+" ("+money(row.amountMinor)+"). This is a ledger correction, not a refund.");card.append(btn);}
   list.append(card);
  }
  el("financeMore").hidden=!s.nextBefore;
@@ -117,7 +132,7 @@ function renderQueue(){
     if(!years.some(y=>y.yearId===item.yearId))throw Error("Academic year is not available. Reload finance.");
     el("financeYear").value=item.yearId;clearAccount();await loadFees();student={personId:item.personId};await loadStatement();status("Account opened. Review the original transaction before deciding.");
    });card.append(open);
-  }else if(item.canReview&&canPost){
+  }else if(item.canReview&&caps.approve){
    const approve=text("button","Review approval");approve.type="button";approve.onclick=()=>review("approve_reversal",{approvalId:item.approvalId},"Approve reversal of entry #"+item.originalSequence+" ("+money(item.amountMinor)+"). Reason: "+item.reason+". This is not a refund.");
    const reject=text("button","Reject request");reject.type="button";reject.className="finance-secondary";reject.onclick=()=>review("reject_reversal",{approvalId:item.approvalId},"Reject reversal of entry #"+item.originalSequence+" ("+money(item.amountMinor)+"). No ledger entry will be posted.");card.append(approve,reject);
   }
@@ -129,6 +144,7 @@ async function loadQueue(append=false){const r=await api("list_reversal_requests
 el("financeLoadQueue").onclick=()=>work(async()=>{await loadQueue();status("Pending reversal requests loaded.");});
 el("financeQueueMore").onclick=()=>work(async()=>{await loadQueue(true);status("More reversal requests loaded.");});
 function review(action,args,description){
+ const needed={post_charge:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve"}[action];if(!caps[needed])return;
  if(busy||!canPost||!statement||!student||!permitted())return;
  pending={action,args,personId:student.personId,yearId:yearId(),expectedRevision:statement.revision,requestId:crypto.randomUUID(),attempted:false};
  el("financeConfirmTitle").textContent=action==="request_reversal"?"Request reversal":action==="approve_reversal"?"Approve reversal":action==="reject_reversal"?"Reject reversal":action==="record_payment"?"Review payment":"Review charge";
@@ -154,7 +170,7 @@ el("financeConfirmForm").onsubmit=e=>{
   statement=null;el("financeAccount").hidden=true;
   const decision=["request_reversal","reject_reversal","approve_reversal"].includes(p.action),message=p.action==="request_reversal"?"Reversal request saved; no balance changed.":p.action==="reject_reversal"?"Reversal request rejected; no balance changed.":result.replayed?"Existing transaction confirmed; no duplicate posted.":"Transaction recorded successfully.";
   status(message+" Refreshing…");
-  try{await loadStatement();if(decision)await loadQueue();status(message);}
+  try{await loadStatement();if(decision&&caps.queue)await loadQueue();status(message);}
   catch(error){status(message+" Refresh failed. Reload before another action.",true);}
  },{target:"financeConfirmStatus"});
 };
@@ -167,6 +183,6 @@ el("financeCharge").onsubmit=e=>{e.preventDefault();const fee=fees.find(f=>f.fee
 el("financePayment").onsubmit=e=>{e.preventDefault();try{const data=new FormData(e.currentTarget),amountMinor=parseAmount(data.get("amount")),method=String(data.get("method")),reference=String(data.get("reference")).trim();if(!reference)throw Error("Enter the verified receipt or reference number.");if(amountMinor>statement.balanceMinor)throw Error("Payment exceeds the outstanding balance. Unapplied credits are not supported.");review("record_payment",{amountMinor,method,reference},"Record "+money(amountMinor)+" already received via "+method.replaceAll("_"," ")+", reference "+reference+".");}catch(error){status(error.message,true);}};
 el("financeRefresh").onclick=()=>work(async()=>{await loadStatement();status("Statement refreshed.");});
 el("financeMore").onclick=()=>work(async()=>{try{await loadStatement(true);status("Older transactions loaded.");}catch(error){statement=null;el("financeAccount").hidden=true;throw Error("Statement changed or older entries could not be loaded. Find the student again.");}});
-picker=createTenantSchoolPicker({host:el("financeSchoolSwitcher"),status:el("financeStatus"),onBeforeChange:async()=>{if(busy||pending)throw Error("Finish or cancel the current transaction review before switching schools.");clear();},onReady:()=>{clear();if(!permitted()){status("Finance requires an active School Administrator membership. Platform preview and assistance are excluded.",true);return;}work(async()=>{const r=await api("setup");canPost=r.canPost===true;journalZone=r.timezone||null;el("financeOperatorStatus").hidden=canPost;el("financeOperatorStatus").textContent="Read-only: link this membership to an active canonical staff person before posting or approving financial transactions.";el("financeJournalDate").value=r.postingDate||"";el("financeJournalDate").max=r.postingDate||"";el("financeJournalZone").textContent=journalZone?"School timezone: "+journalZone:"Configure the official school timezone before reviewing collections.";years=r.years;el("financeYear").append(option("","Choose academic year"));for(const y of years)el("financeYear").append(option(y.yearId,y.name+" · "+y.status));const active=years.filter(y=>y.status==="active");if(active.length===1)el("financeYear").value=active[0].yearId;el("financeWorkspace").hidden=false;await loadFees();status(yearId()?"Find a student to open the account.":"Select an academic year to continue.");});}});
+picker=createTenantSchoolPicker({host:el("financeSchoolSwitcher"),status:el("financeStatus"),onBeforeChange:async()=>{if(busy||pending)throw Error("Finish or cancel the current transaction review before switching schools.");clear();},onReady:()=>{clear();if(!permitted()){status("Finance requires an authorized school membership. Platform preview and assistance are excluded.",true);return;}work(async()=>{const r=await api("setup");canPost=r.canPost===true;caps=r.capabilities||{};journalZone=r.timezone||null;el("financeOperatorStatus").hidden=canPost;el("financeOperatorStatus").textContent="Read-only financial oversight. Posting and approvals require explicitly assigned responsibilities and a linked active staff identity.";el("financeAccess").hidden=!caps.manage;el("financeAccountSearch").hidden=!caps.account;el("financeFees").hidden=!caps.account;el("financeCreateFee").hidden=!caps.billing;el("financeCharge").hidden=!caps.billing;el("financePayment").hidden=!caps.cashier;el("financeJournal").hidden=!caps.journal;el("financeApprovals").hidden=!caps.queue;el("financeJournalDate").value=r.postingDate||"";el("financeJournalDate").max=r.postingDate||"";el("financeJournalZone").textContent=journalZone?"School timezone: "+journalZone:"Configure the official school timezone before reviewing collections.";years=r.years;el("financeYear").append(option("","Choose academic year"));for(const y of years)el("financeYear").append(option(y.yearId,y.name+" · "+y.status));const active=years.filter(y=>y.status==="active");if(active.length===1)el("financeYear").value=active[0].yearId;el("financeWorkspace").hidden=false;if(caps.account)await loadFees();status(caps.account?(yearId()?"Find a student to open the account.":"Select an academic year to continue."):"Finance responsibilities loaded.");});}});
 auth.onAuthStateChanged(user=>{if(!user||picker.scope.current?.uid&&picker.scope.current.uid!==user.uid){picker.signOut();clear();status("Sign in again to access finance.");}});
 picker.load().catch(error=>status(error?.message||"School access could not be verified.",true));
