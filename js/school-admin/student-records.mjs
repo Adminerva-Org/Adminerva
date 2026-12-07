@@ -305,28 +305,53 @@ async function loadHistory(section){
 for(const control of document.querySelectorAll("[data-sr-view]"))control.addEventListener("click",()=>showFileView(control.dataset.srView));
 for(const control of document.querySelectorAll("[data-sr-history]"))control.addEventListener("click",()=>void loadHistory(control.dataset.srHistory));
 const profileFields=["lrn","lrnState","sex","birthPlace","nationality","addressLine","barangay","cityMunicipality","province","postalCode","country","previousSchool"];
-function clearProfile(){++profileRun;profileData=null;profileDirty=false;get("sr-profile-form").reset();get("sr-profile-form").hidden=true;get("sr-profile-status").textContent="";}
+const legalNameFields={state:"legalNameState",givenName:"legalGivenName",familyName:"legalFamilyName",middleName:"legalMiddleName",middleNameState:"legalMiddleNameState",suffix:"legalSuffix",suffixState:"legalSuffixState",evidenceReference:"legalNameEvidenceReference"};
+let legalNameDirty=false;
+function syncLegalNameControls(form){
+  for(const [state,value] of [["legalMiddleNameState","legalMiddleName"],["legalSuffixState","legalSuffix"]]){
+    const field=form.elements[value];field.disabled=form.elements[state].value!=="recorded";field.required=!field.disabled;
+    if(field.disabled)field.value="";
+  }
+}
+
+function clearProfile(){++profileRun;profileData=null;profileDirty=false;legalNameDirty=false;get("sr-profile-form").reset();get("sr-profile-form").hidden=true;get("sr-profile-status").textContent="";}
 async function loadProfile({force=false}={}){
   if((saving&&!force)||!current)return;
   if(profileDirty&&!confirm("Discard unsaved profile changes?"))return;
-  const personId=current.person.personId,run=++profileRun;profileDirty=false;get("sr-profile-form").hidden=true;get("sr-profile-status").textContent="Loading profile…";
+  const personId=current.person.personId,schoolId=picker.scope.current?.schoolId,run=++profileRun;profileDirty=false;legalNameDirty=false;get("sr-profile-form").hidden=true;get("sr-profile-status").textContent="Loading profile…";
   try{
     const result=await perform("get_registrar_profile",{personId});
     if(run!==profileRun||current?.person.personId!==personId)return;
+    if(result.schoolId!==schoolId||result.personId!==personId||picker.scope.current?.schoolId!==schoolId)throw Error("Student profile scope could not be verified.");
     profileData=result;const form=get("sr-profile-form");
     for(const field of profileFields)form.elements[field].value=result.profile[field]||((field==="lrnState")?"unrecorded":"");
+    const name=result.profile.legalNameReview||{};
+    for(const [key,field] of Object.entries(legalNameFields))form.elements[field].value=name[key]||({state:"unrecorded",middleNameState:"unknown",suffixState:"unknown"}[key]||"");
+    if(name.state==="verified"&&!result.legalNameCurrent)form.elements.legalNameState.value="recorded";
+    syncLegalNameControls(form);
+    get("sr-legal-name-status").textContent=result.legalNameCurrent?"Verified against the recorded identity.":name.state==="verified"?"Identity changed or verification needs review. Select Verified after checking the official record again.":"Record the name components as written on the supporting document. Do not split a display name automatically.";
     form.elements.reason.value="";form.hidden=false;get("sr-profile-status").textContent=result.revision?"Profile revision "+result.revision:"No supplementary profile recorded.";
   }catch(error){if(run===profileRun)get("sr-profile-status").textContent=error?.message||"Profile unavailable.";}
 }
 get("sr-profile-refresh").addEventListener("click",()=>void loadProfile());
-get("sr-profile-form").addEventListener("input",()=>{profileDirty=true;});
+get("sr-profile-form").addEventListener("input",event=>{
+  profileDirty=true;
+  const form=event.currentTarget;
+  if(!Object.values(legalNameFields).includes(event.target.name))return;
+  legalNameDirty=true;
+  if(event.target.name!=="legalNameState")form.elements.legalNameState.value="recorded";
+  syncLegalNameControls(form);
+  get("sr-legal-name-status").textContent="Unsaved legal-name review. Select Verified only after checking the official identity record.";
+});
 get("sr-profile-form").addEventListener("submit",event=>{
   event.preventDefault();if(saving||!current||!profileData||profileData.personId!==current.person.personId||!event.currentTarget.reportValidity())return;
   const personId=current.person.personId,data=new FormData(event.currentTarget),profile=Object.fromEntries(profileFields.map(key=>[key,String(data.get(key)||"").trim()]));
-  const reason=String(data.get("reason")||"").trim(),expectedRevision=profileData.revision;
+  const reason=String(data.get("reason")||"").trim(),expectedRevision=profileData.revision,schoolId=picker.scope.current?.schoolId;
+  if(legalNameDirty)profile.legalNameReview=Object.fromEntries(Object.entries(legalNameFields).map(([key,field])=>[key,String(data.get(field)||"").trim()]));
+  const expectedNameIdentityBasis=profileData.nameIdentityBasis;
   void (async()=>{
     setSaving(true,"Saving profile…");
-    try{await perform("save_registrar_profile",{personId,profile,reason,expectedRevision});profileDirty=false;await loadProfile({force:true});status.textContent="Student profile saved.";}
+    try{const receipt=await perform("save_registrar_profile",{personId,profile,reason,expectedRevision,expectedNameIdentityBasis});if(receipt.schoolId!==schoolId||receipt.personId!==personId)throw Error("Profile save receipt could not be verified. Reload before retrying.");profileDirty=false;legalNameDirty=false;await loadProfile({force:true});status.textContent="Student profile saved.";}
     catch(error){get("sr-profile-status").textContent=error?.message||"Profile save failed.";}finally{setSaving(false);}
   })();
 });

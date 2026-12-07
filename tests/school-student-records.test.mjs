@@ -209,7 +209,7 @@ test("withdrawn office approval invalidates the unissued Good Moral draft",()=>{
 test("record review detects duplicate identifiers and placements without treating optional profile fields as enrollment gates",()=>{
   const {studentReadinessIssues}=require("../functions/school-student-records.js");
   const scope={schoolId:"school",personId:"student",person:{displayName:"Student",birthDate:"2012-01-01",studentNumber:"A",status:"active",accountResponsibility:"guardian"},profile:{lrn:"001234567890",lrnState:"verified",sex:"female",addressLine:"Address",cityMunicipality:"City"},claim:{schoolId:"school",personId:"student",status:"active"},numberMatches:1,registrations:[{status:"active",yearId:"year",termId:"term"}],guardians:[{status:"active",isPrimary:true}]};
-  assert.equal(studentReadinessIssues(scope).length,0);
+  assert.deepEqual(studentReadinessIssues(scope).map(row=>row.code),["legal_name_review"]);
   const issues=studentReadinessIssues({...scope,numberMatches:2,claim:{schoolId:"school",personId:"other",status:"active"},registrations:[...scope.registrations,...scope.registrations]});
   assert.deepEqual(issues.filter(row=>row.level==="conflict").map(row=>row.code).sort(),["duplicate_active_placement","duplicate_student_number","lrn_claim_conflict"]);
   assert.match(service,/student_record_readiness/);assert.match(service,/requestedRegistrationId:registrationId/);
@@ -241,4 +241,27 @@ test("confirmed archived recovery aliases are distinguished from unresolved iden
   assert.match(service,/reviewedAlias:row.status==="archived"/);
   assert.match(recordsUi,/Reviewed archived alias/);
   assert.match(enrollment,/displayName:person.data\(\).displayName\|\|source.displayName/);
+});
+
+
+test("legal-name review preserves exact parts, explicit absence and canonical identity binding",()=>{
+  const {normalizeLegalNameReview,legalNameReviewCurrent,legalNameIdentityBasis}=require("../functions/school-student-records.js");
+  const person={displayName:"Fixture learner",birthDate:"2012-02-29"};
+  const input={state:"verified",givenName:" María José ",familyName:"Dela Cruz",middleNameState:"none",suffixState:"recorded",suffix:"III",evidenceReference:"Birth record R-1"};
+  const details=normalizeLegalNameReview(input);
+  assert.equal(details.givenName,"María José");assert.equal(details.middleName,null);assert.equal(details.familyName,"Dela Cruz");
+  const stored={...details,identityBasis:legalNameIdentityBasis(person),verifiedByUid:"registrar",verifiedAt:123};
+  assert.equal(legalNameReviewCurrent(stored,person),true);
+  assert.equal(legalNameReviewCurrent(stored,{...person,displayName:"Corrected learner"}),false);
+  assert.equal(legalNameReviewCurrent(stored,{...person,birthDate:"2012-03-01"}),false);
+  assert.equal(legalNameReviewCurrent({...stored,verifiedAt:null},person),false);
+  for(const change of [{givenName:""},{middleNameState:"unknown"},{middleNameState:"recorded"},{suffixState:"none"},{evidenceReference:""},{givenName:"A\nB"},{givenName:12},{state:"unrecorded"}])
+    assert.throws(()=>normalizeLegalNameReview({...input,...change}));
+});
+test("profile updates preserve omitted legal-name reviews and require a current identity snapshot for verification",()=>{
+  assert.match(service,/Object.hasOwn\(input.profile\|\|\{\},"legalNameReview"\)/);
+  assert.match(service,/input.expectedNameIdentityBasis!==legalNameIdentityBasis\(person.data\(\)\)/);
+  assert.match(service,/priorReview:prior.legalNameReview\|\|null,review:payload.legalNameReview/);
+  assert.match(recordsUi,/if\(legalNameDirty\)profile.legalNameReview=/);
+  assert.match(recordsUi,/result.schoolId!==schoolId\|\|result.personId!==personId/);
 });
