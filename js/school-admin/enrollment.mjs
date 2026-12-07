@@ -385,7 +385,7 @@ function clearHistoryDateEditor(){
 async function openHistoryDateEditor(item,record){
   if(saving||historyDateSaving)return;
   const run=++historyDateRun,host=get("en-history-date-editor");
-  host.replaceChildren();host.hidden=false;
+  host.replaceChildren();host.hidden=false;host.scrollIntoView({block:"start",behavior:"smooth"});
   const message=document.createElement("p");message.className="en-notice";message.setAttribute("role","status");message.textContent="Loading official date review…";host.append(message);
   const payload={personId:item.personId,yearId:record.yearId,termId:record.termId};
   try{
@@ -1750,7 +1750,7 @@ picker=createTenantSchoolPicker({
     catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]};
     if(get("en-registration-change-dialog").open)get("en-registration-change-dialog").close();
     if(get("en-progression-dialog").open)get("en-progression-dialog").close();
-    if(get("en-history-dialog").open)get("en-history-dialog").close();
+    closeStudentHistory();get("en-history-list").replaceChildren();get("en-history-events").replaceChildren();get("en-history-target").textContent="";get("en-history-status").textContent="";
     form.reset();cohortForm().reset();clearLoadedApplication({resetIdentity:true});
     registrations=[];registrationCursor=null;registrationBusy=false;legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBusy=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";get("en-registrations-count").textContent="";
     applications=[];applicationCursor=null;applicationBusy=false;get("en-applications-more").hidden=true;get("en-applications-count").textContent="";get("en-application-search").value="";get("en-application-status").value="pending";
