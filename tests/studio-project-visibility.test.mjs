@@ -50,8 +50,8 @@ test("recovery never changes the original assessment or promotes a personal copy
 test("cache keys preserve the released task UI while advancing Studio runtime behavior",()=>{
   // Shared UI releases may refresh the stylesheet cache key; runtime receipt keys remain pinned below.
   assert.match(html,/css\/playground-workspace\.css\?v=(?:20261204-library-controls-1|[a-f0-9]{12})"/);
-  assert.match(html,/js\/student\/playground\.js\?v=20261204-receipt-1/);
-  assert.match(ui,/project-studio\.mjs\?v=20261204-receipt-1/);
+  assert.match(html,/js\/student\/playground\.js\?v=20261207-historical-cloud-1/);
+  assert.match(ui,/project-studio\.mjs\?v=20261207-historical-cloud-1/);
   assert.match(ui,/studio-runtime-integration\.mjs\?v=20261123-java-diagnostics-1/);
 });
 
