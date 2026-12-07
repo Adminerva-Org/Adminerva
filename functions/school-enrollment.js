@@ -259,6 +259,27 @@ function resolveEffectivePlacementOnDate(review,date,registrationId){
   return {state:eligible?"eligible":"not_enrolled_on_date",reviewId:record.prior.reviewId};
 }
 
+
+// SF1 preparation is a diagnostic for existing canonical fields only. Do not
+// infer name components, religion, ethnicity, parent relationships or old addresses.
+function schoolRegisterCoreIssues({schoolId,personId,person,profile,claim,guardians,contact,date,sectionGrade,registrationGrade}){
+  const issues=[],hasText=value=>typeof value==="string"&&Boolean(value.trim());
+  if(!person||person.schoolId!==schoolId||person.kind!=="student")return ["identity_ownership"];
+  if(!hasText(person.displayName)||!validPlacementDate(person.birthDate)||person.birthDate>=date)issues.push("identity_details");
+  if(!hasText(person.studentNumber))issues.push("student_number_missing");
+  if(!profile||profile.schoolId!==schoolId||profile.personId!==personId)return [...issues,"registrar_profile_missing_or_conflicting"];
+  if(typeof profile.lrn!=="string"||!/^\d{12}$/.test(profile.lrn)||profile.lrnState!=="verified"||
+     !claim||claim.schoolId!==schoolId||claim.personId!==personId||claim.status!=="active")issues.push("lrn_review");
+  if(!["male","female"].includes(profile.sex)||!hasText(profile.birthPlace))issues.push("demographic_details");
+  if(![profile.addressLine,profile.barangay,profile.cityMunicipality,profile.province].every(hasText))issues.push("address_details");
+  if(!hasText(String(sectionGrade||""))||String(sectionGrade)!==String(registrationGrade||""))issues.push("grade_placement_review");
+  const primary=guardians?.filter(row=>row.status==="active"&&row.isPrimary===true)||[];
+  if(!Array.isArray(guardians)||guardians.some(row=>row.schoolId!==schoolId||row.studentPersonId!==personId)||
+     primary.length!==1||!hasText(primary[0]?.relationship)||!contact||contact.schoolId!==schoolId||contact.status!=="active"||
+     !hasText(contact.displayName)||!hasText(contact.mobile))issues.push("guardian_contact_review");
+  return issues;
+}
+
 function normalizedEmail(value,label,required=true){
   const out=typeof value==="string"?value.trim().toLowerCase():"";
   if(!out&&!required)return null;
@@ -1157,6 +1178,28 @@ function createSchoolEnrollmentService({db}){
     }
 
 
+
+    async function readSchoolRegisterCore({personId,date,sectionGrade,registrationGrade,read}){
+      const [personSnap,profileSnap,guardianSnap]=await Promise.all([
+        read(db.doc(root+"people/"+personId)),read(db.doc(root+"student_registrar_profiles/"+personId)),
+        read(db.collection(root+"guardian_relationships").where("studentPersonId","==",personId).limit(51))
+      ]);
+      const person=personSnap.data()||null,profile=profileSnap.data()||null;
+      if(!person||person.schoolId!==ctx.schoolId||person.kind!=="student")
+        deny("data-loss","Canonical student identity is unavailable.");
+      const guardians=guardianSnap.size>=51?null:guardianSnap.docs.map(doc=>doc.data());
+      const primary=guardians?.filter(row=>row.status==="active"&&row.isPrimary===true)||[];
+      const [claimSnap,contactSnap]=await Promise.all([
+        profile?.schoolId===ctx.schoolId&&profile.personId===personId&&typeof profile.lrn==="string"&&/^\d{12}$/.test(profile.lrn)?
+          read(db.doc(root+"student_lrn_claims/"+key("lrn",profile.lrn))):null,
+        primary.length===1&&primary[0].schoolId===ctx.schoolId&&primary[0].studentPersonId===personId&&typeof primary[0].guardianContactId==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(primary[0].guardianContactId)?
+          read(db.doc(root+"guardian_contacts/"+primary[0].guardianContactId)):null
+      ]);
+      const issues=schoolRegisterCoreIssues({schoolId:ctx.schoolId,personId,person,profile,claim:claimSnap?.data(),guardians,contact:contactSnap?.data(),date,sectionGrade,registrationGrade});
+      return {displayName:String(person.displayName||"Student").slice(0,140),studentNumber:String(person.studentNumber||"").slice(0,80),
+        registerPreparation:{state:issues.length?"review_required":"core_fields_available",issues,officialFormReady:false,basis:"current_canonical_profile"}};
+    }
+
     if(input.action==="historical_section_roster_review"){
       if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for historical roster review.");
       const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),
@@ -1182,19 +1225,26 @@ function createSchoolEnrollmentService({db}){
            row.programId!==calendar.programId||typeof row.personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.personId)){
           invalidRecords++;continue;
         }
-        let state="review_required",reviewId=null;
+        let state="review_required",reviewId=null,core=null;
         try{
-          const review=await db.runTransaction(tx=>effectiveDateContext(row.personId,yearId,termId,ref=>tx.get(ref)),{readOnly:true});
-          const current=review.records.find(item=>item.registrationId===doc.id);
-          if(current?.sectionId===sectionId&&current.revision===row.revision&&review.startDate===calendar.startDate&&review.endDate===calendar.endDate){
-            ({state,reviewId}=resolveEffectivePlacementOnDate(review,date,doc.id));
-          }
+          const result=await db.runTransaction(async tx=>{
+            await requireCurrentAdmin(tx);
+            const read=ref=>tx.get(ref);
+            const review=await effectiveDateContext(row.personId,yearId,termId,read);
+            const current=review.records.find(item=>item.registrationId===doc.id);
+            const eligibility=current?.sectionId===sectionId&&current.revision===row.revision&&review.startDate===calendar.startDate&&review.endDate===calendar.endDate?
+              resolveEffectivePlacementOnDate(review,date,doc.id):{state:"review_required",reviewId:null};
+            const core=await readSchoolRegisterCore({personId:row.personId,date,sectionGrade:section.data().gradeLevel,registrationGrade:current?.gradeLevel,read});
+            return {eligibility,core};
+          },{readOnly:true});
+          ({state,reviewId}=result.eligibility);core=result.core;
         }catch(error){
           // Missing history or unavailable reads are explicit unknowns, never silently omitted.
+          if(error instanceof TenantAccessError&&error.code==="permission-denied")throw error;
           if(!(error instanceof TenantAccessError))state="unavailable";
         }
-        items.push({personId:row.personId,registrationId:doc.id,displayName:String(row.displayName||"Student").slice(0,140),
-          studentNumber:String(row.studentNumber||"").slice(0,80),state,reviewId});
+        items.push({personId:row.personId,registrationId:doc.id,displayName:core?.displayName||"Student record requires review",
+          studentNumber:core?.studentNumber||"",state,reviewId,registerPreparation:core?.registerPreparation||{state:"unavailable",issues:[],officialFormReady:false,basis:"current_canonical_profile"}});
       }
       return {schoolId:ctx.schoolId,yearId,termId,sectionId,date,items,invalidRecords,
         nextCursor:snap.size>pageSize?page.at(-1).id:null,asOf:Date.now(),basis:"canonical_registration_candidates",
@@ -2165,7 +2215,7 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,planCanonicalSectionChange,
-  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,
+  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,schoolRegisterCoreIssues,
   canReviewApplication,
   isReviewedApplicationRevision,
   normalizeAdmissionRequirements,
