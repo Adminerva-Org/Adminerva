@@ -226,7 +226,7 @@ function placementServiceFixture(){
   const collection=(path,filters=[],cap=Infinity,cursor=null)=>({
     doc:(id)=>doc(path+"/"+(id||"audit-"+(++sequence))),
     where:(field,op,value)=>collection(path,[...filters,[field,value]],cap,cursor),
-    limit:n=>collection(path,filters,n,cursor),
+    limit:n=>collection(path,filters,n,cursor),select:()=>collection(path,filters,cap,cursor),
     orderBy:()=>collection(path,filters,cap,cursor),startAfter:id=>collection(path,filters,cap,id),
     get:async()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&!k.slice(path.length+1).includes("/")&&filters.every(([field,value])=>rows.get(k)[field]===value)).sort().filter(k=>!cursor||k.split("/").at(-1)>cursor).slice(0,cap).map(snapshot);return {docs,size:docs.length};}
   });
@@ -475,4 +475,38 @@ test("reverse working report preserves selected-period limitation and rejects ch
   assert.throws(()=>attachReverseReview(report,{...reverse,schoolId:"other"}),/scope/);
   assert.throws(()=>attachReverseReview(report,{...reverse,unmatchedSavedCount:2}),/coverage/);
   assert.equal(appendCandidatePage(joined,{...page,nextCursor:null,attendanceComparison:{revision:4}},scope).reverseReview,null);
+});
+
+
+test("annual registration coverage deduplicates person IDs and separates overlapping placements from ending records",()=>{
+  const {summarizeAnnualRegistrations}=require("../functions/school-enrollment.js");
+  const schoolId="school",yearId="year",programs=new Map([["p",{schoolId,name:"Program"}]]),terms=new Map([["t1",{schoolId,yearId,programId:"p",name:"First"}],["t2",{schoolId,yearId,programId:"p",name:"Second"}]]),sections=new Map([["s1",{schoolId,programId:"p",gradeLevel:"7",name:"A"}],["s2",{schoolId,programId:"p",gradeLevel:"7",name:"B"}]]);
+  const row={schoolId,yearId,programId:"p",termId:"t1",sectionId:"s1",gradeLevel:"7",personId:"learner",status:"active"};
+  const result=summarizeAnnualRegistrations([row,{...row,status:"ended",endReasonType:"section_change"},{...row,termId:"t2",sectionId:"s2"},{...row,sectionId:"missing"},{...row,personId:"other",status:"ended",endReasonType:"progression",progressionType:"promotion"},{...row,personId:"invalid",schoolId:"foreign"},{...row,personId:"third",status:"ended",endReasonType:"progression",progressionType:"withdrawal"}],{schoolId,yearId,terms,programs,sections});
+  assert.equal(result.recordCount,7);assert.equal(result.distinctPersonIds,3);
+  assert.equal(result.distinctWithActiveRecord,1);assert.equal(result.distinctWithEndedRecord,3);assert.equal(result.distinctWithBoth,1);
+  assert.equal(result.duplicateActivePersonPeriods,1);assert.equal(result.invalidRecords,1);assert.equal(result.unresolvedPlacementRecords,1);
+  assert.equal(result.endings.section_change,1);assert.equal(result.endings.promotion,1);assert.equal(result.endings.unclassified,1);
+  assert.equal(result.byProgram[0].distinctPersonIds,3);assert.equal(result.bySection.reduce((sum,row)=>sum+row.distinctPersonIds,0),4);
+  assert.equal(result.officialHistoricalHeadcount,false);assert.equal(result.canonicalIdentityOwnershipVerified,false);
+});
+test("annual registration coverage callable is school scoped and withholds capped or conflicting scans",async()=>{
+  const h=placementServiceFixture();
+  h.rows.set(h.root+"academic_programs/program",{schoolId:"review-school",name:"Program"});
+  h.rows.set(h.root+"sections/section",{...h.rows.get(h.root+"sections/section"),gradeLevel:"7"});
+  h.rows.set(h.root+"student_registrations/"+h.registrationId,{...h.rows.get(h.root+"student_registrations/"+h.registrationId),gradeLevel:"7",displayName:"Private student name"});
+  let result=await h.call("annual_registration_coverage");
+  assert.equal(result.state,"reviewed");assert.equal(result.coverage.distinctPersonIds,1);
+  assert.equal(result.coverage.bySection[0].distinctPersonIds,1);
+  assert.equal(JSON.stringify(result).includes("Private student name"),false);
+  assert.equal(JSON.stringify(result).includes('"learner"'),false);
+  await assert.rejects(h.call("annual_registration_coverage",{},"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("annual_registration_coverage",{},"platform"),e=>e.code==="permission-denied");
+  h.rows.set(h.root+"academic_programs/foreign",{schoolId:"other",name:"Private foreign program"});
+  result=await h.call("annual_registration_coverage");
+  assert.equal(result.state,"configuration_conflict");assert.equal(result.coverage,null);assert.equal(JSON.stringify(result).includes("Private foreign program"),false);
+  h.rows.delete(h.root+"academic_programs/foreign");
+  for(let i=0;i<5000;i++)h.rows.set(h.root+"student_registrations/extra"+i,{...h.rows.get(h.root+"student_registrations/"+h.registrationId)});
+  result=await h.call("annual_registration_coverage");
+  assert.equal(result.state,"limit");assert.equal(result.coverage,null);
 });
