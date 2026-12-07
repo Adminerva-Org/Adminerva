@@ -4,7 +4,7 @@ const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {authorizeCoordinator}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
-const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version"]);
+const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
 function text(value,max,label,required=false){
@@ -38,7 +38,25 @@ function publicationNumber(value){if(!Number.isSafeInteger(value)||value<1)deny(
 function active(doc,schoolId){return doc.exists&&doc.data().schoolId===schoolId&&doc.data().status==="active";}
 async function handleCurriculum({db,request,FieldValue}){
  const input=request.data||{},action=input.action,mode=input.scope==="school"?"school":input.scope==="coordinator"?"coordinator":"teacher";
- const role=mode==="school"?"school_admin":"teacher",ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]}),prefix="schools/"+ctx.schoolId+"/",offeringId=id(input.offeringId);
+ const role=mode==="school"?"school_admin":"teacher",ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]}),prefix="schools/"+ctx.schoolId+"/";
+ if(action==="curriculum_coordinator_options"){
+  if(mode!=="coordinator")deny("permission-denied","Coordinator appointment required.");
+  const scope={subjectId:id(input.subjectId),yearId:id(input.yearId),termId:id(input.termId)};
+  return db.runTransaction(async tx=>{
+   await authorizeCoordinator({tx,db,ctx,scope});
+   const result=await tx.get(db.collection(prefix+"course_offerings").where("subjectId","==",scope.subjectId).limit(501));
+   if(result.size>500)deny("resource-exhausted","Subject offerings exceed the current selection limit.");
+   const candidates=result.docs.filter(d=>active(d,ctx.schoolId)&&d.data().yearId===scope.yearId&&d.data().termId===scope.termId),rows=[],seen=new Set();
+   for(const doc of candidates){
+    const row=doc.data(),section=await tx.get(db.doc(prefix+"sections/"+id(row.sectionId))),program=await tx.get(db.doc(prefix+"academic_programs/"+id(row.programId)));
+    if(!active(section,ctx.schoolId)||!active(program,ctx.schoolId)||section.data().programId!==row.programId||!section.data().gradeLevel)continue;
+    const gradeLevel=section.data().gradeLevel,key=JSON.stringify([row.programId,gradeLevel]);if(seen.has(key))continue;seen.add(key);
+    rows.push({offeringId:doc.id,programName:String(program.data().name||row.programId),gradeLevel});
+   }
+   return {options:rows};
+  });
+ }
+ const offeringId=id(input.offeringId);
  if((action==="save_curriculum_map"&&mode==="teacher")||(action==="publish_curriculum_map"&&mode!=="school"))deny("permission-denied","This curriculum operation is not granted for your school role.");
  return db.runTransaction(async tx=>{
   const [school,member,offering]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"course_offerings/"+offeringId))]);
