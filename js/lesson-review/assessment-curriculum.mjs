@@ -50,13 +50,13 @@ export function mountAssessmentAlignment({host,call,isCurrent,taskId,scope="teac
    const reason=n("textarea");reason.maxLength=1000;reason.rows=2;reason.placeholder="Reason if assessment was already published or scored";
    const acknowledgement=n("input");acknowledgement.type="checkbox";const check=n("label","","flex gap-2 items-start text-sm");check.append(acknowledgement,n("span","Acknowledge retrospective annotation, if applicable. No existing scores will change."));
    const disclosure=n("details","","border rounded-lg p-3 space-y-2");disclosure.append(n("summary","Retrospective alignment (required for published/scored assessments)","font-semibold text-sm cursor-pointer"),field("Reason",reason),check);
-   if(old?.retrospective)disclosure.open=true;body.append(disclosure);
+   if(old?.retrospective||model.assessmentPublished)disclosure.open=true;body.append(disclosure);
    const save=btn("Save competency alignment",async()=>{
     if(busy||!current())return;
     const mappings=rows.filter(r=>r.select.value).map(r=>{const [unitId,code]=JSON.parse(r.select.value);return {criterionIndex:r.criterion.index,unitId,code};});
     busy=true;const controls=[...body.querySelectorAll("input,select,textarea,button")];controls.forEach(c=>c.disabled=true);refresh.disabled=true;
     try{await api("save_assessment_alignment",{version:p.version,rubricFingerprint:model.rubricFingerprint,expectedRevision:old?.revision||0,mappings,reason:reason.value,confirmRetrospective:acknowledgement.checked});if(current()){await load();status.textContent="Curriculum alignment saved. Existing grades unchanged.";}}
-    catch(e){if(current()){status.textContent=e.message;if(e.message.includes("retrospective"))disclosure.open=true;}}finally{busy=false;controls.forEach(c=>c.disabled=false);refresh.disabled=false;}
+    catch(e){if(current()){status.textContent=e.message;if(String(e.message).toLowerCase().includes("retrospective"))disclosure.open=true;}}finally{busy=false;controls.forEach(c=>c.disabled=false);refresh.disabled=false;}
    });body.append(save);
   }
   const history=n("div","","space-y-2"),historyButton=btn("Alignment history",async()=>{
