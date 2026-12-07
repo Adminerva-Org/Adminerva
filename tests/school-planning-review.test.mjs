@@ -49,3 +49,25 @@ test("a submitted saved lesson must carry the exact verified class scope",()=>{
  for(const patch of [{school_id:"other"},{offering_id:"wrong"},{class_context:null},{class_context:{...content.plan.class_context,termId:"wrong"}},{sessions:[]}])
   assert.throws(()=>validateLessonContext({...lesson,content:{...content,plan:{...content.plan,...patch}}},offering,ctx,"class-a"),{code:"failed-precondition"});
 });
+
+const {scopeKey,validateAppointment,expiryForTerm}=require("../functions/school-planning-coordinators.js");
+test("coordinator grant is exact, effective, school scoped and independent of ordinary teaching membership",()=>{
+ const scope={subjectId:"math",yearId:"year",termId:"term"};
+ const term={schoolId:ctx.schoolId,status:"active",yearId:"year",endDate:"2099-01-31"};
+ const expiry=expiryForTerm(term),grant={...scope,schoolId:ctx.schoolId,coordinatorUid:ctx.uid,status:"active",expiresAtMs:expiry};
+ assert.doesNotThrow(()=>validateAppointment(grant,ctx,scope,term,expiry-1));
+ for(const g of [null,{...grant,status:"ended"},{...grant,schoolId:"other"},{...grant,coordinatorUid:"other"},{...grant,subjectId:"science"}])
+  assert.throws(()=>validateAppointment(g,ctx,scope,term,expiry-1),{code:"permission-denied"});
+ assert.throws(()=>validateAppointment(grant,ctx,scope,term,expiry),{code:"permission-denied"});
+ assert.throws(()=>validateAppointment(grant,ctx,scope,{...term,endDate:"2098-01-31"},expiry-1),{code:"permission-denied"});
+ assert.notEqual(scopeKey(scope),scopeKey({...scope,termId:"other"}));
+ assert.throws(()=>expiryForTerm({endDate:"2099-02-30"}),{code:"failed-precondition"});
+});
+test("coordinator can endorse or return but never finally approve; administrator retains final authority",()=>{
+ const review={schoolId:ctx.schoolId,ownerUid:"other",status:"submitted"};
+ assert.equal(decisionPatch(review,ctx,"endorsed","Good",true).status,"endorsed");
+ assert.throws(()=>decisionPatch(review,ctx,"approved","",true),{code:"invalid-argument"});
+ assert.throws(()=>decisionPatch({...review,ownerUid:ctx.uid},ctx,"endorsed","",true),{code:"permission-denied"});
+ assert.throws(()=>decisionPatch({...review,status:"endorsed"},ctx,"endorsed","",true),{code:"failed-precondition"});
+ assert.equal(decisionPatch({...review,status:"endorsed"},ctx,"approved","").status,"approved");
+});
