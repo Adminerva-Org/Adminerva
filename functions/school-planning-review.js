@@ -3,6 +3,7 @@
 const {createHash}=require("node:crypto");
 const {FieldPath}=require("firebase-admin/firestore");
 const {TenantAccessError,getSchoolContext}=require("./tenant-access.js");
+const {scopeKey,authorizeCoordinator}=require("./school-planning-coordinators.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
 const ACTIONS=new Set(["submit_review","list_reviews","get_review","decide_review"]);
 function requireReviewRole(school,member,schoolId,role){
@@ -41,11 +42,11 @@ function validateLessonContext(resource,offering,ctx,offeringId){
     ["subjectId","yearId","termId","sectionId"].some(key=>plan.class_context?.[key]!==offering[key]))
   deny("failed-precondition","Attach the matching assigned class to the lesson and save the revision before submitting.");
 }
-function decisionPatch(review,ctx,decision,feedback){
+function decisionPatch(review,ctx,decision,feedback,coordinator=false){
  if(!review||review.schoolId!==ctx.schoolId)deny("not-found","Review is unavailable.");
  if(review.ownerUid===ctx.uid)deny("permission-denied","You cannot review your own submitted lesson.");
- if(review.status!=="submitted")deny("failed-precondition","This submission has already been reviewed.");
- if(!["approved","changes_requested"].includes(decision))deny("invalid-argument","Choose a review decision.");
+ if(review.status!=="submitted"&&(coordinator||review.status!=="endorsed"))deny("failed-precondition","This submission has already been reviewed.");
+ if(!(coordinator?["endorsed","changes_requested"]:["approved","changes_requested"]).includes(decision))deny("invalid-argument","Choose a review decision.");
  if(typeof feedback!=="string"||feedback.length>4000||
     (decision==="changes_requested"&&!feedback.trim()))
   deny("invalid-argument","Provide feedback when requesting changes (maximum 4000 characters).");
@@ -54,11 +55,13 @@ function decisionPatch(review,ctx,decision,feedback){
 function summary(doc){
  const {content,...rest}=doc.data();
  return {...rest,reviewId:doc.id,
+  ...(rest.coordinatorDecision?{coordinatorDecision:{...rest.coordinatorDecision,reviewedAt:rest.coordinatorDecision.reviewedAt?.toMillis?.()||null}}:{}),
   submittedAt:rest.submittedAt?.toMillis?.()||null,reviewedAt:rest.reviewedAt?.toMillis?.()||null};
 }
 async function handlePlanningReview({db,request,FieldValue}){
  const input=request.data||{},action=input.action;
- const role=action==="submit_review"?"teacher":action==="decide_review"?"school_admin":input.scope==="school"?"school_admin":"teacher";
+ const coordinator=input.scope==="coordinator"&&action!=="submit_review";
+ const role=coordinator?"teacher":action==="submit_review"?"teacher":action==="decide_review"?"school_admin":input.scope==="school"?"school_admin":"teacher";
  const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]});
  // Platform overrides are not school appointments; verify real membership even for a platform account.
  const prefix="schools/"+ctx.schoolId+"/",schoolRef=db.doc("platform_schools/"+ctx.schoolId),
@@ -70,6 +73,16 @@ async function handlePlanningReview({db,request,FieldValue}){
   return member.data();
  }
  if(action==="list_reviews"){
+  if(coordinator){
+   const scope={subjectId:input.subjectId,yearId:input.yearId,termId:input.termId},key=scopeKey(scope);
+   return db.runTransaction(async tx=>{
+    await authorizeCoordinator({tx,db,ctx,scope});
+    let q=reviews.where("reviewScopeKey","==",key).orderBy(FieldPath.documentId());
+    if(input.cursor)q=q.startAfter(checkedId(input.cursor,"review cursor",128));
+    const snap=await tx.get(q.limit(51)),docs=snap.docs.slice(0,50);
+    return {reviews:docs.filter(d=>{const row=d.data();return row.schoolId===ctx.schoolId&&["subjectId","yearId","termId"].every(k=>row[k]===scope[k]);}).map(summary),nextCursor:snap.size>50?docs.at(-1).id:null,truncated:snap.size>50};
+   });
+  }
   await authorize({get:ref=>ref.get()});
   // Bounded, explicit school/own scope. Never query the private teaching_resources collection.
   let query=(role==="school_admin"?reviews:reviews.where("ownerUid","==",ctx.uid)).orderBy(FieldPath.documentId());
@@ -100,7 +113,7 @@ async function handlePlanningReview({db,request,FieldValue}){
    validateLessonContext(data,course,ctx,offeringId);
    const now=FieldValue.serverTimestamp();
    tx.create(ref,{schoolId:ctx.schoolId,ownerUid:ctx.uid,ownerName:String(member.displayName||ctx.uid).slice(0,180),resourceId,revision,offeringId,
-    subjectId:course.subjectId,yearId:course.yearId,termId:course.termId,sectionId:course.sectionId||null,
+    subjectId:course.subjectId,yearId:course.yearId,termId:course.termId,sectionId:course.sectionId||null,reviewScopeKey:scopeKey(course),
     title:data.title,lessonSummary:{subject:String(data.content.plan.subject_title||"").slice(0,180),year:String(data.content.plan.school_year||"").slice(0,80),term:String(data.content.plan.academic_term||"").slice(0,120),week:String(data.content.plan.course_week||"").slice(0,80)},content:data.content,status:"submitted",submittedAt:now});
    tx.create(audit.doc(),{schoolId:ctx.schoolId,resourceId,reviewId:id,revision,
     actorUid:ctx.uid,action:"lesson_review_submitted",createdAt:now});
@@ -112,19 +125,22 @@ async function handlePlanningReview({db,request,FieldValue}){
   return db.runTransaction(async tx=>{
    await authorize(tx);
    const doc=await tx.get(ref),data=doc.data();
-   if(!data||data.schoolId!==ctx.schoolId||(role!=="school_admin"&&data.ownerUid!==ctx.uid))
+   if(!data||data.schoolId!==ctx.schoolId||(!coordinator&&role!=="school_admin"&&data.ownerUid!==ctx.uid))
     deny("not-found","Review is unavailable.");
+   if(coordinator)await authorizeCoordinator({tx,db,ctx,scope:data});
    return {...summary(doc),content:data.content};
   });
  }
  if(action==="decide_review"){
   return db.runTransaction(async tx=>{
    await authorize(tx);
-   const doc=await tx.get(ref),data=doc.data(),patch=decisionPatch(data,ctx,input.decision,input.feedback??""),
-    now=FieldValue.serverTimestamp();
-   tx.update(ref,{...patch,reviewedAt:now});
+   const doc=await tx.get(ref),data=doc.data();
+   if(!data||data.schoolId!==ctx.schoolId)deny("not-found","Review is unavailable.");
+   const appointment=coordinator?await authorizeCoordinator({tx,db,ctx,scope:data}):null;
+   const patch=decisionPatch(data,ctx,input.decision,input.feedback??"",coordinator),now=FieldValue.serverTimestamp();
+   tx.update(ref,{...patch,reviewedAt:now,...(coordinator?{coordinatorDecision:{...patch,...appointment,reviewedAt:now}}:{})});
    tx.create(audit.doc(),{schoolId:ctx.schoolId,resourceId:data.resourceId,reviewId:id,
-    revision:data.revision,actorUid:ctx.uid,action:"lesson_review_"+patch.status,createdAt:now});
+    revision:data.revision,actorUid:ctx.uid,action:"lesson_review_"+patch.status,...(appointment||{}),createdAt:now});
    return {reviewId:id,status:patch.status};
   });
  }
