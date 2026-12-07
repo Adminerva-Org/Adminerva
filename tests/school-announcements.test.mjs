@@ -10,9 +10,32 @@ function fixture(){
  const rows=new Map([["platform_schools/"+school,{state:"active"}],...["admin","student","teacher"].map(uid=>[root+"memberships/"+uid,{schoolId:school,status:"active",roles:[uid==="admin"?"school_admin":uid]}])]);
  const doc=p=>({path:p,id:p.split("/").at(-1),get:async()=>snap(p),collection:n=>collection(p+"/"+n)});
  const snap=p=>({...doc(p),exists:rows.has(p),data:()=>rows.get(p)});
- const collection=p=>({doc:id=>doc(p+"/"+id)});
+ const valueOf=value=>typeof value?.toMillis==="function"?value.toMillis():value;
+ const query=(p,filters=[],order=null,count=Infinity,cursor=null)=>({
+   path:p,query:true,doc:id=>doc(p+"/"+id),
+   where:(key,op,value)=>query(p,[...filters,[key,op,value]],order,count,cursor),
+   orderBy:(key,direction)=>query(p,filters,[key,direction],count,cursor),
+   limit:n=>query(p,filters,order,n,cursor),
+   startAfter:after=>query(p,filters,order,count,after),
+   read:()=>{
+     let docs=[...rows.keys()].filter(key=>key.startsWith(p+"/")&&key.slice(p.length+1).indexOf("/")===-1).map(snap);
+     docs=docs.filter(d=>filters.every(([key,op,v])=>{
+       const a=d.data()[key];if(op==="==")return a===v;
+       if(op===">")return a>v;
+       if(op==="array-contains-any")return Array.isArray(a)&&a.some(item=>v.includes(item));
+       throw Error("Unsupported filter "+op);
+     }));
+     if(order)docs.sort((a,b)=>{
+       const av=valueOf(a.data()[order[0]]),bv=valueOf(b.data()[order[0]]);
+       return ((av>bv?1:av<bv?-1:0)*(order[1]==="desc"?-1:1))||a.id.localeCompare(b.id);
+     });
+     if(cursor){const i=docs.findIndex(d=>d.id===cursor.id);if(i>=0)docs=docs.slice(i+1);}
+     docs=docs.slice(0,count);return {docs,size:docs.length};
+   }
+ });
+ const collection=p=>query(p);
  const db={doc,collection,runTransaction:async cb=>{
-   const writes=[];const result=await cb({get:async ref=>snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
+   const writes=[];const result=await cb({get:async ref=>ref.query?ref.read():snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
    for(const [p,v] of writes)rows.set(p,v);return result;
  }};
  return {rows,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
@@ -113,4 +136,20 @@ test("personnel audiences derive from linked active staff appointments, never a 
  await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
  rows.get(person).authUid="teacher";rows.get(appointment).schoolId="other-school";
  await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+});
+
+test("reader list and ticker deduplicate overlapping audiences and exclude expired or inaccessible notices",async()=>{
+ const {api,rows}=fixture(),next="b1234567-1234-4123-8123-123456789abc",third="c1234567-1234-4123-8123-123456789abc";
+ rows.get(root+"memberships/teacher").roles=["teacher","registrar"];
+ const future=Date.now()+3600000;
+ await api(req("admin","create",{...fields,audiences:["teacher","registrar"],publish:true,tickerUntil:future}));
+ await api(req("admin","create",{...fields,announcementId:next,audiences:["student"],publish:true,tickerUntil:future}));
+ await api(req("admin","create",{...fields,announcementId:third,audiences:["teacher"],publish:true,expiresAt:future,tickerUntil:future}));
+ rows.get(root+"school_announcements/"+third).expiresAt=1;
+ const list=await api(req("teacher","list")),ticker=await api(req("teacher","ticker"));
+ assert.deepEqual(list.items.map(item=>item.announcementId),[id]);
+ assert.deepEqual(ticker.items.map(item=>item.announcementId),[id]);
+ assert.equal("body" in ticker.items[0],false);
+ assert.equal("actorUid" in list.items[0],false);
+ assert.equal((await api(req("admin","manage"))).items.length,3);
 });

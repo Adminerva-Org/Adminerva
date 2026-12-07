@@ -54,7 +54,7 @@ async function changeStaffAppointment({db,ctx,personId,input,stamp=()=>FieldValu
       tx.get(db.doc(root+"people/"+personId)),tx.get(ref)
     ]);
     const member=admin.data(),p=person.data(),row=snapshot.data();
-    if(!["active","pilot"].includes(school.data()?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!member.roles?.includes("school_admin"))
+    if(!["active","pilot"].includes(school.data()?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!Array.isArray(member.roles)||!member.roles.includes("school_admin"))
       fail("permission-denied","School Administrator access has changed.");
     if(!p||p.schoolId!==ctx.schoolId||p.kind!=="staff"||p.status!=="active")fail("failed-precondition","Select an active staff person in this school.");
     if(row&&!matches(row,ctx.schoolId,personId))fail("failed-precondition","Staff appointment scope could not be verified.");
