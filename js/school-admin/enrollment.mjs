@@ -1,6 +1,8 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
+import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
+import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,registerWorkingRows} from "./register-working-report.mjs?v=20261207-2";
 
 const get=id=>document.getElementById(id);
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
@@ -83,7 +85,7 @@ async function latest(source,action,details={}){
 function setSaving(value){
   saving=value;
   if(value){
-    ++refreshVersion;++overviewRun;
+    ++refreshVersion;++overviewRun;clearHistoricalRoster();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
   }
   for(const control of form.elements)control.disabled=value;
@@ -377,8 +379,68 @@ function historyEventLabel(action){
     student_registration_progressed:"Academic progression recorded"
   }[action]||String(action||"Registration change").replaceAll("_"," ");
 }
+
+let historyDateRun=0,historyDateSaving=false;
+function clearHistoryDateEditor(){
+  ++historyDateRun;get("en-history-date-editor").replaceChildren();get("en-history-date-editor").hidden=true;
+}
+async function openHistoryDateEditor(item,record){
+  if(saving||historyDateSaving)return;
+  const run=++historyDateRun,host=get("en-history-date-editor");
+  host.replaceChildren();host.hidden=false;host.scrollIntoView({block:"start",behavior:"smooth"});
+  const message=document.createElement("p");message.className="en-notice";message.setAttribute("role","status");message.textContent="Loading official date review…";host.append(message);
+  const payload={personId:item.personId,yearId:record.yearId,termId:record.termId};
+  try{
+    const review=await perform("preview_effective_placement_dates",payload);
+    if(run!==historyDateRun||!get("en-history-dialog").open)return;
+    if(review.schoolId!==picker.scope.current?.schoolId||review.personId!==payload.personId||review.yearId!==payload.yearId||review.termId!==payload.termId)
+      throw Error("Official date review scope could not be verified.");
+    message.textContent=(review.current?"Current attestation exists. Review or correct it.":"Official dates require review.")+" Academic period: "+review.startDate+" to "+review.endDate+". Enter first and last enrolled dates inclusive, based on official evidence. Leave no last date only for an open recorded interval. These are not daily attendance marks.";
+    const form=document.createElement("form");form.className="en-list mt-3";
+    const controls=[];
+    const field=(label,type,value,required=true)=>{
+      const wrapper=document.createElement("label"),caption=document.createElement("span"),input=document.createElement("input");
+      wrapper.className="block en-muted";caption.textContent=label;input.type=type;input.value=value||"";input.required=required;input.className="en-input w-full";wrapper.append(caption,input);return {wrapper,input};
+    };
+    for(const row of review.records){
+      const group=document.createElement("fieldset"),legend=document.createElement("legend");
+      group.className="en-summary";legend.textContent=registrationLabel({...record,sectionId:row.sectionId,programId:row.programId,gradeLevel:row.gradeLevel})+" · "+row.status;group.append(legend);
+      const intervals=row.intervals.map((interval,index)=>{
+        const note=document.createElement("p");note.className="en-muted";note.textContent="Recorded interval "+(index+1)+": "+dateLabel(interval.recordedFrom)+" → "+(interval.recordedUntil?dateLabel(interval.recordedUntil):"open");group.append(note);
+        const prior=row.prior?.lifecycleRevision===row.revision?row.prior.intervals?.[index]:null;
+        const first=field("First enrolled date","date",prior?.firstDate),last=interval.recordedUntil===null?null:field("Last enrolled date (inclusive)","date",prior?.lastDate);
+        for(const f of [first,last].filter(Boolean)){f.input.min=review.startDate;f.input.max=review.endDate<review.today?review.endDate:review.today;group.append(f.wrapper);}
+        return {first:first.input,last:last?.input||null};
+      });controls.push({registrationId:row.registrationId,intervals});form.append(group);
+    }
+    const reference=field("Official evidence reference (record identifier, not document contents)","text",review.current?review.records[0].prior.evidenceReference:"");
+    reference.input.maxLength=160;reference.input.minLength=3;
+    const reason=field("Reason for attestation or correction","text","");reason.input.maxLength=500;reason.input.minLength=8;
+    const save=document.createElement("button"),cancel=document.createElement("button"),actions=document.createElement("div");
+    save.type="submit";save.className="en-btn";save.textContent="Attest reviewed dates";
+    cancel.type="button";cancel.className="en-btn secondary";cancel.textContent="Cancel";cancel.addEventListener("click",()=>{if(!historyDateSaving)clearHistoryDateEditor();});
+    actions.className="flex flex-wrap gap-2";actions.append(save,cancel);form.append(reference.wrapper,reason.wrapper,actions);host.append(form);
+    form.addEventListener("submit",event=>{
+      event.preventDefault();if(saving||historyDateSaving||run!==historyDateRun||!form.reportValidity())return;
+      const entries=controls.map(row=>({registrationId:row.registrationId,intervals:row.intervals.map(i=>({firstDate:i.first.value,lastDate:i.last?i.last.value:null}))}));
+      if(!confirm("Attest these dates for every reviewed placement in this academic period? Prior evidence will be retained."))return;
+      void (async()=>{
+        historyDateSaving=true;clearHistoricalRoster();save.disabled=true;cancel.disabled=true;message.textContent="Saving reviewed official dates…";
+        for(const control of form.querySelectorAll("input"))control.disabled=true;
+        try{
+          const result=await perform("save_effective_placement_dates",{...payload,token:review.token,entries,evidenceReference:reference.input.value.trim(),reason:reason.input.value.trim()});
+          if(result.schoolId!==review.schoolId||result.personId!==review.personId||result.yearId!==review.yearId||result.termId!==review.termId)throw Error("Review receipt scope could not be verified. Reload before retrying.");
+          if(run===historyDateRun){host.replaceChildren();const receipt=document.createElement("p");receipt.className="en-notice";receipt.textContent="Official dates attested for "+result.registrationCount+" registration(s). Reopen the review to inspect or correct them.";host.append(receipt);}
+        }catch(error){if(run===historyDateRun)message.textContent=error?.message||"Date review could not be saved. Reload before retrying.";}
+        finally{historyDateSaving=false;save.disabled=false;cancel.disabled=false;for(const control of form.querySelectorAll("input"))control.disabled=false;}
+      })();
+    });
+  }catch(error){if(run===historyDateRun)message.textContent=error?.message||"Official date review unavailable.";}
+}
+
 async function openStudentHistory(item){
-  if(saving)return;
+  if(saving||historyDateSaving)return;
+  clearHistoryDateEditor();
   const run=++historyRun,dialog=get("en-history-dialog"),host=get("en-history-list"),
     eventsHost=get("en-history-events"),message=get("en-history-status");
   host.replaceChildren();eventsHost.replaceChildren();
@@ -392,6 +454,7 @@ async function openStudentHistory(item){
     message.textContent=result.registrations.length+" registration record"+(result.registrations.length===1?"":"s")+
       " · "+result.activeRegistrationCount+" active official placement"+(result.activeRegistrationCount===1?"":"s")+(result.complete===false?" in loaded records. History is incomplete; further review is required.":".");
     if(review)message.textContent+=" "+review.consistentCount+" audit-consistent · "+review.reviewCount+" require review. Recorded dates are not verified official effective dates.";
+    const periods=new Set();
     for(const record of result.registrations){
       const card=document.createElement("article");card.className="en-row";card.setAttribute("role","listitem");
       const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
@@ -418,6 +481,12 @@ async function openStudentHistory(item){
         for(const issue of placement.issues||[]){const note=document.createElement("p");note.className="en-muted";note.textContent=issue;info.append(note);}
         for(const interval of placement.intervals||[]){const note=document.createElement("p");note.className="en-muted";note.textContent="Recorded active: "+dateLabel(interval.recordedFrom)+" → "+(interval.recordedUntil?dateLabel(interval.recordedUntil):"currently open");info.append(note);}
       }
+      const periodKey=JSON.stringify([record.yearId,record.termId]);
+      if(result.complete&&placement?.state==="audit_consistent"&&!periods.has(periodKey)&&!picker.scope.current.platformOverride){
+        periods.add(periodKey);
+        const dates=document.createElement("button");dates.type="button";dates.className="en-btn secondary";dates.textContent="Review official dates for period";
+        dates.addEventListener("click",()=>void openHistoryDateEditor(item,record));info.append(dates);
+      }
       card.append(info);host.append(card);
     }
     if(!result.registrations.length){
@@ -442,10 +511,11 @@ async function openStudentHistory(item){
   }
 }
 function closeStudentHistory(){
-  ++historyRun;if(get("en-history-dialog").open)get("en-history-dialog").close();
+  if(historyDateSaving)return;
+  clearHistoryDateEditor();++historyRun;if(get("en-history-dialog").open)get("en-history-dialog").close();
 }
 get("en-history-close").addEventListener("click",closeStudentHistory);
-get("en-history-dialog").addEventListener("cancel",()=>{++historyRun;});
+get("en-history-dialog").addEventListener("cancel",event=>{if(historyDateSaving){event.preventDefault();return;}clearHistoryDateEditor();++historyRun;});
 
 function cohortForm(){return get("en-cohort-form");}
 function cohortRows(){
@@ -1343,19 +1413,115 @@ async function reviewApplication(item,nextStatus){
   finally{setSaving(false);}
 }
 let reportData=null,reportRun=0;
+let historicalRosterRun=0,historicalRosterCursor=null,historicalRosterBusy=false,historicalRosterScope=null,historicalReport=null;
+function clearHistoricalRoster(){
+  ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;historicalReport=null;
+  get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;get("en-register-print-report").replaceChildren();
+  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";
+  get("en-historical-roster-more").hidden=true;get("en-historical-roster-load").disabled=false;
+}
+function refreshHistoricalRosterSections(){
+  clearHistoricalRoster();
+  const term=(catalog.terms||[]).find(row=>row.id===get("en-report-term").value);
+  options(get("en-historical-roster-section"),term?(catalog.sections||[]).filter(row=>row.programId===term.programId):[],"Choose section");
+}
+async function loadHistoricalRoster(more=false){
+  if(saving||historicalRosterBusy)return;
+  const scope={yearId:get("en-report-year").value,termId:get("en-report-term").value,
+    sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};
+  if(!scope.yearId||!scope.termId||!scope.sectionId||!scope.date){get("en-historical-roster-status").textContent="Choose a year, period, section and date.";return;}
+  if(more&&(!historicalRosterCursor||JSON.stringify(scope)!==historicalRosterScope))return;
+  if(!more)clearHistoricalRoster();
+  const run=++historicalRosterRun,host=get("en-historical-roster-results"),notice=get("en-historical-roster-status"),
+    schoolId=picker.scope.current?.schoolId;
+  historicalRosterBusy=true;get("en-historical-roster-load").disabled=true;get("en-historical-roster-more").disabled=true;get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;
+  notice.textContent="Reviewing recorded candidates and official date evidence…";
+  try{
+    const result=await perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null});
+    if(run!==historicalRosterRun)return;
+    if(result.schoolId!==schoolId||Object.keys(scope).some(key=>result[key]!==scope[key])||result.officialRosterVerified!==false)
+      throw Error("Historical roster review scope could not be verified.");
+    const reportScope={schoolId,...scope};
+    historicalReport=appendCandidatePage(more?historicalReport:null,result,reportScope);
+    if(!more)host.replaceChildren();
+    for(const item of result.items||[]){
+      const row=document.createElement("article");row.className="en-row";
+      const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
+      name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");meta.className="en-muted";meta.textContent=rosterReviewLabel(item.state);info.append(name,meta);
+      const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Placement history";
+      link.href="school-enrollment.html?"+new URLSearchParams({schoolId,personId:item.personId,registrationId:item.registrationId,intent:"history"});
+      const preparation=item.registerPreparation;
+      const detail=document.createElement("p");detail.className="en-muted";
+      detail.textContent=preparationLabel(preparation);
+      const attendance=document.createElement("p");attendance.className="en-muted";attendance.textContent=attendanceComparisonLabel(item.attendanceComparison);info.append(attendance);
+      info.append(detail);
+      const movement=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Learner movement evidence";summary.className="font-bold text-sm";movement.append(summary);
+      for(const text of movementLabels(item.movement)){const line=document.createElement("p");line.className="en-muted";line.textContent=text;movement.append(line);}
+      info.append(movement);
+      const records=document.createElement("a");records.className="en-btn secondary";records.textContent="Student records";
+      records.href="school-student-records.html?"+new URLSearchParams({schoolId,personId:item.personId});
+      const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";actions.append(link,records);
+      row.append(info,actions);host.append(row);
+    }
+    if(result.invalidRecords){const warning=document.createElement("p");warning.className="en-notice";warning.textContent=result.invalidRecords+" invalid registration candidate(s) in this page; school data review required.";host.append(warning);}
+    historicalRosterCursor=result.nextCursor||null;historicalRosterScope=JSON.stringify(scope);
+    get("en-historical-roster-more").hidden=!historicalRosterCursor;
+    get("en-historical-roster-xlsx").disabled=false;get("en-historical-roster-print").disabled=false;
+    notice.textContent=historicalReport.records.length+" reviewed candidate rows · "+(historicalRosterCursor?"More candidate records are available.":"Candidate scan reached the last page.")+" Results are not an official roster, attendance denominator or proof that all learners are recorded. SF1 checks use current profile fields, not historical address or guardian snapshots.";
+    if(!result.items?.length&&!result.invalidRecords){const empty=document.createElement("p");empty.className="en-muted";empty.textContent="No canonical registration candidates in this page.";host.append(empty);}
+  }catch(error){if(run===historicalRosterRun){notice.textContent=error?.message||"Historical candidate review unavailable.";if(historicalReport)notice.textContent+=" Earlier reviewed rows remain partial; reload to obtain fresh results.";}}
+  finally{if(run===historicalRosterRun){historicalRosterBusy=false;get("en-historical-roster-load").disabled=false;get("en-historical-roster-more").disabled=false;get("en-historical-roster-xlsx").disabled=!historicalReport;get("en-historical-roster-print").disabled=!historicalReport;}}
+}
+get("en-historical-roster-load").addEventListener("click",()=>void loadHistoricalRoster());
+get("en-historical-roster-more").addEventListener("click",()=>void loadHistoricalRoster(true));
+get("en-historical-roster-section").addEventListener("change",clearHistoricalRoster);
+get("en-historical-roster-date").addEventListener("change",clearHistoricalRoster);
+function currentWorkingRegisterRows(){
+  if(saving||historyDateSaving||historicalRosterBusy||!historicalReport)return null;
+  const scope=historicalReport.scope,current=picker.scope.current;
+  if(current?.schoolId!==scope.schoolId||current.platformOverride===true||!current.roles.some(role=>["school_admin","registrar"].includes(role)))return null;
+  const selection={yearId:get("en-report-year").value,termId:get("en-report-term").value,sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};
+  if(Object.keys(selection).some(key=>scope[key]!==selection[key]))return null;
+  const find=(rows,id)=>rows.find(row=>row.id===id)?.name||id;
+  return registerWorkingRows(historicalReport,{school:current.name,year:find(catalog.years,scope.yearId),term:find(catalog.terms,scope.termId),section:find(catalog.sections,scope.sectionId)});
+}
+get("en-historical-roster-xlsx").addEventListener("click",()=>{
+  try{
+    const rows=currentWorkingRegisterRows();if(!rows)return;
+    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,72,26]});
+  }catch(error){get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}
+});
+get("en-historical-roster-print").addEventListener("click",()=>{
+  const report=get("en-register-print-report");
+  try{
+    const rows=currentWorkingRegisterRows();if(!rows)return;
+    report.replaceChildren();
+    const title=document.createElement("h1");title.textContent=rows[0][0];report.append(title);
+    for(const row of rows.slice(1,7)){const line=document.createElement("p");line.textContent=row.join(" · ");report.append(line);}
+    const table=document.createElement("table"),head=document.createElement("thead"),body=document.createElement("tbody");
+    const tr=document.createElement("tr");for(const value of rows[7]){const cell=document.createElement("th");cell.textContent=value;tr.append(cell);}head.append(tr);
+    for(const row of rows.slice(8)){const line=document.createElement("tr");for(const value of row){const cell=document.createElement("td");cell.textContent=value;line.append(cell);}body.append(line);}
+    table.append(head,body);report.append(table);
+    document.body.classList.add("en-register-printing");
+    window.print();
+  }catch(error){get("en-historical-roster-status").textContent=error?.message||"Print/PDF unavailable.";}
+  finally{document.body.classList.remove("en-register-printing");report.replaceChildren();}
+});
+
+
 function clearReport(){
   ++reportRun;reportData=null;get("en-report-results").replaceChildren();get("en-report-headcount").replaceChildren();get("en-report-headcount").hidden=true;get("en-report-export").disabled=true;get("en-report-status").textContent="";
 }
 function refreshReportTerms(){
   const yearId=get("en-report-year").value,term=get("en-report-term");term.replaceChildren(new Option("All periods",""));
   for(const row of (catalog.terms||[]).filter(row=>row.yearId===yearId))term.append(new Option(row.name||row.id,row.id));
-  term.value="";clearReport();
+  term.value="";clearReport();refreshHistoricalRosterSections();
 }
 function refreshReportYears(){
   options(get("en-report-year"),catalog.years||[],"Choose academic year");refreshReportTerms();
 }
 get("en-report-year").addEventListener("change",refreshReportTerms);
-get("en-report-term").addEventListener("change",clearReport);
+get("en-report-term").addEventListener("change",()=>{clearReport();refreshHistoricalRosterSections();});
 const reportGroups=[["applications","Admissions · academic year"],["registrations","Registration records · selected period"],["documentRequests","Document requests · all years"]];
 function reportLabel(value){return value.replaceAll("_"," ");}
 function renderReport(data){
@@ -1664,14 +1830,14 @@ get("en-refresh").addEventListener("click",()=>void refreshAll().catch(error=>{
 picker=createTenantSchoolPicker({
   host:get("en-school-picker"),status,
   onBeforeChange:async()=>{
-    if(saving)throw new Error("Finish the current enrollment before switching schools.");
+    if(saving||historyDateSaving)throw new Error("Finish the current enrollment or date review before switching schools.");
     if(!discardDraft())throw new Error("Keep the current school open to finish the unsaved enrollment.");
     if(requirementsReview&&!confirm("Discard the open requirements review?"))throw new Error("Finish the requirements review before switching schools.");
     if(requirementsReview)closeRequirements();
     if(correctionReview&&!confirm("Discard the open correction?"))throw new Error("Finish the correction before switching schools.");
     if(correctionReview)closeCorrection();
     if(documentReview)closeDocuments();
-    if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();
+    if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();clearHistoricalRoster();get("en-historical-roster-section").replaceChildren();get("en-historical-roster-date").value="";
     if(get("en-template-dialog").open&&!confirm("Discard the open template editor?"))throw new Error("Finish the template edit before switching schools.");
     closeTemplateEditor();get("en-template-open").hidden=true;closeClearance();closeClearancePolicy();get("en-clearance-policy-open").hidden=true;
     ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
@@ -1682,7 +1848,7 @@ picker=createTenantSchoolPicker({
     catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]};
     if(get("en-registration-change-dialog").open)get("en-registration-change-dialog").close();
     if(get("en-progression-dialog").open)get("en-progression-dialog").close();
-    if(get("en-history-dialog").open)get("en-history-dialog").close();
+    closeStudentHistory();get("en-history-list").replaceChildren();get("en-history-events").replaceChildren();get("en-history-target").textContent="";get("en-history-status").textContent="";
     form.reset();cohortForm().reset();clearLoadedApplication({resetIdentity:true});
     registrations=[];registrationCursor=null;registrationBusy=false;legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBusy=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";get("en-registrations-count").textContent="";
     applications=[];applicationCursor=null;applicationBusy=false;get("en-applications-more").hidden=true;get("en-applications-count").textContent="";get("en-application-search").value="";get("en-application-status").value="pending";
@@ -1702,7 +1868,7 @@ picker=createTenantSchoolPicker({
         :"Compatibility enrollment: contact your School Administrator for placement.";
       return;
     }
-    get("en-template-open").hidden=!current.roles.includes("school_admin")||current.platformOverride===true;get("en-clearance-policy-open").hidden=get("en-template-open").hidden;
+    get("en-template-open").hidden=!current.roles.includes("school_admin")||current.platformOverride===true;get("en-clearance-policy-open").hidden=get("en-template-open").hidden;get("en-historical-roster-review").hidden=current.platformOverride===true;
     get("en-find-existing").href="school-student-records.html?schoolId="+encodeURIComponent(current.schoolId);
     showEnrollmentView(activeEnrollmentView);
     renderActivation(current.schoolId);workspace.hidden=false;
