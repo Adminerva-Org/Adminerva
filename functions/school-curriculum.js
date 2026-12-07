@@ -2,10 +2,12 @@
 /** Official school curriculum: one map per program/grade/subject/year/term, independent of section. */
 const {createHash}=require("node:crypto");
 const {mapKey}=require("./school-curriculum-alignment.js");
+const {pacingReport,validDate,deadline}=require("./school-curriculum-pacing.js");
+const {today}=require("./school-instruction-delivery.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {authorizeCoordinator,scopeKey}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
-const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage"]);
+const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage","get_curriculum_delivery_coverage","get_curriculum_pacing","compare_curriculum_pacing"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
 function text(value,max,label,required=false){
@@ -15,12 +17,16 @@ function text(value,max,label,required=false){
 function validateMap(input,{publish=false}={}){
  if(!input||!Array.isArray(input.units)||input.units.length>60||publish&&!input.units.length)deny("invalid-argument","Include up to 60 curriculum units.");
  const title=text(input.title,180,"Curriculum title",true),source=text(input.source??"",1000,"Curriculum source",publish),codes=new Map(),unitIds=new Set();
+ const pacingStartWeek=input.pacingStartWeek??1;
+ if(!Number.isSafeInteger(pacingStartWeek)||pacingStartWeek<1||pacingStartWeek>60)deny("invalid-argument","First pacing week must be 1–60.");
  const units=input.units.map(unit=>{
   if(!unit||!Array.isArray(unit.competencies)||unit.competencies.length>40||publish&&!unit.competencies.length)deny("invalid-argument","Each published unit needs 1–40 competencies.");
   const unitId=id(unit.unitId),week=unit.week;
   if(unitIds.has(unitId)||!Number.isSafeInteger(week)||week<1||week>60)deny("invalid-argument","Unit identifiers must be unique and weeks must be 1–60.");
+  const targetDate=unit.targetDate||null;
+  if(targetDate&&!validDate(targetDate))deny("invalid-argument","Choose a valid unit target date.");
   unitIds.add(unitId);const unitCodes=new Set();
-  return {unitId,week,title:text(unit.title,180,"Unit title",true),contentStandard:text(unit.contentStandard??"",4000,"Content standard"),performanceStandard:text(unit.performanceStandard??"",4000,"Performance standard"),competencies:unit.competencies.map(c=>{
+  return {unitId,week,...(targetDate?{targetDate}:{}),title:text(unit.title,180,"Unit title",true),contentStandard:text(unit.contentStandard??"",4000,"Content standard"),performanceStandard:text(unit.performanceStandard??"",4000,"Performance standard"),competencies:unit.competencies.map(c=>{
    const code=text(c?.code,100,"Competency code",true),key=code.toLowerCase();
    const description=text(c?.description,2000,"Competency description",true);
    if(unitCodes.has(key)||codes.has(key)&&codes.get(key)!==description)deny("invalid-argument","Repeated competency codes must use the same wording and occur only once per unit: "+code);
@@ -28,7 +34,7 @@ function validateMap(input,{publish=false}={}){
    return {code,description};
   })};
  });
- const value={title,source,units:units.sort((a,b)=>a.week-b.week)};
+ const value={title,source,pacingStartWeek,units:units.sort((a,b)=>a.week-b.week)};
  if(Buffer.byteLength(JSON.stringify(value),"utf8")>300000)deny("invalid-argument","Curriculum map exceeds 300 KB.");
  return value;
 }
@@ -56,6 +62,7 @@ async function handleCurriculum({db,request,FieldValue}){
   });
  }
  const offeringId=id(input.offeringId);
+ if(action==="compare_curriculum_pacing"&&mode==="teacher")deny("permission-denied","Academic supervision is required to compare sections.");
  if((action==="save_curriculum_map"&&mode==="teacher")||(action==="publish_curriculum_map"&&mode!=="school"))deny("permission-denied","This curriculum operation is not granted for your school role.");
  return db.runTransaction(async tx=>{
   const [school,member,offering]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),tx.get(db.doc(prefix+"course_offerings/"+offeringId))]);
@@ -74,6 +81,37 @@ async function handleCurriculum({db,request,FieldValue}){
   const mapId=mapKey(scope),ref=db.doc(prefix+"curriculum_maps/"+mapId),doc=await tx.get(ref),data=doc.data(),publishedVersion=data?.publishedVersion||0;
   if(data&&(data.schoolId!==ctx.schoolId||mapKey(data.scope)!==mapId))deny("failed-precondition","Curriculum scope is inconsistent.");
   const identity={mapId,scope,schoolId:ctx.schoolId,subjectName:String(subject.data().name||scope.subjectId),programName:String(program.data().name||scope.programId),yearName:String(year.data().name||scope.yearId),termName:String(term.data().name||scope.termId)};
+  if(action==="get_curriculum_pacing"||action==="compare_curriculum_pacing"){
+   if(!publishedVersion)return {mapId,publishedVersion:0,pacing:null};
+   const [snapshot,profile]=await Promise.all([tx.get(ref.collection("versions").doc(String(publishedVersion))),tx.get(db.doc(prefix+"configuration/profile"))]),publication=snapshot.data();
+   if(!publication||publication.schoolId!==ctx.schoolId||publication.mapId!==mapId||publication.version!==publishedVersion)deny("failed-precondition","Published curriculum version is missing.");
+   const asOf=today(profile.data()?.timezone),period=term.data();
+   const projected=q=>q.select("schoolId","offeringId","date","startTime","status","alignment","delivered","planned","followUpDate");
+   if(action==="get_curriculum_pacing"){
+    const records=await tx.get(projected(db.collection(prefix+"instructional_delivery").where("offeringId","==",offeringId)).limit(1001));
+    if(records.size>1000)return {mapId,publishedVersion,pacing:null,limited:true};
+    return {mapId,publishedVersion,pacing:pacingReport(publication,records.docs.map(d=>d.data()),{schoolId:ctx.schoolId,offeringId,period,today:asOf})};
+   }
+   // Compare only active sections sharing this exact official map. Never compare unrelated subjects or versions.
+   const all=await tx.get(db.collection(prefix+"course_offerings").where("subjectId","==",scope.subjectId).limit(501));
+   if(all.size>500)return {mapId,publishedVersion,comparison:null,limited:true};
+   const candidates=all.docs.filter(d=>active(d,ctx.schoolId)&&["programId","yearId","termId"].every(k=>d.data()[k]===scope[k]));
+   const sections=new Map(),classes=[];
+   for(const candidate of candidates){
+    const sectionId=id(candidate.data().sectionId);
+    if(!sections.has(sectionId))sections.set(sectionId,await tx.get(db.doc(prefix+"sections/"+sectionId)));
+    const sec=sections.get(sectionId);
+    if(!active(sec,ctx.schoolId)||sec.data().programId!==scope.programId||String(sec.data().gradeLevel||"").trim()!==scope.gradeLevel)continue;
+    classes.push({offeringId:candidate.id,sectionName:String(sec.data().name||sectionId).slice(0,180)});
+   }
+   if(classes.length>20)return {mapId,publishedVersion,comparison:null,limited:true};
+   const ids=classes.map(c=>c.offeringId);
+   const records=ids.length?await tx.get(projected(db.collection(prefix+"instructional_delivery").where("offeringId","in",ids)).limit(2001)):null;
+   if(records?.size>2000)return {mapId,publishedVersion,comparison:null,limited:true};
+   const byClass=new Map(ids.map(id=>[id,[]]));
+   for(const doc of records?.docs||[]){const data=doc.data();byClass.get(data.offeringId)?.push(data);}
+   return {mapId,publishedVersion,asOf,comparison:classes.map(c=>({...c,...pacingReport(publication,byClass.get(c.offeringId),{schoolId:ctx.schoolId,offeringId:c.offeringId,period,today:asOf,detail:false})})).sort((a,b)=>a.sectionName.localeCompare(b.sectionName))};
+  }
   if(action==="get_curriculum_delivery_coverage"){
    if(!publishedVersion)return {mapId,publishedVersion:0,reported:null};
    const snapshot=await tx.get(ref.collection("versions").doc(String(publishedVersion))),publication=snapshot.data();
@@ -118,6 +156,7 @@ async function handleCurriculum({db,request,FieldValue}){
    if(!data?.draft)deny("failed-precondition","Save a curriculum draft first.");
    if(data.publishedFromRevision===expected)return {mapId,revision:expected,publishedVersion,unchanged:true};
    const content=validateMap(data.draft,{publish:true}),version=publishedVersion+1;
+   if(content.units.some(u=>u.targetDate&&!deadline(u,term.data(),content.pacingStartWeek)))deny("failed-precondition","Explicit target dates require configured academic-period dates and must fall within that period.");
    tx.create(ref.collection("versions").doc(String(version)),{...identity,version,sourceRevision:expected,content,publishedAt:now,publishedBy:ctx.uid});
    tx.update(ref,{publishedVersion:version,publishedFromRevision:expected,updatedAt:now});
    tx.create(audit.doc(),{schoolId:ctx.schoolId,mapId,revision:expected,version,actorUid:ctx.uid,action:"curriculum_published",createdAt:now});
