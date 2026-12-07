@@ -71,6 +71,7 @@ function persistLessonDraft(){
       plannerSchoolId:window.currentPlannerSchoolId||"",
       plannerOfferingId:window.currentPlannerOfferingId||"",
       plannerClassContext:window.currentPlannerClassContext||null,
+      curriculumAlignment:window.currentCurriculumAlignment||null,
       instructionMap:window.cachedInstructionMap||null,
       lessonMeetings:window.currentLessonMeetings||[],
       requiredSessions:window.currentRequiredSessions||[],form:lessonDraftForm()
@@ -461,6 +462,7 @@ window.loadSpecificPlan = function (planData) {
   window.plannerCanonicalRequested=Boolean(planData.canonicalLesson);
   window.plannerDraftSchoolId=String(planData.school_id||planData.class_context?.schoolId||"");
   window.currentSavedSchedule=String(planData.schedule||"");
+  window.currentCurriculumAlignment=planData.curriculum_alignment||null;
   window.legacySourcePlanId=planData.source_legacy_plan||null;
   window.currentLessonSettings=savedLessonSettings(planData);
   window.currentLessonReferenceFolders=Array.isArray(planData.reference_folders)?[...planData.reference_folders]:[];
@@ -627,9 +629,11 @@ workspaceOnReady(()=>{
   window.plannerCanonicalRequested=draft.plannerCanonicalRequested===true||Boolean(window.loadedPersonalPlan?.schoolId);
   window.plannerDraftSchoolId=String(draft.plannerDraftSchoolId||draft.plannerSchoolId||"");
   window.currentSavedSchedule=String(draft.currentSavedSchedule||"");
+  window.currentCurriculumAlignment=draft.curriculumAlignment||null;
   window.cachedInstructionMap=draft.instructionMap||null;
   window.setCurrentLessonMeetings(draft.lessonMeetings||[],draft.requiredSessions||[]);
   lessonDraftDirty=true;
   window.renderOverview?.();window.renderOutput?.();
   lessonDraftStatus("Recovered","warning","Recovered unsaved lesson draft. Save when ready.");
+  if(typeof Event!=="undefined")document.dispatchEvent?.(new Event("adminerva:lesson-storage-changed"));
 });
