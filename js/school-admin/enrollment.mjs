@@ -496,7 +496,7 @@ async function openStudentHistory(item){
       const card=document.createElement("article");card.className="en-row";
       const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
       title.textContent=historyEventLabel(event.action);meta.className="en-muted";
-      meta.textContent=[event.progressionType?progressionTypeLabel(event.progressionType):"",
+      meta.textContent=[event.progressionType?progressionTypeLabel(event.progressionType):"",event.gradeEvidenceState==="captured"?`${event.gradeEvidenceCount} grade evidence references captured at decision (not revalidated)`:event.gradeEvidenceState==="not_captured"?"Historical decision: grade evidence references not captured":"",
         event.endReasonType?endTypeLabel(event.endReasonType):"",dateLabel(event.createdAt)].filter(Boolean).join(" · ");
       info.append(title,meta);
       if(event.reason){const reason=document.createElement("p");reason.className="en-muted";reason.textContent=event.reason;info.append(reason);}
@@ -654,7 +654,7 @@ async function previewCohort(){
         targetTermId:selection.targetTermId,targetSectionId:selection.targetSectionId
       }:{})
     };
-    try{const preview=await perform("preview_progression",payload);return {item,payload:{...payload,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null},preview};}
+    try{const preview=await perform("preview_progression",payload);return {item,payload:{...payload,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null,expectedEvidenceToken:preview.evidenceToken},preview};}
     catch(error){return {item,payload,preview:{canApply:false,blockers:[{message:error?.message||"Readiness check failed."}]}};}
   });
   if(run!==cohortRun)return;
@@ -909,7 +909,7 @@ get("en-progression-form").addEventListener("submit",event=>{
   void (async()=>{
     setSaving(true);status.textContent="Applying "+progressionTypeLabel(payload.progressionType).toLowerCase()+" and preserving completed registration history…";
     try{
-      const result=await perform("progress_registration",{...payload,reason,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null});
+      const result=await perform("progress_registration",{...payload,reason,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null,expectedEvidenceToken:preview.evidenceToken});
       progressionChange=null;get("en-progression-dialog").close();
       await Promise.allSettled([loadRegistrations(),loadApplications()]);
       status.textContent=result.progressionType==="graduation"
