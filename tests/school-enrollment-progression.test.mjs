@@ -167,3 +167,37 @@ test("overlapping same-period placements require review for both records",()=>{
   ]);
   assert.equal(result.reviewCount,2);assert.ok(result.registrations.every(row=>row.intervals.length===0));
 });
+
+
+const {validateEffectivePlacementDates}=require("../functions/school-enrollment.js");
+const dateBounds={startDate:"2026-06-01",endDate:"2027-03-31",today:"2026-12-07"};
+const reviewed=(registrationId,intervals)=>({registrationId,state:"audit_consistent",intervals});
+test("effective date review verifies the entire academic period with explicit inclusive dates",()=>{
+  const records=[reviewed("a",[{recordedFrom:100,recordedUntil:200}]),reviewed("b",[{recordedFrom:200,recordedUntil:null}])];
+  const entries=[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-07-31"}]},{registrationId:"b",intervals:[{firstDate:"2026-08-01",lastDate:null}]}];
+  assert.deepEqual(validateEffectivePlacementDates({...dateBounds,records,entries}),entries);
+  for(const bad of [
+    [entries[0]], [entries[0],entries[0]],
+    [entries[0],{...entries[1],intervals:[{firstDate:"2026-07-31",lastDate:null}]}],
+    [entries[0],{...entries[1],intervals:[{firstDate:"2027-01-01",lastDate:null}]}],
+    [entries[0],{...entries[1],intervals:[{firstDate:"2026-08-01",lastDate:"2026-09-01"}]}],
+    [{...entries[0],intervals:[{firstDate:"2026-06-01",lastDate:null}]},entries[1]],
+    [{...entries[0],intervals:[{firstDate:"2026-05-31",lastDate:"2026-07-31"}]},entries[1]],
+    [{...entries[0],intervals:[{firstDate:"2026-06-31",lastDate:"2026-07-31"}]},entries[1]]
+  ])assert.throws(()=>validateEffectivePlacementDates({...dateBounds,records,entries:bad}));
+  assert.throws(()=>validateEffectivePlacementDates({...dateBounds,records:[{...records[0],state:"review_required"},records[1]],entries}));
+});
+test("restoration requires separate non-overlapping reviewed enrollment intervals",()=>{
+  const records=[reviewed("a",[{recordedFrom:100,recordedUntil:200},{recordedFrom:300,recordedUntil:null}])];
+  const entries=[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-07-01"},{firstDate:"2026-08-01",lastDate:null}]}];
+  assert.deepEqual(validateEffectivePlacementDates({...dateBounds,records,entries}),entries);
+  assert.throws(()=>validateEffectivePlacementDates({...dateBounds,records,entries:[{registrationId:"a",intervals:[{firstDate:"2026-06-01",lastDate:"2026-08-01"},{firstDate:"2026-08-01",lastDate:null}]}]}));
+});
+test("attestation is revision-bound, requires school membership, and preserves prior evidence in the transaction",()=>{
+  assert.match(source,/if\(ctx\.platformOverride\)deny\("permission-denied","A school Registrar or School Administrator membership is required for official date review/);
+  assert.match(source,/await requireCurrentAdmin\(tx\);\s*const review=await effectiveDateContext/);
+  assert.match(source,/review\.token!==input\.token/);
+  assert.match(source,/row\.prior\.lifecycleRevision===row\.revision/);
+  assert.match(source,/previousReviews:prior,changes,createdAt:now/);
+  assert.match(source,/\{effectiveDateReview:evidence\}/);
+});
