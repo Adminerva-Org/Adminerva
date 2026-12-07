@@ -2,6 +2,7 @@ import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements");
+const platformApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformAnnouncements");
 const mounted=new WeakMap(),REFRESH_MS=300000;
 const motion=()=>matchMedia("(prefers-reduced-motion: reduce)").matches||document.documentElement.dataset.adminervaReduceMotion==="true";
 const mobile=()=>matchMedia("(max-width: 767px)").matches;
@@ -30,7 +31,7 @@ export function mountAnnouncementTicker(root){
   let key="",schoolId="",uid="",items=[],index=0,version=0,offset=0,lastFetch=0,loading=false,paused=false,shownAt=0,host=null,shownId="";
   function context(){
     const id=root.dataset.verifiedSchoolId||"",account=root.dataset.verifiedAccountUid||"";
-    return root.dataset.platformAdmin==="true"||!id||!account||auth.currentUser?.uid!==account?null:{id,account};
+    return !account||auth.currentUser?.uid!==account?null:{id:root.dataset.platformAdmin==="true"?"":id,account};
   }
   const serverNow=()=>Date.now()+offset;
   function hide(){if(host){host.hidden=true;host.replaceChildren();}shownId="";}
@@ -46,17 +47,17 @@ export function mountAnnouncementTicker(root){
     const live=eligible();
     if(!live.length||!key||!lastFetch||Date.now()-lastFetch>REFRESH_MS){hide();return;}
     index%=live.length;const item=live[index];
-    if(!force&&shownId===item.announcementId)return;
-    const label=document.createElement("span");label.className="av-ticker-label";label.textContent="SCHOOL";
+    if(!force&&shownId===item.scope+":"+item.announcementId)return;
+    const label=document.createElement("span");label.className="av-ticker-label";label.textContent=item.scope==="platform"?"PLATFORM":"SCHOOL";
     const link=document.createElement("a");link.className="av-ticker-link";
-    link.href="school-announcements.html?schoolId="+encodeURIComponent(schoolId)+"&notice="+encodeURIComponent(item.announcementId);
-    link.setAttribute("aria-label","School announcement: "+item.title);
+    link.href=item.scope==="platform"?"platform-announcements.html?notice="+encodeURIComponent(item.announcementId):"school-announcements.html?schoolId="+encodeURIComponent(schoolId)+"&notice="+encodeURIComponent(item.announcementId);
+    link.setAttribute("aria-label",label.textContent+" announcement: "+item.title);
     const copy=document.createElement("span");copy.className="av-ticker-copy";copy.textContent=item.title;
     link.append(copy);
     const control=document.createElement("button");control.type="button";control.className="av-ticker-control";
     const updateControl=()=>{control.textContent=motion()?"›":paused?"▶":"Ⅱ";control.setAttribute("aria-label",motion()?"Next announcement":paused?"Resume announcement ticker":"Pause announcement ticker");if(motion())control.removeAttribute("aria-pressed");else control.setAttribute("aria-pressed",String(paused));host.dataset.paused=String(paused);};
     control.addEventListener("click",()=>{if(motion()){index++;show(true);}else{paused=!paused;updateControl();}});
-    host.replaceChildren(label,link,control);host.hidden=false;shownId=item.announcementId;shownAt=Date.now();updateControl();
+    host.replaceChildren(label,link,control);host.hidden=false;shownId=item.scope+":"+item.announcementId;shownAt=Date.now();updateControl();
     if(!mobile()&&!motion()){copy.style.setProperty("--av-ticker-distance",link.clientWidth+"px");copy.dataset.moving="true";copy.addEventListener("animationend",()=>{if(!paused&&host?.contains(copy)){index++;show(true);}});}
     else copy.dataset.moving="false";
   }
@@ -64,11 +65,15 @@ export function mountAnnouncementTicker(root){
     if(loading||!key||document.hidden||!navigator.onLine)return;
     loading=true;const run=version,requestSchool=schoolId,requestUid=uid;
     try{
-      const {data}=await api({schoolId:requestSchool,action:"ticker"});
+      const requests=[platformApi({action:"ticker"}),requestSchool?api({schoolId:requestSchool,action:"ticker"}):Promise.resolve(null)];
+      const [global,school]=await Promise.allSettled(requests);
       const current=context();
-      if(run!==version||current?.id!==requestSchool||current?.account!==requestUid||data?.schoolId!==requestSchool)return;
-      offset=Number.isFinite(data.serverNow)?data.serverNow-Date.now():0;
-      items=Array.isArray(data.items)?data.items.filter(item=>typeof item.title==="string"&&typeof item.announcementId==="string"):[];lastFetch=Date.now();index=0;show(true);
+      if(run!==version||current?.id!==requestSchool||current?.account!==requestUid)return;
+      const feeds=[global.status==="fulfilled"&&global.value?.data?.scope==="platform"?global.value.data:null,
+        school.status==="fulfilled"&&school.value?.data?.scope==="school"&&school.value.data.schoolId===requestSchool?school.value.data:null].filter(Boolean);
+      offset=Number.isFinite(feeds[0]?.serverNow)?feeds[0].serverNow-Date.now():0;
+      items=feeds.flatMap(data=>Array.isArray(data.items)?data.items.filter(item=>typeof item.title==="string"&&typeof item.announcementId==="string").map(item=>({...item,scope:data.scope})):[]);
+      lastFetch=Date.now();index=0;show(true);
     }catch{if(run===version){items=[];hide();lastFetch=Date.now();}}
     finally{if(run===version)loading=false;}
   }

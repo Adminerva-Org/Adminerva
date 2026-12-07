@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Platform Announcements · Adminerva</title>
+<link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=ceb10af702f2">
+<script defer src="https://cdn.tailwindcss.com"></script>
+<style>
+[hidden]{display:none!important}
+.sa-main{max-width:960px;margin:auto;padding:clamp(.75rem,3vw,1.5rem);display:grid;gap:1rem}
+.sa-head,.sa-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.sa-head{justify-content:space-between}
+.sa-card{background:#fff;border:1px solid #dbe3ef;border-radius:1rem;padding:clamp(.75rem,3vw,1.2rem);min-width:0;overflow-wrap:anywhere}
+.sa-main h1{font-size:1.65rem;font-weight:800;line-height:1.2}
+.sa-main h2{font-size:1.12rem;font-weight:750}
+.sa-main p{margin:.35rem 0}
+.sa-muted{color:#52647a;font-size:.9rem}
+.sa-btn{min-height:44px;padding:.55rem .85rem;background:white;border:1px solid #bac8d9;border-radius:.6rem;color:#17324d;font-weight:700}
+.sa-btn.primary,.sa-btn[aria-pressed="true"]{background:#1d4ed8;color:white;border-color:#1d4ed8}
+.sa-btn:disabled{opacity:.5;cursor:not-allowed}
+.sa-btn:focus-visible,.sa-main input:focus-visible,.sa-main textarea:focus-visible,.sa-main select:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
+.sa-main label{font-size:.9rem;font-weight:700;display:grid;gap:.35rem}
+.sa-main input,.sa-main textarea,.sa-main select{font:inherit;width:100%;min-height:44px;padding:.65rem;border:1px solid #bac8d9;border-radius:.6rem;background:white;color:#172b45}
+.sa-main textarea{min-height:140px;resize:vertical}
+.sa-main fieldset,.sa-list{display:grid;gap:.8rem;min-width:0;border:0;padding:0}
+.sa-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1rem;line-height:1.55}
+@media(max-width:400px){.sa-actions .sa-btn{flex:1 1 auto}.sa-head h1{font-size:1.4rem}}
+</style>
+</head>
+<body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
+<div id="adminerva-nav" data-page="platform-announcements"></div>
+<main class="sa-main">
+  <header class="sa-head"><div><p class="sa-muted">Communications</p><h1>Platform Announcements</h1><p id="sa-school" class="sa-muted"></p></div><div id="sa-picker" hidden></div></header>
+  <aside id="sa-public-editorial" class="sa-card" hidden><h2>Website Public</h2><p>Public editorial notices are reviewed and released through the existing website announcement channel. Never include internal school or account information, even in a draft.</p><a class="sa-btn" href="https://github.com/Adminerva-Org/Adminerva/blob/main/content/announcements.json" target="_blank" rel="noopener noreferrer">Open public announcement source</a> <a class="sa-btn" href="https://github.com/Adminerva-Org/Adminerva/blob/main/ops/public-editorial-automation.md" target="_blank" rel="noopener noreferrer">Publishing procedure</a></aside>
+  <p id="sa-status" role="status" aria-live="polite" class="sa-muted">Verifying account access…</p>
+  <div class="sa-actions"><button id="sa-refresh" type="button" class="sa-btn">Refresh</button></div>
+  <section id="sa-workspace" hidden>
+    <div class="sa-actions" id="sa-management" hidden style="margin-bottom:.8rem">
+      <button id="sa-read" class="sa-btn" type="button" aria-pressed="true">Received</button>
+      <button id="sa-manage" class="sa-btn" type="button" aria-pressed="false">Manage announcements</button>
+      <button id="sa-new" class="sa-btn primary" type="button" hidden>New announcement</button>
+    </div>
+    <form id="sa-form" class="sa-card" hidden style="margin-bottom:1rem">
+      <fieldset id="sa-fields">
+        <h2 id="sa-form-title">New announcement</h2>
+        <label>Audience
+          <select name="audience" required>
+            <option value="all">All verified signed-in users</option>
+          </select>
+        </label>
+        <label>Title<input name="title" required maxlength="160"></label>
+        <label>Message<textarea name="body" required maxlength="6000"></textarea></label>
+        <label>Announcement deadline (optional, your device time)
+          <input name="expiresAt" type="datetime-local">
+        </label>
+        <label>Ticker end (optional, your device time)
+          <input name="tickerUntil" type="datetime-local">
+        </label>
+        <p class="sa-muted">Leave the deadline blank to keep the notice on the bulletin board. Set a ticker end only when you want the title featured in the navigation. The ticker cannot outlast the announcement.</p>
+        <p class="sa-muted">Platform publication is visible across institutions to verified signed-in users. Do not include private school or account records. This does not publish to the public website or send external messages.</p>
+        <div class="sa-actions"><button name="intent" value="draft" class="sa-btn" type="submit">Save draft</button><button name="intent" value="publish" class="sa-btn primary" type="submit">Publish</button><button id="sa-cancel" class="sa-btn" type="button">Cancel</button></div>
+      </fieldset>
+    </form>
+    <div id="sa-list" class="sa-list"></div>
+    <button id="sa-more" class="sa-btn" type="button" hidden style="margin-top:1rem">Load more</button>
+  </section>
+</main>
+<script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
+<script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
+<script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms3"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261207-comms1"></script>
+</body>
+</html>

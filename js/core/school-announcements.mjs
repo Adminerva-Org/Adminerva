@@ -3,15 +3,17 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {createTenantSchoolPicker} from "./tenant-school-picker.mjs?v=20261120";
 const el=id=>document.getElementById("sa-"+id);
-const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements");
+const platform=location.pathname.endsWith("/platform-announcements.html");
+const api=httpsCallable(getFunctions(app,"asia-southeast1"),platform?"platformAnnouncements":"schoolAnnouncements");
 const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
-const labels={all:"All school members",student:"Students",teacher:"Teachers",registrar:"Registrar personnel",school_admin:"School administrators"};
+const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teachers",registrar:"Registrar personnel",school_admin:"School administrators"};
 const requestedNotice=new URLSearchParams(location.search).get("notice");
 let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
 function say(message){status.textContent=message;}
 function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
 function controls(){
+  if(el("public-editorial"))el("public-editorial").hidden=!canManage;
   el("fields").disabled=busy;
   for(const key of ["refresh","read","manage","new","more"])el(key).disabled=busy;
   for(const button of list.querySelectorAll("button"))button.disabled=busy;
@@ -21,6 +23,7 @@ function controls(){
 }
 function guardDiscard(){return !dirty||window.confirm("Discard the unsaved announcement?");}
 async function scoped(action,details={}){
+  if(platform){const uid=auth.currentUser?.uid;if(!uid||uid!==owner)throw Error("Account changed.");const result=await api({action,...details});if(auth.currentUser?.uid!==uid||owner!==uid)throw Error("Account changed.");return result.data;}
   const lease=picker.scope.lease();
   const result=await api({action,schoolId:lease.schoolId,...details});
   picker.scope.assertLease(lease);
@@ -33,7 +36,7 @@ function render(){
   const now=Date.now()+clockOffset;
   const visible=rows.filter(row=>mode==="manage"||row.expiresAt==null||row.expiresAt>now);
   list.replaceChildren();
-  if(!visible.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":cursor?"No active notices on this page. Load more to check earlier notices.":"No school announcements for your role yet.","sa-muted"));return;}
+  if(!visible.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":cursor?"No active notices on this page. Load more to check earlier notices.":"No announcements for your role yet.","sa-muted"));return;}
   for(const row of visible){
     const card=document.createElement("article");card.className="sa-card";card.id="notice-"+row.announcementId;
     const heading=make("h2",row.title);
@@ -49,7 +52,7 @@ function render(){
   }
 }
 async function load({more=false}={}){
-  if(busy||!picker.scope.current)return;
+  if(busy||!(platform?auth.currentUser?.uid:picker?.scope.current))return;
   const run=++epoch;busy=true;controls();say(more?"Loading more…":"Loading school announcements…");
   if(!more){rows=[];cursor=null;list.replaceChildren();}
   try{
@@ -64,7 +67,7 @@ async function load({more=false}={}){
     }
     if(run!==epoch)return;
     clockOffset=Number.isFinite(result.serverNow)?result.serverNow-Date.now():0;
-    canManage=result.canManage===true;
+    canManage=result.canManage===true&&(!platform||!document.getElementById("adminerva-nav")?.dataset.platformViewSchool);
     const next=Array.isArray(result.items)?result.items:[];
     rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
     cursor=result.nextCursor||null;workspace.hidden=false;render();if(deepLink)document.getElementById("notice-"+requestedNotice)?.scrollIntoView({block:"nearest"});say(rows.length?"Announcements loaded.":"You're up to date.");return true;
@@ -112,15 +115,15 @@ form.addEventListener("submit",event=>{
   const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audience:form.elements.audience.value};
   for(const key of ["expiresAt","tickerUntil"])payload[key]=form.elements[key].value?new Date(form.elements[key].value).getTime():null;
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
-  void mutate(editing?(publish?"publish":"update"):"create",payload,publish?"Announcement published in the school workspace.":"Draft saved.");
+  void mutate(editing?(publish?"publish":"update"):"create",payload,publish?(platform?"Platform announcement published.":"Announcement published in the school workspace."):"Draft saved.");
 });
 el("cancel").onclick=()=>{if(guardDiscard())clearForm();};
 el("new").onclick=()=>openForm();
 el("read").onclick=()=>{if(mode!=="list"&&guardDiscard()){clearForm();mode="list";void load();}};
 el("manage").onclick=()=>{if(canManage&&mode!=="manage"&&guardDiscard()){clearForm();mode="manage";void load();}};
 el("more").onclick=()=>void load({more:true});
-el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(picker.scope.current)void load();else void picker.load().catch(error=>say(error.message));};
-picker=createTenantSchoolPicker({host:el("picker"),status,
+el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(platform||picker.scope.current)void load();else void picker.load().catch(error=>say(error.message));};
+if(!platform)picker=createTenantSchoolPicker({host:el("picker"),status,
   onBeforeChange:async()=>{if(busy||!guardDiscard())throw Error("Finish the current announcement before switching schools.");clear();},
   onReady:scope=>{
     const current=scope.current;if(!current)return;
@@ -129,8 +132,9 @@ picker=createTenantSchoolPicker({host:el("picker"),status,
   }
 });
 onAuthStateChanged(auth,user=>{
-  if(owner===user?.uid)return;owner=user?.uid||null;clear();picker.signOut();
-  if(user)void picker.load().catch(error=>say(error.message));else say("Sign in to view school announcements.");
+  if(owner===user?.uid)return;owner=user?.uid||null;clear();picker?.signOut();
+  if(platform){if(user?.emailVerified){el("school").textContent="Across Adminerva institutions";void load();}else say("Sign in with a verified account to view platform announcements.");}
+  else if(user)void picker.load().catch(error=>say(error.message));else say("Sign in to view school announcements.");
 });
 setInterval(()=>{if(mode==="list"&&rows.some(row=>row.expiresAt!=null&&row.expiresAt<=Date.now()+clockOffset)){rows=rows.filter(row=>row.expiresAt==null||row.expiresAt>Date.now()+clockOffset);render();}},1000);
-window.addEventListener("pageshow",event=>{if(event.persisted){clear();picker.signOut();if(auth.currentUser)void picker.load().catch(error=>say(error.message));}});
+window.addEventListener("pageshow",event=>{if(event.persisted){clear();picker?.signOut();if(auth.currentUser){if(platform){el("school").textContent="Across Adminerva institutions";void load();}else void picker.load().catch(error=>say(error.message));}}});

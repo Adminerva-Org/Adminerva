@@ -337,6 +337,9 @@ export function buildNavigationIA(ctx){
         future("storage","Storage / Backup"),future("api","API / Webhooks")
       ])
     ]),
+    ws("platform-communications","Communications","platform-announcements.html","Platform broadcasts and reviewed public editorial publishing",[
+      group("Broadcasts",[needs("platform-announcements","Platform Announcements","platform-announcements.html","Manage platform notices and access the reviewed public website channel.")])
+    ]),
     ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
       group("Support",[
         live("reports","Reports & Support","issues.html"),live("wiki","Help / Wiki","wiki.html"),
@@ -365,6 +368,10 @@ export function buildNavigationIA(ctx){
     workspaces.push(ws("communications","Communications","school-announcements.html","Official school notices",[
       group("School Communications",[needs("school-announcements","School Announcements","school-announcements.html","Read official notices for your school roles.")])
     ]));
+  }
+  if(!systemDefault&&!platformAdmin){
+    const communications=workspaces.find(w=>w.id==="communications");
+    if(communications)communications.groups.push(group("Platform",[live("platform-announcements","Platform Announcements","platform-announcements.html","Read official platform-wide notices.")]))
   }
   // Keep planned tools in the master plan, not routine teaching/learning menus.
   for(const workspace of workspaces){
@@ -432,7 +439,7 @@ export function buildNavigationIA(ctx){
   };
   const workspaceSections=systemDefault?sectionize([
       {id:"administration",label:"Platform Administration",ids:["platform-admin"]},
-      {id:"governance",label:"Governance & Ecosystem",ids:["platform-governance","platform-integrations"]},
+      {id:"governance",label:"Governance & Ecosystem",ids:["platform-governance","platform-integrations","platform-communications"]},
       {id:"support",label:"Support",ids:["platform-support"]}
     ]):studentView?sectionize([
       {id:"learning",label:"Learning",ids:["classroom","student-progress","games","laboratory"]},
