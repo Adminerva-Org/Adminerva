@@ -1,6 +1,7 @@
 "use strict";
 /** Official school curriculum: one map per program/grade/subject/year/term, independent of section. */
 const {createHash}=require("node:crypto");
+const {mapKey}=require("./school-curriculum-alignment.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {authorizeCoordinator}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
@@ -10,9 +11,6 @@ function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(va
 function text(value,max,label,required=false){
  if(typeof value!=="string"||value.length>max||required&&!value.trim())deny("invalid-argument",label+" is missing or too long.");
  return value.trim();
-}
-function mapKey(scope){
- return createHash("sha256").update(JSON.stringify([id(scope.programId),text(scope.gradeLevel,80,"Grade level",true),id(scope.subjectId),id(scope.yearId),id(scope.termId)])).digest("hex");
 }
 function validateMap(input,{publish=false}={}){
  if(!input||!Array.isArray(input.units)||input.units.length>60||publish&&!input.units.length)deny("invalid-argument","Include up to 60 curriculum units.");
