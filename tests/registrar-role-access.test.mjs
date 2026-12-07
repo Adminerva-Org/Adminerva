@@ -18,12 +18,12 @@ const workflow=readFileSync(new URL("../js/school-admin/workflow-shell.mjs",impo
 
 test("Registrar is a verified school membership role",()=>{
   assert.deepEqual(activeRoles({status:"active",roles:["registrar","teacher","unknown"]}).sort(),["registrar","teacher"]);
-  assert.match(tenant,/VALID_ROLES=new Set\(\["student","teacher","registrar","school_admin"\]\)/);
+  assert.deepEqual(activeRoles({status:"active",roles:["student","teacher","registrar","school_admin","finance","unknown"]}).sort(),["finance","registrar","school_admin","student","teacher"]);
 });
 
 test("Registrar is granted only through canonical staff-bound access workflows",()=>{
-  assert.match(people,/\["student","teacher","registrar"\]\.includes\(role\)/);
-  assert.match(people,/\["teacher","registrar"\]\.includes\(role\)/);
+  assert.match(people,/\["student","teacher","registrar","finance"\]\.includes\(role\)/);
+  assert.match(people,/\["teacher","registrar","finance"\]\.includes\(role\)/);
   assert.match(people,/registrar_role_person_kind_mismatch/);
   assert.match(people,/role=String\(input\.role\|\|"teacher"\)/);
   assert.match(people,/requestedRole\)\)/);
@@ -85,7 +85,7 @@ test("Registrar global navigation contains only the Registrar SIS workspace when
 
 test("shared workflow shell collapses Registrar navigation to Enrollment and Student Records",()=>{
   assert.match(workflow,/registrarOnly=roles\.includes\("registrar"\)&&!roles\.includes\("school_admin"\)/);
-  assert.match(workflow,/items\.filter\(item=>\["enrollment","student-records"\]\.includes\(item\.key\)\)/);
+  assert.match(workflow,/items\.filter\(item=>\["enrollment","student-records"\]\.includes\(item\.key\)\|\|\(item\.key==="finance"&&roles\.includes\("finance"\)\)\)/);
   assert.match(workflow,/Registrar workflow/);
 });
 
