@@ -1,0 +1,32 @@
+name: Finance transaction integrity
+on:
+  pull_request:
+    paths:
+      - 'functions/school-finance.js'
+      - 'functions/tenant-access.js'
+      - 'functions/people-directory.js'
+      - 'functions/index.js'
+      - 'firestore.rules'
+      - 'tests/school-finance.test.mjs'
+      - '.github/workflows/finance-integrity.yml'
+permissions:
+  contents: read
+jobs:
+  finance-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm --prefix functions ci
+      - run: node --check functions/school-finance.js && node --check js/school-admin/finance.mjs
+      - name: Test isolated synthetic transactions
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-adminerva-finance "node --test tests/school-finance.test.mjs"
