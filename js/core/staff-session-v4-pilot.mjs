@@ -57,17 +57,18 @@ export function resolveAccountAccess(user) {
       const schoolRegistrar=tenant.roles.includes("registrar");
       const schoolTeacher=tenant.roles.includes("teacher");
       const schoolStudent=tenant.roles.includes("student");
+      const schoolFinance=tenant.roles.includes("finance");
       const platformAdmin=tenant.platformAdmin===true;
       // Verified-school/platform grants are sufficient after V4 cutover.
       // Do not probe flat staff_access/teachers/students once compatibility is retired.
       const role=legacyRole|| (schoolTeacher?"teacher":null);
       return {
-        role,legacyRole,platformAdmin,schoolAdmin,schoolRegistrar,schoolTeacher,schoolStudent,
+        role,legacyRole,platformAdmin,schoolAdmin,schoolRegistrar,schoolTeacher,schoolStudent,schoolFinance,
         v4Schools:tenant.schools,v4MembershipLookupAvailable:tenant.available,
         legacyCompatibilityAllowed:legacyAllowed,
         v4Cutover:tenant.v4Cutover===true,
         teachers:legacyTeachers,students:activeStudents,
-        needsTeacherApproval:legacyAllowed&&!role&&!schoolAdmin&&!schoolRegistrar&&!schoolStudent&&legacyTeachers.length>0,
+        needsTeacherApproval:legacyAllowed&&!role&&!schoolAdmin&&!schoolRegistrar&&!schoolStudent&&!schoolFinance&&legacyTeachers.length>0,
         staffLookupUnavailable:legacyAllowed&&unavailableStaffLookups.has(user.uid)
       };
     }).finally(()=>accountPending.delete(user.uid));
