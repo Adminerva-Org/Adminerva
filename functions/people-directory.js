@@ -782,7 +782,7 @@ function createPeopleDirectoryService({db}) {
         }
 
         const priorRoles=Array.isArray(prior?.roles)?prior.roles.filter(role=>
-          ["student","teacher","registrar","school_admin"].includes(role)):[];
+          ["student","teacher","registrar","school_admin","finance"].includes(role)):[];
         if(prior&&prior.schoolId!==ctx.schoolId)
           throw new TenantAccessError("failed-precondition","The existing membership belongs to another school context.");
         if(priorRoles.some(role=>role!=="student"))
@@ -851,6 +851,7 @@ function createPeopleDirectoryService({db}) {
         const prior=member.exists?member.data():null;
         if(prior&&prior.schoolId!==ctx.schoolId)
           throw new TenantAccessError("failed-precondition","The existing membership belongs to another school.");
+        if(role==="finance"&&prior?.roles?.includes("student"))throw new TenantAccessError("failed-precondition","Finance access requires a separate canonical staff identity.");
         if(prior?.status==="suspended")
           throw new TenantAccessError("failed-precondition","Suspended membership requires the reviewed Restore access action.");
         if(prior?.status==="active"&&Array.isArray(prior.roles)&&prior.roles.includes(role)){
@@ -1513,6 +1514,10 @@ function createInvitationAcceptanceService({db}) {
       if(personRef&&(!person.exists||person.data().schoolId!==schoolId||
         (person.data().authUid&&person.data().authUid!==uid)))
         throw new TenantAccessError("failed-precondition","The invitation's person link requires administrator review.");
+      if(invited.requestedRole==="finance"){
+        if(!person?.exists||person.data().kind!=="staff"||person.data().status!=="active"||person.data().mergedIntoPersonId||member.exists&&(member.data().schoolId!==schoolId||member.data().roles?.includes("student")||member.data().personId&&member.data().personId!==invited.personId))throw new TenantAccessError("failed-precondition","Finance invitation requires a matching active staff identity without a conflicting student membership.");
+        const platform=await tx.get(db.doc("platform_admins/"+uid));if(platform.exists&&platform.data().status==="active"&&platform.data().role==="platform_admin")throw new TenantAccessError("permission-denied","Platform administrators cannot accept school finance invitations.");
+      }
       if(invited.status==="accepted"&&invited.acceptedByUid===uid) {
         if(member.exists&&member.data().status==="active"&&
           Array.isArray(member.data().roles)&&member.data().roles.includes(invited.requestedRole)){
