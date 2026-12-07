@@ -435,3 +435,58 @@ test("SF2 draft exports only verified present as blank and leaves official denom
  assert.equal(rows.find(row=>row[1]==="Average daily attendance")[2],"Not verified");
  assert.equal(rows.find(row=>row[1]==="Adviser / school head certification")[2],"Not certified");
 });
+
+
+test("student officer marks contain exactly the current roster, no private notes or unmarked entries",()=>{
+ const {officerMarks}=require("../functions/school-attendance.js"),students=[{personId:"a"},{personId:"b"}];
+ assert.deepEqual(officerMarks([{personId:"a",status:"present"},{personId:"b",status:"late"}],students),{a:"present",b:"late"});
+ assert.throws(()=>officerMarks([{personId:"a",status:"present"}],students),/exactly/);
+ assert.throws(()=>officerMarks([{personId:"a",status:"present"},{personId:"b",status:"unmarked"}],students),/explicit/);
+ assert.throws(()=>officerMarks([{personId:"a",status:"present"},{personId:"b",status:"late",note:"private"}],students),/no notes/);
+ assert.throws(()=>officerMarks([{personId:"c",status:"present"}],students),/outside/);
+});
+test("student officer deliberate tap ignores swipes and cancelled gestures",()=>{
+ const ui=readFileSync(new URL("../js/student/attendance-officer.mjs",import.meta.url),"utf8");
+ const win={scrollY:0},listeners=new Map(),button={addEventListener:(name,fn)=>listeners.set(name,fn)};
+ const bind=new Function("window",ui.slice(ui.indexOf("function deliberateTap("),ui.indexOf("function render("))+";return deliberateTap;")(win);
+ let count=0;bind(button,()=>count++);
+ const evt={pointerId:1,isPrimary:true,button:0,clientX:10,clientY:10,detail:1};
+ const fire=(name,event=evt)=>listeners.get(name)(event);
+ fire("pointerdown");fire("pointerup");fire("click");assert.equal(count,1);
+ fire("pointerdown");fire("pointermove",{...evt,clientY:35});fire("pointerup");fire("click");assert.equal(count,1);
+ fire("pointerdown");win.scrollY=100;fire("pointerup");fire("click");assert.equal(count,1);
+ fire("pointerdown");fire("pointercancel");fire("click");assert.equal(count,1);
+ fire("keydown",{key:"Enter"});fire("click",{detail:0});assert.equal(count,2);
+});
+test("attendance daily and monthly views retain a single canonical grid and official save control",()=>{
+ const html=readFileSync(new URL("../teacher-advisory.html",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ for(const id of ["advisoryAttendanceGrid","advisoryAttendanceSave","advisoryDailyView","advisoryMonthlyView","advisoryOfficerDialog","advisoryDraftFilter"]){
+  assert.equal(html.split('id="'+id+'"').length-1,1);
+ }
+ assert.match(ui,/dailyView\?\(loadedAttendance\?\[loadedAttendance\.date\]:\[\]\):dateList/);
+ assert.match(ui,/expectedDraftRevision===undefined\?\{\}:\{expectedDraftRevision\}/);
+});
+
+test("loaded student draft is reviewable without a second fetch, edit toggle or dirty flag",()=>{
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ const make=new Function(ui.slice(ui.indexOf("function applySubmittedDraft("),ui.indexOf("function renderRoster("))+`
+ let loadedAttendance={date:"2026-12-07",draftPendingRevision:2},attendanceRevision=0,dayType="instruction",schoolToday="2026-12-07",attendanceRows=new Map([["a",{status:"unmarked",note:""}],["b",{status:"unmarked",note:""}]]),expectedDraftRevision,editing=true,attendanceDirty=true,undoStack=[{}],dailyView=false,exceptionsOnly=false;
+ const canEdit=()=>true;
+ return {apply:applySubmittedDraft,state:()=>({expectedDraftRevision,editing,attendanceDirty,undoStack,dailyView,exceptionsOnly,marks:[...attendanceRows.values()].map(row=>row.status)})};`);
+ const fixture=make();
+ assert.equal(fixture.apply({revision:1,marks:{a:"present",b:"absent"}}),false);
+ assert.equal(fixture.apply({revision:2,marks:{a:"present",outsider:"absent"}}),false);
+ assert.equal(fixture.apply({revision:2,marks:{a:"present",b:"absent"}}),true);
+ assert.deepEqual(fixture.state(),{expectedDraftRevision:2,editing:false,attendanceDirty:false,undoStack:[],dailyView:true,exceptionsOnly:true,marks:["present","absent"]});
+ const student=readFileSync(new URL("../js/student/attendance-officer.mjs",import.meta.url),"utf8");
+ assert.doesNotMatch(student.slice(student.indexOf("async function submit()"),student.indexOf('el("officerSearch").addEventListener')),/confirm\(/);
+ assert.doesNotMatch(ui,/advisoryReviewDraft/);
+});
+test("draft validity is bound to the exact current roster and allowed explicit marks",()=>{
+ const {usableOfficerDraft}=require("../functions/school-attendance.js"),students=[{personId:"a"},{personId:"b"}];
+ assert.equal(usableOfficerDraft({revision:1,marks:{a:"present",b:"late"}},students),true);
+ assert.equal(usableOfficerDraft({revision:1,marks:{a:"present",b:"unmarked"}},students),false);
+ assert.equal(usableOfficerDraft({revision:1,marks:{a:"present",c:"absent"}},students),false);
+ assert.equal(usableOfficerDraft({revision:0,marks:{a:"present",b:"late"}},students),false);
+});
