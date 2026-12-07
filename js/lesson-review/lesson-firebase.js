@@ -262,6 +262,7 @@ window.saveLessonPlan = async function () {
 async function saveLessonPlanSnapshot(){
   let ownerUid,store,lease;
   try{store=await planningStore();ownerUid=store.mode==="school"?store.uid:await requireStaffWorkspace();if(store.mode==="school")lease=await schoolPlanningLease();}catch(error){alert(error.message);return false;}
+  if(store.mode==="legacy"&&window.currentCurriculumAlignment){alert("Use the school lesson library before saving linked official competencies.");return false;}
   if (typeof window.syncOutputToData === "function") {
     window.syncOutputToData();
   }
