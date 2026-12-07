@@ -5,7 +5,7 @@
       "queryScope": "COLLECTION",
       "fields": [
         {"fieldPath": "status", "order": "ASCENDING"},
-        {"fieldPath": "audience", "order": "ASCENDING"},
+        {"fieldPath": "audiences", "arrayConfig": "CONTAINS"},
         {"fieldPath": "tickerUntil", "order": "ASCENDING"}
       ]
     },
@@ -14,7 +14,7 @@
       "queryScope": "COLLECTION",
       "fields": [
         {"fieldPath": "status", "order": "ASCENDING"},
-        {"fieldPath": "audience", "order": "ASCENDING"},
+        {"fieldPath": "audiences", "arrayConfig": "CONTAINS"},
         {"fieldPath": "publishedAt", "order": "DESCENDING"}
       ]
     },

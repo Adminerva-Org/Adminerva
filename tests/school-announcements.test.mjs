@@ -82,3 +82,17 @@ test("platform publication requires explicit System Administrator authority and 
  rows.get("platform_admins/system").status="retired";
  await assert.rejects(platform(p("system","archive",{announcementId:id,expectedRevision:1})),/System Administrator/);
 });
+
+test("multiple verified audiences receive a single canonical announcement, not separate copies",async()=>{
+ const {api,rows}=fixture();
+ const payload={...fields,audiences:["teacher","student","teacher"],publish:true};
+ await api(req("admin","create",payload));
+ assert.deepEqual(rows.get(path).audiences,["student","teacher"]);
+ assert.deepEqual(rows.get(path+"/revisions/1").audiences,["student","teacher"]);
+ for(const uid of ["student","teacher"])assert.equal((await api(req(uid,"get",{announcementId:id}))).item.announcementId,id);
+ await assert.rejects(api(req("admin","get",{announcementId:id})),/not found/);
+ assert.equal((await api(req("admin","create",{...payload,audiences:["student","teacher"]}))).replayed,true);
+ assert.throws(()=>content({...fields,audiences:["teacher","unknown"]}),/supported audience/);
+ assert.throws(()=>content({...fields,audiences:[]}),/supported audience/);
+ assert.deepEqual(content({...fields,audiences:["all","teacher"]}).audiences,["all"]);
+});

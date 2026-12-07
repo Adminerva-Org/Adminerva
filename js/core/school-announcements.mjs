@@ -6,10 +6,12 @@ const el=id=>document.getElementById("sa-"+id);
 const platform=location.pathname.endsWith("/platform-announcements.html");
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),platform?"platformAnnouncements":"schoolAnnouncements");
 const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
-const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teachers",registrar:"Registrar personnel",school_admin:"School administrators"};
+const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Faculty",registrar:"Registrar personnel",school_admin:"School administrators"};
 const requestedNotice=new URLSearchParams(location.search).get("notice");
 let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
 function say(message){status.textContent=message;}
+function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
+function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
 function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
 function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
@@ -43,7 +45,7 @@ function render(){
     const heading=make("h2",row.title);
     const time=row.publishedAt||row.updatedAt;
     const date=time?new Date(time).toLocaleString():"";
-    card.append(heading,make("p",[labels[row.audience]||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
+    card.append(heading,make("p",[(row.audiences||[row.audience]).map(value=>labels[value]).filter(Boolean).join(", ")||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
     if(mode==="manage"&&row.status!=="archived"){
       const actions=document.createElement("div");actions.className="sa-actions";
       if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
@@ -87,7 +89,7 @@ function localDate(value){
 function openForm(row=null){
   if(!canManage||busy||!guardDiscard())return;
   clearForm();editing=row;createId=row?null:crypto.randomUUID();
-  form.elements.title.value=row?.title||"";form.elements.body.value=row?.body||"";form.elements.audience.value=row?.audience||"all";
+  form.elements.title.value=row?.title||"";form.elements.body.value=row?.body||"";setAudiences(row?.audiences||[row?.audience||"all"]);
   form.elements.expiresAt.value=localDate(row?.expiresAt);
   form.elements.tickerUntil.value=localDate(row?.tickerUntil);
   el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
@@ -109,11 +111,17 @@ async function archive(row){
   if(busy||!guardDiscard()||!window.confirm("Archive this announcement? It will no longer appear to recipients."))return;
   clearForm();await mutate("archive",{announcementId:row.announcementId,expectedRevision:row.revision},"Announcement archived.");
 }
-form.addEventListener("input",()=>{dirty=true;});
+form.addEventListener("input",event=>{
+  dirty=true;
+  if(event.target.name!=="audiences"||!event.target.checked)return;
+  if(event.target.value==="all")setAudiences(["all"]);
+  else form.querySelector('input[name="audiences"][value="all"]').checked=false;
+});
 form.addEventListener("submit",event=>{
   event.preventDefault();if(busy||!form.reportValidity())return;
   const publish=event.submitter?.value==="publish";
-  const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audience:form.elements.audience.value};
+  const audiences=selectedAudiences();if(!audiences.length){say("Select at least one audience.");form.querySelector('input[name="audiences"]')?.focus();return;}
+  const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audiences};
   for(const key of ["expiresAt","tickerUntil"])payload[key]=form.elements[key].value?new Date(form.elements[key].value).getTime():null;
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
   void mutate(editing?(publish?"publish":"update"):"create",payload,publish?(platform?"Platform announcement published.":"Announcement published in the school workspace."):"Draft saved.");

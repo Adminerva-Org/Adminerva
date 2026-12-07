@@ -24,6 +24,10 @@
 .sa-main label{font-size:.9rem;font-weight:700;display:grid;gap:.35rem}
 .sa-main input,.sa-main textarea,.sa-main select{font:inherit;width:100%;min-height:44px;padding:.65rem;border:1px solid #bac8d9;border-radius:.6rem;background:white;color:#172b45}
 .sa-main textarea{min-height:140px;resize:vertical}
+.sa-main .sa-audience{border:1px solid #bac8d9;border-radius:.6rem;padding:.65rem;gap:.25rem}
+.sa-audience legend{font-weight:750;padding:0 .25rem}
+.sa-main .sa-audience label{display:flex;align-items:center;gap:.55rem;min-height:36px}
+.sa-main .sa-audience input{width:1.15rem;height:1.15rem;min-height:0;padding:0;flex:none;accent-color:#1d4ed8}
 .sa-main fieldset,.sa-list{display:grid;gap:.8rem;min-width:0;border:0;padding:0}
 .sa-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1rem;line-height:1.55}
 @media(max-width:400px){.sa-actions .sa-btn{flex:1 1 auto}.sa-head h1{font-size:1.4rem}}
@@ -44,15 +48,16 @@
     <form id="sa-form" class="sa-card" hidden style="margin-bottom:1rem">
       <fieldset id="sa-fields">
         <h2 id="sa-form-title">New announcement</h2>
-        <label>Audience
-          <select name="audience" required>
-            <option value="all">All active school members</option>
-            <option value="student">Students</option>
-            <option value="teacher">Teachers</option>
-            <option value="registrar">Registrar personnel</option>
-            <option value="school_admin">School administrators</option>
-          </select>
-        </label>
+        <fieldset id="sa-audience" class="sa-audience">
+          <legend>Audience</legend>
+          <label><input type="checkbox" name="audiences" value="all" checked> All school users</label>
+          <label><input type="checkbox" name="audiences" value="student"> Students</label>
+          <label><input type="checkbox" name="audiences" value="teacher"> Faculty (verified teacher role)</label>
+          <label><input type="checkbox" name="audiences" value="registrar"> Registrar personnel</label>
+          <label><input type="checkbox" name="audiences" value="school_admin"> School administrators</label>
+          <p class="sa-muted">Select one or more groups. Users in several selected groups see the notice once. All school users includes every currently authorized school member.</p>
+          <p class="sa-muted">Non-teaching personnel and middle management require verified personnel appointments; they are not inferred from access roles.</p>
+        </fieldset>
         <label>Title<input name="title" required maxlength="160"></label>
         <label>Message<textarea name="body" required maxlength="6000"></textarea></label>
         <label>Announcement deadline (optional, your device time)
