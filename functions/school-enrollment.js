@@ -144,7 +144,7 @@ function recordedPlacementReview(registrations,events,{complete=true}={}){
     const row=byId.get(registrationId);
     if(!row)return;
     transitions.get(registrationId).push({kind,at:event.createdAt,auditId:event.auditId,
-      matches:row.yearId===yearId&&row.termId===termId&&row.sectionId===sectionId&&row.programId===programId});
+      matches:[yearId,termId,sectionId,programId].every(value=>typeof value==="string"&&value.length>0)&&row.yearId===yearId&&row.termId===termId&&row.sectionId===sectionId&&row.programId===programId});
   };
   for(const event of events){
     const {action,registrationId,previousRegistrationId,targetRegistrationId}=event;
@@ -182,6 +182,18 @@ function recordedPlacementReview(registrations,events,{complete=true}={}){
     return {registrationId:row.registrationId,state:issues.length?"review_required":"audit_consistent",
       issues:[...new Set(issues)],intervals:issues.length?[]:intervals};
   });
+  // A student cannot occupy two official sections in the same academic period.
+  const conflicts=new Set();
+  for(let i=0;i<reviews.length;i++)for(let j=i+1;j<reviews.length;j++){
+    const a=reviews[i],b=reviews[j],left=registrations[i],right=registrations[j];
+    if(left.yearId!==right.yearId||left.termId!==right.termId)continue;
+    if(a.intervals.some(x=>b.intervals.some(y=>x.recordedFrom<(y.recordedUntil??Infinity)&&y.recordedFrom<(x.recordedUntil??Infinity)))){
+      conflicts.add(a.registrationId);conflicts.add(b.registrationId);
+    }
+  }
+  for(const row of reviews)if(conflicts.has(row.registrationId)){
+    row.state="review_required";row.issues.push("Recorded official placements overlap in the same academic period.");row.intervals=[];
+  }
   return {basis:"recorded_lifecycle_only",officialEffectiveDatesVerified:false,complete,
     consistentCount:reviews.filter(row=>row.state==="audit_consistent").length,
     reviewCount:reviews.filter(row=>row.state==="review_required").length,registrations:reviews};
