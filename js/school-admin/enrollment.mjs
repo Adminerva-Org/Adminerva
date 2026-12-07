@@ -22,7 +22,7 @@ let requestedPersonId=(()=>{try{
 let picker=null,catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]},
   saving=false,draftDirty=false,loadedApplication=null,loadedPerson=null,registrations=[],legacyRegistrations=[],
   registrationChange=null,legacyCleanup=null,progressionChange=null,cohortPreview=null;
-const requestVersions={catalog:0,applications:0,registrations:0,legacy:0};
+const requestVersions={catalog:0,applications:0,registrations:0,legacy:0,candidate:0};
 let registrationCursor=null,registrationBusy=false,legacyCursor=null,legacyBusy=false,legacyScanned=false,legacyBlocked=0;
 let refreshVersion=0,progressionPreviewRun=0,historyRun=0,cohortRun=0;
 let activeEnrollmentView="overview",overviewRun=0;
@@ -359,7 +359,7 @@ async function loadRegistrations({more=false}={}){
     if(result.schoolId!==picker.scope.current?.schoolId||!Array.isArray(result.items))throw Error("Registration scope could not be verified. Refresh to retry.");
     const rows=new Map((more?registrations:[]).map(item=>[item.registrationId,item]));for(const item of result.items||[])rows.set(item.registrationId,item);
     registrations=[...rows.values()].sort((a,b)=>registrationLabel(a).localeCompare(registrationLabel(b))||a.displayName.localeCompare(b.displayName));registrationCursor=result.nextCursor||null;
-    if(!more){legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";}
+    if(!more){++requestVersions.legacy;legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";}
   }finally{registrationBusy=false;renderRegistrations();renderLegacyRegistrations();}
   if(cohortPreview){
     ++cohortRun;cohortPreview=null;get("en-cohort-apply").disabled=true;
@@ -938,6 +938,7 @@ function applicationMeta(item){
 }
 function loadApplicationIntoForm(item){
   if(saving||item.status!=="accepted"||!item.requirementsReady||item.clearanceReady===false||!discardDraft())return;
+  ++requestVersions.candidate;
   if(loadedApplication?.applicationId===item.applicationId&&loadedApplication.revision===item.revision){showEnrollmentView("register");return;}
   loadedPerson=null;form.elements.personId.value=item.personId||"";
   get("en-applicant-type-row").hidden=true;get("en-find-existing").hidden=true;
@@ -974,6 +975,7 @@ function loadApplicationIntoForm(item){
   form.elements.displayName.focus();
 }
 function clearLoadedApplication({resetIdentity=false}={}){
+  ++requestVersions.candidate;
   const hadLoadedPerson=Boolean(loadedPerson);
   loadedApplication=null;loadedPerson=null;
   form.elements.applicationId.value="";form.elements.personId.value="";
@@ -1001,7 +1003,9 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
   if(saving||!personId)return false;
   status.textContent="Loading the reviewed student directory record…";
   try{
-    const result=await perform("student_candidate",{personId}),person=result.person;
+    const result=await latest("candidate","student_candidate",{personId});
+    if(!result)return false;
+    const person=result.person;
     if(result.schoolId!==picker.scope.current?.schoolId||person?.personId!==personId)throw Error("Student scope could not be verified.");
     const activeRegistrations=result.activeRegistrations||[];
     const unresolvedLegacy=(result.activeLegacyEnrollments||[]).filter(row=>!activeRegistrations.some(reg=>row.registrationId===reg.registrationId||(!row.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId)));
