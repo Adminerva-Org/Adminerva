@@ -58,6 +58,8 @@
         <label>Message<textarea name="body" required maxlength="6000"></textarea></label>
         <label>Priority<select name="priority"><option value="normal">Normal</option><option value="important">Important</option><option value="urgent">Urgent</option></select></label>
         <label class="sa-pin"><input type="checkbox" name="pinned"> Pin to bulletin board</label>
+        <label class="sa-pin"><input type="checkbox" name="notify"> Show in Notification Center</label>
+        <p class="sa-muted">The bell shows a live announcement link while you are eligible to read it. This does not send a device push, email or SMS.</p>
         <p class="sa-muted">Priority controls ticker order and appearance. Pinning keeps this notice above ordinary notices until it is unpinned, archived or expires.</p>
         <label>Announcement deadline (optional, your device time)
           <input name="expiresAt" type="datetime-local">
@@ -77,7 +79,7 @@
 <script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms4"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms5"></script>
 <script type="module" src="js/core/school-announcements.mjs?v=20261207-comms1"></script>
 </body>
 </html>

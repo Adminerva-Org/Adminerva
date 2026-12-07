@@ -168,3 +168,16 @@ test("pins sort above ordinary notices; urgent ticker items take priority and ch
  await assert.rejects(api(req("admin","set_pin",{announcementId:id,expectedRevision:1,pinned:true})),/changed/);
  assert.throws(()=>content({...fields,priority:"emergency"}),/valid priority/);
 });
+
+test("notification projection is opt-in, scoped, title-only and removed on expiry or archive",async()=>{
+ const {api,rows}=fixture(),other="b1234567-1234-4123-8123-123456789abc";
+ await api(req("admin","create",{...fields,publish:true,notify:true}));
+ await api(req("admin","create",{...fields,announcementId:other,publish:true,notify:false}));
+ const result=await api(req("student","notifications"));
+ assert.deepEqual(result.items.map(x=>x.announcementId),[id]);
+ assert.equal("body" in result.items[0],false);
+ assert.equal((await api(req("teacher","notifications"))).items.length,0);
+ await api(req("admin","archive",{announcementId:id,expectedRevision:1}));
+ assert.equal((await api(req("student","notifications"))).items.length,0);
+ assert.equal(rows.get(path+"/revisions/1").notify,true);
+});

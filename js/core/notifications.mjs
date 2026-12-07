@@ -1,15 +1,18 @@
 import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
-import { auth, db } from "./firebase-core.js?v=1.3.0";
-import {notificationTarget,previewDestination} from "./notification-routing.mjs?v=1.3.8";
+import { app, auth, db } from "./firebase-core.js?v=1.3.0";
+import {notificationTarget,previewDestination} from "./notification-routing.mjs?v=20261207-comms5";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
 import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=1.3.8";
 import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4.19";
+import {announcementNotificationRows,isInstitutionalKey} from "./announcement-notification-feed.mjs?v=20261207-comms5";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, setDoc, serverTimestamp } from "./teaching-firestore.mjs?v=1.3.2";
 
-let listenEpoch=0,pushEpoch=0;
+let listenEpoch=0,pushEpoch=0,announcementEpoch=0,announcementKey="",announcementLoading=false,announcementFetched=0,announcementFeeds=[],schoolOverride=null;
+const announcementApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements"),platformAnnouncementApi=httpsCallable(getFunctions(app,"asia-southeast1"),"platformAnnouncements");
 const state = { user:null, notifications:[], issues:[], submissions:[], gradingAlerts:[], history:[], unsubscribe:[], read:new Set(), filter:"all", search:"", muted:new Set(), errors:new Set(), open:false, pushState:null };
 const isAdmin = () => staffRole(state.user)==="admin";
 const isTeacher = () => staffRole(state.user)==="teacher";
@@ -44,6 +47,36 @@ const targetUrl = notificationTarget;
 function restoreRead(){try{return new Set(JSON.parse(localStorage.getItem(keyName())||"[]"))}catch{return new Set()}}
 function storeRead(){try{localStorage.setItem(keyName(),JSON.stringify([...state.read].slice(-400)))}catch{}}
 function unread(item){return !item.history && !item.readAt && !state.read.has(item.key)}
+function announcementContext(){
+  const root=el("adminerva-nav"),uid=state.user?.uid;
+  if(!uid||auth.currentUser?.uid!==uid||root?.dataset.verifiedAccountUid!==uid)return null;
+  return {uid,schoolId:root.dataset.platformAdmin==="true"?"":(schoolOverride??root.dataset.verifiedSchoolId??"")};
+}
+function clearAnnouncementFeed(){announcementEpoch++;announcementKey="";announcementFeeds=[];announcementLoading=false;announcementFetched=0;state.errors.delete("Announcements");}
+function liveAnnouncementItems(){
+  const context=announcementContext();
+  if(!context||announcementKey!==context.uid+"|"+context.schoolId)return [];
+  return announcementFeeds.flatMap(feed=>announcementNotificationRows(feed.data,{scope:feed.scope,schoolId:context.schoolId,receivedAt:feed.receivedAt}));
+}
+async function refreshAnnouncements({force=false}={}){
+  const context=announcementContext(),key=context?context.uid+"|"+context.schoolId:"";
+  if(key!==announcementKey){clearAnnouncementFeed();announcementKey=key;render();}
+  if(!key||announcementLoading||document.hidden||!navigator.onLine)return;
+  if(!force&&Date.now()-announcementFetched<300000)return;
+  const turn=++announcementEpoch;announcementLoading=true;
+  try{
+    const requests=[{scope:"platform",promise:platformAnnouncementApi({action:"notifications"})}];
+    if(context.schoolId)requests.push({scope:"school",promise:announcementApi({schoolId:context.schoolId,action:"notifications"})});
+    const result=await Promise.allSettled(requests.map(item=>item.promise));
+    const current=announcementContext();
+    if(turn!==announcementEpoch||current?.uid!==context.uid||current?.schoolId!==context.schoolId)return;
+    announcementFetched=Date.now();
+    announcementFeeds=result.flatMap((item,i)=>item.status==="fulfilled"?[{scope:requests[i].scope,data:item.value.data,receivedAt:announcementFetched}]:[]);
+    if(result.some(item=>item.status==="rejected"))state.errors.add("Announcements");else state.errors.delete("Announcements");
+    render();
+  }catch{if(turn===announcementEpoch){announcementFeeds=[];announcementFetched=Date.now();state.errors.add("Announcements");render();}}
+  finally{if(turn===announcementEpoch)announcementLoading=false;}
+}
 function collectionItems(){
   const rows=state.user?[...(state.releases||[])]:[],stored=new Set();
   for(const n of state.notifications){
@@ -72,7 +105,7 @@ function collectionItems(){
       body:(sub.studentName||"Student")+" · "+(sub.assessmentTitle||"Assessment"),
       at:timeOf(sub.submittedAt),target:previewDestination("submission"),saved:false});
   }
-  return mergeNotificationHistory(rows,state.history,state.read).filter(visibleForRole);
+  return [...mergeNotificationHistory(rows,state.history.filter(item=>!isInstitutionalKey(item.sourceKey)),state.read).filter(visibleForRole),...liveAnnouncementItems()].sort((a,b)=>Number(b.at||0)-Number(a.at||0)).slice(0,NOTIFICATION_HISTORY_LIMIT);
 }
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
@@ -86,8 +119,9 @@ function render(){
   const visible=items.filter(n=>!state.muted.has(n.type) &&
     (state.filter==="all"||state.filter==="unread"&&unread(n)||state.filter==="issues"&&n.type==="issue"||state.filter==="saved"&&n.pinned) &&
     (!search||(n.title+" "+(n.body||"")).toLowerCase().includes(search)));
+  if(state.errors.has("Announcements")&&state.open)list.append(make("p","px-3 py-2 text-xs text-slate-600","Some announcements could not be checked. Open the bulletin board or try again when connected."));
   if(!visible.length){list.append(make("p","p-4 text-sm text-slate-600","No notifications to display."));return}
-  const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update"};
+  const typeLabels={submission:"Submission",grade:"Grade",assessment:"Assessment",grading:"Review",issue:"Report",reclaim:"Attribution",release:"Update",announcement:"Announcement"};
   for(const n of visible){
     const wrapper=make("article","av-notification-item border-b border-slate-100 px-3 py-2.5");
     if(unread(n))wrapper.dataset.unread="true";
@@ -107,7 +141,7 @@ function render(){
       event.preventDefault();
       const epoch=listenEpoch,uid=state.user?.uid;
       void markRead(n);
-      await Promise.race([remember(n,Boolean(n.pinned)),new Promise(resolve=>setTimeout(resolve,1300))]);
+      if(!n.liveAnnouncement)await Promise.race([remember(n,Boolean(n.pinned)),new Promise(resolve=>setTimeout(resolve,1300))]);
       if(epoch===listenEpoch&&state.user?.uid===uid)window.location.assign(targetUrl(n.target));
     });
     const meta=make("div","flex items-center gap-2 mt-1.5 min-w-0");
@@ -126,12 +160,12 @@ function render(){
       event.preventDefault();event.stopPropagation();
       void remember(n,!n.pinned);
     });
-    meta.append(save);
+    if(!n.liveAnnouncement)meta.append(save);
     wrapper.append(link,meta);list.append(wrapper);
   }
 }
 async function remember(item,pinned){
-  if(!state.user)return;
+  if(!state.user||item.liveAnnouncement||isInstitutionalKey(item.key))return;
   const record=historyRecord(item,state.user.uid,pinned);
   const withTime={...record,openedAt:Date.now(),lastInteractedAt:Date.now()};
   rememberLocal(withTime);
@@ -166,7 +200,7 @@ async function markAllRead(){
     updateDoc(doc(db,"notifications",uid,"items",n.id),{readAt:serverTimestamp()})));
 }
 async function listen(user){
-  const current=++listenEpoch;
+  const current=++listenEpoch;schoolOverride=null;clearAnnouncementFeed();
   state.unsubscribe.forEach(stop=>stop());state.unsubscribe=[];
   state.user=user;state.notifications=[];state.issues=[];state.submissions=[];state.gradingAlerts=[];state.releases=[];state.pushState=null;state.history=user?localHistory():[];
   const active=()=>current===listenEpoch&&state.user?.uid===user?.uid;
@@ -183,6 +217,7 @@ async function listen(user){
   const settingsLink=el("av-alert-preferences-link");
   if(settingsLink)settingsLink.href=(staffRole(user)?"settings.html":"student-settings.html")+"#notifications";
   void refreshReleases();
+  void refreshAnnouncements();
   void refreshPushPrompt();
   state.unsubscribe.push(onSnapshot(query(
     collection(db,"notification_history",user.uid,"items"),
@@ -302,7 +337,7 @@ export function mountNotificationCenter(){
   list.id="av-alert-list";list.setAttribute("aria-live","polite");panel.append(list);root.append(panel);
   document.addEventListener("adminerva-menu-open",event=>{if(event.detail!==panel.id){state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");}});
   button.addEventListener("click",()=>{const opening=!state.open;document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:panel.id}));state.open=opening;panel.classList.toggle("hidden",!state.open);
-    button.setAttribute("aria-expanded",String(state.open))});
+    button.setAttribute("aria-expanded",String(state.open));if(opening)void refreshAnnouncements({force:true});});
   document.addEventListener("click",e=>{if(state.open&&!root.contains(e.target)){
     state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false")}});
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&state.open){
@@ -312,6 +347,13 @@ export function mountNotificationCenter(){
   document.addEventListener("adminerva-push-device",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   document.addEventListener("adminerva-push-preferences",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});
   window.addEventListener("storage",event=>{if(event.key===settingsKey()){state.muted=restorePreferences();render();}});
-  setInterval(()=>{void refreshReleases();},5*60*1000);
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")void refreshReleases();});
+  document.addEventListener("adminerva:role-ready",()=>{schoolOverride=null;void refreshAnnouncements();});
+  document.addEventListener("adminerva:school-ready",event=>{if(typeof event.detail?.schoolId==="string"){schoolOverride=event.detail.schoolId;void refreshAnnouncements();}});
+  document.addEventListener("adminerva:context-changed",()=>{schoolOverride="";clearAnnouncementFeed();render();});
+  window.addEventListener("offline",()=>{clearAnnouncementFeed();render();});
+  window.addEventListener("online",()=>void refreshAnnouncements({force:true}));
+  window.addEventListener("pageshow",event=>{if(event.persisted){clearAnnouncementFeed();render();void refreshAnnouncements({force:true});}});
+  setInterval(()=>{void refreshReleases();void refreshAnnouncements();},5*60*1000);
+  setInterval(()=>{if(announcementFeeds.length&&liveAnnouncementItems().length!==announcementFeeds.reduce((n,feed)=>n+(feed.data?.items?.length||0),0))render();},15000);
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){void refreshReleases();void refreshAnnouncements({force:true});}});
 }

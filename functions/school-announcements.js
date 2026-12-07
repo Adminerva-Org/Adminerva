@@ -24,11 +24,11 @@ function normalizeAudiences(input){
   return values.includes("all")?["all"]:values;
 }
 function content(input){
-  const audiences=normalizeAudiences(input),priority=input.priority??"normal",pinned=input.pinned??false;
-  if(!PRIORITIES.includes(priority)||typeof pinned!=="boolean")fail("invalid-argument","Choose a valid priority and pin setting.");
+  const audiences=normalizeAudiences(input),priority=input.priority??"normal",pinned=input.pinned??false,notify=input.notify??false;
+  if(!PRIORITIES.includes(priority)||typeof pinned!=="boolean"||typeof notify!=="boolean")fail("invalid-argument","Choose a valid priority and display setting.");
   const expiresAt=deadline(input.expiresAt,"announcement deadline"),tickerUntil=deadline(input.tickerUntil,"ticker end");
   if(expiresAt!==null&&tickerUntil!==null&&tickerUntil>expiresAt)fail("invalid-argument","Ticker end cannot be after the announcement deadline.");
-  return {title:text(input.title,160,"Title"),body:text(input.body,6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned};
+  return {title:text(input.title,160,"Title"),body:text(input.body,6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify};
 }
 function rowAudiences(row){return Array.isArray(row?.audiences)?row.audiences:[row?.audience].filter(value=>AUDIENCES.has(value));}
 function audienceMatches(row,roles){return row?.status==="published"&&rowAudiences(row).some(value=>value==="all"||roles.includes(value));}
@@ -39,20 +39,20 @@ function validatePublication(fields,now){
 }
 function project(doc,manage=false){
   const row=doc.data();
-  return {announcementId:doc.id,title:row.title,body:row.body,audiences:rowAudiences(row),status:row.status,priority:row.priority||"normal",pinned:row.pinned===true,
+  return {announcementId:doc.id,title:row.title,body:row.body,audiences:rowAudiences(row),status:row.status,priority:row.priority||"normal",pinned:row.pinned===true,notify:row.notify===true,
     publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null,tickerUntil:row.tickerUntil??null,
     ...(manage?{revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
 }
 function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school"}){
   return async request=>{
     const input=request.data||{},action=input.action||"list";
-    if(!["list","get","ticker","manage","create","update","publish","archive","set_pin"].includes(action))fail("invalid-argument","Unknown announcement action.");
+    if(!["list","get","ticker","notifications","manage","create","update","publish","archive","set_pin"].includes(action))fail("invalid-argument","Unknown announcement action.");
     const platform=scope==="platform";
     if(platform&&(input.schoolId!=null||input.platformMode!=null))fail("invalid-argument","Platform announcements do not use a school or assistance context.");
     const ctx=platform?{uid:verifiedUid(request),schoolId:null}:await getSchoolContext({db,request,schoolId:input.schoolId});
     if(ctx.platformOverride)fail("permission-denied","School communications require an actual school membership, not a platform role preview or assistance session.");
     const root=platform?"platform_announcements/broadcasts/":"schools/"+ctx.schoolId+"/",collection=db.collection(root+"school_announcements");
-    const adminAction=!["list","get","ticker"].includes(action);
+    const adminAction=!["list","get","ticker","notifications"].includes(action);
     // Platform-wide readers are verified signed-in accounts, not anonymous website visitors.
     // Management requires the canonical explicit platform grant, including a transactional revocation check.
     if(platform&&adminAction){
@@ -82,6 +82,16 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
       }
       const inScope=row=>row?.schoolId===ctx.schoolId&&(!platform||row.scope==="platform");
       const currentTime=now();
+      if(action==="notifications"){
+        // Live projection, never a per-recipient copy or push payload.
+        const page=await tx.get(collection.where("status","==","published")
+          .where("audiences","array-contains-any",["all",...roles]).where("notify","==",true)
+          .orderBy("publishedAt","desc").limit(30));
+        const items=page.docs.filter(doc=>inScope(doc.data())&&canRead(doc.data(),roles,currentTime))
+          .map(doc=>{const row=doc.data();return {announcementId:doc.id,title:row.title,priority:row.priority||"normal",
+            publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null};});
+        return {scope,schoolId:ctx.schoolId,serverNow:currentTime,items};
+      }
       if(action==="ticker"){
         const items=[];
         for(const priority of PRIORITIES){
@@ -151,7 +161,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
       }
       const revision={scope,schoolId:ctx.schoolId,title:next.title,body:next.body,audiences:rowAudiences(next),status:next.status,
-        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
+        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
       tx.create(ref.collection("revisions").doc(String(next.revision)),revision);
       if(snap.exists)tx.set(ref,next);else tx.create(ref,next);
       return {announcementId:ref.id,revision:next.revision,status:next.status};

@@ -45,7 +45,7 @@ function render(){
     const heading=make("h2",row.title);
     const time=row.publishedAt||row.updatedAt;
     const date=time?new Date(time).toLocaleString():"";
-    card.append(heading,make("p",[row.pinned?"Pinned":"",row.priority==="urgent"?"Urgent":row.priority==="important"?"Important":"",(row.audiences||[row.audience]).map(value=>labels[value]).filter(Boolean).join(", ")||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
+    card.append(heading,make("p",[row.pinned?"Pinned":"",mode==="manage"&&row.notify?"Notification Center":"",row.priority==="urgent"?"Urgent":row.priority==="important"?"Important":"",(row.audiences||[row.audience]).map(value=>labels[value]).filter(Boolean).join(", ")||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
     if(mode==="manage"&&row.status!=="archived"){
       const actions=document.createElement("div");actions.className="sa-actions";
       if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
@@ -91,7 +91,7 @@ function openForm(row=null){
   if(!canManage||busy||!guardDiscard())return;
   clearForm();editing=row;createId=row?null:crypto.randomUUID();
   form.elements.title.value=row?.title||"";form.elements.body.value=row?.body||"";setAudiences(row?.audiences||[row?.audience||"all"]);
-  form.elements.priority.value=row?.priority||"normal";form.elements.pinned.checked=row?.pinned===true;
+  form.elements.priority.value=row?.priority||"normal";form.elements.pinned.checked=row?.pinned===true;form.elements.notify.checked=row?.notify===true;
   form.elements.expiresAt.value=localDate(row?.expiresAt);
   form.elements.tickerUntil.value=localDate(row?.tickerUntil);
   el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
@@ -123,7 +123,7 @@ form.addEventListener("submit",event=>{
   event.preventDefault();if(busy||!form.reportValidity())return;
   const publish=event.submitter?.value==="publish";
   const audiences=selectedAudiences();if(!audiences.length){say("Select at least one audience.");form.querySelector('input[name="audiences"]')?.focus();return;}
-  const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audiences,priority:form.elements.priority.value,pinned:form.elements.pinned.checked};
+  const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audiences,priority:form.elements.priority.value,pinned:form.elements.pinned.checked,notify:form.elements.notify.checked};
   for(const key of ["expiresAt","tickerUntil"])payload[key]=form.elements[key].value?new Date(form.elements[key].value).getTime():null;
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
   void mutate(editing?(publish?"publish":"update"):"create",payload,publish?(platform?"Platform announcement published.":"Announcement published in the school workspace."):"Draft saved.");
