@@ -29,6 +29,8 @@
     .en-dialog{border:0;border-radius:1rem;padding:0;width:min(92vw,560px);box-shadow:0 24px 70px #0f172a55}
     .en-dialog::backdrop{background:#020617aa}
     .en-requirement-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,.55fr) auto;gap:.5rem;align-items:end}.en-requirement-row label{min-width:0}@media(max-width:460px){.en-requirement-row{grid-template-columns:minmax(0,1fr) auto}.en-requirement-row label:first-child{grid-column:1/-1}}
+    #en-register-print-report{display:none}
+    @media print{body.en-register-printing>*:not(#en-register-print-report){display:none!important}body.en-register-printing #en-register-print-report{display:block!important;font:10pt Arial,sans-serif;color:#111;background:#fff}#en-register-print-report h1{font-size:14pt;margin:0 0 8pt}#en-register-print-report p{margin:3pt 0;overflow-wrap:anywhere}#en-register-print-report table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:8pt;font-size:8pt}#en-register-print-report thead{display:table-header-group}#en-register-print-report tr{break-inside:avoid}#en-register-print-report th,#en-register-print-report td{border:1px solid #777;padding:3pt;text-align:left;vertical-align:top;overflow-wrap:anywhere}}
     [hidden]{display:none!important}
     @media(max-width:820px){.en-grid{grid-template-columns:1fr}.en-shell{padding:.7rem}.en-row{flex-direction:column}}
   </style>
@@ -270,10 +272,10 @@
           <div class="grid sm:grid-cols-2 gap-2 mt-3"><label class="text-sm font-bold">Academic year<select id="en-report-year" class="en-input mt-1"></select></label><label class="text-sm font-bold">Registration period<select id="en-report-term" class="en-input mt-1"></select></label></div>
           <p id="en-report-status" class="en-muted mt-3" aria-live="polite"></p><div id="en-report-results" class="grid md:grid-cols-3 gap-3 mt-3"></div><div id="en-report-headcount" class="mt-3 space-y-2" hidden></div>
           <section id="en-historical-roster-review" class="en-summary mt-4">
-            <h3 class="font-bold">Historical placement eligibility review</h3>
-            <p class="en-muted mt-1">Choose one registration period above, then review a section on a specific date. Unverified records remain unresolved. Review SF1 core-field gaps from current canonical Student Records. This is not an official attendance roster or SF1 form.</p>
+            <h3 class="font-bold">School register preparation &amp; historical placement review</h3>
+            <p class="en-muted mt-1">Choose one registration period above, then review a section on a specific date. Unverified records remain unresolved. Review SF1 core-field gaps from current canonical Student Records. Compare saved attendance row membership without exposing marks. Export reviewed candidates as confidential internal working copies, not official SF1 or SF2 forms.</p>
             <div class="grid sm:grid-cols-2 gap-2 mt-3"><label class="text-sm font-bold">Section<select id="en-historical-roster-section" class="en-input mt-1"></select></label><label class="text-sm font-bold">School date<input id="en-historical-roster-date" type="date" class="en-input mt-1"></label></div>
-            <div class="flex flex-wrap gap-2 mt-3"><button id="en-historical-roster-load" type="button" class="en-btn secondary">Review date</button><button id="en-historical-roster-more" type="button" class="en-btn secondary" hidden>Load more candidates</button></div>
+            <div class="flex flex-wrap gap-2 mt-3"><button id="en-historical-roster-load" type="button" class="en-btn secondary">Review date</button><button id="en-historical-roster-more" type="button" class="en-btn secondary" hidden>Load more candidates</button><button id="en-historical-roster-xlsx" type="button" class="en-btn secondary" disabled>Excel working copy</button><button id="en-historical-roster-print" type="button" class="en-btn secondary" disabled>Print / Save PDF</button></div>
             <p id="en-historical-roster-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
             <div id="en-historical-roster-results" class="en-list mt-3"></div>
           </section>
@@ -520,7 +522,8 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-legal-name-review1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-register-working-copy1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
+<section id="en-register-print-report" aria-hidden="true"></section>
 </body>
 </html>
