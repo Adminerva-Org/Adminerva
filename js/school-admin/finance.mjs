@@ -3,7 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 const callable=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolFinance");
 const el=id=>document.getElementById(id),money=n=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(n/100);
-let picker,student=null,statement=null,fees=[],years=[],busy=false,epoch=0,pending=null,rows=[];
+let picker,student=null,statement=null,fees=[],years=[],busy=false,epoch=0,pending=null,rows=[],queue=[],queueCursor=null;
 const status=(message,error=false,target="financeStatus")=>{el(target).textContent=message;el(target).dataset.error=String(error);};
 function parseAmount(raw){const value=String(raw).trim();if(!/^\d{1,8}(?:\.\d{1,2})?$/.test(value))throw Error("Enter a positive peso amount with up to two decimal places.");const [whole,fraction=""]=value.split(".");const cents=Number(whole)*100+Number(fraction.padEnd(2,"0"));if(!Number.isSafeInteger(cents)||cents<1||cents>1000000000)throw Error("Amount exceeds the supported transaction limit.");return cents;}
 function option(value,label){const o=document.createElement("option");o.value=value;o.textContent=label;return o;}
@@ -11,8 +11,8 @@ function text(tag,value){const n=document.createElement(tag);n.textContent=value
 function yearId(){return el("financeYear").value;}
 function activeYear(){return years.some(y=>y.yearId===yearId()&&y.status==="active");}
 function permitted(){const c=picker?.scope.current;return Boolean(c&&!c.platformOverride&&c.roles.includes("school_admin")&&auth.currentUser?.uid===c.uid);}
-function clearAccount(){student=null;statement=null;rows=[];el("financeAccount").hidden=true;el("financeStudent").textContent="";el("financeIdentity").textContent="";el("financeBalance").textContent="";el("financeRevision").textContent="";el("financeEntries").replaceChildren();el("financeMore").hidden=true;el("financePayment").reset();}
-function clear(){epoch++;pending=null;if(el("financeConfirm").open)el("financeConfirm").close();el("financeWorkspace").hidden=true;clearAccount();fees=[];years=[];el("financeNumber").value="";el("financeYear").replaceChildren();el("financeFeeList").replaceChildren();el("financeCharge").elements.feeId.replaceChildren();el("financeCreateFee").reset();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
+function clearAccount(){student=null;statement=null;rows=[];el("financeAccount").hidden=true;renderQueue();el("financeStudent").textContent="";el("financeIdentity").textContent="";el("financeBalance").textContent="";el("financeRevision").textContent="";el("financeEntries").replaceChildren();el("financeMore").hidden=true;el("financePayment").reset();}
+function clear(){queue=[];queueCursor=null;el("financeQueue").replaceChildren();el("financeQueueMore").hidden=true;epoch++;pending=null;if(el("financeConfirm").open)el("financeConfirm").close();el("financeWorkspace").hidden=true;clearAccount();fees=[];years=[];el("financeNumber").value="";el("financeYear").replaceChildren();el("financeFeeList").replaceChildren();el("financeCharge").elements.feeId.replaceChildren();el("financeCreateFee").reset();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
 function controls(){
  const hasYear=Boolean(yearId()),accountReady=Boolean(statement&&student&&statement.personId===student.personId&&statement.yearId===yearId());
  el("financeYear").disabled=busy;el("financeNumber").disabled=busy||!hasYear;
@@ -22,6 +22,8 @@ function controls(){
  for(const n of el("financePayment").querySelectorAll("input,select,button"))n.disabled=busy||!accountReady||statement.balanceMinor<=0;
  el("financeRefresh").disabled=busy||!student;el("financeMore").disabled=busy||!statement?.nextBefore;
  for(const n of el("financeEntries").querySelectorAll("button"))n.disabled=busy||!accountReady;
+ el("financeLoadQueue").disabled=busy;el("financeQueueMore").disabled=busy;
+ for(const n of el("financeQueue").querySelectorAll("button"))n.disabled=busy;
  el("financeSubmit").disabled=busy;el("financeCancel").disabled=busy;
 }
 async function api(action,data={}){
@@ -58,7 +60,7 @@ function renderStatement(){
   const meta=text("p","#"+row.sequence+(row.createdAt?" · "+new Date(row.createdAt).toLocaleString():"")+(row.reference?" · Ref: "+row.reference:"")+(row.method?" · "+row.method.replaceAll("_"," "):""));meta.className="finance-help";card.append(meta);
   if(row.reversesEntryId)card.append(text("p","Reverses: "+row.reversesEntryId));
   if(reversed.has(row.entryId))card.append(text("p","Reversed"));
-  else if(["post_charge","record_payment"].includes(row.type)){const btn=text("button","Review reversal");btn.type="button";btn.className="finance-secondary";btn.onclick=()=>review("reverse_entry",{entryId:row.entryId},"Reverse entry #"+row.sequence+" ("+money(row.amountMinor)+"). This is a ledger correction, not a refund.");card.append(btn);}
+  else if(["post_charge","record_payment"].includes(row.type)){const btn=text("button","Request reversal");btn.type="button";btn.className="finance-secondary";btn.onclick=()=>review("request_reversal",{entryId:row.entryId},"Request reversal of entry #"+row.sequence+" ("+money(row.amountMinor)+"). This is a ledger correction, not a refund.");card.append(btn);}
   list.append(card);
  }
  el("financeMore").hidden=!s.nextBefore;
@@ -69,15 +71,40 @@ async function loadStatement(append=false){
  if(!append){statement=null;rows=[];el("financeAccount").hidden=true;}
  const r=await api("statement",{personId,yearId:year,...(append?{beforeSequence:old.nextBefore,expectedRevision:old.revision}:{})});
  if(r.personId!==personId||r.yearId!==year||r.student?.personId!==personId)throw Error("Statement scope mismatch.");
- statement=r;student=r.student;rows=append?[...rows,...r.entries]:r.entries;renderStatement();
+ statement=r;student=r.student;rows=append?[...rows,...r.entries]:r.entries;renderStatement();renderQueue();
 }
+function renderQueue(){
+ const list=el("financeQueue");if(!list)return;list.replaceChildren();
+ if(!queue.length){list.append(text("p","No loaded pending requests."));return;}
+ for(const item of queue){
+  const card=document.createElement("article");card.className="finance-entry";
+  card.append(text("strong",item.studentName+" · "+item.studentNumber),text("p","Entry #"+item.originalSequence+" · "+item.originalType.replaceAll("_"," ")+" · "+money(item.amountMinor)),text("p","Reason: "+item.reason));
+  if(item.requestedAt)card.append(text("p",new Date(item.requestedAt).toLocaleString()));
+  if(!item.canReview)card.append(text("p","Independent reviewer required."));
+  const same=statement&&statement.personId===item.personId&&statement.yearId===item.yearId;
+  if(!same){
+   const open=text("button","Open account");open.type="button";open.className="finance-secondary";open.onclick=()=>work(async()=>{
+    if(!years.some(y=>y.yearId===item.yearId))throw Error("Academic year is not available. Reload finance.");
+    el("financeYear").value=item.yearId;clearAccount();await loadFees();student={personId:item.personId};await loadStatement();status("Account opened. Review the original transaction before deciding.");
+   });card.append(open);
+  }else if(item.canReview){
+   const approve=text("button","Review approval");approve.type="button";approve.onclick=()=>review("approve_reversal",{approvalId:item.approvalId},"Approve reversal of entry #"+item.originalSequence+" ("+money(item.amountMinor)+"). Reason: "+item.reason+". This is not a refund.");
+   const reject=text("button","Reject request");reject.type="button";reject.className="finance-secondary";reject.onclick=()=>review("reject_reversal",{approvalId:item.approvalId},"Reject reversal of entry #"+item.originalSequence+" ("+money(item.amountMinor)+"). No ledger entry will be posted.");card.append(approve,reject);
+  }
+  list.append(card);
+ }
+ el("financeQueueMore").hidden=!queueCursor;
+}
+async function loadQueue(append=false){const r=await api("list_reversal_requests",append?{cursor:queueCursor}:{});queue=append?[...queue,...r.requests]:r.requests;queueCursor=r.nextCursor;renderQueue();}
+el("financeLoadQueue").onclick=()=>work(async()=>{await loadQueue();status("Pending reversal requests loaded.");});
+el("financeQueueMore").onclick=()=>work(async()=>{await loadQueue(true);status("More reversal requests loaded.");});
 function review(action,args,description){
  if(busy||!statement||!student||!permitted())return;
  pending={action,args,personId:student.personId,yearId:yearId(),expectedRevision:statement.revision,requestId:crypto.randomUUID(),attempted:false};
- el("financeConfirmTitle").textContent=action==="reverse_entry"?"Review reversal":action==="record_payment"?"Review payment":"Review charge";
+ el("financeConfirmTitle").textContent=action==="request_reversal"?"Request reversal":action==="approve_reversal"?"Approve reversal":action==="reject_reversal"?"Reject reversal":action==="record_payment"?"Review payment":"Review charge";
  el("financeConfirmDetails").textContent=student.name+" · "+statement.academicYear.name+" · "+description;
- el("financeReasonLabel").hidden=action!=="reverse_entry";el("financeReason").required=action==="reverse_entry";el("financeReason").disabled=false;el("financeReason").value="";
- status("",false,"financeConfirmStatus");el("financeSubmit").textContent="Confirm posting";el("financeConfirm").showModal();
+ const needsReason=["request_reversal","reject_reversal"].includes(action);el("financeReasonLabel").hidden=!needsReason;el("financeReason").required=needsReason;el("financeReason").disabled=false;el("financeReason").value="";
+ status("",false,"financeConfirmStatus");el("financeSubmit").textContent=action==="request_reversal"?"Submit request":action==="reject_reversal"?"Confirm rejection":"Confirm posting";el("financeConfirm").showModal();
 }
 function closeReview(){if(busy)return;pending=null;el("financeConfirm").close();el("financeConfirmDetails").textContent="";el("financeReason").value="";}
 el("financeCancel").onclick=()=>{if(pending?.attempted){statement=null;el("financeAccount").hidden=true;status("Posting outcome may be uncertain. Find the student again and check the statement before another transaction.",true);}closeReview();controls();};
@@ -85,19 +112,20 @@ el("financeConfirm").addEventListener("cancel",e=>{e.preventDefault();el("financ
 el("financeConfirmForm").onsubmit=e=>{
  e.preventDefault();if(!pending||busy)return;
  const p=pending;
- if(!p.attempted&&p.action==="reverse_entry"){p.args.reason=el("financeReason").value.trim();if(!p.args.reason)return;}
+ if(!p.attempted&&["request_reversal","reject_reversal"].includes(p.action)){p.args.reason=el("financeReason").value.trim();if(!p.args.reason)return;}
  p.attempted=true;el("financeReason").disabled=true;
  work(async()=>{
   status("Posting transaction…",false,"financeConfirmStatus");
   let result;
   try{result=await api(p.action,{...p.args,personId:p.personId,yearId:p.yearId,expectedRevision:p.expectedRevision,requestId:p.requestId});}
   catch(error){if(pending!==p)return;status((error?.message||"Posting not confirmed.")+" Retry with the same request, or cancel and inspect the statement before posting again.",true,"financeConfirmStatus");el("financeSubmit").textContent="Retry same request";return;}
-  if(pending!==p||result.entryId!==p.requestId||result.personId!==p.personId||result.yearId!==p.yearId)throw Error("Posting response could not be verified. Check the statement.");
+  if(pending!==p||(p.action==="reject_reversal"?result.approvalId!==p.args.approvalId:result.entryId!==p.requestId)||result.personId!==p.personId||result.yearId!==p.yearId)throw Error("Posting response could not be verified. Check the statement.");
   pending=null;el("financeConfirm").close();el("financeConfirmDetails").textContent="";el("financeReason").value="";el("financePayment").reset();
   statement=null;el("financeAccount").hidden=true;
-  status("Transaction recorded. Refreshing the statement…");
-  try{await loadStatement();status(result.replayed?"Existing transaction confirmed; no duplicate posted.":"Transaction recorded successfully.");}
-  catch(error){status("Transaction was recorded, but the refreshed statement is unavailable. Find the student again; do not post a replacement.",true);}
+  const decision=["request_reversal","reject_reversal","approve_reversal"].includes(p.action),message=p.action==="request_reversal"?"Reversal request saved; no balance changed.":p.action==="reject_reversal"?"Reversal request rejected; no balance changed.":result.replayed?"Existing transaction confirmed; no duplicate posted.":"Transaction recorded successfully.";
+  status(message+" Refreshing…");
+  try{await loadStatement();if(decision)await loadQueue();status(message);}
+  catch(error){status(message+" Refresh failed. Reload before another action.",true);}
  },{target:"financeConfirmStatus"});
 };
 el("financeYear").onchange=()=>work(async()=>{clearAccount();await loadFees();status(yearId()?"Find a student to open the account.":"Select an academic year.");});
