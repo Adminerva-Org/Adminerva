@@ -3,9 +3,9 @@
 const {createHash}=require("node:crypto");
 const {mapKey}=require("./school-curriculum-alignment.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
-const {authorizeCoordinator}=require("./school-planning-coordinators.js");
+const {authorizeCoordinator,scopeKey}=require("./school-planning-coordinators.js");
 const {requireReviewRole}=require("./school-planning-review.js");
-const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options"]);
+const ACTIONS=new Set(["get_curriculum_map","save_curriculum_map","publish_curriculum_map","get_curriculum_version","curriculum_coordinator_options","get_curriculum_planning_coverage"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 function id(value){if(typeof value!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(value))deny("invalid-argument","Select a verified academic record.");return value;}
 function text(value,max,label,required=false){
@@ -74,6 +74,17 @@ async function handleCurriculum({db,request,FieldValue}){
   const mapId=mapKey(scope),ref=db.doc(prefix+"curriculum_maps/"+mapId),doc=await tx.get(ref),data=doc.data(),publishedVersion=data?.publishedVersion||0;
   if(data&&(data.schoolId!==ctx.schoolId||mapKey(data.scope)!==mapId))deny("failed-precondition","Curriculum scope is inconsistent.");
   const identity={mapId,scope,schoolId:ctx.schoolId,subjectName:String(subject.data().name||scope.subjectId),programName:String(program.data().name||scope.programId),yearName:String(year.data().name||scope.yearId),termName:String(term.data().name||scope.termId)};
+  if(action==="get_curriculum_planning_coverage"){
+   if(!publishedVersion)return {mapId,publishedVersion:0,planned:null};
+   const snapshot=await tx.get(ref.collection("versions").doc(String(publishedVersion))),publication=snapshot.data();
+   if(!publication||publication.schoolId!==ctx.schoolId||publication.mapId!==mapId||publication.version!==publishedVersion)deny("failed-precondition","Published curriculum version is missing.");
+   // Project only the fields needed for the aggregate; never retrieve private drafts or submitted content.
+   const query=db.collection(prefix+"planning_reviews").where("reviewScopeKey","==",scopeKey(scope)).select("schoolId","resourceId","revision","offeringId","ownerUid","status","curriculumAlignment").limit(501);
+   const reviews=await tx.get(query);
+   if(reviews.size>500)return {mapId,publishedVersion,planned:null,limited:true};
+   const planned=planningCoverage(publication,reviews.docs.map(d=>d.data()),{schoolId:ctx.schoolId,offeringId:mode==="teacher"?offeringId:null,ownerUid:mode==="teacher"?ctx.uid:null});
+   return {mapId,publishedVersion,planned,scope:mode==="teacher"?"own_class":"map"};
+  }
   if(action==="get_curriculum_map"||action==="get_curriculum_version"){
    const version=action==="get_curriculum_version"?publicationNumber(input.version):publishedVersion;
    if(version>publishedVersion)deny("not-found","Published curriculum version is unavailable.");
@@ -107,4 +118,23 @@ async function handleCurriculum({db,request,FieldValue}){
   deny("invalid-argument","Unknown curriculum operation.");
  });
 }
-module.exports={ACTIONS,handleCurriculum,mapKey,validateMap};
+function planningCoverage(publication,reviews,{schoolId,offeringId=null,ownerUid=null}){
+ const allowed=new Set((publication.content.units||[]).flatMap(u=>u.competencies.map(c=>JSON.stringify([u.unitId,c.code]))));
+ const latest=new Map(),pending=new Set(),approved=new Set(),classes=new Set();let oldVersions=0;
+ for(const row of reviews){
+  if(row.schoolId!==schoolId||offeringId&&row.offeringId!==offeringId||ownerUid&&row.ownerUid!==ownerUid)continue;
+  const key=JSON.stringify([row.resourceId,row.offeringId]),old=latest.get(key);
+  if(!old||row.revision>old.revision)latest.set(key,row);
+ }
+ for(const row of latest.values()){
+  const a=row.curriculumAlignment;
+  if(!a)continue;
+  if(a.mapId!==publication.mapId)continue;
+  if(a.version!==publication.version){oldVersions++;continue;}
+  if(!["submitted","endorsed","approved"].includes(row.status))continue;
+  const bucket=row.status==="approved"?approved:pending;
+  for(const item of a.selections||[]){const key=JSON.stringify([item.unitId,item.code]);if(allowed.has(key)){bucket.add(key);classes.add(row.offeringId);}}
+ }
+ return {totalOccurrences:allowed.size,approvedOccurrences:approved.size,pendingOccurrences:[...pending].filter(k=>!approved.has(k)).length,representedClasses:classes.size,olderVersionSubmissions:oldVersions};
+}
+module.exports={ACTIONS,handleCurriculum,mapKey,validateMap,planningCoverage};
