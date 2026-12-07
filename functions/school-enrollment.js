@@ -1289,6 +1289,56 @@ function createSchoolEnrollmentService({db}){
         registerPreparation:{state:issues.length?"review_required":"core_fields_available",issues,officialFormReady:false,basis:"current_canonical_profile"}};
     }
 
+    // Reverse comparison uses a bounded single read snapshot of the selected
+    // section/period candidates and canonical saved attendance day.
+    async function reverseAttendanceReview({yearId,termId,sectionId,date,read}){
+      const calendar=await effectiveCalendarContext(yearId,termId,read);
+      const section=await read(db.doc(root+"sections/"+sectionId));
+      if(!section.exists||section.data().schoolId!==ctx.schoolId||section.data().programId!==calendar.programId)
+        deny("not-found","Choose a section in this academic period's program.");
+      if(!validPlacementDate(date)||date<calendar.startDate||date>calendar.endDate||date>calendar.today)
+        deny("invalid-argument","Choose a school date within the academic period, no later than today.");
+      const scope={schoolId:ctx.schoolId,yearId,termId,sectionId,date},base={...scope,officialRosterVerified:false,attendanceDenominatorAvailable:false};
+      const [day,candidates]=await Promise.all([
+        read(db.doc(root+"attendance_days/"+key(yearId,sectionId,date))),
+        read(db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId).where("sectionId","==",sectionId).limit(501))
+      ]);
+      const attendance=savedAttendanceMembership(day,scope);
+      const result={...base,attendanceState:attendance.state,attendanceRevision:attendance.revision,
+        candidateScanComplete:false,savedRowCount:attendance.state==="saved_instruction"?attendance.people.size:null,
+        candidateRecordCount:null,matchedSavedCount:null,unmatchedSavedCount:null,unresolvedIdentityCount:null,omittedDetailCount:null,items:[],asOf:Date.now()};
+      if(attendance.state!=="saved_instruction")return {...result,state:attendance.state};
+      if(candidates.size>=501)return {...result,state:"candidate_limit"};
+      const rows=candidates.docs.map(doc=>doc.data());
+      if(rows.some(row=>row.schoolId!==ctx.schoolId||row.yearId!==yearId||row.termId!==termId||row.sectionId!==sectionId||
+        row.programId!==calendar.programId||typeof row.personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.personId)))
+        return {...result,state:"candidate_conflict"};
+      const ids=new Set(rows.map(row=>row.personId)),unmatched=[...attendance.people].filter(id=>!ids.has(id)).sort();
+      // Identity details are bounded; never use saved display-name snapshots or disclose
+      // identifiers of unowned/missing people. Counts remain diagnostic.
+      const detailIds=unmatched.slice(0,50),items=[];
+      let unresolvedIdentityCount=0;
+      for(const personId of detailIds){
+        const person=await read(db.doc(root+"people/"+personId)),row=person.data()||{};
+        if(!person.exists||row.schoolId!==ctx.schoolId||row.kind!=="student"){
+          unresolvedIdentityCount++;continue;
+        }
+        items.push({personId,displayName:String(row.displayName||"Student").slice(0,140),studentNumber:String(row.studentNumber||"").slice(0,80),
+          state:"saved_row_without_selected_period_candidate"});
+      }
+      return {...result,state:"reviewed",candidateScanComplete:true,candidateRecordCount:rows.length,matchedSavedCount:attendance.people.size-unmatched.length,
+        unmatchedSavedCount:unmatched.length,unresolvedIdentityCount,omittedDetailCount:unmatched.length-detailIds.length,items};
+    }
+
+    if(input.action==="historical_saved_roster_review"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for saved roster review.");
+      const scope={yearId:checkId(input.yearId,"Academic year"),termId:checkId(input.termId,"Academic period"),sectionId:checkId(input.sectionId,"Section"),date:input.date};
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        return reverseAttendanceReview({...scope,read:ref=>tx.get(ref)});
+      },{readOnly:true});
+    }
+
     if(input.action==="historical_section_roster_review"){
       if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for historical roster review.");
       const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),

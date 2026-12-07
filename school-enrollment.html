@@ -278,6 +278,7 @@
             <div class="flex flex-wrap gap-2 mt-3"><button id="en-historical-roster-load" type="button" class="en-btn secondary">Review date</button><button id="en-historical-roster-more" type="button" class="en-btn secondary" hidden>Load more candidates</button><button id="en-historical-roster-xlsx" type="button" class="en-btn secondary" disabled>Excel working copy</button><button id="en-historical-roster-print" type="button" class="en-btn secondary" disabled>Print / Save PDF</button></div>
             <p id="en-historical-roster-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
             <div id="en-historical-roster-results" class="en-list mt-3"></div>
+            <section id="en-saved-roster-review" class="en-card mt-3" hidden><h4 class="font-bold">Saved attendance without a selected-period registration</h4><p id="en-saved-roster-status" class="en-muted mt-2" role="status"></p><div id="en-saved-roster-results" class="en-list mt-3"></div></section>
           </section>
         </section>
 
@@ -522,7 +523,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-register-movement2"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-reverse-attendance-review1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>
