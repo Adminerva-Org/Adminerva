@@ -31,6 +31,13 @@
 <button type="submit">Create fee</button>
 </form>
 </details>
+<details class="finance-card" id="financeSchedules" hidden><summary>Institutional fee schedules and bulk billing</summary>
+<p class="finance-help">Approved fee schedules use official program and grade-level registration. Review each page before posting; students already charged are skipped. Posting is permanent and corrections require independent approval.</p>
+<button id="financeSchedulesLoad" class="finance-secondary" type="button">Load schedules and registration groups</button>
+<form id="financeScheduleCreate" class="finance-row" hidden><label>Official registration group<select name="target" required></select></label><label>Fee<select name="fee" required></select></label><button type="submit">Create draft schedule</button></form>
+<div id="financeScheduleRows" class="finance-entries"></div>
+<section id="financeBillingReview" hidden aria-labelledby="financeBillingHeading"><h3 id="financeBillingHeading">Review billing page</h3><p id="financeBillingSummary"></p><div id="financeBillingRows" class="finance-entries"></div><div class="finance-row"><button id="financeBillingPost" type="button">Post reviewed charges</button><button id="financeBillingNext" type="button" class="finance-secondary" hidden>Preview next registration page</button><button id="financeBillingCancel" type="button" class="finance-secondary">Close preview</button></div></section>
+</details>
 <p id="financeOperatorStatus" class="finance-help" hidden></p>
 <details class="finance-card" id="financeAccess" hidden><summary>Finance personnel responsibilities</summary>
 <p class="finance-help">Assign responsibilities to an existing active staff membership. Use the canonical Staff person ID from People &amp; Access. School Administrators cannot assign their own responsibilities. Academic roles are not changed.</p>
@@ -78,6 +85,6 @@
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance2"></script>
-<script type="module" src="js/school-admin/finance.mjs?v=20261207-5"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261207-6"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance2"></script>
 </body></html>
