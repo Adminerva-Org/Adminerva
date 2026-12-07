@@ -7,6 +7,7 @@
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash,randomUUID}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {ACTIONS:COORDINATOR_ACTIONS,handleCoordinator}=require("./school-planning-coordinators.js");
 const {ACTIONS:REVIEW_ACTIONS,handlePlanningReview}=require("./school-planning-review.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
@@ -78,6 +79,7 @@ function lessonListFields(content){
 }
 function createSchoolPlanningService({db}){
  return async request=>{
+  if(COORDINATOR_ACTIONS.has(request.data?.action))return handleCoordinator({db,request,FieldValue});
   if(REVIEW_ACTIONS.has(request.data?.action))return handlePlanningReview({db,request,FieldValue});
   const input=request.data||{},ctx=await getSchoolContext({
    db,request,schoolId:input.schoolId,roles:["teacher"]
