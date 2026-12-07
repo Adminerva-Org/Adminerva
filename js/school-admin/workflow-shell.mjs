@@ -40,8 +40,8 @@ function render(explicitRoles){
   const file=location.pathname.split("/").pop()||"school-admin.html",active=aliases[file]||"overview",
     roles=verifiedRoles(explicitRoles),registrarOnly=roles.includes("registrar")&&!roles.includes("school_admin"),
     sisPage=["school-enrollment.html","school-student-records.html"].includes(file),
-    visible=registrarOnly||(!roles.length&&sisPage)
-      ?items.filter(item=>["enrollment","student-records"].includes(item.key)):items.filter(item=>item.key!=="finance"||(roles.includes("school_admin")&&document.getElementById("adminerva-nav")?.dataset.platformAdmin!=="true"));
+    visible=file==="school-finance.html"&&!roles.includes("school_admin")?items.filter(item=>item.key==="finance"):registrarOnly||(!roles.length&&sisPage)
+      ?items.filter(item=>["enrollment","student-records"].includes(item.key)||(item.key==="finance"&&roles.includes("finance"))):items.filter(item=>item.key!=="finance"||(roles.includes("school_admin")&&document.getElementById("adminerva-nav")?.dataset.platformAdmin!=="true"));
   const shell=document.createElement("div");shell.className="saw-shell";shell.dataset.schoolAdminWorkflow="";
   const nav=document.createElement("nav");nav.className="saw-nav";
   nav.setAttribute("aria-label",registrarOnly?"Registrar workflow":"School administration workflow");
