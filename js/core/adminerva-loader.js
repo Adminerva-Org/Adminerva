@@ -262,7 +262,7 @@ document.addEventListener("DOMContentLoaded", () => {
     skip.href = "#" + content.id; skip.textContent = "Skip to main content";
     document.body.prepend(skip);
   }
-  import("../help/page-help.mjs?v=6c0e6539e40b").then(module => module.mountHelp()).catch(() => {});
+  import("../help/page-help.mjs?v=8a49e1446f1d").then(module => module.mountHelp()).catch(() => {});
   bindBugReporterLogic();
 });
 
