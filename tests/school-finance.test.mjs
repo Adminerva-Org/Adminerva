@@ -31,7 +31,8 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
  const suffix=randomUUID().slice(0,8),school="finance-"+suffix,other="other-"+suffix,uid="admin-"+suffix;
  const write=(p,d)=>db.doc(p).set(d),root="schools/"+school+"/",root2="schools/"+other+"/";
  const call=(action,data={},actor=uid,schoolId=school)=>service({auth:{uid:actor,token:{email:actor+"@example.invalid",email_verified:true}},data:{schoolId,action,...data}});
- const post=(action,personId,expectedRevision,data={},requestId=randomUUID())=>call(action,{personId,yearId:"year",expectedRevision,requestId,...data});
+ let paymentSessionId=randomUUID();
+ const post=(action,personId,expectedRevision,data={},requestId=randomUUID())=>call(action,{personId,yearId:"year",expectedRevision,requestId,...(action==="record_payment"?{cashierSessionId:paymentSessionId}:{}),...data});
  try{
   await Promise.all([write("platform_schools/"+school,{state:"active"}),write("platform_schools/"+other,{state:"active"}),write(root+"memberships/"+uid,{schoolId:school,status:"active",roles:["school_admin"]}),write(root+"memberships/teacher",{schoolId:school,status:"active",roles:["teacher"]}),write(root+"memberships/registrar",{schoolId:school,status:"active",roles:["registrar"]}),write(root+"memberships/student",{schoolId:school,status:"active",roles:["student"]}),write("platform_admins/platform-test",{status:"active",role:"platform_admin"}),write(root+"academic_years/year",{schoolId:school,status:"active",name:"2026–2027"}),write(root2+"people/foreign",{schoolId:other,kind:"student",status:"active",studentNumber:"999"}),...["alice","bob","unregistered"].map(p=>write(root+"people/"+p,{schoolId:school,kind:"student",status:"active",displayName:p,studentNumber:p})),...["alice","bob"].map(p=>write(root+"student_registrations/"+p,{schoolId:school,personId:p,yearId:"year",status:"active"}))]);
   const reviewer="reviewer-"+suffix,third="third-"+suffix;
@@ -79,9 +80,10 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   await post("post_charge","bob",0,{feeId:fee.feeId});
   const payId=randomUUID(),payment={amountMinor:4000,method:"cash",reference:"TEST-123"};
   await assert.rejects(post("record_payment","alice",1,payment,payId),{code:"failed-precondition"});
-  const openId=randomUUID(),opened=await call("open_cashier_session",{requestId:openId,openingFloatMinor:1000});assert.equal(opened.session.expectedCashMinor,1000);
+  const openId=randomUUID();paymentSessionId=openId;const opened=await call("open_cashier_session",{requestId:openId,openingFloatMinor:1000});assert.equal(opened.session.expectedCashMinor,1000);
   assert.equal((await call("open_cashier_session",{requestId:openId,openingFloatMinor:1000})).replayed,true);
   await assert.rejects(call("open_cashier_session",{requestId:randomUUID(),openingFloatMinor:1000}),{code:"failed-precondition"});
+  await assert.rejects(post("record_payment","alice",1,{...payment,cashierSessionId:randomUUID()}),{code:"failed-precondition"});
   const p=await post("record_payment","alice",1,payment,payId);assert.equal(p.balanceMinor,6000);
   assert.equal((await post("record_payment","alice",1,payment,payId)).replayed,true);
   await assert.rejects(post("record_payment","alice",1,{...payment,reference:"stale"}),{code:"failed-precondition"});
