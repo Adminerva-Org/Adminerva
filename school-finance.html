@@ -15,7 +15,7 @@
 <header class="finance-heading"><div><p>School administration · Finance</p><h1>Student accounts</h1><p>School-scoped receivables and verified payments. Philippine peso (PHP).</p></div><div id="financeSchoolSwitcher" hidden></div></header>
 <p id="financeStatus" role="status" aria-live="polite">Verifying school access…</p>
 <section id="financeWorkspace" hidden>
-<div class="finance-card">
+<div class="finance-card" id="financeAccountSearch">
 <label>Academic year<select id="financeYear"></select></label>
 <form id="financeFind" class="finance-row"><label>Student number<input id="financeNumber" required maxlength="80" autocomplete="off" spellcheck="false"></label><button type="submit">Find student</button></form>
 <p class="finance-help">Use the official student number from the Registrar. This workspace does not modify student identity or enrollment.</p>
@@ -32,6 +32,17 @@
 </form>
 </details>
 <p id="financeOperatorStatus" class="finance-help" hidden></p>
+<details class="finance-card" id="financeAccess" hidden><summary>Finance personnel responsibilities</summary>
+<p class="finance-help">Assign responsibilities to an existing active staff membership. Use the canonical Staff person ID from People &amp; Access. School Administrators cannot assign their own responsibilities. Academic roles are not changed.</p>
+<form id="financeStaffFind" class="finance-row"><label>Staff person ID<input name="personId" required maxlength="128" autocomplete="off"></label><button type="submit">Find staff</button></form>
+<form id="financeStaffGrant" hidden><p id="financeStaffName"></p><fieldset><legend>Assigned responsibilities</legend>
+<label><input type="checkbox" name="responsibility" value="billing"> Billing Officer</label>
+<label><input type="checkbox" name="responsibility" value="cashier"> Cashier</label>
+<label><input type="checkbox" name="responsibility" value="approver"> Finance Approver</label>
+<label><input type="checkbox" name="responsibility" value="reconciler"> Reconciler</label>
+<label><input type="checkbox" name="responsibility" value="auditor"> Auditor</label></fieldset>
+<label>Authorization reason<textarea name="reason" required maxlength="300" rows="2"></textarea></label><button type="submit">Review assignment</button></form>
+</details>
 <details class="finance-card" id="financeJournal"><summary>Daily posting journal</summary><p class="finance-help">School-wide records of posted collections and corrections, based on server posting time. This is a reconciliation aid, not proof of actual cash on hand or bank settlement. Page subtotals cover displayed entries only.</p><form id="financeJournalForm" class="finance-row"><label>Posting date<input id="financeJournalDate" type="date" required></label><button type="submit" class="finance-secondary">Load journal</button></form><p id="financeJournalZone" class="finance-help"></p><div id="financeJournalTotals" class="finance-list"></div><div id="financeJournalRows" class="finance-entries"></div><button id="financeJournalMore" type="button" class="finance-secondary" hidden>Load next page</button></details>
 <details class="finance-card" id="financeApprovals"><summary>Independent reversal approvals</summary><p class="finance-help">A different authorized reviewer must approve or reject a correction. The original posting officer and request author cannot decide it. No money is transferred.</p><button id="financeLoadQueue" type="button" class="finance-secondary">Load pending requests</button><div id="financeQueue" class="finance-entries"></div><button id="financeQueueMore" type="button" class="finance-secondary" hidden>Load more requests</button></details>
 <section id="financeAccount" class="finance-card" hidden aria-labelledby="financeStudent">
@@ -62,7 +73,7 @@
 <script defer src="js/core/release-footer.js?v=7371b7ad6288"></script>
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=7371b7ad6288"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance1"></script>
-<script type="module" src="js/school-admin/finance.mjs?v=20261207-3"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance1"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance2"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261207-4"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance2"></script>
 </body></html>
