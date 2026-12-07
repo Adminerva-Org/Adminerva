@@ -152,3 +152,93 @@ test("GitHub attribution uses verified numeric provider identity only and is adv
  assert.match(evidence.limitations.join(" "),/Review suggested/);
  assert.equal(evidence.analysis.complete,true);
 });
+
+
+test("historical approved contributions restrict individual AI evidence to verified commits",async()=>{
+ const other="b".repeat(40),client=mockClient();
+ client.listCommits=async()=>({commits:[{sha:checkpoint},{sha:changed},{sha:other}],historyComplete:true});
+ const snapshot={...frozen(),historical:true,hasSubmission:true,approvedCheckpointSha:checkpoint,selectedCommitShas:[changed,other],verifiedContributionCommits:[changed]};
+ const result=await buildV4RepositoryEvaluationSnapshot({snapshot,client});
+ assert.deepEqual(result.selectedCommitShas,[changed]);assert.deepEqual(result.commits.map(c=>c.sha),[changed]);
+ assert.equal(result.originalSelectedCount,2);assert.equal(result.contributionBasis,"historical_approved_contributions");
+ const payload=buildGeneralExternalEvaluationData({task:{title:"Java",submissionSource:"github",rubric:[{name:"Code",points:5}],maxScore:5},snapshot:result});
+ assert.equal(payload.evidence.contributionBasis,"historical_approved_contributions");assert.equal(payload.evidence.originalSelectedCount,2);
+ assert.match(payload.gradingRules.repositoryBoundary,/only the included teacher-verified commit diffs/);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,approvedCheckpointSha:other},client}),/approved contribution scope/);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,verifiedContributionCommits:["d".repeat(40)]},client}),/approved contribution scope/);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,hasSubmission:false},client}),/student-submitted/);
+ const native=await buildV4RepositoryEvaluationSnapshot({snapshot:{...frozen(),historical:false,verifiedContributionCommits:[other]},client});
+ assert.equal(native.contributionBasis,undefined);assert.deepEqual(native.selectedCommitShas,[changed]);
+});
+
+
+test("approved recovered contributions retain distinct teacher provenance in evaluation data",async()=>{
+ const snapshot={...frozen(),historical:true,hasSubmission:false,discoveryOnly:true,approvedCheckpointSha:checkpoint,verifiedContributionCommits:[changed],recoveredContributionDigest:"d".repeat(64)};
+ const result=await buildV4RepositoryEvaluationSnapshot({snapshot,client:mockClient()});
+ assert.equal(result.teacherRecovered,true);assert.equal(result.recoveredContributionDigest,snapshot.recoveredContributionDigest);
+ const payload=buildGeneralExternalEvaluationData({task:{title:"Java",submissionSource:"github",rubric:[{name:"Code",points:5}],maxScore:5},snapshot:result});
+ assert.equal(payload.evidence.teacherRecovered,true);assert.equal(payload.evidence.recoveredContributionDigest,undefined);
+ await assert.rejects(buildV4RepositoryEvaluationSnapshot({snapshot:{...snapshot,verifiedContributionCommits:[]},client:mockClient()}),/student-submitted/);
+});
+
+test("historical adaptive evaluation preserves original task and only accepts substantive approved SHA/path references",async()=>{
+ const {historicalApprovedEvaluationInput,historicalApprovedEvaluationResponse}=await import("../js/repo-review/services/v4-historical-contribution-evaluation.mjs");
+ const {buildRubricPrompt,needsAdaptiveEvaluation,buildAdaptiveEvidenceChunks}=await import("../js/repo-review/services/v2-grading-assistant.mjs");
+ const snapshot=await buildV4RepositoryEvaluationSnapshot({snapshot:{...frozen(),historical:true,hasSubmission:true,approvedCheckpointSha:checkpoint,verifiedContributionCommits:[changed]},client:mockClient()});
+ const task={legacyCompatibility:true,submissionSource:"github",historicalRubricMode:"verified_rubric",instructions:"Implement a Java command-line calculator.",rubric:[{name:"Logic",points:5}],maxScore:5};
+ const input=historicalApprovedEvaluationInput({task,snapshot});
+ assert.equal(input.assessment.evaluationProfile,"historical_v4");
+ assert.equal(input.evidence.files[0].studentChanged,false);
+ assert.equal(input.evidence.patches[0].sha,changed);
+ const prompt=buildRubricPrompt({...input,checkpointSha:checkpoint,files:input.evidence.files,patches:input.evidence.patches,analysis:input.evidence.analysis});
+ assert.match(prompt,/Java command-line calculator/);
+ assert.doesNotMatch(prompt,/each student is responsible for at least one individually assigned screen/);
+ const parsed={criteria:[{status:"supported",score:4,pendingPoints:0,confidence:"high",evidence:[{sha:changed,path:"src/Main.java"}],rationale:"Verified implementation demonstrates relevant logic.",reviewAction:""}],feedback:"The verified implementation demonstrates most of the required Java logic.",limitations:""};
+ const canonical=historicalApprovedEvaluationResponse(parsed,input);
+ assert.equal(canonical.criteria[0].awardedPoints,4);assert.equal(canonical.criteria[0].name,"Logic");
+ assert.match(canonical.criteria[0].rationale,new RegExp(changed));
+ const invalid={...parsed,criteria:[{...parsed.criteria[0],evidence:[{sha:"b".repeat(40),path:"src/Main.java"}]}]};
+ assert.throws(()=>historicalApprovedEvaluationResponse(invalid,input),/verified substantive/);
+ assert.throws(()=>historicalApprovedEvaluationResponse({...parsed,criteria:[{...parsed.criteria[0],pendingPoints:""}]},input),/explicit numerical/);
+ const incomplete={...snapshot,commits:snapshot.commits.map(commit=>({...commit,files:commit.files.map(file=>({...file,diffIncomplete:true}))}))};
+ assert.throws(()=>historicalApprovedEvaluationInput({task,snapshot:incomplete}),/No complete verified substantive patch/);
+ assert.equal(historicalApprovedEvaluationInput({task:{...task,legacyCompatibility:false},snapshot}),null);
+ const large={...input.evidence,files:[{...input.evidence.files[0],text:"x".repeat(80000)}]};
+ assert.equal(needsAdaptiveEvaluation(large),true);assert.ok(buildAdaptiveEvidenceChunks(large).length>1);
+});
+
+test("Android repository evaluation collects unchanged layout and manifest as frozen context, never contribution patches",async()=>{
+ const activity="app/src/main/java/example/LoginActivity.java",layout="app/src/main/res/layout/activity_login.xml",manifest="app/src/main/AndroidManifest.xml",destination="app/src/main/java/example/HomeActivity.java";
+ const source="class LoginActivity { void setup(){ setContentView(R.layout.activity_login); findViewById(R.id.login).setOnClickListener(v -> {}); if (input.isEmpty()) input.setError(\"Required\"); new Intent(this, HomeActivity.class); } }";
+ const contents={[activity]:source,[layout]:'<Button android:id="@+id/login"/>',[manifest]:'<activity android:name=".LoginActivity"/>',[destination]:"class HomeActivity {}"};
+ const requests=[];
+ const client={...mockClient(),loadCommit:async()=>({sha:changed,parents:[{}],files:[{filename:activity,status:"modified",patch:"@@ -0,0 +1 @@\n+"+source}]}),
+   listPinnedTree:async(repo,sha)=>{assert.equal(sha,checkpoint);return {complete:true,entries:Object.keys(contents).map(path=>({path,type:"blob",mode:"100644"}))};},
+   loadPinnedSource:async(repo,sha,paths)=>{assert.equal(sha,checkpoint);requests.push(paths);return {files:paths.map(path=>({path,content:contents[path]})),omitted:[]};}};
+ const result=await buildV4RepositoryEvaluationSnapshot({snapshot:frozen(),client});
+ assert.deepEqual(requests[0],[activity]);assert.equal(requests[1].length,3);
+ assert.equal(result.commits[0].files.length,1);
+ assert.deepEqual(result.dependencyContext.map(file=>file.path).sort(),[layout,manifest,destination].sort());
+ assert.ok(result.dependencyContext.every(file=>file.checkpointSha===checkpoint));
+ assert.ok(result.androidStaticInspection.findings.some(item=>item.kind==="view_id_reference_observed"));
+ assert.ok(result.androidStaticInspection.findings.some(item=>item.kind==="manifest_reference_observed"));
+ assert.ok(result.androidStaticInspection.findings.some(item=>item.kind==="defensive_pattern_observed"));
+ assert.match(result.androidStaticInspection.limitations.join(" "),/crash-free execution were not tested/);
+ const task={title:"UI",submissionSource:"github",rubric:[{name:"UI Stability",points:5}],maxScore:5};
+ const payload=buildGeneralExternalEvaluationData({task,snapshot:result});
+ assert.equal(payload.evidence.dependencyContext.length,3);
+ assert.equal(payload.evidence.automaticVerification,undefined);
+ assert.equal(payload.evidence.androidStaticInspection.kind,"android_static");
+ const prompt=buildGeneralExternalEvaluationPackage({task,snapshot:result});
+ assert.match(prompt,/Missing runtime evidence is a verification limitation/);
+ assert.match(prompt,/Never assert successful execution/);
+});
+test("unavailable Android dependencies remain limitations, not confirmed implementation defects",async()=>{
+ const {inspectFrozenAndroidContext}=await import("../js/repo-review/services/android-static-context.mjs");
+ const path="app/src/main/java/example/Main.java";
+ const result=await inspectFrozenAndroidContext({client:{listPinnedTree:async()=>({entries:[],complete:false})},repository:"student/example",checkpointSha:checkpoint,changedPaths:[path],pinnedSource:[{path,content:"class Main { void f(){ setContentView(R.layout.missing); findViewById(R.id.button); } }"}]});
+ assert.equal(result.findings,undefined);
+ assert.equal(result.inspection.findings.length,0);
+ assert.match(result.inspection.limitations.join(" "),/absence cannot establish a defect/);
+ assert.match(result.inspection.limitations.join(" "),/not located/);
+});

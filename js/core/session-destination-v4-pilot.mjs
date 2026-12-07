@@ -1,18 +1,39 @@
+import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs";
 /** Same-origin destinations are navigation hints, never proof of access. */
-const studentPages=new Set(["student-home.html","student-dashboard.html","student-assessments.html","student-settings.html","student-practice.html","student-playground.html","student-xml-lab.html","issues.html","school-student-projects.html","school-student-settings.html","school-student-assessments.html","school-student-grades.html"]);
-const staffPages=new Set(["teacher-home.html","teacher-analytics.html","practice-analytics.html","learning-follow-up.html","lesson-planner.html","presentation.html","schedule.html","library.html","teacher-assessment-library.html","class-record.html","pilot-sandbox.html","repofetch.html","repobank.html","gradebook.html","grading.html","activity-grader.html","group-inspector.html","contribution-inspector.html","assessment-studio.html","assessment-evidence-review.html","submissions.html","reclaim-inbox.html","studio-submissions.html","settings.html","issues.html","school-gradebook.html"]);
+const studentPages=new Set(["student-home.html","student-classroom.html","student-subject.html","student-support.html","wiki.html","student-dashboard.html","student-assessments.html","student-settings.html","student-practice.html","student-playground.html","student-xml-lab.html","issues.html","school-student-projects.html","school-student-settings.html","school-student-assessments.html","school-student-grades.html"]);
+const staffPages=new Set(["teacher-home.html","teacher-classroom.html","teacher-advisory.html","future-workspace.html","wiki.html","teacher-analytics.html","practice-analytics.html","learning-follow-up.html","lesson-planner.html","presentation.html","schedule.html","library.html","teacher-assessment-library.html","class-record.html","pilot-sandbox.html","repofetch.html","repobank.html","gradebook.html","grading.html","activity-grader.html","group-inspector.html","contribution-inspector.html","assessment-studio.html","assessment-evidence-review.html","submissions.html","reclaim-inbox.html","studio-submissions.html","settings.html","issues.html","school-gradebook.html"]);
 const adminPages=new Set(["users.html","teacher-accounts.html","admin-analytics.html","manage-sections.html","manage-programs.html","manage-subjects.html","owner-schools.html"]);
 const schoolAdminPages=new Set(["school-admin.html","school-pilot.html","school-classes.html","school-profile.html","school-attendance.html","people-access.html","school-enrollment.html","school-student-records.html","reclaim-inbox.html","teacher-assessment-library.html","issues.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html"]);
 const registrarPages=new Set(["school-enrollment.html","school-student-records.html","settings.html","issues.html","wiki.html"]);
 const guestPages=new Set(["guest-home.html","guest-practice.html","guest-playground.html"]);
 export function workspaceHome(access){return access.platformAdmin&&!access.role&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher?"owner-schools.html":access.schoolAdmin?"school-admin.html":access.schoolRegistrar?"school-enrollment.html":access.role||access.schoolTeacher?"teacher-home.html":access.schoolStudent||access.students?.length?"student-home.html":"guest-home.html";}
-export function sessionDestination(candidate,access){
-  const fallback=workspaceHome(access);
+function selectedMembership(access,uid,requested=""){
+  if(!uid||access.platformAdmin||access.legacyRole==="admin"||actualSchoolChoices(access.v4Schools).length<2)return null;
+  let remembered="";try{remembered=sessionStorage.getItem("Adminerva_last_verified_school_"+uid)||"";}catch{}
+  return chooseSchool(access.v4Schools,{requested,remembered});
+}
+const workspaceKey=(uid,schoolId="")=>"Adminerva_last_workspace_"+uid+(schoolId?"_"+schoolId:"");
+export function rememberedWorkspace(uid,access){
+  if(!uid)return "";
+  try{const school=selectedMembership(access,uid);return sessionStorage.getItem(workspaceKey(uid,school?.schoolId))||"";}catch{return "";}
+}
+export function sessionDestination(candidate,access,{uid=""}={}){
+  const initialSchool=selectedMembership(access,uid);
+  let fallback=initialSchool?schoolHome(initialSchool)+"?schoolId="+encodeURIComponent(initialSchool.schoolId):workspaceHome(access);
   if(!candidate)return fallback;
   try{
     const base=new URL(".",location.href),target=new URL(candidate,base);
     let page=target.pathname.slice(base.pathname.length);
     if(target.origin!==base.origin||!target.pathname.startsWith(base.pathname)||page.includes("/"))return fallback;
+    const requested=target.searchParams.get("schoolId")||"";
+    const school=selectedMembership(access,uid,requested);
+    if(school){
+      if(requested&&requested!==school.schoolId)return fallback;
+      fallback=schoolHome(school)+"?schoolId="+encodeURIComponent(school.schoolId);
+      access=scopeMultiSchoolAccess(access,school);
+      access={...access,v4OnlyStudent:school.compatibilityMode==="v4_only"&&access.schoolStudent&&!access.schoolTeacher&&!access.schoolAdmin&&!access.schoolRegistrar,v4OnlyTeacher:school.compatibilityMode==="v4_only"&&access.schoolTeacher};
+      target.searchParams.set("schoolId",school.schoolId);
+    }
     if(access.v4OnlyStudent){
       const v4StudentRoutes={
         "student-dashboard.html":"school-student-projects.html",
@@ -36,10 +57,15 @@ export function sessionDestination(candidate,access){
     return allowed?page+target.search+target.hash:fallback;
   }catch{return fallback;}
 }
-export function rememberWorkspace(uid){
+export function rememberWorkspace(uid,schoolId=""){
   if(!uid)return;
   if(/\/(student|teacher)-home\.html$/.test(location.pathname))return;
-  try{sessionStorage.setItem("Adminerva_last_workspace_"+uid,location.pathname.split("/").pop()+location.search+location.hash);}catch{}
+  try{
+    const target=new URL(location.href);
+    if(schoolId)target.searchParams.set("schoolId",schoolId);
+    const candidate=target.pathname.split("/").pop()+target.search+target.hash;
+    sessionStorage.setItem(workspaceKey(uid,schoolId),candidate);
+  }catch{}
 }
 
 export function roleHome(role){
@@ -69,7 +95,11 @@ export function cachedWorkspaceDestination(user){
   const fallback=roleHome(role);
   if(!fallback)return "";
   let candidate="";
-  try{candidate=sessionStorage.getItem("Adminerva_last_workspace_"+user.uid)||"";}catch{}
+  try{
+    const school=sessionStorage.getItem("Adminerva_last_verified_school_"+user.uid)||"";
+    candidate=(school&&sessionStorage.getItem(workspaceKey(user.uid,school)))||sessionStorage.getItem(workspaceKey(user.uid))||"";
+    if(school&&candidate){const savedSchool=new URL(candidate,location.href).searchParams.get("schoolId");if(savedSchool&&savedSchool!==school)candidate="";}
+  }catch{}
   if(!candidate)return fallback;
   try{
     const base=new URL(".",location.href),target=new URL(candidate,base),page=target.pathname.slice(base.pathname.length);

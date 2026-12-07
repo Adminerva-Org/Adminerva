@@ -11,8 +11,10 @@ function preferred(uid) {try{return sessionStorage.getItem(preferredKey(uid))||n
 function requestedSchool(uid){
   try{
     const query=new URL(location.href).searchParams.get("schoolId")||"";
-    const platform=sessionStorage.getItem("Adminerva_platform_view_school")||"";
-    const candidate=query||platform||preferred(uid)||"";
+    const nav=document.getElementById("adminerva-nav");
+    const verified=nav?.dataset.verifiedAccountUid===uid;
+    const platform=verified&&nav.dataset.platformAdmin==="true"?sessionStorage.getItem("Adminerva_platform_view_school")||"":"";
+    const candidate=(verified?nav.dataset.verifiedSchoolId:"")||query||platform||preferred(uid)||"";
     return /^[a-z][a-z0-9-]{1,63}$/.test(candidate)?candidate:null;
   }catch{return preferred(uid);}
 }

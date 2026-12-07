@@ -1,3 +1,4 @@
+import {actualSchoolChoices,chooseSchool,schoolHome} from "./school-navigation-context.mjs?v=20261207-school-scope";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 
@@ -23,6 +24,7 @@ function field(labelText){
 function routeForRole(role){
   if(role==="student")return "student-home.html";
   if(role==="teacher")return "teacher-home.html";
+  if(role==="registrar")return "school-enrollment.html";
   return "school-admin.html";
 }
 function option(select,value,text,{selected=false}={}){
@@ -127,10 +129,10 @@ export async function mountAccountContextSwitcher(root=document){
     return;
   }
 
-  const actualSchools=schools.filter(s=>s.platformOverride!==true);
+  const actualSchools=actualSchoolChoices(schools);
   if(actualSchools.length>1){
-    const preferred=getSession(SCHOOL_KEY(user.uid))||payload.selection?.schoolId;
-    const selected=actualSchools.some(s=>s.schoolId===preferred)?preferred:actualSchools[0].schoolId;
+    const requested=new URLSearchParams(location.search).get("schoolId")||"";
+    const selected=chooseSchool(actualSchools,{requested,remembered:getSession(SCHOOL_KEY(user.uid))||payload.selection?.schoolId}).schoolId;
     rememberSchool(user.uid,selected);
     const schoolField=field("School");
     for(const school of actualSchools)option(schoolField.select,school.schoolId,school.name||school.schoolId,{selected:school.schoolId===selected});
@@ -139,7 +141,13 @@ export async function mountAccountContextSwitcher(root=document){
       if(!active())return;
       rememberSchool(user.uid,schoolField.select.value);
       document.dispatchEvent(new CustomEvent("adminerva:context-changed",{detail:{schoolId:schoolField.select.value}}));
-      location.reload();
+      // A previous school's URL can otherwise override the new remembered choice.
+      // Do not carry class, task, person or assessment identifiers across schools.
+      const target=actualSchools.find(s=>s.schoolId===schoolField.select.value);
+      if(!target)return;
+      const next=new URL(schoolHome(target),location.href);
+      next.searchParams.set("schoolId",target.schoolId);
+      location.replace(next.href);
     });
   }else if(actualSchools.length===1){
     const school=document.createElement("div");school.className="px-3 py-2";

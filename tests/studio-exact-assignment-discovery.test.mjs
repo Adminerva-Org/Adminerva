@@ -7,11 +7,11 @@ import {createHash} from "node:crypto";
 const schoolId="school-one",uid="current-user",previousUid="previous-user",personId="person-one",
  taskId="assessment-one",offeringId="class-one",prefix="schools/"+schoolId+"/";
 const projectPath=(owner,id)=>prefix+"student_code_projects/"+owner+"/projects/"+id;
-function harness({enrolled=true,examClosed=false,inactive=false,duplicate=false,foreign=false}={}){
+function harness({enrolled=true,examClosed=false,inactive=false,duplicate=false,foreign=false,compatibilityMode="legacy_allowed"}={}){
  const records=new Map(),queries=[];
  const set=(path,data)=>records.set(path,data);
  const stamp=ms=>({toMillis:()=>ms});
- set("platform_schools/"+schoolId,{state:"active"});
+ set("platform_schools/"+schoolId,{state:"active",compatibilityMode});
  set(prefix+"memberships/"+uid,{schoolId,status:"active",roles:["student"],personId});
  set(prefix+"people/"+personId,{schoolId,kind:"student",status:inactive?"inactive":"active",authUid:uid,previousAuthUids:[previousUid]});
  set(prefix+"assessments/"+taskId,{schoolId:foreign?"foreign":schoolId,offeringId,submissionSource:"studio",
@@ -59,13 +59,14 @@ function harness({enrolled=true,examClosed=false,inactive=false,duplicate=false,
     return makeQuery(field,op,value);
    }};
  }
- const db={doc,collection};
+ const db={doc,collection,runTransaction:async fn=>fn({get:ref=>ref.get(),update:(ref,patch)=>set(ref.path,{...records.get(ref.path),...patch}),create:(ref,data)=>set(ref.path,data)})};
  class AccessError extends Error{constructor(code,message){super(message);this.code=code;}}
  const mockedRequire=name=>{
    if(name==="node:crypto")return {createHash};
-   if(name==="firebase-admin/firestore")return {FieldPath:{documentId:()=> "__name__"}};
-   if(name==="./tenant-access.js")return {TenantAccessError:AccessError,getSchoolContext:async()=>({schoolId,uid,roles:["student"]})};
+   if(name==="firebase-admin/firestore")return {FieldPath:{documentId:()=> "__name__"},FieldValue:{serverTimestamp:()=>stamp(20)}};
+   if(name==="./tenant-access.js")return {TenantAccessError:AccessError,getSchoolContext:async()=>({schoolId,uid,roles:["student"],compatibilityMode})};
    if(name==="./school-academics.js")return {checkId:value=>{if(typeof value!=="string"||!value)throw Error("Invalid ID");return value;},rowKey:(a,b)=>a+"_"+b};
+   if(name==="./legacy-student-identity.js")return {SCHOOL_ID:schoolId,activeLegacyStudent:p=>Boolean(p&&p.active!==false&&p.status!=="inactive"),validLegacyStudentId:id=>typeof id==="string"&&id.length>0&&!id.includes("/")};
    if(name==="./student-account-history.js")return {studentAccountUids:(p,u)=>[u,...p.previousAuthUids],
      studentRecordUidAllowed:(p,u,owner)=>[u,...p.previousAuthUids].includes(owner)};
    return {};
@@ -133,4 +134,42 @@ test("general assignment discovery pages enrollment history and assessments with
  assert.equal(result.assignments.length,111);
  assert.ok(result.assignments.some(a=>a.taskId==="task-109"));
  assert.equal(result.assignments.some(a=>["foreign-task","archived-task","unpublished-task","unassigned-task"].includes(a.taskId)),false);
+});
+
+function historicalProject(h,{exam=false,manual=false,origin="legacy",offering="",epoch=0,foreignSchool=false,active=true,assigned=true,canonicalCollision=false}={}){
+ const id="old-project",path=projectPath(previousUid,id),original=h.records.get(path);
+ if(!canonicalCollision)h.records.delete(prefix+"assessments/"+taskId);
+ const assessment={assessmentId:taskId,taskId,provisionedBy:"assessment-launch",assessmentOrigin:origin,offeringId:offering,sessionEpoch:epoch};
+ h.records.set(path,{...original,artifacts:{...original.artifacts,assessment}});
+ h.records.set("assessments/"+taskId,{schemaVersion:3,submissionSource:"studio",published:true,schoolId:foreignSchool?"foreign":schoolId,
+  practicalExam:exam,manualOpenRequired:manual,sectionIds:["Section A"],deployments:[{section:"Section A"}]});
+ h.records.set("student_access/"+uid,{ownerUid:uid,studentIds:["legacy-student"]});
+ h.records.set("students/legacy-student",{schoolId,section:assigned?"Section A":"Section B",status:active?"active":"inactive"});
+ return {id,path,assessment,request:{data:{action:"get",schoolId,projectId:id}}};
+}
+test("historical coursework school-cloud get and revision-safe sync preserve exact project and assessment",async()=>{
+ const h=harness(),p=historicalProject(h),before=h.records.get(p.path);
+ const result=await h.projects(p.request);
+ assert.equal(result.historicalAssessmentVerified,true);
+ assert.equal(result.projectId,p.id);
+ assert.equal(result.files[0].content,"private source");
+ assert.equal(result.revision,3);
+ const sync={data:{action:"sync",schoolId,projectId:p.id,title:before.title,language:"java",files:[{path:"Main.java",content:"new source"}],artifacts:before.artifacts,expectedRevision:3}};
+ assert.equal((await h.projects(sync)).revision,4);
+ assert.equal(h.records.get(p.path).files[0].content,"new source");
+ assert.equal(h.records.get(p.path).artifacts.assessment.taskId,taskId);
+ await assert.rejects(h.projects({...sync,data:{...sync.data,expectedRevision:3,files:[{path:"Main.java",content:"stale source"}]}}),/changed in school storage/);
+ await assert.rejects(h.projects({...sync,data:{...sync.data,projectId:"new-legacy-id"}}),/no longer available/);
+});
+test("historical compatibility never bypasses exams, class assignment, ownership or cutover",async()=>{
+ for(const options of [{exam:true},{manual:true},{origin:"school"},{offering:"class-one"},{epoch:1},{foreignSchool:true},{active:false},{assigned:false}]){
+  const h=harness(),p=historicalProject(h,options);
+  await assert.rejects(h.projects(p.request),/unavailable/);
+ }
+ const cutover=harness({compatibilityMode:"v4_only"}),p=historicalProject(cutover);
+ await assert.rejects(cutover.projects(p.request),/unavailable/);
+ const h=harness(),q=historicalProject(h);
+ h.records.delete("student_access/"+uid);
+ await assert.rejects(h.projects(q.request),/unavailable/);
+ await assert.rejects(h.projects({data:{...q.request.data,projectId:"not-mine"}}),/unavailable/);
 });
