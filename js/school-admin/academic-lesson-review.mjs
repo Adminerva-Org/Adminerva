@@ -1,11 +1,13 @@
+import {mountCoordinatorAppointments} from "./coordinator-appointments.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {createLessonReviewQueue} from "../lesson-review/lesson-review-queue.mjs?v=20261207-1";
+import {createLessonReviewQueue} from "../lesson-review/lesson-review-queue.mjs?v=20261207-2";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
 const panel=document.getElementById("academicLessonReview"),host=document.getElementById("academicLessonReviewQueue");
-let scope=null,dispose=null;
+let scope=null,dispose=null,disposeAppointments=null;
+const appointments=document.getElementById("academicCoordinatorAppointments");
 export function clearAcademicLessonReview(){
- dispose?.();dispose=null;scope=null;
+ dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;scope=null;
  if(panel){panel.hidden=true;panel.open=false;}
  host?.replaceChildren();
 }
@@ -20,6 +22,8 @@ function openQueue(){
   return result;
  };
  dispose=createLessonReviewQueue({host,call,isCurrent:current,admin:true,uid:lease.uid});
+ if(appointments?.open&&!disposeAppointments)disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call,isCurrent:current,schoolId:lease.schoolId});
+ if(appointments)appointments.ontoggle=()=>{if(appointments.open&&!disposeAppointments&&current())disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call,isCurrent:current,schoolId:lease.schoolId});else if(!appointments.open){disposeAppointments?.();disposeAppointments=null;}};
 }
 export function setAcademicLessonReview(nextScope){
  clearAcademicLessonReview();
@@ -28,4 +32,4 @@ export function setAcademicLessonReview(nextScope){
  if(location.hash==="#academicLessonReview")panel.open=true;
  openQueue();
 }
-panel?.addEventListener("toggle",()=>{if(panel.open)openQueue();else{dispose?.();dispose=null;}});
+panel?.addEventListener("toggle",()=>{if(panel.open)openQueue();else{dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;}});
