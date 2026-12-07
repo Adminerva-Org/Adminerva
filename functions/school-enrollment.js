@@ -244,6 +244,18 @@ function validateEffectivePlacementDates({records,entries,startDate,endDate,toda
   return normalized;
 }
 
+
+// Consume only a current, whole-period attestation. A missing or stale
+// attestation is unknown, never equivalent to not enrolled on the date.
+function resolveEffectivePlacementOnDate(review,date,registrationId){
+  const unresolved={state:"review_required",reviewId:null};
+  if(!review?.current||!validPlacementDate(date)||date<review.startDate||date>review.endDate||date>review.today)return unresolved;
+  const record=review.records.find(row=>row.registrationId===registrationId);
+  if(!record?.prior?.reviewId||record.prior.lifecycleRevision!==record.revision)return unresolved;
+  const eligible=record.prior.intervals.some(interval=>date>=interval.firstDate&&date<=(interval.lastDate??review.endDate));
+  return {state:eligible?"eligible":"not_enrolled_on_date",reviewId:record.prior.reviewId};
+}
+
 function normalizedEmail(value,label,required=true){
   const out=typeof value==="string"?value.trim().toLowerCase():"";
   if(!out&&!required)return null;
@@ -1058,9 +1070,9 @@ function createSchoolEnrollmentService({db}){
       return result;
     }
 
-    async function effectiveDateContext(personId,yearId,termId,read){
-      const [history,year,term,profile]=await Promise.all([
-        readStudentHistory(personId,read),read(db.doc(root+"academic_years/"+yearId)),
+    async function effectiveCalendarContext(yearId,termId,read){
+      const [year,term,profile]=await Promise.all([
+        read(db.doc(root+"academic_years/"+yearId)),
         read(db.doc(root+"terms/"+termId)),read(db.doc(root+"configuration/profile"))
       ]);
       const yr=year.data()||{},period=term.data()||{};
@@ -1077,27 +1089,34 @@ function createSchoolEnrollmentService({db}){
         const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:profile.data().timezone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(p=>[p.type,p.value]));
         today=parts.year+"-"+parts.month+"-"+parts.day;
       }catch{deny("failed-precondition","School timezone needs review.");}
+      return {startDate,endDate,yearStartDate:yr.startDate,yearEndDate:yr.endDate,today,timezone:profile.data().timezone,programId:period.programId};
+    }
+
+    async function effectiveDateContext(personId,yearId,termId,read){
+      const [history,calendar]=await Promise.all([readStudentHistory(personId,read),effectiveCalendarContext(yearId,termId,read)]);
+      const {startDate,endDate,yearStartDate,yearEndDate,today,timezone,programId}=calendar;
       const rows=history.registrations.filter(row=>row.yearId===yearId&&row.termId===termId)
         .sort((a,b)=>a.registrationId.localeCompare(b.registrationId));
       const byId=new Map(history.placementReview.registrations.map(row=>[row.registrationId,row]));
       const records=rows.map(row=>({...byId.get(row.registrationId),revision:row.revision,sectionId:row.sectionId,
         programId:row.programId,gradeLevel:row.gradeLevel,status:row.status,prior:row.effectiveDateReview}));
-      if(!history.complete||!records.length||records.length>20||records.some(row=>row.programId!==period.programId||row.state!=="audit_consistent")||
+      if(!history.complete||!records.length||records.length>20||records.some(row=>row.programId!==programId||row.state!=="audit_consistent")||
         records.reduce((sum,row)=>sum+row.intervals.length,0)>40)
         deny("failed-precondition","Resolve incomplete or conflicting registration history before reviewing dates.");
-      const token=key(ctx.schoolId,personId,yearId,termId,startDate,endDate,yr.startDate,yr.endDate,profile.data().timezone,
+      const token=key(ctx.schoolId,personId,yearId,termId,startDate,endDate,yearStartDate,yearEndDate,timezone,
         records.map(row=>[row.registrationId,row.revision,row.sectionId,row.status,row.intervals,row.prior]));
       const sameReview=records[0].prior?.reviewId;
       let current=false;
       if(sameReview&&records.every(row=>row.prior?.reviewId===sameReview&&row.prior.lifecycleRevision===row.revision&&
-         row.prior.startDate===startDate&&row.prior.endDate===endDate&&row.prior.yearStartDate===yr.startDate&&row.prior.yearEndDate===yr.endDate&&
+         row.prior.startDate===startDate&&row.prior.endDate===endDate&&row.prior.yearStartDate===yearStartDate&&row.prior.yearEndDate===yearEndDate&&
          row.prior.registrationCount===records.length)){
         try{
           validateEffectivePlacementDates({records,entries:records.map(row=>({registrationId:row.registrationId,intervals:row.prior.intervals})),startDate,endDate,today});
-          current=true;
+          const receipt=await read(db.doc(root+"directory_audit/"+checkId(sameReview,"Date review ID",128))),audit=receipt.data()||{};
+          current=receipt.exists&&audit.schoolId===ctx.schoolId&&audit.personId===personId&&audit.yearId===yearId&&audit.termId===termId&&audit.action==="placement_effective_dates_attested"&&Array.isArray(audit.changes)&&audit.changes.length===records.length&&records.every(row=>audit.changes.some(change=>change.registrationId===row.registrationId&&change.lifecycleRevision===row.revision&&JSON.stringify(change.intervals)===JSON.stringify(row.prior.intervals))&&row.prior.attestedByUid===audit.actorUid&&row.prior.evidenceReference===audit.evidenceReference&&row.prior.reason===audit.reason);
         }catch{/* A stale or malformed review must not appear verified. */}
       }
-      return {schoolId:ctx.schoolId,personId,yearId,termId,startDate,endDate,yearStartDate:yr.startDate,yearEndDate:yr.endDate,today,token,
+      return {schoolId:ctx.schoolId,personId,yearId,termId,startDate,endDate,yearStartDate:yearStartDate,yearEndDate:yearEndDate,today,token,
         current,records};
     }
 
@@ -1132,6 +1151,51 @@ function createSchoolEnrollmentService({db}){
         result={schoolId:ctx.schoolId,personId,yearId,termId,reviewId:auditRef.id,registrationCount:dates.length};
       });
       return result;
+    }
+
+
+    if(input.action==="historical_section_roster_review"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for historical roster review.");
+      const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),
+        sectionId=checkId(input.sectionId,"Section"),date=input.date,
+        cursor=input.cursor?checkId(input.cursor,"Registration cursor",128):null,pageSize=10;
+      const [calendar,section]=await Promise.all([
+        effectiveCalendarContext(yearId,termId,ref=>ref.get()),db.doc(root+"sections/"+sectionId).get()
+      ]);
+      if(!section.exists||section.data().schoolId!==ctx.schoolId||section.data().programId!==calendar.programId)
+        deny("not-found","Choose a section in this academic period's program.");
+      if(!validPlacementDate(date)||date<calendar.startDate||date>calendar.endDate||date>calendar.today)
+        deny("invalid-argument","Choose a school date within the academic period, no later than today.");
+      let query=db.collection(root+"student_registrations").where("yearId","==",yearId).where("termId","==",termId)
+        .where("sectionId","==",sectionId).orderBy(FieldPath.documentId()).limit(pageSize+1);
+      if(cursor)query=query.startAfter(cursor);
+      const snap=await query.get(),page=snap.docs.slice(0,pageSize);
+      let invalidRecords=0;
+      const items=[];
+      // One bounded person snapshot at a time; a page is diagnostic, not an official roster or denominator.
+      for(const doc of page){
+        const row=doc.data();
+        if(row.schoolId!==ctx.schoolId||row.yearId!==yearId||row.termId!==termId||row.sectionId!==sectionId||
+           row.programId!==calendar.programId||typeof row.personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.personId)){
+          invalidRecords++;continue;
+        }
+        let state="review_required",reviewId=null;
+        try{
+          const review=await db.runTransaction(tx=>effectiveDateContext(row.personId,yearId,termId,ref=>tx.get(ref)),{readOnly:true});
+          const current=review.records.find(item=>item.registrationId===doc.id);
+          if(current?.sectionId===sectionId&&current.revision===row.revision&&review.startDate===calendar.startDate&&review.endDate===calendar.endDate){
+            ({state,reviewId}=resolveEffectivePlacementOnDate(review,date,doc.id));
+          }
+        }catch(error){
+          // Missing history or unavailable reads are explicit unknowns, never silently omitted.
+          if(!(error instanceof TenantAccessError))state="unavailable";
+        }
+        items.push({personId:row.personId,registrationId:doc.id,displayName:String(row.displayName||"Student").slice(0,140),
+          studentNumber:String(row.studentNumber||"").slice(0,80),state,reviewId});
+      }
+      return {schoolId:ctx.schoolId,yearId,termId,sectionId,date,items,invalidRecords,
+        nextCursor:snap.size>pageSize?page.at(-1).id:null,asOf:Date.now(),basis:"canonical_registration_candidates",
+        officialRosterVerified:false,attendanceDenominatorAvailable:false};
     }
 
     async function registrationRows(docs){
@@ -2098,7 +2162,7 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,planCanonicalSectionChange,
-  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,
+  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,
   canReviewApplication,
   isReviewedApplicationRevision,
   normalizeAdmissionRequirements,
