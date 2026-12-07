@@ -5,7 +5,10 @@ import {doc,collection} from "https://www.gstatic.com/firebasejs/10.13.0/firebas
 import {staffSessionReady,resolveStaffRole} from "../core/staff-session.mjs?v=1.3.0";
 import {workspacePath,scopedStorage} from "./workspace-model.mjs?v=1.3.0";
 let boundUid=null,invalidated=false;
-staffSessionReady.then(({user,role})=>{if(role&&user?.uid===auth.currentUser?.uid&&!invalidated)boundUid=user.uid;});
+// The lesson editor needs account-owned device drafts even for canonical-only teachers.
+// This grants no legacy Firestore or staff authority; requireStaffWorkspace remains legacy-gated.
+const lessonEditor=/\/lesson-planner\.html$/.test(location.pathname);
+staffSessionReady.then(({user,role})=>{if((role||lessonEditor&&user?.emailVerified)&&user?.uid===auth.currentUser?.uid&&!invalidated)boundUid=user.uid;});
 onAuthStateChanged(auth,user=>{
   if(boundUid&&user?.uid!==boundUid){invalidated=true;location.replace("login.html?error=account-changed");}
 });
@@ -17,7 +20,7 @@ export function workspaceOnReady(callback) {
 workspaceOnReady(({user,role})=>{
   if(!role||!/(lesson-planner|schedule|presentation)\.html$/.test(location.pathname)||document.getElementById("av-personal-workspace"))return;
   const label=document.createElement("p");label.id="av-personal-workspace";label.className="av-muted my-3";
-  label.textContent="Personal teaching workspace · "+user.email+". Saves stay in your account; authorized administrators can inspect retained teaching records.";
+  label.textContent="Personal teaching workspace · "+user.email+". School lesson drafts are private until explicitly shared or submitted; older personal records follow legacy access rules.";
   document.querySelector("h1")?.after(label);
 });
 export function workspaceUid() {
