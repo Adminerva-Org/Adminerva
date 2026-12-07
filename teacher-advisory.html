@@ -87,11 +87,20 @@
             <button id="advisoryEditMode" type="button" aria-pressed="false" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm">Edit selected day</button>
             <button id="advisoryUndo" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Undo</button>
             <button id="advisoryDaySettings" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Day settings</button>
+            <button id="advisoryOfficers" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Attendance officers</button>
+            <button id="advisoryReviewDraft" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Check student draft</button>
             <button id="advisoryExportMenu" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Reports &amp; export</button>
             <button id="advisoryAttendanceSave" type="button" class="ml-auto min-h-[44px] rounded-lg bg-amber-700 text-white px-4 text-sm font-extrabold disabled:opacity-50" disabled>Save selected day</button>
           </div>
           <span id="advisoryEditHint" class="text-xs text-slate-600">View mode · scroll freely.</span>
         </div>
+        <dialog id="advisoryOfficerDialog" class="rounded-xl border p-4 w-[min(94vw,540px)] max-h-[85vh] overflow-auto">
+          <div class="flex items-center justify-between gap-2"><h3 class="font-bold">Attendance officer permissions</h3><button id="advisoryOfficerClose" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
+          <p class="text-xs text-slate-600 my-2">Grant only to selected, currently enrolled students with linked accounts. They may submit today's marks, never official attendance, notes, reports or historical records.</p>
+          <p id="advisoryOfficerStatus" class="text-sm my-2" role="status"></p>
+          <a id="advisoryOfficerLink" class="underline text-sm break-all" href="student-attendance-officer.html">Student attendance link</a>
+          <div id="advisoryOfficerRows" class="divide-y mt-3"></div>
+        </dialog>
         <dialog id="advisoryDayDialog" class="rounded-xl border p-4 w-[min(94vw,420px)]">
           <div class="flex items-center justify-between gap-2"><h3 class="font-bold">Selected day settings</h3><button id="advisoryDayClose" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
           <p class="text-xs text-slate-600">Enter edit mode first. Non-instruction days do not count as student attendance.</p>
@@ -196,6 +205,6 @@
 <script src="js/core/adminerva-loader.js?v=8a49e1446f1d"></script>
 <script defer src="js/core/adminerva-nav.js?v=8a49e1446f1d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=8a49e1446f1d"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact1"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact2"></script>
 </body>
 </html>
