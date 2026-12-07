@@ -48,6 +48,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   const mark=()=>{dirty=true;report("Unsaved curriculum draft · published version is unchanged.");publish.disabled=true;};
   form.append(node("h4","Working curriculum draft","font-bold"),label("Map title",title),label("Official source / school curriculum reference",source),units);
   const rows=[];
+  const lock=flag=>{for(const control of form.querySelectorAll("input,textarea,button"))control.disabled=flag;refresh.disabled=flag;};
   function add(unit){
    const card=node("section","","rounded-lg border p-3 space-y-2"),week=box(String(unit.week)),name=box(unit.title),cs=box(unit.contentStandard,true),ps=box(unit.performanceStandard,true),competencies=box((unit.competencies||[]).map(c=>c.code+" | "+c.description.replace(/\n/g," ")).join("\n"),true);
    week.type="number";week.min="1";week.max="60";competencies.placeholder="School or official code | Exact competency wording";
@@ -58,22 +59,22 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   for(const unit of draft.units)add(unit);
   const addUnit=btn("Add unit / week",()=>{if(rows.length>=60){report("Maximum 60 units.");return;}add({unitId:crypto.randomUUID(),week:Math.min(60,Math.max(0,...rows.map(r=>Number(r.week.value)||0))+1),title:"",contentStandard:"",performanceStandard:"",competencies:[]});mark();});
   const save=btn("Save curriculum draft",async()=>{
-   if(busy||!current())return;busy=true;save.disabled=true;publish.disabled=true;
+   if(busy||!current())return;busy=true;lock(true);
    try{
     const content={title:title.value,source:source.value,units:rows.map(r=>({unitId:r.unitId,week:Number(r.week.value),title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:r.competencies.value.split("\n").filter(line=>line.trim()).map(line=>{const i=line.indexOf("|");if(i<1)throw Error("Enter each competency as code | wording.");return {code:line.slice(0,i).trim(),description:line.slice(i+1).trim()};})}))};
     await api("save_curriculum_map",{expectedRevision:model.revision,content});if(current())await load();
-   }catch(e){report(e.message);}finally{busy=false;save.disabled=false;publish.disabled=dirty||!model?.revision||model.publishedFromRevision===model.revision;}
+   }catch(e){report(e.message);}finally{busy=false;lock(false);publish.disabled=dirty||!model?.revision||model.publishedFromRevision===model.revision;}
   });
   const publish=btn("Publish saved draft",async()=>{
    if(busy||dirty||!current()||!confirm("Publish this saved curriculum as the official version? Previous published versions remain available."))return;
-   busy=true;publish.disabled=true;save.disabled=true;
-   try{await api("publish_curriculum_map",{expectedRevision:model.revision});if(current())await load();}catch(e){report(e.message);}finally{busy=false;publish.disabled=false;save.disabled=false;}
+   busy=true;lock(true);
+   try{await api("publish_curriculum_map",{expectedRevision:model.revision});if(current())await load();}catch(e){report(e.message);}finally{busy=false;lock(false);publish.disabled=!model?.revision||model.publishedFromRevision===model.revision;}
   });
   publish.hidden=!model.canPublish;publish.disabled=!model.revision||model.publishedFromRevision===model.revision;
   form.addEventListener("input",mark);
   const actions=node("div","","flex flex-wrap gap-2");actions.append(addUnit,save,publish);form.append(actions);body.append(form);
  }
- void load();return {dispose:()=>{alive=false;++serial;host.replaceChildren();},hasUnsaved:()=>dirty};
+ void load();return {dispose:()=>{alive=false;++serial;host.replaceChildren();},hasUnsaved:()=>dirty||busy};
 }
 export function mountCurriculumChooser({host,call,isCurrent,scope,options}){
  let active=true,editor=null,selected="";
