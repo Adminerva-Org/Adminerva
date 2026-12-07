@@ -1,3 +1,4 @@
+import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Class meeting ledger. Teacher attestation, not attendance or mastery. */
 const n=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const button=(label,run)=>{const b=n("button",label,"av-secondary-button min-h-11");b.type="button";b.onclick=run;return b;};
@@ -32,7 +33,8 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
  const refresh=button("Refresh delivery records",()=>load(true)),more=button("Load more records",()=>load(false));more.hidden=true;
  const coverage=n("p","","text-sm whitespace-pre-wrap");coverage.setAttribute("role","status");
  const check=button("Check reported curriculum delivery",async()=>{check.disabled=true;coverage.textContent="Loading class-specific reported coverage…";try{const result=await api("get_curriculum_delivery_coverage");if(!current()||!coverage.isConnected)return;if(result.limited){coverage.textContent="Record volume exceeds the current reporting limit; no incomplete counts are shown.";return;}const c=result.reported;coverage.textContent=c?c.reportedOccurrences+" of "+c.totalOccurrences+" current-version competency occurrences explicitly reported covered · "+c.conductedMeetings+" conducted/partial meeting(s) · "+c.olderVersionMeetings+" older-version and "+c.unmappedMeetings+" unaligned meeting(s). Teacher attestation only, not independent verification or mastery.":"No official published curriculum for this class.";}catch(e){if(current())coverage.textContent=e.message;}finally{check.disabled=false;}});
- host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),check,coverage,refresh,status,list,more);
+ const pacing=n("section","","border rounded-lg p-3 space-y-2");pacing.append(n("h4","Curriculum pacing and follow-up","font-semibold"));mountPacingControl({host:pacing,api,current});
+ host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),check,coverage,pacing,refresh,status,list,more);
  async function load(reset){
   const run=++serial;refresh.disabled=true;more.disabled=true;
   try{const page=await api("list_delivery",{cursor:reset?null:cursor});if(!current()||run!==serial)return;

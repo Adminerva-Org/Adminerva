@@ -1,4 +1,4 @@
-import {mountDeliveryRecorder} from "./instruction-delivery.mjs?v=20261207-2";
+import {mountDeliveryRecorder} from "./instruction-delivery.mjs?v=20261207-3";
 import {createLessonReviewQueue,lessonReviewPreview} from "./lesson-review-queue.mjs?v=20261207-3";
 import {schoolPlanningCall,decodeSchoolLesson} from "./school-planning-client.mjs?v=20261207-2";
 const el=id=>document.getElementById(id);

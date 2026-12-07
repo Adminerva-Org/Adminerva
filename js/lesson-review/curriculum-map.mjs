@@ -1,3 +1,4 @@
+import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Shared curriculum editor/reader. All official wording is entered by authorized staff, not invented by AI. */
 const node=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const label=(name,input)=>{const l=node("label",name,"block text-sm font-semibold");l.append(input);return l;};
@@ -10,6 +11,7 @@ function renderMap(content){
  for(const unit of content.units||[]){
   const card=node("article","","rounded-lg border p-3 space-y-2");
   card.append(node("h5","Week "+unit.week+" · "+unit.title,"font-bold break-words"));
+  if(unit.targetDate)card.append(node("p","Explicit pacing target: "+unit.targetDate,"text-xs"));
   if(unit.contentStandard)card.append(node("p","Content standard: "+unit.contentStandard,"text-sm whitespace-pre-wrap break-words"));
   if(unit.performanceStandard)card.append(node("p","Performance standard: "+unit.performanceStandard,"text-sm whitespace-pre-wrap break-words"));
   const list=node("ul","","list-disc pl-5 text-sm space-y-1");
@@ -56,19 +58,22 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
     }catch(e){if(current())result.textContent=e.message;}finally{loadCoverage.disabled=false;}
    });
    result.setAttribute("role","status");coverage.append(node("h4","Planned alignment coverage","font-semibold"),loadCoverage,result);body.append(coverage);
+   if(edit){const compare=node("section","","rounded-lg border p-3 space-y-2");compare.append(node("h4","Section pacing comparison","font-semibold"));mountPacingControl({host:compare,api,current,compare:true,expectedVersion:model.publishedVersion});body.append(compare);}
   }
   if(!edit){if(alignmentEditor)alignmentEditor({host:body,model,api,current});return;}
   const draft=model.draft||{title:model.subjectName+" · "+model.scope.gradeLevel,source:"",units:[]};
   const form=node("div","","space-y-3"),title=box(draft.title),source=box(draft.source,true),units=node("div","","space-y-3");
+  const anchor=box(String(draft.pacingStartWeek??1));anchor.type="number";anchor.min="1";anchor.max="60";
   const mark=()=>{dirty=true;report("Unsaved curriculum draft · published version is unchanged.");publish.disabled=true;};
-  form.append(node("h4","Working curriculum draft","font-bold"),label("Map title",title),label("Official source / school curriculum reference",source),units);
+  form.append(node("h4","Working curriculum draft","font-bold"),label("Map title",title),label("Official source / school curriculum reference",source),label("Week number at start of this academic period",anchor),node("p","Default unit targets are calendar week-end dates from the period start. Set individual target dates when the school adjusts pacing.","text-xs text-slate-600"),units);
   const rows=[];
   const lock=flag=>{for(const control of form.querySelectorAll("input,textarea,button"))control.disabled=flag;refresh.disabled=flag;};
   function add(unit){
    const card=node("section","","rounded-lg border p-3 space-y-2"),week=box(String(unit.week)),name=box(unit.title),cs=box(unit.contentStandard,true),ps=box(unit.performanceStandard,true),competencies=box((unit.competencies||[]).map(c=>c.code+" | "+c.description.replace(/\n/g," ")).join("\n"),true);
    week.type="number";week.min="1";week.max="60";competencies.placeholder="School or official code | Exact competency wording";
-   const row={unitId:unit.unitId,week,name,cs,ps,competencies,card};rows.push(row);
-   card.append(label("Week",week),label("Unit / topic",name),label("Content standard",cs),label("Performance standard",ps),label("Learning competencies — one code | wording per line",competencies),btn("Remove unit",()=>{rows.splice(rows.indexOf(row),1);card.remove();mark();}));
+   const target=box(unit.targetDate||"");target.type="date";
+   const row={unitId:unit.unitId,week,name,cs,ps,competencies,card,target};rows.push(row);
+   card.append(label("Week",week),label("Target date override (optional)",target),label("Unit / topic",name),label("Content standard",cs),label("Performance standard",ps),label("Learning competencies — one code | wording per line",competencies),btn("Remove unit",()=>{rows.splice(rows.indexOf(row),1);card.remove();mark();}));
    units.append(card);
   }
   for(const unit of draft.units)add(unit);
@@ -76,7 +81,7 @@ export function mountCurriculumMap({host,call,isCurrent,offeringId,scope="teache
   const save=btn("Save curriculum draft",async()=>{
    if(busy||!current())return;busy=true;lock(true);
    try{
-    const content={title:title.value,source:source.value,units:rows.map(r=>({unitId:r.unitId,week:Number(r.week.value),title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:r.competencies.value.split("\n").filter(line=>line.trim()).map(line=>{const i=line.indexOf("|");if(i<1)throw Error("Enter each competency as code | wording.");return {code:line.slice(0,i).trim(),description:line.slice(i+1).trim()};})}))};
+    const content={title:title.value,source:source.value,pacingStartWeek:Number(anchor.value),units:rows.map(r=>({unitId:r.unitId,week:Number(r.week.value),targetDate:r.target.value||null,title:r.name.value,contentStandard:r.cs.value,performanceStandard:r.ps.value,competencies:r.competencies.value.split("\n").filter(line=>line.trim()).map(line=>{const i=line.indexOf("|");if(i<1)throw Error("Enter each competency as code | wording.");return {code:line.slice(0,i).trim(),description:line.slice(i+1).trim()};})}))};
     await api("save_curriculum_map",{expectedRevision:model.revision,content});if(current())await load();
    }catch(e){report(e.message);}finally{busy=false;lock(false);publish.disabled=dirty||!model?.revision||model.publishedFromRevision===model.revision;}
   });
