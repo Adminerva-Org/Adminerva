@@ -18,6 +18,14 @@ export function lessonReviewPreview(content){
  for(const [key,label] of [["teacher_name","Teacher (document name)"],["subject_title","Subject"],["grade_level","Grade"],["school_year","School year"],["academic_term","Term"],["course_week","Week"],["date_range","Dates"]])field(overview,label,p[key]);
  for(const [key,label] of [["topic","Topic"],["content_standard","Content standard"],["performance_standard","Performance standard"],["materials","Materials"]])field(overview,label,p.weekly_overview?.[key]);
  host.append(overview);
+ const alignment=p.curriculum_alignment;
+ if(alignment?.selections?.length){
+  const section=node("section","","rounded-lg border p-3 space-y-2");
+  section.append(node("h4","Planned official competencies · version "+alignment.version,"font-bold"));
+  field(section,"Curriculum source",alignment.source);
+  for(const item of alignment.selections)field(section,"Week "+item.week+" · "+item.code,item.description);
+  section.append(node("p","Planned alignment only; not evidence of teaching or mastery.","text-xs text-slate-600"));host.append(section);
+ }
  for(const session of p.sessions){
   const block=node("section","","rounded-lg border p-3");
   block.append(node("h4",textValue(session?.session_name)||"Session","font-bold"));
