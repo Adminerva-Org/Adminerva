@@ -257,7 +257,7 @@ service cloud.firestore {
         collection != "commit_reclaims" && collection != "student_grades" &&
         collection != "assessments" && collection != "assessment_private" &&
         !(collection in ["practice_profiles","practice_scores","practice_boards","practice_rankings",
-          "schools","platform_schools","platform_users","platform_admins","platform_governance_roles","platform_audit",
+          "schools","platform_schools","platform_users","platform_admins","platform_governance_roles","platform_audit","platform_announcements",
           "provisioning_jobs","migration_runs","system_health"]) && isAdmin();
     }
 
@@ -270,6 +270,7 @@ service cloud.firestore {
     match /platform_test_accounts/{uid} { allow read, write: if false; }
     match /platform_governance_roles/{record=**} { allow read, write: if false; }
     match /platform_audit/{record=**} { allow read, write: if false; }
+    match /platform_announcements/{record=**} { allow read, write: if false; }
     // Per-user diagnostics are server-owned; neither subjects nor school admins
     // may query or alter other accounts through browser Firestore privileges.
     match /platform_account_diagnostics/{record=**} { allow read, write: if false; }

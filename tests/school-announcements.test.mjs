@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
-const {createSchoolAnnouncementsService,content,canRead}=require("../functions/school-announcements.js");
+const {createSchoolAnnouncementsService,createPlatformAnnouncementsService,content,canRead}=require("../functions/school-announcements.js");
 const school="test-school",root="schools/"+school+"/",id="a1234567-1234-4123-8123-123456789abc",path=root+"school_announcements/"+id;
 const req=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{schoolId:school,action,...extra}});
 const fields={announcementId:id,title:"School bulletin",body:"No classes tomorrow.",audience:"student"};
@@ -15,7 +15,7 @@ function fixture(){
    const writes=[];const result=await cb({get:async ref=>snap(ref.path),create:(ref,value)=>{assert(!rows.has(ref.path));writes.push([ref.path,value]);},set:(ref,value)=>writes.push([ref.path,value])});
    for(const [p,v] of writes)rows.set(p,v);return result;
  }};
- return {rows,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
+ return {rows,api:createSchoolAnnouncementsService({db,stamp:()=>({toMillis:()=>123})}),platform:createPlatformAnnouncementsService({db,stamp:()=>({toMillis:()=>123})})};
 }
 test("draft, publication, immutable published content, archive and revision history",async()=>{
  const {api,rows}=fixture();
@@ -63,4 +63,22 @@ test("deadline visibility is enforced by server; persistent notices and ticker e
  rows.get(path).expiresAt=1;
  await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
  assert.equal(rows.get(path+"/revisions/1").status,"published");
+});
+
+test("platform publication requires explicit System Administrator authority and is separate from school and public scopes",async()=>{
+ const {rows,api,platform}=fixture();
+ const p=(uid,action,extra={})=>({auth:{uid,token:{email_verified:true,email:uid+"@example.test"}},data:{action,...extra}});
+ const record="platform_announcements/broadcasts/school_announcements/"+id;
+ const broadcast={...fields,audience:"all",publish:true};
+ await assert.rejects(platform(p("admin","create",broadcast)),/System Administrator/);
+ rows.set("platform_admins/system",{status:"active",role:"platform_admin"});
+ await assert.rejects(platform(p("system","create",{...broadcast,schoolId:school})),/do not use a school/);
+ await assert.rejects(platform(p("system","create",{...broadcast,audience:"student"})),/all verified/);
+ await platform(p("system","create",broadcast));
+ assert.equal(rows.get(record).scope,"platform");
+ assert.equal((await platform(p("student","get",{announcementId:id}))).item.title,fields.title);
+ await assert.rejects(platform({data:{action:"get",announcementId:id}}),/verified account/);
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
+ rows.get("platform_admins/system").status="retired";
+ await assert.rejects(platform(p("system","archive",{announcementId:id,expectedRevision:1})),/System Administrator/);
 });

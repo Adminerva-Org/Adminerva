@@ -1,6 +1,6 @@
 "use strict";
 const {FieldValue}=require("firebase-admin/firestore");
-const {getSchoolContext,activeRoles,TenantAccessError}=require("./tenant-access.js");
+const {getSchoolContext,activeRoles,TenantAccessError,verifiedUid,platformAuthority}=require("./tenant-access.js");
 const AUDIENCES=new Set(["all","student","teacher","registrar","school_admin"]);
 const PAGE_SIZE=25;
 function fail(code,message){throw new TenantAccessError(code,message);}
@@ -32,27 +32,50 @@ function project(doc,manage=false){
     publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null,tickerUntil:row.tickerUntil??null,
     ...(manage?{revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
 }
-function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now}){
+function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school"}){
   return async request=>{
     const input=request.data||{},action=input.action||"list";
     if(!["list","get","ticker","manage","create","update","publish","archive"].includes(action))fail("invalid-argument","Unknown announcement action.");
-    const ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
+    const platform=scope==="platform";
+    if(platform&&(input.schoolId!=null||input.platformMode!=null))fail("invalid-argument","Platform announcements do not use a school or assistance context.");
+    const ctx=platform?{uid:verifiedUid(request),schoolId:null}:await getSchoolContext({db,request,schoolId:input.schoolId});
     if(ctx.platformOverride)fail("permission-denied","School communications require an actual school membership, not a platform role preview or assistance session.");
-    const root="schools/"+ctx.schoolId+"/",collection=db.collection(root+"school_announcements");
+    const root=platform?"platform_announcements/broadcasts/":"schools/"+ctx.schoolId+"/",collection=db.collection(root+"school_announcements");
     const adminAction=!["list","get","ticker"].includes(action);
+    // Platform-wide readers are verified signed-in accounts, not anonymous website visitors.
+    // Management requires the canonical explicit platform grant, including a transactional revocation check.
+    if(platform&&adminAction){
+      const authority=await platformAuthority({db,request});
+      if(!authority.platformAdmin||authority.authoritySource!=="platform_admin_grant")
+        fail("permission-denied","An active System Administrator grant is required.");
+    }
+    const fieldsFor=input=>{
+      const fields=content(input);
+      if(platform&&fields.audience!=="all")fail("invalid-argument","Platform broadcasts currently target all verified signed-in users.");
+      return fields;
+    };
     return db.runTransaction(async tx=>{
-      const [school,member]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(root+"memberships/"+ctx.uid))]);
-      const membership=member.data(),roles=activeRoles(membership);
-      if(!["active","pilot"].includes(school.data()?.state)||membership?.schoolId!==ctx.schoolId||!roles.length)
-        fail("permission-denied","Your school access has changed.");
-      if(adminAction&&!roles.includes("school_admin"))fail("permission-denied","Only a School Administrator can manage school announcements.");
+      let roles=[],canManage=false;
+      if(platform){
+        const grant=(await tx.get(db.doc("platform_admins/"+ctx.uid))).data();
+        canManage=grant?.status==="active"&&grant?.role==="platform_admin";
+        if(adminAction&&!canManage)fail("permission-denied","An active System Administrator grant is required.");
+      }else{
+        const [school,member]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(root+"memberships/"+ctx.uid))]);
+        const membership=member.data();roles=activeRoles(membership);
+        if(!["active","pilot"].includes(school.data()?.state)||membership?.schoolId!==ctx.schoolId||!roles.length)
+          fail("permission-denied","Your school access has changed.");
+        canManage=roles.includes("school_admin");
+        if(adminAction&&!canManage)fail("permission-denied","Only a School Administrator can manage school announcements.");
+      }
+      const inScope=row=>row?.schoolId===ctx.schoolId&&(!platform||row.scope==="platform");
       const currentTime=now();
       if(action==="ticker"){
         const result=await tx.get(collection.where("status","==","published").where("audience","in",["all",...roles])
           .where("tickerUntil",">",currentTime).orderBy("tickerUntil","asc").limit(12));
-        const items=result.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&canRead(doc.data(),roles,currentTime))
+        const items=result.docs.filter(doc=>inScope(doc.data())&&canRead(doc.data(),roles,currentTime))
           .map(doc=>({announcementId:doc.id,title:doc.data().title,tickerUntil:doc.data().tickerUntil,expiresAt:doc.data().expiresAt??null}));
-        return {schoolId:ctx.schoolId,serverNow:currentTime,items};
+        return {scope,schoolId:ctx.schoolId,serverNow:currentTime,items};
       }
       if(action==="list"||action==="manage"){
         const manage=action==="manage",audiences=["all",...roles];
@@ -60,25 +83,25 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           collection.where("status","==","published").where("audience","in",audiences).orderBy("publishedAt","desc");
         if(input.cursor){
           const cursor=await tx.get(collection.doc(id(input.cursor)));
-          if(!cursor.exists||cursor.data().schoolId!==ctx.schoolId||(!manage&&!audienceMatches(cursor.data(),roles)))
+          if(!cursor.exists||!inScope(cursor.data())||(!manage&&!audienceMatches(cursor.data(),roles)))
             fail("failed-precondition","The announcement list changed. Refresh from the beginning.");
           query=query.startAfter(cursor);
         }
         const page=await tx.get(query.limit(PAGE_SIZE+1));
         const docs=page.docs.slice(0,PAGE_SIZE);
-        if(docs.some(doc=>doc.data().schoolId!==ctx.schoolId||(!manage&&!audienceMatches(doc.data(),roles))))
+        if(docs.some(doc=>!inScope(doc.data())||(!manage&&!audienceMatches(doc.data(),roles))))
           fail("failed-precondition","Announcement scope could not be verified.");
-        return {items:docs.filter(doc=>manage||canRead(doc.data(),roles,currentTime)).map(doc=>project(doc,manage)),serverNow:currentTime,nextCursor:page.docs.length>PAGE_SIZE?docs.at(-1).id:null,canManage:roles.includes("school_admin")};
+        return {items:docs.filter(doc=>manage||canRead(doc.data(),roles,currentTime)).map(doc=>project(doc,manage)),serverNow:currentTime,nextCursor:page.docs.length>PAGE_SIZE?docs.at(-1).id:null,canManage};
       }
       const ref=collection.doc(id(input.announcementId)),snap=await tx.get(ref),row=snap.data();
-      if(snap.exists&&row.schoolId!==ctx.schoolId)fail("not-found","Announcement not found.");
+      if(snap.exists&&!inScope(row))fail("not-found","Announcement not found.");
       if(action==="get"){
         if(!snap.exists||!canRead(row,roles,currentTime))fail("not-found","Announcement not found.");
         return {item:project(snap),serverNow:currentTime};
       }
       let next;
       if(action==="create"){
-        const fields=content(input);
+        const fields=fieldsFor(input);
         if(typeof input.publish!=="boolean")fail("invalid-argument","Choose Save draft or Publish.");
         const status=input.publish?"published":"draft";
         if(snap.exists){
@@ -90,7 +113,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           fail("already-exists","This announcement identifier is already in use.");
         }
         if(input.publish)validatePublication(fields,currentTime);
-        next={schoolId:ctx.schoolId,...fields,status,revision:1,createdBy:ctx.uid,createdAt:stamp(),updatedAt:stamp(),updatedBy:ctx.uid};
+        next={scope,schoolId:ctx.schoolId,...fields,status,revision:1,createdBy:ctx.uid,createdAt:stamp(),updatedAt:stamp(),updatedBy:ctx.uid};
         if(input.publish){next.publishedAt=stamp();next.publishedBy=ctx.uid;}
       }else{
         if(!snap.exists)fail("not-found","Announcement not found.");
@@ -101,12 +124,12 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           next={...row,status:"archived",archivedAt:stamp(),archivedBy:ctx.uid};
         }else{
           if(row.status!=="draft")fail("failed-precondition","Published and archived announcements are immutable. Create a correction instead.");
-          next={...row,...content(input)};
+          next={...row,...fieldsFor(input)};
           if(action==="publish"){validatePublication(next,currentTime);next.status="published";next.publishedAt=stamp();next.publishedBy=ctx.uid;}
         }
         next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
       }
-      const revision={schoolId:ctx.schoolId,title:next.title,body:next.body,audience:next.audience,status:next.status,
+      const revision={scope,schoolId:ctx.schoolId,title:next.title,body:next.body,audience:next.audience,status:next.status,
         expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
       tx.create(ref.collection("revisions").doc(String(next.revision)),revision);
       if(snap.exists)tx.set(ref,next);else tx.create(ref,next);
@@ -114,4 +137,4 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
     });
   };
 }
-module.exports={createSchoolAnnouncementsService,canRead,content};
+module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content};
