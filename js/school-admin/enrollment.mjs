@@ -1448,12 +1448,20 @@ async function loadHistoricalRoster(more=false){
       name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");meta.className="en-muted";meta.textContent=rosterReviewLabel(item.state);info.append(name,meta);
       const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Placement history";
       link.href="school-enrollment.html?"+new URLSearchParams({schoolId,personId:item.personId,registrationId:item.registrationId,intent:"history"});
-      row.append(info,link);host.append(row);
+      const preparation=item.registerPreparation;
+      const detail=document.createElement("p");detail.className="en-muted";
+      const labels={identity_ownership:"Student identity ownership",identity_details:"Name or birth date",student_number_missing:"Student number",registrar_profile_missing_or_conflicting:"Registrar profile",lrn_review:"LRN verification",demographic_details:"Sex or birthplace",address_details:"Address details",grade_placement_review:"Grade/section placement",guardian_contact_review:"Guardian relationship or contact"};
+      detail.textContent=preparation?.state==="core_fields_available"?"SF1 core fields available · not an official form":preparation?.state==="review_required"?"SF1 core field review: "+preparation.issues.map(code=>labels[code]||"Record review").join(", "):"SF1 core field verification unavailable";
+      info.append(detail);
+      const records=document.createElement("a");records.className="en-btn secondary";records.textContent="Student records";
+      records.href="school-student-records.html?"+new URLSearchParams({schoolId,personId:item.personId});
+      const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";actions.append(link,records);
+      row.append(info,actions);host.append(row);
     }
     if(result.invalidRecords){const warning=document.createElement("p");warning.className="en-notice";warning.textContent=result.invalidRecords+" invalid registration candidate(s) in this page; school data review required.";host.append(warning);}
     historicalRosterCursor=result.nextCursor||null;historicalRosterScope=JSON.stringify(scope);
     get("en-historical-roster-more").hidden=!historicalRosterCursor;
-    notice.textContent=(historicalRosterCursor?"More candidate records are available.":"Candidate scan reached the last page.")+" Results are not an official roster, attendance denominator or proof that all learners are recorded.";
+    notice.textContent=(historicalRosterCursor?"More candidate records are available.":"Candidate scan reached the last page.")+" Results are not an official roster, attendance denominator or proof that all learners are recorded. SF1 checks use current profile fields, not historical address or guardian snapshots.";
     if(!result.items?.length&&!result.invalidRecords){const empty=document.createElement("p");empty.className="en-muted";empty.textContent="No canonical registration candidates in this page.";host.append(empty);}
   }catch(error){if(run===historicalRosterRun)notice.textContent=error?.message||"Historical candidate review unavailable.";}
   finally{if(run===historicalRosterRun){historicalRosterBusy=false;get("en-historical-roster-load").disabled=false;get("en-historical-roster-more").disabled=false;}}
