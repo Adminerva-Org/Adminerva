@@ -16,7 +16,7 @@ export function appendCandidatePage(prior,result,scope){
   if(typeof row.registrationId!=="string"||!row.registrationId||ids.has(row.registrationId))throw Error("Candidate pages changed. Reload the review.");
   ids.add(row.registrationId);
   next.push({registrationId:row.registrationId,personId:row.personId,displayName:String(row.displayName||"Student record requires review"),studentNumber:String(row.studentNumber||""),
-    placement:rosterReviewLabel(row.state),preparation:preparationLabel(row.registerPreparation),attendance:attendanceComparisonLabel(row.attendanceComparison),reviewedAt:result.asOf});
+    placement:rosterReviewLabel(row.state),preparation:preparationLabel(row.registerPreparation),attendance:attendanceComparisonLabel(row.attendanceComparison),attendanceRevision:Number.isSafeInteger(result.attendanceComparison?.revision)?result.attendanceComparison.revision:"",reviewedAt:result.asOf});
  }
  if(result.nextCursor!==null&&(typeof result.nextCursor!=="string"||!result.nextCursor||result.nextCursor===prior?.nextCursor))throw Error("Candidate cursor did not advance. Reload the review.");
  return {scope:{...scope},records:[...records,...next],invalidRecords:(prior?.invalidRecords||0)+result.invalidRecords,pages:(prior?.pages||0)+1,
@@ -31,10 +31,10 @@ export function registerWorkingRows(report,labels={}){
  ["School",labels.school||scope.schoolId,"Academic year",labels.year||scope.yearId,"Period",labels.term||scope.termId],
  ["Section",labels.section||scope.sectionId,"School date",scope.date],
  ["Coverage",report.nextCursor?"PARTIAL — more candidate pages available":"Last candidate page reached; population completeness NOT verified",
- "Pages",report.pages,"Loaded rows",report.records.length,"Invalid rows",report.invalidRecords],
+ "Pages: "+report.pages,"Loaded rows: "+report.records.length,"Invalid rows: "+report.invalidRecords],
  ["Review window (UTC)",stamp(report.firstRead),stamp(report.lastRead)],
  ["Limitations","Current profile checks; pages are not a single snapshot. Attendance comparison is row presence only, not marks or an official denominator."],
- ["Student number","Student display name","Registration reference","Historical enrollment","SF1 core-field preparation","Saved attendance row comparison","Reviewed at (UTC)"],
- ...report.records.map(row=>[row.studentNumber,row.displayName,row.registrationId,row.placement,row.preparation,row.attendance,stamp(row.reviewedAt)])
+ ["Student number","Student display name","Registration reference","Historical enrollment","SF1 core-field preparation","Saved attendance row comparison","Saved day revision","Reviewed at (UTC)"],
+ ...report.records.map(row=>[row.studentNumber,row.displayName,row.registrationId,row.placement,row.preparation,row.attendance,row.attendanceRevision,stamp(row.reviewedAt)])
  ];
 }

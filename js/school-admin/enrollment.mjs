@@ -85,7 +85,7 @@ async function latest(source,action,details={}){
 function setSaving(value){
   saving=value;
   if(value){
-    ++refreshVersion;++overviewRun;
+    ++refreshVersion;++overviewRun;clearHistoricalRoster();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
   }
   for(const control of form.elements)control.disabled=value;
@@ -1485,7 +1485,7 @@ function currentWorkingRegisterRows(){
 get("en-historical-roster-xlsx").addEventListener("click",()=>{
   try{
     const rows=currentWorkingRegisterRows();if(!rows)return;
-    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[22,34,34,35,50,45,25,16]});
+    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,26]});
   }catch(error){get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}
 });
 get("en-historical-roster-print").addEventListener("click",()=>{
