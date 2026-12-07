@@ -56,6 +56,40 @@ function normalizeLrn(value){
   if(typeof value!=="string"||!/^\d{12}$/.test(value.trim()))deny("invalid-argument","Enter the 12-digit LRN exactly as issued by the education authority.");
   return value.trim();
 }
+
+function normalizeLegalNameReview(input){
+  if(!input||typeof input!=="object"||Array.isArray(input))deny("invalid-argument","Enter the structured legal-name review.");
+  const state=String(input.state||"unrecorded");
+  if(!["unrecorded","recorded","verified"].includes(state))deny("invalid-argument","Choose a legal-name review status.");
+  const part=(value,max)=>{
+    if(value!==undefined&&value!==null&&typeof value!=="string")deny("invalid-argument","Enter name parts exactly as written on the supporting record.");
+    const out=optional(value,max);
+    if(out&&/[\x00-\x1f\x7f]/.test(out))deny("invalid-argument","Name parts cannot contain control characters.");
+    return out;
+  };
+  const givenName=part(input.givenName,100),familyName=part(input.familyName,100),middleName=part(input.middleName,100),suffix=part(input.suffix,24);
+  const middleNameState=String(input.middleNameState||"unknown"),suffixState=String(input.suffixState||"unknown");
+  for(const [choice,value] of [[middleNameState,middleName],[suffixState,suffix]]){
+    if(!["unknown","recorded","none"].includes(choice)||Boolean(value)!==(choice==="recorded"))
+      deny("invalid-argument","Specify whether a middle name or suffix is recorded, absent, or not yet reviewed.");
+  }
+  const evidenceReference=part(input.evidenceReference,160);
+  if(state==="verified"&&(!givenName||!familyName||middleNameState==="unknown"||suffixState==="unknown"||!evidenceReference||evidenceReference.length<3))
+    deny("invalid-argument","Verify given and family names, middle-name/suffix applicability and an official evidence reference.");
+  if(state==="unrecorded"&&(givenName||familyName||middleName||suffix||middleNameState!=="unknown"||suffixState!=="unknown"||evidenceReference))
+    deny("invalid-argument","Choose Recorded or Verified when supplying legal-name information.");
+  return {state,givenName,familyName,middleName,middleNameState,suffix,suffixState,evidenceReference};
+}
+// Name components are supplementary official identity evidence, not a second login
+// identity or a replacement for the existing People display name.
+function legalNameIdentityBasis(person){
+  return key("legal_name_identity",String(person?.displayName||""),String(person?.birthDate||""));
+}
+function legalNameReviewCurrent(review,person){
+  if(review?.state!=="verified"||!review.verifiedByUid||!review.verifiedAt||review.identityBasis!==legalNameIdentityBasis(person))return false;
+  try{return normalizeLegalNameReview(review).state==="verified";}catch{return false;}
+}
+
 function normalizeRegistrarProfile(input){
   const lrn=normalizeLrn(input.lrn),lrnState=String(input.lrnState||"unrecorded");
   if(!["unrecorded","recorded","verified"].includes(lrnState)||Boolean(lrn)!==(lrnState!=="unrecorded"))
@@ -76,6 +110,7 @@ function studentReadinessIssues({person,profile,claim,numberMatches,registration
   if(!profile?.lrn)add("lrn_missing","review","profile","LRN is not recorded.");
   else if(!/^\d{12}$/.test(profile.lrn)||!claim||claim.schoolId!==schoolId||claim.personId!==personId||claim.status!=="active")add("lrn_claim_conflict","conflict","profile","LRN claim requires identity review.");
   else if(profile.lrnState!=="verified")add("lrn_unverified","review","profile","LRN has not been verified.");
+  if(!legalNameReviewCurrent(profile?.legalNameReview,person))add("legal_name_review","review","profile","Review structured legal name against the official identity record.");
   if(!profile?.sex||!profile?.addressLine||!profile?.cityMunicipality)add("profile_incomplete","review","profile","Review missing profile and address details.");
   if(person.status==="active"&&person.accountResponsibility!=="guardian"&&!person.authUid)add("activation_pending","review","identity","Student account is not linked.");
   if(!registrations.length)add("no_registration","review","registrations","No official registration is recorded.");
@@ -178,11 +213,12 @@ function createSchoolStudentRecordsService({db}){
         const doc=await profileRef.get();
         if(doc.exists&&(doc.data().schoolId!==ctx.schoolId||doc.data().personId!==personId))deny("data-loss","Student profile ownership mismatch.");
         const row=doc.exists?doc.data():{};
-        return {personId,revision:Number(row.revision)||0,profile:{lrn:row.lrn||"",lrnState:row.lrnState||"unrecorded",sex:row.sex||"",
+        return {schoolId:ctx.schoolId,personId,revision:Number(row.revision)||0,legalNameCurrent:legalNameReviewCurrent(row.legalNameReview,a.data),nameIdentityBasis:legalNameIdentityBasis(a.data),profile:{legalNameReview:row.legalNameReview?normalizeLegalNameReview(row.legalNameReview):null,lrn:row.lrn||"",lrnState:row.lrnState||"unrecorded",sex:row.sex||"",
           birthPlace:row.birthPlace||"",nationality:row.nationality||"",addressLine:row.addressLine||"",barangay:row.barangay||"",
           cityMunicipality:row.cityMunicipality||"",province:row.province||"",postalCode:row.postalCode||"",country:row.country||"",previousSchool:row.previousSchool||""}};
       }
       const details=normalizeRegistrarProfile(input.profile||{}),expectedRevision=input.expectedRevision,reason=required(input.reason,"Profile review reason",500);
+      const nameInput=Object.hasOwn(input.profile||{},"legalNameReview")?normalizeLegalNameReview(input.profile.legalNameReview):null;
       if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||reason.length<8)deny("invalid-argument","Refresh the profile and record a review reason.");
       await db.runTransaction(async tx=>{
         await requireRegistrarMembership(ref=>tx.get(ref));
@@ -206,11 +242,30 @@ function createSchoolStudentRecordsService({db}){
           if(oldClaim.exists)tx.update(oldRef,value);else tx.create(oldRef,{...value,createdAt:now});}
         const payload={schoolId:ctx.schoolId,personId,...details,revision,updatedAt:now,updatedByUid:ctx.uid,
           lrnVerifiedByUid:details.lrnState==="verified"?ctx.uid:null,lrnVerifiedAt:details.lrnState==="verified"?now:null};
+        const fields=Object.keys(details).filter(field=>(prior[field]??null)!==details[field]);
+        let nameChanged=false;
+        if(nameInput){
+          const old=prior.legalNameReview||null,oldFields=old?normalizeLegalNameReview(old):null;
+          nameChanged=JSON.stringify(oldFields)!==JSON.stringify(nameInput)||nameInput.state==="verified"&&!legalNameReviewCurrent(old,person.data());
+          if(nameChanged){
+            if(nameInput.state==="verified"&&(!person.data().displayName||!person.data().birthDate))
+              deny("failed-precondition","Complete the canonical student name and birth date before verification.");
+            if(nameInput.state==="verified"&&input.expectedNameIdentityBasis!==legalNameIdentityBasis(person.data()))
+              deny("failed-precondition","The canonical identity changed since this name review was opened. Reload before verifying.");
+            payload.legalNameReview={...nameInput,identityBasis:legalNameIdentityBasis(person.data()),
+              verifiedByUid:nameInput.state==="verified"?ctx.uid:null,verifiedAt:nameInput.state==="verified"?now:null};
+            fields.push("legalNameReview");
+          }
+        }
         if(profile.exists)tx.update(profileRef,payload);else tx.create(profileRef,{...payload,createdAt:now,createdByUid:ctx.uid});
         tx.create(db.collection(root+"student_records_audit").doc(),{schoolId:ctx.schoolId,personId,actorUid:ctx.uid,
-          action:"registrar_profile_reviewed",fields:Object.keys(details).filter(field=>(prior[field]??null)!==details[field]),reason,revision,createdAt:now});
+          action:"registrar_profile_reviewed",fields,reason,revision,createdAt:now});
+        if(nameChanged)tx.create(db.collection(root+"student_records_audit").doc(),{
+          schoolId:ctx.schoolId,personId,actorUid:ctx.uid,action:"legal_name_reviewed",
+          priorReview:prior.legalNameReview||null,review:payload.legalNameReview,reason,revision,createdAt:now
+        });
       });
-      return {personId,revision:expectedRevision+1};
+      return {schoolId:ctx.schoolId,personId,revision:expectedRevision+1};
     }
     if(input.action==="list_document_requests"){
       const filter=String(input.status||"open"),cursor=input.cursor?id(input.cursor,"Document request cursor",330):null,pageSize=40;
@@ -670,5 +725,5 @@ function createSchoolStudentRecordsService({db}){
   };
 }
 module.exports={
-  createSchoolStudentRecordsService,REQUEST_TYPES,REQUEST_TRANSITIONS,requestTypeLabel,normalizeLrn,normalizeRegistrarProfile,studentReadinessIssues
+  createSchoolStudentRecordsService,REQUEST_TYPES,REQUEST_TRANSITIONS,requestTypeLabel,normalizeLrn,normalizeRegistrarProfile,studentReadinessIssues,normalizeLegalNameReview,legalNameReviewCurrent,legalNameIdentityBasis
 };

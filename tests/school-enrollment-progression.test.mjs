@@ -305,6 +305,9 @@ test("SF1 core readiness uses school-owned canonical profile, LRN claim and guar
   const h=placementServiceFixture(),root=h.root,personId="learner",lrn="123456789012";
   h.rows.set(root+"people/"+personId,{schoolId:"review-school",kind:"student",displayName:"Canonical student",studentNumber:"S-001",birthDate:"2010-01-01"});
   h.rows.set(root+"student_registrar_profiles/"+personId,{schoolId:"review-school",personId,lrn,lrnState:"verified",sex:"female",birthPlace:"Fixture province",addressLine:"Fixture address",barangay:"Fixture barangay",cityMunicipality:"Fixture city",province:"Fixture province"});
+  const {legalNameIdentityBasis}=require("../functions/school-student-records.js");
+  const person=h.rows.get(root+"people/"+personId),profilePath=root+"student_registrar_profiles/"+personId;
+  h.rows.set(profilePath,{...h.rows.get(profilePath),legalNameReview:{state:"verified",givenName:"Fixture",familyName:"Learner",middleNameState:"none",suffixState:"none",evidenceReference:"Private evidence R-1",verifiedAt:123,verifiedByUid:"registrar",identityBasis:legalNameIdentityBasis(person)}});
   const claimId=createHash("sha256").update(JSON.stringify(["lrn",lrn])).digest("hex");
   h.rows.set(root+"student_lrn_claims/"+claimId,{schoolId:"review-school",personId,status:"active"});
   h.rows.set(root+"guardian_relationships/relationship",{schoolId:"review-school",studentPersonId:personId,guardianContactId:"contact",relationship:"Guardian",isPrimary:true,status:"active"});
@@ -317,7 +320,10 @@ test("SF1 core readiness uses school-owned canonical profile, LRN claim and guar
   assert.equal(item.registerPreparation.state,"core_fields_available");
   assert.equal(item.registerPreparation.officialFormReady,false);
   assert.equal(item.state,"review_required");
-  for(const privateValue of [lrn,"Fixture address","09123456789","Fixture guardian","2010-01-01"])assert.equal(JSON.stringify(result).includes(privateValue),false);
+  for(const privateValue of [lrn,"Fixture address","09123456789","Fixture guardian","2010-01-01","Private evidence R-1"])assert.equal(JSON.stringify(result).includes(privateValue),false);
+  h.rows.set(root+"people/"+personId,{...person,displayName:"Corrected canonical student"});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.ok(result.items[0].registerPreparation.issues.includes("legal_name_review"));
   h.rows.set(root+"student_lrn_claims/"+claimId,{schoolId:"review-school",personId:"other",status:"active"});
   result=await h.call("historical_section_roster_review",scope);
   assert.ok(result.items[0].registerPreparation.issues.includes("lrn_review"));
@@ -325,4 +331,50 @@ test("SF1 core readiness uses school-owned canonical profile, LRN claim and guar
   result=await h.call("historical_section_roster_review",scope);
   assert.ok(result.items[0].registerPreparation.issues.includes("guardian_contact_review"));
   assert.equal(JSON.stringify(result).includes("Other school contact"),false);
+});
+
+
+test("saved attendance membership compares only canonical scoped saved rows, not marks or notes",async()=>{
+  const h=placementServiceFixture(),scope={sectionId:"section",date:"2020-06-05"};
+  let result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].attendanceComparison,"no_saved_day");
+  const preview=await h.call("preview_effective_placement_dates");
+  await h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Official register",reason:"Verified register",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]});
+  const path=h.root+"attendance_days/"+createHash("sha256").update(JSON.stringify(["year","section",scope.date])).digest("hex");
+  const day={schoolId:"review-school",yearId:"year",sectionId:"section",date:scope.date,status:"active",dayType:"instruction",revision:2,entries:{learner:{status:"absent",note:"Private attendance note"},otherLearner:{status:"present",note:"Other private note"}}};
+  h.rows.set(path,day);
+  result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].attendanceComparison,"eligible_row_saved");
+  assert.equal(result.attendanceComparison.revision,2);assert.equal(result.attendanceComparison.savedRowCount,2);
+  assert.equal(result.attendanceComparison.completeReconciliation,false);
+  for(const value of ["Private attendance note","Other private note","otherLearner",'"absent"','"present"'])assert.equal(JSON.stringify(result).includes(value),false);
+  h.rows.set(path,{...day,entries:{otherLearner:{status:"present"}}});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].attendanceComparison,"eligible_row_missing");
+  h.rows.set(path,{...day,schoolId:"other-school"});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].attendanceComparison,"unavailable");
+  assert.equal(result.attendanceComparison.savedRowCount,null);
+  h.rows.set(path,{...day,dayType:"holiday",entries:{}});
+  result=await h.call("historical_section_roster_review",scope);
+  assert.equal(result.items[0].attendanceComparison,"saved_non_instruction");
+  assert.equal(result.attendanceDenominatorAvailable,false);
+});
+test("working register export contains scope and coverage warnings, rejects changed pages, and allowlists private data",async()=>{
+  const {appendCandidatePage,registerWorkingRows}=await import("../js/school-admin/register-working-report.mjs");
+  const {buildTabularXlsx}=await import("../js/core/tabular-xlsx.mjs");
+  const scope={schoolId:"review-school",yearId:"year",termId:"term",sectionId:"section",date:"2020-06-05"};
+  const result={...scope,officialRosterVerified:false,attendanceDenominatorAvailable:false,asOf:1591315200000,invalidRecords:1,nextCursor:"r1",attendanceComparison:{revision:2},items:[{registrationId:"r1",personId:"p1",studentNumber:"001",displayName:"=1+1",state:"eligible",registerPreparation:{state:"review_required",issues:["lrn_review"]},attendanceComparison:"eligible_row_saved",lrn:"PRIVATE-LRN",guardian:"PRIVATE-GUARDIAN",note:"PRIVATE-NOTE"}]};
+  const first=appendCandidatePage(null,result,scope),rows=registerWorkingRows(first);
+  assert.match(rows[0][0],/INTERNAL WORKING COPY/);assert.match(rows[4][1],/PARTIAL/);
+  assert.equal(rows[8][0],"001");assert.equal(rows[8][1],"=1+1");assert.equal(rows[8][6],2);
+  assert.equal(JSON.stringify(rows).includes("PRIVATE-"),false);
+  assert.throws(()=>appendCandidatePage(first,{...result,nextCursor:null},scope),/pages changed/);
+  assert.throws(()=>appendCandidatePage(first,{...result,schoolId:"other",nextCursor:null,items:[]},scope),/scope/);
+  const last=appendCandidatePage(first,{...result,nextCursor:null,invalidRecords:0,items:[{...result.items[0],registrationId:"r2",state:"review_required"}]},scope);
+  assert.equal(last.records.length,2);assert.equal(last.invalidRecords,1);assert.match(registerWorkingRows(last)[4][1],/completeness NOT verified/);
+  const bytes=buildTabularXlsx(rows,{sheetName:"Internal review",headerRow:8,freezeColumns:2});
+  const zipText=new TextDecoder().decode(bytes);
+  assert.match(zipText,/t="inlineStr"/);assert.match(zipText,/=1\+1/);assert.doesNotMatch(zipText,/<f>/);
+  assert.equal(zipText.includes("PRIVATE-"),false);
 });
