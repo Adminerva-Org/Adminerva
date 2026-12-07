@@ -435,3 +435,35 @@ test("SF2 draft exports only verified present as blank and leaves official denom
  assert.equal(rows.find(row=>row[1]==="Average daily attendance")[2],"Not verified");
  assert.equal(rows.find(row=>row[1]==="Adviser / school head certification")[2],"Not certified");
 });
+
+
+test("student officer marks contain exactly the current roster, no private notes or unmarked entries",()=>{
+ const {officerMarks}=require("../functions/school-attendance.js"),students=[{personId:"a"},{personId:"b"}];
+ assert.deepEqual(officerMarks([{personId:"a",status:"present"},{personId:"b",status:"late"}],students),{a:"present",b:"late"});
+ assert.throws(()=>officerMarks([{personId:"a",status:"present"}],students),/exactly/);
+ assert.throws(()=>officerMarks([{personId:"a",status:"present"},{personId:"b",status:"unmarked"}],students),/explicit/);
+ assert.throws(()=>officerMarks([{personId:"a",status:"present"},{personId:"b",status:"late",note:"private"}],students),/no notes/);
+ assert.throws(()=>officerMarks([{personId:"c",status:"present"}],students),/outside/);
+});
+test("student officer deliberate tap ignores swipes and cancelled gestures",()=>{
+ const ui=readFileSync(new URL("../js/student/attendance-officer.mjs",import.meta.url),"utf8");
+ const win={scrollY:0},listeners=new Map(),button={addEventListener:(name,fn)=>listeners.set(name,fn)};
+ const bind=new Function("window",ui.slice(ui.indexOf("function deliberateTap("),ui.indexOf("function render("))+";return deliberateTap;")(win);
+ let count=0;bind(button,()=>count++);
+ const evt={pointerId:1,isPrimary:true,button:0,clientX:10,clientY:10,detail:1};
+ const fire=(name,event=evt)=>listeners.get(name)(event);
+ fire("pointerdown");fire("pointerup");fire("click");assert.equal(count,1);
+ fire("pointerdown");fire("pointermove",{...evt,clientY:35});fire("pointerup");fire("click");assert.equal(count,1);
+ fire("pointerdown");win.scrollY=100;fire("pointerup");fire("click");assert.equal(count,1);
+ fire("pointerdown");fire("pointercancel");fire("click");assert.equal(count,1);
+ fire("keydown",{key:"Enter"});fire("click",{detail:0});assert.equal(count,2);
+});
+test("attendance daily and monthly views retain a single canonical grid and official save control",()=>{
+ const html=readFileSync(new URL("../teacher-advisory.html",import.meta.url),"utf8");
+ const ui=readFileSync(new URL("../js/teacher/advisory.mjs",import.meta.url),"utf8");
+ for(const id of ["advisoryAttendanceGrid","advisoryAttendanceSave","advisoryDailyView","advisoryMonthlyView","advisoryOfficerDialog","advisoryReviewDraft"]){
+  assert.equal(html.split('id="'+id+'"').length-1,1);
+ }
+ assert.match(ui,/dailyView\?\(loadedAttendance\?\[loadedAttendance\.date\]:\[\]\):dateList/);
+ assert.match(ui,/expectedDraftRevision===undefined\?\{\}:\{expectedDraftRevision\}/);
+});
