@@ -7,6 +7,7 @@ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
 const panel=document.getElementById("academicLessonReview"),host=document.getElementById("academicLessonReviewQueue");
 let scope=null,dispose=null,disposeAppointments=null,curriculum=null,curriculumRun=0;
 const curriculumPanel=document.getElementById("academicCurriculumMaps"),academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
+export function academicCurriculumUnsaved(){return Boolean(curriculum?.hasUnsaved());}
 function clearCurriculum(){++curriculumRun;curriculum?.dispose();curriculum=null;curriculumPanel?.querySelector("[data-curriculum-host]")?.replaceChildren();}
 const appointments=document.getElementById("academicCoordinatorAppointments");
 export function clearAcademicLessonReview(){
