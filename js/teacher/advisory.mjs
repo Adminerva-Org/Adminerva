@@ -191,7 +191,7 @@ function reportRows(){
  const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Month",monthData.month],["Saved records only; blank = present, dot = not recorded, ? = unmarked, dash = not applicable, ! = calendar conflict (excluded; contact School Administration)"],["Student","Student number",...dates.map(date=>date+(monthData.calendar?.[date]?" · School "+monthData.calendar[date]:monthData.specialDays?.includes(date)?" · Special school day":monthData.expectations?.[date]==="not_expected"?" · Not scheduled":days.get(date)?.dayType&&days.get(date).dayType!=="instruction"?" · Section "+days.get(date).dayType:"")),"Present","Absent","Tardy","Excused","Unmarked"]];
  for(const student of [...people.values()].sort((a,b)=>a.name.localeCompare(b.name))){
   const totals=monthlyTotals(monthData.days,student.personId,monthData.calendar);
-  rows.push([student.name,student.studentNumber,...dates.map(date=>{const day=days.get(date);if(monthData.calendar?.[date]&&day?.dayType==="instruction")return "!";if(!monthData.dates.includes(date)||monthData.calendar?.[date]||day&&day.dayType!=="instruction")return "—";if(!day)return monthData.expectations?.[date]==="not_expected"?"—":"·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
+  rows.push([student.name,String(student.studentNumber??""),...dates.map(date=>{const day=days.get(date);if(monthData.calendar?.[date]&&day?.dayType==="instruction")return "!";if(!monthData.dates.includes(date)||monthData.calendar?.[date]||day&&day.dayType!=="instruction")return "—";if(!day)return monthData.expectations?.[date]==="not_expected"?"—":"·";const row=day.students.find(s=>s.personId===student.personId);return row?({present:"",absent:"A",late:"T",excused:"E",unmarked:"?"}[row.status]??"?"):"—";}),...["present","absent","late","excused","unmarked"].map(k=>totals[k])]);
  }
  return rows;
 }
@@ -231,7 +231,7 @@ function sf2DraftRows(month,section,today){
  const rows=[["SF2 preparation draft — NOT an official School Form 2"],["Academic year",section.yearName,"Month",month.month,"Section",section.sectionName],["Saved records only; blank = saved present; X = absent; T = tardy; E = excused (mapping pending); · = unrecorded; ? = unmarked; — = non-instruction; N/A = not in saved roster; ! = conflict"],["School ID, legal names, reporting sex, enrollment movement, denominator and signatures require Registrar verification. No official percentage or certification is generated."],["No.","Learner","Student number",...dates.map(date=>date.slice(-2)+" "+new Date(date+"T00:00:00Z").toLocaleDateString("en",{weekday:"short",timeZone:"UTC"})+(month.calendar?.[date]?" "+month.calendar[date]:"")),"Absent (X)","Tardy (T)","Excused (E)","Unmarked"]];
  ordered.forEach((student,i)=>{
   const marks=dates.map(date=>cells(student.personId,date));
-  rows.push([i+1,student.name,student.studentNumber,...marks,...["X","T","E","?"].map(mark=>marks.filter(value=>value===mark).length)]);
+  rows.push([i+1,student.name,String(student.studentNumber??""),...marks,...["X","T","E","?"].map(mark=>marks.filter(value=>value===mark).length)]);
  });
  for(const [label,mark] of [["Saved present (P only)",""],["Saved absent","X"],["Saved tardy","T"],["Saved excused (unresolved)","E"],["Saved unmarked","?"]]){
   rows.push(["",label,"",...dates.map(date=>{
@@ -265,13 +265,13 @@ let reportData=null,reportBusy=false;
 function reportControls(value){
  reportBusy=value;
  for(const id of ["advisoryReportClose","advisoryReportPeriod","advisoryReportLoad"])el(id).disabled=value;
- el("advisoryReportExport").disabled=value||!reportData;el("advisoryReportFormat").disabled=value||!reportData;
+ el("advisoryReportExport").disabled=value||!reportData;el("advisoryReportFormat").disabled=value||!reportData;el("advisoryReportPrint").disabled=value||!reportData;
  for(const node of el("advisoryReportRows").querySelectorAll("button"))node.disabled=value;
 }
 function clearReport(){
  reportData=null;el("advisoryReportRows").replaceChildren();
  el("advisoryReportHistory").hidden=true;el("advisoryReportHistoryRows").replaceChildren();
- el("advisoryReportExport").disabled=true;
+ el("advisoryReportExport").disabled=true;el("advisoryReportFormat").disabled=true;el("advisoryReportPrint").disabled=true;
 }
 function verifyReport(result){
  if(!current||result.schoolId!==picker.scope.current?.schoolId||result.sectionId!==current.sectionId||result.yearId!==current.yearId)throw Error("Attendance report scope changed.");
@@ -322,9 +322,16 @@ async function openStudentHistory(student){
  }catch(error){host.replaceChildren(make("p","text-sm text-rose-700",error?.message||"Student history unavailable."));}
  finally{reportControls(false);}
 }
+function periodReportRows(){
+ const {period,students,coverage,expectedCoverage:e,through,rosterUnavailable}=reportData;
+ return [["Section",current.sectionName,"Academic year",current.yearName,"Period",period.name,"Start",period.startDate,"End",period.endDate,"Through",through||"Not started"],["Saved instructional days",coverage.instructionDays,"Incomplete",coverage.incompleteDays,"Closures",coverage.nonInstructionDays,"Unrecorded calendar dates",coverage.unrecordedDates,"Calendar conflicts excluded",coverage.conflictDates,"Current roster unavailable",rosterUnavailable?"Yes":"No"],["Scheduled days",e?.expected??"Unknown","Expected days unrecorded",e?.missing??"Unknown","Not scheduled",e?.notExpected??"Unknown","Schedule unknown",e?.unknown??"Unknown","Recorded outside schedule",e?.recordedOutsideSchedule??"Unknown"],["Saved records only; unrecorded calendar dates are not absences."],["Student","Student number","Present","Absent","Tardy","Excused","Unmarked"],...students.map(row=>[row.name,String(row.studentNumber??""),...reportKeys.map(k=>row[k])])];
+}
+function printPeriodReport(){
+ if(reportBusy||!reportData)return;
+ const rows=periodReportRows();el("advisoryReportDialog").close();printRows(rows,"Academic period attendance summary",4);
+}
 function exportPeriodReport(){
- if(reportBusy||!reportData)return;const {period,students,coverage,expectedCoverage:e,through,rosterUnavailable}=reportData;
- const rows=[["Section",current.sectionName,"Academic year",current.yearName,"Period",period.name,"Start",period.startDate,"End",period.endDate,"Through",through||"Not started"],["Saved instructional days",coverage.instructionDays,"Incomplete",coverage.incompleteDays,"Closures",coverage.nonInstructionDays,"Unrecorded calendar dates",coverage.unrecordedDates,"Calendar conflicts excluded",coverage.conflictDates,"Current roster unavailable",rosterUnavailable?"Yes":"No"],["Scheduled days",e?.expected??"Unknown","Expected days unrecorded",e?.missing??"Unknown","Not scheduled",e?.notExpected??"Unknown","Schedule unknown",e?.unknown??"Unknown","Recorded outside schedule",e?.recordedOutsideSchedule??"Unknown"],["Saved records only; unrecorded calendar dates are not absences."],["Student","Student number","Present","Absent","Tardy","Excused","Unmarked"],...students.map(row=>[row.name,row.studentNumber,...reportKeys.map(k=>row[k])])];
+ if(reportBusy||!reportData)return;const {period}=reportData,rows=periodReportRows();
  if(el("advisoryReportFormat").value==="xlsx"){try{downloadTabularXlsx(rows,"advisory-period-"+period.startDate+"-"+period.endDate+".xlsx",{sheetName:"Period summary",headerRow:5,freezeColumns:2,widths:[32,20,14,14,14,14,14]});}catch(error){el("advisoryReportStatus").textContent=error?.message||"Excel export failed.";}return;}
  const blob=new Blob(["\uFEFF"+rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download="advisory-period-"+period.startDate+"-"+period.endDate+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -551,6 +558,7 @@ el("advisoryReportDialog").addEventListener("close",clearReport);
 el("advisoryReportPeriod").addEventListener("change",()=>{clearReport();el("advisoryReportStatus").textContent="Load the selected academic period.";});
 el("advisoryReportLoad").addEventListener("click",()=>void loadPeriodReport());
 el("advisoryReportExport").addEventListener("click",exportPeriodReport);
+el("advisoryReportPrint").addEventListener("click",printPeriodReport);
 el("advisoryReportHistoryClose").addEventListener("click",()=>{el("advisoryReportHistory").hidden=true;el("advisoryReportHistoryRows").replaceChildren();});
 el("advisoryAttendanceSave").addEventListener("click",()=>void saveAttendance());
 window.addEventListener("beforeunload",event=>{if(attendanceDirty){event.preventDefault();event.returnValue="";}});
