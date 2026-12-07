@@ -75,7 +75,7 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   await assert.rejects(call("list_reversal_requests",{},"teacher"),{code:"permission-denied"});
   assert.equal((await call("list_reversal_requests",{},uid)).requests[0].canReview,false);
   assert.equal((await call("list_reversal_requests",{},third)).requests[0].canReview,true);
-  await assert.rejects(call("approve_reversal",{...approvalData,personId:"bob"},third),{code:"not-found"});
+  await assert.rejects(call("approve_reversal",{...approvalData,personId:"bob",expectedRevision:1},third),{code:"not-found"});
   const rejection=await call("reject_reversal",{...approvalData,reason:"Review source first"},third);assert.equal(rejection.status,"rejected");
   assert.equal((await call("reject_reversal",{...approvalData,reason:"Review source first"},third)).replayed,true);
   await assert.rejects(call("approve_reversal",approvalData,third),{code:"failed-precondition"});
