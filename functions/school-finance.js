@@ -2,7 +2,7 @@
 // School-scoped student receivables subledger. No card data, payment initiation,
 // general ledger, official tax receipt or automatic enrollment side effect.
 const {createHash}=require("node:crypto");
-const {FieldValue}=require("firebase-admin/firestore");
+const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const CURRENCY="PHP", MAX_AMOUNT=1000000000, MAX_BALANCE=1000000000000;
 function deny(code,message){throw new TenantAccessError(code,message);}
@@ -49,6 +49,13 @@ function createSchoolFinanceService({db}){
    if(matches.length>1)deny("failed-precondition","Student number is ambiguous. Resolve it with the Registrar.");
    return {schoolId,student:matches.length?checkedPerson(matches[0]):null};
   });
+  if(input.action==="list_reversal_requests")return atomic(async tx=>{
+   let q=col("finance_reversal_requests").where("status","==","pending").orderBy(FieldPath.documentId());
+   if(input.cursor!==undefined)q=q.startAfter(operation(input.cursor));
+   const snap=await tx.get(q.limit(51));
+   const requests=snap.docs.slice(0,50).map(d=>{const row=d.data();if(!scoped(d,schoolId)||row.status!=="pending"||row.accountId!==key(row.personId,row.yearId))deny("data-loss","Reversal request scope mismatch.");return {approvalId:d.id,personId:row.personId,yearId:row.yearId,studentName:row.studentName,studentNumber:row.studentNumber,entryId:row.entryId,originalSequence:row.originalSequence,amountMinor:row.amountMinor,originalType:row.originalType,reason:row.reason,requestedAt:row.requestedAt?.toMillis?.()||null,canReview:ctx.uid!==row.requestedByUid&&ctx.uid!==row.originalActorUid};});
+   return {schoolId,requests,nextCursor:snap.size>50?requests[requests.length-1].approvalId:null};
+  });
   const yearId=id(input.yearId,"Academic year");
   if(input.action==="list_fees")return atomic(async tx=>{
    checkedYear(await tx.get(ref("academic_years/"+yearId)));
@@ -77,11 +84,45 @@ function createSchoolFinanceService({db}){
    if(entries.length!==Math.min(start,50)||entries.some((entry,i)=>entry.sequence!==start-i||(i>0&&entries[i-1].balanceMinor-entries[i-1].deltaMinor!==entry.balanceMinor)||(entry.sequence===1&&entry.balanceMinor!==entry.deltaMinor))||(!input.beforeSequence&&state.revision>0&&entries[0]?.balanceMinor!==state.balanceMinor))deny("data-loss","Ledger statement and balance are inconsistent.");
    return {schoolId,personId,yearId,student,academicYear,currency:CURRENCY,...state,entries,nextBefore:snapshot.size>50?entries[entries.length-1].sequence:null};
   });
-  if(!["post_charge","record_payment","reverse_entry"].includes(input.action))deny("invalid-argument","Unknown finance action.");
+  if(input.action==="request_reversal"){
+   const approvalId=operation(input.requestId),originalId=operation(input.entryId),reason=str(input.reason,"Reversal reason",300);
+   const expectedRevision=input.expectedRevision;if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)deny("invalid-argument","Reload the statement before requesting a reversal.");
+   const approvalRef=ref("finance_reversal_requests/"+approvalId),originalRef=accountRef.collection("entries").doc(originalId),pendingRef=accountRef.collection("claims").doc(key("reversal_request",originalId)),completedRef=accountRef.collection("claims").doc(key("reversal",originalId));
+   return atomic(async tx=>{
+    const [person,year,account,original,approval,pending,completed]=await Promise.all([tx.get(personRef),tx.get(yearRef),tx.get(accountRef),tx.get(originalRef),tx.get(approvalRef),tx.get(pendingRef),tx.get(completedRef)]);
+    const student=checkedPerson(person,true);checkedYear(year);const state=accountState(account,schoolId,personId,yearId);
+    if(approval.exists){const a=approval.data();if(a.schoolId!==schoolId||a.accountId!==accountId||a.entryId!==originalId||a.requestedByUid!==ctx.uid||a.reason!==reason)deny("already-exists","Request ID was already used for different reversal details.");return {schoolId,personId,yearId,entryId:approvalId,approvalId,status:a.status,replayed:true};}
+    if(expectedRevision!==state.revision||!account.exists)deny("failed-precondition","Account changed. Reload the statement.");
+    if(!original.exists)deny("not-found","Original transaction was not found.");
+    const e=verifyEntry(original,schoolId,accountId,personId,yearId);
+    if(!["post_charge","record_payment"].includes(e.type)||typeof e.actorUid!=="string"||!e.actorUid)deny("failed-precondition","This transaction cannot be reversed.");
+    if(completed.exists)deny("already-exists","This transaction was already reversed.");
+    if(pending.exists){const p=pending.data();if(p.schoolId!==schoolId||p.accountId!==accountId||p.entryId!==originalId)deny("data-loss","Reversal request claim is inconsistent.");const old=await tx.get(ref("finance_reversal_requests/"+operation(p.approvalId)));if(!old.exists||old.data().accountId!==accountId||old.data().entryId!==originalId||old.data().status!=="rejected")deny("already-exists","A reversal request already exists. Review the approval queue.");}
+    nextBalance(state.balanceMinor,-e.deltaMinor);
+    const now=FieldValue.serverTimestamp();
+    tx.create(approvalRef,{schoolId,accountId,personId,yearId,studentName:student.name,studentNumber:student.studentNumber,entryId:originalId,originalSequence:e.sequence,originalType:e.type,originalActorUid:e.actorUid,amountMinor:e.amountMinor,reason,status:"pending",requestedByUid:ctx.uid,requestedAt:now,requestedRevision:state.revision});
+    tx.set(pendingRef,{schoolId,accountId,entryId:originalId,approvalId,updatedAt:now});
+    return {schoolId,personId,yearId,entryId:approvalId,approvalId,status:"pending",replayed:false};
+   });
+  }
+  if(input.action==="reject_reversal"){
+   const approvalId=operation(input.approvalId),reason=str(input.reason,"Rejection reason",300),approvalRef=ref("finance_reversal_requests/"+approvalId);
+   return atomic(async tx=>{
+    const [person,year,approval]=await Promise.all([tx.get(personRef),tx.get(yearRef),tx.get(approvalRef)]);checkedPerson(person);checkedYear(year);
+    if(!scoped(approval,schoolId)||approval.data().accountId!==accountId||approval.data().personId!==personId||approval.data().yearId!==yearId)deny("not-found","Reversal request not found.");
+    const a=approval.data();if(a.requestedByUid===ctx.uid||a.originalActorUid===ctx.uid)deny("permission-denied","An independent reviewer must decide this request.");
+    if(a.status==="rejected"&&a.reviewedByUid===ctx.uid&&a.rejectionReason===reason)return {schoolId,personId,yearId,approvalId,status:"rejected",replayed:true};
+    if(a.status!=="pending")deny("failed-precondition","This request has already been decided.");
+    tx.update(approvalRef,{status:"rejected",reviewedByUid:ctx.uid,reviewedAt:FieldValue.serverTimestamp(),rejectionReason:reason});
+    return {schoolId,personId,yearId,approvalId,status:"rejected",replayed:false};
+   });
+  }
+  if(input.action==="reverse_entry")deny("permission-denied","Direct reversals are disabled. Request independent approval.");
+  if(!["post_charge","record_payment","approve_reversal"].includes(input.action))deny("invalid-argument","Unknown finance action.");
   const requestId=operation(input.requestId),expectedRevision=input.expectedRevision;
   if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)deny("invalid-argument","Reload the account before posting.");
-  const entryRef=accountRef.collection("entries").doc(requestId),type=input.action;
-  const args=type==="post_charge"?{feeId:id(input.feeId,"Fee ID")}:type==="record_payment"?{amountMinor:amount(input.amountMinor),method:str(input.method,"Payment method",24),reference:str(input.reference,"Verified payment reference",100)}:{entryId:operation(input.entryId),reason:str(input.reason,"Reversal reason",300)};
+  const entryRef=accountRef.collection("entries").doc(requestId),type=input.action==="approve_reversal"?"reverse_entry":input.action;
+  const args=type==="post_charge"?{feeId:id(input.feeId,"Fee ID")}:type==="record_payment"?{amountMinor:amount(input.amountMinor),method:str(input.method,"Payment method",24),reference:str(input.reference,"Verified payment reference",100)}:{approvalId:operation(input.approvalId)};
   if(type==="record_payment"&&!["cash","bank_transfer","ewallet","cheque_cleared","other_verified"].includes(args.method))deny("invalid-argument","Select a verified payment method.");
   const fingerprint=key(type,args,ctx.uid,personId,yearId);
   return atomic(async tx=>{
@@ -92,7 +133,7 @@ function createSchoolFinanceService({db}){
    if((state.revision===0&&last)||(state.revision>0&&(!last||last.data().sequence!==state.revision||last.data().balanceMinor!==state.balanceMinor)))deny("data-loss","Ledger head and balance are inconsistent.");
    if(prior.exists){const p=verifyEntry(prior,schoolId,accountId,personId,yearId);if(p.schoolId!==schoolId||p.accountId!==accountId||p.personId!==personId||p.yearId!==yearId||p.fingerprint!==fingerprint)deny("already-exists","Request ID was already used for different transaction details.");return {schoolId,personId,yearId,entryId:requestId,...state,replayed:true};}
    if(expectedRevision!==state.revision)deny("failed-precondition","Account changed. Reload the statement and review before posting.");
-   let delta,description,claimRef,extra={};
+   let delta,description,claimRef,approvalRef=null,extra={};
    if(type==="post_charge"){
     checkedYear(year,true);if(person.data().status!=="active")deny("failed-precondition","New charges require an active student.");
     const [fee,registrations]=await Promise.all([tx.get(ref("finance_fee_definitions/"+args.feeId)),tx.get(col("student_registrations").where("personId","==",personId).limit(101))]);
@@ -107,10 +148,17 @@ function createSchoolFinanceService({db}){
     // Reference is unique per school, even across accounts or payment methods.
     claimRef=ref("finance_payment_references/"+key(args.reference.normalize("NFKC").toUpperCase().replace(/\s+/g,"")));
    }else{
-    const originalRef=accountRef.collection("entries").doc(args.entryId),original=await tx.get(originalRef);
-    if(!original.exists)deny("not-found","Original transaction was not found.");
-    const e=verifyEntry(original,schoolId,accountId,personId,yearId);if(e.schoolId!==schoolId||e.accountId!==accountId||e.personId!==personId||e.yearId!==yearId||e.currency!==CURRENCY||!["post_charge","record_payment"].includes(e.type)||!Number.isSafeInteger(e.deltaMinor)||e.deltaMinor===0||Math.abs(e.deltaMinor)>MAX_AMOUNT||!account.exists)deny("failed-precondition","This entry cannot be reversed.");
-    delta=-e.deltaMinor;description="Reversal: "+args.reason;extra={reversesEntryId:args.entryId};claimRef=accountRef.collection("claims").doc(key("reversal",args.entryId));
+    approvalRef=ref("finance_reversal_requests/"+args.approvalId);
+    const approval=await tx.get(approvalRef);
+    if(!scoped(approval,schoolId)||approval.data().accountId!==accountId||approval.data().personId!==personId||approval.data().yearId!==yearId)deny("not-found","Reversal request not found.");
+    const a=approval.data();if(a.status!=="pending")deny("failed-precondition","This request has already been decided.");
+    if(a.requestedByUid===ctx.uid||a.originalActorUid===ctx.uid)deny("permission-denied","An independent reviewer must approve this reversal.");
+    const originalId=operation(a.entryId),originalRef=accountRef.collection("entries").doc(originalId),pendingRef=accountRef.collection("claims").doc(key("reversal_request",originalId));
+    const [original,pending]=await Promise.all([tx.get(originalRef),tx.get(pendingRef)]);
+    if(!original.exists||!pending.exists||pending.data().schoolId!==schoolId||pending.data().accountId!==accountId||pending.data().entryId!==originalId||pending.data().approvalId!==args.approvalId)deny("data-loss","Reversal request evidence is inconsistent.");
+    const e=verifyEntry(original,schoolId,accountId,personId,yearId);
+    if(!account.exists||!["post_charge","record_payment"].includes(e.type)||e.actorUid!==a.originalActorUid||e.sequence!==a.originalSequence||e.amountMinor!==a.amountMinor||e.type!==a.originalType)deny("data-loss","Original transaction no longer matches the request.");
+    delta=-e.deltaMinor;description="Reversal: "+str(a.reason,"Reversal reason",300);extra={reversesEntryId:originalId,approvalId:args.approvalId,requestedByUid:a.requestedByUid};claimRef=accountRef.collection("claims").doc(key("reversal",originalId));
    }
    if((await tx.get(claimRef)).exists)deny("already-exists","This fee, payment reference or reversal was already recorded. Review the existing statement.");
    const balanceMinor=nextBalance(state.balanceMinor,delta),revision=state.revision+1;
@@ -118,6 +166,7 @@ function createSchoolFinanceService({db}){
    const now=FieldValue.serverTimestamp();
    tx.create(entryRef,{schoolId,accountId,personId,yearId,currency:CURRENCY,sequence:revision,type,description,amountMinor:Math.abs(delta),deltaMinor:delta,balanceMinor,fingerprint,...extra,actorUid:ctx.uid,createdAt:now});
    tx.create(claimRef,{schoolId,accountId,personId,yearId,entryId:requestId,type,createdAt:now});
+   if(approvalRef)tx.update(approvalRef,{status:"approved",reviewedByUid:ctx.uid,reviewedAt:now,reversalEntryId:requestId,approvedRevision:revision});
    tx.set(accountRef,{schoolId,personId,yearId,currency:CURRENCY,balanceMinor,revision,updatedAt:now},{merge:true});
    return {schoolId,personId,yearId,entryId:requestId,balanceMinor,revision,replayed:false};
   });
