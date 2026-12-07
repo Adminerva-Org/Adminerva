@@ -12,6 +12,7 @@ let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,ro
 function say(message){status.textContent=message;}
 function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
+function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
 function controls(){
   if(el("public-editorial"))el("public-editorial").hidden=!canManage;
   el("fields").disabled=busy;
@@ -23,7 +24,7 @@ function controls(){
 }
 function guardDiscard(){return !dirty||window.confirm("Discard the unsaved announcement?");}
 async function scoped(action,details={}){
-  if(platform){const uid=auth.currentUser?.uid;if(!uid||uid!==owner)throw Error("Account changed.");const result=await api({action,...details});if(auth.currentUser?.uid!==uid||owner!==uid)throw Error("Account changed.");return result.data;}
+  if(platform){if(!["list","get"].includes(action)&&!platformManagementContext())throw Error("Switch to System Administration to manage platform announcements.");const uid=auth.currentUser?.uid;if(!uid||uid!==owner)throw Error("Account changed.");const result=await api({action,...details});if(auth.currentUser?.uid!==uid||owner!==uid)throw Error("Account changed.");return result.data;}
   const lease=picker.scope.lease();
   const result=await api({action,schoolId:lease.schoolId,...details});
   picker.scope.assertLease(lease);
@@ -67,7 +68,7 @@ async function load({more=false}={}){
     }
     if(run!==epoch)return;
     clockOffset=Number.isFinite(result.serverNow)?result.serverNow-Date.now():0;
-    canManage=result.canManage===true&&(!platform||!document.getElementById("adminerva-nav")?.dataset.platformViewSchool);
+    canManage=result.canManage===true&&(!platform||platformManagementContext());
     const next=Array.isArray(result.items)?result.items:[];
     rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
     cursor=result.nextCursor||null;workspace.hidden=false;render();if(deepLink)document.getElementById("notice-"+requestedNotice)?.scrollIntoView({block:"nearest"});say(rows.length?"Announcements loaded.":"You're up to date.");return true;
@@ -131,6 +132,7 @@ if(!platform)picker=createTenantSchoolPicker({host:el("picker"),status,
     el("school").textContent=current.name;workspace.hidden=false;void load();
   }
 });
+if(platform)document.addEventListener("adminerva:role-ready",()=>{if(owner&&auth.currentUser?.uid===owner&&!busy&&mode==="list")void load();});
 onAuthStateChanged(auth,user=>{
   if(owner===user?.uid)return;owner=user?.uid||null;clear();picker?.signOut();
   if(platform){if(user?.emailVerified){el("school").textContent="Across Adminerva institutions";void load();}else say("Sign in with a verified account to view platform announcements.");}

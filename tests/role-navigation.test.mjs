@@ -177,3 +177,13 @@ test("school announcements use the same workspace for verified school roles",()=
  assert.ok(!nav("student-home.html","","",{isStudent:true}).workspaces.some(w=>w.id==="communications"));
  assert.ok(!nav("owner-schools.html","","",{isPlatformOwner:true}).workspaces.some(w=>w.id==="communications"));
 });
+
+test("platform announcements are distinct from institutional publishing navigation",()=>{
+ const system=nav("platform-announcements.html","","",{isPlatformOwner:true});
+ assert.equal(system.currentPage,"Platform Announcements");
+ assert.ok(system.workspaces.some(w=>w.id==="platform-communications"));
+ assert.ok(!system.workspaces.some(w=>w.id==="communications"));
+ const teacherView=nav("platform-announcements.html","","",teacher);
+ assert.equal(teacherView.currentPage,"Platform Announcements");
+ assert.ok(!teacherView.workspaces.some(w=>w.id==="platform-communications"));
+});
