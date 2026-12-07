@@ -1411,19 +1411,71 @@ async function reviewApplication(item,nextStatus){
   finally{setSaving(false);}
 }
 let reportData=null,reportRun=0;
+let historicalRosterRun=0,historicalRosterCursor=null,historicalRosterBusy=false,historicalRosterScope=null;
+function clearHistoricalRoster(){
+  ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;
+  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";
+  get("en-historical-roster-more").hidden=true;get("en-historical-roster-load").disabled=false;
+}
+function refreshHistoricalRosterSections(){
+  clearHistoricalRoster();
+  const term=(catalog.terms||[]).find(row=>row.id===get("en-report-term").value);
+  options(get("en-historical-roster-section"),term?(catalog.sections||[]).filter(row=>row.programId===term.programId):[],"Choose section");
+}
+function rosterReviewLabel(state){
+  return {eligible:"Verified enrolled on date",not_enrolled_on_date:"Verified not enrolled on date",review_required:"Official date review required",unavailable:"Verification unavailable"}[state]||"Verification unavailable";
+}
+async function loadHistoricalRoster(more=false){
+  if(saving||historicalRosterBusy)return;
+  const scope={yearId:get("en-report-year").value,termId:get("en-report-term").value,
+    sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};
+  if(!scope.yearId||!scope.termId||!scope.sectionId||!scope.date){get("en-historical-roster-status").textContent="Choose a year, period, section and date.";return;}
+  if(more&&(!historicalRosterCursor||JSON.stringify(scope)!==historicalRosterScope))return;
+  if(!more)clearHistoricalRoster();
+  const run=++historicalRosterRun,host=get("en-historical-roster-results"),notice=get("en-historical-roster-status"),
+    schoolId=picker.scope.current?.schoolId;
+  historicalRosterBusy=true;get("en-historical-roster-load").disabled=true;get("en-historical-roster-more").disabled=true;
+  notice.textContent="Reviewing recorded candidates and official date evidence…";
+  try{
+    const result=await perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null});
+    if(run!==historicalRosterRun)return;
+    if(result.schoolId!==schoolId||Object.keys(scope).some(key=>result[key]!==scope[key])||result.officialRosterVerified!==false)
+      throw Error("Historical roster review scope could not be verified.");
+    if(!more)host.replaceChildren();
+    for(const item of result.items||[]){
+      const row=document.createElement("article");row.className="en-row";
+      const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
+      name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");meta.className="en-muted";meta.textContent=rosterReviewLabel(item.state);info.append(name,meta);
+      const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Placement history";
+      link.href="school-enrollment.html?"+new URLSearchParams({schoolId,personId:item.personId,registrationId:item.registrationId,intent:"history"});
+      row.append(info,link);host.append(row);
+    }
+    if(result.invalidRecords){const warning=document.createElement("p");warning.className="en-notice";warning.textContent=result.invalidRecords+" invalid registration candidate(s) in this page; school data review required.";host.append(warning);}
+    historicalRosterCursor=result.nextCursor||null;historicalRosterScope=JSON.stringify(scope);
+    get("en-historical-roster-more").hidden=!historicalRosterCursor;
+    notice.textContent=(historicalRosterCursor?"More candidate records are available.":"Candidate scan reached the last page.")+" Results are not an official roster, attendance denominator or proof that all learners are recorded.";
+    if(!result.items?.length&&!result.invalidRecords){const empty=document.createElement("p");empty.className="en-muted";empty.textContent="No canonical registration candidates in this page.";host.append(empty);}
+  }catch(error){if(run===historicalRosterRun)notice.textContent=error?.message||"Historical candidate review unavailable.";}
+  finally{if(run===historicalRosterRun){historicalRosterBusy=false;get("en-historical-roster-load").disabled=false;get("en-historical-roster-more").disabled=false;}}
+}
+get("en-historical-roster-load").addEventListener("click",()=>void loadHistoricalRoster());
+get("en-historical-roster-more").addEventListener("click",()=>void loadHistoricalRoster(true));
+get("en-historical-roster-section").addEventListener("change",clearHistoricalRoster);
+get("en-historical-roster-date").addEventListener("change",clearHistoricalRoster);
+
 function clearReport(){
   ++reportRun;reportData=null;get("en-report-results").replaceChildren();get("en-report-headcount").replaceChildren();get("en-report-headcount").hidden=true;get("en-report-export").disabled=true;get("en-report-status").textContent="";
 }
 function refreshReportTerms(){
   const yearId=get("en-report-year").value,term=get("en-report-term");term.replaceChildren(new Option("All periods",""));
   for(const row of (catalog.terms||[]).filter(row=>row.yearId===yearId))term.append(new Option(row.name||row.id,row.id));
-  term.value="";clearReport();
+  term.value="";clearReport();refreshHistoricalRosterSections();
 }
 function refreshReportYears(){
   options(get("en-report-year"),catalog.years||[],"Choose academic year");refreshReportTerms();
 }
 get("en-report-year").addEventListener("change",refreshReportTerms);
-get("en-report-term").addEventListener("change",clearReport);
+get("en-report-term").addEventListener("change",()=>{clearReport();refreshHistoricalRosterSections();});
 const reportGroups=[["applications","Admissions · academic year"],["registrations","Registration records · selected period"],["documentRequests","Document requests · all years"]];
 function reportLabel(value){return value.replaceAll("_"," ");}
 function renderReport(data){
@@ -1739,7 +1791,7 @@ picker=createTenantSchoolPicker({
     if(correctionReview&&!confirm("Discard the open correction?"))throw new Error("Finish the correction before switching schools.");
     if(correctionReview)closeCorrection();
     if(documentReview)closeDocuments();
-    if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();
+    if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();clearHistoricalRoster();get("en-historical-roster-section").replaceChildren();get("en-historical-roster-date").value="";
     if(get("en-template-dialog").open&&!confirm("Discard the open template editor?"))throw new Error("Finish the template edit before switching schools.");
     closeTemplateEditor();get("en-template-open").hidden=true;closeClearance();closeClearancePolicy();get("en-clearance-policy-open").hidden=true;
     ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
@@ -1770,7 +1822,7 @@ picker=createTenantSchoolPicker({
         :"Compatibility enrollment: contact your School Administrator for placement.";
       return;
     }
-    get("en-template-open").hidden=!current.roles.includes("school_admin")||current.platformOverride===true;get("en-clearance-policy-open").hidden=get("en-template-open").hidden;
+    get("en-template-open").hidden=!current.roles.includes("school_admin")||current.platformOverride===true;get("en-clearance-policy-open").hidden=get("en-template-open").hidden;get("en-historical-roster-review").hidden=current.platformOverride===true;
     get("en-find-existing").href="school-student-records.html?schoolId="+encodeURIComponent(current.schoolId);
     showEnrollmentView(activeEnrollmentView);
     renderActivation(current.schoolId);workspace.hidden=false;
