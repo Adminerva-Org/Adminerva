@@ -5,6 +5,7 @@ const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {checkId,rowKey}=require("./school-academics.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
+const {SCHOOL_ID:legacySchoolId,activeLegacyStudent,validLegacyStudentId}=require("./legacy-student-identity.js");
 function deny(code,message,diagnosticReason){const error=new TenantAccessError(code,message);if(diagnosticReason)error.diagnosticReason=diagnosticReason;throw error;}
 function safeTitle(value){
  if(typeof value!=="string"||!value.trim()||value.trim().length>120)
@@ -155,11 +156,50 @@ function createSchoolStudioProjectService({db}){
    return rows;
   }
 
-  async function authorizeAssessmentProject(tx,artifacts,{closingEpoch=0}={}){
+  // Existing compatibility projects can predate the split between the school
+  // project store and the historical assessment store. Never create a second
+  // assessment, change a binding, or use this bridge for a practical exam.
+  function historicalBinding(binding,taskId){
+   return binding?.provisionedBy==="assessment-launch"&&
+    (binding.taskId||binding.assessmentId)===taskId&&
+    (!binding.taskId||binding.taskId===taskId)&&(!binding.assessmentId||binding.assessmentId===taskId)&&
+    (!binding.assessmentOrigin||binding.assessmentOrigin==="legacy")&&
+    !binding.offeringId&&Number(binding.sessionEpoch||0)===0;
+  }
+  async function authorizeHistoricalProject(read,binding,taskId){
+   if(ctx.schoolId!==legacySchoolId||ctx.compatibilityMode!=="legacy_allowed"||!historicalBinding(binding,taskId))
+    return false;
+   const [school,task,access]=await Promise.all([read(schoolRef),
+     read(db.doc("assessments/"+taskId)),read(db.doc("student_access/"+ctx.uid))]);
+   const data=task.data(),projection=access.data();
+   if(!school.exists||school.data().compatibilityMode==="v4_only"||
+      !["active","pilot"].includes(school.data().state)||
+      !task.exists||data.schemaVersion!==3||data.submissionSource!=="studio"||
+      data.published===false||data.practicalExam===true||data.manualOpenRequired===true||
+      (data.schoolId&&data.schoolId!==ctx.schoolId)||
+      ["archived","cancelled"].includes(data.lifecycle)||
+      !Array.isArray(data.sectionIds)||!Array.isArray(data.deployments)||
+      !access.exists||projection.ownerUid!==ctx.uid||
+      (projection.schoolId&&projection.schoolId!==ctx.schoolId)||
+      !Array.isArray(projection.studentIds))return false;
+   const ids=[...new Set(projection.studentIds.filter(validLegacyStudentId))];
+   if(ids.length>50)return false;
+   const students=await Promise.all(ids.map(id=>read(db.doc("students/"+id))));
+   return students.some(student=>{
+    const profile=student.data();
+    return student.exists&&activeLegacyStudent(profile)&&
+      (!profile.schoolId||profile.schoolId===ctx.schoolId)&&
+      data.sectionIds.includes(profile.section)&&data.deployments.some(row=>row.section===profile.section);
+   });
+  }
+  async function authorizeAssessmentProject(tx,artifacts,{closingEpoch=0,existingBinding=null}={}){
    const binding=artifacts?.assessment;
    if(binding?.provisionedBy!=="assessment-launch")return {finalSave:false};
    const taskId=checkId(binding.taskId||binding.assessmentId,"Assessment task",128);
    const task=await tx.get(db.doc(prefix+"assessments/"+taskId));
+   if(!task.exists&&!closingEpoch&&historicalBinding(existingBinding,taskId)&&
+      await authorizeHistoricalProject(ref=>tx.get(ref),binding,taskId))
+    return {finalSave:false,taskId,historical:true};
    if(!task.exists||task.data().schoolId!==ctx.schoolId||
       task.data().submissionSource!=="studio")
     deny("failed-precondition","This Studio assessment is no longer available.","STUDIO_ASSESSMENT_UNAVAILABLE");
@@ -300,7 +340,7 @@ function createSchoolStudioProjectService({db}){
    await runObservedTransaction(async tx=>{
     const identity=await authorizeTransaction(tx),
       located=await findProject(identity,projectId,tx),ref=located.ref,current=located.doc;
-    const access=await authorizeAssessmentProject(tx,artifacts,{closingEpoch});
+    const access=await authorizeAssessmentProject(tx,artifacts,{closingEpoch,existingBinding:current.exists?current.data().artifacts?.assessment:null});
     if(current.exists){
      const oldBinding=current.data().artifacts?.assessment,
        newBinding=artifacts.assessment;
@@ -394,12 +434,14 @@ function createSchoolStudioProjectService({db}){
     deny("not-found","Project is unavailable.");
    const data=doc.data();
    const binding=data.artifacts?.assessment;
+   let historicalAssessmentVerified=false;
    if(binding?.provisionedBy==="assessment-launch"){
     const taskId=checkId(binding.taskId||binding.assessmentId,"Assessment task",128);
     const task=await db.doc(prefix+"assessments/"+taskId).get();
-    if(!task.exists||task.data().schoolId!==ctx.schoolId)
+    if(!task.exists)historicalAssessmentVerified=await authorizeHistoricalProject(ref=>ref.get(),binding,taskId);
+    if(!historicalAssessmentVerified&&(!task.exists||task.data().schoolId!==ctx.schoolId))
       deny("failed-precondition","The assessment assigned to this school project is unavailable.","STUDIO_ASSESSMENT_UNAVAILABLE");
-    if(task.data().manualOpenRequired===true){
+    if(!historicalAssessmentVerified&&task.data().manualOpenRequired===true){
       if(task.data().manualAccessState!=="open"||task.data().published!==true||
          (task.data().lifecycle||"active")!=="active")
        deny("failed-precondition","Your teacher has not opened this section's Studio exam.","STUDIO_EXAM_CLOSED");
@@ -422,6 +464,7 @@ function createSchoolStudioProjectService({db}){
    if(data.status==="archived")deny("failed-precondition","This school project is archived. Restore it before opening.","STUDIO_PROJECT_ARCHIVED");
    return {projectId,title:data.title,language:data.language,status:data.status||"active",
     revision:data.revision,files:data.files,artifacts:data.artifacts||{},contentDigest:data.contentDigest,
+    ...(historicalAssessmentVerified?{historicalAssessmentVerified:true}:{}),
     sourceDigest:data.sourceDigest||digestSource(data.files||[],data.language),
     createdAt:data.createdAt?.toMillis?.()||null,updatedAt:data.updatedAt?.toMillis?.()||null};
   }
