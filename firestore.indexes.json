@@ -6,6 +6,15 @@
       "fields": [
         {"fieldPath": "status", "order": "ASCENDING"},
         {"fieldPath": "audience", "order": "ASCENDING"},
+        {"fieldPath": "tickerUntil", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "school_announcements",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "status", "order": "ASCENDING"},
+        {"fieldPath": "audience", "order": "ASCENDING"},
         {"fieldPath": "publishedAt", "order": "DESCENDING"}
       ]
     },

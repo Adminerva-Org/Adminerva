@@ -51,3 +51,16 @@ test("audience and content validation",()=>{
  assert.throws(()=>content({...fields,body:" "}),/Message/);
  assert.throws(()=>content({...fields,title:"x".repeat(161)}),/Title/);
 });
+
+test("deadline visibility is enforced by server; persistent notices and ticker end are independent",async()=>{
+ const now=123456;
+ assert.equal(canRead({status:"published",audience:"all",expiresAt:now},["student"],now),false);
+ assert.equal(canRead({status:"published",audience:"all",expiresAt:null,tickerUntil:now},["student"],now),true);
+ assert.throws(()=>content({...fields,expiresAt:now,tickerUntil:now+1}),/cannot be after/);
+ const {api,rows}=fixture();
+ await assert.rejects(api(req("admin","create",{...fields,publish:true,expiresAt:1})),/future/);
+ await api(req("admin","create",{...fields,publish:true,expiresAt:Date.now()+3600000}));
+ rows.get(path).expiresAt=1;
+ await assert.rejects(api(req("student","get",{announcementId:id})),/not found/);
+ assert.equal(rows.get(path+"/revisions/1").status,"published");
+});

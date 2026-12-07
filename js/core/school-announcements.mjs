@@ -6,7 +6,7 @@ const el=id=>document.getElementById("sa-"+id);
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAnnouncements");
 const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
 const labels={all:"All school members",student:"Students",teacher:"Teachers",registrar:"Registrar personnel",school_admin:"School administrators"};
-let picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null;
+let picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
 function say(message){status.textContent=message;}
 function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
@@ -29,14 +29,16 @@ async function scoped(action,details={}){
 function make(tag,content,className){const node=document.createElement(tag);node.textContent=content;if(className)node.className=className;return node;}
 function button(label,handler){const b=make("button",label,"sa-btn");b.type="button";b.onclick=handler;return b;}
 function render(){
+  const now=Date.now()+clockOffset;
+  const visible=rows.filter(row=>mode==="manage"||row.expiresAt==null||row.expiresAt>now);
   list.replaceChildren();
-  if(!rows.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":"No school announcements for your role yet.","sa-muted"));return;}
-  for(const row of rows){
+  if(!visible.length){list.append(make("p",mode==="manage"?"No announcements yet. Create one when needed.":cursor?"No active notices on this page. Load more to check earlier notices.":"No school announcements for your role yet.","sa-muted"));return;}
+  for(const row of visible){
     const card=document.createElement("article");card.className="sa-card";
     const heading=make("h2",row.title);
     const time=row.publishedAt||row.updatedAt;
     const date=time?new Date(time).toLocaleString():"";
-    card.append(heading,make("p",[labels[row.audience]||"School",mode==="manage"?row.status:"",date].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
+    card.append(heading,make("p",[labels[row.audience]||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
     if(mode==="manage"&&row.status!=="archived"){
       const actions=document.createElement("div");actions.className="sa-actions";
       if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
@@ -52,6 +54,7 @@ async function load({more=false}={}){
   try{
     const result=await scoped(mode,more?{cursor}:{});
     if(run!==epoch)return;
+    clockOffset=Number.isFinite(result.serverNow)?result.serverNow-Date.now():0;
     canManage=result.canManage===true;
     const next=Array.isArray(result.items)?result.items:[];
     rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
@@ -63,10 +66,17 @@ async function load({more=false}={}){
     say(error?.message||"Announcements could not be loaded. Refresh to retry.");
   }finally{if(run===epoch){busy=false;controls();}}
 }
+function localDate(value){
+  if(!value)return "";
+  const d=new Date(value),local=new Date(d.getTime()-d.getTimezoneOffset()*60000);
+  return local.toISOString().slice(0,16);
+}
 function openForm(row=null){
   if(!canManage||busy||!guardDiscard())return;
   clearForm();editing=row;createId=row?null:crypto.randomUUID();
   form.elements.title.value=row?.title||"";form.elements.body.value=row?.body||"";form.elements.audience.value=row?.audience||"all";
+  form.elements.expiresAt.value=localDate(row?.expiresAt);
+  form.elements.tickerUntil.value=localDate(row?.tickerUntil);
   el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
 }
 async function mutate(action,payload,success){
@@ -91,6 +101,7 @@ form.addEventListener("submit",event=>{
   event.preventDefault();if(busy||!form.reportValidity())return;
   const publish=event.submitter?.value==="publish";
   const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audience:form.elements.audience.value};
+  for(const key of ["expiresAt","tickerUntil"])payload[key]=form.elements[key].value?new Date(form.elements[key].value).getTime():null;
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
   void mutate(editing?(publish?"publish":"update"):"create",payload,publish?"Announcement published in the school workspace.":"Draft saved.");
 });
@@ -112,4 +123,5 @@ onAuthStateChanged(auth,user=>{
   if(owner===user?.uid)return;owner=user?.uid||null;clear();picker.signOut();
   if(user)void picker.load().catch(error=>say(error.message));else say("Sign in to view school announcements.");
 });
+setInterval(()=>{if(mode==="list"&&rows.some(row=>row.expiresAt!=null&&row.expiresAt<=Date.now()+clockOffset)){rows=rows.filter(row=>row.expiresAt==null||row.expiresAt>Date.now()+clockOffset);render();}},1000);
 window.addEventListener("pageshow",event=>{if(event.persisted){clear();picker.signOut();if(auth.currentUser)void picker.load().catch(error=>say(error.message));}});
