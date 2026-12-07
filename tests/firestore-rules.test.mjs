@@ -1205,3 +1205,16 @@ test("platform announcement root, notices and revisions cannot be accessed throu
    await assertFails(getDoc(doc(db,...parts,"revisions","1")));
  }
 });
+
+test("staff appointments and their revisions are callable-only",async()=>{
+ const parts=["schools","test-school","staff_appointments","staff-person"];
+ await env.withSecurityRulesDisabled(async context=>{
+   await setDoc(doc(context.firestore(),...parts),{schoolId:"test-school",personId:"staff-person",status:"active",managementLevel:"middle"});
+   await setDoc(doc(context.firestore(),...parts,"revisions","1"),{revision:1});
+ });
+ for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)]){
+   await assertFails(getDoc(doc(db,...parts)));
+   await assertFails(updateDoc(doc(db,...parts),{managementLevel:"executive"}));
+   await assertFails(getDoc(doc(db,...parts,"revisions","1")));
+ }
+});

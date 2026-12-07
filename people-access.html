@@ -194,6 +194,20 @@
             <a id="pa-person-detail-records-action" class="pa-action" href="school-student-records.html" style="display:none;align-items:center;text-decoration:none;background:#1d4ed8">Student Records / 201 File</a>
           </div>
           <p id="pa-person-detail-account-readiness" class="pa-muted" role="status" style="margin-top:.75rem">Account readiness unavailable.</p>
+          <section id="pa-staff-appointment-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Staff appointment</h3>
+            <p class="pa-muted">Official personnel classification and management designation. This controls announcement audiences; it does not grant administrative or departmental access.</p>
+            <form id="pa-staff-appointment-form" style="display:grid;gap:.65rem;margin-top:.7rem">
+              <label>Personnel classification<select name="classification" class="pa-field" required><option value="">Choose classification</option><option value="faculty">Faculty</option><option value="non_teaching">Non-Teaching Personnel</option><option value="both">Faculty and Non-Teaching</option></select></label>
+              <label>Management level<select name="managementLevel" class="pa-field"><option value="none">Not management</option><option value="middle">Middle Management</option><option value="executive">Executive Management</option></select></label>
+              <label>Official position title<input name="positionTitle" class="pa-field" maxlength="140" placeholder="e.g. Subject Area Coordinator"></label>
+              <div style="display:flex;flex-wrap:wrap;gap:.5rem">
+                <button type="submit" class="pa-action">Save appointment</button>
+                <button type="button" id="pa-staff-appointment-end" class="pa-action" style="background:#9a3412" hidden>End appointment</button>
+              </div>
+              <p id="pa-staff-appointment-status" class="pa-muted" role="status"></p>
+            </form>
+          </section>
           <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Student account recovery</h3>
             <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
@@ -496,7 +510,7 @@
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=ceb10af702f2"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261207-staff-appointment"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
 </body>
 </html>

@@ -23,7 +23,7 @@ jobs:
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
       - name: Test school announcement authorization and lifecycle
-        run: node --test tests/school-announcements.test.mjs
+        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs

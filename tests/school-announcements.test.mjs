@@ -96,3 +96,21 @@ test("multiple verified audiences receive a single canonical announcement, not s
  assert.throws(()=>content({...fields,audiences:[]}),/supported audience/);
  assert.deepEqual(content({...fields,audiences:["all","teacher"]}).audiences,["all"]);
 });
+
+test("personnel audiences derive from linked active staff appointments, never a Registrar title or role",async()=>{
+ const {api,rows}=fixture();
+ const p="staff-person",membership=root+"memberships/teacher",person=root+"people/"+p,appointment=root+"staff_appointments/"+p;
+ rows.get(membership).personId=p;
+ rows.set(person,{schoolId:school,kind:"staff",status:"active",authUid:"teacher"});
+ const target={...fields,audiences:["non_teaching","middle_management"],publish:true};
+ await api(req("admin","create",target));
+ await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+ rows.set(appointment,{schoolId:school,personId:p,status:"active",classification:"non_teaching",managementLevel:"middle",revision:1});
+ assert.equal((await api(req("teacher","get",{announcementId:id}))).item.title,fields.title);
+ rows.get(appointment).status="ended";
+ await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+ rows.get(appointment).status="active";rows.get(person).authUid="different-user";
+ await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+ rows.get(person).authUid="teacher";rows.get(appointment).schoolId="other-school";
+ await assert.rejects(api(req("teacher","get",{announcementId:id})),/not found/);
+});
