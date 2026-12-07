@@ -109,6 +109,7 @@ workspaceOnReady(async()=>{
   }
   if(savedPlanId){
     try{
+      if((await planningStore()).mode!=="legacy")throw Error("Open the school lesson library for this school.");
       if(savedPlanId.includes("/")||savedPlanId.length>180)throw Error("This saved-plan link has an invalid record ID.");
       const uid=await requireStaffWorkspace(),snapshot=await getDoc(ownedDoc(db,"lesson_plans",savedPlanId));
       assertWorkspaceAccount(uid);
@@ -124,6 +125,7 @@ workspaceOnReady(async()=>{
   if(!legacyId&&parameters.get("saved")==="1"){await window.openLoadPlanModal();return;}
   if(!legacyId)return;
   try{
+    if((await planningStore()).mode!=="legacy")throw Error("Older personal lessons require the compatible personal workspace.");
     if(legacyId.includes("/")||legacyId.length>1500)throw Error("This older-lesson link has an invalid record ID. Open Saved Lesson Plans instead.");
     const uid=await requireStaffWorkspace();
     if(originalTeacherSignedIn(uid)){
@@ -402,6 +404,7 @@ async function saveLessonPlanSnapshot(){
 }
 
 let savedPlanSerial=0,ownersLoadedFor=null,lessonHistorySequence=0;
+window.invalidatePlannerLibrary=()=>{++savedPlanSerial;++lessonHistorySequence;window.closeLoadPlanModal?.();document.getElementById("savedPlansListContainer")?.replaceChildren();document.getElementById("lessonHistoryModal")?.classList.add("hidden");};
 let ownRecoveryAttemptedFor=null,ownRecoveryPromise=null;
 const ALL_SCHOOL_YEARS="__all__",UNKNOWN_SCHOOL_YEAR="School year not recorded";
 const originalTeacherSignedIn=uid=>auth.currentUser?.uid===uid&&auth.currentUser.emailVerified===true&&auth.currentUser.email?.toLowerCase()===TEACHER_EMAIL;
