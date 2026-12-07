@@ -896,6 +896,11 @@ export function createProjectStudio({
       if(document.visibilityState==="hidden")checkpointLifecycle();
       else if(document.visibilityState==="visible")retryLifecycleSaves();
     });
+    // Native owners may report suspension without browser visibility events.
+    // Reuse the existing scoped checkpoint and retry paths.
+    const mobileLifecycle=()=>!guest&&["android","ios"].includes(window.adminervaClient?.kind)&&window.adminervaClient?.protocol===1;
+    window.addEventListener("adminerva-native-workspace-background",()=>{if(mobileLifecycle())checkpointLifecycle();});
+    window.addEventListener("adminerva-native-workspace-foreground",()=>{if(mobileLifecycle())retryLifecycleSaves();});
     window.addEventListener("pagehide",checkpointLifecycle);
     window.addEventListener("pageshow",event=>{if(event.persisted)retryLifecycleSaves();});
     window.addEventListener("adminerva:before-signout",event=>{

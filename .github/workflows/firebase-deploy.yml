@@ -61,6 +61,8 @@ jobs:
               scope=teaching_navigation
             elif [[ "$changes" == "functions/school-academics.js" ]]; then
               scope=school_academics
+            elif [[ "$changes" == "$(printf '%s\n' firestore.indexes.json functions/people-directory.js functions/public-school-enrollment.js functions/school-admission-documents.js functions/school-enrollment.js functions/school-external-academic-records.js functions/school-record-credentials.js functions/school-student-records.js)" ]]; then
+              scope=registrar_sis
             elif [[ "$changes" == "functions/school-enrollment.js" ]]; then
               scope=school_enrollment
             elif [[ "$changes" == "functions/school-roster-activation.js" ]]; then
@@ -149,6 +151,9 @@ jobs:
       - name: Deploy student readiness consumers only
         if: steps.deploy_scope.outputs.scope == 'student_account_readiness'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:peopleDirectory,functions:schoolEnrollment --non-interactive
+      - name: Deploy Registrar indexes and callable consumers
+        if: steps.deploy_scope.outputs.scope == 'registrar_sis'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:indexes,functions:peopleDirectory,functions:acceptSchoolInvitation,functions:publicSchoolEnrollment,functions:schoolEnrollment,functions:schoolStudentRecords --non-interactive
       - name: Deploy canonical enrollment only
         if: steps.deploy_scope.outputs.scope == 'school_enrollment'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolEnrollment --non-interactive

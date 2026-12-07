@@ -325,3 +325,21 @@ test("native lifecycle emits only recovery outcomes and uses staged application 
  assert.match(read("PilotHostPlugin.swift"),/data: \["reason": reason\]/);
  for(const source of [android,ios])assert.doesNotMatch(source,/clearAllData|deleteAllData/);
 });
+
+test("mobile background lifecycle preserves the workspace and only sends bounded hints",()=>{
+ const read=name=>readFileSync(new URL("../apps/mobile/pilot/"+name,import.meta.url),"utf8");
+ const plugin=read("PilotHostPlugin.java"),android=read("SchoolSessionOwner.java"),ios=read("SchoolSessionOwner.swift");
+ assert.match(plugin,/handleOnPause\(\)[\s\S]{0,240}schoolSession.setForeground\(false\)/);
+ assert.match(plugin,/handleOnResume\(\)[\s\S]{0,240}schoolSession.setForeground\(true\)/);
+ const lifecycle=android.slice(android.indexOf("void setForeground("),android.indexOf("void redeem("));
+ assert.match(lifecycle,/view.setVisibility\(View.INVISIBLE\)/);
+ assert.match(lifecycle,/grant.isConfirmed\(\) && grant.allowsWorkspace\(view.getUrl\(\)\)/);
+ assert.match(android,/if \(foreground\) view.setVisibility\(View.VISIBLE\)/);
+ assert.match(ios,/privateView\?\.accessibilityElementsHidden = true/);
+ assert.match(ios,/gate.confirmed, !gate.closed, gate.allowsWorkspace\(address\)/);
+ const iosLifecycle=ios.slice(ios.indexOf("private func concealForBackground"),ios.indexOf("private func resolve"));
+ for(const source of [lifecycle,iosLifecycle]){
+  assert.match(source,/adminerva-native-workspace-background/);assert.match(source,/adminerva-native-workspace-foreground/);
+  assert.doesNotMatch(source,/loadUrl\(|reload\(|\.load\(|destroy\(|clearAllData|deleteAllData/);
+ }
+});

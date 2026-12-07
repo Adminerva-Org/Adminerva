@@ -400,7 +400,7 @@ test("Studio lifecycle checkpoints persist locally before background flushing an
    const setCloudStatus=()=>calls.push("backup-error");
    const console={warn(){}};
    ${source.slice(start,end)}
-   return {calls,handlers,auth,navigator,document,unbackedProjectIds,cloudRetryTimers,cloudRetryAttempts,setFail:value=>fail=value};
+   return {calls,handlers,auth,navigator,document,window,unbackedProjectIds,cloudRetryTimers,cloudRetryAttempts,setFail:value=>fail=value};
  `)();
  run.handlers.get("visibilitychange")();
  assert.deepEqual(run.calls,["design","device:current work","cloud"]);
@@ -417,4 +417,13 @@ test("Studio lifecycle checkpoints persist locally before background flushing an
  assert.equal(run.unbackedProjectIds.size,0);
  assert.equal(run.cloudRetryAttempts.size,0);
  run.calls.length=0;run.handlers.get("pageshow")({persisted:false});assert.deepEqual(run.calls,[]);
+ const background=run.handlers.get("adminerva-native-workspace-background"),foreground=run.handlers.get("adminerva-native-workspace-foreground");
+ background();foreground();assert.deepEqual(run.calls,[],"ordinary browser ignores native hints");
+ for(const kind of ["android","ios"]){
+  run.window.adminervaClient={kind,protocol:1};run.auth.currentUser={uid:"other"};
+  background();foreground();assert.deepEqual(run.calls,[],"stale UID cannot checkpoint or retry");
+  run.auth.currentUser={uid:"student-a"};background();assert.deepEqual(run.calls,["design","device:current work","cloud"]);
+  run.calls.length=0;foreground();assert.deepEqual(run.calls,["cloud"]);run.calls.length=0;
+ }
+ run.window.adminervaClient={kind:"android",protocol:2};background();foreground();assert.deepEqual(run.calls,[]);
 });

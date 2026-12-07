@@ -38,7 +38,7 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
             self?.concealForBackground()
         })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.cover?.removeFromSuperview(); self?.cover = nil
+            self?.restoreForeground()
         })
     }
     deinit {
@@ -52,7 +52,21 @@ private final class SchoolSessionOwner: NSObject, WKNavigationDelegate, WKUIDele
         let screen = UIView(frame: overlay.bounds)
         screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         screen.backgroundColor = UIColor(red: 16/255, green: 38/255, blue: 61/255, alpha: 1)
+        screen.accessibilityViewIsModal = true
         overlay.addSubview(screen); cover = screen
+        privateView?.accessibilityElementsHidden = true
+        if active, gate?.confirmed == true, gate?.closed == false {
+            privateView?.evaluateJavaScript("window.dispatchEvent(new Event('adminerva-native-workspace-background'))", completionHandler: nil)
+        }
+    }
+    private func restoreForeground() {
+        guard cover != nil else { return }
+        cover?.removeFromSuperview(); cover = nil
+        privateView?.accessibilityElementsHidden = false
+        if active, let web = privateView, let address = web.url, let gate,
+           gate.confirmed, !gate.closed, gate.allowsWorkspace(address) {
+            web.evaluateJavaScript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", completionHandler: nil)
+        }
     }
     private func resolve(_ call: CAPPluginCall, _ state: String, admitted: Bool = false) {
         if admitted { call.resolve(["state": state, "admitted": true]) }

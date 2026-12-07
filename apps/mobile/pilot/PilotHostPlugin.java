@@ -23,6 +23,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "AdminervaPilotHost")
 public class PilotHostPlugin extends Plugin {
     private SchoolSessionOwner schoolSession;
+    private boolean foreground = true;
     private AndroidPilotUpdate updater;
     private AndroidPilotUpdate updater() {
         if(updater==null)updater=new AndroidPilotUpdate(getActivity());
@@ -33,9 +34,13 @@ public class PilotHostPlugin extends Plugin {
     }
     @Override protected void handleOnResume(){
         super.handleOnResume();
+        foreground = true;
+        if (schoolSession != null) schoolSession.setForeground(true);
         PilotUpdateReceiver.resumed(getActivity());
     }
     @Override protected void handleOnPause(){
+        foreground = false;
+        if (schoolSession != null) schoolSession.setForeground(false);
         PilotUpdateReceiver.paused(getActivity());
         super.handleOnPause();
     }
@@ -74,7 +79,7 @@ public class PilotHostPlugin extends Plugin {
         });
     }
     private SchoolSessionOwner schoolSession() {
-        if (schoolSession == null) schoolSession = new SchoolSessionOwner(getActivity(), reason -> {
+        if (schoolSession == null) schoolSession = new SchoolSessionOwner(getActivity(), foreground, reason -> {
             JSObject event = new JSObject(); event.put("reason", reason);
             notifyListeners("privateSessionEnded", event);
         });

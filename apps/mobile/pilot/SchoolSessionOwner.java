@@ -44,10 +44,11 @@ final class SchoolSessionOwner {
     private MobileGrantBridge grant;
     private Dialog dialog;
     private boolean active, disposed, locked;
+    private boolean foreground;
     private Runnable deadline;
 
-    SchoolSessionOwner(Activity activity, java.util.function.Consumer<String> onEnded) {
-        this.activity = activity; this.onEnded = onEnded;
+    SchoolSessionOwner(Activity activity, boolean foreground, java.util.function.Consumer<String> onEnded) {
+        this.activity = activity; this.foreground = foreground; this.onEnded = onEnded;
     }
     static boolean supported() {
         return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
@@ -55,6 +56,21 @@ final class SchoolSessionOwner {
             && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
     boolean isBusy() { return locked || pending != null || view != null; }
+    // Best-effort lifecycle hints; never reload or confer school authority.
+    void setForeground(boolean visible) {
+        if (foreground == visible) return;
+        foreground = visible;
+        if (view == null) return;
+        if (!visible) {
+            if (active && grant != null && grant.isConfirmed()) {
+                view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-background'))", null);
+            }
+            view.setVisibility(View.INVISIBLE);
+        } else if (active && grant != null && grant.isConfirmed() && grant.allowsWorkspace(view.getUrl())) {
+            view.setVisibility(View.VISIBLE);
+            view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
+        }
+    }
     void redeem(PluginCall call) {
         if (disposed || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
             resolve(call, "unavailable", false); return;
@@ -156,7 +172,7 @@ final class SchoolSessionOwner {
                         FrameLayout content = (FrameLayout) view.getParent();
                         if (content != null && content.getChildCount() > 1) content.removeViewAt(1);
                     }
-                    view.setVisibility(View.VISIBLE);
+                    if (foreground) view.setVisibility(View.VISIBLE);
                     view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))",null);
                     PluginCall call = pending; pending = null;
                     if (call != null) resolve(call, "authorized", true);
