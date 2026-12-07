@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
-const {requireReviewRole,reviewId,validateSubmission,decisionPatch}=require("../functions/school-planning-review.js");
+const {requireReviewRole,reviewId,validateSubmission,validateLessonContext,decisionPatch}=require("../functions/school-planning-review.js");
 const ctx={schoolId:"school-a",uid:"teacher-a"};
 const school={state:"active"},member={schoolId:"school-a",status:"active",roles:["teacher"]};
 const lesson={schoolId:"school-a",ownerUid:"teacher-a",kind:"lesson",status:"active",revision:2};
@@ -41,4 +41,11 @@ test("decision is single-use, cannot be self-approved and requires revision feed
  assert.throws(()=>decisionPatch({...review,status:"approved"},admin,"changes_requested","x"),{code:"failed-precondition"});
  assert.throws(()=>decisionPatch(review,admin,"changes_requested"," "),{code:"invalid-argument"});
  assert.throws(()=>decisionPatch(review,admin,"published",""),{code:"invalid-argument"});
+});
+
+test("a submitted saved lesson must carry the exact verified class scope",()=>{
+ const content={schema:"adminerva-school-lesson-v1",plan:{school_id:ctx.schoolId,offering_id:"class-a",class_context:{schoolId:ctx.schoolId,offeringId:"class-a",subjectId:"math",yearId:"year",termId:"term",sectionId:"section"},sessions:[{session_name:"Session 1"}],weekly_overview:{}}};
+ assert.doesNotThrow(()=>validateLessonContext({...lesson,content},offering,ctx,"class-a"));
+ for(const patch of [{school_id:"other"},{offering_id:"wrong"},{class_context:null},{class_context:{...content.plan.class_context,termId:"wrong"}},{sessions:[]}])
+  assert.throws(()=>validateLessonContext({...lesson,content:{...content,plan:{...content.plan,...patch}}},offering,ctx,"class-a"),{code:"failed-precondition"});
 });
