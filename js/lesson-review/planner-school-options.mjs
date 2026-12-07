@@ -1,3 +1,4 @@
+import {setCoordinatorReviewScope,clearCoordinatorReviewScope} from "./coordinator-review.mjs?v=20261207-1";
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {resolveStaffRole} from "../core/staff-session.mjs?v=1.3.0";
@@ -147,12 +148,12 @@ workspaceOnReady(async()=>{
     host:field("plannerSchoolSwitcher"),status:null,
     onBeforeChange:async()=>{
       if(window.currentPlan?.length)throw Error("Finish this lesson and reopen the planner before switching schools.");
-      window.invalidatePlannerLibrary?.();
+      clearCoordinatorReviewScope();window.invalidatePlannerLibrary?.();
       ++serial;offerings=[];sectionRecords=[];pendingOfferingId="";
       window.currentPlannerOfferingId="";window.currentPlannerSchoolId="";window.currentPlannerClassContext=null;
       field("lpClassOffering").replaceChildren(new Option("Reusable preparation · no single class selected",""));
     },
-    onReady:()=>{void refresh();void refreshPlanningMode();}
+    onReady:scope=>{void refresh();void refreshPlanningMode();setCoordinatorReviewScope(scope);}
   });
   try{
     const state=await picker.load();
