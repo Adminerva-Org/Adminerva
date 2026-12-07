@@ -22,7 +22,10 @@ function current(){return offerings.find(item=>item.offeringId===select.value)||
 function syncOfferingUrl(offeringId){
   const url=new URL(location.href);
   if(offeringId)url.searchParams.set("offeringId",offeringId);else url.searchParams.delete("offeringId");
-  history.replaceState(null,"",url.pathname+(url.search?url.search:"")+url.hash);
+  if(url.href!==location.href){
+    history.replaceState(history.state,"",url.pathname+url.search+url.hash);
+    document.dispatchEvent(new Event("adminerva:navigation-context-changed"));
+  }
 }
 function say(message,error=false){el("teacherClassroomStatus").textContent=message;el("teacherClassroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");}
 function readComposer(){const data={};for(const name of fields){const field=el("teacherClassroom"+name);data[name.toLowerCase()]=name==="Pinned"?field.checked:field.value;}return data;}
