@@ -14,7 +14,7 @@ function fixture(){
  const query=(p,filters=[],order=null,count=Infinity,cursor=null)=>({
    path:p,query:true,doc:id=>doc(p+"/"+id),
    where:(key,op,value)=>query(p,[...filters,[key,op,value]],order,count,cursor),
-   orderBy:(key,direction)=>query(p,filters,[key,direction],count,cursor),
+   orderBy:(key,direction)=>query(p,filters,[...(order||[]),[key,direction]],count,cursor),
    limit:n=>query(p,filters,order,n,cursor),
    startAfter:after=>query(p,filters,order,count,after),
    read:()=>{
@@ -26,8 +26,8 @@ function fixture(){
        throw Error("Unsupported filter "+op);
      }));
      if(order)docs.sort((a,b)=>{
-       const av=valueOf(a.data()[order[0]]),bv=valueOf(b.data()[order[0]]);
-       return ((av>bv?1:av<bv?-1:0)*(order[1]==="desc"?-1:1))||a.id.localeCompare(b.id);
+       for(const [key,direction] of order){const av=valueOf(a.data()[key]),bv=valueOf(b.data()[key]);const result=(av>bv?1:av<bv?-1:0)*(direction==="desc"?-1:1);if(result)return result;}
+       return a.id.localeCompare(b.id);
      });
      if(cursor){const i=docs.findIndex(d=>d.id===cursor.id);if(i>=0)docs=docs.slice(i+1);}
      docs=docs.slice(0,count);return {docs,size:docs.length};
@@ -152,4 +152,19 @@ test("reader list and ticker deduplicate overlapping audiences and exclude expir
  assert.equal("body" in ticker.items[0],false);
  assert.equal("actorUid" in list.items[0],false);
  assert.equal((await api(req("admin","manage"))).items.length,3);
+});
+
+test("pins sort above ordinary notices; urgent ticker items take priority and changes preserve revisions",async()=>{
+ const {api,rows}=fixture(),next="b1234567-1234-4123-8123-123456789abc",future=Date.now()+3600000;
+ await api(req("admin","create",{...fields,publish:true,tickerUntil:future,priority:"normal",pinned:true}));
+ await api(req("admin","create",{...fields,announcementId:next,publish:true,tickerUntil:future,priority:"urgent"}));
+ assert.deepEqual((await api(req("student","list"))).items.map(x=>x.announcementId),[id,next]);
+ assert.deepEqual((await api(req("student","ticker"))).items.map(x=>x.announcementId),[next,id]);
+ await assert.rejects(api(req("student","set_pin",{announcementId:next,expectedRevision:1,pinned:true})),/Only a School Administrator/);
+ await api(req("admin","set_pin",{announcementId:id,expectedRevision:1,pinned:false}));
+ assert.equal(rows.get(path+"/revisions/1").pinned,true);
+ assert.equal(rows.get(path+"/revisions/2").pinned,false);
+ assert.equal(rows.get(path).body,fields.body);
+ await assert.rejects(api(req("admin","set_pin",{announcementId:id,expectedRevision:1,pinned:true})),/changed/);
+ assert.throws(()=>content({...fields,priority:"emergency"}),/valid priority/);
 });

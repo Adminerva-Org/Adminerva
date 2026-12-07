@@ -24,6 +24,10 @@
 .sa-main label{font-size:.9rem;font-weight:700;display:grid;gap:.35rem}
 .sa-main input,.sa-main textarea,.sa-main select{font:inherit;width:100%;min-height:44px;padding:.65rem;border:1px solid #bac8d9;border-radius:.6rem;background:white;color:#172b45}
 .sa-main textarea{min-height:140px;resize:vertical}
+.sa-main .sa-pin{display:flex;align-items:center;gap:.55rem;min-height:36px}
+.sa-main .sa-pin input{width:1.15rem;height:1.15rem;min-height:0;flex:none;accent-color:#1d4ed8}
+.sa-card[data-priority="important"]{border-left:4px solid #b45309}
+.sa-card[data-priority="urgent"]{border-left:4px solid #b91c1c}
 .sa-main .sa-audience{border:1px solid #bac8d9;border-radius:.6rem;padding:.65rem;gap:.25rem}
 .sa-audience legend{font-weight:750;padding:0 .25rem}
 .sa-main .sa-audience label{display:flex;align-items:center;gap:.55rem;min-height:36px}
@@ -62,6 +66,9 @@
         </fieldset>
         <label>Title<input name="title" required maxlength="160"></label>
         <label>Message<textarea name="body" required maxlength="6000"></textarea></label>
+        <label>Priority<select name="priority"><option value="normal">Normal</option><option value="important">Important</option><option value="urgent">Urgent</option></select></label>
+        <label class="sa-pin"><input type="checkbox" name="pinned"> Pin to bulletin board</label>
+        <p class="sa-muted">Priority controls ticker order and appearance. Pinning keeps this notice above ordinary notices until it is unpinned, archived or expires.</p>
         <label>Announcement deadline (optional, your device time)
           <input name="expiresAt" type="datetime-local">
         </label>
@@ -80,7 +87,7 @@
 <script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms3"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261207-comms3"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms4"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261207-comms4"></script>
 </body>
 </html>

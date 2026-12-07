@@ -6,6 +6,7 @@
       "fields": [
         {"fieldPath": "status", "order": "ASCENDING"},
         {"fieldPath": "audiences", "arrayConfig": "CONTAINS"},
+        {"fieldPath": "priority", "order": "ASCENDING"},
         {"fieldPath": "tickerUntil", "order": "ASCENDING"}
       ]
     },
@@ -15,6 +16,7 @@
       "fields": [
         {"fieldPath": "status", "order": "ASCENDING"},
         {"fieldPath": "audiences", "arrayConfig": "CONTAINS"},
+        {"fieldPath": "pinned", "order": "DESCENDING"},
         {"fieldPath": "publishedAt", "order": "DESCENDING"}
       ]
     },

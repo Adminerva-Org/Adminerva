@@ -13,6 +13,8 @@ function installStyle(){
     #av-announcement-ticker[hidden]{display:none!important}
     #av-announcement-ticker{display:flex;align-items:center;gap:.5rem;min-height:27px;margin-inline:clamp(.5rem,2vw,1.5rem);padding:0 .35rem;border-top:1px solid #334155;color:#dbeafe;font-size:.75rem;line-height:1.3;min-width:0}
     #av-announcement-ticker .av-ticker-label{color:#67e8f9;font-size:.68rem;font-weight:800;letter-spacing:.04em;flex:none}
+    #av-announcement-ticker[data-priority="important"] .av-ticker-label{color:#fcd34d}
+    #av-announcement-ticker[data-priority="urgent"] .av-ticker-label{color:#fca5a5}
     #av-announcement-ticker .av-ticker-link{display:block;overflow:hidden;white-space:nowrap;min-width:0;flex:1;color:inherit;text-decoration:none}
     #av-announcement-ticker .av-ticker-copy{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
     #av-announcement-ticker .av-ticker-copy[data-moving="true"]{max-width:none;animation:av-ticker-pass 15s linear both}
@@ -48,7 +50,8 @@ export function mountAnnouncementTicker(root){
     if(!live.length||!key||!lastFetch||Date.now()-lastFetch>REFRESH_MS){hide();return;}
     index%=live.length;const item=live[index];
     if(!force&&shownId===item.scope+":"+item.announcementId)return;
-    const label=document.createElement("span");label.className="av-ticker-label";label.textContent=item.scope==="platform"?"PLATFORM":"SCHOOL";
+    const label=document.createElement("span");label.className="av-ticker-label";label.textContent=(item.priority==="urgent"?"URGENT · ":item.priority==="important"?"IMPORTANT · ":"")+(item.scope==="platform"?"PLATFORM":"SCHOOL");
+    host.dataset.priority=item.priority||"normal";
     const link=document.createElement("a");link.className="av-ticker-link";
     link.href=item.scope==="platform"?"platform-announcements.html?notice="+encodeURIComponent(item.announcementId):"school-announcements.html?schoolId="+encodeURIComponent(schoolId)+"&notice="+encodeURIComponent(item.announcementId);
     link.setAttribute("aria-label",label.textContent+" announcement: "+item.title);
@@ -73,6 +76,7 @@ export function mountAnnouncementTicker(root){
         school.status==="fulfilled"&&school.value?.data?.scope==="school"&&school.value.data.schoolId===requestSchool?school.value.data:null].filter(Boolean);
       offset=Number.isFinite(feeds[0]?.serverNow)?feeds[0].serverNow-Date.now():0;
       items=feeds.flatMap(data=>Array.isArray(data.items)?data.items.filter(item=>typeof item.title==="string"&&typeof item.announcementId==="string").map(item=>({...item,scope:data.scope})):[]);
+      const rank={urgent:0,important:1,normal:2};items.sort((a,b)=>(rank[a.priority]??2)-(rank[b.priority]??2)||a.tickerUntil-b.tickerUntil);
       lastFetch=Date.now();index=0;show(true);
     }catch{if(run===version){items=[];hide();lastFetch=Date.now();}}
     finally{if(run===version)loading=false;}

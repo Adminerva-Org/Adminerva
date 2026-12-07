@@ -387,7 +387,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!details.open) return;
     for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) other.open = false;
   });
-  import("./announcement-ticker.mjs?v=20261207-comms3").then(module=>module.mountAnnouncementTicker(root)).catch(()=>{});
+  import("./announcement-ticker.mjs?v=20261207-comms4").then(module=>module.mountAnnouncementTicker(root)).catch(()=>{});
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
