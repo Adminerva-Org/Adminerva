@@ -78,6 +78,10 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   await assert.rejects(post("post_charge","alice",1,{feeId:fee.feeId}),{code:"already-exists"});
   await post("post_charge","bob",0,{feeId:fee.feeId});
   const payId=randomUUID(),payment={amountMinor:4000,method:"cash",reference:"TEST-123"};
+  await assert.rejects(post("record_payment","alice",1,payment,payId),{code:"failed-precondition"});
+  const openId=randomUUID(),opened=await call("open_cashier_session",{requestId:openId,openingFloatMinor:1000});assert.equal(opened.session.expectedCashMinor,1000);
+  assert.equal((await call("open_cashier_session",{requestId:openId,openingFloatMinor:1000})).replayed,true);
+  await assert.rejects(call("open_cashier_session",{requestId:randomUUID(),openingFloatMinor:1000}),{code:"failed-precondition"});
   const p=await post("record_payment","alice",1,payment,payId);assert.equal(p.balanceMinor,6000);
   assert.equal((await post("record_payment","alice",1,payment,payId)).replayed,true);
   await assert.rejects(post("record_payment","alice",1,{...payment,reference:"stale"}),{code:"failed-precondition"});
@@ -108,6 +112,17 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   assert.equal((await call("approve_reversal",approval,reviewer)).replayed,true);
   await assert.rejects(post("request_reversal","alice",4,{entryId:payId,reason:"Repeat"}),{code:"already-exists"});
   assert.equal((await call("list_reversal_requests",{},third)).requests.length,0);
+  const session=(await call("current_cashier_session")).session;assert.equal(session.paymentCount,2);assert.equal(session.methods.cash,5000);assert.equal(session.expectedCashMinor,6000);
+  const close={sessionId:session.sessionId,expectedRevision:session.revision,requestId:randomUUID(),countedCashMinor:5900,reason:"Cash short by one peso"};
+  await assert.rejects(call("close_cashier_session",{...close,reason:""}),{code:"invalid-argument"});
+  await assert.rejects(call("close_cashier_session",{...close,expectedRevision:1}),{code:"failed-precondition"});
+  const closed=await call("close_cashier_session",close);assert.equal(closed.session.varianceMinor,-100);assert.equal((await call("close_cashier_session",close)).replayed,true);assert.equal((await call("current_cashier_session")).session,null);
+  await assert.rejects(post("record_payment","alice",4,{amountMinor:100,method:"cash",reference:"after-close"}),{code:"failed-precondition"});
+  const closingReview={sessionId:session.sessionId,expectedRevision:closed.session.revision,requestId:randomUUID(),outcome:"discrepancy_open",reason:"Investigate drawer shortfall"};
+  await assert.rejects(call("review_cashier_closing",closingReview),{code:"permission-denied"});
+  await assert.rejects(call("review_cashier_closing",{...closingReview,outcome:"matched"},third),{code:"failed-precondition"});
+  const reviewed=await call("review_cashier_closing",closingReview,third);assert.equal(reviewed.session.status,"reviewed");assert.equal((await call("review_cashier_closing",closingReview,third)).replayed,true);
+  assert.equal((await call("list_cashier_closings",{},third)).rows[0].reviewOutcome,"discrepancy_open");
   const setup=await call("setup");const journal=await call("daily_journal",{date:setup.postingDate});
   assert.equal(journal.rows.length,5);assert.equal(journal.pageTotals.chargesMinor,20000);assert.equal(journal.pageTotals.paymentsMinor,5000);assert.equal(journal.pageTotals.paymentCorrectionsMinor,4000);assert.equal(journal.pageTotals.methods.cash,5000);assert.ok(journal.rows.every(row=>row.actorName&&row.studentName));
   await assert.rejects(call("daily_journal",{date:setup.postingDate},"teacher"),{code:"permission-denied"});
