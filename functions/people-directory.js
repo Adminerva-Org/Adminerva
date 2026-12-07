@@ -393,7 +393,7 @@ function createPeopleDirectoryService({db}) {
       for(const [uid,member] of members){
         if(member.status!=="active")continue;
         const roles=Array.isArray(member.roles)?member.roles:[],
-          requiresPerson=roles.some(role=>["student","teacher","registrar"].includes(role));
+          requiresPerson=roles.some(role=>["student","teacher","registrar","finance"].includes(role));
         if(requiresPerson){
           const person=member.personId?people.get(member.personId):null;
           if(!person||person.status!=="active"||person.authUid!==uid)
@@ -417,7 +417,7 @@ function createPeopleDirectoryService({db}) {
                 String(person.displayName||"School member").slice(0,140),
                 "Registrar access is linked to a person record that is not classified as staff.",
                 {targetUid:uid,personId:member.personId,targetTab:"access"});
-            if(roles.includes("student")&&roles.some(role=>["teacher","registrar"].includes(role)))
+            if(roles.includes("student")&&roles.some(role=>["teacher","registrar","finance"].includes(role)))
               add("student_teacher_role_conflict","integrity",
                 String(person.displayName||"School member").slice(0,140),
                 "One active membership carries both student and teacher roles, which cannot map cleanly to one canonical person kind.",
@@ -815,8 +815,8 @@ function createPeopleDirectoryService({db}) {
       // No UID alone can confer access: a matching active canonical person is required.
       const personId=id(input.personId),expectedPersonRevision=Number(input.expectedPersonRevision),
         role=String(input.role||"teacher").trim().toLowerCase();
-      if(!["teacher","registrar"].includes(role))
-        invalid("Choose Teacher or Registrar staff access.");
+      if(!["teacher","registrar","finance"].includes(role))
+        invalid("Choose Teacher, Registrar or Finance staff access.");
       if(!Number.isSafeInteger(expectedPersonRevision)||expectedPersonRevision<1)
         invalid("Refresh the linked staff search before activating school access.");
       const reason=field(input.reason,500,"Activation reason");
@@ -939,7 +939,7 @@ function createPeopleDirectoryService({db}) {
             throw new TenantAccessError("failed-precondition","The linked person record must be active and bound to this account before access is restored.");
         }
         const roles=Array.isArray(current.data().roles)?current.data().roles:[];
-        if(!roles.some(role=>["student","teacher","registrar"].includes(role)))
+        if(!roles.some(role=>["student","teacher","registrar","finance"].includes(role)))
           throw new TenantAccessError("failed-precondition","This membership has no recoverable school role.");
         const now=FieldValue.serverTimestamp(),revision=currentRevision+1;
         tx.update(targetRef,{status:"active",revision,restoredAt:now,
@@ -1219,7 +1219,7 @@ function createPeopleDirectoryService({db}) {
     }
     if(input.action==="list_invitable_people") {
       const role=input.role;
-      if(!["student","teacher","registrar"].includes(role))invalid("Choose a student, teacher or registrar invitation.");
+      if(!["student","teacher","registrar","finance"].includes(role))invalid("Choose a student, teacher, registrar or finance invitation.");
       const kind=role==="student"?"student":"staff";
       const snap=await base.where("kind","==",kind).limit(201).get();
       if(snap.size===201)
@@ -1426,7 +1426,7 @@ function createPeopleDirectoryService({db}) {
     if(input.action==="invite") {
       const email=field(input.email,254,"Email").toLowerCase();
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))invalid("Enter a valid invitation email.");
-      if(!["student","teacher","registrar"].includes(input.role))invalid("Choose a student, teacher or registrar invitation.");
+      if(!["student","teacher","registrar","finance"].includes(input.role))invalid("Choose a student, teacher, registrar or finance invitation.");
       if(ctx.schoolId==="manila-cathedral-school"&&input.role==="student")
         throw new TenantAccessError("failed-precondition",
           "Manila Cathedral School students use verified roster activation instead of individual invitations.");
@@ -1500,7 +1500,7 @@ function createInvitationAcceptanceService({db}) {
         throw new TenantAccessError("permission-denied","This school invitation is unavailable.");
       const invited=invitation.data();
       if(invited.schoolId!==schoolId||invited.email!==email||
-         !["teacher","student","registrar"].includes(invited.requestedRole))
+         !["teacher","student","registrar","finance"].includes(invited.requestedRole))
         throw new TenantAccessError("permission-denied","This invitation does not match your verified account.");
       const member=await tx.get(memberRef);
       if(member.exists && !["active"].includes(member.data().status))
