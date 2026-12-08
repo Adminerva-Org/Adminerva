@@ -30,10 +30,10 @@ function installStyle(){
 export function mountAnnouncementTicker(root){
   if(mounted.has(root)){mounted.get(root).sync();return;}
   installStyle();
-  let key="",schoolId="",uid="",items=[],index=0,version=0,offset=0,lastFetch=0,loading=false,paused=false,shownAt=0,host=null,shownId="";
+  let key="",schoolId="",uid="",items=[],index=0,version=0,offset=0,lastFetch=0,loading=false,paused=false,shownAt=0,host=null,shownId="",contextPending=false,schoolOverride=null;
   function context(){
-    const id=root.dataset.verifiedSchoolId||"",account=root.dataset.verifiedAccountUid||"";
-    return !account||auth.currentUser?.uid!==account?null:{id:root.dataset.platformAdmin==="true"?"":id,account};
+    const id=schoolOverride??root.dataset.verifiedSchoolId??"",account=root.dataset.verifiedAccountUid||"";
+    return contextPending||!account||auth.currentUser?.uid!==account?null:{id:root.dataset.platformAdmin==="true"?"":id,account};
   }
   const serverNow=()=>Date.now()+offset;
   function hide(){if(host){host.hidden=true;host.replaceChildren();}shownId="";}
@@ -87,10 +87,10 @@ export function mountAnnouncementTicker(root){
     show();
   }
   mounted.set(root,{sync});
-  onAuthStateChanged(auth,()=>sync());
-  document.addEventListener("adminerva:role-ready",sync);
-  document.addEventListener("adminerva:school-ready",()=>{clear();sync();});
-  document.addEventListener("adminerva:context-changed",clear);
+  onAuthStateChanged(auth,()=>{schoolOverride=null;clear();sync();});
+  document.addEventListener("adminerva:role-ready",()=>{contextPending=false;schoolOverride=null;sync();});
+  document.addEventListener("adminerva:school-ready",event=>{contextPending=false;schoolOverride=typeof event.detail?.schoolId==="string"?event.detail.schoolId:null;clear();sync();});
+  document.addEventListener("adminerva:context-changed",()=>{contextPending=true;schoolOverride=null;clear();});
   window.addEventListener("online",()=>{sync();void refresh();});
   window.addEventListener("offline",()=>{items=[];hide();lastFetch=0;});
   window.addEventListener("pageshow",event=>{if(event.persisted){clear();sync();}});
