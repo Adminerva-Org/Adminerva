@@ -1414,8 +1414,9 @@ async function reviewApplication(item,nextStatus){
 }
 let reportData=null,reportRun=0;
 let historicalRosterRun=0,historicalRosterCursor=null,historicalRosterBusy=false,historicalRosterScope=null,historicalReport=null;
+let populationSeen=new Set(),populationCounts={},populationInvalid=0,populationExceptions=0;
 function clearHistoricalRoster(){
-  ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;historicalReport=null;
+  ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;historicalReport=null;populationSeen=new Set();populationCounts={};populationInvalid=0;populationExceptions=0;
   get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;get("en-register-print-report").replaceChildren();
   get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";get("en-saved-roster-review").hidden=true;get("en-saved-roster-results").replaceChildren();get("en-saved-roster-status").textContent="";
   get("en-historical-roster-more").hidden=true;get("en-historical-roster-load").disabled=false;
@@ -1424,6 +1425,9 @@ function refreshHistoricalRosterSections(){
   clearHistoricalRoster();
   const term=(catalog.terms||[]).find(row=>row.id===get("en-report-term").value);
   options(get("en-historical-roster-section"),term?(catalog.sections||[]).filter(row=>row.programId===term.programId):[],"Choose section");
+  get("en-historical-section-label").hidden=!term;get("en-population-filter-label").hidden=Boolean(term);
+  get("en-historical-roster-xlsx").hidden=!term;get("en-historical-roster-print").hidden=!term;
+  get("en-historical-mode-description").textContent=term?"Review a section on a date: placement evidence, current SF1 core fields, saved attendance membership and movement. Working copies are internal only.":"Review distinct canonical student records across all periods on a date. Missing or conflicting evidence remains unresolved. Results are diagnostic, not a certified school population.";
 }
 function renderSavedRosterReview(report){
   const panel=get("en-saved-roster-review"),host=get("en-saved-roster-results");
@@ -1439,10 +1443,53 @@ function renderSavedRosterReview(report){
     row.append(info,link);host.append(row);
   }
 }
+const populationLabels={eligible:"Verified enrollment among stored records",not_enrolled_on_date:"Not enrolled in reviewed periods on date",no_year_records:"No canonical registration in year",no_period_records:"No stored period covering date",review_required:"Evidence review required",overlap:"Overlapping eligible placements",unavailable:"Evidence unavailable"};
+const populationCoverageLabels={history_incomplete:"Registration history incomplete",limit:"Class enrollment history exceeds review limit",scope_conflict:"Class enrollment ownership conflict",unavailable:"Class enrollment coverage unavailable"};
+function populationCoverageText(coverage){
+  if(!coverage||!["reviewed","review_required"].includes(coverage.state))return populationCoverageLabels[coverage?.state]||"Class enrollment coverage unavailable";
+  if(coverage.state==="reviewed")return "No class-enrollment reference exceptions in scanned records.";
+  return [coverage.unlinked?coverage.unlinked+" unlinked class enrollment(s)":"",coverage.conflicting?coverage.conflicting+" conflicting registration reference(s)":"",coverage.unknownYear?coverage.unknownYear+" class enrollment(s) without a year":""].filter(Boolean).join(" · ")+". Review references; unlinked classes may be intentional.";
+}
+function applyPopulationFilter(){
+  const only=get("en-population-exceptions-only").checked;
+  for(const row of get("en-historical-roster-results").querySelectorAll("[data-population-exception]"))row.hidden=only&&row.dataset.populationException!=="true";
+}
+get("en-population-exceptions-only").addEventListener("change",applyPopulationFilter);
+async function loadSchoolPopulation(more,scope){
+  if(!scope.yearId||!scope.date){get("en-historical-roster-status").textContent="Choose a year and date.";return;}
+  if(more&&(!historicalRosterCursor||JSON.stringify(scope)!==historicalRosterScope))return;
+  if(!more)clearHistoricalRoster();
+  const run=++historicalRosterRun,schoolId=picker.scope.current?.schoolId,notice=get("en-historical-roster-status"),host=get("en-historical-roster-results");
+  historicalRosterBusy=true;get("en-historical-roster-load").disabled=true;get("en-historical-roster-more").disabled=true;
+  notice.textContent="Reviewing student records across academic periods…";
+  try{
+    const result=await perform("historical_school_population_review",{yearId:scope.yearId,date:scope.date,cursor:more?historicalRosterCursor:null});
+    if(run!==historicalRosterRun)return;
+    if(picker.scope.current?.schoolId!==schoolId||result.schoolId!==schoolId||result.yearId!==scope.yearId||result.date!==scope.date||result.officialPopulationVerified!==false||result.basis!=="canonical_student_directory_candidates")throw Error("Population scope could not be verified.");
+    if(!Array.isArray(result.items)||result.items.some(item=>!item.personId||populationSeen.has(item.personId)||!Object.hasOwn(populationLabels,item.state))||new Set(result.items.map(item=>item.personId)).size!==result.items.length||!Number.isSafeInteger(result.invalidPeople)||result.invalidPeople<0||(result.nextCursor&&result.nextCursor===historicalRosterCursor))throw Error("Population page changed or is invalid. Restart review.");
+    for(const item of result.items){
+      populationSeen.add(item.personId);populationCounts[item.state]=(populationCounts[item.state]||0)+1;
+      const row=document.createElement("article");row.className="en-row";
+      const info=document.createElement("div"),name=document.createElement("strong"),detail=document.createElement("p");
+      name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");detail.className="en-muted";detail.textContent=populationLabels[item.state];info.append(name,detail);
+      const coverage=document.createElement("p");coverage.className="en-muted";coverage.textContent=populationCoverageText(item.enrollmentCoverage);info.append(coverage);
+      const exception=!["eligible","not_enrolled_on_date","no_year_records","no_period_records"].includes(item.state)||item.enrollmentCoverage?.state!=="reviewed";
+      row.dataset.populationException=String(exception);if(exception)populationExceptions++;
+      const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Student records";link.href="school-student-records.html?"+new URLSearchParams({schoolId,personId:item.personId});
+      row.append(info,link);host.append(row);
+    }
+    applyPopulationFilter();populationInvalid+=result.invalidPeople;
+    historicalRosterCursor=result.nextCursor||null;historicalRosterScope=JSON.stringify(scope);
+    get("en-historical-roster-more").hidden=!historicalRosterCursor;
+    notice.textContent=populationSeen.size+" distinct reviewed student records · "+Object.entries(populationCounts).map(([state,count])=>populationLabels[state]+": "+count).join(" · ")+" · "+populationExceptions+" student records requiring review · "+populationInvalid+" invalid or unreadable candidates. "+(historicalRosterCursor?"More directory records available.":"Last directory page reached.")+" Not a certified population; pages are separate snapshots and directory-missing learners and external legacy records may not be represented. Class reference checks are not historical enrollment evidence.";
+  }catch(error){if(run===historicalRosterRun)notice.textContent=(error?.message||"Population review unavailable.")+" Earlier results, if any, remain partial.";}
+  finally{if(run===historicalRosterRun){historicalRosterBusy=false;get("en-historical-roster-load").disabled=false;get("en-historical-roster-more").disabled=false;}}
+}
 async function loadHistoricalRoster(more=false){
   if(saving||historicalRosterBusy)return;
   const scope={yearId:get("en-report-year").value,termId:get("en-report-term").value,
     sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};
+  if(!scope.termId)return loadSchoolPopulation(more,scope);
   if(!scope.yearId||!scope.termId||!scope.sectionId||!scope.date){get("en-historical-roster-status").textContent="Choose a year, period, section and date.";return;}
   if(more&&(!historicalRosterCursor||JSON.stringify(scope)!==historicalRosterScope))return;
   if(!more)clearHistoricalRoster();
