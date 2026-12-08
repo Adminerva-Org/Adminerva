@@ -11,7 +11,7 @@ export function mountInformationMenu(button, root) {
   button.setAttribute("aria-controls", menu.id);
   button.setAttribute("aria-expanded", "false");
   button.removeAttribute("onclick");
-  button.textContent = "?";
+  // Preserve the fixed-size help icon authored by the shared navigation.
   button.id = "av-information-toggle";
   function close(focus = false) {
     menu.hidden = true;
@@ -34,14 +34,5 @@ export function mountInformationMenu(button, root) {
   });
   document.addEventListener("adminerva-menu-open", event => { if (event.detail !== menu.id) close(); });
   document.addEventListener("click", event => { if (!menu.contains(event.target) && !button.contains(event.target)) close(); });
-  document.addEventListener("keydown", event => { if (event.key === "Escape" && !menu.hidden) { close(true); event.preventDefault(); } });
-  root.addEventListener("toggle", event => {
-    if (event.target.tagName === "DETAILS" && event.target.open) {
-      document.dispatchEvent(new CustomEvent("adminerva-menu-open", {detail:"navigation"}));
-    }
-  }, true);
-  document.addEventListener("adminerva-menu-open", event => {
-    if (event.detail === "navigation") return;
-    root.querySelectorAll("details[open]").forEach(details => { details.open = false; });
-  });
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && !event.defaultPrevented && !menu.hidden && !document.querySelector("dialog[open]")) { close(true); event.preventDefault(); } });
 }

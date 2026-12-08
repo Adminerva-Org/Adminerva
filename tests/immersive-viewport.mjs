@@ -79,6 +79,11 @@ const recordStyle=recordSource.match(/<style>[\s\S]*?<\/style>/)?.[0];
 assert.ok(recordMain&&recordStyle,'Use actual Class Record markup and styles');
 const server=createServer(async(req,res)=>{
   const pathname=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
+  if(pathname==='/__utility-panels.html'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css"><style>*{box-sizing:border-box}body{margin:0}.hidden,[hidden]{display:none!important}button{cursor:pointer}#adminerva-nav{height:60px;background:#14243b}#adminerva-notifications{display:inline-block}#av-alert-panel{background:white}#av-alert-search{width:100%}#outside{position:absolute;right:8px;top:8px}.av-notification-item{padding:12px;border-bottom:1px solid #ddd}</style></head><body><div id="adminerva-nav"><div id="adminerva-notifications"></div><button id="fixture-help">Help</button></div><main><button id="outside">Outside</button></main><script type="module">import {mountNotificationCenter} from '/js/core/notifications.mjs';import {mountInformationMenu} from '/js/core/information-menu.mjs';mountNotificationCenter();mountInformationMenu(document.getElementById('fixture-help'),document.getElementById('adminerva-nav'));</script></body></html>`);
+    return;
+  }
   if(pathname==='/__record.html'){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
     res.end(`<!doctype html><html><head><base href="/"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/css/adminerva-ui.css">${recordStyle}<style>body{margin:0}*{box-sizing:border-box}.hidden,[hidden]{display:none!important}</style></head><body class="av-teacher-refresh">${recordMain}</body></html>`);
@@ -189,6 +194,40 @@ try{
       assert.ok(await table.evaluate(n=>n.scrollWidth>n.clientWidth),'Wide records scroll locally');
     }
   }finally{await workflowContext.close();}
+  // Real utility-panel modules with synthetic notifications; no production account or backend.
+  for(const viewport of [{width:320,height:740},{width:740,height:360}]){
+    const context=await browser.newContext({viewport,reducedMotion:'reduce'});
+    try{
+      const page=await context.newPage();
+      await page.route('**/js/core/staff-role.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'export const staffRole=()=>null;'}));
+      await page.route('**/js/core/staff-session.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'export const resolveStaffRole=async()=>null;'}));
+      await page.route('**/js/core/firebase-core.js*',route=>route.fulfill({contentType:'text/javascript',body:'export const auth={},db={};'}));
+      await page.route('**/firebase-auth.js',route=>route.fulfill({contentType:'text/javascript',headers:{'Access-Control-Allow-Origin':'*'},body:'export function onAuthStateChanged(auth,callback){void callback({uid:"fixture-user"});return ()=>{};}'}));
+      await page.route('**/js/core/teaching-firestore.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'export const collection=(db,...path)=>path,query=(path)=>path,orderBy=()=>null,limit=()=>null,doc=()=>null,updateDoc=async()=>{},setDoc=async()=>{},serverTimestamp=()=>0;export function onSnapshot(path,callback){const notify=()=>callback({docs:path[0]==="notifications"?Array.from({length:12},(_,i)=>({id:String(i),data:()=>({type:"assessment",title:"Fixture assignment "+i,body:"Synthetic notification for viewport testing",target:"student-assessments.html",createdAt:{seconds:1000-i}})})):[]});if(path[0]==="notifications")window.refreshFixtureNotifications=notify;notify();return ()=>{};}'}));
+      await page.route('**/js/core/patch-history.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'export const loadPublicReleases=async()=>[],releaseNotifications=()=>[];'}));
+      await page.route('**/js/core/push-notifications.mjs*',route=>route.fulfill({contentType:'text/javascript',body:'export const getDevicePushState=async()=>({supported:true,configured:true,permission:"default"}),getPushPreferences=async()=>({enabled:true});'}));
+      await page.goto(origin+'/__utility-panels.html');
+      const toggle=page.locator('#av-alert-toggle'),panel=page.locator('#av-alert-panel');
+      await toggle.click();
+      await page.locator('.av-notification-item').first().waitFor();
+      await page.locator('#av-enable-push-device').waitFor();
+      const bounds=await panel.boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=viewport.width+1&&bounds.y+bounds.height<=viewport.height+1);
+      assert.ok(await panel.evaluate(n=>n.scrollHeight>n.clientHeight),'Notification contents remain reachable through panel scrolling');
+      const save=panel.locator('.av-notification-save').first();
+      await save.focus();await page.evaluate(()=>window.refreshFixtureNotifications());
+      assert.equal(await save.evaluate(n=>document.activeElement===n),true,'Live updates retain focus');
+      await page.keyboard.press('Escape');
+      assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      assert.equal(await toggle.evaluate(n=>document.activeElement===n),true);
+      await toggle.click();await page.locator('#av-information-toggle').click();
+      assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      assert.equal(await page.locator('#av-information-panel').isVisible(),true);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#av-information-toggle').getAttribute('aria-expanded'),'false');
+      await toggle.click();await page.locator('#outside').click();
+      assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    }finally{await context.close();}
+  }
   // Class Record uses its real controls with a synthetic grade-grid row only.
   const recordContext=await browser.newContext({viewport:{width:320,height:740},reducedMotion:'reduce'});
   try{

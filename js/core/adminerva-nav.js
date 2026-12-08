@@ -254,7 +254,7 @@ document.addEventListener("DOMContentLoaded", () => {
             <div id="av-desktop-nav" class="flex gap-1 items-center justify-center min-w-0"></div>
           </div>
           <div id="av-account-controls" class="av-nav-tools flex items-center gap-2">
-            <button type="button" title="Report Issue" aria-label="Help and updates" class="min-h-10 min-w-10 rounded-lg border border-slate-600 text-base font-bold hover:bg-slate-800" onclick="const m=document.getElementById('bug-modal');if(m){m.hidden=false;m.classList.remove('hidden')}">?</button>
+            <button type="button" title="Report Issue" aria-label="Help and updates" class="min-h-10 min-w-10 rounded-lg border border-slate-600 text-base font-bold hover:bg-slate-800" onclick="const m=document.getElementById('bug-modal');if(m){m.hidden=false;m.classList.remove('hidden')}"><img class="av-nav-control-icon" src="assets/ui/help.svg" width="20" height="20" alt="" aria-hidden="true"></button>
             <a href="${isStudent ? studentSettingsRoute : "settings.html"}" title="Account settings" aria-label="Account settings" class="min-h-10 min-w-10 flex items-center justify-center rounded-lg border border-slate-600 hover:bg-slate-800"><img class="av-nav-control-icon" src="assets/ui/settings.svg" width="20" height="20" alt="" aria-hidden="true"></a>
             <details class="av-account-menu relative">
               <summary class="av-account-trigger list-none cursor-pointer rounded-lg border border-slate-600 text-cyan-100 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label="Account menu">
@@ -389,7 +389,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
-  if (reportButton) import("./information-menu.mjs?v=1.4.0")
+  if (reportButton) import("./information-menu.mjs?v=20261205-menu1")
     .then(module => {
       module.mountInformationMenu(reportButton, root);
       // The shared support page has data-module="global" for both roles.
@@ -407,7 +407,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261205-menu1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=ceb10af702f2")
@@ -462,6 +462,14 @@ document.addEventListener("DOMContentLoaded", () => {
     // granted pilot controls are visible without requiring a reload.
     renderNavigation(role);
     void refreshAdvisory();
+  });
+  // Peer coordination belongs to the navigation shell, even if Help fails to load.
+  root.addEventListener("toggle",event=>{
+    if(event.target.tagName==="DETAILS"&&event.target.open)
+      document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:"navigation"}));
+  },true);
+  document.addEventListener("adminerva-menu-open",event=>{
+    if(event.detail!=="navigation")for(const details of disclosures)details.open=false;
   });
   document.addEventListener("click", event => {
     for (const details of disclosures) if (details.open && !details.contains(event.target)) details.open = false;
