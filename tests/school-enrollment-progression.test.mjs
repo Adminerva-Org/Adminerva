@@ -533,3 +533,36 @@ test("progression commit checks reviewed evidence and captures references withou
   assert.equal((frontend.match(/expectedEvidenceToken:preview.evidenceToken/g)||[]).length,2);
   assert.match(frontend,/not revalidated/);
 });
+
+
+test("annual progression coverage distinguishes captured references, legacy, conflicts and orphan audits",()=>{
+  const {summarizeProgressionCoverage}=require("../functions/school-enrollment.js");
+  const scope={schoolId:"school",yearId:"year"};
+  const row={...scope,registrationId:"r",personId:"learner",programId:"p",termId:"t",sectionId:"s",status:"ended",endReasonType:"progression",progressionType:"promotion",progressedToRegistrationId:"next"};
+  const audit={schoolId:"school",fromYearId:"year",registrationId:"r",personId:"learner",action:"student_registration_progressed",progressionType:"promotion",fromProgramId:"p",fromTermId:"t",fromSectionId:"s",targetRegistrationId:"next",completedCourseCount:1,gradeEvidenceVersion:1,gradeEvidenceToken:"a".repeat(64),gradeEvidence:[{offeringId:"o",subjectId:"sub",releasedRevision:2}]};
+  const summarize=(rows,events)=>summarizeProgressionCoverage(rows,events,scope);
+  let result=summarize([row],[audit]);
+  assert.deepEqual(result.outcomes.promotion,{stored:1,captured:1,legacy:0,conflict:0});assert.equal(result.currentGradesRevalidated,false);
+  assert.equal(JSON.stringify(result).includes("learner"),false);
+  const {gradeEvidenceVersion,gradeEvidenceToken,gradeEvidence,...legacy}=audit;
+  assert.equal(summarize([row],[legacy]).outcomes.promotion.legacy,1);
+  for(const events of [[],[audit,audit],[{...audit,personId:"other"}],[{...audit,targetRegistrationId:"wrong"}],[{...audit,gradeEvidence:[]}],[{...audit,gradeEvidence:[{...gradeEvidence[0],releasedRevision:0}]}]])
+    assert.equal(summarize([row],events).outcomes.promotion.conflict,1);
+  assert.equal(summarize([row],[{...audit,schoolId:"foreign"}]).state,"scope_conflict");
+  assert.equal(summarize([],[audit]).unmatchedAuditRecords,1);
+  assert.equal(summarize([{...row,progressionType:"unknown"}],[audit]).unclassifiedRecords,1);
+  const graduated={...row,progressionType:"graduation",graduated:true,progressedToRegistrationId:null};
+  assert.equal(summarize([graduated],[{...audit,progressionType:"graduation",targetRegistrationId:null}]).outcomes.graduation.captured,1);
+});
+test("annual progression callable returns scoped aggregates only",async()=>{
+  const h=placementServiceFixture(),path=h.root+"student_registrations/"+h.registrationId;
+  h.rows.set(h.root+"academic_programs/program",{schoolId:"review-school",name:"Program"});
+  h.rows.set(h.root+"sections/section",{...h.rows.get(h.root+"sections/section"),gradeLevel:"7"});
+  h.rows.set(path,{...h.rows.get(path),status:"ended",gradeLevel:"7",endReasonType:"progression",progressionType:"graduation",graduated:true});
+  h.rows.set(h.root+"directory_audit/progressed",{schoolId:"review-school",fromYearId:"year",fromProgramId:"program",fromTermId:"term",fromSectionId:"section",registrationId:h.registrationId,personId:"learner",action:"student_registration_progressed",progressionType:"graduation",targetRegistrationId:null,completedCourseCount:1,gradeEvidenceVersion:1,gradeEvidenceToken:"b".repeat(64),gradeEvidence:[{offeringId:"privateOffering",subjectId:"privateSubject",releasedRevision:1}],reason:"Private decision reason"});
+  let result=await h.call("annual_registration_coverage");
+  assert.equal(result.progressionCoverage.outcomes.graduation.captured,1);
+  for(const secret of ["privateOffering","privateSubject","Private decision reason","learner","b".repeat(64)])assert.equal(JSON.stringify(result).includes(secret),false);
+  h.rows.set(h.root+"directory_audit/foreign",{schoolId:"foreign",fromYearId:"year",action:"student_registration_progressed"});
+  result=await h.call("annual_registration_coverage");assert.equal(result.state,"reviewed");assert.equal(result.progressionCoverage.state,"scope_conflict");assert.equal(result.progressionCoverage.outcomes,null);
+});
