@@ -1,6 +1,6 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {mountDeliveryChooser} from "./instruction-delivery.mjs?v=20261207-4";
+import {mountDeliveryChooser} from "./instruction-delivery.mjs?v=20261208-1";
 import {mountCurriculumChooser} from "./curriculum-map.mjs?v=20261207-4";
 import {createLessonReviewQueue} from "./lesson-review-queue.mjs?v=20261207-3";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");

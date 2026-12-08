@@ -1,3 +1,4 @@
+import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-1";
 import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Class meeting ledger. Teacher attestation, not attendance or mastery. */
@@ -37,7 +38,9 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
  const pacing=n("section","","border rounded-lg p-3 space-y-2");pacing.append(n("h4","Curriculum pacing and follow-up","font-semibold"));mountPacingControl({host:pacing,api,current});
  const assessments=n("details","","border rounded-lg p-3 space-y-2"),assessmentHost=n("div","","space-y-2");assessments.append(n("summary","Assessment competency alignment","font-semibold cursor-pointer"),assessmentHost);
  const disposeAssessments=mountClassAssessmentAlignment({host:assessmentHost,call,isCurrent:current,offeringId,scope,readOnly:true});
- host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),check,coverage,pacing,assessments,refresh,status,list,more);
+ const mastery=n("details","","border rounded-lg p-3 space-y-2"),masteryHost=n("div","","space-y-2");mastery.append(n("summary","Competency performance and mastery indicators","font-semibold cursor-pointer"),masteryHost);
+ const disposeMastery=mountMasteryPanel({host:masteryHost,call,isCurrent:current,offeringId,scope});
+ host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),check,coverage,pacing,assessments,mastery,refresh,status,list,more);
  async function load(reset){
   const run=++serial;refresh.disabled=true;more.disabled=true;
   try{const page=await api("list_delivery",{cursor:reset?null:cursor});if(!current()||run!==serial)return;
@@ -46,7 +49,7 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
    more.hidden=!cursor;
   }catch(e){if(current()&&run===serial)status.textContent=e.message;}finally{if(current()&&run===serial){refresh.disabled=false;more.disabled=false;}}
  }
- void load(true);return ()=>{alive=false;++serial;disposeAssessments();host.replaceChildren();};
+ void load(true);return ()=>{alive=false;++serial;disposeMastery();disposeAssessments();host.replaceChildren();};
 }
 export function mountDeliveryChooser({host,call,isCurrent,scope,options}){
  let active=true,dispose=null;const select=n("select","","w-full border rounded-lg min-h-11"),area=n("div","","space-y-3");

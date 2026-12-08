@@ -1,5 +1,5 @@
 import {planningStore,schoolPlanningLease,schoolPlanningCall,assertSchoolPlanningLease,canonicalLessonKey,schoolLessonEnvelope,decodeSchoolLesson,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-2";
-import {renderSchoolLessonLibrary} from "./school-lesson-library.mjs?v=20261207-5";
+import {renderSchoolLessonLibrary} from "./school-lesson-library.mjs?v=20261208-1";
 import {ownedDoc,ownedCollection,lessonStorage,workspaceUid,assertWorkspaceAccount,workspaceOnReady,requireStaffWorkspace} from "./workspace-session.mjs?v=1.3.0";
 import {captureLessonSettings} from "./lesson-settings.mjs?v=1.3.0";
 import {resolveReferenceLibrary,assertReferenceOwner,referenceFolders,referenceFolder,normalizeReferenceFolder,cacheReferenceFolders} from "./reference-library.mjs?v=1.3.4";
