@@ -273,9 +273,10 @@
           <p id="en-report-status" class="en-muted mt-3" aria-live="polite"></p><div id="en-report-results" class="grid md:grid-cols-3 gap-3 mt-3"></div><div id="en-report-headcount" class="mt-3 space-y-2" hidden></div><div id="en-report-annual" class="mt-3 space-y-2" hidden></div>
           <section id="en-historical-roster-review" class="en-summary mt-4">
             <h3 class="font-bold">School register preparation &amp; historical placement review</h3>
-            <p class="en-muted mt-1">Choose one registration period above, then review a section on a specific date. Unverified records remain unresolved. Review SF1 core-field gaps from current canonical Student Records. Compare saved attendance row membership without exposing marks, and review learner movement through the selected date (unverified events remain visible). Export reviewed candidates as confidential internal working copies, not official SF1, SF2 or SF4 forms.</p>
-            <div class="grid sm:grid-cols-2 gap-2 mt-3"><label class="text-sm font-bold">Section<select id="en-historical-roster-section" class="en-input mt-1"></select></label><label class="text-sm font-bold">School date<input id="en-historical-roster-date" type="date" class="en-input mt-1"></label></div>
+            <p id="en-historical-mode-description" class="en-muted mt-1">Choose a year and date. All periods reviews the student directory across periods; a selected period reviews one section.</p>
+            <div class="grid sm:grid-cols-2 gap-2 mt-3"><label id="en-historical-section-label" class="text-sm font-bold" hidden>Section<select id="en-historical-roster-section" class="en-input mt-1"></select></label><label class="text-sm font-bold">School date<input id="en-historical-roster-date" type="date" class="en-input mt-1"></label></div>
             <div class="flex flex-wrap gap-2 mt-3"><button id="en-historical-roster-load" type="button" class="en-btn secondary">Review date</button><button id="en-historical-roster-more" type="button" class="en-btn secondary" hidden>Load more candidates</button><button id="en-historical-roster-xlsx" type="button" class="en-btn secondary" disabled>Excel working copy</button><button id="en-historical-roster-print" type="button" class="en-btn secondary" disabled>Print / Save PDF</button></div>
+            <label id="en-population-filter-label" class="flex items-center gap-2 text-sm mt-3" hidden><input id="en-population-exceptions-only" type="checkbox" checked> Show only records requiring review</label>
             <p id="en-historical-roster-status" class="en-muted mt-2" role="status" aria-live="polite"></p>
             <div id="en-historical-roster-results" class="en-list mt-3"></div>
             <section id="en-saved-roster-review" class="en-card mt-3" hidden><h4 class="font-bold">Saved attendance without a selected-period registration</h4><p id="en-saved-roster-status" class="en-muted mt-2" role="status"></p><div id="en-saved-roster-results" class="en-list mt-3"></div></section>
@@ -523,7 +524,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261207-progression-evidence1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261208-population-review2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>
