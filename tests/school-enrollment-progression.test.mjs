@@ -601,3 +601,29 @@ test("school population review validates school role, dates, directory identity 
   result=await h.call("historical_school_population_review",{date});
   assert.equal(result.items.find(item=>item.personId==="learner").state,"review_required");
 });
+
+
+test("population class enrollment coverage distinguishes unlinked, conflicting and unknown-year references",()=>{
+  const {populationEnrollmentCoverage:coverage}=require("../functions/school-enrollment.js");
+  const scope={schoolId:"school",personId:"learner",yearId:"year"};
+  const registration={registrationId:"r",yearId:"year",programId:"p",termId:"t",sectionId:"s",status:"active"};
+  const history={complete:true,registrations:[registration]};
+  const row={...scope,programId:"p",termId:"t",sectionId:"s",registrationId:"r",status:"active"};
+  assert.deepEqual(coverage([row,{...row,registrationId:null},{...row,sectionId:"wrong"},{...row,yearId:null},{...row,yearId:"other"}],history,scope),{state:"review_required",matched:1,unlinked:1,conflicting:1,unknownYear:1});
+  assert.equal(coverage([row],history,scope).state,"reviewed");
+  assert.equal(coverage([row],{...history,registrations:[{...registration,status:"ended"}]},scope).conflicting,1);
+  assert.deepEqual(coverage([{...row,schoolId:"foreign"}],history,scope),{state:"scope_conflict"});
+  assert.deepEqual(coverage(Array(251).fill(row),history,scope),{state:"limit"});
+  assert.deepEqual(coverage([], {...history,complete:false},scope),{state:"history_incomplete"});
+});
+test("school population review surfaces class-reference exceptions without disclosing enrollment IDs",async()=>{
+  const h=placementServiceFixture();
+  h.rows.set(h.root+"enrollments/privateClassReference",{schoolId:"review-school",personId:"learner",yearId:"year",programId:"program",termId:"term",sectionId:"section",status:"active",registrationId:null});
+  let result=await h.call("historical_school_population_review",{date:"2020-06-10"});
+  const item=result.items.find(item=>item.personId==="learner");
+  assert.equal(item.enrollmentCoverage.unlinked,1);assert.equal(item.enrollmentCoverage.state,"review_required");
+  assert.equal(JSON.stringify(result).includes("privateClassReference"),false);
+  h.rows.set(h.root+"enrollments/foreignClass",{schoolId:"other",personId:"learner",yearId:"year"});
+  result=await h.call("historical_school_population_review",{date:"2020-06-10"});
+  assert.deepEqual(result.items.find(item=>item.personId==="learner").enrollmentCoverage,{state:"scope_conflict"});
+});
