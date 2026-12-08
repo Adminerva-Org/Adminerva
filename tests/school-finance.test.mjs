@@ -4,7 +4,7 @@ import {randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 const require=createRequire(new URL("../functions/package.json",import.meta.url));
-const {createSchoolFinanceService,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
+const {createSchoolFinanceService,createStudentFinanceService,studentEntry,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
 test("money accepts only bounded positive whole centavos",()=>{
  for(const v of [0,-1,0.01,NaN,Infinity,"100",Number.MAX_SAFE_INTEGER,1000000001])assert.throws(()=>amount(v),{code:"invalid-argument"});
  assert.equal(amount(101),101);assert.equal(nextBalance(101,-101),0);assert.throws(()=>nextBalance(100,-101),{code:"failed-precondition"});assert.throws(()=>operation("not-a-uuid"),{code:"invalid-argument"});
@@ -22,6 +22,10 @@ test("posting date boundaries and collection corrections stay distinct",()=>{
  const dst=dayBounds("2026-03-08","America/New_York");assert.equal(dst.end-dst.start,23*3600000);
  const totals=journalTotals([{type:"post_charge",amountMinor:10000},{type:"record_payment",amountMinor:4000,method:"cash"},{type:"reverse_entry",amountMinor:4000,originalType:"record_payment"}]);
  assert.equal(totals.paymentsMinor,4000);assert.equal(totals.paymentCorrectionsMinor,4000);assert.equal(totals.methods.cash,4000);
+});
+test("student statement projection does not expose internal references or correction reasons",()=>{
+ const row=studentEntry({entryId:"example",sequence:3,type:"reverse_entry",description:"Internal investigation",amountMinor:100,deltaMinor:100,balanceMinor:100,createdAt:1,reversesEntryId:"previous",reference:"private-bank-reference",cashierSessionId:"private-session",actorUid:"private-staff"});
+ assert.equal(row.description,"Account correction");for(const name of ["reference","cashierSessionId","actorUid","method"])assert.equal(Object.hasOwn(row,name),false);
 });
 const emulator=process.env.FIRESTORE_EMULATOR_HOST||"";
 test("Firestore emulator: posting, races, isolation, revocation and reversals",{skip:!emulator,timeout:90000},async()=>{
@@ -152,6 +156,32 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   const repeat=await call("preview_bulk_billing",{yearId:"year",scheduleId});assert.equal(repeat.eligibleCount,0);
   const aliceAfter=await call("statement",{personId:"alice",yearId:"year"});assert.equal(aliceAfter.balanceMinor,10200);
   await assert.rejects(post("post_charge","alice",aliceAfter.revision,{feeId:nextFee.feeId}),{code:"already-exists"});
+  // Student portal must be school-authorized, identity-bound and read-only.
+  const studentService=createStudentFinanceService({db}),aliceUid="alice-"+suffix,bobUid="bob-"+suffix;
+  const own=(action,data={},actor=aliceUid,schoolId=school)=>studentService({auth:{uid:actor,token:{email:actor+"@example.invalid",email_verified:true}},data:{schoolId,action,...data}});
+  await Promise.all([write(root+"memberships/"+aliceUid,{schoolId:school,status:"active",roles:["student"],personId:"alice"}),write(root+"memberships/"+bobUid,{schoolId:school,status:"active",roles:["student"],personId:"bob"}),db.doc(root+"people/alice").update({authUid:aliceUid}),db.doc(root+"people/bob").update({authUid:bobUid})]);
+  assert.equal((await own("my_finance_setup")).enabled,false);
+  await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
+  const publication={enabled:true,expectedRevision:0,reason:"School authorized statement publication"};
+  await assert.rejects(call("set_student_statement_policy",publication,"teacher"),{code:"permission-denied"});
+  await assert.rejects(call("set_student_statement_policy",publication,"unlinked"),{code:"permission-denied"});
+  const published=await call("set_student_statement_policy",publication);assert.equal(published.publicationPolicy.revision,1);
+  await assert.rejects(call("set_student_statement_policy",{...publication,enabled:false}),{code:"failed-precondition"});
+  const self=await own("my_finance_setup");assert.equal(self.enabled,true);assert.equal(self.years.length,1);
+  const my=await own("my_statement",{yearId:"year"});assert.equal(my.balanceMinor,10200);assert.equal(my.entries.find(e=>e.type==="reverse_entry").description,"Account correction");assert.ok(my.entries.every(e=>!Object.hasOwn(e,"reference")&&!Object.hasOwn(e,"cashierSessionId")));
+  assert.notEqual((await own("my_statement",{yearId:"year"},bobUid)).balanceMinor,my.balanceMinor);
+  await assert.rejects(own("my_statement",{yearId:"year",personId:"bob"}),{code:"invalid-argument"});
+  await assert.rejects(own("my_statement",{yearId:"year",accountId:"foreign"}),{code:"invalid-argument"});
+  await assert.rejects(own("my_statement",{yearId:"year"},aliceUid,other),{code:"permission-denied"});
+  await assert.rejects(own("my_statement",{yearId:"year"},"platform-test"),{code:"permission-denied"});
+  await assert.rejects(own("my_statement",{yearId:"not-my-year"}),{code:"not-found"});
+  await assert.rejects(own("my_statement",{yearId:"year",beforeSequence:2,expectedRevision:0}),{code:"failed-precondition"});
+  await db.doc(root+"memberships/"+aliceUid).update({status:"suspended"});await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
+  await db.doc(root+"memberships/"+aliceUid).update({status:"active"});await db.doc(root+"people/alice").update({authUid:bobUid});await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
+  await db.doc(root+"people/alice").update({authUid:aliceUid});
+  await call("set_student_statement_policy",{enabled:false,expectedRevision:1,reason:"Publication temporarily paused"});
+  assert.equal((await own("my_finance_setup")).enabled,false);
+  await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
   await write(root+"memberships/"+uid,{schoolId:school,status:"suspended",roles:["school_admin"]});await assert.rejects(call("statement",{personId:"alice",yearId:"year"}),{code:"permission-denied"});
  }finally{await deleteApp(app);}
 });
