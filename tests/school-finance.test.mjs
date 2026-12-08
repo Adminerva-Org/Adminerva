@@ -4,7 +4,7 @@ import {randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 const require=createRequire(new URL("../functions/package.json",import.meta.url));
-const {createSchoolFinanceService,createStudentFinanceService,studentEntry,paymentSplit,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
+const {createSchoolFinanceService,createStudentFinanceService,studentEntry,paymentSplit,installmentTerms,installmentProgress,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
 test("money accepts only bounded positive whole centavos",()=>{
  for(const v of [0,-1,0.01,NaN,Infinity,"100",Number.MAX_SAFE_INTEGER,1000000001])assert.throws(()=>amount(v),{code:"invalid-argument"});
  assert.equal(amount(101),101);assert.equal(nextBalance(101,-101),0);assert.throws(()=>nextBalance(100,-101),{code:"failed-precondition"});assert.throws(()=>operation("not-a-uuid"),{code:"invalid-argument"});
@@ -34,6 +34,15 @@ test("verified receipt splitting preserves gross money and requires review of ex
  assert.throws(()=>paymentSplit(900,1000),{code:"failed-precondition"});
  const totals=journalTotals([{type:"record_payment",amountMinor:1000,method:"cash",creditDeltaMinor:100},{type:"apply_credit",amountMinor:100,creditDeltaMinor:-100},{type:"reverse_entry",originalType:"apply_credit",amountMinor:100,creditDeltaMinor:100}]);
  assert.equal(totals.paymentsMinor,1000);assert.equal(totals.creditsAllocatedMinor,100);assert.equal(totals.creditAllocationCorrectionsMinor,100);assert.equal(totals.creditMovementMinor,100);assert.equal(totals.methods.cash,1000);
+});
+test("installment terms conserve centavos, clamp month ends and classify due dates",()=>{
+ const terms=installmentTerms(1001,{downPaymentMinor:100,downPaymentDate:"2027-01-15",installmentCount:3,firstDueDate:"2027-01-31"});
+ assert.deepEqual(terms.map(t=>[t.dueDate,t.amountMinor]),[["2027-01-15",100],["2027-01-31",301],["2027-02-28",300],["2027-03-31",300]]);
+ assert.equal(terms.reduce((s,t)=>s+t.amountMinor,0),1001);
+ const progress=installmentProgress(terms,200,"2027-02-28");assert.equal(progress.overdueMinor,201);assert.equal(progress.remainingMinor,801);assert.deepEqual(progress.rows.map(t=>t.status),["paid","overdue","due_today","upcoming"]);
+ assert.throws(()=>installmentTerms(100,{downPaymentMinor:100,installmentCount:1,firstDueDate:"2027-01-31"}),{code:"invalid-argument"});
+ assert.throws(()=>installmentTerms(2,{installmentCount:3,firstDueDate:"2027-01-31"}),{code:"invalid-argument"});
+ assert.throws(()=>installmentTerms(100,{downPaymentMinor:1,downPaymentDate:"2027-02-01",installmentCount:3,firstDueDate:"2027-01-31"}),{code:"invalid-argument"});
 });
 const emulator=process.env.FIRESTORE_EMULATOR_HOST||"";
 test("Firestore emulator: posting, races, isolation, revocation and reversals",{skip:!emulator,timeout:90000},async()=>{
@@ -226,6 +235,39 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   const creditRace=await Promise.allSettled([post("apply_credit","alice",reversedReceipt.revision,{sourcePaymentId:fullReceipt,amountMinor:200}),post("apply_credit","alice",reversedReceipt.revision,{sourcePaymentId:fullReceipt,amountMinor:200})]);
   assert.equal(creditRace.filter(r=>r.status==="fulfilled").length,1);assert.equal(creditRace.find(r=>r.status==="rejected").reason.code,"failed-precondition");
   const afterRace=await call("statement",{personId:"alice",yearId:"year"});assert.equal(afterRace.creditMinor,100);assert.equal(afterRace.balanceMinor,11000);
+  // Plans schedule already posted receivables; approved terms never post another charge.
+  const today=setup.postingDate,dateAfter=n=>new Date(Date.parse(today+"T00:00:00Z")+n*86400000).toISOString().slice(0,10);
+  const planId=randomUUID(),planInput={personId:"alice",yearId:"year",expectedRevision:afterRace.revision,expectedPlanRevision:0,requestId:planId,downPaymentMinor:1000,downPaymentDate:dateAfter(1),installmentCount:3,firstDueDate:dateAfter(31),reason:"Reviewed monthly payment arrangement"};
+  const draft=await call("create_payment_plan",planInput);assert.equal(draft.status,"draft");assert.equal((await call("create_payment_plan",planInput)).replayed,true);
+  assert.equal((await own("my_statement",{yearId:"year"})).paymentPlan,null);
+  assert.equal((await call("list_payment_plan_requests",{},third)).rows[0].planId,planId);
+  const approvePlan={personId:"alice",yearId:"year",planId,expectedRevision:afterRace.revision,expectedPlanRevision:1};
+  await assert.rejects(call("approve_payment_plan",approvePlan),{code:"permission-denied"});
+  await assert.rejects(call("approve_payment_plan",{...approvePlan,personId:"bob"},third),{code:"not-found"});
+  const approved=await call("approve_payment_plan",approvePlan,third);assert.equal(approved.status,"active");assert.equal((await call("approve_payment_plan",approvePlan,third)).replayed,true);
+  const planned=await call("statement",{personId:"alice",yearId:"year"});assert.equal(planned.revision,afterRace.revision);assert.equal(planned.balanceMinor,11000);assert.equal(planned.paymentPlan.active.scheduledMinor,11000);assert.equal(planned.paymentPlan.active.overdueMinor,0);
+  const publishedPlan=(await own("my_statement",{yearId:"year"})).paymentPlan;assert.equal(publishedPlan.planId,planId);assert.equal(Object.hasOwn(publishedPlan,"createdByUid"),false);assert.equal(Object.hasOwn(publishedPlan,"pending"),false);
+  paymentSessionId=randomUUID();await call("open_cashier_session",{requestId:paymentSessionId,openingFloatMinor:0});
+  const planReceipt=randomUUID(),planPaid=await post("record_payment","alice",planned.revision,{amountMinor:1500,method:"cash",reference:"PLAN-PAYMENT"},planReceipt);
+  const progress=(await own("my_statement",{yearId:"year"})).paymentPlan;assert.equal(progress.appliedMinor,1500);assert.equal(progress.rows[0].status,"paid");assert.equal(progress.rows[1].paidMinor,500);
+  const creditApplied=await post("apply_credit","alice",planPaid.revision,{sourcePaymentId:fullReceipt,amountMinor:100});
+  assert.equal((await own("my_statement",{yearId:"year"})).paymentPlan.appliedMinor,1600);
+  const planCorrection=await post("request_reversal","alice",creditApplied.revision,{entryId:planReceipt,reason:"Correct received amount"});
+  const planReversed=await call("approve_reversal",{personId:"alice",yearId:"year",expectedRevision:creditApplied.revision,requestId:randomUUID(),approvalId:planCorrection.approvalId},third);
+  assert.equal((await own("my_statement",{yearId:"year"})).paymentPlan.appliedMinor,100);
+  const changedFee=await call("create_fee",{yearId:"year",code:"NEW-FEE",name:"New fee",amountMinor:500});
+  const changed=await post("post_charge","alice",planReversed.revision,{feeId:changedFee.feeId});
+  assert.equal((await own("my_statement",{yearId:"year"})).paymentPlan.status,"review_required");
+  const replacementId=randomUUID(),replacement={...planInput,requestId:replacementId,expectedRevision:changed.revision,expectedPlanRevision:2,downPaymentMinor:0,downPaymentDate:null};
+  await call("create_payment_plan",replacement);
+  const subsequent=await post("record_payment","alice",changed.revision,{amountMinor:100,method:"cash",reference:"STALE-PLAN"});
+  await assert.rejects(call("approve_payment_plan",{...approvePlan,planId:replacementId,expectedRevision:subsequent.revision,expectedPlanRevision:3},third),{code:"failed-precondition"});
+  await call("reject_payment_plan",{personId:"alice",yearId:"year",planId:replacementId,expectedPlanRevision:3,reason:"Balance changed"},third);
+  const finalPlanId=randomUUID();await call("create_payment_plan",{...replacement,requestId:finalPlanId,expectedRevision:subsequent.revision,expectedPlanRevision:4});
+  await call("approve_payment_plan",{...approvePlan,planId:finalPlanId,expectedRevision:subsequent.revision,expectedPlanRevision:5},third);
+  assert.equal((await db.doc(root+"finance_payment_plans/"+planId).get()).data().status,"superseded");
+  const replaced=(await own("my_statement",{yearId:"year"})).paymentPlan;assert.equal(replaced.planId,finalPlanId);assert.equal(replaced.scheduledMinor,subsequent.balanceMinor);assert.equal(replaced.appliedMinor,0);
+  const finalSession=(await call("current_cashier_session")).session;await call("close_cashier_session",{sessionId:finalSession.sessionId,expectedRevision:finalSession.revision,requestId:randomUUID(),countedCashMinor:1600,reason:""});
   await call("set_student_statement_policy",{enabled:false,expectedRevision:1,reason:"Publication temporarily paused"});
   assert.equal((await own("my_finance_setup")).enabled,false);
   await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
