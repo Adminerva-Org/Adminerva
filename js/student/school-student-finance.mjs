@@ -7,7 +7,7 @@ const status=message=>{el("studentFinanceStatus").textContent=message;};
 const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=String(text);return n;};
 let picker,epoch=0,statement=null,years=[],busy=false;
 function admitted(){const c=picker?.scope.current;return c&&!c.platformOverride&&c.roles.includes("student")&&c.uid===auth.currentUser?.uid;}
-function clearStatement(){statement=null;el("studentFinanceBalance").hidden=true;el("studentFinanceHistory").hidden=true;el("studentFinanceAmount").textContent="";el("studentFinanceCredit").textContent="";el("studentFinanceYearLabel").textContent="";el("studentFinanceRows").replaceChildren();el("studentFinanceMore").hidden=true;}
+function clearStatement(){el("studentFinancePlan").hidden=true;el("studentFinancePlanRows").replaceChildren();statement=null;el("studentFinanceBalance").hidden=true;el("studentFinanceHistory").hidden=true;el("studentFinanceAmount").textContent="";el("studentFinanceCredit").textContent="";el("studentFinanceYearLabel").textContent="";el("studentFinanceRows").replaceChildren();el("studentFinanceMore").hidden=true;}
 function clear(){epoch++;busy=false;years=[];clearStatement();el("studentFinanceYear").replaceChildren();el("studentFinanceWorkspace").hidden=true;controls();}
 function controls(){el("studentFinanceYear").disabled=busy||!years.length;el("studentFinanceReload").disabled=busy;el("studentFinanceMore").disabled=busy||!statement?.nextBefore;}
 async function request(action,data,run){
@@ -28,7 +28,7 @@ async function loadStatement(run,append=false){
  const prior=statement;if(!append)clearStatement();
  const r=await request("my_statement",{yearId,...(append&&prior?{beforeSequence:prior.nextBefore,expectedRevision:prior.revision}:{})},run);
  if(r.yearId!==yearId||r.enabled!==true||r.currency!=="PHP")throw Error("Statement scope changed.");
- statement=r;el("studentFinanceBalance").hidden=false;el("studentFinanceHistory").hidden=false;el("studentFinanceAmount").textContent=money(r.balanceMinor);el("studentFinanceCredit").textContent=money(r.creditMinor||0);el("studentFinanceYearLabel").textContent=r.academicYear.name;
+ statement=r;const plan=r.paymentPlan,planRows=el("studentFinancePlanRows");planRows.replaceChildren();el("studentFinancePlan").hidden=!plan;if(plan){planRows.append(node("p",plan.status==="review_required"?"Your school needs to review this schedule because the account changed. Contact Finance for updated due dates.":"Applied: "+money(plan.appliedMinor)+" · Remaining: "+money(plan.remainingMinor)+" · Overdue: "+money(plan.overdueMinor)));if(plan.status!=="review_required"){const list=node("ul","");list.className="finance-list";for(const t of plan.rows)list.append(node("li",t.dueDate+" · "+(t.kind==="down_payment"?"Down payment":"Installment")+" · "+money(t.amountMinor)+" · "+t.status.replaceAll("_"," ")+" · remaining "+money(t.outstandingMinor)));planRows.append(list);}}el("studentFinanceBalance").hidden=false;el("studentFinanceHistory").hidden=false;el("studentFinanceAmount").textContent=money(r.balanceMinor);el("studentFinanceCredit").textContent=money(r.creditMinor||0);el("studentFinanceYearLabel").textContent=r.academicYear.name;
  const list=el("studentFinanceRows");if(!append)list.replaceChildren();
  if(!r.entries.length&&!append)list.append(node("p","No charges or payments have been posted for this year."));
  for(const entry of r.entries)list.append(row(entry));el("studentFinanceMore").hidden=!r.nextBefore;status("Statement loaded. Contact the school Finance office about any discrepancy.");
