@@ -1,4 +1,4 @@
-import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-1";
+import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
 import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Class meeting ledger. Teacher attestation, not attendance or mastery. */

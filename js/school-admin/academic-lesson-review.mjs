@@ -1,4 +1,4 @@
-import {mountDeliveryChooser} from "../lesson-review/instruction-delivery.mjs?v=20261208-1";
+import {mountDeliveryChooser} from "../lesson-review/instruction-delivery.mjs?v=20261208-2";
 import {mountCurriculumChooser} from "../lesson-review/curriculum-map.mjs?v=20261207-4";
 import {mountCoordinatorAppointments} from "./coordinator-appointments.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";

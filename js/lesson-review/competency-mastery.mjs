@@ -1,3 +1,4 @@
+import {mountRemediationGroup,mountInterventionLedger} from "./competency-interventions.mjs?v=20261208-1";
 /** Read-only competency indicators and audited school-wide policy. */
 const el=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
 const button=(label,action)=>{const b=el("button",label,"av-secondary-button min-h-11");b.type="button";b.onclick=action;return b;};
@@ -9,8 +10,11 @@ export function mountMasteryPanel({host,call,isCurrent,offeringId,scope}){
  const current=()=>alive&&isCurrent()&&host.isConnected,api=(action,fields={})=>call(action,{scope,offeringId,...fields}),status=el("p","","text-sm"),body=el("div","","space-y-3");
  status.setAttribute("role","status");
  const trigger=button("Load competency indicators",()=>load());
- host.replaceChildren(el("p","Read-only indicators from published criterion results. No change to Gradebook, Class Record or promotion decisions.","text-sm text-slate-600"),trigger,status,body);
+ const follow=el("details","","border rounded-lg p-3 space-y-2"),followHost=el("div","","space-y-2");follow.append(el("summary","Instructional follow-up records","font-semibold cursor-pointer"),followHost);
+ const ledger=mountInterventionLedger({host:followHost,api,current,scope});let groupDispose=null;
+ host.replaceChildren(el("p","Read-only indicators from published criterion results. No change to Gradebook, Class Record or promotion decisions.","text-sm text-slate-600"),follow,trigger,status,body);
  async function load(){
+  groupDispose?.();groupDispose=null;
   const run=++serial;trigger.disabled=true;body.replaceChildren();status.textContent="Loading published evidence and school policy…";
   try{const result=await api("get_class_mastery",studentId?{personId:studentId}:{});if(!current()||run!==serial)return;model=result;render();}
   catch(e){if(current()&&run===serial)status.textContent=e.message||"Competency report unavailable.";}
@@ -47,7 +51,7 @@ export function mountMasteryPanel({host,call,isCurrent,offeringId,scope}){
   }
   const filter=el("select");filter.add(new Option("All competencies","all"));filter.add(new Option("Needs evidence or instructional review","review"));filter.add(new Option("Mapped competencies only","mapped"));const list=el("div","","space-y-2");
   function renderRows(){
-   list.replaceChildren();
+   groupDispose?.();groupDispose=null;list.replaceChildren();
    const rows=r.competencies.filter(c=>filter.value==="all"||filter.value==="mapped"&&c.mapped||filter.value==="review"&&(studentId?["not_assessed","insufficient_evidence","mixed_evidence","below_target"].includes(c.status):c.counts.not_assessed+c.counts.insufficient_evidence+c.counts.mixed_evidence+c.counts.below_target>0));
    for(const c of rows){
     const card=el("article","","border rounded-lg p-3 space-y-1");card.append(el("h5","Week "+c.week+" · "+c.code+" — "+c.description,"font-semibold text-sm break-words"));
@@ -58,10 +62,11 @@ export function mountMasteryPanel({host,call,isCurrent,offeringId,scope}){
     }else{
      for(const [name,count] of Object.entries(c.counts))if(count)card.append(el("p",labels[name]+": "+count,"text-sm"));
     }
+    if(scope==="teacher"&&!studentId){const groupHost=el("div","","space-y-2");card.append(button("Review learner groups",()=>{groupDispose?.();groupDispose=mountRemediationGroup({host:groupHost,api,current,competency:c,onSaved:()=>{follow.open=true;void ledger.refresh();}});}),groupHost);}
     if(!c.mapped)card.append(el("p","No eligible current-version criterion mapping.","text-xs"));list.append(card);
    }if(!rows.length)list.append(el("p","No competencies match this filter.","text-sm"));
   }
   filter.onchange=renderRows;body.append(field("Filter competencies",filter),list);renderRows();
  }
- return ()=>{alive=false;++serial;host.replaceChildren();};
+ return ()=>{alive=false;++serial;groupDispose?.();ledger.dispose();host.replaceChildren();};
 }
