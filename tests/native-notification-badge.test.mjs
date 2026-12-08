@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 import {publishNativeUnreadBadge} from "../js/core/native-notification-badge.mjs";
+import {captureNotificationRoute,notificationRouteCurrent} from "../js/core/notification-routing.mjs";
 const require=createRequire(import.meta.url);
 const {createDesktopBadge}=require("../apps/desktop/desktop-badge.cjs");
 test("only the current account's bounded unread count is projected",()=>{
@@ -35,4 +36,31 @@ test("native shell never registers browser web push, but browser path remains",(
  assert.match(source,/\["desktop","android","ios"\].includes\(window.adminervaClient\?\.kind\)\)return false/);
  assert.match(source,/native-push-not-configured/);
  assert.match(source,/navigator.serviceWorker.register/);
+});
+
+
+test("notification routes preserve the exact canonical destination and reject stale native context",()=>{
+ const base={uid:"a",authUid:"a",epoch:1,contextEpoch:2,href:"https://example.test/student-home.html?schoolId=s1",roleReady:true};
+ const target="student-assessments.html?schoolId=s1&assessmentId=exam-1";
+ for(const kind of ["android","ios","desktop"]){
+  const native={kind,channel:"restricted-pilot",protocol:1,...(kind==="desktop"?{}:{accountUid:"a"})};
+  const context={...base,native},receipt=captureNotificationRoute(target,context);
+  assert.equal(receipt.target,target);assert.equal(notificationRouteCurrent(receipt,context),true);
+  for(const patch of [{authUid:"b"},{uid:"b"},{epoch:2},{contextEpoch:3},{roleReady:false},{href:"https://example.test/student-home.html?schoolId=s2"},{native:{...native,channel:"public-preview"}},{native:{...native,protocol:2}},{native:{...native,accountUid:"b"}},{native:undefined}])
+   assert.equal(notificationRouteCurrent(receipt,{...context,...patch}),false);
+  assert.equal(captureNotificationRoute("https://example.net/private",context).target,"issues.html");
+  assert.equal(captureNotificationRoute("mobile-session.html",context).target,"issues.html");
+ }
+ assert.equal(captureNotificationRoute(target,{...base,native:{kind:"android",channel:"restricted-pilot",protocol:1}}),null);
+ assert.equal(captureNotificationRoute(target,{...base,authUid:"b"}),null);
+ const browser=captureNotificationRoute(target,base);assert.equal(browser.client,"browser");assert.equal(notificationRouteCurrent(browser,base),true);
+});
+
+test("in-app notification clicks check current receipt before reads and again before navigation",()=>{
+ const source=readFileSync("js/core/notifications.mjs","utf8");
+ const click=source.slice(source.indexOf('link.addEventListener("click"'),source.indexOf('const meta=make("div"'));
+ assert.match(click,/if\(!notificationRouteCurrent\(receipt,routeContext\(\)\)\)\{event.preventDefault\(\);return;\}/);
+ assert.match(click,/receipt.client==="browser"&&/);
+ assert.match(click,/request===openRequest&&notificationRouteCurrent\(receipt,routeContext\(\)\)\)window.location.assign\(receipt.target\)/);
+ assert.doesNotMatch(click,/window.open\(|openExternal\(/);
 });

@@ -2,14 +2,14 @@ import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
 import { auth, db } from "./firebase-core.js?v=1.3.0";
-import {notificationTarget,previewDestination} from "./notification-routing.mjs?v=20261201-school-routes";
+import {notificationTarget,previewDestination,captureNotificationRoute,notificationRouteCurrent} from "./notification-routing.mjs?v=20261208-native-route1";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
 import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=1.3.8";
 import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4.19";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, setDoc, serverTimestamp } from "./teaching-firestore.mjs?v=1.3.2";
 
-let listenEpoch=0,pushEpoch=0,roleReady=false;
+let listenEpoch=0,pushEpoch=0,roleReady=false,notificationContextEpoch=0,openRequest=0;
 import {publishNativeUnreadBadge} from "./native-notification-badge.mjs";
 const state = { user:null, notifications:[], issues:[], submissions:[], gradingAlerts:[], history:[], unsubscribe:[], read:new Set(), filter:"all", search:"", muted:new Set(), errors:new Set(), open:false, pushState:null };
 const isAdmin = () => staffRole(state.user)==="admin";
@@ -42,6 +42,8 @@ function rememberLocal(record){try{const items=localHistory().filter(x=>x.source
 function restorePreferences(){try{return new Set(JSON.parse(localStorage.getItem(settingsKey())||"[]"))}catch{return new Set()}}
 function storePreferences(){try{localStorage.setItem(settingsKey(),JSON.stringify([...state.muted]))}catch{}}
 const targetUrl = notificationTarget;
+const routeContext=()=>({uid:state.user?.uid,authUid:auth.currentUser?.uid,epoch:listenEpoch,
+  contextEpoch:notificationContextEpoch,href:location.href,roleReady,native:window.adminervaClient});
 function restoreRead(){try{return new Set(JSON.parse(localStorage.getItem(keyName())||"[]"))}catch{return new Set()}}
 function storeRead(){try{localStorage.setItem(keyName(),JSON.stringify([...state.read].slice(-400)))}catch{}}
 function unread(item){return !item.history && !item.readAt && !state.read.has(item.key)}
@@ -94,7 +96,9 @@ function render(){
     const wrapper=make("article","av-notification-item border-b border-slate-100 px-3 py-2.5");
     if(unread(n))wrapper.dataset.unread="true";
     const link=make("a","block min-w-0 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500");
-    link.href=targetUrl(n.target);
+    const receipt=captureNotificationRoute(n.target,routeContext());
+    if(receipt)link.href=receipt.target;
+    else link.setAttribute("aria-disabled","true");
     const heading=make("div","flex gap-2 justify-between items-start min-w-0");
     heading.append(make("strong","text-sm leading-5 text-slate-900 break-words min-w-0",n.title));
     if(unread(n)){
@@ -104,13 +108,15 @@ function render(){
     link.append(heading);
     if(n.body)link.append(make("p","text-xs leading-5 text-slate-600 break-words mt-0.5 av-notification-body",n.body));
     link.addEventListener("click",async event=>{
-      // Preserve normal browser open-in-new-tab gestures.
-      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey){void markRead(n);return;}
+      if(!notificationRouteCurrent(receipt,routeContext())){event.preventDefault();return;}
+      // Browser gestures remain available; native private links stay in the
+      // admitted workspace and use its ordinary page/role guards.
+      const request=++openRequest;
+      if(receipt.client==="browser"&&(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)){void markRead(n);return;}
       event.preventDefault();
-      const epoch=listenEpoch,uid=state.user?.uid;
       void markRead(n);
       await Promise.race([remember(n,Boolean(n.pinned)),new Promise(resolve=>setTimeout(resolve,1300))]);
-      if(epoch===listenEpoch&&state.user?.uid===uid)window.location.assign(targetUrl(n.target));
+      if(request===openRequest&&notificationRouteCurrent(receipt,routeContext()))window.location.assign(receipt.target);
     });
     const meta=make("div","flex items-center gap-2 mt-1.5 min-w-0");
     meta.append(make("span","av-notification-type",typeLabels[n.type]||"Notice"));
@@ -305,12 +311,16 @@ export function mountNotificationCenter(){
   const list=make("div","av-notification-list overflow-y-auto overscroll-contain");
   list.id="av-alert-list";list.setAttribute("aria-live","polite");panel.append(list);root.append(panel);
   document.addEventListener("adminerva-menu-open",event=>{if(event.detail!==panel.id){state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");}});
-  button.addEventListener("click",()=>{const opening=!state.open;document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:panel.id}));state.open=opening;panel.classList.toggle("hidden",!state.open);
+  button.addEventListener("click",()=>{const opening=!state.open;document.dispatchEvent(new CustomEvent("adminerva-menu-open",{detail:panel.id}));state.open=opening;panel.classList.toggle("hidden",!state.open);if(opening)render();
     button.setAttribute("aria-expanded",String(state.open))});
   document.addEventListener("click",e=>{if(state.open&&!root.contains(e.target)){
     state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false")}});
   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&state.open){
     state.open=false;panel.classList.add("hidden");button.setAttribute("aria-expanded","false");button.focus()}});
+  const invalidateRoute=()=>{++notificationContextEpoch;render();};
+  document.addEventListener("adminerva:context-changed",invalidateRoute);
+  document.addEventListener("adminerva:navigation-context-changed",invalidateRoute);
+  window.addEventListener("popstate",invalidateRoute);
   onAuthStateChanged(auth,listen);
   document.addEventListener("adminerva-notification-preferences",event=>{if(event.detail?.uid===state.user?.uid){state.muted=restorePreferences();render();void refreshPushPrompt();}});
   document.addEventListener("adminerva-push-device",event=>{if(event.detail?.uid===state.user?.uid)void refreshPushPrompt();});

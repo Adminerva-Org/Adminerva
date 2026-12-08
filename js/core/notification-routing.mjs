@@ -23,3 +23,26 @@ export function previewDestination(type) {
     default: return 'issues.html';
   }
 }
+
+/** In-app routing receipt, not a school authorization grant. Native push and
+ * external app links must not call this with an unverified notification. */
+function routeContext({uid,authUid,epoch,contextEpoch,href,roleReady,native}={}){
+  if(typeof uid!=="string"||!uid||uid!==authUid||roleReady!==true||typeof href!=="string")return null;
+  let client="browser";
+  if(native!=null){
+    if(!["desktop","android","ios"].includes(native.kind)||native.protocol!==1||
+       !["restricted-pilot","release"].includes(native.channel))return null;
+    if(native.kind!=="desktop"&&native.accountUid!==uid)return null;
+    if(native.accountUid!=null&&native.accountUid!==uid)return null;
+    client=native.kind+":"+native.channel;
+  }
+  return {uid,epoch,contextEpoch,href,client};
+}
+export function captureNotificationRoute(value,context){
+  const scope=routeContext(context);
+  return scope?Object.freeze({...scope,target:notificationTarget(value)}):null;
+}
+export function notificationRouteCurrent(receipt,context){
+  const scope=routeContext(context);
+  return Boolean(receipt&&scope&&Object.keys(scope).every(key=>scope[key]===receipt[key]));
+}
