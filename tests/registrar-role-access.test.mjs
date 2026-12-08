@@ -168,3 +168,9 @@ test("Finance-only navigation does not expose teaching or Registrar workspaces",
  const prev=globalThis.location,storage=globalThis.sessionStorage;globalThis.location={pathname:"/school-finance.html",search:"",href:"https://adminerva.example/school-finance.html"};globalThis.sessionStorage={getItem:()=>""};
  try{const ia=buildNavigationIA({isFinance:true});assert.equal(roleHome("finance"),"school-finance.html");assert.equal(workspaceHome({schoolFinance:true}),"school-finance.html");assert.deepEqual(ia.workspaces.map(w=>w.id),["finance"]);const access={schoolFinance:true,v4Schools:[{schoolId:"school-a",roles:["finance"]}]};assert.equal(sessionDestination("school-enrollment.html",access),"school-finance.html");assert.equal(sessionDestination("school-finance.html",access),"school-finance.html");assert.equal(sessionDestination("teacher-home.html",access),"school-finance.html");}finally{globalThis.location=prev;globalThis.sessionStorage=storage;}
 });
+
+
+test("student financial statement navigation is restricted to verified school students",()=>{
+ const prev=globalThis.location,storage=globalThis.sessionStorage;globalThis.location={pathname:"/school-student-finance.html",search:"",href:"https://adminerva.example/school-student-finance.html"};globalThis.sessionStorage={getItem:()=>""};
+ try{const target="school-student-finance.html",access={schoolStudent:true,v4Schools:[{schoolId:"school-a",roles:["student"]}]};assert.equal(sessionDestination(target,access),target);assert.notEqual(sessionDestination(target,{schoolFinance:true}),target);assert.notEqual(sessionDestination(target,{platformAdmin:true,schoolStudent:true}),target);const ia=buildNavigationIA({isStudent:true,hasSchoolStudent:true});assert.ok(ia.workspaces.flatMap(w=>w.groups).flatMap(g=>g.items).some(i=>i[2]===target));}finally{globalThis.location=prev;globalThis.sessionStorage=storage;}
+});
