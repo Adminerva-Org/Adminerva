@@ -24,7 +24,7 @@ function accountState(doc,schoolId,personId,yearId){
  if(row.schoolId!==schoolId||row.personId!==personId||row.yearId!==yearId||row.currency!==CURRENCY||!Number.isSafeInteger(row.balanceMinor)||row.balanceMinor<0||row.balanceMinor>MAX_BALANCE||!Number.isSafeInteger(row.revision)||row.revision<1)deny("data-loss","Student account integrity requires review.");
  return {balanceMinor:row.balanceMinor,creditMinor:checkedCredit(row.creditMinor),revision:row.revision};
 }
-function nextBalance(balance,delta){const next=balance+delta;if(!Number.isSafeInteger(next)||next<0||next>MAX_BALANCE)deny("failed-precondition","This transaction would exceed the supported balance or create an unapplied credit. Review the account first.");return next;}
+function nextBalance(balance,delta){const next=balance+delta;if(!Number.isSafeInteger(next)||next<0||next>MAX_BALANCE)deny("failed-precondition","This transaction would create a negative balance or exceed the supported limit. Review the account first.");return next;}
 function checkedCredit(value){const v=value===undefined?0:value;if(!Number.isSafeInteger(v)||v<0||v>MAX_BALANCE)deny("data-loss","Student credit integrity requires review.");return v;}
 function creditDeltaOf(row){const v=row.creditDeltaMinor===undefined?0:row.creditDeltaMinor;if(!Number.isSafeInteger(v)||Math.abs(v)>MAX_AMOUNT)deny("data-loss","Credit movement integrity requires review.");return v;}
 function paymentSplit(balance,gross,allowExcess=false){amount(gross);if(!Number.isSafeInteger(balance)||balance<0||balance>MAX_BALANCE)deny("data-loss","Invalid receivable balance.");const appliedMinor=Math.min(balance,gross),unappliedMinor=gross-appliedMinor;if(unappliedMinor&&!allowExcess)deny("failed-precondition","Payment exceeds outstanding balance. Explicitly review the excess as unapplied credit.");return {appliedMinor,unappliedMinor};}
@@ -77,7 +77,7 @@ async function readStatement({tx,db,schoolId,personId,yearId,input,includeCredit
    const snapshot=await tx.get(query.limit(51)),entries=snapshot.docs.slice(0,50).map(d=>{verifyEntry(d,schoolId,accountId,personId,yearId);return presentEntry(d);});
    const start=input.beforeSequence!==undefined?input.beforeSequence-1:state.revision;
    if(entries.length!==Math.min(start,50)||entries.some((entry,i)=>entry.sequence!==start-i||(i>0&&(entries[i-1].balanceMinor-entries[i-1].deltaMinor!==entry.balanceMinor||entries[i-1].creditMinor-entries[i-1].creditDeltaMinor!==entry.creditMinor))||(entry.sequence===1&&(entry.balanceMinor!==entry.deltaMinor||entry.creditMinor!==entry.creditDeltaMinor)))||(!input.beforeSequence&&state.revision>0&&(entries[0]?.balanceMinor!==state.balanceMinor||entries[0]?.creditMinor!==state.creditMinor)))deny("data-loss","Ledger statement and balance are inconsistent.");
-   const creditSources=includeCreditSources?await availableCredits(tx,accountRef,schoolId,accountId,personId,yearId,state):undefined;
+   const creditSources=includeCreditSources||state.creditMinor>0?await availableCredits(tx,accountRef,schoolId,accountId,personId,yearId,state):undefined;
    return {schoolId,personId,yearId,student,academicYear,currency:CURRENCY,...state,entries,...(includeCreditSources?{creditSources}:{}),nextBefore:snapshot.size>50?entries[entries.length-1].sequence:null};
 
 }
