@@ -339,6 +339,18 @@ function resolveEffectivePlacementOnDate(review,date,registrationId){
 }
 
 
+// Cross-period review treats an unresolved period as unknown even when another
+// period has a verified eligible registration. Never infer a missing placement.
+function classifyAnnualPlacementDate(periods,date){
+  if(!periods.length)return "no_period_records";
+  if(periods.some(period=>period.state==="unavailable"))return "unavailable";
+  if(periods.some(period=>period.state==="review_required"))return "review_required";
+  const relevant=periods.filter(period=>period.state!=="outside_period");
+  if(!relevant.length)return "no_period_records";
+  const eligible=relevant.reduce((sum,period)=>sum+period.eligibleCount,0);
+  return eligible>1?"overlap":eligible===1?"eligible":"not_enrolled_on_date";
+}
+
 // SF1 preparation is a diagnostic for existing canonical fields only. Do not
 // infer name components, religion, ethnicity, parent relationships or old addresses.
 function schoolRegisterCoreIssues({schoolId,personId,person,profile,claim,guardians,contact,date,sectionGrade,registrationGrade}){
@@ -1455,6 +1467,87 @@ function createSchoolEnrollmentService({db}){
       },{readOnly:true});
     }
 
+    if(input.action==="historical_school_population_review"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for population review.");
+      const yearId=checkId(input.yearId,"Academic year"),date=input.date,
+        cursor=input.cursor?checkId(input.cursor,"Person cursor",128):null,pageSize=10;
+      // Page canonical people rather than registrations: a person may have multiple periods.
+      async function yearContext(read){
+        const [year,profile]=await Promise.all([read(db.doc(root+"academic_years/"+yearId)),read(db.doc(root+"configuration/profile"))]);
+        const yr=year.data()||{},settings=profile.data()||{};
+        if(!year.exists||yr.schoolId!==ctx.schoolId)deny("not-found","Academic year not found.");
+        if(!profile.exists||settings.schoolId!==ctx.schoolId||!settings.timezone||
+          !validPlacementDate(yr.startDate)||!validPlacementDate(yr.endDate)||yr.startDate>yr.endDate)
+          deny("failed-precondition","Configure school timezone and exact academic-year dates first.");
+        let today;
+        try{const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:settings.timezone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(x=>[x.type,x.value]));today=p.year+"-"+p.month+"-"+p.day;}
+        catch{deny("failed-precondition","School timezone needs review.");}
+        if(!validPlacementDate(date)||date<yr.startDate||date>yr.endDate||date>today)deny("invalid-argument","Choose a date within the academic year, no later than today.");
+        return {startDate:yr.startDate,endDate:yr.endDate,timezone:settings.timezone,today};
+      }
+      const page=await db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);const calendar=await yearContext(ref=>tx.get(ref));
+        let query=db.collection(root+"people").where("kind","==","student").orderBy(FieldPath.documentId()).limit(pageSize+1);
+        if(cursor)query=query.startAfter(cursor);
+        const snap=await tx.get(query);
+        return {calendar,docs:snap.docs.slice(0,pageSize),more:snap.size>pageSize};
+      },{readOnly:true});
+      const items=[];let invalidPeople=0;
+      for(const doc of page.docs){
+        if(doc.data().schoolId!==ctx.schoolId||!(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/).test(doc.id)){invalidPeople++;continue;}
+        try{
+          const item=await db.runTransaction(async tx=>{
+            await requireCurrentAdmin(tx);const read=ref=>tx.get(ref);
+            const calendar=await yearContext(read);
+            if(JSON.stringify(calendar)!==JSON.stringify(page.calendar))return {state:"review_required"};
+            const history=await readStudentHistory(doc.id,read);
+            const records=history.registrations.filter(row=>row.yearId===yearId);
+            let state="review_required",periodCount=0;
+            if(history.complete){
+              const terms=[...new Set(records.map(row=>row.termId))];
+              periodCount=terms.length;
+              if(!records.length)state="no_year_records";
+              else if(terms.length<=12&&terms.every(id=>typeof id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id))){
+                const periods=[];
+                for(const termId of terms){
+                  try{
+                    const termCalendar=await effectiveCalendarContext(yearId,termId,read);
+                    const rows=records.filter(row=>row.termId===termId);
+                    if(rows.some(row=>row.programId!==termCalendar.programId)){periods.push({state:"review_required"});continue;}
+                    if(date<termCalendar.startDate||date>termCalendar.endDate){periods.push({state:"outside_period"});continue;}
+                    const review=await effectiveDateContext(doc.id,yearId,termId,read,history);
+                    if(!review.current){periods.push({state:"review_required"});continue;}
+                    // A verified date cannot certify an invalid or foreign section.
+                    let valid=true;
+                    for(const row of review.records){
+                      if(typeof row.sectionId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.sectionId)){valid=false;break;}
+                      const section=await read(db.doc(root+"sections/"+row.sectionId)),data=section.data()||{};
+                      if(!section.exists||data.schoolId!==ctx.schoolId||data.programId!==row.programId||!row.gradeLevel||String(data.gradeLevel)!==String(row.gradeLevel)){valid=false;break;}
+                    }
+                    if(!valid){periods.push({state:"review_required"});continue;}
+                    const states=review.records.map(row=>resolveEffectivePlacementOnDate(review,date,row.registrationId).state);
+                    periods.push(states.some(value=>!["eligible","not_enrolled_on_date"].includes(value))?{state:"review_required"}:{state:"reviewed",eligibleCount:states.filter(value=>value==="eligible").length});
+                  }catch(error){
+                    if(error instanceof TenantAccessError&&error.code==="permission-denied")throw error;
+                    periods.push({state:error instanceof TenantAccessError?"review_required":"unavailable"});
+                  }
+                }
+                state=classifyAnnualPlacementDate(periods,date);
+              }
+            }
+            return {personId:doc.id,displayName:history.person.displayName,studentNumber:history.person.studentNumber,state,periodCount};
+          },{readOnly:true});
+          if(item.personId)items.push(item);else invalidPeople++;
+        }catch(error){
+          if(error instanceof TenantAccessError&&error.code==="permission-denied")throw error;
+          // Do not return stale person identity after the scoped person check fails.
+          invalidPeople++;
+        }
+      }
+      return {schoolId:ctx.schoolId,yearId,date,items,invalidPeople,nextCursor:page.more?page.docs.at(-1).id:null,
+        asOf:Date.now(),basis:"canonical_student_directory_candidates",officialPopulationVerified:false,attendanceDenominatorAvailable:false};
+    }
+
     if(input.action==="historical_section_roster_review"){
       if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for historical roster review.");
       const yearId=checkId(input.yearId,"Academic year"),termId=checkId(input.termId,"Academic period"),
@@ -2486,7 +2579,7 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,planCanonicalSectionChange,progressionEvidenceToken,
-  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
+  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,classifyAnnualPlacementDate,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
   canReviewApplication,
   isReviewedApplicationRevision,
   normalizeAdmissionRequirements,
