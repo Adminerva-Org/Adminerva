@@ -243,6 +243,7 @@ async function checkAccess(user){
      !/\/(owner-schools|agency-headquarters|platform-runtime-lab|admin-analytics|settings|issues|wiki|patch-notes|future-workspace)\.html$/.test(currentPath)){
     replacePage("owner-schools.html");return;
   }
+  if(currentPath.endsWith("/school-student-finance.html")&&(!access.schoolStudent||access.platformAdmin||platformSchoolView)){replacePage(roleHome(actualRole));return;}
   if(/\/(school-student-projects|school-student-settings|school-student-assessments|school-student-grades|student-attendance-officer)\.html$/.test(currentPath)&&
      !(access.schoolStudent||(platformSchoolView&&activeRole==="student"))){
     replacePage(roleHome(actualRole));return;
@@ -253,7 +254,7 @@ async function checkAccess(user){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
       "student-home.html","student-attendance-officer.html","school-student-projects.html","school-student-settings.html",
-      "school-student-assessments.html","school-student-grades.html",
+      "school-student-assessments.html","school-student-grades.html","school-student-finance.html",
       "student-dashboard.html","student-settings.html","student-assessments.html",
       "student-classroom.html","student-subject.html",
       "student-practice.html","student-playground.html","student-xml-lab.html","student-support.html",
