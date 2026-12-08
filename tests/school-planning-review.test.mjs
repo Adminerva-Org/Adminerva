@@ -203,3 +203,26 @@ test("mastery report preserves current person identity and excludes stale, dupli
  assert.equal(report.diagnostics.retrospectiveTasks,1);assert.equal(report.diagnostics.olderVersionTasks,1);assert.equal(report.diagnostics.excludedTasks,1);
  const individual=buildReport({...opts,personId:"p"}).competencies[0];assert.equal(individual.assessments,2);assert.equal(individual.average,80);
 });
+
+const {recommendation,caseId,cleanPlan,transition,laterEvidence}=require("../functions/school-curriculum-interventions.js");
+test("remediation suggestions distinguish missing evidence from learning difficulty",()=>{
+ assert.equal(recommendation("not_assessed",true).type,"evidence_check");
+ assert.equal(recommendation("insufficient_evidence",true).type,"evidence_check");
+ assert.equal(recommendation("evidence_only",true).type,"evidence_check");
+ assert.equal(recommendation("below_target",true).type,"reteach");
+ assert.equal(recommendation("mixed_evidence",true).type,"guided_practice");
+ assert.equal(recommendation("consistent_at_target",true).type,"enrichment");
+ assert.equal(recommendation("below_target",false).type,"evidence_check");
+ assert.notEqual(caseId("class","person","map",1,"unit","M1"),caseId("class","person","map",2,"unit","M1"));
+ assert.throws(()=>cleanPlan({type:"reteach",activity:"",targetDate:"2026-02-30"}),{code:"invalid-argument"});
+});
+test("intervention closure is teacher-confirmed, ignores prior tasks and retains evidence references",()=>{
+ const row={status:"delivered",deliveredAt:1000,baseline:{sources:[{taskId:"old"}]}},policy={revision:2};
+ const indicator={evidence:[{taskId:"old",publishedAt:2000,gradeRevision:2,mappingRevision:1},{taskId:"before",publishedAt:900,gradeRevision:1,mappingRevision:1},{taskId:"new",publishedAt:3000,gradeRevision:1,mappingRevision:1}]};
+ assert.deepEqual(laterEvidence(indicator,row).map(e=>e.taskId),["new"]);
+ assert.throws(()=>transition(row,{transition:"close",note:"Review"},null,policy,4000),{code:"failed-precondition"});
+ assert.equal(transition(row,{transition:"close",note:"Review",confirmWithoutEvidence:true},null,policy,4000).closureType,"closed_without_later_evidence");
+ assert.equal(transition(row,{transition:"close",note:"Review"},indicator,policy,4000).closureType,"reviewed_with_later_publication");
+ assert.throws(()=>transition({...row,status:"planned"},{transition:"close",note:"Review"},indicator,policy,4000),{code:"failed-precondition"});
+ assert.throws(()=>transition({...row,status:"closed"},{transition:"delivered"},null,policy,4000),{code:"failed-precondition"});
+});
