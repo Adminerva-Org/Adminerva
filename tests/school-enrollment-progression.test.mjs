@@ -566,3 +566,38 @@ test("annual progression callable returns scoped aggregates only",async()=>{
   h.rows.set(h.root+"directory_audit/foreign",{schoolId:"foreign",fromYearId:"year",action:"student_registration_progressed"});
   result=await h.call("annual_registration_coverage");assert.equal(result.state,"reviewed");assert.equal(result.progressionCoverage.state,"scope_conflict");assert.equal(result.progressionCoverage.outcomes,null);
 });
+
+
+test("cross-period classification never counts unresolved or overlapping candidates as enrolled",()=>{
+  const {classifyAnnualPlacementDate:classify}=require("../functions/school-enrollment.js");
+  const eligible={state:"reviewed",eligibleCount:1},outside={state:"outside_period"},not={state:"reviewed",eligibleCount:0};
+  assert.equal(classify([eligible,outside]),"eligible");
+  assert.equal(classify([eligible,eligible]),"overlap");
+  assert.equal(classify([eligible,{state:"review_required"}]),"review_required");
+  assert.equal(classify([eligible,{state:"unavailable"}]),"unavailable");
+  assert.equal(classify([not,outside]),"not_enrolled_on_date");
+  assert.equal(classify([outside]),"no_period_records");
+});
+test("school population review validates school role, dates, directory identity and current attestation",async()=>{
+  const h=placementServiceFixture(),registration=h.root+"student_registrations/"+h.registrationId;
+  h.rows.set(registration,{...h.rows.get(registration),gradeLevel:"7"});
+  h.rows.set(h.root+"sections/section",{...h.rows.get(h.root+"sections/section"),gradeLevel:"7"});
+  const date="2020-06-10";
+  let result=await h.call("historical_school_population_review",{date});
+  assert.equal(result.items[0].state,"review_required");
+  const preview=await h.call("preview_effective_placement_dates");
+  await h.call("save_effective_placement_dates",{token:preview.token,evidenceReference:"Private official source",reason:"Private evidence reason",entries:[{registrationId:h.registrationId,intervals:[{firstDate:"2020-06-05",lastDate:null}]}]});
+  h.rows.set(h.root+"people/empty",{schoolId:"review-school",kind:"student",displayName:"No registration"});
+  h.rows.set(h.root+"people/foreign",{schoolId:"other",kind:"student",displayName:"Foreign private name"});
+  result=await h.call("historical_school_population_review",{date});
+  assert.equal(result.items.find(item=>item.personId==="learner").state,"eligible");
+  assert.equal(result.items.find(item=>item.personId==="empty").state,"no_year_records");
+  assert.equal(result.invalidPeople,1);assert.equal(result.officialPopulationVerified,false);
+  for(const secret of ["Private official source","Private evidence reason","Foreign private name"])assert.equal(JSON.stringify(result).includes(secret),false);
+  await assert.rejects(h.call("historical_school_population_review",{date},"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("historical_school_population_review",{date},"platform"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("historical_school_population_review",{date:"2019-01-01"}),e=>e.code==="invalid-argument");
+  h.rows.set(registration,{...h.rows.get(registration),revision:2});
+  result=await h.call("historical_school_population_review",{date});
+  assert.equal(result.items.find(item=>item.personId==="learner").state,"review_required");
+});
