@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>My Account &amp; Payments · Adminerva</title>
+<link rel="stylesheet" href="css/first-paint.css?v=4.0.0"><script defer src="https://cdn.tailwindcss.com"></script><link rel="stylesheet" href="css/adminerva-ui.css?v=ceb10af702f2"><link rel="stylesheet" href="css/school-finance.css?v=20261207-1"></head>
+<body id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900"><div id="adminerva-nav" data-module="student" data-page="student-finance"></div>
+<main class="finance-main"><header class="finance-heading"><div><p>Student Services</p><h1>My Account &amp; Payments</h1><p>Your school financial statement, in Philippine pesos.</p></div><div id="studentFinanceSchool" hidden></div></header>
+<p id="studentFinanceStatus" role="status" aria-live="polite">Checking school access…</p><button id="studentFinanceReload" type="button" class="finance-secondary">Refresh account</button>
+<section id="studentFinanceWorkspace" hidden>
+<div class="finance-card"><label>Academic year<select id="studentFinanceYear"></select></label>
+<div id="studentFinanceBalance" class="finance-balance" hidden><div><h2>Outstanding balance</h2><p id="studentFinanceYearLabel"></p></div><strong id="studentFinanceAmount"></strong></div></div>
+<section id="studentFinanceHistory" class="finance-card" hidden><h2>Posted transactions</h2><p class="finance-help">Your posted charges, verified payments and corrections. This is a statement, not an official receipt. Contact the school Finance office for payment questions.</p><div id="studentFinanceRows" class="finance-entries"></div><button id="studentFinanceMore" class="finance-secondary" type="button" hidden>Load older transactions</button></section>
+</section><p class="finance-help">Online payment is not available yet. Follow your school's authorized payment instructions. Do not send money to personal accounts based on information from this page.</p></main>
+<script defer src="js/core/release-footer.js?v=ceb10af702f2"></script><script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script><script defer src="js/core/adminerva-nav.js?v=20261208-finance-portal"></script><script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261208-finance-portal"></script><script type="module" src="js/student/school-student-finance.mjs?v=20261208-1"></script></body></html>
