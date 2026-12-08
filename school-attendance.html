@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
   <script defer src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=dee570fece93">
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=dee570fece93">
-<link rel="stylesheet" href="css/workspace-landmarks.css?v=dee570fece93">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=ceb10af702f2">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=ceb10af702f2">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=ceb10af702f2">
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
 <body data-workspace-experience-role="admin" id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900">
@@ -34,6 +34,33 @@
       </label>
       <button id="attendanceRefresh" type="button" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold">Load date</button>
     </div>
+    <div id="attendanceCalendarControl" class="mt-4 border-t border-slate-200 pt-3">
+      <h2 class="font-bold text-sm">School-wide attendance calendar</h2>
+      <p class="text-xs text-slate-600 mt-1">Applies to all advisory sections on the selected date. Special instructional days identify extra school days; they do not automatically mark attendance. A closure cannot override saved instructional attendance.</p>
+      <div class="flex flex-wrap items-end gap-2 mt-2">
+        <label class="text-xs font-semibold">Day type<select id="attendanceCalendarType" class="block mt-1 rounded-lg border border-slate-300 px-3 py-2 min-h-[44px]"><option value="instruction">Regular / no school-wide closure</option><option value="special">Special instructional day (e.g. Saturday class)</option><option value="holiday">Holiday</option><option value="suspension">Suspension</option></select></label>
+        <button id="attendanceCalendarSave" type="button" class="min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm font-bold" disabled>Save school calendar day</button>
+      </div>
+      <p id="attendanceCalendarStatus" class="text-xs text-slate-600 mt-2" role="status"></p>
+      <details class="mt-4 border-t pt-3">
+        <summary class="font-bold text-sm cursor-pointer">Recurring school attendance days</summary>
+        <p class="text-xs text-slate-600 mt-2">Choose expected instructional weekdays from an effective date. Past dates are never reclassified. Holidays, suspensions and special instructional dates override the weekly pattern.</p>
+        <label class="block text-xs font-semibold mt-3">Effective from<input id="attendanceWeekStart" type="date" class="block mt-1 min-h-[44px] rounded border px-2 text-base"></label>
+        <fieldset id="attendanceWeekDays" class="flex flex-wrap gap-3 mt-2" disabled>
+          <legend class="text-xs font-semibold">Instructional weekdays</legend>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="0" class="!w-5 !h-5"> Sun</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="1" class="!w-5 !h-5"> Mon</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="2" class="!w-5 !h-5"> Tue</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="3" class="!w-5 !h-5"> Wed</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="4" class="!w-5 !h-5"> Thu</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="5" class="!w-5 !h-5"> Fri</label>
+          <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input type="checkbox" value="6" class="!w-5 !h-5"> Sat</label>
+        </fieldset>
+        <button id="attendanceWeekSave" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Save recurring schedule</button>
+        <p id="attendanceWeekStatus" class="mt-2 text-xs text-slate-600" role="status"></p>
+        <div id="attendanceWeekHistory" class="mt-2 space-y-1 text-xs text-slate-600"></div>
+      </details>
+    </div>
     <p id="attendanceStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Loading attendance oversight…</p>
   </section>
 
@@ -49,7 +76,7 @@
       <div>
         <p class="text-xs uppercase tracking-wider font-bold text-amber-700">Daily completion</p>
         <h2 class="text-xl font-extrabold mt-1">Advisory sections</h2>
-        <p class="text-sm text-slate-600 mt-1">Coverage includes current advisory assignments and saved days, not all school sections or a historical school-calendar denominator. Counts are attendance entries, not distinct learners. A saved record with unmarked students is incomplete.</p>
+        <p class="text-sm text-slate-600 mt-1">Coverage includes current advisory assignments and saved days, not all school sections or a historical school-calendar denominator. Counts are attendance entries, not distinct learners. A saved instructional record with unmarked students is incomplete. Section holidays and suspensions are excluded from incomplete and student attendance counts; School-wide declarations also exclude affected sections from missing attendance.</p>
       </div>
       <label class="text-xs font-bold sm:w-72">Find section / adviser
         <input id="attendanceSearch" type="search" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Section or adviser">
@@ -77,15 +104,26 @@
     <div class="p-4 sm:p-5 overflow-y-auto max-h-[65vh]">
       <p id="attendanceDetailStatus" class="text-sm text-slate-600 mb-3" role="status"></p>
       <div id="attendanceDetailRows" class="space-y-2"></div>
+      <section id="attendanceCorrectionPanel" hidden class="mt-4 border-t pt-3 space-y-3">
+        <p class="text-xs text-slate-600">Correct only the saved students shown above. The original revision, historical roster and unchanged entries are preserved.</p>
+        <button id="attendanceCorrectionEdit" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Correct saved attendance</button>
+        <div id="attendanceCorrectionForm" hidden class="space-y-3">
+          <label class="block text-sm font-semibold">Correction reason (required for historical audit)<textarea id="attendanceCorrectionReason" maxlength="300" rows="2" class="mt-1 w-full rounded border p-2 text-base"></textarea></label>
+          <div class="flex flex-wrap gap-2">
+            <button id="attendanceCorrectionCancel" type="button" class="min-h-[44px] rounded border px-3 text-sm">Cancel corrections</button>
+            <button id="attendanceCorrectionSave" type="button" class="min-h-[44px] rounded bg-slate-900 px-3 text-white text-sm font-bold">Save correction revision</button>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=dee570fece93"></script>
-<script src="js/core/adminerva-loader.js?v=dee570fece93"></script>
-<script defer src="js/core/adminerva-nav.js?v=dee570fece93"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=dee570fece93"></script>
-<script type="module" src="js/school-admin/attendance-oversight.mjs?v=20261204-attendance1"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=dee570fece93"></script>
+<script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
+<script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
+<script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
+<script type="module" src="js/school-admin/attendance-oversight.mjs?v=20261207-attendance8"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
 </body>
 </html>

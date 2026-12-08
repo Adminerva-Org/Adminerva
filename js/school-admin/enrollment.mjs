@@ -1,6 +1,8 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
+import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
+import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
@@ -14,17 +16,54 @@ const progressionTypeLabel=value=>({
 })[value]||"Progression";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolEnrollment");
 const status=get("en-status"),workspace=get("en-workspace"),form=get("en-register-form");
-const requestedPersonId=(()=>{try{
+const requestedSchoolId=(()=>{try{return new URL(location.href).searchParams.get("schoolId")||"";}catch{return "";}})();
+let requestedPersonId=(()=>{try{
   const value=new URL(location.href).searchParams.get("personId")||"";
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)?value:"";
 }catch{return "";}})();
-let requestedPersonConsumed=false,legacyState="unavailable";
 let picker=null,catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]},
   saving=false,draftDirty=false,loadedApplication=null,loadedPerson=null,registrations=[],legacyRegistrations=[],
   registrationChange=null,legacyCleanup=null,progressionChange=null,cohortPreview=null;
-const requestVersions={catalog:0,applications:0,registrations:0};
+const requestVersions={catalog:0,applications:0,registrations:0,legacy:0,candidate:0};
+let registrationCursor=null,registrationBusy=false,legacyCursor=null,legacyBusy=false,legacyScanned=false,legacyBlocked=0;
 let refreshVersion=0,progressionPreviewRun=0,historyRun=0,cohortRun=0;
+let activeEnrollmentView="overview",overviewRun=0;
+let requestedRegistrationId=(()=>{try{const value=new URL(location.href).searchParams.get("registrationId")||"";return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)?value:"";}catch{return "";}})();
+let requestedTransfer=(()=>{try{return new URL(location.href).searchParams.get("intent")==="transfer_out";}catch{return false;}})();
+let requestedHistory=(()=>{try{return new URL(location.href).searchParams.get("intent")==="history";}catch{return false;}})();
+const enrollmentViews={overview:["en-overview"],registrations:["en-registrations","en-legacy-reconciliation-card","en-admin-tools"],applications:["en-applications"],register:["en-register"],progression:["en-progression"],activation:["en-activation"],reports:["en-reports"]};
+function showEnrollmentView(view){
+  if(!Object.hasOwn(enrollmentViews,view))return;
+  activeEnrollmentView=view;
+  for(const [key,ids] of Object.entries(enrollmentViews))for(const id of ids){
+    get(id).hidden=key!==view||(id==="en-admin-tools"&&!picker?.scope.current?.roles.includes("school_admin"));
+  }
+  for(const control of document.querySelectorAll("[data-en-view]"))control.setAttribute("aria-pressed",String(control.dataset.enView===view));
+  if(view==="overview"&&picker?.scope.current&&!saving)void loadOverview();
+}
+for(const control of document.querySelectorAll("[data-en-view]"))control.addEventListener("click",()=>showEnrollmentView(control.dataset.enView));
 
+function clearOverview(){++overviewRun;get("en-overview-tasks").replaceChildren();get("en-overview-status").textContent="";get("en-overview-students").href="school-student-records.html";}
+async function loadOverview(){
+  if(saving||!picker?.scope.current)return;
+  const run=++overviewRun,schoolId=picker.scope.current.schoolId,host=get("en-overview-tasks");
+  host.replaceChildren();get("en-overview-status").textContent="Loading queues…";
+  get("en-overview-students").href="school-student-records.html?schoolId="+encodeURIComponent(schoolId);
+  try{
+    const data=await perform("registrar_overview");
+    if(run!==overviewRun||picker.scope.current?.schoolId!==schoolId)return;
+    for(const [group,state,label] of [["applications","submitted","Applications to review"],["applications","needs_information","Needs information"],["applications","accepted","Accepted · enrollment pending"],["documents","requested","New document requests"],["documents","in_review","Documents in review"],["documents","ready","Documents ready"]]){
+      const card=document.createElement("div");card.className="en-summary";const heading=document.createElement("strong"),count=document.createElement("p");heading.textContent=label;count.className="text-2xl font-extrabold";count.textContent=String(data[group][state]);card.append(heading,count);
+      const action=document.createElement(group==="documents"?"a":"button");action.className="en-btn secondary";action.textContent="Open queue";
+      if(group==="documents")action.href="school-student-records.html?schoolId="+encodeURIComponent(schoolId)+"&view=requests&status="+encodeURIComponent(state);
+      else{action.type="button";action.addEventListener("click",()=>{if(saving||!discardDraft())return;get("en-application-search").value="";get("en-application-status").value=state;selectedApplications.clear();showEnrollmentView("applications");void loadApplications().catch(error=>{status.textContent=error?.message||"Queue unavailable.";});});}
+      card.append(action);host.append(card);
+    }
+    get("en-overview-status").textContent="School-wide open queues · "+dateLabel(data.asOf);
+  }catch(error){if(run===overviewRun)get("en-overview-status").textContent=error?.message||"Overview unavailable.";}
+}
+get("en-overview-refresh").addEventListener("click",()=>void loadOverview());
+get("en-overview-new").addEventListener("click",()=>{if(!saving&&discardDraft())showEnrollmentView("register");});
 function assistMode(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?"assist":"";}catch{return "";}
 }
@@ -33,10 +72,10 @@ function perform(action,details={}){
   return api({schoolId:lease.schoolId,action,...details,...(assistMode()?{platformMode:"assist"}:{})})
     .then(response=>{picker.scope.assertLease(lease);return response.data;});
 }
-async function latest(source,action){
+async function latest(source,action,details={}){
   const version=++requestVersions[source];
   try{
-    const result=await perform(action);
+    const result=await perform(action,details);
     return version===requestVersions[source]?result:null;
   }catch(error){
     if(version!==requestVersions[source])return null;
@@ -46,11 +85,12 @@ async function latest(source,action){
 function setSaving(value){
   saving=value;
   if(value){
-    ++refreshVersion;
+    ++refreshVersion;++overviewRun;clearHistoricalRoster();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
   }
   for(const control of form.elements)control.disabled=value;
-  for(const control of document.querySelectorAll("#en-application-list button, #en-clear-application, #en-refresh, #en-refresh-applications, #en-registration-change-dialog button, #en-registration-change-form textarea, #en-registration-change-form select, #en-legacy-reconciliation-dialog button, #en-legacy-reconciliation-form textarea, #en-progression-dialog button, #en-progression-form textarea, #en-progression-form select, #en-cohort-form button, #en-cohort-form textarea, #en-cohort-form select"))
+  get("en-applicant-type").disabled=value||Boolean(loadedPerson);
+  for(const control of document.querySelectorAll("#en-overview-refresh, #en-overview-new, #en-overview-tasks button, #en-application-list button, #en-application-list input, #en-registrations-more, #en-legacy-scan, #en-bulk-open, #en-bulk-clear, #en-bulk-form button, #en-bulk-form select, #en-applications-more, #en-correction-form button, #en-correction-form input, #en-correction-form select, #en-correction-form textarea, #en-documents-dialog button, #en-documents-form input, #en-documents-form select, #en-clearance-policy-open, #en-clearance-policy-form button, #en-clearance-policy-form input, #en-clearance-policy-form textarea, #en-clearance-form button, #en-clearance-form input, #en-clearance-form select, #en-clearance-form textarea, #en-template-open, #en-template-form button, #en-template-form select, #en-template-form textarea, #en-requirements-form button, #en-requirements-form input, #en-requirements-form select, #en-requirements-form textarea, #en-clear-application, #en-refresh, #en-refresh-applications, #en-registration-change-dialog button, #en-registration-change-form textarea, #en-registration-change-form select, #en-legacy-reconciliation-dialog button, #en-legacy-reconciliation-form textarea, #en-progression-dialog button, #en-progression-form textarea, #en-progression-form select, #en-cohort-form button, #en-cohort-form textarea, #en-cohort-form select"))
     control.disabled=value;
   updateCoursePreview();
   if(!value){
@@ -64,6 +104,7 @@ function setSaving(value){
     const cohortReady=cohortPreview?.rows?.some(row=>row.preview?.canApply&&!row.applied)&&
       cohortPreview.signature===cohortSignature();
     get("en-cohort-apply").disabled=!cohortReady;
+    updateBulkControls();updateRegistrationControls();
   }
 }
 function discardDraft(){
@@ -131,7 +172,8 @@ function updateStudentEmailPolicy(){
 function refreshPlacement(){
   const yearId=selected("yearId"),programId=selected("programId");
   const terms=catalog.terms.filter(row=>
-    (!yearId||row.yearId===yearId)&&(!programId||row.programId===programId));
+    (!yearId||row.yearId===yearId)&&(!programId||row.programId===programId)&&
+    !(loadedPerson?.activeRegistrations||[]).some(reg=>reg.yearId===row.yearId&&reg.termId===row.id));
   let sections=catalog.sections.filter(row=>!programId||row.programId===programId);
   if(loadedApplication?.incomingLevel)
     sections=sections.filter(row=>String(row.gradeLevel||"")===String(loadedApplication.incomingLevel));
@@ -160,7 +202,8 @@ function updateCoursePreview(){
         (subjectSummary?": "+subjectSummary:"")+" · "+
         (required?"student email required for Adminerva sign-in":"guardian-managed; student login not required")
       :"No active subject offerings match this placement. Configure the section subjects before enrolling students.";
-  get("en-register-button").disabled=saving||count===0;
+  get("en-register-button").disabled=saving||(loadedApplication?count===0:!yearId||!programId||!termId||!sectionId);
+  get("en-register-button").textContent=loadedApplication?"Register & enroll student":"Save application";
 }
 async function loadCatalog(){
   const result=await latest("catalog","catalog");
@@ -177,7 +220,7 @@ async function loadCatalog(){
     if((catalog.sections||[]).some(row=>row.id===previousSection))sectionFilter.value=previousSection;
   }
   refreshPlacement();
-  refreshCohortOptions();
+  refreshCohortOptions();refreshReportYears();
   return true;
 }
 function registrationLabel(row){
@@ -199,9 +242,10 @@ function renderRegistrations(){
     return [item.displayName,item.studentNumber,registrationLabel(item)]
       .some(value=>String(value||"").toLocaleLowerCase("en").includes(query));
   });
+  updateRegistrationControls();get("en-registrations-count").textContent=items.length+" matching · "+registrations.length+" loaded"+(registrationCursor?" · more records available":"");
   if(!items.length){
     const empty=document.createElement("p");empty.className="en-muted";
-    empty.textContent=registrations.length
+    empty.textContent=registrationCursor?"No matches in loaded registrations. Load more.":registrations.length
       ?"No registrations match the current student/section filter."
       :"No standard enrollment registrations yet.";
     host.append(empty);return;
@@ -216,17 +260,18 @@ function renderRegistrations(){
     info.append(name,meta);
     const actions=document.createElement("div");actions.style.cssText="display:flex;gap:.45rem;align-items:center;flex-wrap:wrap;justify-content:flex-end";
     const badge=document.createElement("span");badge.className="en-badge";badge.dataset.state=item.status||"active";
-    badge.textContent=item.status==="ended"&&item.progressionType
+    badge.textContent=item.status==="ended"&&item.endReasonType==="progression"&&item.progressionType
       ?"ended · "+progressionTypeLabel(item.progressionType).toLowerCase()
       :item.status==="ended"&&item.endReasonType
         ?"ended · "+endTypeLabel(item.endReasonType).toLowerCase()
         :(item.status||"active");actions.append(badge);
     const identityLink=document.createElement("a");identityLink.className="en-btn secondary";identityLink.style.cssText="display:inline-flex;align-items:center;text-decoration:none";
-    identityLink.textContent="Identity & access";identityLink.href="people-access.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:item.personId})+"#people";
+    const schoolQuery="&schoolId="+encodeURIComponent(picker.scope.current.schoolId);
+    identityLink.textContent="Identity & access";identityLink.href="people-access.html?personId="+encodeURIComponent(item.personId)+schoolQuery+"#people";
     if(picker.scope.current.roles.includes("school_admin"))actions.append(identityLink);
     else if(item.accountReadiness!=="school_access_active"){const note=document.createElement("span");note.className="en-muted";note.textContent="School Admin handles identity recovery";actions.append(note);}
     const recordsLink=document.createElement("a");recordsLink.className="en-btn secondary";recordsLink.style.cssText="display:inline-flex;align-items:center;text-decoration:none";
-    recordsLink.textContent="201 file";recordsLink.href="school-student-records.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:item.personId});actions.append(recordsLink);
+    recordsLink.textContent="201 file";recordsLink.href="school-student-records.html?personId="+encodeURIComponent(item.personId)+schoolQuery;actions.append(recordsLink);
     const historyButton=document.createElement("button");historyButton.type="button";historyButton.className="en-btn secondary";historyButton.textContent="History";
     historyButton.addEventListener("click",()=>void openStudentHistory(item));actions.append(historyButton);
     if(item.status==="active"){
@@ -255,7 +300,6 @@ function renderLegacyRegistrations(){
   host.replaceChildren();
   const query=String(get("en-registration-search")?.value||"").trim().toLocaleLowerCase("en"),
     sectionId=String(get("en-registration-section")?.value||"");
-  if(legacyState!=="available"){const note=document.createElement("p");note.className="en-muted";note.textContent=legacyState==="capped"?"Legacy reconciliation exceeds its bounded review. No partial results or cleanup actions are shown.":"Legacy reconciliation unavailable. Refresh to retry; official registrations remain usable.";host.append(note);return;}
   const items=legacyRegistrations.filter(item=>{
     if(sectionId&&!(item.sectionIds||[]).includes(sectionId))return false;
     if(!query)return true;
@@ -266,7 +310,7 @@ function renderLegacyRegistrations(){
     const empty=document.createElement("p");empty.className="en-muted";
     empty.textContent=legacyRegistrations.length
       ?"No pre-canonical enrollment records match the current student/section filter."
-      :"No pre-canonical active enrollments require reconciliation.";
+      :!legacyScanned?"Scan legacy records when reconciliation is needed.":legacyCursor?"No candidates in scanned records. Continue scan.":legacyBlocked?"Some histories require manual review.":"No candidates found in completed scan.";
     host.append(empty);return;
   }
   for(const item of items){
@@ -287,21 +331,39 @@ function renderLegacyRegistrations(){
     badge.textContent="pre-canonical";actions.append(badge);
     const button=document.createElement("button");button.type="button";button.className="en-btn secondary";
     button.textContent="Reconcile";
-    button.disabled=item.personStatus!=="active"||item.hasRegistrationLinkedEnrollment;
+    button.disabled=item.personStatus!=="active"||item.hasRegistrationLinkedEnrollment||item.manualReview===true||item.courseCount>80;
     button.addEventListener("click",()=>openLegacyReconciliation(item));
     actions.append(button);
     row.append(info,actions);host.append(row);
   }
 }
-async function loadRegistrations(){
-  const result=await latest("registrations","list_registrations");
-  if(!result)return;
-  if(result.schoolId!==picker.scope.current?.schoolId||!Array.isArray(result.items))throw Error("Registration scope could not be verified. Refresh to retry.");
-  legacyState=result.legacyState||"unavailable";
-  registrations=(result.items||[]).slice().sort((a,b)=>
-    registrationLabel(a).localeCompare(registrationLabel(b))||a.displayName.localeCompare(b.displayName));
-  legacyRegistrations=(result.legacyItems||[]).slice().sort((a,b)=>a.displayName.localeCompare(b.displayName));
-  renderRegistrations();renderLegacyRegistrations();
+function updateRegistrationControls(){
+  get("en-registrations-more").hidden=!registrationCursor;get("en-registrations-more").disabled=saving||registrationBusy;
+  get("en-legacy-scan").disabled=saving||legacyBusy;get("en-legacy-scan").textContent=legacyCursor?"Continue scan":legacyScanned?"Rescan legacy records":"Scan legacy records";
+}
+async function scanLegacy(){
+  if(saving||legacyBusy)return;
+  const cursor=legacyCursor;if(!cursor){legacyRegistrations=[];legacyBlocked=0;}legacyBusy=true;updateRegistrationControls();
+  try{
+    const result=await latest("legacy","list_legacy_candidates",cursor?{cursor}:{});if(!result)return;
+    if(result.schoolId!==picker.scope.current?.schoolId||!Array.isArray(result.items))throw Error("Legacy scan scope could not be verified.");
+    const rows=new Map(legacyRegistrations.map(item=>[item.personId,item]));for(const item of result.items||[])rows.set(item.personId,item);
+    legacyRegistrations=[...rows.values()].sort((a,b)=>a.displayName.localeCompare(b.displayName));legacyCursor=result.nextCursor||null;legacyScanned=true;legacyBlocked+=result.blockedCount||0;
+    get("en-legacy-scan-status").textContent=legacyRegistrations.length+" candidates"+(legacyCursor?" · scan incomplete":" · scan complete")+(legacyBlocked?" · some histories require manual review":"");renderLegacyRegistrations();
+  }catch(error){get("en-legacy-scan-status").textContent=error?.message||"Legacy scan failed.";}finally{legacyBusy=false;updateRegistrationControls();}
+}
+get("en-legacy-scan").addEventListener("click",()=>void scanLegacy());
+get("en-registrations-more").addEventListener("click",()=>void loadRegistrations({more:true}).catch(error=>{status.textContent=error?.message||"Could not load more registrations.";}));
+async function loadRegistrations({more=false}={}){
+  if(more&&(!registrationCursor||registrationBusy||saving))return;
+  const cursor=more?registrationCursor:null;registrationBusy=true;updateRegistrationControls();
+  try{
+    const result=await latest("registrations","list_registrations",cursor?{cursor}:{});if(!result)return;
+    if(result.schoolId!==picker.scope.current?.schoolId||!Array.isArray(result.items))throw Error("Registration scope could not be verified. Refresh to retry.");
+    const rows=new Map((more?registrations:[]).map(item=>[item.registrationId,item]));for(const item of result.items||[])rows.set(item.registrationId,item);
+    registrations=[...rows.values()].sort((a,b)=>registrationLabel(a).localeCompare(registrationLabel(b))||a.displayName.localeCompare(b.displayName));registrationCursor=result.nextCursor||null;
+    if(!more){++requestVersions.legacy;legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";}
+  }finally{registrationBusy=false;renderRegistrations();renderLegacyRegistrations();}
   if(cohortPreview){
     ++cohortRun;cohortPreview=null;get("en-cohort-apply").disabled=true;
     get("en-cohort-results").replaceChildren();
@@ -317,8 +379,68 @@ function historyEventLabel(action){
     student_registration_progressed:"Academic progression recorded"
   }[action]||String(action||"Registration change").replaceAll("_"," ");
 }
+
+let historyDateRun=0,historyDateSaving=false;
+function clearHistoryDateEditor(){
+  ++historyDateRun;get("en-history-date-editor").replaceChildren();get("en-history-date-editor").hidden=true;
+}
+async function openHistoryDateEditor(item,record){
+  if(saving||historyDateSaving)return;
+  const run=++historyDateRun,host=get("en-history-date-editor");
+  host.replaceChildren();host.hidden=false;host.scrollIntoView({block:"start",behavior:"smooth"});
+  const message=document.createElement("p");message.className="en-notice";message.setAttribute("role","status");message.textContent="Loading official date review…";host.append(message);
+  const payload={personId:item.personId,yearId:record.yearId,termId:record.termId};
+  try{
+    const review=await perform("preview_effective_placement_dates",payload);
+    if(run!==historyDateRun||!get("en-history-dialog").open)return;
+    if(review.schoolId!==picker.scope.current?.schoolId||review.personId!==payload.personId||review.yearId!==payload.yearId||review.termId!==payload.termId)
+      throw Error("Official date review scope could not be verified.");
+    message.textContent=(review.current?"Current attestation exists. Review or correct it.":"Official dates require review.")+" Academic period: "+review.startDate+" to "+review.endDate+". Enter first and last enrolled dates inclusive, based on official evidence. Leave no last date only for an open recorded interval. These are not daily attendance marks.";
+    const form=document.createElement("form");form.className="en-list mt-3";
+    const controls=[];
+    const field=(label,type,value,required=true)=>{
+      const wrapper=document.createElement("label"),caption=document.createElement("span"),input=document.createElement("input");
+      wrapper.className="block en-muted";caption.textContent=label;input.type=type;input.value=value||"";input.required=required;input.className="en-input w-full";wrapper.append(caption,input);return {wrapper,input};
+    };
+    for(const row of review.records){
+      const group=document.createElement("fieldset"),legend=document.createElement("legend");
+      group.className="en-summary";legend.textContent=registrationLabel({...record,sectionId:row.sectionId,programId:row.programId,gradeLevel:row.gradeLevel})+" · "+row.status;group.append(legend);
+      const intervals=row.intervals.map((interval,index)=>{
+        const note=document.createElement("p");note.className="en-muted";note.textContent="Recorded interval "+(index+1)+": "+dateLabel(interval.recordedFrom)+" → "+(interval.recordedUntil?dateLabel(interval.recordedUntil):"open");group.append(note);
+        const prior=row.prior?.lifecycleRevision===row.revision?row.prior.intervals?.[index]:null;
+        const first=field("First enrolled date","date",prior?.firstDate),last=interval.recordedUntil===null?null:field("Last enrolled date (inclusive)","date",prior?.lastDate);
+        for(const f of [first,last].filter(Boolean)){f.input.min=review.startDate;f.input.max=review.endDate<review.today?review.endDate:review.today;group.append(f.wrapper);}
+        return {first:first.input,last:last?.input||null};
+      });controls.push({registrationId:row.registrationId,intervals});form.append(group);
+    }
+    const reference=field("Official evidence reference (record identifier, not document contents)","text",review.current?review.records[0].prior.evidenceReference:"");
+    reference.input.maxLength=160;reference.input.minLength=3;
+    const reason=field("Reason for attestation or correction","text","");reason.input.maxLength=500;reason.input.minLength=8;
+    const save=document.createElement("button"),cancel=document.createElement("button"),actions=document.createElement("div");
+    save.type="submit";save.className="en-btn";save.textContent="Attest reviewed dates";
+    cancel.type="button";cancel.className="en-btn secondary";cancel.textContent="Cancel";cancel.addEventListener("click",()=>{if(!historyDateSaving)clearHistoryDateEditor();});
+    actions.className="flex flex-wrap gap-2";actions.append(save,cancel);form.append(reference.wrapper,reason.wrapper,actions);host.append(form);
+    form.addEventListener("submit",event=>{
+      event.preventDefault();if(saving||historyDateSaving||run!==historyDateRun||!form.reportValidity())return;
+      const entries=controls.map(row=>({registrationId:row.registrationId,intervals:row.intervals.map(i=>({firstDate:i.first.value,lastDate:i.last?i.last.value:null}))}));
+      if(!confirm("Attest these dates for every reviewed placement in this academic period? Prior evidence will be retained."))return;
+      void (async()=>{
+        historyDateSaving=true;clearHistoricalRoster();save.disabled=true;cancel.disabled=true;message.textContent="Saving reviewed official dates…";
+        for(const control of form.querySelectorAll("input"))control.disabled=true;
+        try{
+          const result=await perform("save_effective_placement_dates",{...payload,token:review.token,entries,evidenceReference:reference.input.value.trim(),reason:reason.input.value.trim()});
+          if(result.schoolId!==review.schoolId||result.personId!==review.personId||result.yearId!==review.yearId||result.termId!==review.termId)throw Error("Review receipt scope could not be verified. Reload before retrying.");
+          if(run===historyDateRun){host.replaceChildren();const receipt=document.createElement("p");receipt.className="en-notice";receipt.textContent="Official dates attested for "+result.registrationCount+" registration(s). Reopen the review to inspect or correct them.";host.append(receipt);}
+        }catch(error){if(run===historyDateRun)message.textContent=error?.message||"Date review could not be saved. Reload before retrying.";}
+        finally{historyDateSaving=false;save.disabled=false;cancel.disabled=false;for(const control of form.querySelectorAll("input"))control.disabled=false;}
+      })();
+    });
+  }catch(error){if(run===historyDateRun)message.textContent=error?.message||"Official date review unavailable.";}
+}
+
 async function openStudentHistory(item){
-  if(saving)return;
+  if(saving||historyDateSaving)return;
+  clearHistoryDateEditor();
   const run=++historyRun,dialog=get("en-history-dialog"),host=get("en-history-list"),
     eventsHost=get("en-history-events"),message=get("en-history-status");
   host.replaceChildren();eventsHost.replaceChildren();
@@ -327,8 +449,12 @@ async function openStudentHistory(item){
   try{
     const result=await perform("student_history",{personId:item.personId});
     if(run!==historyRun||!dialog.open)return;
+    if(result.schoolId!==picker.scope.current?.schoolId||result.person?.personId!==item.personId)throw Error("Student history scope could not be verified.");
+    const review=result.placementReview,reviewById=new Map((review?.registrations||[]).map(row=>[row.registrationId,row]));
     message.textContent=result.registrations.length+" registration record"+(result.registrations.length===1?"":"s")+
-      " · "+result.activeRegistrationCount+" active official placement"+(result.activeRegistrationCount===1?"":"s")+".";
+      " · "+result.activeRegistrationCount+" active official placement"+(result.activeRegistrationCount===1?"":"s")+(result.complete===false?" in loaded records. History is incomplete; further review is required.":".");
+    if(review)message.textContent+=" "+review.consistentCount+" audit-consistent · "+review.reviewCount+" require review. Recorded dates are not verified official effective dates.";
+    const periods=new Set();
     for(const record of result.registrations){
       const card=document.createElement("article");card.className="en-row";card.setAttribute("role","listitem");
       const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
@@ -349,6 +475,18 @@ async function openStudentHistory(item){
           (record.progressedToRegistrationId?"Progressed to a later registration":"");
         info.append(chain);
       }
+      const placement=reviewById.get(record.registrationId);
+      if(placement){
+        const summary=document.createElement("p");summary.className="en-muted";summary.textContent=placement.state==="audit_consistent"?"Recorded lifecycle consistent":"Placement history requires review";info.append(summary);
+        for(const issue of placement.issues||[]){const note=document.createElement("p");note.className="en-muted";note.textContent=issue;info.append(note);}
+        for(const interval of placement.intervals||[]){const note=document.createElement("p");note.className="en-muted";note.textContent="Recorded active: "+dateLabel(interval.recordedFrom)+" → "+(interval.recordedUntil?dateLabel(interval.recordedUntil):"currently open");info.append(note);}
+      }
+      const periodKey=JSON.stringify([record.yearId,record.termId]);
+      if(result.complete&&placement?.state==="audit_consistent"&&!periods.has(periodKey)&&!picker.scope.current.platformOverride){
+        periods.add(periodKey);
+        const dates=document.createElement("button");dates.type="button";dates.className="en-btn secondary";dates.textContent="Review official dates for period";
+        dates.addEventListener("click",()=>void openHistoryDateEditor(item,record));info.append(dates);
+      }
       card.append(info);host.append(card);
     }
     if(!result.registrations.length){
@@ -358,7 +496,7 @@ async function openStudentHistory(item){
       const card=document.createElement("article");card.className="en-row";
       const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("p");
       title.textContent=historyEventLabel(event.action);meta.className="en-muted";
-      meta.textContent=[event.progressionType?progressionTypeLabel(event.progressionType):"",
+      meta.textContent=[event.progressionType?progressionTypeLabel(event.progressionType):"",event.gradeEvidenceState==="captured"?`${event.gradeEvidenceCount} grade evidence references captured at decision (not revalidated)`:event.gradeEvidenceState==="not_captured"?"Historical decision: grade evidence references not captured":"",
         event.endReasonType?endTypeLabel(event.endReasonType):"",dateLabel(event.createdAt)].filter(Boolean).join(" · ");
       info.append(title,meta);
       if(event.reason){const reason=document.createElement("p");reason.className="en-muted";reason.textContent=event.reason;info.append(reason);}
@@ -373,10 +511,11 @@ async function openStudentHistory(item){
   }
 }
 function closeStudentHistory(){
-  ++historyRun;if(get("en-history-dialog").open)get("en-history-dialog").close();
+  if(historyDateSaving)return;
+  clearHistoryDateEditor();++historyRun;if(get("en-history-dialog").open)get("en-history-dialog").close();
 }
 get("en-history-close").addEventListener("click",closeStudentHistory);
-get("en-history-dialog").addEventListener("cancel",()=>{++historyRun;});
+get("en-history-dialog").addEventListener("cancel",event=>{if(historyDateSaving){event.preventDefault();return;}clearHistoryDateEditor();++historyRun;});
 
 function cohortForm(){return get("en-cohort-form");}
 function cohortRows(){
@@ -471,7 +610,7 @@ function renderCohortResults(rows){
     name.textContent=row.item.displayName;meta.className="en-muted";
     const state=row.applied?"Applied":row.applyError?"Apply failed":row.preview?.canApply?"Ready":"Blocked";
     meta.textContent=[levelLabel(row.item.gradeLevel),state,
-      row.preview?.completion?.length?row.preview.completion.filter(item=>item.ready).length+"/"+row.preview.completion.length+" Final Grades ready":""]
+      row.preview?.completion?.length?row.preview.completion.filter(item=>item.ready).length+"/"+row.preview.completion.length+" Final Grades ready":"",row.preview?.admissionApplication?"Returning "+row.preview.admissionApplication.reference:""]
       .filter(Boolean).join(" · ");
     info.append(name,meta);
     const issues=row.preview?.blockers||[];
@@ -498,10 +637,12 @@ async function previewCohort(){
     (!selection.targetYearId||!selection.targetProgramId||!selection.targetTermId||!selection.targetSectionId)){
     message.textContent="Choose the complete target placement before previewing the cohort.";return;
   }
-  const candidates=cohortRows();
+  const run=++cohortRun,signature=cohortSignature(selection);let candidates;
+  cohortPreview=null;get("en-cohort-apply").disabled=true;get("en-cohort-results").replaceChildren();
+  message.textContent="Loading the full selected cohort…";
+  try{const result=await perform("list_progression_cohort",{yearId:selection.sourceYearId,termId:selection.sourceTermId,sectionId:selection.sourceSectionId});if(run!==cohortRun)return;candidates=result.items||[];}catch(error){if(run===cohortRun)invalidateCohortPreview(error?.message||"Cohort could not be loaded.");return;}
   if(!candidates.length){invalidateCohortPreview("No active registrations match the selected source cohort.");return;}
   if(candidates.length>60){invalidateCohortPreview("This cohort exceeds 60 active registrations and requires paginated Registrar processing.");return;}
-  const run=++cohortRun,signature=cohortSignature(selection);
   cohortPreview=null;get("en-cohort-apply").disabled=true;get("en-cohort-results").replaceChildren();
   message.textContent="Checking "+candidates.length+" learner"+(candidates.length===1?"":"s")+" against released Final Grades and target placement…";
   const rows=await mapLimit(candidates,4,async item=>{
@@ -513,7 +654,7 @@ async function previewCohort(){
         targetTermId:selection.targetTermId,targetSectionId:selection.targetSectionId
       }:{})
     };
-    try{return {item,payload,preview:await perform("preview_progression",payload)};}
+    try{const preview=await perform("preview_progression",payload);return {item,payload:{...payload,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null,expectedEvidenceToken:preview.evidenceToken},preview};}
     catch(error){return {item,payload,preview:{canApply:false,blockers:[{message:error?.message||"Readiness check failed."}]}};}
   });
   if(run!==cohortRun)return;
@@ -552,7 +693,7 @@ get("en-cohort-apply").addEventListener("click",()=>{
         }catch(error){row.applyError=error?.message||"Progression failed.";failed++;}
         renderCohortResults(cohortPreview.rows);
       }
-      await loadRegistrations();
+      await Promise.allSettled([loadRegistrations(),loadApplications()]);
       get("en-cohort-apply").disabled=true;
       message.textContent=applied+" progression"+(applied===1?"":"s")+" applied · "+failed+
         " failed after final server revalidation · blocked learners were unchanged.";
@@ -644,7 +785,7 @@ async function updateProgressionPreview(){
         ?"student academic completion / graduation"
         :registrationLabel({...result.target,displayName:""});
       preview.textContent="Ready · "+result.completion.filter(item=>item.ready).length+
-        " released Final Grade"+(result.completion.length===1?"":"s")+" verified · "+destination+".";
+        " released Final Grade"+(result.completion.length===1?"":"s")+" verified · "+destination+(result.admissionApplication?" · Returning "+result.admissionApplication.reference:"")+".";
       confirm.disabled=false;
     }else{
       preview.textContent=(result.blockers||[]).length+
@@ -768,9 +909,9 @@ get("en-progression-form").addEventListener("submit",event=>{
   void (async()=>{
     setSaving(true);status.textContent="Applying "+progressionTypeLabel(payload.progressionType).toLowerCase()+" and preserving completed registration history…";
     try{
-      const result=await perform("progress_registration",{...payload,reason});
+      const result=await perform("progress_registration",{...payload,reason,expectedAdmissionApplicationId:preview.admissionApplication?.applicationId||null,expectedAdmissionRevision:preview.admissionApplication?.revision||null,expectedEvidenceToken:preview.evidenceToken});
       progressionChange=null;get("en-progression-dialog").close();
-      await loadRegistrations();
+      await Promise.allSettled([loadRegistrations(),loadApplications()]);
       status.textContent=result.progressionType==="graduation"
         ?item.displayName+" graduated · "+result.completedCourseCount+" released class result"+(result.completedCourseCount===1?"":"s")+" preserved."
         :item.displayName+" · "+progressionTypeLabel(result.progressionType)+" completed · "+
@@ -876,14 +1017,21 @@ function applicationMeta(item){
   return [item.reference,year,levelLabel(item.incomingLevel),program].filter(Boolean).join(" · ");
 }
 function loadApplicationIntoForm(item){
-  if(saving||loadedApplication?.applicationId===item.applicationId||!discardDraft())return;
-  loadedPerson=null;form.elements.personId.value="";
-  form.elements.displayName.readOnly=false;
+  if(saving||item.status!=="accepted"||!item.requirementsReady||item.clearanceReady===false||!discardDraft())return;
+  ++requestVersions.candidate;
+  if(loadedApplication?.applicationId===item.applicationId&&loadedApplication.revision===item.revision){showEnrollmentView("register");return;}
+  loadedPerson=null;form.elements.personId.value=item.personId||"";
+  get("en-applicant-type-row").hidden=true;get("en-find-existing").hidden=true;
+  for(const name of ["displayName","birthDate","guardianName","guardianRelationship","guardianEmail","guardianMobile","studentEmail","studentEmailType"]) {
+    form.elements[name].readOnly=true;
+    if(["guardianRelationship","studentEmailType"].includes(name))form.elements[name].style.pointerEvents="none";
+  }
   loadedApplication=item;
   form.elements.applicationId.value=item.applicationId;
   form.elements.displayName.value=item.displayName||"";
   form.elements.birthDate.value=item.birthDate||"";
-  form.elements.studentNumber.value="";
+  form.elements.studentNumber.value=item.studentNumber||"";
+  form.elements.studentNumber.readOnly=Boolean(item.studentNumber);
   form.elements.guardianName.value=item.guardianName||"";
   form.elements.guardianRelationship.value=item.guardianRelationship||"";
   form.elements.guardianEmail.value=item.guardianEmail||"";
@@ -893,28 +1041,34 @@ function loadApplicationIntoForm(item){
   form.elements.yearId.value=(catalog.years||[]).some(row=>row.id===item.yearId)?item.yearId:"";
   form.elements.programId.value=(catalog.programs||[]).some(row=>row.id===item.preferredProgramId)?item.preferredProgramId:"";
   form.elements.termId.value="";form.elements.sectionId.value="";
-  get("en-register-title").textContent="Review & place online application";
+  get("en-register-title").textContent="Enroll accepted applicant";
   get("en-register-help").textContent=item.reference+" · "+levelLabel(item.incomingLevel)+
     ". Confirm official program, period and section before enrollment.";
   get("en-clear-application").hidden=false;
   refreshPlacement();
+  if(item.preferredTermId&&(catalog.terms||[]).some(row=>row.id===item.preferredTermId))form.elements.termId.value=item.preferredTermId;
+  if(item.preferredSectionId&&(catalog.sections||[]).some(row=>row.id===item.preferredSectionId))form.elements.sectionId.value=item.preferredSectionId;
+  updateCoursePreview();
   draftDirty=false;
+  showEnrollmentView("register");
   form.scrollIntoView({behavior:"smooth",block:"start"});
   form.elements.displayName.focus();
 }
 function clearLoadedApplication({resetIdentity=false}={}){
+  ++requestVersions.candidate;
   const hadLoadedPerson=Boolean(loadedPerson);
   loadedApplication=null;loadedPerson=null;
   form.elements.applicationId.value="";form.elements.personId.value="";
-  form.elements.displayName.readOnly=false;
+  for(const name of ["displayName","birthDate","studentNumber","guardianName","guardianRelationship","guardianEmail","guardianMobile","studentEmail","studentEmailType"]){form.elements[name].readOnly=false;form.elements[name].style.pointerEvents="";}
+  get("en-applicant-type-row").hidden=false;get("en-applicant-type").value="new";get("en-applicant-type").disabled=false;get("en-find-existing").hidden=false;
   if(hadLoadedPerson){
     try{
       const url=new URL(location.href);url.searchParams.delete("personId");
       history.replaceState({},"",url);
     }catch{}
   }
-  get("en-register-title").textContent="Onsite / manual enrollment";
-  get("en-register-help").textContent="Use this for walk-in enrollees. Online applications and reviewed directory students can be loaded here before official placement.";
+  get("en-register-title").textContent="Onsite application";
+  get("en-register-help").textContent="";
   get("en-clear-application").hidden=true;
   get("en-clear-application").textContent="Clear loaded student";
   if(resetIdentity){
@@ -929,27 +1083,22 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
   if(saving||!personId)return false;
   status.textContent="Loading the reviewed student directory record…";
   try{
-    const result=await perform("student_candidate",{personId}),person=result.person;
+    const result=await latest("candidate","student_candidate",{personId});
+    if(!result)return false;
+    const person=result.person;
     if(result.schoolId!==picker.scope.current?.schoolId||person?.personId!==personId)throw Error("Student scope could not be verified.");
-    if(result.activeRegistrations?.length){
-      const current=result.activeRegistrations[0],section=catalog.sections.find(row=>row.id===current.sectionId)?.name||current.sectionId||"assigned section";
-      get("en-registration-search").value=person.displayName||person.studentNumber||"";
-      renderRegistrations();
-      status.textContent=person.displayName+" already has an active official registration"+(section?" · "+section:"")+
-        ". "+accountReadinessLabel(person.accountReadiness)+". Use the Current registrations controls to correct placement or request School Admin identity review.";
-      if(scroll)get("en-registration-list").scrollIntoView({behavior:"smooth",block:"start"});
-      return false;
-    }
-    if(result.activeLegacyEnrollments?.length){
+    const activeRegistrations=result.activeRegistrations||[];
+    const unresolvedLegacy=(result.activeLegacyEnrollments||[]).filter(row=>!activeRegistrations.some(reg=>row.registrationId===reg.registrationId||(!row.registrationId&&row.yearId===reg.yearId&&row.termId===reg.termId)));
+    if(unresolvedLegacy.length){
       const legacyItem={
         personId:person.personId,displayName:person.displayName||"Student",
         studentNumber:person.studentNumber||"",personStatus:"active",
-        courseCount:result.activeLegacyEnrollments.length,
-        sectionIds:[...new Set(result.activeLegacyEnrollments.map(row=>row.sectionId).filter(Boolean))],
-        yearIds:[...new Set(result.activeLegacyEnrollments.map(row=>row.yearId).filter(Boolean))],
-        termIds:[...new Set(result.activeLegacyEnrollments.map(row=>row.termId).filter(Boolean))],
-        hasRegistrationLinkedEnrollment:result.activeLegacyEnrollments.some(row=>Boolean(row.registrationId)),
-        enrollments:result.activeLegacyEnrollments
+        courseCount:unresolvedLegacy.length,
+        sectionIds:[...new Set(unresolvedLegacy.map(row=>row.sectionId).filter(Boolean))],
+        yearIds:[...new Set(unresolvedLegacy.map(row=>row.yearId).filter(Boolean))],
+        termIds:[...new Set(unresolvedLegacy.map(row=>row.termId).filter(Boolean))],
+        hasRegistrationLinkedEnrollment:unresolvedLegacy.some(row=>Boolean(row.registrationId)),
+        enrollments:unresolvedLegacy
       };
       const existingIndex=legacyRegistrations.findIndex(row=>row.personId===person.personId);
       if(existingIndex>=0)legacyRegistrations.splice(existingIndex,1,legacyItem);
@@ -960,11 +1109,13 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
         ?person.displayName+" has active older class enrollments tied to registration history. Review is required before account recovery."
         :person.displayName+" has "+legacyItem.courseCount+" active pre-canonical class enrollment"+
           (legacyItem.courseCount===1?"":"s")+". Reconcile them below before account recovery.";
+      showEnrollmentView("registrations");
       if(scroll)get("en-legacy-reconciliation-card").scrollIntoView({behavior:"smooth",block:"start"});
       return false;
     }
     if(draftDirty&&!discardDraft())return false;
-    loadedApplication=null;loadedPerson=person;
+    clearLoadedApplication();loadedApplication=null;loadedPerson={...person,activeRegistrations};
+    get("en-applicant-type").value="returning";get("en-applicant-type").disabled=true;get("en-find-existing").hidden=true;
     form.elements.applicationId.value="";form.elements.personId.value=person.personId;
     form.elements.displayName.value=person.displayName||"";
     form.elements.displayName.readOnly=true;
@@ -978,15 +1129,15 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
     form.elements.studentEmailType.value=person.studentEmailType||"personal";
     form.elements.yearId.value="";form.elements.programId.value="";
     form.elements.termId.value="";form.elements.sectionId.value="";
-    get("en-register-title").textContent="Place existing student";
-    get("en-register-help").textContent="This form is bound to the reviewed school directory record for "+person.displayName+
-      ". Complete any missing registrar details, then choose the official academic placement. Adminerva will not create a second person record.";
+    get("en-register-title").textContent="Returning student application";
+    get("en-register-help").textContent="Existing student · "+(person.studentNumber||person.displayName)+(activeRegistrations.length?" · Choose a future academic period. Year-end progression remains required.":"")+" · "+accountReadinessLabel(person.accountReadiness);
     get("en-clear-application").hidden=false;
     get("en-clear-application").textContent="Clear loaded student";
     refreshPlacement();draftDirty=false;
     status.textContent=person.activationReady
       ?person.displayName+" loaded from the school directory. Their sign-in identity is already protected; confirm the student email only if the selected grade requires it."
       :person.displayName+" loaded from the school directory. Complete the required contact and placement fields.";
+    showEnrollmentView("register");
     if(scroll){
       form.scrollIntoView({behavior:"smooth",block:"start"});
       (form.elements.birthDate.value?form.elements.yearId:form.elements.birthDate).focus();
@@ -998,10 +1149,256 @@ async function loadStudentCandidate(personId,{scroll=true}={}){
   }
 }
 
+let clearancePolicy=null,clearancePolicyRun=0,clearanceReview=null;
+function closeClearancePolicy(){++clearancePolicyRun;clearancePolicy=null;get("en-clearance-policy-form").reset();get("en-clearance-policy-save").disabled=true;get("en-clearance-policy-dialog").close();}
+function closeClearance(){clearanceReview=null;get("en-clearance-form").reset();get("en-clearance-dialog").close();}
+get("en-clearance-policy-open").addEventListener("click",()=>void (async()=>{
+  if(saving)return;const run=++clearancePolicyRun;clearancePolicy=null;const form=get("en-clearance-policy-form");form.reset();
+  get("en-clearance-policy-save").disabled=true;get("en-clearance-policy-status").textContent="Loading…";get("en-clearance-policy-dialog").showModal();
+  try{const result=await perform("get_enrollment_clearance_policy");if(run!==clearancePolicyRun)return;clearancePolicy=result;
+    for(const control of form.querySelectorAll('input[name="requiredTypes"]'))control.checked=result.requiredTypes.includes(control.value);
+    get("en-clearance-policy-save").disabled=false;get("en-clearance-policy-status").textContent=result.revision?"Policy revision "+result.revision:"No clearance required.";
+  }catch(error){if(run===clearancePolicyRun)get("en-clearance-policy-status").textContent=error?.message||"Policy unavailable.";}
+})());
+get("en-clearance-policy-close").addEventListener("click",()=>{if(!saving)closeClearancePolicy();});
+get("en-clearance-policy-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeClearancePolicy();});
+get("en-clearance-policy-form").addEventListener("submit",event=>{
+  event.preventDefault();if(saving||!clearancePolicy||!event.currentTarget.reportValidity())return;
+  const data=new FormData(event.currentTarget),expectedRevision=clearancePolicy.revision,requiredTypes=data.getAll("requiredTypes"),reason=String(data.get("reason")||"").trim();
+  void (async()=>{setSaving(true);try{await perform("save_enrollment_clearance_policy",{expectedRevision,requiredTypes,reason});closeClearancePolicy();selectedApplications.clear();await loadApplications();status.textContent="Clearance policy saved.";}catch(error){get("en-clearance-policy-status").textContent=error?.message||"Policy save failed.";}finally{setSaving(false);}})();
+});
+function openClearance(item){
+  if(saving||item.status!=="accepted"||!item.clearanceRequired||get("en-clearance-policy-open").hidden)return;
+  clearanceReview=item;const form=get("en-clearance-form");form.reset();get("en-clearance-target").textContent=item.displayName+" · "+item.reference;get("en-clearance-status").textContent="";get("en-clearance-dialog").showModal();
+}
+get("en-clearance-close").addEventListener("click",()=>{if(!saving)closeClearance();});
+get("en-clearance-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeClearance();});
+get("en-clearance-form").addEventListener("submit",event=>{
+  event.preventDefault();if(saving||!clearanceReview||!event.currentTarget.reportValidity())return;
+  const item=clearanceReview,data=new FormData(event.currentTarget),state=String(data.get("state")||""),reference=String(data.get("reference")||"").trim(),reason=String(data.get("reason")||"").trim(),confirmSourceReviewed=data.get("confirmSourceReviewed")!==null;
+  void (async()=>{setSaving(true);try{await perform("record_enrollment_clearance",{applicationId:item.applicationId,expectedRevision:item.revision,expectedPolicyRevision:item.clearancePolicyRevision,state,reference,reason,confirmSourceReviewed});closeClearance();await loadApplications({refreshItem:item.applicationId});status.textContent="Enrollment clearance saved.";}catch(error){get("en-clearance-status").textContent=error?.message||"Clearance save failed.";}finally{setSaving(false);}})();
+});
+let requirementsReview=null,templateReview=null,templateLoadRun=0,correctionReview=null;
+function closeCorrection(){
+  correctionReview=null;for(const key of ["guardian","relationship","mobile","email","reason"])get("en-correction-"+key).value="";
+  get("en-correction-dialog").close();
+}
+function openCorrection(item){
+  if(saving||!["submitted","needs_information"].includes(item.status))return;
+  correctionReview=item;get("en-correction-target").textContent=item.displayName+" · "+item.reference;
+  for(const [key,value] of Object.entries({guardian:item.guardianName,relationship:item.guardianRelationship,mobile:item.guardianMobile,email:item.studentEmail,"email-type":item.studentEmailType||"personal",reason:""}))get("en-correction-"+key).value=value||"";
+  options(get("en-correction-program"),catalog.programs||[],"No preference");get("en-correction-program").value=item.preferredProgramId||"";
+  const required=gradeRequiresStudentEmail(item.incomingLevel);get("en-correction-email-label").hidden=!required;get("en-correction-email-type-label").hidden=!required;get("en-correction-email").required=required;
+  get("en-correction-status").textContent="";get("en-correction-dialog").showModal();
+}
+get("en-correction-close").addEventListener("click",()=>{if(!saving)closeCorrection();});
+get("en-correction-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeCorrection();});
+get("en-correction-form").addEventListener("submit",event=>{
+  event.preventDefault();if(saving||!correctionReview)return;
+  const item=correctionReview,value=key=>get("en-correction-"+key).value.trim();
+  void (async()=>{
+    setSaving(true);get("en-correction-status").textContent="Saving…";
+    try{
+      await perform("correct_application",{applicationId:item.applicationId,expectedRevision:item.revision,guardianName:value("guardian"),guardianRelationship:value("relationship"),guardianMobile:value("mobile"),studentEmail:value("email"),studentEmailType:value("email-type"),preferredProgramId:value("program"),reason:value("reason")});
+      closeCorrection();status.textContent="Correction saved. Review requirements again.";
+      try{await loadApplications({refreshItem:item.applicationId});}catch{status.textContent="Correction saved. Refresh Admissions.";}
+    }catch(error){get("en-correction-status").textContent=error?.message||"Correction failed.";}
+    finally{setSaving(false);}
+  })();
+});
+let documentReview=null,documentRun=0;
+function closeDocuments(){
+  ++documentRun;documentReview=null;get("en-documents-file").value="";get("en-documents-list").replaceChildren();get("en-documents-dialog").close();
+}
+function saveDocumentDownload(result){
+  const bytes=Uint8Array.from(atob(result.base64),c=>c.charCodeAt(0)),ext=({"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png"})[result.contentType];
+  if(!ext)throw new Error("Unsupported document format.");
+  const url=URL.createObjectURL(new Blob([bytes],{type:result.contentType})),link=document.createElement("a");
+  link.href=url;link.download="admission-document."+ext;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function openDocuments(item){
+  if(saving)return;
+  const run=++documentRun;documentReview=item;
+  get("en-documents-target").textContent=item.displayName+" · "+item.reference;
+  get("en-documents-list").replaceChildren();get("en-documents-status").textContent="Loading…";
+  get("en-documents-file").value="";
+  const select=get("en-documents-requirement");select.replaceChildren(new Option("Choose requirement",""));
+  for(const requirement of item.requirements||[])select.append(new Option(requirement.label,requirement.label));
+  const editable=["submitted","needs_information"].includes(item.status);
+  get("en-documents-form").hidden=!editable||!(item.requirements||[]).length;
+  if(!get("en-documents-dialog").open)get("en-documents-dialog").showModal();
+  try{
+    const result=await perform("list_admission_documents",{applicationId:item.applicationId});
+    if(run!==documentRun)return;
+    const host=get("en-documents-list");
+    for(const row of result.items||[]){
+      const line=document.createElement("div");line.className="en-row";
+      const name=document.createElement("span");name.textContent=row.label+" · "+Math.ceil(row.size/1024)+" KB"+(row.state==="pending"?" · Upload pending":"");line.append(name);
+      const action=document.createElement("button");action.type="button";action.className="en-btn secondary";
+      action.textContent=row.state==="stored"?"Download":"Cancel pending";
+      if(row.state==="stored"||editable){
+        action.addEventListener("click",()=>void (async()=>{
+          if(saving||documentReview!==item)return;
+          setSaving(true);get("en-documents-status").textContent="Working…";
+          try{
+            if(row.state==="stored"){saveDocumentDownload(await perform("download_admission_document",{applicationId:item.applicationId,documentId:row.documentId}));get("en-documents-status").textContent="Downloaded.";}
+            else{await perform("cancel_admission_document",{applicationId:item.applicationId,documentId:row.documentId,expectedRevision:item.revision});closeDocuments();await loadApplications({refreshItem:item.applicationId});status.textContent="Pending upload cancelled.";}
+          }catch(error){get("en-documents-status").textContent=error?.message||"Document action failed.";}
+          finally{setSaving(false);}
+        })());line.append(action);
+      }
+      host.append(line);
+    }
+    get("en-documents-status").textContent=result.items?.length?"":editable&&!item.requirements?.length?"Save the requirements checklist first.":"No documents stored.";
+  }catch(error){if(run===documentRun)get("en-documents-status").textContent=error?.message||"Documents unavailable.";}
+}
+get("en-documents-close").addEventListener("click",()=>{if(!saving)closeDocuments();});
+get("en-documents-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeDocuments();});
+get("en-documents-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  if(saving||!documentReview)return;
+  const item=documentReview,file=get("en-documents-file").files?.[0],label=get("en-documents-requirement").value;
+  if(!file||!label||file.size>2*1024*1024){get("en-documents-status").textContent="Choose a requirement and a supported file up to 2 MB.";return;}
+  void (async()=>{
+    setSaving(true);get("en-documents-status").textContent="Uploading…";
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());let binary="";
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      await perform("save_admission_document",{applicationId:item.applicationId,expectedRevision:item.revision,label,contentType:file.type,base64:btoa(binary)});
+      closeDocuments();await loadApplications({refreshItem:item.applicationId});status.textContent="Document stored. Verify the requirement.";
+    }catch(error){get("en-documents-status").textContent=(error?.message||"Upload failed.")+" Close and refresh before retrying the same file.";}
+    finally{setSaving(false);}
+  })();
+});
+function renderTemplateEditor(){
+  const type=get("en-template-type").value||"new",template=templateReview?.templates.find(row=>row.type===type);
+  get("en-template-labels").value=template?template.labels.join("\n"):"";
+  get("en-template-reason").value="";
+  get("en-template-save").disabled=!template||saving;
+  get("en-template-status").textContent=template?(template.revision?"":"Not configured yet."):"Loading templates…";
+}
+function closeTemplateEditor(){
+  ++templateLoadRun;templateReview=null;
+  get("en-template-labels").value="";get("en-template-reason").value="";
+  get("en-template-dialog").close();
+}
+async function openTemplateEditor(){
+  if(saving||!picker.scope.current?.roles.includes("school_admin")||picker.scope.current.platformOverride)return;
+  const run=++templateLoadRun;templateReview=null;
+  get("en-template-type").value="new";renderTemplateEditor();
+  get("en-template-dialog").showModal();
+  try{
+    const result=await perform("get_admission_templates");
+    if(run!==templateLoadRun)return;
+    templateReview={templates:result.templates||[]};renderTemplateEditor();
+  }catch(error){if(run===templateLoadRun)get("en-template-status").textContent=error?.message||"Templates unavailable.";}
+}
+get("en-template-open").addEventListener("click",()=>void openTemplateEditor());
+get("en-template-close").addEventListener("click",()=>{if(!saving)closeTemplateEditor();});
+get("en-template-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeTemplateEditor();});
+get("en-template-type").addEventListener("change",()=>{if(!saving)renderTemplateEditor();});
+get("en-template-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  if(saving||!templateReview)return;
+  const type=get("en-template-type").value,template=templateReview.templates.find(row=>row.type===type);
+  if(!template)return;
+  const labels=get("en-template-labels").value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean),
+    reason=get("en-template-reason").value.trim();
+  void (async()=>{
+    setSaving(true);get("en-template-status").textContent="Saving…";
+    try{
+      const saved=await perform("save_admission_template",{type,labels,reason,expectedRevision:template.revision});
+      templateReview.templates=templateReview.templates.map(row=>row.type===type?saved:row);
+      renderTemplateEditor();get("en-template-status").textContent="Template saved.";
+      try{await loadApplications();}catch{status.textContent="Template saved. Refresh applications.";}
+    }catch(error){get("en-template-status").textContent=error?.message||"Template save failed.";}
+    finally{setSaving(false);get("en-template-save").disabled=!templateReview;}
+  })();
+});
+function renderRequirementRows(){
+  const host=get("en-requirements-list");host.replaceChildren();
+  if(!requirementsReview)return;
+  const rows=requirementsReview.rows;
+  get("en-requirements-add").disabled=rows.length>=24;
+  if(rows.length)get("en-requirements-none").checked=false;
+  get("en-requirements-none").disabled=rows.length>0;
+  rows.forEach((item,index)=>{
+    const row=document.createElement("div");row.className="en-requirement-row";
+    const nameLabel=document.createElement("label");nameLabel.className="text-sm font-bold";nameLabel.textContent="Requirement";
+    const name=document.createElement("input");name.className="en-input";name.type="text";name.maxLength=100;name.required=true;name.value=item.label;name.readOnly=Boolean(item.mandatory);
+    name.addEventListener("input",()=>{item.label=name.value;});nameLabel.append(name);
+    const statusLabel=document.createElement("label");statusLabel.className="text-sm font-bold";statusLabel.textContent="Status";
+    const select=document.createElement("select");select.className="en-input";
+    for(const [value,label] of [["missing","Missing"],["received","Received"],["verified","Verified"]]){
+      const option=document.createElement("option");option.value=value;option.textContent=label;select.append(option);
+    }
+    select.value=item.status;select.addEventListener("change",()=>{item.status=select.value;});statusLabel.append(select);
+    const remove=document.createElement("button");remove.type="button";remove.className="en-btn secondary";remove.textContent="Remove";
+    remove.disabled=Boolean(item.mandatory);
+    remove.addEventListener("click",()=>{if(!item.mandatory){rows.splice(index,1);renderRequirementRows();}});
+    row.append(nameLabel,statusLabel,remove);host.append(row);
+  });
+}
+function openRequirements(item){
+  if(saving||!["submitted","needs_information"].includes(item.status))return;
+  const normalize=value=>String(value||"").trim().toLowerCase();
+  const mandatory=new Set((item.templateLabels||[]).map(normalize));
+  const rows=(item.requirements||[]).map(row=>({label:row.label,status:row.status,mandatory:mandatory.has(normalize(row.label))}));
+  for(const label of item.templateLabels||[])if(!rows.some(row=>normalize(row.label)===normalize(label)))rows.push({label,status:"missing",mandatory:true});
+  requirementsReview={item,rows};
+  get("en-requirements-target").textContent=item.displayName+" · "+item.reference;
+  get("en-requirements-none").checked=item.noRequirements===true;
+  get("en-requirements-reason").value="";
+  get("en-requirements-status").textContent="";
+  renderRequirementRows();get("en-requirements-dialog").showModal();
+}
+function closeRequirements(){
+  requirementsReview=null;get("en-requirements-list").replaceChildren();get("en-requirements-reason").value="";
+  get("en-requirements-none").checked=false;get("en-requirements-dialog").close();
+}
+get("en-requirements-close").addEventListener("click",()=>{if(!saving)closeRequirements();});
+get("en-requirements-dialog").addEventListener("cancel",event=>{
+  event.preventDefault();if(!saving)closeRequirements();
+});
+get("en-requirements-add").addEventListener("click",()=>{
+  if(saving||!requirementsReview||requirementsReview.rows.length>=24)return;
+  requirementsReview.rows.push({label:"",status:"missing"});renderRequirementRows();
+});
+get("en-requirements-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  if(saving||!requirementsReview)return;
+  const {item,rows}=requirementsReview,
+    reason=get("en-requirements-reason").value.trim(),
+    noRequirements=get("en-requirements-none").checked===true;
+  if(!rows.length&&!noRequirements){get("en-requirements-status").textContent="Add requirements or confirm that none apply.";return;}
+  void (async()=>{
+    setSaving(true);get("en-requirements-status").textContent="Saving…";
+    try{
+      await perform("save_application_requirements",{applicationId:item.applicationId,
+        expectedRevision:Number(item.revision)||1,expectedTemplateRevision:Number(item.templateRevision)||0,requirements:rows.map(row=>({label:row.label.trim(),status:row.status})),noRequirements,reason});
+      closeRequirements();status.textContent="Requirements review saved.";
+      try{await loadApplications({refreshItem:item.applicationId});}catch{status.textContent="Requirements saved. Refresh applications.";}
+    }catch(error){get("en-requirements-status").textContent=error?.message||"Requirements review failed.";}
+    finally{setSaving(false);if(requirementsReview)renderRequirementRows();}
+  })();
+});
+async function linkReturningApplication(item){
+  if(saving)return;
+  const studentNumber=prompt("Enter the student's existing school student number:");
+  if(!studentNumber?.trim())return;
+  setSaving(true);status.textContent="Linking student…";
+  try{
+    await perform("bind_returning_application",{applicationId:item.applicationId,expectedRevision:item.revision,studentNumber:studentNumber.trim()});
+    await loadApplications({refreshItem:item.applicationId});status.textContent="Existing student linked. Review requirements.";
+  }catch(error){status.textContent=error?.message||"Student link failed.";}
+  finally{setSaving(false);}
+}
 async function reviewApplication(item,nextStatus){
   if(saving)return;
-  const label=nextStatus==="rejected"?"rejection":"request for more information";
-  const reason=prompt("Enter the reason for this "+label+". This is recorded in the enrollment review history.");
+  if(nextStatus==="accepted"&&!item.requirementsReady){status.textContent="Verify admission requirements before accepting.";return;}
+  const label=({rejected:"rejection",needs_information:"request for more information",accepted:"acceptance after requirements review",submitted:"reopening for review"})[nextStatus];
+  if(!label)return;
+  const reason=prompt("Reason for "+label+":");
   if(!reason)return;
   setSaving(true);
   status.textContent="Saving enrollment review…";
@@ -1009,48 +1406,401 @@ async function reviewApplication(item,nextStatus){
     await perform("review_application",{applicationId:item.applicationId,status:nextStatus,
       expectedRevision:Number(item.revision)||1,reason});
     if(loadedApplication?.applicationId===item.applicationId)clearLoadedApplication({resetIdentity:true});
-    const message=nextStatus==="rejected"?"Application rejected.":"Application marked as needing information.";
+    const message=({rejected:"Application rejected.",needs_information:"Information requested.",accepted:"Application accepted. Ready for enrollment.",submitted:"Application reopened for review."})[nextStatus];
     status.textContent=message;
-    try{await loadApplications();}catch{status.textContent=message+" The list could not refresh. Use Refresh applications.";}
+    try{await loadApplications({refreshItem:item.applicationId});}catch{status.textContent=message+" The list could not refresh. Use Refresh applications.";}
   }catch(error){status.textContent=error?.message||"Application review was not saved.";}
   finally{setSaving(false);}
 }
-async function loadApplications(){
-  const result=await latest("applications","list_applications"),host=get("en-application-list");
-  if(!result)return;
-  host.replaceChildren();
-  const items=result.items||[];
+let reportData=null,reportRun=0;
+let historicalRosterRun=0,historicalRosterCursor=null,historicalRosterBusy=false,historicalRosterScope=null,historicalReport=null;
+function clearHistoricalRoster(){
+  ++historicalRosterRun;historicalRosterCursor=null;historicalRosterScope=null;historicalRosterBusy=false;historicalReport=null;
+  get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;get("en-register-print-report").replaceChildren();
+  get("en-historical-roster-results").replaceChildren();get("en-historical-roster-status").textContent="";get("en-saved-roster-review").hidden=true;get("en-saved-roster-results").replaceChildren();get("en-saved-roster-status").textContent="";
+  get("en-historical-roster-more").hidden=true;get("en-historical-roster-load").disabled=false;
+}
+function refreshHistoricalRosterSections(){
+  clearHistoricalRoster();
+  const term=(catalog.terms||[]).find(row=>row.id===get("en-report-term").value);
+  options(get("en-historical-roster-section"),term?(catalog.sections||[]).filter(row=>row.programId===term.programId):[],"Choose section");
+}
+function renderSavedRosterReview(report){
+  const panel=get("en-saved-roster-review"),host=get("en-saved-roster-results");
+  panel.hidden=false;host.replaceChildren();get("en-saved-roster-status").textContent=reverseReviewLabel(report);
+  for(const item of report.reverseReview?.items||[]){
+    const row=document.createElement("article");row.className="en-row";
+    const info=document.createElement("div"),name=document.createElement("strong"),detail=document.createElement("p");
+    name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");
+    detail.className="en-muted";detail.textContent="Saved attendance row without a selected-period registration candidate. Review the student's complete registration history.";
+    info.append(name,detail);
+    const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Student records";
+    link.href="school-student-records.html?"+new URLSearchParams({schoolId:report.scope.schoolId,personId:item.personId});
+    row.append(info,link);host.append(row);
+  }
+}
+async function loadHistoricalRoster(more=false){
+  if(saving||historicalRosterBusy)return;
+  const scope={yearId:get("en-report-year").value,termId:get("en-report-term").value,
+    sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};
+  if(!scope.yearId||!scope.termId||!scope.sectionId||!scope.date){get("en-historical-roster-status").textContent="Choose a year, period, section and date.";return;}
+  if(more&&(!historicalRosterCursor||JSON.stringify(scope)!==historicalRosterScope))return;
+  if(!more)clearHistoricalRoster();
+  const run=++historicalRosterRun,host=get("en-historical-roster-results"),notice=get("en-historical-roster-status"),
+    schoolId=picker.scope.current?.schoolId;
+  historicalRosterBusy=true;get("en-historical-roster-load").disabled=true;get("en-historical-roster-more").disabled=true;get("en-historical-roster-xlsx").disabled=true;get("en-historical-roster-print").disabled=true;
+  notice.textContent="Reviewing recorded candidates and official date evidence…";
+  try{
+    const [result,reverse]=await Promise.all([
+      perform("historical_section_roster_review",{...scope,cursor:more?historicalRosterCursor:null}),
+      more?Promise.resolve(null):perform("historical_saved_roster_review",scope).catch(()=>null)
+    ]);
+    if(run!==historicalRosterRun)return;
+    if(result.schoolId!==schoolId||Object.keys(scope).some(key=>result[key]!==scope[key])||result.officialRosterVerified!==false)
+      throw Error("Historical roster review scope could not be verified.");
+    const reportScope={schoolId,...scope};
+    historicalReport=appendCandidatePage(more?historicalReport:null,result,reportScope);
+    if(reverse&&reverse.attendanceRevision===result.attendanceComparison?.revision){try{historicalReport=attachReverseReview(historicalReport,reverse);}catch{/* Keep the forward report, without unverified reverse detail. */}}
+    renderSavedRosterReview(historicalReport);
+    if(!more)host.replaceChildren();
+    for(const item of result.items||[]){
+      const row=document.createElement("article");row.className="en-row";
+      const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
+      name.textContent=item.displayName+(item.studentNumber?" · "+item.studentNumber:"");meta.className="en-muted";meta.textContent=rosterReviewLabel(item.state);info.append(name,meta);
+      const link=document.createElement("a");link.className="en-btn secondary";link.textContent="Placement history";
+      link.href="school-enrollment.html?"+new URLSearchParams({schoolId,personId:item.personId,registrationId:item.registrationId,intent:"history"});
+      const preparation=item.registerPreparation;
+      const detail=document.createElement("p");detail.className="en-muted";
+      detail.textContent=preparationLabel(preparation);
+      const attendance=document.createElement("p");attendance.className="en-muted";attendance.textContent=attendanceComparisonLabel(item.attendanceComparison);info.append(attendance);
+      info.append(detail);
+      const movement=document.createElement("details"),summary=document.createElement("summary");summary.textContent="Learner movement evidence";summary.className="font-bold text-sm";movement.append(summary);
+      for(const text of movementLabels(item.movement)){const line=document.createElement("p");line.className="en-muted";line.textContent=text;movement.append(line);}
+      info.append(movement);
+      const records=document.createElement("a");records.className="en-btn secondary";records.textContent="Student records";
+      records.href="school-student-records.html?"+new URLSearchParams({schoolId,personId:item.personId});
+      const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";actions.append(link,records);
+      row.append(info,actions);host.append(row);
+    }
+    if(result.invalidRecords){const warning=document.createElement("p");warning.className="en-notice";warning.textContent=result.invalidRecords+" invalid registration candidate(s) in this page; school data review required.";host.append(warning);}
+    historicalRosterCursor=result.nextCursor||null;historicalRosterScope=JSON.stringify(scope);
+    get("en-historical-roster-more").hidden=!historicalRosterCursor;
+    get("en-historical-roster-xlsx").disabled=false;get("en-historical-roster-print").disabled=false;
+    notice.textContent=historicalReport.records.length+" reviewed candidate rows · "+(historicalRosterCursor?"More candidate records are available.":"Candidate scan reached the last page.")+" Results are not an official roster, attendance denominator or proof that all learners are recorded. SF1 checks use current profile fields, not historical address or guardian snapshots.";
+    if(!result.items?.length&&!result.invalidRecords){const empty=document.createElement("p");empty.className="en-muted";empty.textContent="No canonical registration candidates in this page.";host.append(empty);}
+  }catch(error){if(run===historicalRosterRun){notice.textContent=error?.message||"Historical candidate review unavailable.";if(historicalReport)notice.textContent+=" Earlier reviewed rows remain partial; reload to obtain fresh results.";}}
+  finally{if(run===historicalRosterRun){historicalRosterBusy=false;get("en-historical-roster-load").disabled=false;get("en-historical-roster-more").disabled=false;get("en-historical-roster-xlsx").disabled=!historicalReport;get("en-historical-roster-print").disabled=!historicalReport;}}
+}
+get("en-historical-roster-load").addEventListener("click",()=>void loadHistoricalRoster());
+get("en-historical-roster-more").addEventListener("click",()=>void loadHistoricalRoster(true));
+get("en-historical-roster-section").addEventListener("change",clearHistoricalRoster);
+get("en-historical-roster-date").addEventListener("change",clearHistoricalRoster);
+function currentWorkingRegisterRows(){
+  if(saving||historyDateSaving||historicalRosterBusy||!historicalReport)return null;
+  const scope=historicalReport.scope,current=picker.scope.current;
+  if(current?.schoolId!==scope.schoolId||current.platformOverride===true||!current.roles.some(role=>["school_admin","registrar"].includes(role)))return null;
+  const selection={yearId:get("en-report-year").value,termId:get("en-report-term").value,sectionId:get("en-historical-roster-section").value,date:get("en-historical-roster-date").value};
+  if(Object.keys(selection).some(key=>scope[key]!==selection[key]))return null;
+  const find=(rows,id)=>rows.find(row=>row.id===id)?.name||id;
+  return registerWorkingRows(historicalReport,{school:current.name,year:find(catalog.years,scope.yearId),term:find(catalog.terms,scope.termId),section:find(catalog.sections,scope.sectionId)});
+}
+get("en-historical-roster-xlsx").addEventListener("click",()=>{
+  try{
+    const rows=currentWorkingRegisterRows();if(!rows)return;
+    downloadTabularXlsx(rows,"internal-register-review-"+historicalReport.scope.date+".xlsx",{sheetName:"Internal review",headerRow:8,freezeColumns:2,widths:[20,32,30,35,50,44,15,72,26]});
+  }catch(error){get("en-historical-roster-status").textContent=error?.message||"Excel export failed.";}
+});
+get("en-historical-roster-print").addEventListener("click",()=>{
+  const report=get("en-register-print-report");
+  try{
+    const rows=currentWorkingRegisterRows();if(!rows)return;
+    report.replaceChildren();
+    const title=document.createElement("h1");title.textContent=rows[0][0];report.append(title);
+    for(const row of rows.slice(1,7)){const line=document.createElement("p");line.textContent=row.join(" · ");report.append(line);}
+    const table=document.createElement("table"),head=document.createElement("thead"),body=document.createElement("tbody");
+    const tr=document.createElement("tr");for(const value of rows[7]){const cell=document.createElement("th");cell.textContent=value;tr.append(cell);}head.append(tr);
+    for(const row of rows.slice(8)){const line=document.createElement("tr");for(const value of row){const cell=document.createElement("td");cell.textContent=value;line.append(cell);}body.append(line);}
+    table.append(head,body);report.append(table);
+    document.body.classList.add("en-register-printing");
+    window.print();
+  }catch(error){get("en-historical-roster-status").textContent=error?.message||"Print/PDF unavailable.";}
+  finally{document.body.classList.remove("en-register-printing");report.replaceChildren();}
+});
+
+
+function clearReport(){
+  ++reportRun;reportData=null;get("en-report-results").replaceChildren();get("en-report-headcount").replaceChildren();get("en-report-headcount").hidden=true;get("en-report-annual").replaceChildren();get("en-report-annual").hidden=true;get("en-report-export").disabled=true;get("en-report-status").textContent="";
+}
+function refreshReportTerms(){
+  const yearId=get("en-report-year").value,term=get("en-report-term");term.replaceChildren(new Option("All periods",""));
+  for(const row of (catalog.terms||[]).filter(row=>row.yearId===yearId))term.append(new Option(row.name||row.id,row.id));
+  term.value="";clearReport();refreshHistoricalRosterSections();
+}
+function refreshReportYears(){
+  options(get("en-report-year"),catalog.years||[],"Choose academic year");refreshReportTerms();
+}
+get("en-report-year").addEventListener("change",refreshReportTerms);
+get("en-report-term").addEventListener("change",()=>{clearReport();refreshHistoricalRosterSections();});
+const reportGroups=[["applications","Admissions · academic year"],["registrations","Registration records · selected period"],["documentRequests","Document requests · all years"]];
+function reportLabel(value){return value.replaceAll("_"," ");}
+function renderAnnualCoverage(data){
+  const host=get("en-report-annual");host.replaceChildren();host.hidden=Boolean(data.termId);
+  if(data.termId)return;
+  const title=document.createElement("h3");title.className="font-bold";title.textContent="School-wide academic-year registration coverage";host.append(title);
+  const annual=data.annualCoverage;
+  if(annual?.state!=="reviewed"||!annual.coverage){
+    const notice=document.createElement("p");notice.className="en-notice";
+    notice.textContent=annual?.state==="limit"?"Annual scan exceeds the supported 5,000 registration / 500 configuration record limit. No annual distinct total is reported.":annual?.state==="configuration_conflict"?"School configuration ownership requires review. Annual totals are withheld.":"Annual coverage unavailable. Refresh the report to retry.";
+    host.append(notice);return;
+  }
+  const c=annual.coverage;
+  const summary=document.createElement("div");summary.className="en-summary";
+  const metric=document.createElement("strong");metric.textContent=c.distinctPersonIds+" distinct student person IDs with stored registrations this year";summary.append(metric);
+  const description=document.createElement("p");description.className="en-muted";description.textContent=c.distinctWithActiveRecord+" with active records · "+c.distinctWithEndedRecord+" with ended records · "+c.distinctWithBoth+" with both. These are not current or historical enrollment headcounts.";summary.append(description);host.append(summary);
+  const warning=document.createElement("p");warning.className="en-muted";warning.textContent=c.invalidRecords+" invalid records · "+c.unresolvedPlacementRecords+" unresolved placement records · "+c.duplicateActivePersonPeriods+" duplicate active learner-period combinations. Identity ownership is not independently verified; program, grade, period and section totals overlap and must not be summed.";host.append(warning);
+  for(const [heading,rows,label] of [
+    ["Programs",c.byProgram,r=>r.name],["Grades",c.byGrade,r=>levelLabel(r.gradeLevel)],["Periods",c.byPeriod,r=>r.programName+" · "+r.name],["Sections",c.bySection,r=>levelLabel(r.gradeLevel)+" · "+r.name]
+  ]){
+    const details=document.createElement("details");details.className="en-summary";const h=document.createElement("summary");h.className="font-bold";h.textContent=heading;details.append(h);
+    for(const row of rows){const p=document.createElement("p");p.className="en-muted";p.textContent=label(row)+" · "+row.distinctPersonIds+" distinct IDs";details.append(p);}
+    if(!rows.length){const p=document.createElement("p");p.className="en-muted";p.textContent="No resolved records in this group.";details.append(p);}host.append(details);
+  }
+  const endings=document.createElement("details");endings.className="en-summary";const heading=document.createElement("summary");heading.className="font-bold";heading.textContent="Stored ending reasons (records, not movement event totals)";endings.append(heading);
+  for(const [state,count] of Object.entries(c.endings)){const p=document.createElement("p");p.className="en-muted";p.textContent=reportLabel(state)+" · "+count;endings.append(p);}host.append(endings);
+  const progression=document.createElement("details");progression.className="en-summary";
+  const ph=document.createElement("summary");ph.className="font-bold";ph.textContent="Progression decisions · captured evidence coverage";progression.append(ph);
+  const pc=annual.progressionCoverage;
+  const note=document.createElement("p");note.className="en-muted";
+  note.textContent=pc?.state==="reviewed"?"Registration-side decision records, not distinct graduates or an official SF5. Captured references are not a revalidation of current grades or destination placement.":pc?.state==="limit"?"Progression audit scan exceeds 5,000 records. Decision evidence totals withheld.":pc?.state==="scope_conflict"?"Audit ownership requires review. Decision evidence totals withheld.":"Progression evidence coverage unavailable. Refresh after the backend update.";
+  progression.append(note);
+  if(pc?.state==="reviewed"){
+    for(const [type,counts] of Object.entries(pc.outcomes)){
+      const p=document.createElement("p");p.className="en-muted";
+      p.textContent=reportLabel(type)+" · "+counts.stored+" stored · "+counts.captured+" references captured · "+counts.legacy+" legacy without references · "+counts.conflict+" review required";progression.append(p);
+    }
+    const p=document.createElement("p");p.className="en-muted";p.textContent=pc.unmatchedAuditRecords+" unmatched audit records · "+pc.unclassifiedRecords+" unclassified progression records";progression.append(p);
+  }
+  host.append(progression);
+}
+function renderReport(data){
+  const host=get("en-report-results");host.replaceChildren();
+  for(const [key,label] of reportGroups){
+    const card=document.createElement("section");card.className="en-summary";
+    const title=document.createElement("h3");title.className="font-bold";title.textContent=label;card.append(title);
+    const total=document.createElement("p");total.className="text-xl font-extrabold";total.textContent=String(data[key].total);card.append(total);
+    for(const [state,count] of Object.entries(data[key].statuses)){
+      const row=document.createElement("p");row.className="en-muted";row.textContent=reportLabel(state)+" · "+count;card.append(row);
+    }
+    host.append(card);
+  }
+  const head=get("en-report-headcount");head.replaceChildren();head.hidden=!data.headcount;
+  if(data.headcount){
+    const counts=data.headcount,title=document.createElement("h3");title.className="font-bold";title.textContent="Active learners · selected registration period";head.append(title);
+    const summary=document.createElement("div");summary.className="en-summary";const metric=document.createElement("strong");metric.textContent=counts.uniqueLearners+" distinct registered learners";summary.append(metric);
+    const detail=document.createElement("p");detail.className="en-muted";detail.textContent=counts.assignedLearners+" with a single resolved placement · "+counts.duplicateLearners+" duplicate placements · "+counts.unresolvedLearners+" unresolved placements · "+counts.invalidRecords+" invalid records";summary.append(detail);head.append(summary);
+    if(counts.duplicateLearners||counts.unresolvedLearners||counts.invalidRecords){const warning=document.createElement("p");warning.className="en-notice";warning.textContent="Resolve placement conflicts before using section or grade totals. Conflicted learners are excluded from the breakdown.";head.append(warning);}
+    for(const row of counts.byGrade){const line=document.createElement("p");line.className="en-muted";line.textContent=levelLabel(row.gradeLevel)+" · "+row.learnerCount+" learners";head.append(line);}
+    for(const row of counts.bySection){const line=document.createElement("div");line.className="en-row";const name=document.createElement("strong"),total=document.createElement("span");name.textContent=row.sectionName+" · "+levelLabel(row.gradeLevel);total.textContent=String(row.learnerCount);line.append(name,total);head.append(line);}
+  }
+  renderAnnualCoverage(data);
+  get("en-report-status").textContent="Generated "+dateLabel(data.asOf)+(data.headcount?" · Active registration records as currently stored; headcount is distinct person IDs for the selected period.":" · Annual stored registration coverage, not an as-of-date headcount. Choose a period for the active placement summary.");
+  get("en-report-export").disabled=false;
+}
+get("en-report-load").addEventListener("click",()=>void (async()=>{
+  if(saving)return;const yearId=get("en-report-year").value,termId=get("en-report-term").value;
+  if(!yearId){get("en-report-status").textContent="Choose an academic year.";return;}
+  clearReport();const run=reportRun;get("en-report-status").textContent="Generating…";
+  try{
+    const schoolId=picker.scope.current?.schoolId;
+    const [result,annual]=await Promise.all([perform("registrar_summary",{yearId,termId}),
+      termId?Promise.resolve(null):perform("annual_registration_coverage",{yearId}).catch(()=>null)]);
+    if(run!==reportRun)return;
+    if(picker.scope.current?.schoolId!==schoolId||result.yearId!==yearId||(result.termId||"")!==termId)throw Error("Report scope could not be verified.");
+    reportData={...result,schoolId,annualCoverage:annual?.schoolId===schoolId&&annual.yearId===yearId&&annual.officialHistoricalHeadcount===false?annual:null};
+    renderReport(reportData);
+  }
+  catch(error){if(run===reportRun)get("en-report-status").textContent=error?.message||"Summary unavailable.";}
+})());
+get("en-report-export").addEventListener("click",()=>{
+  if(!reportData||saving||picker.scope.current?.schoolId!==reportData.schoolId)return;
+  const rows=[["year_id","term_id","scope","status","record_count","generated_at"],...reportGroups.flatMap(([key])=>[["total",reportData[key].total],...Object.entries(reportData[key].statuses)].map(([state,count])=>[key==="documentRequests"?"all":reportData.yearId,key==="registrations"?reportData.termId||"all":"all",key,state,count,new Date(reportData.asOf).toISOString()]))];
+  const counts=reportData.headcount;
+  if(counts){
+    for(const key of ["activeRegistrationCount","uniqueLearners","assignedLearners","duplicateLearners","unresolvedLearners","invalidRecords"])rows.push([reportData.yearId,reportData.termId,"headcount",key,counts[key],new Date(reportData.asOf).toISOString()]);
+    for(const row of counts.byGrade)rows.push([reportData.yearId,reportData.termId,"headcount_grade",row.gradeLevel,row.learnerCount,new Date(reportData.asOf).toISOString()]);
+    for(const row of counts.bySection)rows.push([reportData.yearId,reportData.termId,"headcount_section",row.sectionName+" ("+row.sectionId+")",row.learnerCount,new Date(reportData.asOf).toISOString()]);
+  }
+  const annual=reportData.annualCoverage;
+  if(!reportData.termId){
+    const stamp=annual?.asOf?new Date(annual.asOf).toISOString():new Date(reportData.asOf).toISOString();
+    const add=(group,label,count)=>rows.push([reportData.yearId,"all",group,label,count,stamp]);
+    add("annual_coverage","internal working summary; stored records; not official historical headcount; identity ownership not independently verified",annual?.state||"unavailable");
+    if(annual?.state==="reviewed"&&annual.coverage){
+      const c=annual.coverage;
+      for(const key of ["recordCount","validRecordCount","distinctPersonIds","activeRecordCount","endedRecordCount","distinctWithActiveRecord","distinctWithEndedRecord","distinctWithBoth","duplicateActivePersonPeriods","invalidRecords","unresolvedPlacementRecords"])add("annual_coverage",key,c[key]);
+      for(const [key,count] of Object.entries(c.endings))add("stored_ending_records_not_movement_events",key,count);
+      const pc=annual.progressionCoverage;
+      add("progression_evidence_coverage","stored decision records; not official SF5 or current grade verification",pc?.state||"unavailable");
+      if(pc?.state==="reviewed"){
+        for(const [type,counts] of Object.entries(pc.outcomes))for(const [state,count] of Object.entries(counts))add("progression_"+type,state,count);
+        add("progression_evidence_coverage","unmatchedAuditRecords",pc.unmatchedAuditRecords);
+        add("progression_evidence_coverage","unclassifiedRecords",pc.unclassifiedRecords);
+      }
+      for(const [group,items,label] of [["program",c.byProgram,r=>r.name+" ("+r.programId+")"],["grade",c.byGrade,r=>r.gradeLevel],["period",c.byPeriod,r=>r.programName+" · "+r.name+" ("+r.termId+")"],["section",c.bySection,r=>r.name+" ("+r.sectionId+")"]]){
+        for(const item of items)add("annual_"+group+"_distinct_ids_nonadditive",label(item),item.distinctPersonIds);
+      }
+    }
+  }
+  const csv=rows.map(row=>row.map(value=>{let cell=String(value??"");if(/^[\s]*[=+@-]/.test(cell)||/^[\t\r\n]/.test(cell))cell="'"+cell;return '"'+cell.replaceAll('"','""')+'"';}).join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),link=document.createElement("a");link.href=url;link.download="registrar-summary.csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+let applications=[],applicationCursor=null,applicationBusy=false;
+let selectedApplications=new Map(),bulkReview=null;
+function updateBulkControls(){
+  get("en-bulk-open").disabled=saving||!selectedApplications.size;
+  get("en-bulk-open").textContent="Enroll selected ("+selectedApplications.size+")";
+  get("en-bulk-clear").hidden=!selectedApplications.size;
+  get("en-bulk-clear").disabled=saving;
+  get("en-applications-more").disabled=saving||applicationBusy;
+}
+function selectBulkApplication(item,checked){
+  if(saving)return;
+  if(checked&&(item.status!=="accepted"||!item.requirementsReady||item.clearanceReady===false)){status.textContent="Only accepted applicants with complete requirements and clearance can be enrolled.";renderApplications();return;}
+  if(!checked)selectedApplications.delete(item.applicationId);
+  else{
+    const first=selectedApplications.values().next().value;
+    if(selectedApplications.size>=20){status.textContent="Select up to 20 accepted applicants.";renderApplications();return;}
+    if(first&&(first.yearId!==item.yearId||first.incomingLevel!==item.incomingLevel)){status.textContent="Select applicants for the same school year and incoming grade.";renderApplications();return;}
+    selectedApplications.set(item.applicationId,item);
+  }
+  updateBulkControls();
+}
+function closeBulk(){bulkReview=null;get("en-bulk-results").replaceChildren();get("en-bulk-dialog").close();}
+function refreshBulkPlacement(){
+  if(!bulkReview)return;
+  const program=get("en-bulk-program").value;
+  options(get("en-bulk-term"),catalog.terms.filter(row=>row.yearId===bulkReview.yearId&&row.programId===program),"Choose academic period");
+  options(get("en-bulk-section"),catalog.sections.filter(row=>row.programId===program&&String(row.gradeLevel)===String(bulkReview.incomingLevel)),"Choose section");
+}
+function openBulk(){
+  if(saving||!selectedApplications.size)return;
+  const rows=[...selectedApplications.values()],first=rows[0];bulkReview={rows,yearId:first.yearId,incomingLevel:first.incomingLevel};
+  get("en-bulk-target").textContent=rows.length+" applicants · "+levelLabel(first.incomingLevel)+" · "+(catalog.years.find(row=>row.id===first.yearId)?.name||first.yearId);
+  get("en-bulk-results").replaceChildren();get("en-bulk-status").textContent="";get("en-bulk-apply").hidden=false;
+  get("en-bulk-program").value="";get("en-bulk-term").value="";get("en-bulk-section").value="";
+  options(get("en-bulk-program"),catalog.programs.filter(row=>catalog.sections.some(section=>section.programId===row.id&&String(section.gradeLevel)===String(first.incomingLevel))),"Choose program");
+  refreshBulkPlacement();get("en-bulk-dialog").showModal();
+}
+get("en-bulk-open").addEventListener("click",openBulk);
+get("en-bulk-clear").addEventListener("click",()=>{if(!saving){selectedApplications.clear();renderApplications();}});
+get("en-bulk-close").addEventListener("click",()=>{if(!saving)closeBulk();});
+get("en-bulk-dialog").addEventListener("cancel",event=>{event.preventDefault();if(!saving)closeBulk();});
+get("en-bulk-program").addEventListener("change",refreshBulkPlacement);
+function bulkRegistrationPayload(item,placement){
+  return {...placement,applicationId:item.applicationId,applicationRevision:item.revision,personId:item.personId||"",
+    displayName:item.displayName,birthDate:item.birthDate,studentNumber:item.studentNumber||"",guardianName:item.guardianName,
+    guardianRelationship:item.guardianRelationship,guardianEmail:item.guardianEmail,guardianMobile:item.guardianMobile||"",studentEmail:item.studentEmail||"",studentEmailType:item.studentEmailType||""};
+}
+get("en-bulk-form").addEventListener("submit",event=>{
+  event.preventDefault();if(saving||!bulkReview)return;
+  const rows=bulkReview.rows.slice(),placement={yearId:bulkReview.yearId,programId:get("en-bulk-program").value,termId:get("en-bulk-term").value,sectionId:get("en-bulk-section").value};
+  if(!placement.programId||!placement.termId||!placement.sectionId)return;
+  if(!confirm("Enroll "+rows.length+" accepted applicants in the selected section? Each is validated and committed independently."))return;
+  void (async()=>{
+    setSaving(true);let succeeded=0,failed=0;const host=get("en-bulk-results");host.replaceChildren();
+    try{
+      for(const item of rows){
+        get("en-bulk-status").textContent="Processing "+(succeeded+failed+1)+" / "+rows.length;
+        const line=document.createElement("p");line.className="en-muted";
+        try{await perform("register_student",bulkRegistrationPayload(item,placement));succeeded++;line.textContent=item.displayName+" · Enrolled";selectedApplications.delete(item.applicationId);}
+        catch(error){failed++;line.textContent=item.displayName+" · "+(error?.message||"Enrollment failed");}
+        host.append(line);
+      }
+      await Promise.allSettled([loadRegistrations(),loadApplications()]);
+      get("en-bulk-status").textContent=succeeded+" enrolled · "+failed+" not enrolled. Review individual results.";
+      get("en-bulk-apply").hidden=true;
+    }finally{setSaving(false);renderApplications();}
+  })();
+});
+function renderApplications(){
+  const host=get("en-application-list");host.replaceChildren();
+  const query=String(get("en-application-search").value||"").trim().toLowerCase();
+  const filter=get("en-application-status").value||"pending";
+  const items=applications.filter(item=>{
+    const matchesStatus=filter==="all"||(filter==="pending"?["submitted","needs_information","accepted"].includes(item.status):item.status===filter);
+    return matchesStatus&&(!query||[item.displayName,item.reference,item.applicationType].some(v=>String(v||"").toLowerCase().includes(query)));
+  });
+  updateBulkControls();
+  get("en-applications-more").hidden=!applicationCursor;
+  get("en-applications-more").disabled=saving||applicationBusy;
+  get("en-applications-count").textContent=items.length+" matching · "+applications.length+" scanned"+(applicationCursor?" · more records available":"");
   if(!items.length){
     const empty=document.createElement("p");empty.className="en-muted";
-    empty.textContent="No online enrollment applications yet.";host.append(empty);return;
+    empty.textContent=applicationCursor?"No matches in loaded records. Load more to continue searching.":applications.length?"No applications match these filters.":"No applications loaded.";host.append(empty);return;
   }
   for(const item of items){
     const row=document.createElement("article");row.className="en-row";row.setAttribute("role","listitem");
     const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p"),
       contacts=document.createElement("p");
     name.textContent=item.displayName;meta.className="en-muted";contacts.className="en-muted";
-    meta.textContent=applicationMeta(item);
+    meta.textContent=applicationMeta(item)+" · "+(item.applicationType||"new")+" · "+(item.source==="onsite"?"Onsite":"Online");
     contacts.textContent=item.guardianName+" · "+item.guardianEmail+
       (item.studentEmail?" · student: "+item.studentEmail:" · guardian-managed learner");
     info.append(name,meta,contacts);
+    if(item.status==="accepted"&&item.requirementsReady&&item.clearanceReady!==false){
+      const selectLabel=document.createElement("label");selectLabel.className="en-muted";
+      const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=selectedApplications.has(item.applicationId);checkbox.disabled=saving;
+      checkbox.addEventListener("change",()=>selectBulkApplication(item,checkbox.checked));const selectText=document.createElement("span");selectText.textContent=" Select for bulk enrollment";selectLabel.append(checkbox,selectText);info.append(selectLabel);
+    }
+    if(["submitted","needs_information","accepted"].includes(item.status)){
+      const requirements=document.createElement("p");requirements.className="en-muted";
+      const total=item.requirements?.length||0,verified=(item.requirements||[]).filter(row=>row.status==="verified").length;
+      requirements.textContent=item.requirementsReady?"Requirements verified":item.requirementsReviewed?verified+" / "+total+" verified":"Requirements review pending";
+      info.append(requirements);
+    }
     if(item.reviewReason){
       const note=document.createElement("p");note.className="en-muted";note.textContent="Review note: "+item.reviewReason;info.append(note);
     }
     const actions=document.createElement("div");actions.style.cssText="display:flex;gap:.4rem;flex-wrap:wrap;justify-content:flex-end";
     const badge=document.createElement("span");badge.className="en-badge";badge.textContent=item.status.replaceAll("_"," ");
     actions.append(badge);
-    if(item.status==="submitted"){
-      const load=document.createElement("button");load.type="button";load.className="en-btn secondary";load.textContent="Review & place";
-      load.addEventListener("click",()=>loadApplicationIntoForm(item));actions.append(load);
-      const need=document.createElement("button");need.type="button";need.className="en-btn secondary";need.textContent="Needs info";
-      need.addEventListener("click",()=>void reviewApplication(item,"needs_information"));actions.append(need);
-      const reject=document.createElement("button");reject.type="button";reject.className="en-btn secondary";reject.textContent="Reject";
-      reject.addEventListener("click",()=>void reviewApplication(item,"rejected"));actions.append(reject);
+    const addAction=(label,callback,primary=false)=>{
+      const control=document.createElement("button");control.type="button";control.className="en-btn"+(primary?"":" secondary");
+      control.textContent=label;control.addEventListener("click",callback);actions.append(control);
+    };
+    addAction("Documents",()=>void openDocuments(item));
+    if(item.status==="accepted"&&item.clearanceRequired){const state=document.createElement("p");state.className="en-muted";state.textContent=item.clearanceReady?"Clearance recorded":"Clearance "+(item.clearanceState==="held"?"on hold":"pending");info.append(state);if(!get("en-clearance-policy-open").hidden)addAction("Clearance",()=>openClearance(item),!item.clearanceReady);}
+    if(item.status==="accepted"&&item.requirementsReady&&item.clearanceReady!==false)addAction("Enroll",()=>loadApplicationIntoForm(item),true);
+    if(["submitted","needs_information"].includes(item.status)){
+      if(item.applicationType==="returning"&&!item.personId)addAction("Link student",()=>void linkReturningApplication(item),true);
+      addAction("Correct",()=>openCorrection(item));
+      addAction("Requirements",()=>openRequirements(item),!item.requirementsReady);
+      if(item.requirementsReady&&(item.applicationType!=="returning"||item.personId))addAction("Accept",()=>void reviewApplication(item,"accepted"),true);
     }
+    if(["submitted","accepted"].includes(item.status))addAction("Needs info",()=>void reviewApplication(item,"needs_information"));
+    if(item.status==="needs_information")addAction("Reopen review",()=>void reviewApplication(item,"submitted"));
+    if(["submitted","needs_information","accepted"].includes(item.status))addAction("Reject",()=>void reviewApplication(item,"rejected"));
     row.append(info,actions);host.append(row);
   }
   if(saving)for(const button of host.querySelectorAll("button"))button.disabled=true;
 }
+async function loadApplications({more=false,refreshItem=null}={}){
+  if(more&&(!applicationCursor||applicationBusy||saving))return;
+  const cursor=more?applicationCursor:null;applicationBusy=true;
+  try{
+    const filter=get("en-application-status").value||"pending";
+    const result=await latest("applications","list_applications",refreshItem?{applicationId:refreshItem}:{status:filter,...(cursor?{cursor}:{})});
+    if(!result)return;
+    if(!refreshItem&&filter!==(get("en-application-status").value||"pending"))return;
+    const rows=new Map((more||refreshItem?applications:[]).map(item=>[item.applicationId,item]));
+    for(const item of result.items||[])rows.set(item.applicationId,item);
+    applications=[...rows.values()].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));if(!refreshItem)applicationCursor=result.nextCursor||null;
+    for(const [id,old] of selectedApplications){const current=rows.get(id);if(!current||current.revision!==old.revision||current.status!=="accepted"||!current.requirementsReady||current.clearanceReady===false)selectedApplications.delete(id);}
+  }finally{applicationBusy=false;renderApplications();}
+}
+get("en-applications-more").addEventListener("click",()=>void loadApplications({more:true}).catch(error=>{status.textContent=error?.message||"More applications could not be loaded.";}));
+get("en-application-search").addEventListener("input",renderApplications);
+get("en-application-status").addEventListener("change",()=>{selectedApplications.clear();applications=[];applicationCursor=null;renderApplications();void loadApplications().catch(error=>{status.textContent=error?.message||"Queue unavailable.";});});
 async function refreshAll(){
   const version=++refreshVersion;
   status.textContent="Loading enrollment configuration…";
@@ -1059,9 +1809,15 @@ async function refreshAll(){
   if(version!==refreshVersion)return;
   const unavailable=["Online applications","Current registrations"].filter((_,index)=>outcomes[index].status==="rejected");
   status.textContent=unavailable.length?unavailable.join(" and ")+" could not refresh. Available results remain usable; use Refresh to retry.":"";
-  const requestedSchool=new URLSearchParams(location.search).get("schoolId");
-  if(requestedPersonId&&!requestedPersonConsumed&&(!requestedSchool||requestedSchool===picker.scope.current?.schoolId)&&!loadedApplication&&!loadedPerson&&version===refreshVersion){
-    requestedPersonConsumed=true;await loadStudentCandidate(requestedPersonId);
+  if(requestedPersonId&&!loadedApplication&&!loadedPerson&&version===refreshVersion){
+    const personId=requestedPersonId;requestedPersonId="";
+    if(requestedSchoolId&&requestedSchoolId!==picker.scope.current.schoolId){
+      status.textContent="The linked student belongs to a different school. Select the intended school.";return;
+    }
+    if(requestedRegistrationId){
+      const registrationId=requestedRegistrationId,transfer=requestedTransfer,history=requestedHistory;requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;
+      try{const result=await perform("list_registrations",{personId,registrationId});if(version!==refreshVersion)return;const item=result.items?.[0];if(result.schoolId!==picker.scope.current?.schoolId||item?.personId!==personId||item?.registrationId!==registrationId)throw new Error("Registration scope could not be verified.");registrations=[item,...registrations.filter(row=>row.registrationId!==item.registrationId)];get("en-registration-search").value=item.displayName;showEnrollmentView("registrations");renderRegistrations();if(transfer&&item.status==="active"){openRegistrationChange(item,"end");get("en-registration-change-form").elements.endReasonType.value="transfer_out";}else if(transfer)status.textContent="This registration is no longer active.";else if(history)void openStudentHistory(item);}catch(error){status.textContent=error?.message||"Linked registration unavailable.";}
+    }else await loadStudentCandidate(personId);
   }
 }
 let activation="";
@@ -1104,6 +1860,8 @@ form.addEventListener("submit",event=>{
   event.preventDefault();updateStudentEmailPolicy();
   if(saving||!form.reportValidity())return;
   const data=new FormData(form);
+  const applicationType=loadedPerson?"returning":get("en-applicant-type").value||"new";
+  if(!loadedApplication&&applicationType==="returning"&&!loadedPerson){status.textContent="Find the existing student in Student Records first.";return;}
   const studentEmail=String(data.get("studentEmail")||"").trim().toLowerCase();
   const guardianEmail=String(data.get("guardianEmail")||"").trim().toLowerCase();
   if(studentEmail&&studentEmail===guardianEmail){
@@ -1118,8 +1876,10 @@ form.addEventListener("submit",event=>{
         ?"Creating official placement for the reviewed directory student…"
         :"Registering onsite student and creating section subject enrollments…";
     try{
-      const result=await perform("register_student",{
+      const result=await perform(loadedApplication?"register_student":"create_onsite_application",{
+        applicationType,
         applicationId:String(data.get("applicationId")||""),
+        applicationRevision:loadedApplication?Number(loadedApplication.revision)||1:null,
         personId:String(data.get("personId")||""),
         displayName:String(data.get("displayName")||"").trim(),
         birthDate:String(data.get("birthDate")||""),
@@ -1131,6 +1891,11 @@ form.addEventListener("submit",event=>{
         yearId:String(data.get("yearId")||""),programId:String(data.get("programId")||""),
         termId:String(data.get("termId")||""),sectionId:String(data.get("sectionId")||"")
       });
+      if(!loadedApplication){
+        clearLoadedApplication({resetIdentity:true});get("en-application-search").value=result.reference||"";get("en-application-status").value="pending";
+        showEnrollmentView("applications");status.textContent="Application saved. Review requirements and accept before enrollment.";
+        try{await loadApplications({refreshItem:result.applicationId});}catch{status.textContent="Application saved. Refresh Admissions to continue review.";}return;
+      }
       status.textContent=result.displayName+" enrolled · "+result.courseCount+
         " active subject enrollment"+(result.courseCount===1?"":"s")+" · "+
         (result.accountResponsibility==="guardian"
@@ -1138,6 +1903,7 @@ form.addEventListener("submit",event=>{
           :(result.accountLinked?"student account already linked.":"student account ready for email activation."));
       clearLoadedApplication({resetIdentity:true});
       form.elements.studentNumber.value="";
+      showEnrollmentView("registrations");
       const message=status.textContent;
       const refreshes=await Promise.allSettled([loadApplications(),loadRegistrations()]);
       if(refreshes.some(item=>item.status==="rejected"))status.textContent=message+" Some lists could not refresh; use Refresh.";
@@ -1152,21 +1918,31 @@ get("en-refresh").addEventListener("click",()=>void refreshAll().catch(error=>{
 picker=createTenantSchoolPicker({
   host:get("en-school-picker"),status,
   onBeforeChange:async()=>{
-    if(saving)throw new Error("Finish the current enrollment before switching schools.");
+    if(saving||historyDateSaving)throw new Error("Finish the current enrollment or date review before switching schools.");
     if(!discardDraft())throw new Error("Keep the current school open to finish the unsaved enrollment.");
-    ++refreshVersion;
+    if(requirementsReview&&!confirm("Discard the open requirements review?"))throw new Error("Finish the requirements review before switching schools.");
+    if(requirementsReview)closeRequirements();
+    if(correctionReview&&!confirm("Discard the open correction?"))throw new Error("Finish the correction before switching schools.");
+    if(correctionReview)closeCorrection();
+    if(documentReview)closeDocuments();
+    if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();clearHistoricalRoster();get("en-historical-roster-section").replaceChildren();get("en-historical-roster-date").value="";
+    if(get("en-template-dialog").open&&!confirm("Discard the open template editor?"))throw new Error("Finish the template edit before switching schools.");
+    closeTemplateEditor();get("en-template-open").hidden=true;closeClearance();closeClearancePolicy();get("en-clearance-policy-open").hidden=true;
+    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
-    loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];legacyState="unavailable";
+    loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];
     ++progressionPreviewRun;++historyRun;++cohortRun;
     form.elements.displayName.readOnly=false;
     catalog={years:[],programs:[],terms:[],sections:[],subjects:[],offerings:[]};
     if(get("en-registration-change-dialog").open)get("en-registration-change-dialog").close();
     if(get("en-progression-dialog").open)get("en-progression-dialog").close();
-    if(get("en-history-dialog").open)get("en-history-dialog").close();
+    closeStudentHistory();get("en-history-list").replaceChildren();get("en-history-events").replaceChildren();get("en-history-target").textContent="";get("en-history-status").textContent="";
     form.reset();cohortForm().reset();clearLoadedApplication({resetIdentity:true});
-    get("en-application-list").replaceChildren();get("en-registration-list").replaceChildren();get("en-legacy-registration-list").replaceChildren();
+    registrations=[];registrationCursor=null;registrationBusy=false;legacyRegistrations=[];legacyCursor=null;legacyScanned=false;legacyBusy=false;legacyBlocked=0;get("en-legacy-scan-status").textContent="";get("en-registrations-count").textContent="";
+    applications=[];applicationCursor=null;applicationBusy=false;get("en-applications-more").hidden=true;get("en-applications-count").textContent="";get("en-application-search").value="";get("en-application-status").value="pending";
+    get("en-application-list").replaceChildren();get("en-registration-list").replaceChildren();
     get("en-cohort-results").replaceChildren();get("en-cohort-status").textContent="Choose a source cohort and decision.";
-    renderActivation("");workspace.hidden=true;
+    renderActivation("");get("en-admin-tools").hidden=true;workspace.hidden=true;
   },
   onReady:scope=>{
     const current=scope.current;
@@ -1175,9 +1951,14 @@ picker=createTenantSchoolPicker({
     }
     if(current.enrollmentMode!=="canonical"){
       workspace.hidden=true;
-      status.textContent="This school is still using its reviewed compatibility enrollment workflow. Use People & Access for legacy class relationships until the school adopts the canonical workflow.";
+      status.textContent=current.roles.includes("school_admin")
+        ?"Compatibility enrollment: use People & Access for existing class relationships."
+        :"Compatibility enrollment: contact your School Administrator for placement.";
       return;
     }
+    get("en-template-open").hidden=!current.roles.includes("school_admin")||current.platformOverride===true;get("en-clearance-policy-open").hidden=get("en-template-open").hidden;get("en-historical-roster-review").hidden=current.platformOverride===true;
+    get("en-find-existing").href="school-student-records.html?schoolId="+encodeURIComponent(current.schoolId);
+    showEnrollmentView(activeEnrollmentView);
     renderActivation(current.schoolId);workspace.hidden=false;
     void refreshAll().catch(error=>{status.textContent=error?.message||"Enrollment data could not be loaded.";});
   }

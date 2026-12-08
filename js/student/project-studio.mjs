@@ -602,12 +602,12 @@ export function createProjectStudio({
     if((verifiedSchoolId&&school?.schoolId!==verifiedSchoolId)||
        (priorMarker.kind==="school"&&priorMarker.schoolId!==school?.schoolId))
       throw Error("Reconnect your verified school before loading this project.");
-    let remote=null,base=null;
+    let remote=null,base=null,historicalAssessmentVerified=false;
     if(school){
       try{
         const detail=schoolDetail||await loadV4StudioProject(id,{rememberRevision:false});
         if(schoolOnly&&!detail)throw Error("School project storage did not return a verified result.");
-        if(detail){remote=v4ProjectToLocal(uid,detail);base={kind:"school",schoolId:school.schoolId,revision:detail.revision};}
+        if(detail){remote=v4ProjectToLocal(uid,detail);base={kind:"school",schoolId:school.schoolId,revision:detail.revision};historicalAssessmentVerified=detail.historicalAssessmentVerified===true;}
       }catch(error){
         if(!String(error?.code||"").includes("not-found")){
           // A rejected school project read proves this is not a verified
@@ -652,7 +652,8 @@ export function createProjectStudio({
     const cached=cacheProject(chosen,{requireDeviceBackup:chosen===local&&Boolean(differs)});
     const needsSync=chosen===local&&differs||Boolean(school&&base.kind==="legacy"&&!studioLegacyBackupAllowed(chosen,school,base,scopeToken));
     const durable=findCodeProject(projectStorage,uid,id);
-    writeMarker(id,{...base,pending:Boolean(needsSync),...(prior.assessmentSaveBlock?{assessmentSaveBlock:prior.assessmentSaveBlock}:{})},
+    const saveBlock=historicalAssessmentVerified&&prior.assessmentSaveBlock==="STUDIO_ASSESSMENT_UNAVAILABLE"?"":prior.assessmentSaveBlock;
+    writeMarker(id,{...base,pending:Boolean(needsSync),...(saveBlock?{assessmentSaveBlock:saveBlock}:{})},
       {requiresCloudReload:!durable||contentKey(durable)!==contentKey(cached)});
     cloudPending.delete(id);clearTimeout(cloudTimers.get(id));cloudTimers.delete(id);
     clearTimeout(cloudRetryTimers.get(id));cloudRetryTimers.delete(id);cloudRetryAttempts.delete(id);
@@ -1305,6 +1306,8 @@ export function createProjectStudio({
       }
     }
 
+    if(requested&&!context.offeringId&&(!project||!localMatches(project)||project.assessment?.offeringId||Number(project.assessment?.sessionEpoch||0)!==0))
+      throw Error("The selected historical project does not match this assessment. No replacement was created.");
     let recoveredSubmittedVersion=0;
     if(cloudEnabled&&context.offeringId&&!sameOpenAssessment&&(requested||!project||isUntouchedAssessmentStarter(project))){
       const school=await currentV4StudioSchool();
@@ -1330,7 +1333,7 @@ export function createProjectStudio({
     }
 
     let recoveredLegacyRevision=0;
-    if(!context.offeringId&&cloudEnabled&&!sameOpenAssessment&&(!project||isUntouchedAssessmentStarter(project))){
+    if(!requested&&!context.offeringId&&cloudEnabled&&!sameOpenAssessment&&(!project||isUntouchedAssessmentStarter(project))){
       const historical=await submittedLegacyProject(assessmentId);
       // Only replace a never-edited generated starter. A student might already
       // have changed a new assessment workspace since its creation.
@@ -1618,7 +1621,7 @@ export function createProjectStudio({
       const taskId=binding?.taskId||binding?.assessmentId;
       if(!guest&&binding?.provisionedBy==="assessment-launch"&&taskId){
         location.assign("student-playground.html?assessment="+encodeURIComponent(taskId)+
-          (binding.offeringId&&binding.assessmentOrigin!=="legacy"?"&project="+encodeURIComponent(project.id):""));return true;
+          ("&project="+encodeURIComponent(project.id)));return true;
       }
       return false;
     };

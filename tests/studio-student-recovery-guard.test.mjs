@@ -229,7 +229,7 @@ function closedHarness(options={}){
     files,artifacts:{assessment:{taskId:TASK,offeringId:OFFERING,sessionEpoch:2,provisionedBy:"assessment-launch"}},
     contentDigest:"valid-digest",sourceDigest:"source-digest",savedAt:{toMillis:()=>1500}});
   if(options.personalized)service.records.set(closedPrefix+"studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/1",
-    {schoolId:SCHOOL,taskId:TASK,personId:PERSON,studentUid:STUDENT,attempt:1,variantId:VARIANT,
+    {schoolId:SCHOOL,taskId:TASK,offeringId:OFFERING,personId:PERSON,studentUid:STUDENT,attempt:1,variantId:VARIANT,
       poolFingerprint:POOL,prompt:"Implement this unique assigned Java task.",evaluationNotes:"private criteria",
       createdAt:{toMillis:()=>1000}});
   return service;
@@ -282,4 +282,39 @@ test("late submissions remain governed by the separate due-date policy",async()=
   Object.assign(service.records.get(closedTask),{dueAt:{toMillis:()=>1},allowLateSubmissions:true});
   assert.equal((await service(statusRequest)).canSubmitClosedExam,true);
   assert.equal((await service(closedSubmit)).version,1);
+});
+
+test("recovered student submits historical final checkpoint and original private variant",async()=>{
+  const service=closedHarness({personalized:true}),old="old-student-one";
+  service.records.get(closedPrefix+"people/"+PERSON).previousAuthUids=[old];
+  const receipt=service.records.get(closedReceipt);
+  service.records.delete(closedReceipt);
+  service.records.set(closedReceipt.replace(/student-one$/,old),{...receipt,studentUid:old});
+  const currentVariant=closedPrefix+"studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/1";
+  const oldVariant=closedPrefix+"studio_variant_assignments/"+submissionId(old)+"/attempts/1";
+  service.records.set(oldVariant,{...service.records.get(currentVariant),studentUid:old});
+  service.records.delete(currentVariant);
+  assert.equal((await service(statusRequest)).canSubmitClosedExam,true);
+  assert.equal((await service(closedSubmit)).version,1);
+  assert.equal(service.records.get(closedHead+"/versions/1").variantId,VARIANT);
+  assert.equal(service.records.get(currentVariant).studentUid,old);
+  assert.equal(service.records.has(oldVariant),true);
+});
+test("ambiguous account-history checkpoints are not selected automatically",async()=>{
+  const service=closedHarness(),old="old-student-one";
+  service.records.get(closedPrefix+"people/"+PERSON).previousAuthUids=[old];
+  service.records.set(closedReceipt.replace(/student-one$/,old),{...service.records.get(closedReceipt),studentUid:old});
+  assert.equal((await service(statusRequest)).canSubmitClosedExam,false);
+  await assert.rejects(service(closedSubmit),/no verified final cloud checkpoint/i);
+  assert.equal(service.records.has(closedHead),false);
+});
+test("conflicting historical personalized assignments cannot be submitted",async()=>{
+  const service=closedHarness({personalized:true}),old="old-student-one";
+  service.records.get(closedPrefix+"people/"+PERSON).previousAuthUids=[old];
+  const currentVariant=closedPrefix+"studio_variant_assignments/"+submissionId(STUDENT)+"/attempts/1";
+  service.records.set(closedPrefix+"studio_variant_assignments/"+submissionId(old)+"/attempts/1",
+    {...service.records.get(currentVariant),studentUid:old,prompt:"Conflicting assigned personalized task."});
+  assert.equal((await service(statusRequest)).canSubmitClosedExam,false);
+  await assert.rejects(service(closedSubmit),/personalized task/i);
+  assert.equal(service.records.has(closedHead),false);
 });

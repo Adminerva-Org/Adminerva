@@ -14,7 +14,7 @@ const blueprintId="legacy_"+digest(ctx.schoolId,ctx.uid,taskId).slice(0,48);
 function install({delegated=false}={}){
  const module={exports:{}};
  class TenantAccessError extends Error{constructor(code,message){super(message);this.code=code;}}
- vm.runInNewContext(source,{module,console,Buffer,Date,URL,require:name=>{
+ vm.runInNewContext(source,{module,console,Buffer,Date,URL,URLSearchParams,AbortSignal,require:name=>{
    if(name==="node:crypto")return {createHash};
    if(name==="firebase-admin/firestore")return {
      FieldValue:{serverTimestamp:()=>({serverTimestamp:true})},
@@ -23,7 +23,7 @@ function install({delegated=false}={}){
    if(name==="./tenant-access.js")return {TenantAccessError};
    if(name==="./school-academics.js")return {rowKey:(...items)=>digest(...items)};
    if(name==="./school-grade-revision-history.js")return require("../functions/school-grade-revision-history.js");
-   if(name==="./school-class-record-historical.js")return {...require("../functions/school-class-record-historical.js"),resolveHistoricalRoster:async ({roster})=>new Map(roster.flatMap(person=>person.legacyStudentIds.map(id=>[id,person.personId])))};
+   if(name==="./school-class-record-historical.js")return {...require("../functions/school-class-record-historical.js"),validOrigin:(task,schoolId)=>schoolId===ctx.schoolId&&task&&(!task.schoolId||task.schoolId===schoolId),resolveHistoricalRoster:async ({roster})=>new Map(roster.flatMap(person=>person.legacyStudentIds.map(id=>[id,person.personId])))};
    if(name==="./school-legacy-recovery-sources.js")return require("../functions/school-legacy-recovery-sources.js");
    if(name==="./school-legacy-custody.js")return {
      authorizedTeacherCustody:async ({db,schoolId,teacherUid,assessmentId,offeringId})=>{
@@ -57,7 +57,7 @@ function install({delegated=false}={}){
 }
 function fixture({published=false,grade=null,approval=true,discovery=false,
   studentResubmitted=false,zeroCommits=false,revision=7,omitRevision=false,scalarOnly=false,
-  delegated=false}={}){
+  delegated=false,fetchImpl=undefined}={}){
  const map=new Map(),writes=[];
  const put=(path,value)=>map.set(path,value);
  put("assessments/"+taskId,{ownerUid:delegated?"previous-teacher":ctx.uid,title:"Java OOP",
@@ -136,7 +136,7 @@ function fixture({published=false,grade=null,approval=true,discovery=false,
      update(ref,value){assert.ok(map.has(ref.path));put(ref.path,{...map.get(ref.path),...value});writes.push(["update",ref.path]);}
    };return fn(tx);}
  };
- const service=install({delegated}).createSchoolLegacyGithubReview({db,
+ const service=install({delegated}).createSchoolLegacyGithubReview({db,fetchImpl,
    parseLegacyRubric:()=>[{name:"Code quality",points:20},{name:"Program behavior",points:20}],
    ...(scalarOnly?{parseVerifiedLegacyRubric:()=>null}:{})});
  const request=(action,extra={})=>({ctx,input:{action,legacyAssessmentId:taskId,
@@ -718,4 +718,151 @@ test("delegated historical inbox includes official roster members without eviden
    assert.equal(row.evidenceId,null);assert.equal(row.gradeStatus,null);assert.equal(row.awarded,null);
  }
  assert.equal(f.writes.length,0);
+});
+
+
+test("teacher-recovered approved contributions allow exact AI drafts and audited publication without a student receipt",async()=>{
+ const f=fixture({discovery:true,approval:true,delegated:true});
+ const original=f.map.get("assessment_evidence/"+evidenceId);
+ Object.assign(original,{reviewedBy:"previous-teacher",reviewedAt:{toMillis:()=>12345}});
+ const opened=await f.service(f.request("legacy_github_inspect",{legacyEvidenceId:evidenceId}));
+ assert.equal(opened.snapshot.hasSubmission,false);
+ const token=opened.snapshot.recoveredContributionDigest;
+ assert.match(token,/^[a-f0-9]{64}$/);
+ const inbox=await f.service(f.request("legacy_github_inbox"));
+ assert.equal(inbox.evidence[0].recoveredContributionGradeable,true);
+ const args={...f.gradeArgs,draftSource:"internal_ai",onlyIfUngraded:true,expectedEvidenceRevisionMode:"canonical",expectedRecoveredContributionDigest:token};
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",{...args,expectedRecoveredContributionDigest:"bad"})));
+ f.map.set("commit_reclaims/pending",{sha:commit,status:"pending",repository:original.repository});
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),/attribution dispute/);
+ f.map.delete("commit_reclaims/pending");
+ f.map.set("student_submissions/original",{assessmentId:taskId,studentId});
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)),/receipt requires reconciliation/);
+ f.map.delete("student_submissions/original");
+ assert.equal(f.writes.length,0);
+ const saved=await f.service(f.request("legacy_github_save_draft",args));
+ assert.equal(saved.status,"draft");
+ const grade=f.map.get("student_grades/"+evidenceId);
+ assert.equal(grade.recoveredContributionDigest,token);assert.equal(grade.contributionEvidence.submittedCheckpointSha,null);
+ await assert.rejects(f.service(f.request("legacy_github_save_draft",args)));
+ const publish={legacyEvidenceId:evidenceId,expectedEvidenceRevision:7,expectedCheckpointSha:checkpoint,expectedGradeRevision:1};
+ await assert.rejects(f.service(f.request("legacy_github_publish",{...publish,manualCheckpointReview:true})));
+ assert.equal((await f.service(f.request("legacy_github_bulk_publish"))).published,1);
+ assert.equal(grade.published,false);
+ assert.equal(f.map.get("student_grades/"+evidenceId).published,true);
+ assert.equal(f.map.get("assessment_evidence/"+evidenceId).submittedAt,undefined);
+ assert.equal(f.writes.filter(([,path])=>path.startsWith("assessment_evidence/")||path.startsWith("student_submissions/")).length,0);
+});
+
+test("historical recovery checks the original cutoff, exact linked account and non-merge commit ancestry",async()=>{
+ const {recoveryWindow,recoverGithubHistory}=install();
+ const window=recoveryWindow({deployments:[{section:"Grade 12 ICT",postDate:"2020-01-01",deadline:"2020-02-01"}]},"Grade 12 ICT");
+ assert.equal(window.cutoff,"2020-02-01T00:00:00.000Z");
+ assert.throws(()=>recoveryWindow({deployments:[{section:"Grade 12 ICT",deadlineEnabled:false,deadline:"2020-02-01"}]},"Grade 12 ICT"));
+ const merge="b".repeat(40);
+ const entry=(sha,login,parents=[])=>({sha,author:{login},parents,commit:{committer:{date:"2020-01-15T00:00:00Z"}}});
+ const history=[entry(checkpoint,"other"),entry(commit,"learner"),entry(merge,"learner",[{},{}])];
+ const requests=[];
+ const fetchImpl=async url=>{requests.push(new URL(url));return {ok:true,json:async()=>history};};
+ const result=await recoverGithubHistory({repository:{fullName:"learner/java-classes"},window,login:"learner",fetchImpl});
+ assert.equal(result.checkpoint,checkpoint);assert.deepEqual([...result.selected],[commit,merge]);assert.deepEqual([...result.verified],[commit]);
+ assert.equal(requests[0].searchParams.get("until"),window.cutoff);
+ assert.equal(requests[1].searchParams.get("sha"),checkpoint);
+ await assert.rejects(recoverGithubHistory({repository:{fullName:"learner/java-classes"},window,login:"unrelated",fetchImpl}),/No qualifying/);
+});
+test("historical class recovery previews without writes and accepts only exact current teacher-authorized evidence",async()=>{
+ const entry=(sha,login)=>({sha,author:{login},parents:[],commit:{committer:{date:"2020-01-15T00:00:00Z"}}});
+ const fetchImpl=async()=>({ok:true,json:async()=>[entry(checkpoint,"other"),entry(commit,"learner")]});
+ for(const existing of [true,false]){
+   const f=fixture({delegated:true,discovery:true,approval:false,fetchImpl});
+   const prefix="schools/"+ctx.schoolId+"/",path="assessment_evidence/"+evidenceId;
+   f.map.set(prefix+"people/person1",{schoolId:ctx.schoolId,kind:"student",status:"active",displayName:"Student",legacyStudentIds:[studentId]});
+   f.map.set(prefix+"enrollments/enrollment1",{schoolId:ctx.schoolId,offeringId:"official-class",personId:"person1",status:"active"});
+   Object.assign(f.map.get("students/"+studentId),{repoUrl:"https://github.com/learner/java-classes",githubUsername:"learner"});
+   f.map.get("assessments/"+taskId).deployments=[{section:"Grade 12 ICT",postDate:"2020-01-01",deadline:"2020-02-01"}];
+   if(!existing)f.map.delete(path);
+   const queue=await f.service(f.request("legacy_github_recovery_candidates"));
+   assert.equal(queue.items.length,1);assert.equal(queue.items[0].mode,existing?"verify":"gather");
+   const preview=await f.service(f.request("legacy_github_recovery_preview",{studentIds:[studentId]}));
+   assert.equal(preview.items[0].status,"ready");assert.equal(f.writes.length,0);
+   const args={items:[{studentId,digest:preview.items[0].digest}]};
+   const stale=await f.service(f.request("legacy_github_recovery_accept",{items:[{studentId,digest:"wrong"}]}));
+   assert.equal(stale.items[0].status,"exception");assert.equal(f.writes.length,0);
+   f.map.set("commit_reclaims/pending",{sha:commit,repository:"https://github.com/learner/java-classes",status:"pending"});
+   const blocked=await f.service(f.request("legacy_github_recovery_accept",args));
+   assert.match(blocked.items[0].message,/attribution dispute/);assert.equal(f.writes.length,0);
+   f.map.delete("commit_reclaims/pending");
+   const accepted=await f.service(f.request("legacy_github_recovery_accept",args));
+   assert.equal(accepted.items[0].status,"accepted");
+   const record=f.map.get(path);
+   assert.equal(record.status,"approved");assert.equal(record.source,"teacher_discovered");assert.equal(record.submittedAt,undefined);
+   assert.equal(record.revision,existing?8:1);assert.equal(record.reviewedBy,ctx.uid);assert.deepEqual([...record.verifiedContributionCommits],[commit]);
+   assert.equal(f.map.has("student_grades/"+evidenceId),false);
+   assert.equal(f.writes.filter(([,key])=>key.startsWith(path+"/revisions/")).length,1);
+   const repeated=await f.service(f.request("legacy_github_recovery_accept",args));
+   assert.equal(repeated.items[0].status,"exception");assert.equal(f.writes.length,2);
+ }
+ const owner=fixture({discovery:true,approval:false,fetchImpl});
+ await assert.rejects(owner.service(owner.request("legacy_github_recovery_candidates")),/verified historical class/);
+});
+
+test("original RepoFetch numbered rubric descriptions are recovered only with exact verified totals",()=>{
+ const migrationSource=readFileSync(new URL("../functions/school-assessment-migration.js",import.meta.url),"utf8");
+ const module={exports:{}};
+ vm.runInNewContext(migrationSource,{module,require:()=>({})});
+ const parse=module.exports.parseVerifiedLegacyRubric;
+ const original="1. Interface design – 10 points: meaningful layout.\n2. Event handling – 30 points: validation and actions.";
+ assert.deepEqual(JSON.parse(JSON.stringify(parse(original,40))),[{name:"Interface design",points:10},{name:"Event handling",points:30}]);
+ assert.equal(parse(original,50),null);
+ assert.equal(parse("1. A – 10 points: layout\n3. B – 30 points: logic",40),null);
+ assert.equal(parse("1. A – 10 points: layout\n2. A – 30 points: logic",40),null);
+ assert.deepEqual(JSON.parse(JSON.stringify(parse("Code | 20\nBehavior | 20",40))),[{name:"Code",points:20},{name:"Behavior",points:20}]);
+});
+test("opt-in GitHub credentials only authorize fixed-host read requests and are never returned",async()=>{
+ const {recoverGithubHistory}=install(),token="ghp_"+"x".repeat(36);
+ const entry=(sha,login)=>({sha,author:{login},parents:[],commit:{committer:{date:"2020-01-15T00:00:00Z"}}});
+ const requests=[];
+ const result=await recoverGithubHistory({repository:{fullName:"learner/java-classes"},window:{cutoff:"2020-02-01T00:00:00.000Z",post:null},login:"learner",githubToken:token,
+   fetchImpl:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>[entry(checkpoint,"other"),entry(commit,"learner")]};}});
+ assert.ok(requests.every(({url,options})=>url.startsWith("https://api.github.com/repos/learner/java-classes/commits?")&&options.method==="GET"&&options.redirect==="error"&&options.headers.Authorization==="Bearer "+token));
+ assert.equal(JSON.stringify(result).includes(token),false);
+ await assert.rejects(recoverGithubHistory({repository:{fullName:"learner/java-classes"},window:{cutoff:"2020-02-01T00:00:00.000Z",post:null},login:"learner",githubToken:"bad",fetchImpl:async()=>{throw Error("must not call");}}),/credential is invalid/);
+});
+test("original owner can recover through an existing verified Class Record link without a custody grant",async()=>{
+ const entry=(sha,login)=>({sha,author:{login},parents:[],commit:{committer:{date:"2020-01-15T00:00:00Z"}}});
+ const f=fixture({discovery:true,approval:false,fetchImpl:async()=>({ok:true,json:async()=>[entry(checkpoint,"other"),entry(commit,"learner")]})});
+ const prefix="schools/"+ctx.schoolId+"/",offeringId="official-class",personId="person1",columnId="column1",section="Grade 12 ICT";
+ const mapping={schoolId:ctx.schoolId,offeringId,yearId:"year",termId:"term",sectionId:"section",subjectId:"subject",sectionName:section,subjectName:"Computer Programming",ownerUid:ctx.uid};
+ const linkPath=prefix+"class_record_historical_links/"+digest(taskId,section.toLowerCase());
+ f.map.set(linkPath,{...mapping,taskId,confirmedByUid:ctx.uid});
+ f.map.set(prefix+"class_records/"+offeringId,{schoolId:ctx.schoolId,offeringId,columns:[{columnId,kind:"assessment",assessmentSource:"legacy_historical",taskId,maxPoints:40,historicalMapping:mapping}]});
+ f.map.set(prefix+"course_offerings/"+offeringId,{...mapping,status:"active",primaryTeacherUid:ctx.uid});
+ f.map.set(prefix+"staff_assignments/"+digest(ctx.uid,offeringId),{schoolId:ctx.schoolId,offeringId,teacherUid:ctx.uid,status:"active"});
+ f.map.set(prefix+"memberships/"+ctx.uid,{schoolId:ctx.schoolId,status:"active",roles:["teacher"]});
+ f.map.set(prefix+"people/"+personId,{schoolId:ctx.schoolId,kind:"student",status:"active",displayName:"Student",legacyStudentIds:[studentId,"club-profile"]});
+ f.map.set(prefix+"enrollments/enrollment1",{schoolId:ctx.schoolId,offeringId,personId,status:"active"});
+ Object.assign(f.map.get("students/"+studentId),{section,repoUrl:"https://github.com/learner/java-classes",githubUsername:"learner"});
+ f.map.set("students/club-profile",{section:"Coding Club",repoUrl:"https://github.com/learner/club",githubUsername:"learner"});
+ f.map.get("assessments/"+taskId).deployments=[{section,postDate:"2020-01-01",deadline:"2020-02-01"}];
+ const classes=await f.service(f.request("legacy_github_recovery_classes"));
+ assert.equal(classes.items.length,1);assert.equal(classes.items[0].offeringId,offeringId);
+ const details={recoveryOfferingId:offeringId};
+ const queue=await f.service(f.request("legacy_github_recovery_candidates",details));
+ assert.equal(queue.items.length,1);assert.equal(queue.items[0].studentId,studentId);
+ const preview=await f.service(f.request("legacy_github_recovery_preview",{...details,studentIds:[studentId]}));
+ assert.equal(preview.items[0].status,"ready");
+ const args={...details,items:[{studentId,digest:preview.items[0].digest}]};
+ const manualPath=prefix+"class_record_scores/"+digest(offeringId,columnId,personId);
+ f.map.set(manualPath,{score:20});
+ const blocked=await f.service(f.request("legacy_github_recovery_accept",args));
+ assert.equal(blocked.items[0].status,"exception");assert.equal(f.writes.length,0);
+ f.map.delete(manualPath);
+ const originalLink=f.map.get(linkPath);f.map.delete(linkPath);
+ await assert.rejects(f.service(f.request("legacy_github_recovery_accept",args)),/verified historical class/);
+ f.map.set(linkPath,originalLink);
+ const accepted=await f.service(f.request("legacy_github_recovery_accept",args));
+ assert.equal(accepted.items[0].status,"accepted");
+ const evidence=f.map.get("assessment_evidence/"+evidenceId);
+ assert.equal(evidence.recoveryClassRecordColumnId,columnId);assert.equal(evidence.recoveryOfficialPersonId,personId);assert.equal(evidence.submittedAt,undefined);
+ assert.equal(f.map.has("student_grades/"+evidenceId),false);
 });

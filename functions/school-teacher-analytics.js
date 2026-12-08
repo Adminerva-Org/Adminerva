@@ -23,11 +23,11 @@ function createSchoolTeacherAnalyticsService({db}){
 
   async function authority(){
    const [school,member]=await Promise.all([schoolRef.get(),memberRef.get()]);
-   if(!school.exists||school.data().state!=="active"||!member.exists||
+   if(!school.exists||!["active","pilot"].includes(school.data().state)||!member.exists||
       member.data().schoolId!==ctx.schoolId||member.data().status!=="active")
     deny("permission-denied","Your school access changed. Refresh before continuing.");
    const roles=Array.isArray(member.data().roles)?member.data().roles:[];
-   if(!roles.some(role=>["teacher","school_admin"].includes(role)))
+   if((isTeacher&&!roles.includes("teacher"))||(isAdmin&&!roles.includes("school_admin"))||!roles.some(role=>["teacher","school_admin"].includes(role)))
     deny("permission-denied","Class analytics requires active teaching or school administration access.");
    return roles;
   }

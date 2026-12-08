@@ -266,7 +266,7 @@ if(panel&&list&&status&&schoolHost){
             actions.append(handoff);
           }else if(task.manualAccessState==="closed"&&!submission?.submitted&&!submission?.error){
             article.append(node("p","mt-2 text-sm text-slate-700",checkpoint?
-              "Your checkpoint is saved, but the submission window is unavailable. Contact your teacher if needed.":
+              "Your checkpoint is saved, but hand-in is not currently eligible (deadline, submission lock, or assigned task verification). Contact your teacher if needed.":
               "No confirmed final checkpoint is available yet. Refresh or contact your teacher to recover your work."));
           }
           const check=node("button","rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700","Refresh exam status");

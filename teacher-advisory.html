@@ -7,7 +7,22 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
   <script defer src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=dee570fece93">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=ceb10af702f2">
+  <style>
+    #advisoryPrintReport{display:none}
+    @media print {
+      @page{size:landscape;margin:8mm}
+      body.advisory-printing > :not(#advisoryPrintReport){display:none!important}
+      body.advisory-printing #advisoryPrintReport{display:block!important;color:#000;background:#fff;font:9pt Arial,sans-serif}
+      #advisoryPrintReport h1{font-size:15pt;margin:0 0 4mm}
+      #advisoryPrintReport p{margin:0 0 2mm}
+      #advisoryPrintReport table{border-collapse:collapse;width:100%;table-layout:auto;font-size:7pt}
+      #advisoryPrintReport th,#advisoryPrintReport td{border:1px solid #888;text-align:center;padding:2px;overflow-wrap:anywhere}
+      #advisoryPrintReport td:first-child{text-align:left;min-width:24mm}
+      #advisoryPrintReport thead{display:table-header-group}
+      #advisoryPrintReport tr{break-inside:avoid}
+    }
+  </style>
 </head>
 <body id="pageBody" class="hidden min-h-screen bg-slate-50 text-slate-900">
 <div id="adminerva-nav" data-module="teacher" data-page="advisory"></div>
@@ -16,8 +31,8 @@
     <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
       <div>
         <p class="text-xs uppercase tracking-widest font-extrabold text-emerald-300">Teacher · Advisory</p>
-        <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Advisory / Homeroom</h1>
-        <p class="text-sm text-slate-200 mt-2 max-w-3xl">View the official students and class coverage for sections assigned to you as adviser. Advisory responsibility is separate from subject teaching and does not grant Gradebook or Classroom access to subjects you do not teach.</p>
+        <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Advisory &amp; Attendance</h1>
+        <p class="text-sm text-slate-200 mt-2 max-w-3xl">Record daily attendance and review the official roster and subject coverage for your assigned advisory sections.</p>
       </div>
       <div id="advisorySchoolSwitcher" hidden class="w-full lg:w-auto lg:min-w-[250px]"></div>
     </div>
@@ -34,41 +49,125 @@
   </section>
 
   <section id="advisoryWorkspace" hidden class="space-y-5">
+    <section id="attendance" class="rounded-2xl border border-slate-200 bg-white shadow-sm scroll-mt-24">
+      <div class="p-3 sm:p-4 space-y-2 border-b border-slate-200">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-extrabold">Advisory attendance</h2>
+          <div class="flex gap-1" role="group" aria-label="Attendance view">
+            <button id="advisoryMonthlyView" type="button" aria-pressed="true" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Monthly</button>
+            <button id="advisoryDailyView" type="button" aria-pressed="false" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Daily</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="advisoryAttendancePrevious" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold" aria-label="Previous month">‹</button>
+          <input id="advisoryAttendanceMonth" aria-label="Month and year" type="month" class="min-w-0 max-w-full min-h-[44px] rounded-lg border border-slate-300 px-2 text-base">
+          <button id="advisoryAttendanceNext" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold" aria-label="Next month">›</button>
+          <button id="advisoryAttendanceToday" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Today</button>
+          <input id="advisoryAttendanceDate" aria-label="Selected attendance date" type="date" class="min-w-0 max-w-full min-h-[44px] rounded-lg border border-slate-300 px-2 text-base">
+          <input id="advisoryAttendanceSearch" aria-label="Find learner" type="search" class="flex-1 min-w-[120px] max-w-full min-h-[44px] rounded-lg border border-slate-300 px-3 text-base" placeholder="Find learner">
+          <button id="advisoryAttendanceLoad" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Reload</button>
+        </div>
+        <p id="advisoryAttendanceStatus" class="text-sm text-slate-700" role="status" aria-live="polite"></p>
+      </div>
+      <div class="p-2 sm:p-3 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs text-slate-600">A Absent · T Tardy · E Excused · Blank Present · · Unrecorded</p>
+          <details class="text-xs text-slate-600"><summary class="cursor-pointer min-h-[44px] flex items-center font-semibold">Marking help</summary>
+            <p class="max-w-xl py-2">Tap repeatedly: □ → A → T → E → □. Swiping does not mark. Outlines indicate unsaved edits. ? = unmarked, H/S = holiday/suspension, — = not applicable, ! = conflict, Off = outside weekly schedule. Reports use saved attendance only. Saving confirms all otherwise unmarked learners present for the selected day.</p>
+          </details>
+        </div>
+        <div id="advisoryAttendanceGrid" class="overflow-auto max-w-full max-h-[60vh] border rounded-lg" style="touch-action:pan-x pan-y pinch-zoom" tabindex="0" role="region" aria-label="Attendance register"></div>
+        <p id="advisoryAttendanceMatches" class="text-xs text-slate-600" role="status"></p>
+        <div class="sticky bottom-0 z-[35] border rounded-xl bg-white shadow-lg p-2 sm:p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <p id="advisoryAttendanceProgress" class="text-xs font-semibold text-slate-700" role="status"></p>
+            <div id="advisoryAttendanceSummary" class="flex flex-wrap gap-1 text-xs font-semibold"></div>
+          </div>
+          <div class="flex flex-wrap gap-2 items-center">
+            <button id="advisoryEditMode" type="button" aria-pressed="false" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm">Edit selected day</button>
+            <button id="advisoryUndo" type="button" class="min-h-[44px] rounded-lg border px-3 font-bold text-sm disabled:opacity-50" disabled>Undo</button>
+            <button id="advisoryDaySettings" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Day settings</button>
+            <button id="advisoryOfficers" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Attendance officers</button>
+            <button id="advisoryDraftFilter" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" hidden>Show all learners</button>
+            <button id="advisoryExportMenu" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Reports &amp; export</button>
+            <button id="advisoryAttendanceSave" type="button" class="ml-auto min-h-[44px] rounded-lg bg-amber-700 text-white px-4 text-sm font-extrabold disabled:opacity-50" disabled>Save selected day</button>
+          </div>
+          <span id="advisoryEditHint" class="text-xs text-slate-600">View mode · scroll freely.</span>
+        </div>
+        <dialog id="advisoryOfficerDialog" class="rounded-xl border p-4 w-[min(94vw,540px)] max-h-[85vh] overflow-auto">
+          <div class="flex items-center justify-between gap-2"><h3 class="font-bold">Attendance officer permissions</h3><button id="advisoryOfficerClose" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
+          <p class="text-xs text-slate-600 my-2">Grant only to selected, currently enrolled students with linked accounts. They may submit today's marks, never official attendance, notes, reports or historical records.</p>
+          <p id="advisoryOfficerStatus" class="text-sm my-2" role="status"></p>
+          <a id="advisoryOfficerLink" class="underline text-sm break-all" href="student-attendance-officer.html">Student attendance link</a>
+          <input id="advisoryOfficerSearch" type="search" aria-label="Find attendance officer" class="w-full mt-3 min-h-[44px] rounded-lg border px-3 text-base" placeholder="Find learner (optional)">
+          <div id="advisoryOfficerRows" class="divide-y mt-3"></div>
+        </dialog>
+        <dialog id="advisoryDayDialog" class="rounded-xl border p-4 w-[min(94vw,420px)]">
+          <div class="flex items-center justify-between gap-2"><h3 class="font-bold">Selected day settings</h3><button id="advisoryDayClose" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
+          <p class="text-xs text-slate-600">Non-instruction days do not count as student attendance.</p>
+          <fieldset class="flex flex-wrap gap-3"><legend class="sr-only">Section calendar</legend>
+            <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input id="advisoryHoliday" type="checkbox" class="!w-5 !h-5"> Holiday</label>
+            <label class="inline-flex items-center gap-2 min-h-[44px] text-sm"><input id="advisorySuspension" type="checkbox" class="!w-5 !h-5"> Suspension</label>
+          </fieldset>
+        </dialog>
+        <dialog id="advisoryExportDialog" class="rounded-xl border p-4 w-[min(94vw,420px)]">
+          <div class="space-y-3"><div class="flex items-center justify-between gap-2"><h3 class="font-bold">Reports &amp; export</h3><button id="advisoryExportClose" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
+            <label class="text-xs font-bold">Export format<select id="advisoryExportFormat" class="block w-full min-h-[44px] rounded-lg border px-2 text-sm" disabled><option value="xlsx">Excel / Google Sheets (.xlsx)</option><option value="csv">CSV</option></select></label>
+            <div class="grid gap-2">
+              <button id="advisoryExport" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Download monthly report</button>
+              <button id="advisoryPrint" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Print / Save PDF</button>
+              <button id="advisorySf2Preview" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>SF2 draft preview</button>
+              <button id="advisoryReports" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold" disabled>Period reports</button>
+            </div><p class="text-xs text-slate-600">Saved records only. No automatic cloud upload.</p>
+          </div>
+        </dialog>
+        <details class="border-t pt-3">
+          <summary class="font-bold text-sm cursor-pointer min-h-[44px] flex items-center">SF2 preparation and attendance follow-up</summary>
+          <p class="text-xs text-slate-600 mb-2">Preparation only — not an official DepEd form. Use the school's current LIS template and verify school identity, legal learner names and sex grouping, beginning/end-of-month enrollment, late enrollment and movement, attendance-code mapping and required signatures with the Registrar. Never substitute current roster size for historical enrollment.</p>
+          <div id="advisorySf2Status" class="space-y-1"></div>
+          <h3 class="font-bold text-sm mt-3">Five consecutive recorded absences</h3>
+          <p class="text-xs text-slate-600 mb-2">This month's verified expected instructional dates only. Known closures and off days are skipped; missing records, unknown dates and conflicting records break a sequence. Excused entries require policy review and are not automatically treated as absences. Sequences spanning months require separate review.</p>
+          <div id="advisorySf2Alerts" class="space-y-2"></div>
+          <p class="text-xs mt-3"><a class="underline" href="https://lis.deped.gov.ph/" target="_blank" rel="noopener noreferrer">Official DepEd LIS</a> · <a class="underline" href="https://catanduanes.deped.gov.ph/files/SF2-Daily-Attendance-Report-of-Learners.pdf" target="_blank" rel="noopener noreferrer">Published SF2 reference</a></p>
+        </details>
+        <dialog id="advisorySf2Dialog" class="rounded-xl border p-0 w-[min(96vw,1100px)] max-h-[90vh] overflow-auto">
+          <div class="p-3 sm:p-5 space-y-3"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-lg">SF2 preparation preview</h3><button id="advisorySf2Close" type="button" class="min-h-[44px] rounded border px-3">Close</button></div>
+          <p id="advisorySf2PreviewStatus" class="text-sm text-slate-700" role="status"></p><div class="flex flex-wrap gap-2"><button id="advisorySf2Excel" type="button" class="min-h-[44px] rounded bg-slate-900 text-white px-3 text-sm font-bold">Download Excel draft</button><button id="advisorySf2Print" type="button" class="min-h-[44px] rounded border px-3 text-sm font-bold">Print / Save PDF</button></div><p class="text-xs text-slate-600">To use Google Sheets, import the downloaded Excel file into an authorized school account. No records are sent to Google automatically.</p><div id="advisorySf2PreviewRows" class="overflow-x-auto max-w-full"></div></div>
+        </dialog>
+        <dialog id="advisoryReportDialog" class="rounded-xl border p-0 w-[min(94vw,960px)] max-h-[90vh] overflow-auto">
+          <div class="p-3 sm:p-5 space-y-3">
+            <div class="flex justify-between items-center gap-2"><h3 class="text-lg font-bold">Attendance reports</h3><button id="advisoryReportClose" type="button" class="min-h-[44px] border rounded px-3 text-sm">Close</button></div>
+            <p id="advisoryReportContext" class="text-sm text-slate-600"></p>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="grow min-w-0 text-xs font-bold">Academic period<select id="advisoryReportPeriod" class="block w-full min-h-[44px] rounded border p-2 text-base mt-1"></select></label>
+              <button id="advisoryReportLoad" type="button" class="min-h-[44px] rounded bg-slate-900 px-3 text-white text-sm font-bold">Refresh report</button>
+              <label class="text-xs font-bold">Export format<select id="advisoryReportFormat" class="block min-h-[44px] rounded border px-2 text-sm" disabled><option value="xlsx">Excel / Google Sheets (.xlsx)</option><option value="csv">CSV</option></select></label><button id="advisoryReportExport" type="button" class="min-h-[44px] rounded border px-3 text-sm" disabled>Download summary</button><button id="advisoryReportPrint" type="button" class="min-h-[44px] rounded border px-3 text-sm" disabled>Print / Save PDF</button>
+            </div>
+            <p id="advisoryReportStatus" role="status" aria-live="polite" class="text-sm text-slate-700"></p>
+            <p class="text-xs text-slate-600">Saved records only. Unrecorded calendar dates are not absences or verified school days. Includes this section's historical saved roster; not a school-wide student history.</p>
+            <div id="advisoryReportRows" class="overflow-x-auto max-w-full"></div>
+            <section id="advisoryReportHistory" hidden class="border-t pt-3 space-y-2">
+              <div class="flex flex-wrap justify-between items-center gap-2"><h4 id="advisoryReportHistoryTitle" class="font-bold"></h4><button id="advisoryReportHistoryClose" type="button" class="min-h-[44px] rounded border px-3 text-sm">Hide history</button></div>
+              <div id="advisoryReportHistoryRows" class="overflow-x-auto max-w-full"></div>
+            </section>
+          </div>
+        </dialog>
+        <dialog id="advisoryNoteDialog" class="rounded-xl border p-4 w-[min(90vw,420px)]">
+          <form method="dialog" class="space-y-3">
+            <h3 id="advisoryNoteTitle" class="font-bold">Attendance note</h3>
+            <label class="block text-sm">Optional note<textarea id="advisoryNoteValue" maxlength="240" rows="3" class="mt-1 block w-full rounded border p-2 text-base"></textarea></label>
+            <div class="flex gap-2 justify-end"><button value="cancel" class="min-h-[44px] border rounded px-3">Cancel</button><button id="advisoryNoteApply" value="apply" class="min-h-[44px] bg-slate-900 text-white rounded px-3">Apply</button></div>
+          </form>
+        </dialog>
+      </div>
+    </section>
+
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Students</p><strong id="advisoryStudentCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
       <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Active classes</p><strong id="advisoryClassCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
       <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Unstaffed classes</p><strong id="advisoryUnstaffedCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
       <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs font-bold uppercase text-slate-500">Linked accounts</p><strong id="advisoryAccountCount" class="block text-3xl font-extrabold mt-1">—</strong></article>
     </div>
-
-    <section id="attendance" class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden scroll-mt-24">
-      <div class="p-4 sm:p-5 border-b border-slate-200">
-        <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
-          <div>
-            <p class="text-xs uppercase tracking-wider font-bold text-amber-700">School attendance</p>
-            <h2 class="text-xl font-extrabold mt-1">Daily advisory attendance</h2>
-            <p class="text-sm text-slate-600 mt-1">Official homeroom attendance for this section. It is not inferred from logins, Classroom activity, submissions or subject grades.</p>
-          </div>
-          <div class="flex flex-wrap items-end gap-2">
-            <label class="text-xs font-bold">Date<input id="advisoryAttendanceDate" type="date" class="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm"></label>
-            <button id="advisoryAttendanceLoad" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold">Load day</button>
-          </div>
-        </div>
-        <div id="advisoryAttendanceSummary" class="mt-4 flex flex-wrap gap-2"></div>
-        <p id="advisoryAttendanceStatus" class="text-xs text-slate-500 mt-2" role="status"></p>
-      </div>
-      <div class="p-4 sm:p-5">
-        <div class="flex flex-wrap gap-2 mb-3">
-          <button id="advisoryAttendanceAllPresent" type="button" class="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">Mark all present</button>
-          <button id="advisoryAttendanceClear" type="button" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold">Reset to unmarked</button>
-        </div>
-        <div id="advisoryAttendanceRows" class="space-y-2"></div>
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-4 pt-4 border-t border-slate-200">
-          <p class="text-xs text-slate-500">Saving creates a new revision of the day. Later corrections preserve the previous revision for audit.</p>
-          <button id="advisoryAttendanceSave" type="button" class="rounded-lg bg-amber-700 text-white px-4 py-2.5 text-sm font-extrabold disabled:opacity-50" disabled>Save attendance</button>
-        </div>
-      </div>
-    </section>
 
     <section class="grid xl:grid-cols-[minmax(0,1.25fr)_minmax(320px,.75fr)] gap-5 items-start">
       <article class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -102,10 +201,11 @@
     </section>
   </section>
 </main>
-<script defer src="js/core/release-footer.js?v=dee570fece93"></script>
-<script src="js/core/adminerva-loader.js?v=dee570fece93"></script>
-<script defer src="js/core/adminerva-nav.js?v=dee570fece93"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=dee570fece93"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261204-attendance1"></script>
+<section id="advisoryPrintReport" aria-hidden="true"></section>
+<script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
+<script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
+<script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261207-compact4"></script>
 </body>
 </html>

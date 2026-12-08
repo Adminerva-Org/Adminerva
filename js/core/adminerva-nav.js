@@ -62,8 +62,15 @@ document.addEventListener("DOMContentLoaded", () => {
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
   let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0;
+  let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
+  // Task/student IDs may change as teachers grade; those do not change the menu.
+  const navigationLocation=()=>{
+    const query=new URLSearchParams(location.search),keys=["schoolId","workspace","view","kind","offering","offeringId","subjectId","subject","legacy"];
+    return JSON.stringify([location.pathname,location.hash||"",...keys.map(key=>query.get(key)||"")]);
+  };
   const renderNavigation = async userRole => {
   const turn=++navigationEpoch;
+  lastRenderRole=userRole;renderedLocation=navigationLocation();
   // Retain mounted account utilities and their listeners during a verified-role
   // refresh. Only links and menus are rebuilt; notifications subscribe once.
   const accountControls = root.querySelector("#av-account-controls");
@@ -81,11 +88,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=dee570fece93");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=ceb10af702f2");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
-    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode
+    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted
   });
   const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
     workspaceSections,activeWorkspaceId}=ia;
@@ -110,6 +117,8 @@ document.addEventListener("DOMContentLoaded", () => {
           :"Operational workspace."
     };
   };
+  const quietWorkspaces=new Set(["classroom","advisory","preparation","personnel-self-service","staff-other","student-progress","games","laboratory","student-services","student-other"]);
+  const quietStatus=quietWorkspaces.has(activeWorkspaceId)||ia.studentView;
   const indicatorMarkup=(status,tip)=>status==="stable"?"":
     `<span class="av-dev-indicator av-dev-indicator--${status==="future"?"future":"needs"}" title="${escapeHTML(tip)}" aria-label="${escapeHTML(tip)}"></span>`;
   const oldBadgeMarkup=tip=>`<span class="av-old-badge" title="${escapeHTML(tip||"Older workflow retained for current users.")}">OLD</span>`;
@@ -119,7 +128,7 @@ document.addEventListener("DOMContentLoaded", () => {
       <a href="${item.route}" class="av-workspace-card-main"${active?' aria-current="location"':""}>
         <span class="av-workspace-card-heading">
           <span class="av-workspace-card-title">${escapeHTML(item.label)}</span>
-          <span class="av-nav-status-cluster">${health.old?oldBadgeMarkup("OLD workspace retained because existing classes or records still use it."):""}${indicatorMarkup(health.status,health.tip)}</span>
+          <span class="av-nav-status-cluster">${health.old?oldBadgeMarkup("OLD workspace retained because existing classes or records still use it."):""}${indicatorMarkup((quietWorkspaces.has(item.id)||ia.studentView)&&health.status==="needs_work"?"stable":health.status,health.tip)}</span>
         </span>
         <span class="av-workspace-card-description">${escapeHTML(item.description)}</span>
       </a>
@@ -148,13 +157,19 @@ document.addEventListener("DOMContentLoaded", () => {
   if(!document.getElementById("av-nav-hierarchy-style")){
     const style=document.createElement("style");style.id="av-nav-hierarchy-style";
     style.textContent=`
+      /* Keep identity and account controls at their intrinsic widths.
+         Long workspace menus may wrap as whole groups; never split words
+         or clip the native disclosure panels in a scrolling container. */
+      #adminerva-nav .av-nav-home,
+      #adminerva-nav .av-module-label{white-space:nowrap;overflow-wrap:normal;word-break:normal;flex:none}
       @media (min-width:1280px){
-        #adminerva-nav .av-nav-top{display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;min-height:4.35rem!important}
-        #adminerva-nav .av-nav-brand{justify-self:start;min-width:0}
-        #adminerva-nav .av-center-context{justify-self:center;max-width:min(56vw,58rem)}
+        #adminerva-nav .av-nav-top{display:grid!important;grid-template-columns:max-content minmax(0,1fr) max-content;align-items:center;min-height:4.35rem!important}
+        #adminerva-nav .av-nav-brand{justify-self:start;min-width:max-content}
+        #adminerva-nav .av-center-context{justify-self:stretch;min-width:0;max-width:none}
         #adminerva-nav .av-nav-tools{justify-self:end}
-        #adminerva-nav #av-desktop-nav{max-width:min(56vw,58rem);overflow:visible!important}
-        #adminerva-nav .av-center-group>summary{display:flex;align-items:center;gap:.35rem}
+        #adminerva-nav #av-desktop-nav{width:100%;max-width:none;flex-wrap:wrap;overflow:visible!important}
+        #adminerva-nav .av-center-group{flex:none}
+        #adminerva-nav .av-center-group>summary{display:flex;align-items:center;gap:.35rem;white-space:nowrap;overflow-wrap:normal;word-break:normal}
       }
       #adminerva-nav .av-workspace-menu{
         width:min(72rem,calc(100vw - 2rem));
@@ -162,7 +177,18 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
       #adminerva-nav .av-workspace-card{min-height:0;padding:.55rem .65rem}
-      #adminerva-nav .av-workspace-card-main{display:block;min-height:0}
+      #adminerva-nav .av-workspace-card-main{display:flex;min-height:44px;justify-content:center}
+      #adminerva-nav .av-workspace-card{padding:0}
+      #adminerva-nav .av-workspace-card-main:focus-visible{outline:2px solid #22d3ee;outline-offset:-2px}
+      #adminerva-nav .av-nav-task-link{overflow-wrap:anywhere}
+      #adminerva-nav .av-module-label{min-height:44px}
+      #adminerva-nav .av-workspace-menu{overscroll-behavior:contain}
+      @media(max-width:767px){
+        #adminerva-nav .av-workspace-card-main{min-height:48px;padding:.6rem .7rem}
+        #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:2}
+        #adminerva-nav .av-workspace-accordion-section>summary:focus-visible{outline:2px solid #22d3ee;outline-offset:-2px}
+        #adminerva-nav #av-mobile-nav>details>summary>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+      }
       #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:1}
       #adminerva-nav .av-workspace-quicklinks{display:none!important}
       #adminerva-nav .av-active-workspace{text-decoration:none}
@@ -276,7 +302,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const status=meta.future||meta.status==="future"?"future":
       meta.status==="needs_work"||meta.old?"needs_work":"stable";
-    if(status!=="stable"){
+    if(status==="future"||(!quietStatus&&status==="needs_work")){
       const dot=document.createElement("span");
       dot.className="av-dev-indicator av-dev-indicator--"+(status==="future"?"future":"needs");
       dot.title=meta.tip||(status==="future"?"Future development":"Needs further development or enhancement");
@@ -322,7 +348,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const groupNeeds=groupMetas.some(meta=>meta.status==="needs_work"||meta.old)||
       (!groupAllFuture&&groupMetas.some(meta=>meta.future||meta.status==="future"));
     const summaryLabel=document.createElement("span");summaryLabel.textContent=group.name+" ▾";summary.append(summaryLabel);
-    if(!ia.studentView&&(groupAllFuture||groupNeeds)){
+    if(groupAllFuture||(!quietStatus&&groupNeeds)){
       const dot=document.createElement("span");
       dot.className="av-dev-indicator av-dev-indicator--"+(groupAllFuture?"future":"needs");
       dot.title=groupAllFuture?"Future development":"Contains tools that need further development or enhancement.";
@@ -384,14 +410,48 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=dee570fece93")
+  import("./account-context-switcher.mjs?v=ceb10af702f2")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
 
   let initialRole = root.dataset.verifiedRole;
   if (!initialRole) try { initialRole = localStorage.getItem("Adminerva_Role"); } catch { /* Presentation only; guards verify access. */ }
+  const refreshAdvisory=async()=>{
+    const uid=root.dataset.verifiedAccountUid||"",schoolId=root.dataset.verifiedAdvisorySchool||"",role=root.dataset.verifiedRole||"";
+    const key=uid&&schoolId&&["teacher","schooladmin","registrar"].includes(role)?uid+"|"+schoolId:"";
+    if(key===advisoryKey)return;
+    advisoryKey=key;const turn=++advisoryEpoch;
+    if(advisoryGranted){advisoryGranted=false;void renderNavigation(lastRenderRole);}
+    if(!key)return;
+    try{
+      const [{app,auth},{getFunctions,httpsCallable}]=await Promise.all([import("./firebase-core.js?v=1.3.0"),import("https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js")]);
+      if(turn!==advisoryEpoch||auth.currentUser?.uid!==uid)return;
+      const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
+      const {data}=await api({schoolId,action:"my_advisory_navigation"});
+      if(turn!==advisoryEpoch||auth.currentUser?.uid!==uid||root.dataset.verifiedAdvisorySchool!==schoolId)return;
+      if(data?.schoolId===schoolId&&data.hasAdvisory===true){advisoryGranted=true;void renderNavigation(lastRenderRole);}
+    }catch{if(turn===advisoryEpoch)advisoryKey=""; /* Retry on reconnect; direct pages retain independent checks. */ }
+  };
+  const syncRoute=()=>{if(renderedLocation!==navigationLocation())void renderNavigation(lastRenderRole);};
+  window.addEventListener("hashchange",syncRoute);
+  window.addEventListener("popstate",syncRoute);
+  // Navigation API catches same-document replaceState calls (including Gradebook)
+  // without intercepting History or modifying the active review controller.
+  window.navigation?.addEventListener("currententrychange",syncRoute);
+  document.addEventListener("adminerva:navigation-context-changed",syncRoute);
+  window.addEventListener("focus",syncRoute);
+  window.addEventListener("online",()=>void refreshAdvisory());
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncRoute();});
+  document.addEventListener("adminerva:school-ready",event=>{
+    let eligible=[];try{eligible=JSON.parse(root.dataset.verifiedAdvisorySchools||"[]");}catch{}
+    const school=event.detail?.schoolId;
+    root.dataset.verifiedAdvisorySchool=eligible.includes(school)?school:"";
+    void refreshAdvisory();
+  });
+  document.addEventListener("adminerva:context-changed",()=>{root.dataset.verifiedAdvisorySchool="";void refreshAdvisory();});
   renderNavigation(initialRole);
+  void refreshAdvisory();
   // The guard emits this only after verified admission and page routing checks.
   // This event changes presentation; it does not authorize any data operation.
   document.addEventListener("adminerva:role-ready", event => {
@@ -401,6 +461,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // auth guard immediately before this event. Always rebuild once so newly
     // granted pilot controls are visible without requiring a reload.
     renderNavigation(role);
+    void refreshAdvisory();
   });
   document.addEventListener("click", event => {
     for (const details of disclosures) if (details.open && !details.contains(event.target)) details.open = false;

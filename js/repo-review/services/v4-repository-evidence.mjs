@@ -6,6 +6,7 @@
  * as independently verified individual authorship or deadline evidence.
  * This is read-only preparation: no grade or evidence writes.
  */
+import {androidChangedPaths,inspectFrozenAndroidContext} from "./android-static-context.mjs?v=20261207-ui-stability";
 import {analyzePatchSubstance} from "./commit-substance.mjs?v=1.3.0";
 import {parseGithubRepository} from "./github-evidence-client.mjs?v=1.3.0";
 
@@ -63,27 +64,43 @@ export async function buildHistoricalCheckpointEvaluationSnapshot({snapshot,clie
     limitations:limitations.slice(0,80)};
 }
 
+// Only the original approved subset supports individual credit in a historical
+// assessment. Never apply legacy approval semantics to native V4 evidence.
+export function historicalContributionSelection(snapshot,originalSelected){
+  if(snapshot?.historical!==true||snapshot.status!=="approved")return originalSelected;
+  const approved=snapshot.verifiedContributionCommits;
+  if(!Array.isArray(approved)||!approved.length)return originalSelected;
+  const verified=approved.map(value=>String(value).toLowerCase());
+  if(!SHA.test(snapshot.approvedCheckpointSha||"")||String(snapshot.approvedCheckpointSha).toLowerCase()!==String(snapshot.checkpointSha||"").toLowerCase()||verified.some(sha=>!SHA.test(sha)||!originalSelected.includes(sha))||new Set(verified).size!==verified.length)
+    throw Error("Historical approved contribution scope does not match the frozen checkpoint and selection. Review evidence before evaluation.");
+  return originalSelected.filter(sha=>verified.includes(sha));
+}
+
 export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
   if(!snapshot||!["submitted","approved","reviewed"].includes(snapshot.status)||
-     snapshot.hasSubmission===false)
-    throw Error("A student-submitted frozen GitHub evidence version is required for evaluation.");
+     (snapshot.hasSubmission===false&&!(snapshot.historical===true&&snapshot.status==="approved"&&snapshot.discoveryOnly===true&&/^[a-f0-9]{64}$/i.test(snapshot.recoveredContributionDigest||"")&&snapshot.verifiedContributionCommits?.length)))
+    throw Error("A student-submitted frozen GitHub evidence version or exact recovered contribution approval is required for evaluation.");
   if(!client||typeof client.loadCommit!=="function"||typeof client.loadPinnedSource!=="function")
     throw Error("The repository evidence client is unavailable.");
   const repository=parseGithubRepository(snapshot.repository?.fullName||"").fullName;
   const checkpointSha=String(snapshot.checkpointSha||"").toLowerCase();
-  const selected=(snapshot.selectedCommitShas||[]).map(value=>String(value).toLowerCase());
-  if(!SHA.test(checkpointSha)||!selected.length||selected.length>100||
-     selected.some(sha=>!SHA.test(sha))||new Set(selected).size!==selected.length)
+  const originalSelected=(snapshot.selectedCommitShas||[]).map(value=>String(value).toLowerCase());
+  const selected=historicalContributionSelection(snapshot,originalSelected);
+  if(!SHA.test(checkpointSha)||!originalSelected.length||originalSelected.length>100||
+     originalSelected.some(sha=>!SHA.test(sha))||new Set(originalSelected).size!==originalSelected.length||!selected.length)
     throw Error("The frozen GitHub checkpoint or selected commit list is invalid.");
 
   const history=await client.listCommits({repository,ref:checkpointSha});
   const reachable=new Set((history.commits||[]).map(item=>String(item.sha||"").toLowerCase()));
-  const missing=selected.filter(sha=>!reachable.has(sha));
+  const missing=originalSelected.filter(sha=>!reachable.has(sha));
   if(missing.length)
     throw Error("Cannot verify "+missing.length+" submitted commit(s) in the frozen checkpoint history"+
       (history.historyComplete?"": " (GitHub history pagination was incomplete)")+
       ". Do not infer zero work; request a corrected submission or inspect manually.");
   const commits=[],candidatePaths=new Set(),limitations=[];
+  const approvedContribution=snapshot.historical===true&&snapshot.status==="approved"&&Array.isArray(snapshot.verifiedContributionCommits)&&snapshot.verifiedContributionCommits.length>0;
+  if(snapshot.hasSubmission===false)limitations.push("Teacher-recovered approved contribution evidence; no student submission receipt exists. Do not infer submission timing or authorship.");
+  if(approvedContribution)limitations.push("Historical approved contribution scope: only the "+selected.length+" teacher-verified commit(s) may support individual contribution credit. "+(originalSelected.length-selected.length)+" other selected commit(s) are excluded from individual evaluation. Pinned files are project context, not proof of authorship.");
   let substantiveChanges=0,uncertainChanges=0,nonSubstantiveChanges=0;
   const checked=selected.slice(0,MAX_COMMITS);
   if(checked.length!==selected.length)
@@ -132,6 +149,8 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
   }
 
   const paths=[...candidatePaths].sort();
+  // Prioritize assessed Java/Kotlin and layouts over incidental changed XML.
+  if(androidChangedPaths(paths))paths.sort((a,b)=>Number(androidChangedPaths([b]))-Number(androidChangedPaths([a]))||a.localeCompare(b));
   if(paths.length>MAX_SOURCE_PATHS)
     limitations.push("Only "+MAX_SOURCE_PATHS+" of "+paths.length+
       " changed source paths can be included. Omitted files require manual review.");
@@ -141,6 +160,7 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
     limitations.push("Pinned source unavailable: "+omitted.path+" ("+omitted.reason+").");
   if(!paths.length)
     limitations.push("No supported changed source files were detected; manually inspect the repository before scoring.");
+  const android=await inspectFrozenAndroidContext({client,repository,checkpointSha,pinnedSource:pinned.files||[],changedPaths:paths});
   const differing=commits.filter(commit=>commit.attribution==="linked_account_differs").length;
   const unknown=commits.filter(commit=>commit.attribution==="unknown").length;
   if(differing||unknown)limitations.push(differing+" commit(s) use a different linked account; "+unknown+" have unknown attribution. Review suggested; neither status blocks grading.");
@@ -156,9 +176,12 @@ export async function buildV4RepositoryEvaluationSnapshot({snapshot,client}={}){
     personalizedTask:snapshot.personalizedTask||null,
     evidenceDigest:String(snapshot.evidenceDigest||""),
     repository,checkpointSha,selectedCommitShas:selected,commits,
+    ...(approvedContribution?{contributionBasis:"historical_approved_contributions",originalSelectedCount:originalSelected.length}:{}),
+    ...(snapshot.hasSubmission===false?{recoveredContributionDigest:snapshot.recoveredContributionDigest,teacherRecovered:true}:{}),
     pinnedSource:(pinned.files||[]).map(file=>({
       path:file.path,content:file.content,checkpointSha
     })),
+    ...(android?{androidStaticInspection:android.inspection,dependencyContext:android.files}:{}),
     analysis:{
       selectedCount:selected.length,inspectedCount:checked.length,
       substantiveChanges,nonSubstantiveChanges,uncertainChanges,

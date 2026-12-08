@@ -1,7 +1,7 @@
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=4.0.1";
 import {ensureGuestRequest} from "./admission-service.mjs?v=1.3.0";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {sessionDestination} from "./session-destination-v4-pilot.mjs?v=20261204-admin-routes1";
+import {sessionDestination,rememberedWorkspace} from "./session-destination-v4-pilot.mjs?v=20261207-school-return";
 /** Approved-account sign-in and access feedback. */
 import { db, auth } from "../core/firebase-core.js?v=1.3.0";
 import {
@@ -63,8 +63,8 @@ async function continueWorkspace(){
     localStorage.setItem("Adminerva_Role",cachedRoleForAccess(access));
     const parameters=new URLSearchParams(location.search);
     let candidate=parameters.get("returnTo");
-    if(!candidate)try{candidate=sessionStorage.getItem("Adminerva_last_workspace_"+user.uid);}catch{}
-    location.replace(sessionDestination(candidate,access));
+    if(!candidate)candidate=rememberedWorkspace(user.uid,access);
+    location.replace(sessionDestination(candidate,access,{uid:user.uid}));
   }catch(error){showError("Your account is still signed in",error.message||"We couldn’t check school access. Check your connection, then select Continue to retry.");showExistingSession();}
   finally{continuing=false;button.textContent="Continue to my workspace →";showExistingSession();}
 }
@@ -196,7 +196,7 @@ const handleOAuthLogin = async (provider, providerType, passwordLogin=null) => {
     }
 
     localStorage.setItem("Adminerva_Role",cachedRoleForAccess(access));
-    window.location.href = sessionDestination(new URLSearchParams(location.search).get("returnTo"),access);
+    window.location.href = sessionDestination(new URLSearchParams(location.search).get("returnTo"),access,{uid:result.user.uid});
   } catch (error) {
     let errorTitle = "Login Failed";
     let errorMessage = String(error.message || "Please try signing in again.").replace("Firebase:", "").trim();
