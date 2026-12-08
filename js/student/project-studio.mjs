@@ -878,10 +878,12 @@ export function createProjectStudio({
       (cloudPending.size>0||cloudWrites.size>0||unbackedProjectIds.size>0);
     const lifecycleAccountCurrent=()=>guest||auth.currentUser?.uid===uid;
     const retryLifecycleSaves=()=>{
-      if(!lifecycleAccountCurrent()||navigator.onLine===false||!unconfirmed())return;
-      // Retry the exact live snapshot when device storage was unavailable.
-      // Normal cloud conflict, exam epoch and authorization checks remain in flushOne.
+      if(!lifecycleAccountCurrent())return;
+      // Device backup is independent of network availability. Retry the exact
+      // live snapshot before considering any cloud work, even while offline.
       if(activeProject&&unbackedProjectIds.has(activeProject.id))preserveBeforeLeave();
+      if(navigator.onLine===false||!unconfirmed())return;
+      // Normal cloud conflict, exam epoch and authorization checks remain in flushOne.
       for(const timer of cloudRetryTimers.values())clearTimeout(timer);
       cloudRetryTimers.clear();cloudRetryAttempts.clear();
       void flushCloudSaves();
@@ -898,7 +900,11 @@ export function createProjectStudio({
     });
     // Native owners may report suspension without browser visibility events.
     // Reuse the existing scoped checkpoint and retry paths.
-    const mobileLifecycle=()=>!guest&&["android","ios"].includes(window.adminervaClient?.kind)&&window.adminervaClient?.protocol===1;
+    const mobileLifecycle=()=>{
+      const client=window.adminervaClient;
+      return !guest&&["android","ios"].includes(client?.kind)&&client.protocol===1&&
+        client.channel==="restricted-pilot"&&client.accountUid===uid&&lifecycleAccountCurrent();
+    };
     window.addEventListener("adminerva-native-workspace-background",()=>{if(mobileLifecycle())checkpointLifecycle();});
     window.addEventListener("adminerva-native-workspace-foreground",()=>{if(mobileLifecycle())retryLifecycleSaves();});
     window.addEventListener("pagehide",checkpointLifecycle);

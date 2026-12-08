@@ -202,6 +202,11 @@ final class SchoolSessionOwner {
                     view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-visible'))",null);
                     PluginCall call = pending; pending = null;
                     if (call != null) resolve(call, "authorized", true);
+                } else if (foreground && view.getVisibility() != View.VISIBLE) {
+                    // Resume can precede an allowed page's load completion.
+                    // Reveal only this validated current workspace; never reload it.
+                    view.setVisibility(View.VISIBLE);
+                    view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
                 }
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {

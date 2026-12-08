@@ -411,19 +411,26 @@ test("Studio lifecycle checkpoints persist locally before background flushing an
  run.calls.length=0;run.navigator.onLine=true;run.auth.currentUser={uid:"other"};
  run.handlers.get("online")();run.handlers.get("pageshow")({persisted:true});
  assert.deepEqual(run.calls,[]);
- run.auth.currentUser={uid:"student-a"};run.setFail(false);
+ run.auth.currentUser={uid:"student-a"};run.setFail(false);run.navigator.onLine=false;
  run.document.visibilityState="visible";run.handlers.get("visibilitychange")();
- assert.deepEqual(run.calls,["design","device:current work","clear-retry","cloud"]);
+ assert.deepEqual(run.calls,["design","device:current work"],"device recovery does not require network");
+ assert.equal(run.unbackedProjectIds.size,0);
+ assert.equal(run.cloudRetryTimers.size,1,"offline recovery does not clear cloud backoff");
+ run.calls.length=0;run.navigator.onLine=true;run.handlers.get("online")();
+ assert.deepEqual(run.calls,["clear-retry","cloud"]);
  assert.equal(run.unbackedProjectIds.size,0);
  assert.equal(run.cloudRetryAttempts.size,0);
  run.calls.length=0;run.handlers.get("pageshow")({persisted:false});assert.deepEqual(run.calls,[]);
  const background=run.handlers.get("adminerva-native-workspace-background"),foreground=run.handlers.get("adminerva-native-workspace-foreground");
  background();foreground();assert.deepEqual(run.calls,[],"ordinary browser ignores native hints");
  for(const kind of ["android","ios"]){
-  run.window.adminervaClient={kind,protocol:1};run.auth.currentUser={uid:"other"};
+  run.window.adminervaClient={kind,protocol:1,channel:"restricted-pilot",accountUid:"student-a"};run.auth.currentUser={uid:"other"};
   background();foreground();assert.deepEqual(run.calls,[],"stale UID cannot checkpoint or retry");
   run.auth.currentUser={uid:"student-a"};background();assert.deepEqual(run.calls,["design","device:current work","cloud"]);
   run.calls.length=0;foreground();assert.deepEqual(run.calls,["cloud"]);run.calls.length=0;
  }
- run.window.adminervaClient={kind:"android",protocol:2};background();foreground();assert.deepEqual(run.calls,[]);
+ for(const patch of [{protocol:2},{channel:"public-preview"},{accountUid:"other"},{accountUid:undefined}]){
+  run.window.adminervaClient={kind:"android",protocol:1,channel:"restricted-pilot",accountUid:"student-a",...patch};
+  background();foreground();assert.deepEqual(run.calls,[],"unbound native hints are ignored");
+ }
 });

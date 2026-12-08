@@ -1628,6 +1628,20 @@ function renderAnnualCoverage(data){
   }
   const endings=document.createElement("details");endings.className="en-summary";const heading=document.createElement("summary");heading.className="font-bold";heading.textContent="Stored ending reasons (records, not movement event totals)";endings.append(heading);
   for(const [state,count] of Object.entries(c.endings)){const p=document.createElement("p");p.className="en-muted";p.textContent=reportLabel(state)+" · "+count;endings.append(p);}host.append(endings);
+  const progression=document.createElement("details");progression.className="en-summary";
+  const ph=document.createElement("summary");ph.className="font-bold";ph.textContent="Progression decisions · captured evidence coverage";progression.append(ph);
+  const pc=annual.progressionCoverage;
+  const note=document.createElement("p");note.className="en-muted";
+  note.textContent=pc?.state==="reviewed"?"Registration-side decision records, not distinct graduates or an official SF5. Captured references are not a revalidation of current grades or destination placement.":pc?.state==="limit"?"Progression audit scan exceeds 5,000 records. Decision evidence totals withheld.":pc?.state==="scope_conflict"?"Audit ownership requires review. Decision evidence totals withheld.":"Progression evidence coverage unavailable. Refresh after the backend update.";
+  progression.append(note);
+  if(pc?.state==="reviewed"){
+    for(const [type,counts] of Object.entries(pc.outcomes)){
+      const p=document.createElement("p");p.className="en-muted";
+      p.textContent=reportLabel(type)+" · "+counts.stored+" stored · "+counts.captured+" references captured · "+counts.legacy+" legacy without references · "+counts.conflict+" review required";progression.append(p);
+    }
+    const p=document.createElement("p");p.className="en-muted";p.textContent=pc.unmatchedAuditRecords+" unmatched audit records · "+pc.unclassifiedRecords+" unclassified progression records";progression.append(p);
+  }
+  host.append(progression);
 }
 function renderReport(data){
   const host=get("en-report-results");host.replaceChildren();
@@ -1686,6 +1700,13 @@ get("en-report-export").addEventListener("click",async()=>{
       const c=annual.coverage;
       for(const key of ["recordCount","validRecordCount","distinctPersonIds","activeRecordCount","endedRecordCount","distinctWithActiveRecord","distinctWithEndedRecord","distinctWithBoth","duplicateActivePersonPeriods","invalidRecords","unresolvedPlacementRecords"])add("annual_coverage",key,c[key]);
       for(const [key,count] of Object.entries(c.endings))add("stored_ending_records_not_movement_events",key,count);
+      const pc=annual.progressionCoverage;
+      add("progression_evidence_coverage","stored decision records; not official SF5 or current grade verification",pc?.state||"unavailable");
+      if(pc?.state==="reviewed"){
+        for(const [type,counts] of Object.entries(pc.outcomes))for(const [state,count] of Object.entries(counts))add("progression_"+type,state,count);
+        add("progression_evidence_coverage","unmatchedAuditRecords",pc.unmatchedAuditRecords);
+        add("progression_evidence_coverage","unclassifiedRecords",pc.unclassifiedRecords);
+      }
       for(const [group,items,label] of [["program",c.byProgram,r=>r.name+" ("+r.programId+")"],["grade",c.byGrade,r=>r.gradeLevel],["period",c.byPeriod,r=>r.programName+" · "+r.name+" ("+r.termId+")"],["section",c.bySection,r=>r.name+" ("+r.sectionId+")"]]){
         for(const item of items)add("annual_"+group+"_distinct_ids_nonadditive",label(item),item.distinctPersonIds);
       }

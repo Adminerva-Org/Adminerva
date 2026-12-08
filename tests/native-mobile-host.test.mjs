@@ -579,3 +579,13 @@ test("Android Back only requests cancellation of the focused or sole modal, neve
  assert.match(java,/generation == attempt && documentEpoch == epoch &&\s+active && foreground && grant != null && grant.isConfirmed\(\)/);
  assert.doesNotMatch(java,/\.goBack\(|\.goBackOrForward\(/);
 });
+
+
+test("Android restores a concealed workspace after a verified foreground navigation finishes",()=>{
+ const java=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const finish=java.slice(java.indexOf("void onPageFinished("),java.indexOf("void onReceivedError("));
+ assert.match(finish,/generation != attempt \|\| v != view \|\| grant == null \|\| !address.equals\(v.getUrl\(\)\)/);
+ assert.match(finish,/!grant.isConfirmed\(\) \|\| !grant.allowsWorkspace\(address\)/);
+ assert.match(finish,/else if \(foreground && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
+ assert.doesNotMatch(finish,/loadUrl\(|reload\(/);
+});

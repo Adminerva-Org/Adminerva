@@ -98,6 +98,47 @@ function summarizeAnnualRegistrations(rows,{schoolId,yearId,terms,programs,secti
     bySection:mapRows(sectionPeople,id=>({sectionId:id,name:String(sections.get(id).name||id).slice(0,160),gradeLevel:String(sections.get(id).gradeLevel||""),programId:sections.get(id).programId})).sort((a,b)=>a.gradeLevel.localeCompare(b.gradeLevel,undefined,{numeric:true})||a.name.localeCompare(b.name))};
 }
 
+// Recorded decision evidence coverage only; not a new grade store or official SF5.
+function summarizeProgressionCoverage(registrations,audits,{schoolId,yearId}){
+  const validId=value=>typeof value==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+  const types=["promotion","retention","graduation"];
+  const outcomes=Object.fromEntries(types.map(type=>[type,{stored:0,captured:0,legacy:0,conflict:0}]));
+  if(audits.some(row=>row.schoolId!==schoolId||row.fromYearId!==yearId))return {state:"scope_conflict",outcomes:null};
+  const byRegistration=new Map();
+  let unmatchedAuditRecords=0,unclassifiedRecords=0;
+  for(const audit of audits){
+    if(audit.action!=="student_registration_progressed")continue;
+    if(!byRegistration.has(audit.registrationId))byRegistration.set(audit.registrationId,[]);
+    byRegistration.get(audit.registrationId).push(audit);
+  }
+  const seen=new Set();
+  for(const row of registrations){
+    if(row.schoolId!==schoolId||row.yearId!==yearId||row.status!=="ended"||row.endReasonType!=="progression")continue;
+    if(!types.includes(row.progressionType)){unclassifiedRecords++;continue;}
+    const counts=outcomes[row.progressionType];counts.stored++;
+    const events=byRegistration.get(row.registrationId)||[];
+    seen.add(row.registrationId);
+    const event=events[0];
+    const targetOk=row.progressionType==="graduation"?row.graduated===true&&!row.progressedToRegistrationId&&!event?.targetRegistrationId:
+      validId(row.progressedToRegistrationId)&&row.progressedToRegistrationId!==row.registrationId&&event?.targetRegistrationId===row.progressedToRegistrationId;
+    if(!validId(row.registrationId)||!validId(row.personId)||events.length!==1||!targetOk||
+       event.personId!==row.personId||event.progressionType!==row.progressionType||
+       event.fromProgramId!==row.programId||event.fromTermId!==row.termId||event.fromSectionId!==row.sectionId||
+       !validId(row.programId)||!validId(row.termId)||!validId(row.sectionId)){
+      counts.conflict++;continue;
+    }
+    if(event.gradeEvidenceVersion==null&&event.gradeEvidence==null&&event.gradeEvidenceToken==null){counts.legacy++;continue;}
+    const evidence=event.gradeEvidence;
+    if(event.gradeEvidenceVersion!==1||typeof event.gradeEvidenceToken!=="string"||!/^[a-f0-9]{64}$/.test(event.gradeEvidenceToken)||
+       !Array.isArray(evidence)||!evidence.length||evidence.length!==event.completedCourseCount||
+       evidence.some(item=>!validId(item?.offeringId)||!validId(item?.subjectId)||!Number.isSafeInteger(item?.releasedRevision)||item.releasedRevision<1)||
+       new Set(evidence.map(item=>item.offeringId)).size!==evidence.length){counts.conflict++;continue;}
+    counts.captured++;
+  }
+  for(const [id,events] of byRegistration)if(!seen.has(id))unmatchedAuditRecords+=events.length;
+  return {state:"reviewed",outcomes,unmatchedAuditRecords,unclassifiedRecords,currentGradesRevalidated:false};
+}
+
 function admissionType(value){
   if(!ADMISSION_TYPES.includes(value))deny("invalid-argument","Choose a valid applicant type.");
   return value;
@@ -837,17 +878,20 @@ function createSchoolEnrollmentService({db}){
         await requireCurrentAdmin(tx);
         const year=await tx.get(db.doc(root+"academic_years/"+yearId));
         if(!year.exists||year.data().schoolId!==ctx.schoolId)deny("not-found","Academic year not found.");
-        const [registrations,termSnap,programSnap,sectionSnap]=await Promise.all([
-          tx.get(db.collection(root+"student_registrations").where("yearId","==",yearId).select("schoolId","yearId","termId","programId","sectionId","gradeLevel","personId","status","endReasonType","progressionType").limit(5001)),
+        const [registrations,termSnap,programSnap,sectionSnap,auditSnap]=await Promise.all([
+          tx.get(db.collection(root+"student_registrations").where("yearId","==",yearId).select("schoolId","yearId","termId","programId","sectionId","gradeLevel","personId","status","endReasonType","progressionType","progressedToRegistrationId","graduated").limit(5001)),
           tx.get(db.collection(root+"terms").where("yearId","==",yearId).select("schoolId","yearId","programId","name").limit(501)),
           tx.get(db.collection(root+"academic_programs").select("schoolId","name").limit(501)),
-          tx.get(db.collection(root+"sections").select("schoolId","programId","gradeLevel","name").limit(501))
+          tx.get(db.collection(root+"sections").select("schoolId","programId","gradeLevel","name").limit(501)),
+          tx.get(db.collection(root+"directory_audit").where("fromYearId","==",yearId).select("schoolId","fromYearId","action","registrationId","personId","progressionType","fromProgramId","fromTermId","fromSectionId","targetRegistrationId","gradeEvidenceVersion","gradeEvidenceToken","gradeEvidence","completedCourseCount").limit(5001))
         ]);
         const base={schoolId:ctx.schoolId,yearId,asOf:Date.now(),officialHistoricalHeadcount:false};
         if(registrations.size>5000||[termSnap,programSnap,sectionSnap].some(snap=>snap.size>500))return {...base,state:"limit",coverage:null};
         if([termSnap,programSnap,sectionSnap].some(snap=>snap.docs.some(doc=>doc.data().schoolId!==ctx.schoolId)))return {...base,state:"configuration_conflict",coverage:null};
         const map=snap=>new Map(snap.docs.map(doc=>[doc.id,doc.data()]));
-        return {...base,state:"reviewed",coverage:summarizeAnnualRegistrations(registrations.docs.map(doc=>doc.data()),{schoolId:ctx.schoolId,yearId,terms:map(termSnap),programs:map(programSnap),sections:map(sectionSnap)})};
+        const coverage=summarizeAnnualRegistrations(registrations.docs.map(doc=>doc.data()),{schoolId:ctx.schoolId,yearId,terms:map(termSnap),programs:map(programSnap),sections:map(sectionSnap)});
+        const progressionCoverage=auditSnap.size>5000?{state:"limit",outcomes:null}:summarizeProgressionCoverage(registrations.docs.map(doc=>({...doc.data(),registrationId:doc.id})),auditSnap.docs.map(doc=>doc.data()),{schoolId:ctx.schoolId,yearId});
+        return {...base,state:"reviewed",coverage,progressionCoverage};
       },{readOnly:true});
     }
 
@@ -2450,7 +2494,7 @@ module.exports={
   normalizeRequirementTemplate,
   templateCovered,
   pendingRequirementsReady,
-  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,
+  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,summarizeProgressionCoverage,
   admissionApplicationId,
   acceptedIdentityMatches
 };
