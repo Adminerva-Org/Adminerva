@@ -26,6 +26,9 @@
           <p class="text-sm">Check ordinary enrolled students in the configured classes against existing academic records and account-level operational data. This is an availability audit, not a study dataset.</p>
           <form id="research-coverage-form" class="grid gap-2 sm:grid-cols-2">
             <label class="text-sm font-semibold">School<select id="research-coverage-school" required class="w-full border rounded p-2"><option value="">Refresh research aggregates first</option></select></label>
+            <label class="text-sm font-semibold">Review start (UTC, optional)<input id="research-evidence-start" type="date" class="w-full border rounded p-2"></label>
+            <label class="text-sm font-semibold">Review end (UTC, exclusive)<input id="research-evidence-end" type="date" class="w-full border rounded p-2"></label>
+            <p class="text-sm sm:col-span-2">Leave both dates blank to review the invitation interval. Custom dates review existing academic metadata only, using the current verified roster; they do not change the invitation or recover deleted events.</p>
             <button id="research-coverage-run" disabled type="submit" class="border rounded p-2 font-semibold">Check coverage</button>
           </form>
           <button id="research-coverage-export" disabled type="button" class="border rounded p-2 font-semibold disabled:opacity-50">Export cohort coverage CSV</button>
@@ -50,4 +53,4 @@
   </main>
   <script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script><script src="js/core/adminerva-nav.js?v=ceb10af702f2"></script><script type="module" src="js/analytics/admin-analytics.mjs?v=20261205-server-coverage"></script>
-<script type="module" src="js/analytics/platform-pilot-research.mjs?v=20261205-evidence-consistency"></script><script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script><script type="module" src="js/core/platform-admin-workflow.mjs?v=ceb10af702f2"></script></body></html>
+<script type="module" src="js/analytics/platform-pilot-research.mjs?v=20261208-dated-evidence"></script><script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script><script type="module" src="js/core/platform-admin-workflow.mjs?v=ceb10af702f2"></script></body></html>

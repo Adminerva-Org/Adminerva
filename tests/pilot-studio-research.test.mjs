@@ -244,3 +244,28 @@ test("published-task consistency counts stable learner-task pairs and never mist
  assert.equal(assessmentConsistency({...input,states:{...states,student_grades:"unavailable"}}).state,"unavailable");
  assert.doesNotMatch(JSON.stringify(result),/outsider|studentUid|submissionId/);
 });
+
+
+test("invitation interval uses creation or recorded publication, excludes end and reports unknown timestamps",()=>{
+ const {invitationEvidenceWindow,invitationPeriodCoverage,cohortPeriodCoverage}=require("../functions/pilot-studio-research.js");
+ const config={startsAt:1000,endsAt:2000},window=invitationEvidenceWindow(config,1800),scope={schoolId:"s",offeringId:"o",personIds:["a","b","c"],source:"studio_submissions",window,state:"available",observedPeople:new Set()};
+ const row=(personId,at)=>({schoolId:"s",offeringId:"o",personId,status:"submitted",currentVersion:2,createdAt:at===null?null:ts(at),updatedAt:ts(1500)});
+ const result=invitationPeriodCoverage([row("a",1000),row("a",1200),row("b",1800),row("c",null),row("b",900),row("outsider",1100)],scope);
+ assert.deepEqual(result,{state:"available",matchingRecords:2,learners:1,datedRecords:4,unknownTimestampRecords:1});
+ assert.equal(invitationEvidenceWindow(config,800).state,"not_started");assert.equal(invitationEvidenceWindow(config,3000).observedThrough,2000);assert.equal(invitationEvidenceWindow({startsAt:2000,endsAt:1000},3000).state,"unavailable");
+ const grade=invitationPeriodCoverage([{...row("b",900),status:"published",publishedAt:ts(1600)}],{...scope,source:"student_grades"});assert.equal(grade.matchingRecords,1);
+ const cap=invitationPeriodCoverage([],{...scope,state:"capped"});assert.equal(cap.matchingRecords,null);
+ const combined=cohortPeriodCoverage([{studio_submissions:result},{studio_submissions:result}],new Map([["studio_submissions",new Set(["a"])]]));assert.equal(combined.studio_submissions.matchingRecords,4);assert.equal(combined.studio_submissions.learners,1);
+ assert.equal(cohortPeriodCoverage([{studio_submissions:result},{studio_submissions:cap}],new Map()).studio_submissions.matchingRecords,null);
+});
+
+
+test("custom UTC review dates are bounded, explicit and independent from invitation configuration",()=>{
+ const {reviewEvidenceWindow}=require("../functions/pilot-studio-research.js");
+ const config={startsAt:Date.UTC(2026,11,1),endsAt:Date.UTC(2026,11,24)},now=Date.UTC(2026,11,8,1);
+ assert.equal(reviewEvidenceWindow({},config,now).kind,"invitation");
+ const window=reviewEvidenceWindow({evidenceStart:"2026-09-01",evidenceEnd:"2026-12-24"},config,now);
+ assert.deepEqual(window,{state:"available",start:Date.UTC(2026,8,1),end:Date.UTC(2026,11,24),observedThrough:now,kind:"custom"});
+ for(const input of [{evidenceStart:"2026-09-01"},{evidenceStart:"2026-09-31",evidenceEnd:"2026-12-24"},{evidenceStart:"2025-01-01",evidenceEnd:"2026-12-24"},{evidenceStart:"2026-12-09",evidenceEnd:"2026-12-24"},{evidenceStart:"2026-09-01",evidenceEnd:"2026-09-01"}])assert.throws(()=>reviewEvidenceWindow(input,config,now));
+ assert.equal(config.startsAt,Date.UTC(2026,11,1));
+});
