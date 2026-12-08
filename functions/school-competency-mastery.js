@@ -22,7 +22,7 @@ function classify(samples,policy,asOf){
  const status=!samples.length?"not_assessed":!policy.enabled?"evidence_only":n<policy.minimumAssessments?"insufficient_evidence":meets===n?"consistent_at_target":meets===0?"below_target":"mixed_evidence";
  return {status,assessments:n,availableAssessments:samples.length,average,atTarget:policy.enabled?meets:null,latestPublishedAt:evidence[0]?.publishedAt||null,latestPercent:evidence[0]?.percent??null,earliestPercent:evidence.at(-1)?.percent??null,evidence:evidence.map(s=>({taskId:s.taskId,title:s.title,gradeRevision:s.gradeRevision,mappingRevision:s.mappingRevision,publishedAt:s.publishedAt,awarded:s.awarded,possible:s.possible,percent:s.percent,retrospective:s.retrospective}))};
 }
-function buildReport({publication,policy,people,tasks,grades,schoolId,offeringId,asOf,personId=null}){
+function buildReport({publication,policy,people,tasks,grades,schoolId,offeringId,asOf,personId=null,groupOccurrence=null}){
  const units=publication.content.units||[],competencies=units.flatMap(u=>u.competencies.map(c=>({unitId:u.unitId,week:u.week,code:c.code,description:c.description})));
  const roster=new Map(people.map(p=>[p.personId,p])),byTask=new Map(),samples=new Map(),mapped=new Set();
  const diagnostics={eligibleTasks:0,excludedTasks:0,retrospectiveTasks:0,olderVersionTasks:0,excludedPublishedRows:0,eligiblePublishedRows:0};
@@ -52,8 +52,9 @@ function buildReport({publication,policy,people,tasks,grades,schoolId,offeringId
    }
   }
  }
- const results=competencies.map(c=>{
+ const results=competencies.filter(c=>!groupOccurrence||c.unitId===groupOccurrence.unitId&&c.code===groupOccurrence.code).map(c=>{
   const k=key(c.unitId,c.code);
+  if(groupOccurrence){return {...c,mapped:mapped.has(k),learners:people.map(p=>({personId:p.personId,name:p.name,...classify(samples.get(JSON.stringify([p.personId,k]))||[],policy,asOf)}))};}
   if(personId){const s=classify(samples.get(JSON.stringify([personId,k]))||[],policy,asOf);return {...c,mapped:mapped.has(k),...s};}
   const counts={not_assessed:0,evidence_only:0,insufficient_evidence:0,consistent_at_target:0,mixed_evidence:0,below_target:0};
   for(const p of people){const s=classify(samples.get(JSON.stringify([p.personId,k]))||[],policy,asOf);counts[s.status]++;}
