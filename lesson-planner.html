@@ -145,7 +145,6 @@
           </div>
         </div>
 
-        <div class="av-form-grid mb-4"><label for="lpSubject" class="font-semibold text-sm">Subject for this lesson<input id="lpSubject" list="plannerSubjectChoices" placeholder="Select or enter the school subject" class="w-full p-3 border rounded"><datalist id="plannerSubjectChoices"></datalist></label><label for="lpProgram" class="font-semibold text-sm">Track or pathway <span class="av-form-hint">Optional school context</span><input id="lpProgram" list="plannerProgramChoices" placeholder="Choose an offering if relevant" class="w-full p-3 border rounded"><datalist id="plannerProgramChoices"></datalist></label></div><datalist id="plannerSchoolYears"></datalist>
         <section class="mb-4 rounded-xl border border-cyan-200 bg-cyan-50 p-4">
           <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
             <div>
@@ -161,6 +160,10 @@
             </select>
           </label>
           <p id="plannerClassContextStatus" class="mt-2 text-xs text-cyan-900">Loading your verified teaching assignments…</p>
+          <button id="plannerAlignmentClear" type="button" hidden class="av-secondary-button min-h-11 mt-2">Remove planned curriculum link</button>
+          <details id="plannerClassDelivery" hidden class="mt-3 rounded-lg border bg-white p-3"><summary class="font-semibold cursor-pointer">Class curriculum and instruction</summary><div data-delivery-host class="mt-3 space-y-3"></div></details>
+          <details id="plannerCoordinatorReview" hidden class="mt-3 rounded-lg border bg-white p-3"><summary class="font-semibold cursor-pointer">Department curriculum and lesson reviews</summary><div data-coordinator-review-host class="mt-3 space-y-3"></div></details>
+          <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-cyan-200 pt-3"><p id="plannerStorageStatus" class="flex-1 min-w-0 text-xs text-cyan-950" role="status">Checking lesson storage…</p><button type="button" id="plannerStorageSwitch" hidden onclick="switchPlannerStorage()" class="av-secondary-button min-h-11">Use school lesson library</button></div>
         </section>
         <div class="av-form-grid mb-4"><label for="lpSubject" class="font-semibold text-sm">Subject for this lesson<input id="lpSubject" list="plannerSubjectChoices" placeholder="Select or enter the school subject" class="w-full p-3 border rounded"><datalist id="plannerSubjectChoices"></datalist></label><label for="lpProgram" class="font-semibold text-sm">Program / pathway <span class="av-form-hint">Optional school context</span><input id="lpProgram" list="plannerProgramChoices" placeholder="Select or enter the program/pathway" class="w-full p-3 border rounded"><datalist id="plannerProgramChoices"></datalist></label></div><datalist id="plannerSchoolYears"></datalist>
         <div class="av-button-row mb-4"><p id="plannerCatalogStatus" class="av-form-hint" role="status">Loading canonical school teaching choices…</p><button type="button" class="av-secondary-button" onclick="refreshPlannerSchoolChoices()">Refresh teaching context</button></div>
@@ -276,6 +279,7 @@
           >
             <span>💾</span> Save Draft
           </button>
+          <button type="button" onclick="openLessonDelivery()" class="av-secondary-button min-h-11 w-full sm:w-auto">Record delivery</button>
           <button
             onclick="exportPDF()" data-lesson-print aria-describedby="lessonPrintHelp"
             class="w-full sm:w-auto justify-center px-4 sm:px-6 py-3.5 sm:py-2.5 bg-slate-700 text-white font-bold rounded shadow-sm hover:bg-slate-800 transition flex items-center gap-2 text-sm sm:text-base"
@@ -889,13 +893,13 @@
     </script>
 
     <script src="https://cdn.jsdelivr.net/npm/html-docx-js/dist/html-docx.min.js"></script>
-    <script type="module" src="js/lesson-review/app-ui.js?v=3be69d3763c0"></script>
+    <script type="module" src="js/lesson-review/app-ui.js?v=20261207-4"></script>
     <script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
-    <script type="module" src="js/lesson-review/lesson-firebase.js?v=3be69d3763c0"></script>
-    <script type="module" src="js/lesson-review/planner-school-options.mjs?v=1.4.18"></script>
-    <script type="module" src="js/lesson-review/ai-engine.js?v=1.4.28"></script>
+    <script type="module" src="js/lesson-review/lesson-firebase.js?v=20261208-3"></script>
+    <script type="module" src="js/lesson-review/planner-school-options.mjs?v=20261208-3"></script>
+    <script type="module" src="js/lesson-review/ai-engine.js?v=20261207-6"></script>
     <script type="module" src="js/lesson-review/document-exporter.js?v=1.4.28"></script>
     <!-- 🚀 NEW: Importing the existing settings logic so we don't duplicate code -->
     <script type="module" src="js/settings/settings-lesson.js?v=1.3.0"></script>

@@ -1,3 +1,4 @@
+import {setAcademicLessonReview,clearAcademicLessonReview,academicCurriculumUnsaved} from "./academic-lesson-review.mjs?v=20261208-3";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
@@ -423,10 +424,10 @@ recordSearch.addEventListener("input",()=>{recordLimit=20;renderRecords();});
 get("adminAttentionMore").addEventListener("click",()=>{attentionLimit+=20;renderAttention();});
 get("adminRecordMore").addEventListener("click",()=>{recordLimit+=20;renderRecords();});
 picker=createTenantSchoolPicker({host:get("sa-school-picker"),status,
-  onBeforeChange:async()=>{++loadGeneration;loading=false;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
+  onBeforeChange:async()=>{if(academicCurriculumUnsaved())throw Error("Save or discard your curriculum draft before switching schools.");clearAcademicLessonReview();++loadGeneration;loading=false;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){reset();refresh.disabled=false;status.textContent="School administrator access required.";return;}
-    set("adminSchoolName",scope.current.name||scope.current.schoolId);applyEnrollmentRoute(scope);
+    set("adminSchoolName",scope.current.name||scope.current.schoolId);applyEnrollmentRoute(scope);setAcademicLessonReview(scope);
     void loadDashboard().catch(()=>{loading=false;refresh.disabled=false;status.textContent="School operations could not be loaded.";});
   }
 });

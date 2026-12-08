@@ -1,7 +1,10 @@
+import {mountAssessmentAlignment} from "../lesson-review/assessment-curriculum.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {buildExternalPersonalizationPackage,parseExternalPersonalizationResponse} from "./services/external-personalization.mjs";
+let alignmentDialog=null,alignmentEditor=null;
+const curriculumApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"teacherBlueprints");
 const scopedAssessmentApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAssessments");
 const schoolAcademicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
@@ -16,6 +19,8 @@ const say=message=>status.textContent=message;
 const picker=createTenantSchoolPicker({
   host:el("tl-school-switcher"),status,
   onBeforeChange:async()=>{
+    if(alignmentEditor?.hasUnsaved())throw new Error("Save or discard curriculum alignment before switching schools.");
+    alignmentDialog?.close();alignmentEditor?.dispose();alignmentEditor=null;
     if(pendingWrite)throw new Error("Finish saving this assessment before switching schools.");
     ++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
@@ -459,6 +464,21 @@ function deployedActionLink(label,href,primary=false){
   link.className="tl-action"+(primary?"":" alt");link.href=href;link.textContent=label;
   return link;
 }
+function openCurriculumAlignment(task){
+ if(alignmentEditor?.hasUnsaved()&&!confirm("Discard unsaved curriculum mapping?"))return;
+ alignmentEditor?.dispose();alignmentEditor=null;
+ if(!alignmentDialog){
+  alignmentDialog=document.createElement("dialog");alignmentDialog.className="w-[min(94vw,48rem)] max-h-[90vh] overflow-auto rounded-xl p-4 border shadow-lg";
+  const close=actionButton("Close",()=>{if(!alignmentEditor?.hasUnsaved()||confirm("Discard unsaved mapping changes?"))alignmentDialog.close();},true);
+  const body=document.createElement("div");body.className="space-y-3 mt-3";body.dataset.alignmentHost="true";
+  alignmentDialog.append(close,body);document.body.append(alignmentDialog);
+  alignmentDialog.addEventListener("cancel",event=>{if(alignmentEditor?.hasUnsaved()&&!confirm("Discard unsaved mapping changes?"))event.preventDefault();});
+  alignmentDialog.addEventListener("close",()=>{alignmentEditor?.dispose();alignmentEditor=null;});
+ }
+ const lease=picker.scope.lease(),current=()=>{try{return alignmentDialog.open&&auth.currentUser?.uid===lease.uid&&picker.scope.assertLease(lease);}catch{return false;}};
+ if(!alignmentDialog.open)alignmentDialog.showModal();
+ alignmentEditor=mountAssessmentAlignment({host:alignmentDialog.querySelector("[data-alignment-host]"),taskId:task.taskId,isCurrent:current,call:async(action,fields)=>{if(!current())throw Error("School context changed.");const result=(await curriculumApi({...fields,action,schoolId:lease.schoolId})).data;if(!current())throw Error("School context changed.");return result;}});
+}
 function deploymentClassRow(task){
   const lifecycle=task.lifecycle||"active";
   const row=document.createElement("article");row.className="tl-deploy-class";
@@ -507,6 +527,7 @@ function deploymentClassRow(task){
         "class-record.html?"+new URLSearchParams({
           offering:task.offeringId,assessment:task.taskId,source:"school"
         }).toString()));
+    extra.append(actionButton("Curriculum alignment",()=>openCurriculumAlignment(task),true));
     extra.append(actionButton("Deployment settings",()=>openDeploymentSettings(task),true));
   }
   if(task.submissionSource==="studio"&&Number(task.manualSessionEpoch||0)>0)
