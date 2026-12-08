@@ -66,6 +66,67 @@ function dayBounds(value,timeZone){
  return {start,end};
 }
 function journalTotals(rows){const totals={chargesMinor:0,paymentsMinor:0,creditsAllocatedMinor:0,creditAllocationCorrectionsMinor:0,creditMovementMinor:0,chargeCorrectionsMinor:0,paymentCorrectionsMinor:0,methods:{}};for(const row of rows){totals.creditMovementMinor+=row.creditDeltaMinor||0;if(row.type==="apply_credit")totals.creditsAllocatedMinor+=row.amountMinor;else if(row.originalType==="apply_credit")totals.creditAllocationCorrectionsMinor+=row.amountMinor;else if(row.type==="post_charge")totals.chargesMinor+=row.amountMinor;else if(row.type==="record_payment"){totals.paymentsMinor+=row.amountMinor;totals.methods[row.method]=(totals.methods[row.method]||0)+row.amountMinor;}else if(row.originalType==="post_charge")totals.chargeCorrectionsMinor+=row.amountMinor;else if(row.originalType==="record_payment")totals.paymentCorrectionsMinor+=row.amountMinor;else deny("data-loss","Journal reversal classification is inconsistent.");}return totals;}
+// Plans schedule an existing receivable; they never post a charge or collect money.
+function installmentTerms(total,{downPaymentMinor=0,downPaymentDate=null,installmentCount,firstDueDate}){
+ if(!Number.isSafeInteger(total)||total<=0||total>MAX_BALANCE||!Number.isSafeInteger(downPaymentMinor)||downPaymentMinor<0||downPaymentMinor>=total||!Number.isInteger(installmentCount)||installmentCount<1||installmentCount>24||total-downPaymentMinor<installmentCount)deny("invalid-argument","Choose positive installment amounts, up to 24 monthly installments, with an optional smaller down payment.");
+ const first=checkedDate(firstDueDate),rows=[];
+ if(downPaymentMinor){const dueDate=checkedDate(downPaymentDate);if(dueDate>=first)deny("invalid-argument","Down payment date must precede the first monthly installment.");rows.push({kind:"down_payment",dueDate,amountMinor:downPaymentMinor});}
+ else if(downPaymentDate)deny("invalid-argument","A down payment date requires a down payment amount.");
+ const [y,m,d]=first.split("-").map(Number),remaining=total-downPaymentMinor,base=Math.floor(remaining/installmentCount),extra=remaining%installmentCount;
+ for(let n=0;n<installmentCount;n++){const month=new Date(Date.UTC(y,m-1+n,1)),year=month.getUTCFullYear(),monthIndex=month.getUTCMonth(),day=Math.min(d,new Date(Date.UTC(year,monthIndex+1,0)).getUTCDate()),dueDate=checkedDate(new Date(Date.UTC(year,monthIndex,day)).toISOString().slice(0,10));rows.push({kind:"installment",dueDate,amountMinor:base+(n<extra?1:0)});}
+ return rows;
+}
+function installmentProgress(terms,applied,today){
+ checkedDate(today);if(!Number.isSafeInteger(applied)||applied<0)deny("data-loss","Plan payment progress is invalid.");
+ let left=applied,overdueMinor=0,remainingMinor=0;
+ const rows=terms.map(t=>{const paidMinor=Math.min(t.amountMinor,left);left-=paidMinor;const outstandingMinor=t.amountMinor-paidMinor;remainingMinor+=outstandingMinor;const status=!outstandingMinor?"paid":t.dueDate<today?"overdue":t.dueDate===today?"due_today":paidMinor?"partial":"upcoming";if(status==="overdue")overdueMinor+=outstandingMinor;return {...t,paidMinor,outstandingMinor,status};});
+ if(left)deny("data-loss","Plan payment exceeds its scheduled amount.");
+ return {rows,appliedMinor:applied,remainingMinor,overdueMinor,nextDue:rows.find(t=>t.outstandingMinor>0)||null};
+}
+function planPointer(doc,schoolId,accountId,personId,yearId){
+ if(!doc.exists)return {revision:0,activePlanId:null,pendingPlanId:null};
+ const p=doc.data();if(!scoped(doc,schoolId)||p.accountId!==accountId||p.personId!==personId||p.yearId!==yearId||!Number.isSafeInteger(p.revision)||p.revision<1||!(p.activePlanId===null||typeof p.activePlanId==="string")||!(p.pendingPlanId===null||typeof p.pendingPlanId==="string")||(p.activePlanId&&p.activePlanId===p.pendingPlanId))deny("data-loss","Payment plan pointer requires review.");
+ return {revision:p.revision,activePlanId:p.activePlanId?operation(p.activePlanId):null,pendingPlanId:p.pendingPlanId?operation(p.pendingPlanId):null};
+}
+function checkedPlan(doc,schoolId,accountId,personId,yearId,status){
+ if(!scoped(doc,schoolId))deny("data-loss","Payment plan is missing.");
+ const p=doc.data();if(p.accountId!==accountId||p.personId!==personId||p.yearId!==yearId||p.currency!==CURRENCY||p.status!==status||!Number.isSafeInteger(p.baselineRevision)||p.baselineRevision<1||!Number.isSafeInteger(p.baselineBalanceMinor)||p.baselineBalanceMinor<1||p.baselineBalanceMinor>MAX_BALANCE||!Array.isArray(p.terms)||p.terms.length<1||p.terms.length>25||!p.createdByUid||!p.createdByPersonId||typeof p.timezone!=="string"||!p.timezone||status==="active"&&(!p.approvedByUid||!p.approvedByPersonId||p.approvedByUid===p.createdByUid||p.approvedByPersonId===p.createdByPersonId))deny("data-loss","Payment plan scope or authorization requires review.");
+ const canonical=installmentTerms(p.baselineBalanceMinor,p.schedule);if(JSON.stringify(canonical.map(t=>[t.kind,t.dueDate,t.amountMinor]))!==JSON.stringify(p.terms.map(t=>[t.kind,t.dueDate,t.amountMinor])))deny("data-loss","Payment plan terms are inconsistent.");
+ return {...p,planId:doc.id,terms:canonical};
+}
+async function planContext(tx,db,schoolId,accountId,personId,yearId){
+ const root="schools/"+schoolId+"/",accountRef=db.doc(root+"finance_student_accounts/"+accountId),pointerRef=accountRef.collection("payment_plan_control").doc("current"),pointer=planPointer(await tx.get(pointerRef),schoolId,accountId,personId,yearId);
+ const refFor=planId=>db.doc(root+"finance_payment_plans/"+operation(planId));
+ const [active,pending]=await Promise.all([pointer.activePlanId?tx.get(refFor(pointer.activePlanId)):null,pointer.pendingPlanId?tx.get(refFor(pointer.pendingPlanId)):null]);
+ return {pointer,pointerRef,refFor,active:active?checkedPlan(active,schoolId,accountId,personId,yearId,"active"):null,pending:pending?checkedPlan(pending,schoolId,accountId,personId,yearId,"draft"):null};
+}
+function planView(p){return {planId:p.planId,baselineRevision:p.baselineRevision,scheduledMinor:p.baselineBalanceMinor,timezone:p.timezone,terms:p.terms};}
+async function activePlanProgress(tx,accountRef,schoolId,accountId,personId,yearId,p,state){
+ const base=planView(p),today=localDate(p.timezone);
+ if(p.baselineRevision>state.revision)deny("data-loss","Plan baseline exceeds account revision.");
+ const count=state.revision-p.baselineRevision;
+ if(count>500)return {...base,status:"review_required",reviewReason:"history_limit",today};
+ const snap=await tx.get(accountRef.collection("entries").where("sequence",">=",p.baselineRevision).orderBy("sequence").limit(502));
+ if(snap.size!==count+1)deny("data-loss","Payment plan ledger evidence is incomplete.");
+ let balance=p.baselineBalanceMinor,credit=null,changed=false;
+ for(let i=0;i<snap.docs.length;i++){
+  const e=verifyEntry(snap.docs[i],schoolId,accountId,personId,yearId);
+  if(e.sequence!==p.baselineRevision+i)deny("data-loss","Payment plan ledger sequence is inconsistent.");
+  if(i===0){if(e.balanceMinor!==balance)deny("data-loss","Payment plan baseline differs from ledger.");credit=e.creditMinor;continue;}
+  if(e.balanceMinor-e.deltaMinor!==balance||e.creditMinor-e.creditDeltaMinor!==credit)deny("data-loss","Payment plan ledger movement is inconsistent.");
+  balance=e.balanceMinor;credit=e.creditMinor;
+  if(e.type==="post_charge")changed=true;
+  else if(e.type==="reverse_entry"){const orig=await tx.get(accountRef.collection("entries").doc(operation(e.reversesEntryId)));if(!orig.exists)deny("data-loss","Payment plan correction source is missing.");const o=verifyEntry(orig,schoolId,accountId,personId,yearId);if(o.deltaMinor!==-e.deltaMinor||o.creditDeltaMinor!==-e.creditDeltaMinor||o.amountMinor!==e.amountMinor)deny("data-loss","Payment plan correction evidence is inconsistent.");if(o.type==="post_charge")changed=true;}
+ }
+ if(balance!==state.balanceMinor||credit!==state.creditMinor)deny("data-loss","Payment plan ledger head differs from account.");
+ if(changed||balance>p.baselineBalanceMinor)return {...base,status:"review_required",reviewReason:changed?"charges_changed":"prior_payment_corrected",today};
+ const progress=installmentProgress(p.terms,p.baselineBalanceMinor-balance,today);
+ return {...base,...progress,status:balance===0?"settled":"active",today};
+}
+async function paymentPlanSummary(tx,db,schoolId,accountRef,accountId,personId,yearId,state,staff){
+ const ctx=await planContext(tx,db,schoolId,accountId,personId,yearId),active=ctx.active?await activePlanProgress(tx,accountRef,schoolId,accountId,personId,yearId,ctx.active,state):null;
+ return staff?{revision:ctx.pointer.revision,active,pending:ctx.pending?{...planView(ctx.pending),createdByPersonId:ctx.pending.createdByPersonId,createdByUid:ctx.pending.createdByUid,stale:ctx.pending.baselineRevision!==state.revision||ctx.pending.baselineBalanceMinor!==state.balanceMinor}:null}:active;
+}
 async function readStatement({tx,db,schoolId,personId,yearId,input,includeCreditSources=false}){
  const root="schools/"+schoolId+"/",accountId=key(personId,yearId),accountRef=db.doc(root+"finance_student_accounts/"+accountId),personRef=db.doc(root+"people/"+personId),yearRef=db.doc(root+"academic_years/"+yearId);
    const [person,year,account]=await Promise.all([tx.get(personRef),tx.get(yearRef),tx.get(accountRef)]);
@@ -78,7 +139,8 @@ async function readStatement({tx,db,schoolId,personId,yearId,input,includeCredit
    const start=input.beforeSequence!==undefined?input.beforeSequence-1:state.revision;
    if(entries.length!==Math.min(start,50)||entries.some((entry,i)=>entry.sequence!==start-i||(i>0&&(entries[i-1].balanceMinor-entries[i-1].deltaMinor!==entry.balanceMinor||entries[i-1].creditMinor-entries[i-1].creditDeltaMinor!==entry.creditMinor))||(entry.sequence===1&&(entry.balanceMinor!==entry.deltaMinor||entry.creditMinor!==entry.creditDeltaMinor)))||(!input.beforeSequence&&state.revision>0&&(entries[0]?.balanceMinor!==state.balanceMinor||entries[0]?.creditMinor!==state.creditMinor)))deny("data-loss","Ledger statement and balance are inconsistent.");
    const creditSources=includeCreditSources||state.creditMinor>0?await availableCredits(tx,accountRef,schoolId,accountId,personId,yearId,state):undefined;
-   return {schoolId,personId,yearId,student,academicYear,currency:CURRENCY,...state,entries,...(includeCreditSources?{creditSources}:{}),nextBefore:snapshot.size>50?entries[entries.length-1].sequence:null};
+   const paymentPlan=await paymentPlanSummary(tx,db,schoolId,accountRef,accountId,personId,yearId,state,includeCreditSources);
+   return {schoolId,personId,yearId,student,academicYear,currency:CURRENCY,...state,entries,paymentPlan,...(includeCreditSources?{creditSources}:{}),nextBefore:snapshot.size>50?entries[entries.length-1].sequence:null};
 
 }
 function portalPolicy(doc,schoolId){
@@ -113,7 +175,7 @@ function createStudentFinanceService({db}){
    }
    const yearId=id(input.yearId,"Academic year");if(!years.has(yearId))deny("not-found","No registration or financial account in that academic year.");
    const statement=await readStatement({tx,db,schoolId,personId,yearId,input});
-   return {schoolId,yearId,academicYear:statement.academicYear,currency:CURRENCY,balanceMinor:statement.balanceMinor,creditMinor:statement.creditMinor,revision:statement.revision,entries:statement.entries.map(studentEntry),nextBefore:statement.nextBefore,enabled:true};
+   return {schoolId,yearId,academicYear:statement.academicYear,currency:CURRENCY,balanceMinor:statement.balanceMinor,creditMinor:statement.creditMinor,paymentPlan:statement.paymentPlan,revision:statement.revision,entries:statement.entries.map(studentEntry),nextBefore:statement.nextBefore,enabled:true};
   });
  };
 }
@@ -124,7 +186,7 @@ function createSchoolFinanceService({db}){
   const schoolId=ctx.schoolId,root="schools/"+schoolId+"/",ref=path=>db.doc(root+path),col=path=>db.collection(root+path);
   const schoolRef=db.doc("platform_schools/"+schoolId),memberRef=ref("memberships/"+ctx.uid),platformRef=db.doc("platform_admins/"+ctx.uid);
   async function requireAuthority(read){const [school,member,platform]=await Promise.all([read(schoolRef),read(memberRef),read(platformRef)]);authority(school,member,schoolId);if(platform.exists&&platform.data().status==="active"&&platform.data().role==="platform_admin")deny("permission-denied","Platform authority cannot operate school finance.");return member.data();}
-  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",apply_credit:"billing",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_student_statement_policy:"manage",set_finance_responsibilities:"manage",current_cashier_session:"cashier",open_cashier_session:"cashier",close_cashier_session:"cashier",list_cashier_closings:"journal",review_cashier_closing:"reconcile",list_fee_schedules:"account",list_billing_targets:"account",create_fee_schedule:"billing",approve_fee_schedule:"approve",preview_bulk_billing:"billing",post_bulk_billing:"billing"};
+  const actionPermission={find_student:"account",statement:"account",list_fees:"account",create_fee:"billing",post_charge:"billing",apply_credit:"billing",create_payment_plan:"billing",approve_payment_plan:"approve",reject_payment_plan:"approve",list_payment_plan_requests:"queue",record_payment:"cashier",request_reversal:"request",approve_reversal:"approve",reject_reversal:"approve",list_reversal_requests:"queue",daily_journal:"journal",find_finance_staff:"manage",set_student_statement_policy:"manage",set_finance_responsibilities:"manage",current_cashier_session:"cashier",open_cashier_session:"cashier",close_cashier_session:"cashier",list_cashier_closings:"journal",review_cashier_closing:"reconcile",list_fee_schedules:"account",list_billing_targets:"account",create_fee_schedule:"billing",approve_fee_schedule:"approve",preview_bulk_billing:"billing",post_bulk_billing:"billing"};
   const atomic=fn=>db.runTransaction(async tx=>{const member=await requireAuthority(r=>tx.get(r));const capability=actionPermission[input.action];if(capability&&!permissions(member)[capability])deny("permission-denied","This financial responsibility is not assigned to your membership.");if(!member.roles.includes("school_admin"))await operator(tx,member);return fn(tx,member);});
   async function operator(tx,member){const personId=member.personId;if(typeof personId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(personId))deny("permission-denied","Financial mutations require a verified staff person linked to this membership.");const person=await tx.get(ref("people/"+personId));if(!scoped(person,schoolId)||person.data().kind!=="staff"||person.data().status!=="active"||person.data().authUid!==ctx.uid||person.data().mergedIntoPersonId)deny("permission-denied","The linked financial operator identity requires review.");return personId;}
   function independent(a,personId){return Boolean(personId&&a.requestedByPersonId&&a.originalActorPersonId&&ctx.uid!==a.requestedByUid&&ctx.uid!==a.originalActorUid&&personId!==a.requestedByPersonId&&personId!==a.originalActorPersonId);}
@@ -387,8 +449,49 @@ function createSchoolFinanceService({db}){
     tx.create(feeRef,{schoolId,yearId,code,name,amountMinor,currency:CURRENCY,createdByUid:ctx.uid,createdByPersonId:actorPersonId,createdAt:FieldValue.serverTimestamp()});return {schoolId,yearId,feeId,replayed:false};
    });
   }
+  if(input.action==="list_payment_plan_requests")return atomic(async(tx,member)=>{
+   let q=col("finance_payment_plans").where("status","==","draft").orderBy(FieldPath.documentId());if(input.cursor!==undefined)q=q.startAfter(operation(input.cursor));
+   const snap=await tx.get(q.limit(51)),rows=[];
+   for(const d of snap.docs.slice(0,50)){const p=d.data(),personId=id(p.personId,"Student"),yearId=id(p.yearId,"Academic year"),accountId=key(personId,yearId),plan=checkedPlan(d,schoolId,accountId,personId,yearId,"draft"),pc=await planContext(tx,db,schoolId,accountId,personId,yearId);if(pc.pointer.pendingPlanId!==d.id)deny("data-loss","Pending plan pointer does not match review queue.");const person=checkedPerson(await tx.get(ref("people/"+personId)));rows.push({planId:d.id,personId,yearId,studentName:person.name,studentNumber:person.studentNumber,scheduledMinor:plan.baselineBalanceMinor});}
+   return {schoolId,rows,nextCursor:snap.size>50?rows.at(-1).planId:null};
+  });
   const personId=id(input.personId,"Student ID"),accountId=key(personId,yearId),accountRef=ref("finance_student_accounts/"+accountId),personRef=ref("people/"+personId),yearRef=ref("academic_years/"+yearId);
   if(input.action==="statement")return atomic(tx=>readStatement({tx,db,schoolId,personId,yearId,input,includeCreditSources:true}));
+  if(["create_payment_plan","approve_payment_plan","reject_payment_plan"].includes(input.action)){
+   const creating=input.action==="create_payment_plan",approving=input.action==="approve_payment_plan",planId=operation(creating?input.requestId:input.planId);
+   if(!Number.isSafeInteger(input.expectedPlanRevision)||input.expectedPlanRevision<0)deny("invalid-argument","Reload the payment plan before changing it.");
+   if((creating||approving)&&(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1))deny("invalid-argument","Reload the account before reviewing the plan.");
+   const reason=creating?str(input.reason,"Plan authorization reason",300):approving?null:str(input.reason,"Rejection reason",300);
+   return atomic(async(tx,member)=>{
+    const actor=await operator(tx,member),[person,year,account,pc]=await Promise.all([tx.get(personRef),tx.get(yearRef),tx.get(accountRef),planContext(tx,db,schoolId,accountId,personId,yearId)]);checkedPerson(person,true);checkedYear(year);const state=accountState(account,schoolId,personId,yearId);
+    const planRef=pc.refFor(planId),existing=await tx.get(planRef),p=existing.exists?existing.data():null;
+    if(p&&(!scoped(existing,schoolId)||p.accountId!==accountId||p.personId!==personId||p.yearId!==yearId))deny("not-found","Payment plan not found in this account.");
+    const schedule=creating?{downPaymentMinor:input.downPaymentMinor??0,downPaymentDate:input.downPaymentDate||null,installmentCount:input.installmentCount,firstDueDate:input.firstDueDate}:null;
+    const fingerprint=creating?key("payment_plan",ctx.uid,actor,personId,yearId,input.expectedRevision,input.expectedPlanRevision,schedule,reason):null;
+    if(creating&&p){if(p.fingerprint!==fingerprint)deny("already-exists","Plan request already used for different details.");return {schoolId,personId,yearId,planId,status:p.status,replayed:true};}
+    if(!creating&&p&&p.status===(approving?"active":"rejected")&&p.reviewedByUid===ctx.uid&&p.reviewedByPersonId===actor&&p.reviewedPlanRevision===input.expectedPlanRevision&&(!approving?p.rejectionReason===reason:true))return {schoolId,personId,yearId,planId,status:p.status,replayed:true};
+    if(pc.pointer.revision!==input.expectedPlanRevision)deny("failed-precondition","Payment plan changed. Reload before saving.");
+    if(creating||approving){if(state.revision!==input.expectedRevision||!state.balanceMinor||!account.exists)deny("failed-precondition","Account balance changed or is settled. Review a fresh statement.");const latest=await tx.get(accountRef.collection("entries").orderBy("sequence","desc").limit(1));const last=latest.docs[0];if(!last)deny("data-loss","Payment plan ledger baseline is missing.");const e=verifyEntry(last,schoolId,accountId,personId,yearId);if(e.sequence!==state.revision||e.balanceMinor!==state.balanceMinor||e.creditMinor!==state.creditMinor)deny("data-loss","Payment plan ledger baseline is inconsistent.");}
+    const now=FieldValue.serverTimestamp(),revision=pc.pointer.revision+1;
+    if(creating){
+     if(pc.pending)deny("failed-precondition","Resolve the existing pending installment plan first.");
+     const timezone=await schoolTimezone(tx);if(!timezone)deny("failed-precondition","Set the official school timezone before scheduling payments.");
+     const terms=installmentTerms(state.balanceMinor,schedule);if(terms[0].dueDate<localDate(timezone))deny("invalid-argument","First due date cannot be in the past.");
+     tx.create(planRef,{schoolId,accountId,personId,yearId,currency:CURRENCY,status:"draft",schedule,terms,baselineRevision:state.revision,baselineBalanceMinor:state.balanceMinor,timezone,fingerprint,createdByUid:ctx.uid,createdByPersonId:actor,reason,createdAt:now,replacesPlanId:pc.pointer.activePlanId});
+     tx.set(pc.pointerRef,{schoolId,accountId,personId,yearId,revision,activePlanId:pc.pointer.activePlanId,pendingPlanId:planId,updatedAt:now});
+     return {schoolId,personId,yearId,planId,status:"draft",replayed:false};
+    }
+    if(pc.pointer.pendingPlanId!==planId||!pc.pending)deny("failed-precondition","This draft is no longer pending.");
+    const draft=pc.pending;if(draft.createdByUid===ctx.uid||draft.createdByPersonId===actor)deny("permission-denied","An independent authorized approver must decide the payment plan.");
+    if(approving&&(draft.baselineRevision!==state.revision||draft.baselineBalanceMinor!==state.balanceMinor))deny("failed-precondition","The account changed after drafting. Reject the stale draft and create a new plan.");
+    if(approving&&draft.replacesPlanId!==pc.pointer.activePlanId)deny("data-loss","Replacement plan pointer changed.");
+    if(approving&&pc.active)tx.update(pc.refFor(pc.active.planId),{status:"superseded",supersededByPlanId:planId,supersededAt:now});
+    tx.update(planRef,{status:approving?"active":"rejected",reviewedByUid:ctx.uid,reviewedByPersonId:actor,reviewedPlanRevision:input.expectedPlanRevision,reviewedAt:now,...(approving?{approvedByUid:ctx.uid,approvedByPersonId:actor,approvedAt:now}:{rejectionReason:reason})});
+    tx.set(pc.pointerRef,{schoolId,accountId,personId,yearId,revision,activePlanId:approving?planId:pc.pointer.activePlanId,pendingPlanId:null,updatedAt:now});
+    return {schoolId,personId,yearId,planId,status:approving?"active":"rejected",replayed:false};
+   });
+  }
+
   if(input.action==="request_reversal"){
    const approvalId=operation(input.requestId),originalId=operation(input.entryId),reason=str(input.reason,"Reversal reason",300);
    const expectedRevision=input.expectedRevision;if(!Number.isSafeInteger(expectedRevision)||expectedRevision<1)deny("invalid-argument","Reload the statement before requesting a reversal.");
@@ -456,7 +559,7 @@ function createSchoolFinanceService({db}){
     if(!account.exists)deny("failed-precondition","There is no posted student receivable.");
     cashierSession=await currentSession(tx,actorPersonId);if(!cashierSession.view||cashierSession.view.sessionId!==args.cashierSessionId)deny("failed-precondition","Open or refresh your current cashier session before recording a payment.");
     if(cashierSession.view.paymentCount>=MAX_SESSION_PAYMENTS)deny("resource-exhausted","Close this cashier session before recording more payments.");
-    const split=paymentSplit(state.balanceMinor,args.amountMinor,args.allowExcess===true);delta=-split.appliedMinor;creditDelta=split.unappliedMinor;gross=args.amountMinor;description="Verified payment recorded";extra={method:args.method,reference:args.reference,cashierSessionId:cashierSession.view.sessionId};
+    const split=paymentSplit(state.balanceMinor,args.amountMinor,args.allowExcess===true);delta=split.appliedMinor?-split.appliedMinor:0;creditDelta=split.unappliedMinor;gross=args.amountMinor;description="Verified payment recorded";extra={method:args.method,reference:args.reference,cashierSessionId:cashierSession.view.sessionId};
     if(creditDelta){if(sources.length>=100)deny("resource-exhausted","Too many open credit sources. Allocate existing credits first.");const lotRef=accountRef.collection("credit_lots").doc(requestId);if((await tx.get(lotRef)).exists)deny("data-loss","Payment credit source already exists.");lotWrite={ref:lotRef,create:true,value:{schoolId,accountId,personId,yearId,sourcePaymentId:requestId,originalMinor:creditDelta,remainingMinor:creditDelta,status:"available"}};}
     // Reference is unique per school, even across accounts or payment methods.
     claimRef=ref("finance_payment_references/"+key(args.reference.normalize("NFKC").toUpperCase().replace(/\s+/g,"")));
@@ -474,7 +577,7 @@ function createSchoolFinanceService({db}){
     if(!original.exists||!pending.exists||pending.data().schoolId!==schoolId||pending.data().accountId!==accountId||pending.data().entryId!==originalId||pending.data().approvalId!==args.approvalId)deny("data-loss","Reversal request evidence is inconsistent.");
     const e=verifyEntry(original,schoolId,accountId,personId,yearId);
     if(!account.exists||!["post_charge","record_payment","apply_credit"].includes(e.type)||e.actorUid!==a.originalActorUid||e.actorPersonId!==a.originalActorPersonId||e.sequence!==a.originalSequence||e.amountMinor!==a.amountMinor||e.type!==a.originalType)deny("data-loss","Original transaction no longer matches the request.");
-    delta=-e.deltaMinor;creditDelta=-e.creditDeltaMinor;gross=e.amountMinor;
+    delta=e.deltaMinor?-e.deltaMinor:0;creditDelta=e.creditDeltaMinor?-e.creditDeltaMinor:0;gross=e.amountMinor;
     if(e.type==="record_payment"&&e.creditDeltaMinor>0){const lot=await creditLot(tx,accountRef,schoolId,accountId,personId,yearId,originalId);if(lot.status!=="available"||lot.remainingMinor!==lot.originalMinor)deny("failed-precondition","Reverse dependent credit allocations before correcting this payment.");lotWrite={ref:lot.ref,value:{remainingMinor:0,status:"reversed"}};}
     if(e.type==="apply_credit"){const lot=await creditLot(tx,accountRef,schoolId,accountId,personId,yearId,e.sourcePaymentId);const remainingMinor=lot.remainingMinor+e.amountMinor;if(lot.status==="reversed"||remainingMinor>lot.originalMinor||lot.status==="allocated"&&sources.length>=100)deny("failed-precondition","Receipt credit restoration requires review.");lotWrite={ref:lot.ref,value:{remainingMinor,status:"available"}};}
     description="Reversal: "+str(a.reason,"Reversal reason",300);extra={...(e.type==="apply_credit"?{sourcePaymentId:e.sourcePaymentId}:{}),reversesEntryId:originalId,approvalId:args.approvalId,requestedByUid:a.requestedByUid,requestedByPersonId:a.requestedByPersonId};claimRef=accountRef.collection("claims").doc(key("reversal",originalId));
@@ -495,4 +598,4 @@ function createSchoolFinanceService({db}){
   });
  };
 }
-module.exports={createSchoolFinanceService,createStudentFinanceService,studentEntry,paymentSplit,amount,nextBalance,accountState,authority,operation,dayBounds,journalTotals,permissions};
+module.exports={createSchoolFinanceService,createStudentFinanceService,studentEntry,paymentSplit,installmentTerms,installmentProgress,amount,nextBalance,accountState,authority,operation,dayBounds,journalTotals,permissions};
