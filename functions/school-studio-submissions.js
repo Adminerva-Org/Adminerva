@@ -35,7 +35,7 @@ function createSchoolStudioSubmissionService({db}){
      task.data().submissionSource!=="studio"||task.data().status!=="deployed")
    deny("not-found","This school's Studio assessment is unavailable.");
   const offeringId=task.data().offeringId;
-  if(["submit","my_status","my_snapshot","my_receipt"].includes(input.action)){
+  if(["submit","submit_closed_exam","my_status","my_snapshot","my_receipt"].includes(input.action)){
    if(!ctx.roles.includes("student"))deny("permission-denied","Student permission is required.");
    if(task.data().published!==true)
     deny("not-found","This Studio assessment is not published to students.");
@@ -89,6 +89,50 @@ function createSchoolStudioSubmissionService({db}){
     return submission?.status==="submitted"&&!hasGrade&&
       assessment.manualOpenRequired!==true;
    }
+   // The only permitted closed-session handoff source is an immutable final receipt.
+   function closedExamEpoch(data){
+    const epoch=Number(data.manualSessionEpoch||0);
+    return data.manualOpenRequired===true&&data.manualAccessState==="closed"&&
+      Number.isSafeInteger(epoch)&&epoch>0&&Number(data.manualClosedSessionEpoch)===epoch?epoch:0;
+   }
+   async function closingCheckpoint(data,personData,read=ref=>ref.get()){
+    const epoch=closedExamEpoch(data);
+    if(!epoch)return null;
+    const uids=studentAccountUids(personData,ctx.uid);
+    const docs=await Promise.all(uids.map(uid=>read(db.doc(prefix+"studio_exam_close_receipts/"+taskId+
+      "/sessions/"+epoch+"/studio_exam_final_checkpoints/"+uid))));
+    const found=docs.map((snap,index)=>({snap,uid:uids[index]})).filter(item=>item.snap.exists);
+    if(found.length!==1)return null;
+    const {snap,uid}=found[0],row=snap.data(),binding=row?.artifacts?.assessment;
+    if(!row||row.schoolId!==ctx.schoolId||row.taskId!==taskId||row.personId!==personId||
+       row.studentUid!==uid||!studentRecordUidAllowed(personData,ctx.uid,row.studentUid)||row.closingEpoch!==epoch||
+       !Number.isSafeInteger(row.projectRevision)||row.projectRevision<1||
+       typeof row.projectId!=="string"||binding?.provisionedBy!=="assessment-launch"||
+       binding.assessmentOrigin==="legacy"||(binding.taskId||binding.assessmentId)!==taskId||
+       binding.offeringId!==offeringId||Number(binding.sessionEpoch)!==epoch||
+       !(row.savedAt?.toMillis?.()>0)||!Array.isArray(row.files)||!row.files.some(file=>typeof file.content==="string"&&file.content.trim())||
+       row.contentDigest!==digestProject(row.files,row.artifacts||{})||
+       row.sourceDigest!==digestSource(row.files,row.language))return null;
+    return row;
+   }
+   async function closedVariant(assessment,personData,checkpoint,attempt,submissionId,read=ref=>ref.get()){
+    const ids=[...new Set([submissionId,...studentAccountUids(personData,ctx.uid).map(uid=>hash(ctx.schoolId,taskId,uid))])];
+    const refs=ids.map(id=>db.doc(prefix+"studio_variant_assignments/"+id+"/attempts/"+attempt));
+    const docs=await Promise.all(refs.map(ref=>read(ref)));
+    const found=docs.filter(doc=>doc.exists);
+    if(!found.length)return null;
+    const row=found[0].data();
+    const valid=data=>data.schoolId===ctx.schoolId&&data.taskId===taskId&&data.offeringId===offeringId&&
+      data.personId===personId&&studentRecordUidAllowed(personData,ctx.uid,data.studentUid)&&data.attempt===attempt&&
+      /^[a-f0-9]{24}$/.test(data.variantId)&&data.poolFingerprint===assessment.personalizedTask.poolFingerprint&&
+      Array.isArray(assessment.personalizedTask.variantIds)&&assessment.personalizedTask.variantIds.includes(data.variantId)&&
+      typeof data.prompt==="string"&&data.prompt.trim().length>=20&&data.createdAt?.toMillis?.()>0&&
+      data.createdAt.toMillis()<=checkpoint.savedAt.toMillis();
+    if(!found.every(doc=>{const data=doc.data();return valid(data)&&data.variantId===row.variantId&&
+      data.prompt===row.prompt&&(data.evaluationNotes||"")===(row.evaluationNotes||"")&&
+      data.createdAt.toMillis()===row.createdAt.toMillis();}))return null;
+    return {data:row,alias:docs[0].exists?null:{ref:refs[0],data:{...row}}};
+   }
    if(input.action==="my_status"){
     const [person,enrollment]=await Promise.all([personRef.get(),enrollmentRef.get()]);
     if(!person.exists||person.data().schoolId!==ctx.schoolId||
@@ -97,9 +141,21 @@ function createSchoolStudioSubmissionService({db}){
       enrollment.data().personId!==personId||enrollment.data().offeringId!==offeringId)
      deny("permission-denied","You do not have a verified enrollment in this course.");
     const located=await resolveStudentSubmission(person.data()),submission=located.doc;
-    const canResubmit=submission.exists&&ungradedResubmissionAllowed(task.data(),submission.data(),
-      await hasSavedGrade(person.data()));
-    return {taskId,submitted:submission.exists,canResubmit,
+    const exam=task.data(),epoch=closedExamEpoch(exam),head=submission.exists?submission.data():null;
+    const savedGrade=(submission.exists||epoch)?await hasSavedGrade(person.data()):false;
+    const canResubmit=submission.exists&&ungradedResubmissionAllowed(exam,head,savedGrade);
+    const checkpoint=epoch&&person.data().status==="active"&&enrollment.data().status==="active"?
+      await closingCheckpoint(exam,person.data()):null;
+    const revisionOpen=head?.status==="reopened";
+    const deadline=revisionOpen?(head.revisionDueAt?.toMillis?.()||0):0;
+    const attempt=revisionOpen?Number(head.currentVersion)+1:1;
+    const variantReady=!checkpoint||exam.personalizedTask?.enabled!==true||Boolean(await closedVariant(exam,person.data(),checkpoint,attempt,located.submissionId));
+    const canSubmitClosedExam=Boolean(checkpoint&&variantReady&&attempt<=30&&(exam.lifecycle||"active")==="active"&&
+      (!head&&!savedGrade||revisionOpen&&checkpoint.savedAt?.toMillis?.()>=(head.updatedAt?.toMillis?.()||Infinity))&&
+      (exam.allowLateSubmissions===true||Date.now()<=Math.max(exam.dueAt.toMillis(),deadline)));
+    return {taskId,submitted:submission.exists,canResubmit,canSubmitClosedExam,
+      closedExamCheckpoint:checkpoint?{sessionEpoch:epoch,projectRevision:checkpoint.projectRevision,
+        savedAt:checkpoint.savedAt?.toMillis?.()||null}:null,
       status:submission.exists?submission.data().status:"not_submitted",
       version:submission.exists?submission.data().currentVersion:0,
       variantId:submission.exists?submission.data().variantId||"":"" ,
@@ -176,9 +232,13 @@ function createSchoolStudioSubmissionService({db}){
       language:data.sourceLanguage,files:data.files,artifacts:data.artifacts||{},
       contentDigest:data.contentDigest,submittedAt:data.submittedAt?.toMillis?.()||null};
    }
-   const projectId=checkId(input.projectId,"Studio project",128);
-   const revision=input.projectRevision;
-   if(!Number.isInteger(revision)||revision<1)
+   const closedHandoff=input.action==="submit_closed_exam";
+   const requestedEpoch=Number(input.sessionEpoch);
+   if(closedHandoff&&(!Number.isSafeInteger(requestedEpoch)||requestedEpoch<1))
+    deny("invalid-argument","Choose the confirmed closed examination session.");
+   let projectId=closedHandoff?null:checkId(input.projectId,"Studio project",128);
+   let revision=closedHandoff?null:input.projectRevision;
+   if(!closedHandoff&&(!Number.isInteger(revision)||revision<1))
     deny("invalid-argument","Save the current project revision before submitting.");
    const expectedVersion=input.expectedVersion;
    if(expectedVersion!==undefined&&(!Number.isInteger(expectedVersion)||expectedVersion<0||expectedVersion>30))
@@ -194,9 +254,9 @@ function createSchoolStudioSubmissionService({db}){
       {submissionId:currentSubmissionId,ref:currentSubmissionRef,doc:await tx.get(currentSubmissionRef)},
       submissionId=locatedSubmission.submissionId,submissionRef=locatedSubmission.ref,
       submission=locatedSubmission.doc,
-      locatedProject=person.exists?
-        await resolveStudentProject(person.data(),projectId,ref=>tx.get(ref)):null,
-      projectRef=locatedProject?.ref,project=locatedProject?.doc;
+      locatedProject=person.exists&&!closedHandoff?
+        await resolveStudentProject(person.data(),projectId,ref=>tx.get(ref)):null;
+    let project=locatedProject?.doc;
     if(activeMember.personId!==personId||!person.exists||person.data().authUid!==ctx.uid||
        person.data().schoolId!==ctx.schoolId||person.data().status!=="active"||
        person.data().kind!=="student"||!enrollment.exists||
@@ -212,8 +272,21 @@ function createSchoolStudioSubmissionService({db}){
       revisionOpen=submission.exists&&submission.data().status==="reopened";
     if(["archived","cancelled"].includes(lifecycle))
      deny("failed-precondition","This assessment is no longer accepting student submissions.");
-    if(assessment.manualOpenRequired===true&&assessment.manualAccessState!=="open")
-    deny("failed-precondition","Your teacher has not opened this Studio exam session, or has already closed it.");
+    if(closedHandoff){
+     if(closedExamEpoch(assessment)!==requestedEpoch||lifecycle!=="active")
+      deny("failed-precondition","The closed examination session changed. Refresh My Assessments.");
+     const checkpoint=await closingCheckpoint(assessment,person.data(),ref=>tx.get(ref));
+     if(!checkpoint)deny("failed-precondition","No verified final cloud checkpoint exists for this session. Contact your teacher.");
+     if(revisionOpen&&!(checkpoint.savedAt?.toMillis?.()>=(submission.data().updatedAt?.toMillis?.()||Infinity)))
+      deny("failed-precondition","This checkpoint predates the teacher's revision request. A new exam session is required.");
+     projectId=checkId(checkpoint.projectId,"Studio project",128);
+     revision=checkpoint.projectRevision;
+     project={exists:true,data:()=>({...checkpoint,ownerUid:checkpoint.studentUid,
+       revision:checkpoint.projectRevision,status:"active"})};
+     if(!submission.exists&&await hasSavedGrade(person.data(),ref=>tx.get(ref)))
+      deny("failed-precondition","A grade already exists. Ask your teacher to review the saved checkpoint.");
+    }else if(assessment.manualOpenRequired===true&&assessment.manualAccessState!=="open")
+     deny("failed-precondition","Your teacher has not opened this Studio exam session, or has already closed it.");
    if(lifecycle==="closed"&&!revisionOpen)
      deny("failed-precondition","This assessment is closed to new submissions.");
     const now=Date.now();
@@ -254,7 +327,7 @@ function createSchoolStudioSubmissionService({db}){
         prior.taskId!==taskId||prior.offeringId!==offeringId)
       deny("permission-denied","The stored submission belongs to a different student identity.");
      if(prior.status==="submitted"&&prior.projectId===projectId&&
-       prior.projectRevision===revision){
+       prior.projectRevision===revision&&(!closedHandoff||prior.contentDigest===project.data().contentDigest)){
       receipt={submissionId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
      }
      if(expectedVersion!==undefined&&prior.currentVersion!==expectedVersion)
@@ -275,12 +348,19 @@ function createSchoolStudioSubmissionService({db}){
       const assignedAttempt=reuse?prior.currentVersion:version;
       // A browser may still hold the same previously issued variant after an ungraded resubmission.
       // The current authoritative assignment and head must agree; a teacher reopen requires the new attempt.
-      if(!/^[a-f0-9]{24}$/.test(variantId)||!Number.isSafeInteger(variantAttempt)||variantAttempt<1||
-         (reuse?(variantAttempt>assignedAttempt||prior.variantId!==variantId):variantAttempt!==version))
+      if(!closedHandoff&&(!/^[a-f0-9]{24}$/.test(variantId)||!Number.isSafeInteger(variantAttempt)||variantAttempt<1||
+         (reuse?(variantAttempt>assignedAttempt||prior.variantId!==variantId):variantAttempt!==version)))
         deny("failed-precondition","Open this personalized task from My Assignments before submitting.");
-      const assignmentRef=db.doc(prefix+"studio_variant_assignments/"+submissionId+"/attempts/"+assignedAttempt),
-        assigned=await tx.get(assignmentRef),data=assigned.exists?assigned.data():null;
-      if(!assigned.exists||data.schoolId!==ctx.schoolId||data.taskId!==taskId||
+      const assignmentRef=db.doc(prefix+"studio_variant_assignments/"+submissionId+"/attempts/"+assignedAttempt);
+      const recovered=closedHandoff?await closedVariant(assessment,person.data(),project.data(),assignedAttempt,submissionId,ref=>tx.get(ref)):null;
+      const assigned=closedHandoff?{exists:Boolean(recovered),data:()=>recovered?.data}:await tx.get(assignmentRef);
+      const data=assigned.exists?assigned.data():null;
+      if(closedHandoff){
+       if(!recovered)deny("failed-precondition","No matching personalized task was assigned before this checkpoint.");
+       variantId=String(data.variantId||"");
+       variantAlias=recovered.alias;
+      }
+      if(!assigned.exists||!/^[a-f0-9]{24}$/.test(variantId)||data.schoolId!==ctx.schoolId||data.taskId!==taskId||
          !studentRecordUidAllowed(person.data(),ctx.uid,data.studentUid)||
          data.personId!==personId||data.attempt!==assignedAttempt||
          data.variantId!==variantId||
@@ -304,7 +384,9 @@ function createSchoolStudioSubmissionService({db}){
     if(variantAlias)tx.create(variantAlias.ref,variantAlias.data);
     tx.create(versionRef,{schoolId:ctx.schoolId,taskId,offeringId,studentUid:ctx.uid,personId,
       projectId,projectRevision:revision,files,artifacts,contentDigest:frozenDigest,sourceDigest,
-      sourceLanguage:project.data().language,variantId,variantPrompt,variantEvaluationNotes,submittedAt:when,version});
+      sourceLanguage:project.data().language,variantId,variantPrompt,variantEvaluationNotes,submittedAt:when,version,
+      ...(closedHandoff?{submissionBasis:"exam_final_checkpoint",examSessionEpoch:requestedEpoch,
+        examCheckpointSavedAt:project.data().savedAt}: {})});
     if(submission.exists){
      const prior=submission.data(),previousStudentUids=[...new Set([
        ...(Array.isArray(prior.previousStudentUids)?prior.previousStudentUids:[]),
@@ -320,7 +402,8 @@ function createSchoolStudioSubmissionService({db}){
        status:"submitted",currentVersion:version,createdAt:when,updatedAt:when});
     }
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,submissionId,studentUid:ctx.uid,
-      action:version===1?"studio_submitted":"studio_resubmitted",version,createdAt:when});
+      action:version===1?"studio_submitted":"studio_resubmitted",version,createdAt:when,
+      ...(closedHandoff?{submissionBasis:"exam_final_checkpoint",examSessionEpoch:requestedEpoch}: {})});
     receipt={submissionId,version,status:"submitted",alreadyExisted:false};
    });
    if(!receipt.alreadyExisted){
