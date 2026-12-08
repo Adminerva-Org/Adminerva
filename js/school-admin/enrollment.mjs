@@ -1590,10 +1590,32 @@ get("en-report-year").addEventListener("change",refreshReportTerms);
 get("en-report-term").addEventListener("change",()=>{clearReport();refreshHistoricalRosterSections();});
 const reportGroups=[["applications","Admissions · academic year"],["registrations","Registration records · selected period"],["documentRequests","Document requests · all years"]];
 function reportLabel(value){return value.replaceAll("_"," ");}
+const directoryReferenceLabels={records:"Stored records scanned",matched:"References to school-owned student identities",missingPerson:"Missing student directory record",invalidPersonReference:"Invalid person reference",wrongPersonKind:"Reference to non-student directory record",scopeConflict:"School or year ownership conflict"};
+function renderDirectoryReferenceCoverage(host,review){
+  const panel=document.createElement("details");panel.className="en-summary";
+  const heading=document.createElement("summary");heading.className="font-bold";heading.textContent="Reverse identity coverage · registration and class records";panel.append(heading);
+  const note=document.createElement("p");note.className="en-muted";
+  note.textContent=review?.state==="reviewed"?"Counts are stored records, not distinct learners. Checks directory ownership and student kind only. Missing-year records and external legacy stores are not included.":review?.state==="directory_limit"?"Directory exceeds 5,000 records; reverse identity totals withheld.":"Reverse identity coverage unavailable. Refresh to retry.";
+  panel.append(note);
+  let issues=false;
+  if(review?.state==="reviewed"){
+    for(const [key,label,limit] of [["registrations","Official registrations",5000],["enrollments","Class enrollments",10000]]){
+      const title=document.createElement("p");title.className="font-bold";title.textContent=label;panel.append(title);
+      const counts=review[key];
+      if(!counts){const p=document.createElement("p");p.className="en-notice";p.textContent="Scan exceeds "+limit+" records. No totals for this group.";panel.append(p);issues=true;continue;}
+      for(const [field,description] of Object.entries(directoryReferenceLabels)){
+        const p=document.createElement("p");p.className="en-muted";p.textContent=description+" · "+counts[field];panel.append(p);
+      }
+      if(counts.records!==counts.matched)issues=true;
+    }
+  }else issues=true;
+  panel.open=issues;host.append(panel);
+}
 function renderAnnualCoverage(data){
   const host=get("en-report-annual");host.replaceChildren();host.hidden=Boolean(data.termId);
   if(data.termId)return;
   const title=document.createElement("h3");title.className="font-bold";title.textContent="School-wide academic-year registration coverage";host.append(title);
+  renderDirectoryReferenceCoverage(host,data.directoryReferenceCoverage);
   const annual=data.annualCoverage;
   if(annual?.state!=="reviewed"||!annual.coverage){
     const notice=document.createElement("p");notice.className="en-notice";
@@ -1659,11 +1681,12 @@ get("en-report-load").addEventListener("click",()=>void (async()=>{
   clearReport();const run=reportRun;get("en-report-status").textContent="Generating…";
   try{
     const schoolId=picker.scope.current?.schoolId;
-    const [result,annual]=await Promise.all([perform("registrar_summary",{yearId,termId}),
-      termId?Promise.resolve(null):perform("annual_registration_coverage",{yearId}).catch(()=>null)]);
+    const [result,annual,identity]=await Promise.all([perform("registrar_summary",{yearId,termId}),
+      termId?Promise.resolve(null):perform("annual_registration_coverage",{yearId}).catch(()=>null),
+      termId?Promise.resolve(null):perform("annual_directory_reference_coverage",{yearId}).catch(()=>null)]);
     if(run!==reportRun)return;
     if(picker.scope.current?.schoolId!==schoolId||result.yearId!==yearId||(result.termId||"")!==termId)throw Error("Report scope could not be verified.");
-    reportData={...result,schoolId,annualCoverage:annual?.schoolId===schoolId&&annual.yearId===yearId&&annual.officialHistoricalHeadcount===false?annual:null};
+    reportData={...result,schoolId,annualCoverage:annual?.schoolId===schoolId&&annual.yearId===yearId&&annual.officialHistoricalHeadcount===false?annual:null,directoryReferenceCoverage:identity?.schoolId===schoolId&&identity.yearId===yearId&&identity.officialPopulationVerified===false&&identity.basis==="stored_year_record_references"?identity:null};
     renderReport(reportData);
   }
   catch(error){if(run===reportRun)get("en-report-status").textContent=error?.message||"Summary unavailable.";}
@@ -1682,6 +1705,14 @@ get("en-report-export").addEventListener("click",()=>{
     const stamp=annual?.asOf?new Date(annual.asOf).toISOString():new Date(reportData.asOf).toISOString();
     const add=(group,label,count)=>rows.push([reportData.yearId,"all",group,label,count,stamp]);
     add("annual_coverage","internal working summary; stored records; not official historical headcount; identity ownership not independently verified",annual?.state||"unavailable");
+    const identity=reportData.directoryReferenceCoverage;
+    const identityAdd=(group,label,value)=>rows.push([reportData.yearId,"all",group,label,value,new Date(identity?.asOf||reportData.asOf).toISOString()]);
+    identityAdd("reverse_identity_coverage","stored record references only; excludes missing-year and external legacy records",identity?.state||"unavailable");
+    if(identity?.state==="reviewed")for(const group of ["registrations","enrollments"]){
+      const counts=identity[group];
+      if(!counts){identityAdd("reverse_identity_"+group,"scan_state","limit");continue;}
+      for(const field of Object.keys(directoryReferenceLabels))identityAdd("reverse_identity_"+group,field,counts[field]);
+    }
     if(annual?.state==="reviewed"&&annual.coverage){
       const c=annual.coverage;
       for(const key of ["recordCount","validRecordCount","distinctPersonIds","activeRecordCount","endedRecordCount","distinctWithActiveRecord","distinctWithEndedRecord","distinctWithBoth","duplicateActivePersonPeriods","invalidRecords","unresolvedPlacementRecords"])add("annual_coverage",key,c[key]);

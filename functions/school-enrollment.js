@@ -139,6 +139,22 @@ function summarizeProgressionCoverage(registrations,audits,{schoolId,yearId}){
   return {state:"reviewed",outcomes,unmatchedAuditRecords,unclassifiedRecords,currentGradesRevalidated:false};
 }
 
+// Reverse coverage is a record-reference diagnostic, not an enrollment headcount.
+function summarizeDirectoryReferenceCoverage(rows,people,{schoolId,yearId}){
+  const validId=value=>typeof value==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+  const counts={records:rows.length,matched:0,missingPerson:0,invalidPersonReference:0,wrongPersonKind:0,scopeConflict:0};
+  for(const row of rows){
+    if(row.schoolId!==schoolId||row.yearId!==yearId){counts.scopeConflict++;continue;}
+    if(!validId(row.personId)){counts.invalidPersonReference++;continue;}
+    const person=people.get(row.personId);
+    if(!person){counts.missingPerson++;continue;}
+    if(person.schoolId!==schoolId){counts.scopeConflict++;continue;}
+    if(person.kind!=="student"){counts.wrongPersonKind++;continue;}
+    counts.matched++;
+  }
+  return counts;
+}
+
 function admissionType(value){
   if(!ADMISSION_TYPES.includes(value))deny("invalid-argument","Choose a valid applicant type.");
   return value;
@@ -904,6 +920,26 @@ function createSchoolEnrollmentService({db}){
       const results=await Promise.all(groups.map(async ([key,query,states])=>[key,Object.fromEntries(await Promise.all(states.map(async state=>[state,await count(query,state)])))]));
       return {asOf:Date.now(),...Object.fromEntries(results)};
     }
+    if(input.action==="annual_directory_reference_coverage"){
+      if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for directory reference review.");
+      const yearId=checkId(input.yearId,"Academic year");
+      return db.runTransaction(async tx=>{
+        await requireCurrentAdmin(tx);
+        const year=await tx.get(db.doc(root+"academic_years/"+yearId));
+        if(!year.exists||year.data().schoolId!==ctx.schoolId)deny("not-found","Academic year not found.");
+        const [people,registrations,enrollments]=await Promise.all([
+          tx.get(db.collection(root+"people").select("schoolId","kind").limit(5001)),
+          tx.get(db.collection(root+"student_registrations").where("yearId","==",yearId).select("schoolId","yearId","personId").limit(5001)),
+          tx.get(db.collection(root+"enrollments").where("yearId","==",yearId).select("schoolId","yearId","personId").limit(10001))
+        ]);
+        const base={schoolId:ctx.schoolId,yearId,asOf:Date.now(),basis:"stored_year_record_references",officialPopulationVerified:false};
+        if(people.size>5000)return {...base,state:"directory_limit",registrations:null,enrollments:null};
+        const directory=new Map(people.docs.map(doc=>[doc.id,doc.data()]));
+        const summarize=(snap,limit)=>snap.size>limit?null:summarizeDirectoryReferenceCoverage(snap.docs.map(doc=>doc.data()),directory,{schoolId:ctx.schoolId,yearId});
+        return {...base,state:"reviewed",registrations:summarize(registrations,5000),enrollments:summarize(enrollments,10000)};
+      },{readOnly:true});
+    }
+
     if(input.action==="annual_registration_coverage"){
       if(ctx.platformOverride)deny("permission-denied","School Registrar or School Administrator membership is required for annual registration coverage.");
       const yearId=checkId(input.yearId,"Academic year");
@@ -2614,7 +2650,7 @@ module.exports={
   normalizeRequirementTemplate,
   templateCovered,
   pendingRequirementsReady,
-  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,summarizeProgressionCoverage,
+  normalizeClearanceTypes,enrollmentClearanceReady,summarizeActivePlacements,summarizeAnnualRegistrations,summarizeProgressionCoverage,summarizeDirectoryReferenceCoverage,
   admissionApplicationId,
   acceptedIdentityMatches
 };
