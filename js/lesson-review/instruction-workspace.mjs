@@ -1,0 +1,72 @@
+/** A shared, class-centered instruction workspace. Existing services remain authoritative. */
+import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-4";
+import {mountDeliveryLedger,mountDeliveryReport} from "./instruction-delivery.mjs?v=20261208-3";
+import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
+import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
+const el=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
+const button=(label,action)=>{const b=el("button",label,"av-secondary-button min-h-11");b.type="button";b.onclick=action;return b;};
+function overview({host,api,current,open}){
+ let alive=true,serial=0;const status=el("p","","text-sm"),grid=el("div","","grid gap-3 sm:grid-cols-2");status.setAttribute("role","status");
+ const refresh=button("Refresh overview",()=>load());
+ host.replaceChildren(el("p","Class-level indicators from official curriculum, teacher delivery attestations, assessment mappings and follow-up records. Missing evidence is not a finding of poor performance.","text-sm text-slate-600"),refresh,status,grid);
+ const cards=[
+  {title:"Instructional pacing",tab:"pacing",action:"get_curriculum_pacing",format:d=>{const p=d.pacing;if(!p)return "No published curriculum.";return p.totals.pastDueMissing+" past-target occurrences without coverage reports · "+p.totals.reported+" / "+p.totals.total+" reported · "+p.counts.pastProposedDate+" past proposed follow-up dates with missing evidence.";}},
+  {title:"Assessment alignment",tab:"assessment",action:"list_class_assessment_alignment",format:d=>{const rows=d.assessments;return rows.filter(t=>t.mappedCriteria>0&&t.currentVersion).length+" / "+rows.length+" deployments linked to the current publication · "+rows.filter(t=>t.mappedCriteria>0&&!t.currentVersion).length+" linked to older versions.";}},
+  {title:"Instructional follow-up",tab:"competency",action:"list_interventions",fields:{summaryOnly:true},format:d=>{const c=d.summary;return c.planned+" planned · "+c.delivered+" awaiting review · "+c.closed+" closed · "+c.olderVersion+" older-publication record(s).";}}
+ ];
+ async function load(){
+  const run=++serial;refresh.disabled=true;status.textContent="Loading class indicators…";grid.replaceChildren();let failed=0;
+  const requests=cards.map(card=>{
+   const section=el("article","","border rounded-lg p-3 space-y-2 min-w-0"),value=el("p","Loading…","text-sm break-words");
+   section.append(el("h4",card.title,"font-semibold"),value,button("Open "+card.title.toLowerCase(),()=>open(card.tab)));grid.append(section);
+   return api(card.action,card.fields||{}).then(data=>{if(!alive||!current()||run!==serial)return;if(data.limited){failed++;value.textContent="Report exceeds current capacity; open the detailed view.";return;}value.textContent=card.format(data);}).catch(error=>{if(alive&&current()&&run===serial){failed++;value.textContent=error.message||"Report unavailable.";}});});
+  await Promise.allSettled(requests);
+  if(alive&&current()&&run===serial){status.textContent=failed?"Some indicators are unavailable. Open a detailed view or refresh.":"Overview loaded. Open a section for source records.";refresh.disabled=false;}
+ }
+ void load();return ()=>{alive=false;++serial;host.replaceChildren();};
+}
+export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope="teacher",label="",alignmentEditor=null,onReview=null,initialView="overview",onViewChange=null}){
+ let alive=true,active="",curriculum=null;const current=()=>alive&&isCurrent()&&host.isConnected;
+ const api=(action,fields={})=>call(action,{scope,offeringId,...fields});
+ const views=[["overview","Overview"],["curriculum",scope==="teacher"&&alignmentEditor?"Curriculum & lesson alignment":"Official curriculum"],["pacing","Pacing"],["delivery","Delivery records"],["assessment","Assessment alignment"],["competency","Learner support"]];
+ const nav=el("div","","flex flex-wrap gap-2"),body=el("div","","mt-3 min-w-0"),panels=new Map(),buttons=new Map(),disposers=[];
+ const title=el("h3",label||"Class curriculum and instruction","font-semibold text-base break-words");
+ nav.setAttribute("role","group");nav.setAttribute("aria-label","Class instruction views");
+ for(const [key,text] of views){const b=button(text,()=>open(key));b.setAttribute("aria-pressed","false");buttons.set(key,b);nav.append(b);}
+ if(onReview)nav.append(button("Lesson reviews",onReview));
+ host.replaceChildren(title,nav,body);
+ function open(key){
+  if(!alive||!current()||!buttons.has(key))return;
+  active=key;onViewChange?.(key);
+  for(const [id,b] of buttons){b.setAttribute("aria-pressed",String(id===key));b.classList.toggle("font-bold",id===key);b.classList.toggle("ring-2",id===key);}
+  for(const [id,p] of panels)p.hidden=id!==key;
+  if(panels.has(key))return;
+  const panel=el("section","","space-y-3 min-w-0");panels.set(key,panel);body.append(panel);
+  const args={host:panel,call,isCurrent:current,offeringId,scope};
+  if(key==="overview")disposers.push(overview({host:panel,api,current,open}));
+  if(key==="curriculum"){curriculum=mountCurriculumMap({...args,alignmentEditor});disposers.push(()=>curriculum?.dispose());}
+  if(key==="pacing")disposers.push(mountDeliveryReport(args));
+  if(key==="delivery")disposers.push(mountDeliveryLedger(args));
+  if(key==="assessment")disposers.push(mountClassAssessmentAlignment({...args,readOnly:scope!=="teacher"}));
+  if(key==="competency")disposers.push(mountMasteryPanel(args));
+ }
+ open(buttons.has(initialView)?initialView:"overview");
+ return {open,activeView:()=>active,hasUnsaved:()=>Boolean(curriculum?.hasUnsaved()),dispose:()=>{alive=false;for(const dispose of disposers)if(typeof dispose==="function")dispose();host.replaceChildren();}};
+}
+export function mountInstructionChooser({host,call,isCurrent,scope,options,initialOfferingId="",initialView="overview"}){
+ let alive=true,workspace=null,selected="",view=initialView;
+ const select=el("select","","block w-full border rounded-lg p-2 min-h-11"),label=el("label","Class / academic context","block font-semibold text-sm"),area=el("div","","mt-3 min-w-0");
+ select.add(new Option("Choose a class",""));for(const item of options)select.add(new Option(item.label,item.offeringId));label.append(select);
+ host.replaceChildren(label,area);
+ function change(){
+  if(workspace?.hasUnsaved()&&!confirm("Discard unsaved curriculum changes?")){select.value=selected;return;}
+  workspace?.dispose();workspace=null;selected=select.value;area.replaceChildren();
+  if(!selected){area.textContent="Select a class to inspect its curriculum, teaching and learner support.";return;}
+  const option=options.find(o=>o.offeringId===selected);workspace=mountInstructionWorkspace({host:area,call,isCurrent:()=>alive&&isCurrent(),scope,offeringId:selected,label:option?.label,initialView:view,onViewChange:v=>{view=v;}});
+ }
+ select.onchange=change;
+ if(!options.length)area.textContent="No active eligible classes. Verify academic structure and assignments.";
+ else if(options.some(o=>o.offeringId===initialOfferingId)||options.length===1){select.value=options.some(o=>o.offeringId===initialOfferingId)?initialOfferingId:options[0].offeringId;change();}
+ else area.textContent="Choose a class to begin.";
+ return {hasUnsaved:()=>Boolean(workspace?.hasUnsaved()),dispose:()=>{alive=false;workspace?.dispose();host.replaceChildren();}};
+}
