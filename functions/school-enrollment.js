@@ -351,6 +351,27 @@ function classifyAnnualPlacementDate(periods,date){
   return eligible>1?"overlap":eligible===1?"eligible":"not_enrolled_on_date";
 }
 
+// Compare stored instructional enrollment references with institutional placement.
+ // An unlinked course may be intentional (e.g. selective roster); never auto-end it.
+function populationEnrollmentCoverage(rows,history,{schoolId,personId,yearId}){
+  if(!history.complete)return {state:"history_incomplete"};
+  if(rows.length>250)return {state:"limit"};
+  if(rows.some(row=>row.schoolId!==schoolId||row.personId!==personId))return {state:"scope_conflict"};
+  const byId=new Map(history.registrations.map(row=>[row.registrationId,row]));
+  const counts={matched:0,unlinked:0,conflicting:0,unknownYear:0};
+  for(const row of rows){
+    if(!row.yearId){counts.unknownYear++;continue;}
+    if(row.yearId!==yearId)continue;
+    if(!["active","ended"].includes(row.status)){counts.conflicting++;continue;}
+    if(!row.registrationId){counts.unlinked++;continue;}
+    const registration=byId.get(row.registrationId);
+    if(!registration||["yearId","termId","programId","sectionId"].some(field=>!row[field]||row[field]!==registration[field])||
+       (row.status==="active"&&registration.status!=="active")){counts.conflicting++;continue;}
+    counts.matched++;
+  }
+  return {state:counts.unlinked||counts.conflicting||counts.unknownYear?"review_required":"reviewed",...counts};
+}
+
 // SF1 preparation is a diagnostic for existing canonical fields only. Do not
 // infer name components, religion, ethnicity, parent relationships or old addresses.
 function schoolRegisterCoreIssues({schoolId,personId,person,profile,claim,guardians,contact,date,sectionGrade,registrationGrade}){
@@ -1535,7 +1556,13 @@ function createSchoolEnrollmentService({db}){
                 state=classifyAnnualPlacementDate(periods,date);
               }
             }
-            return {personId:doc.id,displayName:history.person.displayName,studentNumber:history.person.studentNumber,state,periodCount};
+            let enrollmentCoverage={state:"unavailable"};
+            try{
+              const enrollmentSnap=await read(db.collection(root+"enrollments").where("personId","==",doc.id)
+                .select("schoolId","personId","yearId","termId","programId","sectionId","registrationId","status").limit(251));
+              enrollmentCoverage=populationEnrollmentCoverage(enrollmentSnap.docs.map(item=>item.data()),history,{schoolId:ctx.schoolId,personId:doc.id,yearId});
+            }catch(error){if(error instanceof TenantAccessError&&error.code==="permission-denied")throw error;}
+            return {personId:doc.id,displayName:history.person.displayName,studentNumber:history.person.studentNumber,state,periodCount,enrollmentCoverage};
           },{readOnly:true});
           if(item.personId)items.push(item);else invalidPeople++;
         }catch(error){
@@ -2579,7 +2606,7 @@ module.exports={
   standardSchool,
   gradeRequiresStudentEmail,
   registrationOwnsEnrollment,planCanonicalSectionChange,progressionEvidenceToken,
-  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,classifyAnnualPlacementDate,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
+  progressionGradeValid,recordedPlacementReview,validateEffectivePlacementDates,resolveEffectivePlacementOnDate,classifyAnnualPlacementDate,populationEnrollmentCoverage,schoolRegisterCoreIssues,savedAttendanceMembership,compareSavedAttendanceMembership,registrationMovementReview,
   canReviewApplication,
   isReviewedApplicationRevision,
   normalizeAdmissionRequirements,
