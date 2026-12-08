@@ -1,65 +1,44 @@
-import {mountDeliveryChooser} from "../lesson-review/instruction-delivery.mjs?v=20261208-2";
-import {mountCurriculumChooser} from "../lesson-review/curriculum-map.mjs?v=20261207-4";
+import {mountInstructionChooser} from "../lesson-review/instruction-workspace.mjs?v=20261208-1";
 import {mountCoordinatorAppointments} from "./coordinator-appointments.mjs?v=20261207-1";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createLessonReviewQueue} from "../lesson-review/lesson-review-queue.mjs?v=20261207-3";
-const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
-const panel=document.getElementById("academicLessonReview"),host=document.getElementById("academicLessonReviewQueue");
-let scope=null,dispose=null,disposeAppointments=null,curriculum=null,curriculumRun=0,delivery=null,deliveryRun=0;
-const deliveryPanel=document.getElementById("academicInstructionDelivery");
-function clearDelivery(){++deliveryRun;delivery?.();delivery=null;deliveryPanel?.querySelector("[data-delivery-host]")?.replaceChildren();}
-const curriculumPanel=document.getElementById("academicCurriculumMaps"),academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
-export function academicCurriculumUnsaved(){return Boolean(curriculum?.hasUnsaved());}
-function clearCurriculum(){++curriculumRun;curriculum?.dispose();curriculum=null;curriculumPanel?.querySelector("[data-curriculum-host]")?.replaceChildren();}
-const appointments=document.getElementById("academicCoordinatorAppointments");
+const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning"),academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
+const panel=document.getElementById("academicLessonReview"),host=document.getElementById("academicLessonReviewQueue"),workspaceHost=document.getElementById("academicClassInstructionHost"),reviews=document.getElementById("academicSubmittedReviews"),appointments=document.getElementById("academicCoordinatorAppointments");
+let scope=null,workspace=null,disposeQueue=null,disposeAppointments=null,generation=0,loading=false;
+export function academicCurriculumUnsaved(){return Boolean(workspace?.hasUnsaved());}
 export function clearAcademicLessonReview(){
- clearDelivery();clearCurriculum();dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;scope=null;
- if(panel){panel.hidden=true;panel.open=false;}
- host?.replaceChildren();
+ ++generation;loading=false;workspace?.dispose();workspace=null;disposeQueue?.();disposeQueue=null;disposeAppointments?.();disposeAppointments=null;scope=null;
+ if(panel){panel.hidden=true;panel.open=false;}if(reviews)reviews.open=false;if(appointments)appointments.open=false;
+ host?.replaceChildren();workspaceHost?.replaceChildren();appointments?.querySelector("[data-appointment-host]")?.replaceChildren();
 }
-function openQueue(){
- if(!scope?.current||!panel?.open||dispose)return;
- const lease=scope.lease(),activeScope=scope;
- const current=()=>{try{return scope===activeScope&&auth.currentUser?.uid===lease.uid&&activeScope.assertLease(lease);}catch{return false;}};
- const call=async(action,fields)=>{
-  if(!current())throw Error("School or account changed. Reopen academic review.");
-  const result=(await api({...fields,action,schoolId:lease.schoolId})).data;
-  if(!current())throw Error("School or account changed. Reopen academic review.");
-  return result;
- };
- dispose=createLessonReviewQueue({host,call,isCurrent:current,admin:true,uid:lease.uid});
- async function openCurriculum(){
-  if(!curriculumPanel?.open||curriculum||!current())return;
-  const run=++curriculumRun,area=curriculumPanel.querySelector("[data-curriculum-host]");area.textContent="Loading academic contexts…";
-  try{
-   const response=await academics({schoolId:lease.schoolId,action:"planning_options"});
-   if(!current()||run!==curriculumRun)return;
-   const grades=new Map((response.data.sectionRecords||[]).map(x=>[x.sectionId,x.gradeLevel])),options=new Map();
-   for(const row of response.data.offerings||[]){
-    const grade=grades.get(row.sectionId);if(!grade)continue;
-    const key=JSON.stringify([row.programId,grade,row.subjectId,row.yearId,row.termId]);
-    if(!options.has(key))options.set(key,{offeringId:row.offeringId,label:[row.programName,grade,row.subjectName,row.yearName,row.termName].join(" · ")});
-   }
-   curriculum=mountCurriculumChooser({host:area,call,isCurrent:current,scope:"school",options:[...options.values()].sort((a,b)=>a.label.localeCompare(b.label))});
-  }catch(e){if(current()&&run===curriculumRun)area.textContent=e.message;}
- }
- if(curriculumPanel)curriculumPanel.ontoggle=()=>{if(curriculumPanel.open)void openCurriculum();};
- void openCurriculum();
- async function openDelivery(){
-  if(!deliveryPanel?.open||delivery||!current())return;
-  const run=++deliveryRun,area=deliveryPanel.querySelector("[data-delivery-host]");area.textContent="Loading classes…";
-  try{const response=await academics({schoolId:lease.schoolId,action:"planning_options"});if(!current()||run!==deliveryRun)return;delivery=mountDeliveryChooser({host:area,call,isCurrent:current,scope:"school",options:(response.data.offerings||[]).map(r=>({offeringId:r.offeringId,label:[r.subjectName,r.sectionName,r.termName,r.yearName].join(" · ")})).sort((a,b)=>a.label.localeCompare(b.label))});}catch(e){if(current()&&run===deliveryRun)area.textContent=e.message;}
- }
- if(deliveryPanel)deliveryPanel.ontoggle=()=>{if(deliveryPanel.open)void openDelivery();};void openDelivery();
- if(appointments?.open&&!disposeAppointments)disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call,isCurrent:current,schoolId:lease.schoolId});
- if(appointments)appointments.ontoggle=()=>{if(appointments.open&&!disposeAppointments&&current())disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call,isCurrent:current,schoolId:lease.schoolId});else if(!appointments.open){disposeAppointments?.();disposeAppointments=null;}};
+function context(){
+ if(!scope?.current)return null;
+ const lease=scope.lease(),activeScope=scope,run=generation,current=()=>{try{return generation===run&&scope===activeScope&&auth.currentUser?.uid===lease.uid&&activeScope.assertLease(lease);}catch{return false;}};
+ const call=async(action,fields={})=>{if(!current())throw Error("School or account changed.");const result=(await api({...fields,action,schoolId:lease.schoolId})).data;if(!current())throw Error("School or account changed.");return result;};
+ return {lease,current,call};
 }
+async function openWorkspace(){
+ if(!panel?.open||workspace||loading||!workspaceHost)return;
+ const ctx=context();if(!ctx)return;loading=true;workspaceHost.textContent="Loading verified class offerings…";
+ try{
+  const response=await academics({schoolId:ctx.lease.schoolId,action:"planning_options"});
+  if(!ctx.current())return;
+  const grades=new Map((response.data.sectionRecords||[]).map(x=>[x.sectionId,x.gradeLevel]));
+  const options=(response.data.offerings||[]).filter(r=>grades.has(r.sectionId)).map(r=>({offeringId:r.offeringId,label:[r.subjectName,r.sectionName,grades.get(r.sectionId),r.termName,r.yearName].filter(Boolean).join(" · ")})).sort((a,b)=>a.label.localeCompare(b.label));
+  workspace=mountInstructionChooser({host:workspaceHost,call:ctx.call,isCurrent:ctx.current,scope:"school",options,initialOfferingId:new URL(location.href).searchParams.get("offeringId")||""});
+ }catch(e){
+  if(ctx.current()){const retry=document.createElement("button");retry.type="button";retry.className="av-secondary-button min-h-11";retry.textContent="Retry class lookup";retry.onclick=()=>void openWorkspace();workspaceHost.replaceChildren(document.createTextNode(e.message+" "),retry);}
+ }finally{if(ctx.current())loading=false;}
+}
+function openReviews(){const ctx=context();if(!ctx||!panel?.open||!reviews?.open||disposeQueue)return;disposeQueue=createLessonReviewQueue({host,call:ctx.call,isCurrent:ctx.current,admin:true,uid:ctx.lease.uid});}
+function openAppointments(){const ctx=context();if(!ctx||!panel?.open||!appointments?.open||disposeAppointments)return;disposeAppointments=mountCoordinatorAppointments({host:appointments.querySelector("[data-appointment-host]"),call:ctx.call,isCurrent:ctx.current,schoolId:ctx.lease.schoolId});}
 export function setAcademicLessonReview(nextScope){
- clearAcademicLessonReview();
- if(!panel||!host||!nextScope?.current?.roles.includes("school_admin"))return;
+ clearAcademicLessonReview();if(!panel||!host||!workspaceHost||!nextScope?.current?.roles.includes("school_admin"))return;
  scope=nextScope;panel.hidden=false;
  if(location.hash==="#academicLessonReview")panel.open=true;
- openQueue();
+ void openWorkspace();openReviews();openAppointments();
 }
-panel?.addEventListener("toggle",()=>{if(panel.open)openQueue();else{clearDelivery();dispose?.();dispose=null;disposeAppointments?.();disposeAppointments=null;}});
+panel?.addEventListener("toggle",()=>{if(panel.open){void openWorkspace();openReviews();openAppointments();}});
+reviews?.addEventListener("toggle",()=>{if(reviews.open)openReviews();});
+appointments?.addEventListener("toggle",()=>{if(appointments.open)openAppointments();});

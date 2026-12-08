@@ -195,12 +195,12 @@
     </div><button id="adminRecordMore" type="button" hidden class="av-btn m-4">Show more Class Records</button>
   </section>
   <details id="academicLessonReview" hidden class="av-panel p-4 sm:p-5">
-    <summary class="font-extrabold cursor-pointer">Academic supervision · Lesson reviews</summary>
-    <p class="mt-2 text-sm text-slate-600">Review explicitly submitted lesson revisions. Private preparation is not included in this workspace.</p>
-    <details id="academicCurriculumMaps" class="mt-4 border rounded-lg p-3"><summary class="font-semibold cursor-pointer">Official curriculum maps</summary><div data-curriculum-host class="mt-3 space-y-3"></div></details>
-    <details id="academicInstructionDelivery" class="mt-4 border rounded-lg p-3"><summary class="font-semibold cursor-pointer">Class instructional delivery</summary><div data-delivery-host class="mt-3 space-y-3"></div></details>
+    <summary class="font-extrabold cursor-pointer">Academic supervision · Curriculum and instruction</summary>
+    <p class="mt-2 text-sm text-slate-600">Choose one class for curriculum, pacing, assessment evidence and learner support. Lesson reviews and coordinator appointments remain separate school-wide workflows.</p>
+    <div id="academicClassInstructionHost" class="mt-4 space-y-3 min-w-0"></div>
+
     <details id="academicCoordinatorAppointments" class="mt-4 border rounded-lg p-3"><summary class="font-semibold cursor-pointer">Coordinator appointments</summary><div data-appointment-host class="mt-3 space-y-3"></div></details>
-    <div id="academicLessonReviewQueue" class="mt-4 space-y-3"></div>
+    <details id="academicSubmittedReviews" class="mt-4 border rounded-lg p-3"><summary class="font-semibold cursor-pointer">Submitted lesson reviews</summary><div id="academicLessonReviewQueue" class="mt-3 space-y-3"></div></details>
   </details>
   <details id="school-research-setup" hidden class="av-panel p-4 sm:p-5">
   <summary class="font-extrabold cursor-pointer">Research invitation</summary>
@@ -232,7 +232,7 @@
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261208-curriculum2"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261208-curriculum3"></script>
 
 
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ceb10af702f2"></script>
