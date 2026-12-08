@@ -58,16 +58,17 @@
 <details class="finance-card" id="financeJournal"><summary>Daily posting journal</summary><p class="finance-help">School-wide records of posted collections and corrections, based on server posting time. This is a reconciliation aid, not proof of actual cash on hand or bank settlement. Page subtotals cover displayed entries only.</p><form id="financeJournalForm" class="finance-row"><label>Posting date<input id="financeJournalDate" type="date" required></label><button type="submit" class="finance-secondary">Load journal</button></form><p id="financeJournalZone" class="finance-help"></p><div id="financeJournalTotals" class="finance-list"></div><div id="financeJournalRows" class="finance-entries"></div><button id="financeJournalMore" type="button" class="finance-secondary" hidden>Load next page</button></details>
 <details class="finance-card" id="financeApprovals"><summary>Independent reversal approvals</summary><p class="finance-help">A different authorized reviewer must approve or reject a correction. The original posting officer and request author cannot decide it. No money is transferred.</p><button id="financeLoadQueue" type="button" class="finance-secondary">Load pending requests</button><div id="financeQueue" class="finance-entries"></div><button id="financeQueueMore" type="button" class="finance-secondary" hidden>Load more requests</button></details>
 <section id="financeAccount" class="finance-card" hidden aria-labelledby="financeStudent">
-<div class="finance-balance"><div><h2 id="financeStudent"></h2><p id="financeIdentity" class="finance-help"></p></div><div><p>Outstanding balance</p><strong id="financeBalance"></strong></div></div>
+<div class="finance-balance"><div><h2 id="financeStudent"></h2><p id="financeIdentity" class="finance-help"></p></div><div><p>Outstanding balance</p><strong id="financeBalance"></strong><p>Unapplied payment credit</p><strong id="financeCredit"></strong></div></div>
 <button id="financeRefresh" type="button" class="finance-secondary">Refresh statement</button>
 <p id="financeRevision" class="finance-help"></p>
 <div class="finance-actions">
 <form id="financeCharge" class="finance-action"><h3>Post a charge</h3><label>Fee<select name="feeId" required></select></label><button type="submit">Review charge</button></form>
-<form id="financePayment" class="finance-action"><h3>Record a verified payment</h3><p class="finance-help">Only payments already received or cleared. No funds are moved here.</p>
+<form id="financePayment" class="finance-action"><h3>Record a verified payment</h3><p class="finance-help">Only payments already received or cleared. Excess is held as unapplied credit after explicit review. No funds are moved here.</p>
 <label>Amount (PHP)<input name="amount" inputmode="decimal" required placeholder="0.00"></label>
 <label>Payment method<select name="method"><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="ewallet">E-wallet</option><option value="cheque_cleared">Cleared cheque</option><option value="other_verified">Other verified payment</option></select></label>
 <label>Unique receipt or reference number<input name="reference" required maxlength="100" autocomplete="off"></label>
 <button type="submit">Review payment</button></form>
+<form id="financeApplyCredit" class="finance-action" hidden><h3>Apply existing payment credit</h3><p class="finance-help">Allocate funds already received to the same academic year’s outstanding charges. This is not a new collection.</p><label>Original payment<select name="sourcePaymentId" required></select></label><label>Amount to apply (PHP)<input name="amount" inputmode="decimal" required placeholder="0.00"></label><button type="submit">Review allocation</button></form>
 </div>
 <h3>Transaction history</h3><p class="finance-help">Entries cannot be edited or deleted. A reversal requires independent approval and records a correction, not a refund or a new payment. This statement is not an official receipt.</p>
 <div id="financeEntries" class="finance-entries"></div>
@@ -80,12 +81,12 @@
 <p id="financeConfirmStatus" role="status" aria-live="polite"></p>
 <div class="finance-row"><button id="financeCancel" type="button" class="finance-secondary">Cancel</button><button id="financeSubmit" type="submit">Confirm</button></div>
 </form></dialog>
-<p class="finance-help">Foundation: manual receivables only. No online checkout, official receipts, refunds, unapplied credits or accounting export.</p>
+<p class="finance-help">Foundation: manual receivables only. No online checkout, official receipts, refunds, cross-year credit transfers or accounting export.</p>
 </main>
 <script defer src="js/core/release-footer.js?v=7371b7ad6288"></script>
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=20261207-finance-staff"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance-staff"></script>
-<script type="module" src="js/school-admin/finance.mjs?v=20261208-portal"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261208-credits"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance2"></script>
 </body></html>
