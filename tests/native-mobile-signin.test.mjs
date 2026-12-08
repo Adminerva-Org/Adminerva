@@ -83,7 +83,8 @@ test("native-owned redemption completes without exposing a Firebase grant to the
  const c=f.controller;await c.start();await c.check();
  assert.equal(c.getStatus().state,"connected");assert.equal(admissions,0);
  assert.deepEqual(f.calls,["begin"]);
- c.nativeSessionEnded();assert.equal(c.getStatus().state,"idle");
+ c.nativeSessionEnded({reason:"unknown"});assert.equal(c.getStatus().state,"connected");
+ c.nativeSessionEnded({reason:"session-ended"});assert.equal(c.getStatus().state,"idle");
 });
 test("native admission rejects unexpected credential material and cleans up",async()=>{
  const f=fixture({redeemInHost:async()=>({state:"authorized",admitted:true,customToken:"unexpected"})});
@@ -123,4 +124,32 @@ test("native crash during admission cannot revive a late connection",async()=>{
  await c.start();const checking=c.check();await Promise.resolve();
  c.nativeSessionEnded({reason:"recovery-required"});pending.resolve({state:"authorized",admitted:true});await checking;
  assert.deepEqual(c.getStatus(),{state:"error",reason:"workspace-recovery"});
+});
+
+
+test("offline start, browser opening and foreground check avoid transport and retain the original authorization",async()=>{
+ let online=false,generated=0,redeemed=0;
+ const f=fixture({isOnline:()=>online,makePairing:async()=>{generated++;return pair;},redeemInHost:async()=>{redeemed++;return {state:"authorized",admitted:true};}}),c=f.controller;
+ await c.start();assert.equal(c.getStatus().reason,"connection-unavailable");assert.equal(generated,0);assert.deepEqual(f.calls,[]);
+ assert.match(mobileSignInPresentation(c.getStatus()).message,/offline/);
+ online=true;await c.start();assert.equal(generated,1);const original=c.getStatus().code;
+ online=false;await c.openAuthorization();await c.resume();await c.check();
+ assert.equal(c.getStatus().code,original);assert.equal(c.getStatus().reason,"connection-unavailable");assert.equal(redeemed,0);assert.deepEqual(f.opened,[]);
+ online=true;await c.openAuthorization();await c.resume();assert.equal(redeemed,1);assert.equal(c.getStatus().state,"connected");
+});
+
+test("offline expiry and cancellation do not attempt server exchange or reuse stale pairing",async()=>{
+ for(const end of ["expired","canceled"]){
+  let online=true,generated=0;
+  const f=fixture({isOnline:()=>online,makePairing:async()=>{generated++;return pair;}}),c=f.controller;
+  await c.start();online=false;
+  if(end==="expired"){f.setTime(301000);await c.resume();}else await c.cancel();
+  assert.equal(c.getStatus().state,end);assert.deepEqual(f.calls,["begin"]);assert.equal(c.getStatus().code,undefined);
+  online=true;f.setTime(1000);await c.start();assert.equal(generated,2);
+ }
+});
+
+test("cold start has recovery guidance but no persisted account or pairing",()=>{
+ const f=fixture(),c=f.controller;assert.deepEqual(c.getStatus(),{state:"idle"});
+ const ui=mobileSignInPresentation(c.getStatus());assert.match(ui.message,/same account and school/);assert.match(ui.message,/saved device drafts/);assert.equal(ui.code,null);
 });

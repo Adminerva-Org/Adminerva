@@ -5,7 +5,7 @@ import {createMobileSignInController,attachMobilePairingLifecycle} from "./mobil
 export function mobileSignInPresentation(status){
  const {state,reason}=status;
  const messages={
-  idle:"Sign in with your existing Adminerva account.",
+  idle:"Sign in with your existing Adminerva account. If the app closed unexpectedly, use the same account and school to recover saved device drafts; confirm cloud saving before continuing.",
   starting:"Preparing secure sign-in…",
   waiting:reason==="browser-unavailable"?"Could not open your browser. Try again.":reason==="connection-unavailable"?"Connection unavailable. Check again when online.":"Enter this code in your browser, then return to Adminerva.",
   opening:"Opening your browser…",
@@ -16,7 +16,7 @@ export function mobileSignInPresentation(status){
   canceled:"Sign-in canceled. You can start again.",
   expired:"This code has expired. Start again.",
   unavailable:"Authorization is unavailable. Start again.",
-  error:reason==="workspace-recovery"?"The school workspace stopped unexpectedly. Sign in again with the same account to recover any saved device drafts. Confirm cloud saving before continuing.":"Sign-in could not finish. Start again.",
+  error:reason==="workspace-recovery"?"The school workspace stopped unexpectedly. Sign in again with the same account and school to recover any saved device drafts. Confirm cloud saving before continuing.":reason==="connection-unavailable"?"You are offline. Reconnect to the internet, then sign in again.":"Sign-in could not finish. Start again.",
   locked:"The previous session could not be cleared. Contact your administrator before signing in again."
  };
  return {message:messages[state]||messages.error,

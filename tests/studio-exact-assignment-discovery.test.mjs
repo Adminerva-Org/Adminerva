@@ -93,7 +93,7 @@ test("assessment project discovery denies foreign class, inactive identity, clos
  }
  await assert.rejects(harness().projects({data:{...projectRequest.data,offeringId:"other"}}));
 });
-test("exact assigned task lookup bypasses full catalog and exposes no closed-exam instructions",async()=>{
+test("exact assigned task lookup exposes shared instructions without closed-exam private details",async()=>{
  const h=harness(),r=await h.assessments(taskRequest);
  assert.equal(r.assignment.taskId,taskId);
  assert.equal(h.queries.length,0);
@@ -101,7 +101,7 @@ test("exact assigned task lookup bypasses full catalog and exposes no closed-exa
  assert.equal((await harness({foreign:true}).assessments(taskRequest)).assignment,null);
  await assert.rejects(harness({inactive:true}).assessments(taskRequest));
  const closed=(await harness({examClosed:true}).assessments(taskRequest)).assignment;
- assert.equal(closed.instructions,"");assert.equal(closed.description,"");assert.equal(closed.windowStatus,"waiting_for_teacher");
+ assert.equal(closed.instructions,"Work");assert.equal(closed.description,"");assert.equal(closed.rubric.length,0);assert.equal(closed.rubricMax,0);assert.equal(closed.windowStatus,"waiting_for_teacher");
 });
 
 
@@ -172,4 +172,26 @@ test("historical compatibility never bypasses exams, class assignment, ownership
  h.records.delete("student_access/"+uid);
  await assert.rejects(h.projects(q.request),/unavailable/);
  await assert.rejects(h.projects({data:{...q.request.data,projectId:"not-mine"}}),/unavailable/);
+});
+
+test("exam close status preserves recovered student receipt metadata without exposing source",async()=>{
+ const h=harness({enrolled:false,examClosed:true});
+ h.records.get(prefix+"assessments/"+taskId).manualSessionEpoch=2;
+ const base=prefix+"studio_exam_close_receipts/"+taskId+"/sessions/2/studio_exam_final_checkpoints/";
+ const row={schoolId,taskId,studentUid:previousUid,personId,closingEpoch:2,projectRevision:3,savedAt:{toMillis:()=>1000},files:[{content:"private source"}]};
+ h.records.set(base+previousUid,row);
+ const request={data:{action:"exam_close_status",schoolId,taskId,sessionEpoch:2}};
+ const result=await h.assessments(request);
+ assert.equal(result.confirmed,true);
+ assert.equal(result.projectRevision,3);
+ assert.equal(result.files,undefined);
+ h.records.set(base+uid,{...row,studentUid:uid});
+ const ambiguous=await h.assessments(request);
+ assert.equal(ambiguous.confirmed,false);
+ assert.equal(ambiguous.projectRevision,null);
+ h.records.delete(base+uid);
+ h.records.set(base+previousUid,{...row,personId:"another-person"});
+ const foreign=await h.assessments(request);
+ assert.equal(foreign.confirmed,false);
+ assert.equal(foreign.savedAt,null);
 });

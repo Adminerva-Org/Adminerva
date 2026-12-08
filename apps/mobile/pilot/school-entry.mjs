@@ -9,7 +9,7 @@ async function main(){
  const info=await host.capabilities();
  if(info?.platform!==kind||info.protocol!==1||info.privateSessionReady!==true)throw Error("Unsupported device");
  const mounted=await mountMobileSignIn(root,{
-  kind,app,
+  kind,app,isOnline:()=>navigator.onLine!==false,
   exchange:(action,pairing,options)=>{
    if(action==="redeem")throw Error("Native owner required");
    return exchangeMobilePairing(action,pairing,options);

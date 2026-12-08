@@ -8,7 +8,7 @@ const MAX_AGE=5*60*1000;
 const TERMINAL=new Set(["idle","canceled","expired","unavailable","error"]);
 export function createMobileSignInController({
  kind,makePairing=createMobilePairing,exchange=exchangeMobilePairing,
- openBrowser,admitSession,rollbackSession,redeemInHost=null,now=Date.now,onChange=()=>{}
+ openBrowser,admitSession,rollbackSession,redeemInHost=null,now=Date.now,isOnline=()=>true,onChange=()=>{}
 }={}){
  if(!["android","ios"].includes(kind)||typeof openBrowser!=="function"||typeof rollbackSession!=="function"||
     (typeof redeemInHost!=="function"&&typeof admitSession!=="function"))
@@ -21,6 +21,8 @@ export function createMobileSignInController({
  }
  const live=f=>flow===f&&!f.abort.signal.aborted;
  const expired=f=>now()>=f.deadline;
+ // Only a definite offline signal blocks transport; online does not prove reachability.
+ const offline=()=>{try{return isOnline()===false;}catch{return false;}};
  const waiting=(f,extra={})=>publish("waiting",{code:f.pairing.confirmationCode,expiresAtMs:f.deadline,...extra});
  function terminal(f,state,extra={}){
   if(!live(f))return status;
@@ -36,10 +38,13 @@ export function createMobileSignInController({
   return job;
  }
  async function revoke(f){
-  if(f.pairing)try{await exchange("cancel",f.pairing,{});}catch{}
+  // Server expiry is authoritative. Offline cancellation invalidates local work
+  // immediately; the discarded verifier cannot be reused by this controller.
+  if(f.pairing&&!offline())try{await exchange("cancel",f.pairing,{});}catch{}
  }
  function start(){
   if(work||canceling||flow||!TERMINAL.has(status.state))return Promise.resolve(status);
+  if(offline())return Promise.resolve(publish("error",{reason:"connection-unavailable"}));
   const f={abort:new AbortController(),pairing:null,deadline:now()+MAX_AGE};
   flow=f;
   publish("starting");
@@ -64,6 +69,7 @@ export function createMobileSignInController({
   if(!f||!live(f)||work||status.state!=="waiting")return Promise.resolve(status);
   return run(async()=>{
    if(expired(f)){await revoke(f);return terminal(f,"expired");}
+   if(offline())return waiting(f,{reason:"connection-unavailable"});
    publish("opening",{code:f.pairing.confirmationCode,expiresAtMs:f.deadline});
    // Only the original first-party URL, with the random reference, may open.
    try{
@@ -80,6 +86,7 @@ export function createMobileSignInController({
   if(!f||!live(f)||work||status.state!=="waiting")return Promise.resolve(status);
   return run(async()=>{
    if(expired(f)){await revoke(f);return terminal(f,"expired");}
+   if(offline())return waiting(f,{reason:"connection-unavailable"});
    publish("checking",{code:f.pairing.confirmationCode,expiresAtMs:f.deadline});
    let reply;
    try{reply=redeemInHost?await redeemInHost(f.pairing,{signal:f.abort.signal}):await exchange("redeem",f.pairing,{signal:f.abort.signal});}
@@ -149,6 +156,7 @@ export function createMobileSignInController({
   if(!redeemInHost)return status;
   // Only bounded, non-sensitive host outcomes affect this presentation.
   const reason=event?.reason;
+  if(!["session-ended","recovery-required","cleanup-failed"].includes(reason))return status;
   if(reason==="cleanup-failed"){
    if(flow){flow.abort.abort();flow=null;}
    return publish("locked",{reason:"cleanup-failed"});

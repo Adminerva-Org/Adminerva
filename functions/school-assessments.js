@@ -9,6 +9,7 @@ const {Timestamp,FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject,digestSource}=require("./school-studio-projects.js");
+const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
@@ -408,13 +409,17 @@ function createSchoolAssessmentService({db}){
     const epoch=Number(input.sessionEpoch);
     if(!Number.isSafeInteger(epoch)||epoch<1||epoch>Number(task.data().manualSessionEpoch||0))
      deny("invalid-argument","Choose a valid class session for the exam save receipt.");
-    const receipt=await db.doc(prefix+"studio_exam_close_receipts/"+taskId+
-      "/sessions/"+epoch+"/studio_exam_final_checkpoints/"+ctx.uid).get();
-    const row=receipt.exists?receipt.data():null;
-    return {taskId,sessionEpoch:epoch,confirmed:Boolean(row&&row.schoolId===ctx.schoolId&&
-      row.taskId===taskId&&row.studentUid===ctx.uid&&row.closingEpoch===epoch),
-      projectRevision:row?.projectRevision||null,
-      savedAt:row?.savedAt?.toMillis?.()||null};
+    const uids=studentAccountUids(person.data(),ctx.uid);
+    const receipts=await Promise.all(uids.map(uid=>db.doc(prefix+"studio_exam_close_receipts/"+taskId+
+      "/sessions/"+epoch+"/studio_exam_final_checkpoints/"+uid).get()));
+    const existing=receipts.map((receipt,index)=>({receipt,uid:uids[index]})).filter(item=>item.receipt.exists);
+    const item=existing.length===1?existing[0]:null,row=item?.receipt.data();
+    const confirmed=Boolean(row&&row.schoolId===ctx.schoolId&&row.taskId===taskId&&
+      row.personId===personId&&row.studentUid===item.uid&&studentRecordUidAllowed(person.data(),ctx.uid,row.studentUid)&&
+      row.closingEpoch===epoch&&Number.isSafeInteger(row.projectRevision)&&row.projectRevision>0&&row.savedAt?.toMillis?.()>0);
+    return {taskId,sessionEpoch:epoch,confirmed,
+      projectRevision:confirmed?row.projectRevision:null,
+      savedAt:confirmed?row.savedAt.toMillis():null};
    }
    // Historical receipts above survive section transfers, but access to a
    // presently open editor still requires enrollment in this offering.
@@ -881,7 +886,7 @@ function createSchoolAssessmentService({db}){
      const manualExam=task.submissionSource==="studio"&&task.manualOpenRequired===true;
      const waiting=manualExam&&task.manualAccessState!=="open";
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
-      instructions:waiting?"":task.instructions||"",subject:task.subject||task.subjectId||"General",
+      instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],
       rubricMax:waiting?0:task.rubricMax,offeringId:task.offeringId,
       submissionSource:task.submissionSource,
