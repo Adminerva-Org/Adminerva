@@ -627,3 +627,26 @@ test("school population review surfaces class-reference exceptions without discl
   result=await h.call("historical_school_population_review",{date:"2020-06-10"});
   assert.deepEqual(result.items.find(item=>item.personId==="learner").enrollmentCoverage,{state:"scope_conflict"});
 });
+
+
+test("reverse identity coverage counts orphan and conflicting references without counting people",()=>{
+  const {summarizeDirectoryReferenceCoverage:coverage}=require("../functions/school-enrollment.js");
+  const scope={schoolId:"school",yearId:"year"};
+  const row={...scope,personId:"learner"};
+  const people=new Map([["learner",{schoolId:"school",kind:"student"}],["staff",{schoolId:"school",kind:"staff"}],["foreign",{schoolId:"other",kind:"student"}]]);
+  assert.deepEqual(coverage([row,row,{...row,personId:"missing"},{...row,personId:null},{...row,personId:"staff"},{...row,personId:"foreign"},{...row,schoolId:"other"},{...row,yearId:"other"}],people,scope),{records:8,matched:2,missingPerson:1,invalidPersonReference:1,wrongPersonKind:1,scopeConflict:3});
+});
+test("annual reverse identity callable is school scoped and returns aggregates only",async()=>{
+  const h=placementServiceFixture();
+  h.rows.set(h.root+"student_registrations/orphan",{schoolId:"review-school",yearId:"year",personId:"missingPrivatePerson"});
+  h.rows.set(h.root+"enrollments/foreignReference",{schoolId:"review-school",yearId:"year",personId:"foreignPrivatePerson"});
+  h.rows.set(h.root+"people/foreignPrivatePerson",{schoolId:"foreign",kind:"student",displayName:"Foreign private name"});
+  let result=await h.call("annual_directory_reference_coverage");
+  assert.equal(result.state,"reviewed");assert.equal(result.registrations.matched,1);assert.equal(result.registrations.missingPerson,1);
+  assert.equal(result.enrollments.scopeConflict,1);assert.equal(result.officialPopulationVerified,false);
+  for(const secret of ["missingPrivatePerson","foreignPrivatePerson","Foreign private name","foreignReference"])assert.equal(JSON.stringify(result).includes(secret),false);
+  await assert.rejects(h.call("annual_directory_reference_coverage",{},"teacher"),e=>e.code==="permission-denied");
+  await assert.rejects(h.call("annual_directory_reference_coverage",{},"platform"),e=>e.code==="permission-denied");
+  for(let i=0;i<5000;i++)h.rows.set(h.root+"people/extra"+i,{schoolId:"review-school",kind:"student"});
+  result=await h.call("annual_directory_reference_coverage");assert.equal(result.state,"directory_limit");assert.equal(result.registrations,null);assert.equal(result.enrollments,null);
+});
