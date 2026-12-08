@@ -20,7 +20,7 @@ function row(entry){
  const card=node("article","");card.className="finance-entry";
  const title=node("strong",entry.description),delta=node("p",money(entry.amountMinor));
  card.append(title,delta,node("p","Balance after transaction: "+money(entry.balanceMinor)));
- if(entry.creditDeltaMinor||entry.type==="record_payment")card.append(node("p","Amount applied to balance: "+money(-entry.deltaMinor)+" · Credit change: "+money(entry.creditDeltaMinor||0)));if(entry.createdAt)card.append(node("p",new Date(entry.createdAt).toLocaleString("en-PH")));
+ if(entry.creditDeltaMinor||entry.type==="record_payment")card.append(node("p","Receivable change: "+money(entry.deltaMinor)+" · Credit change: "+money(entry.creditDeltaMinor||0)));if(entry.createdAt)card.append(node("p",new Date(entry.createdAt).toLocaleString("en-PH")));
  return card;
 }
 async function loadStatement(run,append=false){
