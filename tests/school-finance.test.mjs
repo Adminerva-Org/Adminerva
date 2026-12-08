@@ -4,7 +4,7 @@ import {randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 const require=createRequire(new URL("../functions/package.json",import.meta.url));
-const {createSchoolFinanceService,createStudentFinanceService,studentEntry,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
+const {createSchoolFinanceService,createStudentFinanceService,studentEntry,paymentSplit,amount,nextBalance,operation,dayBounds,journalTotals}=require("./school-finance.js");
 test("money accepts only bounded positive whole centavos",()=>{
  for(const v of [0,-1,0.01,NaN,Infinity,"100",Number.MAX_SAFE_INTEGER,1000000001])assert.throws(()=>amount(v),{code:"invalid-argument"});
  assert.equal(amount(101),101);assert.equal(nextBalance(101,-101),0);assert.throws(()=>nextBalance(100,-101),{code:"failed-precondition"});assert.throws(()=>operation("not-a-uuid"),{code:"invalid-argument"});
@@ -26,6 +26,14 @@ test("posting date boundaries and collection corrections stay distinct",()=>{
 test("student statement projection does not expose internal references or correction reasons",()=>{
  const row=studentEntry({entryId:"example",sequence:3,type:"reverse_entry",description:"Internal investigation",amountMinor:100,deltaMinor:100,balanceMinor:100,createdAt:1,reversesEntryId:"previous",reference:"private-bank-reference",cashierSessionId:"private-session",actorUid:"private-staff"});
  assert.equal(row.description,"Account correction");for(const name of ["reference","cashierSessionId","actorUid","method"])assert.equal(Object.hasOwn(row,name),false);
+});
+test("verified receipt splitting preserves gross money and requires review of excess",()=>{
+ assert.deepEqual(paymentSplit(900,600),{appliedMinor:600,unappliedMinor:0});
+ assert.deepEqual(paymentSplit(900,1000,true),{appliedMinor:900,unappliedMinor:100});
+ assert.deepEqual(paymentSplit(0,300,true),{appliedMinor:0,unappliedMinor:300});
+ assert.throws(()=>paymentSplit(900,1000),{code:"failed-precondition"});
+ const totals=journalTotals([{type:"record_payment",amountMinor:1000,method:"cash",creditDeltaMinor:100},{type:"apply_credit",amountMinor:100,creditDeltaMinor:-100},{type:"reverse_entry",originalType:"apply_credit",amountMinor:100,creditDeltaMinor:100}]);
+ assert.equal(totals.paymentsMinor,1000);assert.equal(totals.creditsAllocatedMinor,100);assert.equal(totals.creditAllocationCorrectionsMinor,100);assert.equal(totals.creditMovementMinor,100);assert.equal(totals.methods.cash,1000);
 });
 const emulator=process.env.FIRESTORE_EMULATOR_HOST||"";
 test("Firestore emulator: posting, races, isolation, revocation and reversals",{skip:!emulator,timeout:90000},async()=>{
@@ -179,6 +187,42 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   await db.doc(root+"memberships/"+aliceUid).update({status:"suspended"});await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
   await db.doc(root+"memberships/"+aliceUid).update({status:"active"});await db.doc(root+"people/alice").update({authUid:bobUid});await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
   await db.doc(root+"people/alice").update({authUid:aliceUid});
+  // Actual received funds are preserved as credit, never negative receivables or a second collection.
+  paymentSessionId=randomUUID();await call("open_cashier_session",{requestId:paymentSessionId,openingFloatMinor:0});
+  const excessReceipt=randomUUID(),excess={amountMinor:11000,method:"cash",reference:"EXCESS-1",allowExcess:true};
+  const received=await post("record_payment","alice",aliceAfter.revision,excess,excessReceipt);assert.equal(received.balanceMinor,0);assert.equal(received.creditMinor,800);
+  assert.equal((await post("record_payment","alice",aliceAfter.revision,excess,excessReceipt)).replayed,true);
+  const fullReceipt=randomUUID();const full=await post("record_payment","alice",received.revision,{amountMinor:300,method:"cash",reference:"EXCESS-2",allowExcess:true},fullReceipt);assert.equal(full.balanceMinor,0);assert.equal(full.creditMinor,1100);
+  await assert.rejects(post("record_payment","bob",2,excess),{code:"already-exists"});
+  const nextCharge=await call("create_fee",{yearId:"year",code:"ACTIVITY",name:"Activity",amountMinor:1000});
+  const charged=await post("post_charge","alice",full.revision,{feeId:nextCharge.feeId});assert.equal(charged.balanceMinor,1000);assert.equal(charged.creditMinor,1100);
+  await assert.rejects(post("apply_credit","alice",charged.revision,{sourcePaymentId:excessReceipt,amountMinor:801}),{code:"failed-precondition"});
+  await assert.rejects(post("apply_credit","bob",2,{sourcePaymentId:excessReceipt,amountMinor:100}),{code:"not-found"});
+  await assert.rejects(call("apply_credit",{personId:"alice",yearId:"year",expectedRevision:charged.revision,requestId:randomUUID(),sourcePaymentId:excessReceipt,amountMinor:500},oversight),{code:"permission-denied"});
+  const allocationId=randomUUID(),allocation={sourcePaymentId:excessReceipt,amountMinor:500};
+  const applied=await post("apply_credit","alice",charged.revision,allocation,allocationId);assert.equal(applied.balanceMinor,500);assert.equal(applied.creditMinor,600);
+  assert.equal((await post("apply_credit","alice",charged.revision,allocation,allocationId)).replayed,true);
+  const creditStatement=await call("statement",{personId:"alice",yearId:"year"});
+  assert.equal(creditStatement.creditSources.find(l=>l.sourcePaymentId===excessReceipt).remainingMinor,300);
+  assert.equal(creditStatement.entries.find(e=>e.entryId===excessReceipt).amountMinor,11000);
+  assert.equal(creditStatement.entries.find(e=>e.entryId===fullReceipt).deltaMinor,0);
+  const studentCredit=await own("my_statement",{yearId:"year"});assert.equal(studentCredit.creditMinor,600);assert.equal(Object.hasOwn(studentCredit,"creditSources"),false);
+  assert.ok(studentCredit.entries.every(e=>!Object.hasOwn(e,"sourcePaymentId")&&!Object.hasOwn(e,"reference")));
+  await assert.rejects(post("request_reversal","alice",applied.revision,{entryId:excessReceipt,reason:"Payment has allocated credit"}),{code:"failed-precondition"});
+  const allocationRequest=await post("request_reversal","alice",applied.revision,{entryId:allocationId,reason:"Correct allocation"});
+  const reversedAllocation=await call("approve_reversal",{personId:"alice",yearId:"year",expectedRevision:applied.revision,requestId:randomUUID(),approvalId:allocationRequest.approvalId},third);
+  assert.equal(reversedAllocation.balanceMinor,1000);assert.equal(reversedAllocation.creditMinor,1100);
+  const receiptRequest=await post("request_reversal","alice",reversedAllocation.revision,{entryId:excessReceipt,reason:"Correct recorded receipt"});
+  const reversedReceipt=await call("approve_reversal",{personId:"alice",yearId:"year",expectedRevision:reversedAllocation.revision,requestId:randomUUID(),approvalId:receiptRequest.approvalId},third);
+  assert.equal(reversedReceipt.balanceMinor,11200);assert.equal(reversedReceipt.creditMinor,300);
+  assert.equal((await call("statement",{personId:"alice",yearId:"year"})).creditSources.length,1);
+  const creditSession=(await call("current_cashier_session")).session;assert.equal(creditSession.paymentCount,2);assert.equal(creditSession.methods.cash,11300);
+  await call("close_cashier_session",{sessionId:creditSession.sessionId,expectedRevision:creditSession.revision,requestId:randomUUID(),countedCashMinor:11300,reason:""});
+  const creditJournal=await call("daily_journal",{date:setup.postingDate});assert.equal(creditJournal.pageTotals.paymentsMinor,16300);assert.equal(creditJournal.pageTotals.creditsAllocatedMinor,500);assert.equal(creditJournal.pageTotals.creditAllocationCorrectionsMinor,500);assert.equal(creditJournal.pageTotals.creditMovementMinor,300);assert.equal(creditJournal.pageTotals.paymentCorrectionsMinor,15000);
+  // Corrupt a receipt source in the emulator; both staff reads and new posting must fail closed.
+  const {createHash}=await import("node:crypto"),aid=createHash("sha256").update(JSON.stringify(["alice","year"])).digest("hex"),lotRef=db.doc(root+"finance_student_accounts/"+aid+"/credit_lots/"+fullReceipt);
+  await lotRef.update({remainingMinor:299});await assert.rejects(call("statement",{personId:"alice",yearId:"year"}),{code:"data-loss"});
+  await lotRef.update({remainingMinor:300});
   await call("set_student_statement_policy",{enabled:false,expectedRevision:1,reason:"Publication temporarily paused"});
   assert.equal((await own("my_finance_setup")).enabled,false);
   await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
