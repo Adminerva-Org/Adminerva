@@ -1189,6 +1189,7 @@ test("Finance accounts, entries, uniqueness claims and approval requests are cal
   ["schools",school,"finance_cashier_sessions","session"],
   ["schools",school,"finance_cashier_registers","register"],
   ["schools",school,"finance_fee_schedules","schedule"],
+  ["schools",school,"configuration","finance"],
   ["schools",school,"finance_billing_batches","batch"]
  ];
  await env.withSecurityRulesDisabled(async ctx=>{
