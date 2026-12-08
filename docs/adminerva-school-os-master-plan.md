@@ -774,3 +774,5 @@ Focused follow-up reuses the exact editor-confirmed school project revision inst
 
 
 **2026-12-08 — Closed practical exam handoff reconciliation:** PR #461 reconciled against main `ce35981399bfbdde23985e2777d8a6fc7e57542e`; preserve newer work. General instructions visible, personalized scenario/rubric/editor/execution locked. Submit only verified immutable current-epoch final checkpoint, including historical verified account UID; reject ambiguous checkpoints and conflicting/missing private assignments. Preserve original variant and canonical submission, version and audit paths. Existing deadline/late policy, enrollment and grade/revision checks remain. Focused regressions and cache refresh; narrow two-callable deployment. No production records or due dates changed. New-head CI, merge, deployment and authenticated acceptance pending.
+
+Closed-exam historical confirmation banner uses the same bounded verified UID history and refuses ambiguous or foreign-person receipts; historical metadata remains accessible after transfer without granting editor/submission authorization. Added focused metadata isolation regression.

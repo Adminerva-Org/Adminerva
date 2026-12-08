@@ -173,3 +173,25 @@ test("historical compatibility never bypasses exams, class assignment, ownership
  await assert.rejects(h.projects(q.request),/unavailable/);
  await assert.rejects(h.projects({data:{...q.request.data,projectId:"not-mine"}}),/unavailable/);
 });
+
+test("exam close status preserves recovered student receipt metadata without exposing source",async()=>{
+ const h=harness({enrolled:false,examClosed:true});
+ h.records.get(prefix+"assessments/"+taskId).manualSessionEpoch=2;
+ const base=prefix+"studio_exam_close_receipts/"+taskId+"/sessions/2/studio_exam_final_checkpoints/";
+ const row={schoolId,taskId,studentUid:previousUid,personId,closingEpoch:2,projectRevision:3,savedAt:{toMillis:()=>1000},files:[{content:"private source"}]};
+ h.records.set(base+previousUid,row);
+ const request={data:{action:"exam_close_status",schoolId,taskId,sessionEpoch:2}};
+ const result=await h.assessments(request);
+ assert.equal(result.confirmed,true);
+ assert.equal(result.projectRevision,3);
+ assert.equal(result.files,undefined);
+ h.records.set(base+uid,{...row,studentUid:uid});
+ const ambiguous=await h.assessments(request);
+ assert.equal(ambiguous.confirmed,false);
+ assert.equal(ambiguous.projectRevision,null);
+ h.records.delete(base+uid);
+ h.records.set(base+previousUid,{...row,personId:"another-person"});
+ const foreign=await h.assessments(request);
+ assert.equal(foreign.confirmed,false);
+ assert.equal(foreign.savedAt,null);
+});
