@@ -39,6 +39,7 @@
 <section id="financeBillingReview" hidden aria-labelledby="financeBillingHeading"><h3 id="financeBillingHeading">Review billing page</h3><p id="financeBillingSummary"></p><div id="financeBillingRows" class="finance-entries"></div><div class="finance-row"><button id="financeBillingPost" type="button">Post reviewed charges</button><button id="financeBillingNext" type="button" class="finance-secondary" hidden>Preview next registration page</button><button id="financeBillingCancel" type="button" class="finance-secondary">Close preview</button></div></section>
 </details>
 <p id="financeOperatorStatus" class="finance-help" hidden></p>
+<details class="finance-card" id="financePortalPolicy" hidden><summary>Student statement publication</summary><p class="finance-help">Disabled by default. Enable only after reviewing the school’s billing records and authorizing students to see their own posted charges, payments and corrections. Internal notes and bank references remain private. This does not enable online payment collection.</p><p id="financePortalState" role="status"></p><form id="financePortalForm" class="finance-row"><label><input type="checkbox" name="enabled"> Allow students to view their own statements</label><label>Authorization reason<input name="reason" required maxlength="300"></label><button type="submit">Save publication policy</button></form></details>
 <details class="finance-card" id="financeAccess" hidden><summary>Finance personnel responsibilities</summary>
 <p class="finance-help">Assign responsibilities to an existing active staff membership. Use the canonical Staff person ID from People &amp; Access. School Administrators cannot assign their own responsibilities. Academic roles are not changed.</p>
 <form id="financeStaffFind" class="finance-row"><label>Staff person ID<input name="personId" required maxlength="128" autocomplete="off"></label><button type="submit">Find staff</button></form>
@@ -85,6 +86,6 @@
 <script src="js/core/adminerva-loader.js?v=7371b7ad6288"></script>
 <script defer src="js/core/adminerva-nav.js?v=20261207-finance-staff"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-finance-staff"></script>
-<script type="module" src="js/school-admin/finance.mjs?v=20261207-6"></script>
+<script type="module" src="js/school-admin/finance.mjs?v=20261208-portal"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=20261207-finance2"></script>
 </body></html>
