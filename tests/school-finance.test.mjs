@@ -223,6 +223,9 @@ test("Firestore emulator: posting, races, isolation, revocation and reversals",{
   const {createHash}=await import("node:crypto"),aid=createHash("sha256").update(JSON.stringify(["alice","year"])).digest("hex"),lotRef=db.doc(root+"finance_student_accounts/"+aid+"/credit_lots/"+fullReceipt);
   await lotRef.update({remainingMinor:299});await assert.rejects(call("statement",{personId:"alice",yearId:"year"}),{code:"data-loss"});
   await lotRef.update({remainingMinor:300});
+  const creditRace=await Promise.allSettled([post("apply_credit","alice",reversedReceipt.revision,{sourcePaymentId:fullReceipt,amountMinor:200}),post("apply_credit","alice",reversedReceipt.revision,{sourcePaymentId:fullReceipt,amountMinor:200})]);
+  assert.equal(creditRace.filter(r=>r.status==="fulfilled").length,1);assert.equal(creditRace.find(r=>r.status==="rejected").reason.code,"failed-precondition");
+  const afterRace=await call("statement",{personId:"alice",yearId:"year"});assert.equal(afterRace.creditMinor,100);assert.equal(afterRace.balanceMinor,11000);
   await call("set_student_statement_policy",{enabled:false,expectedRevision:1,reason:"Publication temporarily paused"});
   assert.equal((await own("my_finance_setup")).enabled,false);
   await assert.rejects(own("my_statement",{yearId:"year"}),{code:"permission-denied"});
