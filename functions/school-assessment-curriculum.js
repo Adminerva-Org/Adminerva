@@ -112,7 +112,7 @@ async function handleAssessmentAlignment({db,request,FieldValue}){
    return {interventionId:ref.id,revision:next.revision,status:next.status};
   }
   if(action==="list_interventions"){
-   const query=mode==="teacher"?cases.where("offeringId","==",offeringId):cases.where("offeringId","==",offeringId).select("schoolId","offeringId","mapId","version","status");
+   const base=cases.where("offeringId","==",offeringId),query=mode==="teacher"?(input.summaryOnly===true?base.select("schoolId","offeringId","mapId","version","status","ownerUid","personId"):base):base.select("schoolId","offeringId","mapId","version","status");
    const rows=await tx.get(query.limit(501));
    if(rows.size>500)return {limited:true,publishedVersion};
    const valid=rows.docs.filter(d=>caseValid(d.data()));
@@ -120,6 +120,7 @@ async function handleAssessmentAlignment({db,request,FieldValue}){
    const roster=await currentPeople();if(!roster)return {limited:true,publishedVersion};
    const names=new Map(roster.people.map(p=>[p.personId,p.name]));
    const owned=valid.filter(d=>d.data().ownerUid===ctx.uid&&names.has(d.data().personId));
+   if(input.summaryOnly===true)return {publishedVersion,summary:interventions.summary(owned.map(d=>d.data()),publishedVersion),unavailableCount:valid.length-owned.length};
    return {publishedVersion,summary:interventions.summary(owned.map(d=>d.data()),publishedVersion),records:owned.map(d=>({...interventions.view(d),studentName:names.get(d.data().personId)})).sort((a,b)=>b.updatedAt-a.updatedAt),unavailableCount:valid.length-owned.length};
   }
   if(action==="intervention_history"){

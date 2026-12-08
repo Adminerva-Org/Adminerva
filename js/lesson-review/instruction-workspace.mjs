@@ -47,11 +47,15 @@ export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope=
   if(key==="curriculum"){curriculum=mountCurriculumMap({...args,alignmentEditor});disposers.push(()=>curriculum?.dispose());}
   if(key==="pacing")disposers.push(mountDeliveryReport(args));
   if(key==="delivery")disposers.push(mountDeliveryLedger(args));
-  if(key==="assessment")disposers.push(mountClassAssessmentAlignment({...args,readOnly:scope!=="teacher"}));
+  if(key==="assessment")disposers.push(mountClassAssessmentAlignment({...args,readOnly:true}));
   if(key==="competency")disposers.push(mountMasteryPanel(args));
  }
  open(buttons.has(initialView)?initialView:"overview");
- return {open,activeView:()=>active,hasUnsaved:()=>Boolean(curriculum?.hasUnsaved()),dispose:()=>{alive=false;for(const dispose of disposers)if(typeof dispose==="function")dispose();host.replaceChildren();}};
+ function refreshCurriculum(){
+  if(!alive||!current()||!panels.has("curriculum"))return;
+  curriculum?.dispose();curriculum=mountCurriculumMap({host:panels.get("curriculum"),call,isCurrent:current,offeringId,scope,alignmentEditor});
+ }
+ return {open,refreshCurriculum,activeView:()=>active,hasUnsaved:()=>Boolean(curriculum?.hasUnsaved()),dispose:()=>{alive=false;for(const dispose of disposers)if(typeof dispose==="function")dispose();host.replaceChildren();}};
 }
 export function mountInstructionChooser({host,call,isCurrent,scope,options,initialOfferingId="",initialView="overview"}){
  let alive=true,workspace=null,selected="",view=initialView;

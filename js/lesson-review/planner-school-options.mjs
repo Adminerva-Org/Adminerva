@@ -1,6 +1,5 @@
-import {mountDeliveryLedger} from "./instruction-delivery.mjs?v=20261208-2";
-import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261208-2";
-import {mountCurriculumMap} from "./curriculum-map.mjs?v=20261207-4";
+import {mountInstructionWorkspace} from "./instruction-workspace.mjs?v=20261208-1";
+import {setCoordinatorReviewScope,clearCoordinatorReviewScope,coordinatorCurriculumUnsaved} from "./coordinator-review.mjs?v=20261208-3";
 import {mountAlignmentEditor} from "./curriculum-alignment.mjs?v=20261207-2";
 import {finishPlannerSchoolLookup,refreshPlanningMode} from "./school-planning-client.mjs?v=20261207-2";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
@@ -14,31 +13,24 @@ import {isLegacyScheduleYear,legacyScheduleNotice} from "./legacy-schedule-compa
 const field=id=>document.getElementById(id);
 const academicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const requestedOfferingId=String(new URL(location.href).searchParams.get("offeringId")||"");
-let officialMap=null,delivery=null;
+let instructionWorkspace=null,workspaceKey="",workspaceView="overview";
 const deliveryPanel=field("plannerClassDelivery"),deliveryHost=deliveryPanel?.querySelector("[data-delivery-host]");
-function showDelivery(){
- delivery?.();delivery=null;if(!deliveryPanel||!deliveryHost)return;
- const scope=picker?.scope,offeringId=window.currentPlannerOfferingId;deliveryPanel.hidden=!(scope?.current&&offeringId);if(deliveryPanel.hidden||!deliveryPanel.open)return;
- const lease=scope.lease(),current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
+function showOfficialMap({refreshAlignment=false}={}){
+ if(!deliveryPanel||!deliveryHost)return;
+ const scope=picker?.scope,offeringId=window.currentPlannerOfferingId,clear=field("plannerAlignmentClear");
+ if(clear)clear.hidden=!window.currentCurriculumAlignment;
+ deliveryPanel.hidden=!(scope?.current&&offeringId);
+ const lease=scope?.current?scope.lease():null,key=lease&&offeringId?JSON.stringify([lease.uid,lease.schoolId,offeringId]):"";
+ if(key!==workspaceKey||deliveryPanel.hidden){instructionWorkspace?.dispose();instructionWorkspace=null;workspaceKey=key;}
+ if(deliveryPanel.hidden||!deliveryPanel.open)return;
+ if(instructionWorkspace){if(refreshAlignment)instructionWorkspace.refreshCurriculum();return;}
+ const current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
  const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
- delivery=mountDeliveryLedger({host:deliveryHost,offeringId,isCurrent:current,call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
+ instructionWorkspace=mountInstructionWorkspace({host:deliveryHost,offeringId,isCurrent:current,alignmentEditor:mountAlignmentEditor,initialView:workspaceView,onViewChange:view=>{workspaceView=view;},call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
 }
-deliveryPanel?.addEventListener("toggle",()=>{if(deliveryPanel.open)showDelivery();});
-const mapPanel=field("plannerOfficialCurriculum"),mapHost=mapPanel?.querySelector("[data-curriculum-host]");
-function showOfficialMap(){
- showDelivery();officialMap?.dispose();officialMap=null;
- if(!mapPanel||!mapHost)return;
- const scope=picker?.scope,offeringId=window.currentPlannerOfferingId;
- const clear=field("plannerAlignmentClear"),alignment=window.currentCurriculumAlignment;
- if(clear)clear.hidden=!alignment;
- mapPanel.hidden=!(scope?.current&&offeringId);if(mapPanel.hidden||!mapPanel.open)return;
- const lease=scope.lease(),current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
- const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
- officialMap=mountCurriculumMap({host:mapHost,offeringId,isCurrent:current,alignmentEditor:mountAlignmentEditor,call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
-}
-field("plannerAlignmentClear")?.addEventListener("click",()=>{if(window.currentCurriculumAlignment&&confirm("Remove the planned curriculum link? Saved revisions remain unchanged.")){window.currentCurriculumAlignment=null;window.protectPlannerDraft?.();showOfficialMap();}});
-mapPanel?.addEventListener("toggle",()=>{if(mapPanel.open)showOfficialMap();});
-document.addEventListener("adminerva:lesson-storage-changed",()=>showOfficialMap());
+deliveryPanel?.addEventListener("toggle",()=>{if(deliveryPanel.open)showOfficialMap();});
+field("plannerAlignmentClear")?.addEventListener("click",()=>{if(window.currentCurriculumAlignment&&confirm("Remove the planned curriculum link? Saved revisions remain unchanged.")){window.currentCurriculumAlignment=null;window.protectPlannerDraft?.();showOfficialMap({refreshAlignment:true});}});
+document.addEventListener("adminerva:lesson-storage-changed",()=>showOfficialMap({refreshAlignment:true}));
 let serial=0,picker=null,offerings=[],sectionRecords=[],pendingOfferingId=requestedOfferingId||String(window.pendingPlannerOfferingId||"");
 
 function classLabel(item){
