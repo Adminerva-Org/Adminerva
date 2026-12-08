@@ -177,3 +177,29 @@ test("competency evidence uses only published unambiguous rubric results without
  const result=summarizeEvidence({grades,task,taskId:"t",schoolId:"s",alignment});
  assert.equal(result.eligibleRows,1);assert.equal(result.excludedRows,5);assert.equal(result.unpublishedRows,1);assert.equal(result.competencies[0].awarded,6);assert.equal(result.competencies[0].possible,8);
 });
+
+const {classify,validatePolicy,DEFAULT_POLICY,buildReport}=require("../functions/school-competency-mastery.js");
+test("mastery policy is opt-in and requires multiple distinct recent blueprint results",()=>{
+ const now=Date.UTC(2026,11,7),p={...DEFAULT_POLICY,enabled:true},sample={taskId:"a",blueprintId:"a",publishedAt:now-1000,percent:90};
+ assert.equal(classify([],p,now).status,"not_assessed");
+ assert.equal(classify([sample],DEFAULT_POLICY,now).status,"evidence_only");
+ assert.equal(classify([sample,{...sample,taskId:"a2",publishedAt:now-2000}],p,now).status,"insufficient_evidence");
+ assert.equal(classify([sample,{...sample,taskId:"b",blueprintId:"b",publishedAt:now-91*86400000}],p,now).status,"insufficient_evidence");
+ assert.equal(classify([sample,{...sample,taskId:"b",blueprintId:"b",percent:85}],p,now).status,"consistent_at_target");
+ assert.equal(classify([sample,{...sample,taskId:"b",blueprintId:"b",percent:70}],p,now).status,"mixed_evidence");
+ assert.equal(classify([{...sample,percent:60},{...sample,taskId:"b",blueprintId:"b",percent:70}],p,now).status,"below_target");
+ assert.throws(()=>validatePolicy({...p,minimumAssessments:1}),{code:"invalid-argument"});
+});
+test("mastery report preserves current person identity and excludes stale, duplicate, foreign and retrospective evidence",()=>{
+ const now=Date.UTC(2026,11,7),publication={mapId:"map",version:2,content:{title:"Math",source:"School guide",units:[{unitId:"unit",week:1,title:"Unit",competencies:[{code:"M1",description:"Official"}]}]}};
+ const task={offeringId:"class",submissionSource:"studio",title:"Assessment",blueprintId:"b1",rubric:[{name:"A",points:10}]};
+ const mapping={schoolId:"s",offeringId:"class",mapId:"map",version:2,revision:1,mappings:[{criterionIndex:0,unitId:"unit",code:"M1"}]};
+ const t=(taskId,patch={},link={})=>{const x={...task,...patch};return {taskId,task:x,alignment:{...mapping,taskId,rubricFingerprint:rubricIdentity(x),...link}};};
+ const g=(taskId,personId,studentUid,points)=>({schoolId:"s",taskId,offeringId:"class",status:"published",personId,studentUid,gradeSchema:"rubric_v1",evidenceType:"studio",submissionId:"sub",submissionVersion:1,submissionDigest:"digest",revision:2,pending:0,criteria:[{name:"A",maximum:10,awardedPoints:points,pendingPoints:0}],awarded:points,total:10,publishedAt:now-1000});
+ const people=[{personId:"p",authUid:"new",previousAuthUids:["old"]},{personId:"q",authUid:"q"}],tasks=[t("a"),t("a-copy"),t("b",{blueprintId:"b2"}),t("c",{blueprintId:"b3"},{retrospective:true}),t("d",{blueprintId:"b4"},{version:1}),t("e",{blueprintId:"b5"},{rubricFingerprint:"bad"})];
+ const grades=[g("a","p","old",9),g("a-copy","p","new",9),g("b","p","new",7),g("c","p","new",10),g("d","p","new",10),g("e","p","new",10),g("a","q","q",10),g("a","q","q",10),g("b","q","foreign",10),g("b","foreign","foreign",10)];
+ const opts={publication,policy:{...DEFAULT_POLICY,enabled:true},people,tasks,grades,schoolId:"s",offeringId:"class",asOf:now};
+ const report=buildReport(opts);assert.deepEqual(report.competencies[0].counts,{not_assessed:1,evidence_only:0,insufficient_evidence:0,consistent_at_target:0,mixed_evidence:1,below_target:0});
+ assert.equal(report.diagnostics.retrospectiveTasks,1);assert.equal(report.diagnostics.olderVersionTasks,1);assert.equal(report.diagnostics.excludedTasks,1);
+ const individual=buildReport({...opts,personId:"p"}).competencies[0];assert.equal(individual.assessments,2);assert.equal(individual.average,80);
+});
