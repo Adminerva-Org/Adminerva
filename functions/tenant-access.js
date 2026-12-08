@@ -7,7 +7,7 @@
 class TenantAccessError extends Error {
   constructor(code, message) { super(message); this.code=code; this.name="TenantAccessError"; }
 }
-const VALID_ROLES=new Set(["student","teacher","registrar","school_admin"]);
+const VALID_ROLES=new Set(["student","teacher","registrar","school_admin","finance"]);
 const LEGACY_PLATFORM_ADMIN_EMAILS=new Set(["babaynike2013@gmail.com"]);
 function verifiedAuthEmail(request){
   if(request?.auth?.token?.email_verified!==true)return "";

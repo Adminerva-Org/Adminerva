@@ -164,6 +164,9 @@ const {createSchoolAssessmentMigrationService}=require("./school-assessment-migr
 exports.schoolAssessmentMigration=onCall(callOptions,safeCallable(createSchoolAssessmentMigrationService({db,resolveUsers:async uids=>(await getAuth().getUsers(uids.map(uid=>({uid})))).users})));
 const {createSchoolStudentProfileService}=require("./school-student-profile.js");
 exports.schoolStudentProfile=onCall(callOptions,safeCallable(createSchoolStudentProfileService({db})));
+const {createSchoolFinanceService,createStudentFinanceService}=require("./school-finance.js");
+exports.schoolFinance=onCall(callOptions,safeCallable(createSchoolFinanceService({db})));
+exports.schoolStudentFinance=onCall(callOptions,safeCallable(createStudentFinanceService({db})));
 const {createSchoolStudentRecordsService}=require("./school-student-records.js");
 exports.schoolStudentRecords=onCall(callOptions,safeCallable(createSchoolStudentRecordsService({db})));
 const {createSchoolClassroomStreamService}=require("./school-classroom-stream.js");

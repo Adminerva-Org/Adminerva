@@ -1175,3 +1175,35 @@ test("operations incidents, audit and probe state are backend-only, including le
    await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
  }
 });
+
+test("Finance accounts, entries, uniqueness claims and approval requests are callable-only",async()=>{
+ const school="finance-test",other="finance-other";
+ const paths=[
+  ["schools",school,"finance_student_accounts","account"],
+  ["schools",school,"finance_student_accounts","account","entries","entry"],
+  ["schools",school,"finance_student_accounts","account","claims","claim"],
+  ["schools",school,"finance_student_accounts","account","credit_lots","receipt"],
+  ["schools",school,"finance_student_accounts","account","payment_plan_control","current"],
+  ["schools",school,"finance_payment_plans","plan"],
+  ["schools",school,"finance_fee_definitions","fee"],
+  ["schools",school,"finance_payment_references","reference"],
+  ["schools",school,"finance_reversal_requests","request"],
+  ["schools",school,"finance_transaction_journal","pointer"],
+  ["schools",school,"finance_cashier_sessions","session"],
+  ["schools",school,"finance_cashier_registers","register"],
+  ["schools",school,"finance_fee_schedules","schedule"],
+  ["schools",school,"configuration","finance"],
+  ["schools",school,"finance_billing_batches","batch"]
+ ];
+ await env.withSecurityRulesDisabled(async ctx=>{
+  const db=ctx.firestore();
+  await Promise.all([...paths.map(p=>setDoc(doc(db,...p),{schoolId:school,status:"posted",balanceMinor:100})),setDoc(doc(db,"platform_schools",school),{state:"active"}),setDoc(doc(db,"platform_schools",other),{state:"active"}),...["school-admin","registrar","teacher","student","other-admin"].map(uid=>setDoc(doc(db,"schools",uid==="other-admin"?other:school,"memberships",uid),{schoolId:uid==="other-admin"?other:school,status:"active",roles:[uid.includes("admin")?"school_admin":uid]}))]);
+ });
+ const clients=[client("admin",ADMIN),...["school-admin","registrar","teacher","student","other-admin"].map(uid=>client(uid,uid+"@example.invalid")),env.unauthenticatedContext().firestore()];
+ for(const db of clients)for(const p of paths){
+  const target=doc(db,...p);
+  await assertFails(getDoc(target));await assertFails(getDocs(collection(db,...p.slice(0,-1))));
+  await assertFails(setDoc(target,{schoolId:school,status:"forged"}));
+  await assertFails(updateDoc(target,{balanceMinor:0}));await assertFails(deleteDoc(target));
+ }
+});

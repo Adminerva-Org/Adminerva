@@ -18,12 +18,12 @@ const workflow=readFileSync(new URL("../js/school-admin/workflow-shell.mjs",impo
 
 test("Registrar is a verified school membership role",()=>{
   assert.deepEqual(activeRoles({status:"active",roles:["registrar","teacher","unknown"]}).sort(),["registrar","teacher"]);
-  assert.match(tenant,/VALID_ROLES=new Set\(\["student","teacher","registrar","school_admin"\]\)/);
+  assert.deepEqual(activeRoles({status:"active",roles:["student","teacher","registrar","school_admin","finance","unknown"]}).sort(),["finance","registrar","school_admin","student","teacher"]);
 });
 
 test("Registrar is granted only through canonical staff-bound access workflows",()=>{
-  assert.match(people,/\["student","teacher","registrar"\]\.includes\(role\)/);
-  assert.match(people,/\["teacher","registrar"\]\.includes\(role\)/);
+  assert.match(people,/\["student","teacher","registrar","finance"\]\.includes\(role\)/);
+  assert.match(people,/\["teacher","registrar","finance"\]\.includes\(role\)/);
   assert.match(people,/registrar_role_person_kind_mismatch/);
   assert.match(people,/role=String\(input\.role\|\|"teacher"\)/);
   assert.match(people,/requestedRole\)\)/);
@@ -85,7 +85,7 @@ test("Registrar global navigation contains only the Registrar SIS workspace when
 
 test("shared workflow shell collapses Registrar navigation to Enrollment and Student Records",()=>{
   assert.match(workflow,/registrarOnly=roles\.includes\("registrar"\)&&!roles\.includes\("school_admin"\)/);
-  assert.match(workflow,/items\.filter\(item=>\["enrollment","student-records"\]\.includes\(item\.key\)\)/);
+  assert.match(workflow,/items\.filter\(item=>\["enrollment","student-records"\]\.includes\(item\.key\)\|\|\(item\.key==="finance"&&roles\.includes\("finance"\)\)\)/);
   assert.match(workflow,/Registrar workflow/);
 });
 
@@ -161,4 +161,16 @@ test("canonical identity correction enforces school membership, duplicate number
   const audit=valid.writes.find(row=>row.value.action==="student_identity_corrected");
   assert.equal(audit.value.before.studentNumber,"001");assert.equal(audit.value.after.studentNumber,"002");
   assert.ok(!valid.writes.some(row=>/student_registrations|class_record_period_grades|enrollments\//.test(row.path)));
+});
+
+
+test("Finance-only navigation does not expose teaching or Registrar workspaces",()=>{
+ const prev=globalThis.location,storage=globalThis.sessionStorage;globalThis.location={pathname:"/school-finance.html",search:"",href:"https://adminerva.example/school-finance.html"};globalThis.sessionStorage={getItem:()=>""};
+ try{const ia=buildNavigationIA({isFinance:true});assert.equal(roleHome("finance"),"school-finance.html");assert.equal(workspaceHome({schoolFinance:true}),"school-finance.html");assert.deepEqual(ia.workspaces.map(w=>w.id),["finance"]);const access={schoolFinance:true,v4Schools:[{schoolId:"school-a",roles:["finance"]}]};assert.equal(sessionDestination("school-enrollment.html",access),"school-finance.html");assert.equal(sessionDestination("school-finance.html",access),"school-finance.html");assert.equal(sessionDestination("teacher-home.html",access),"school-finance.html");}finally{globalThis.location=prev;globalThis.sessionStorage=storage;}
+});
+
+
+test("student financial statement navigation is restricted to verified school students",()=>{
+ const prev=globalThis.location,storage=globalThis.sessionStorage;globalThis.location={pathname:"/school-student-finance.html",search:"",href:"https://adminerva.example/school-student-finance.html"};globalThis.sessionStorage={getItem:()=>""};
+ try{const target="school-student-finance.html",access={schoolStudent:true,v4Schools:[{schoolId:"school-a",roles:["student"]}]};assert.equal(sessionDestination(target,access),target);assert.notEqual(sessionDestination(target,{schoolFinance:true}),target);assert.notEqual(sessionDestination(target,{platformAdmin:true,schoolStudent:true}),target);const ia=buildNavigationIA({isStudent:true,hasSchoolStudent:true});assert.ok(ia.workspaces.flatMap(w=>w.groups).flatMap(g=>g.items).some(i=>i[2]===target));}finally{globalThis.location=prev;globalThis.sessionStorage=storage;}
 });

@@ -59,6 +59,7 @@ export function buildNavigationIA(ctx){
       ws("student-services","Student Services",settings,"Student information, requests, documents, finance and welfare services",[
         group("My Record",[
           live("student-profile","Settings & Profile",settings,"School identity, sign-in account, connected services, notifications, display and privacy controls."),
+          ...(scope.hasSchoolStudent&&!scope.platformTestMode?[needs("student-finance","My Account & Payments","school-student-finance.html","View your own school financial statement when authorized by your school. Online collection is not enabled yet.")]:[]),
           ...(scope.hasSchoolStudent?[live("project-settings","Project & GitHub Settings",settings+"#connected-services","Manage linked repository services in your student settings.")]:[]),
           future("attendance","Attendance Record"),future("conduct","Conduct Record"),
           future("student-documents","Documents & Certificates","Student records, certificates and credentials · Future development"),
@@ -166,10 +167,10 @@ export function buildNavigationIA(ctx){
         future("departments","Departments / Faculties"),future("school-policies","Policies & Handbooks"),future("school-integrations","Integrations")
       ])
     ]),
-    ws("finance","Finance","future-workspace.html?workspace=finance","Billing, cashiering, budgets, accounting and school financial operations",[
+    ws("finance","Finance","school-finance.html","Billing, cashiering, budgets, accounting and school financial operations",[
       group("Student Finance",[
-        future("fee-setup","Fee Setup"),future("billing-ledger","Billing & Student Ledgers"),
-        future("cashier","Cashier / Payments"),future("receipts","Official Receipts"),
+        needs("billing-ledger","Student Accounts","school-finance.html"),
+        future("receipts","Official Receipts"),
         future("refunds","Refunds / Adjustments"),future("scholarships-admin","Scholarships / Discounts")
       ]),
       group("Accounting & Budget",[
@@ -354,13 +355,16 @@ export function buildNavigationIA(ctx){
   const schoolAdminView=ctx.isSchoolAdmin||viewRole==="schooladmin";
   const registrarView=ctx.isRegistrar||viewRole==="registrar";
   const teacherView=ctx.hasSchoolTeacher||viewRole==="teacher"||schoolAdminView;
+  const financeView=ctx.isFinance&&!platformAdmin;
+  const financeOnly=financeView&&!schoolAdminView&&!registrarView&&!teacherView&&!studentView;
   const registrarOnly=registrarView&&!teacherView&&!schoolAdminView;
   const modelCtx={...ctx,isSchoolAdmin:schoolAdminView,isRegistrar:registrarView,
     hasSchoolTeacher:teacherView,hasSchoolStudent:ctx.hasSchoolStudent===true};
 
   const workspaces=systemDefault?system():studentView?student(modelCtx):
-    registrarOnly?[registrarWorkspace()]:teacher(modelCtx).filter(w=>
+    financeOnly?[schoolAdminWorkspaces().find(w=>w.id==="finance")]:registrarOnly?[registrarWorkspace(),...(financeView?[schoolAdminWorkspaces().find(w=>w.id==="finance")]:[])]:teacher(modelCtx).filter(w=>
       !schoolAdminView||ctx.hasSchoolTeacher||viewRole==="teacher"||!["department","classroom","advisory","preparation"].includes(w.id));
+  if(financeView&&!workspaces.some(w=>w.id==="finance")&&!studentView)workspaces.push(schoolAdminWorkspaces().find(w=>w.id==="finance"));
   // Keep planned tools in the master plan, not routine teaching/learning menus.
   for(const workspace of workspaces){
     if(studentView||["classroom","preparation","personnel-self-service","staff-other"].includes(workspace.id)){
@@ -389,7 +393,7 @@ export function buildNavigationIA(ctx){
   const workspaceMatches=w=>
     (routePath(w.route)===route&&routeQueryMatches(w.route))||w.groups.some(g=>g.items.some(itemMatches));
   const homeRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
-    schoolAdminView?"school-admin.html":registrarView?"school-enrollment.html":"teacher-home.html";
+    schoolAdminView?"school-admin.html":registrarView?"school-enrollment.html":financeOnly?"school-finance.html":"teacher-home.html";
   // School Administration is both the administrator landing page and a real
   // workspace with its own Operations / Academic Policy / School Profile nav.
   // Keep student/teacher home pages as Home, but do not collapse the admin
@@ -459,7 +463,7 @@ export function buildNavigationIA(ctx){
     homeLabel:systemDefault?"System Admin":"Home",
     roleLabel:systemDefault?"System administrator":studentView?"Student":
       schoolAdminView?(ctx.hasSchoolTeacher?"School administrator · Teacher":"School administrator"):
-      registrarView?(teacherView?"Registrar · Teacher":"Registrar"):"Teacher",
-    systemDefault,studentView,schoolAdminView,registrarView,platformAdmin
+      registrarView?(teacherView?"Registrar · Teacher":"Registrar"):financeOnly?"Finance":"Teacher",
+    systemDefault,studentView,schoolAdminView,registrarView,financeView,platformAdmin
   };
 }

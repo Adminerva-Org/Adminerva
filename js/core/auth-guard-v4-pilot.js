@@ -1,7 +1,7 @@
-import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
-import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
+import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-finance-staff";
+import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261207-finance-staff";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-school-return";
+import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-finance-staff";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -104,7 +104,7 @@ async function checkAccess(user){
   try {access=await resolveAccountAccess(user);}
   catch {if(check===accessEpoch&&auth.currentUser?.uid===user.uid)showAccessRecovery("We couldn’t check your school access. Check your connection, then retry. If it continues, ask your school administrator to review access.");return;}
   if(check!==accessEpoch||auth.currentUser?.uid!==user.uid)return;
-  const hasVerifiedV4Role=Boolean(access.platformAdmin||access.schoolAdmin||access.schoolRegistrar||access.schoolTeacher||access.schoolStudent);
+  const hasVerifiedV4Role=Boolean(access.platformAdmin||access.schoolAdmin||access.schoolRegistrar||access.schoolTeacher||access.schoolStudent||access.schoolFinance);
   if(access.staffLookupUnavailable&&!hasVerifiedV4Role){
     showAccessRecovery("Your school access check is temporarily unavailable. Your account remains signed in. Please retry before continuing.");return;
   }
@@ -129,7 +129,7 @@ async function checkAccess(user){
   }
 
   // 1. Strict Whitelist Enforcement
-  if (!admittedRole && !access.platformAdmin && !access.schoolAdmin && !access.schoolRegistrar && !access.schoolStudent) {
+  if (!admittedRole && !access.platformAdmin && !access.schoolAdmin && !access.schoolRegistrar && !access.schoolStudent && !access.schoolFinance) {
     try {
       if (access.needsTeacherApproval || !access.students.length) {
         replacePage(roleHome("guest"));
@@ -149,6 +149,7 @@ async function checkAccess(user){
   else if(access.schoolAdmin)actualRole="schooladmin";
   else if(access.schoolRegistrar)actualRole="registrar";
   else if(admittedRole==="teacher")actualRole="teacher";
+  else if(access.schoolFinance)actualRole="finance";
 
   let activeRole = actualRole;
   let platformViewRole="",platformViewSchool="",platformSchoolMode="";
@@ -206,6 +207,10 @@ async function checkAccess(user){
      !(access.platformAdmin||admittedRole==="admin")){
     replacePage(roleHome(actualRole));return;
   }
+  const financeSchool=schoolChoice||choices[0];
+  const financeAdmitted=Boolean(financeSchool?.roles?.some(role=>role==="finance"||role==="school_admin")&&!access.platformAdmin&&!platformSchoolView);
+  if(actualRole==="finance"&&!/\/(school-finance|settings|issues|join-school|wiki)\.html$/.test(currentPath)){replacePage(roleHome("finance"));return;}
+  if(currentPath.endsWith("/school-finance.html")&&!financeAdmitted){replacePage(roleHome(actualRole));return;}
   if(/\/(school-enrollment|school-student-records)\.html$/.test(currentPath)&&
      !(access.schoolAdmin||access.schoolRegistrar||admittedRole==="admin"||platformSchoolView)){
     replacePage(roleHome(actualRole));return;
@@ -226,10 +231,11 @@ async function checkAccess(user){
     replacePage(roleHome(actualRole));return;
   }
   if(actualRole==="schooladmin"&&!access.platformAdmin&&!access.schoolTeacher&&
-     !/\/(teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
+     !/\/(teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|school-finance|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-admin.html");return;
   }
   if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&
+     !(financeAdmitted&&currentPath.endsWith("/school-finance.html"))&&
      !/\/(school-enrollment|school-student-records|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-enrollment.html");return;
   }
@@ -237,6 +243,7 @@ async function checkAccess(user){
      !/\/(owner-schools|agency-headquarters|platform-runtime-lab|admin-analytics|settings|issues|wiki|patch-notes|future-workspace)\.html$/.test(currentPath)){
     replacePage("owner-schools.html");return;
   }
+  if(currentPath.endsWith("/school-student-finance.html")&&(!access.schoolStudent||access.platformAdmin||platformSchoolView)){replacePage(roleHome(actualRole));return;}
   if(/\/(school-student-projects|school-student-settings|school-student-assessments|school-student-grades|student-attendance-officer)\.html$/.test(currentPath)&&
      !(access.schoolStudent||(platformSchoolView&&activeRole==="student"))){
     replacePage(roleHome(actualRole));return;
@@ -247,7 +254,7 @@ async function checkAccess(user){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
       "student-home.html","student-attendance-officer.html","school-student-projects.html","school-student-settings.html",
-      "school-student-assessments.html","school-student-grades.html",
+      "school-student-assessments.html","school-student-grades.html","school-student-finance.html",
       "student-dashboard.html","student-settings.html","student-assessments.html",
       "student-classroom.html","student-subject.html",
       "student-practice.html","student-playground.html","student-xml-lab.html","student-support.html",
@@ -263,6 +270,7 @@ async function checkAccess(user){
       "teacher-home.html","teacher-classroom.html","teacher-advisory.html","teacher-assessment-library.html","school-gradebook.html","class-record.html","pilot-sandbox.html",
       "people-access.html","school-enrollment.html","school-admin.html","school-pilot.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html","future-workspace.html",
       ...(access.schoolAdmin?["school-classes.html","school-profile.html","school-attendance.html","school-student-records.html"]:[]),
+      ...(financeAdmitted?["school-finance.html"]:[]),
       "reclaim-inbox.html","learning-follow-up.html","teacher-analytics.html","practice-analytics.html",
       "assessment-studio.html","submissions.html","gradebook.html","repofetch.html","repobank.html",
       "grading.html","activity-grader.html","group-inspector.html","contribution-inspector.html",
@@ -312,6 +320,7 @@ async function checkAccess(user){
     navigation.dataset.platformAdmin=String(Boolean(access.platformAdmin));
     navigation.dataset.schoolAdmin=String(Boolean(access.schoolAdmin||(
       platformSchoolView&&activeRole==="schooladmin")));
+    navigation.dataset.schoolFinance=String(financeAdmitted);
     navigation.dataset.schoolRegistrar=String(Boolean(access.schoolRegistrar||(
       platformSchoolView&&activeRole==="registrar")));
     navigation.dataset.schoolTeacher=String(Boolean(access.schoolTeacher||(
@@ -329,6 +338,7 @@ async function checkAccess(user){
   document.dispatchEvent(new CustomEvent("adminerva:role-ready", {
     detail:{role:activeRole,platformAdmin:Boolean(access.platformAdmin),
       schoolAdmin:Boolean(access.schoolAdmin||(platformSchoolView&&activeRole==="schooladmin")),
+      schoolFinance:financeAdmitted,
       schoolRegistrar:Boolean(access.schoolRegistrar||(platformSchoolView&&activeRole==="registrar")),
       schoolTeacher:Boolean(access.schoolTeacher||(platformSchoolView&&["schooladmin","teacher"].includes(activeRole))),
       schoolStudent:Boolean(access.schoolStudent||(platformSchoolView&&activeRole==="student")),

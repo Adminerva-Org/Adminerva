@@ -1,12 +1,12 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs";
 /** Same-origin destinations are navigation hints, never proof of access. */
-const studentPages=new Set(["student-home.html","student-classroom.html","student-subject.html","student-support.html","wiki.html","student-dashboard.html","student-assessments.html","student-settings.html","student-practice.html","student-playground.html","student-xml-lab.html","issues.html","school-student-projects.html","school-student-settings.html","school-student-assessments.html","school-student-grades.html"]);
+const studentPages=new Set(["student-home.html","student-classroom.html","student-subject.html","student-support.html","wiki.html","student-dashboard.html","student-assessments.html","student-settings.html","student-practice.html","student-playground.html","student-xml-lab.html","issues.html","school-student-projects.html","school-student-settings.html","school-student-assessments.html","school-student-grades.html","school-student-finance.html"]);
 const staffPages=new Set(["teacher-home.html","teacher-classroom.html","teacher-advisory.html","future-workspace.html","wiki.html","teacher-analytics.html","practice-analytics.html","learning-follow-up.html","lesson-planner.html","presentation.html","schedule.html","library.html","teacher-assessment-library.html","class-record.html","pilot-sandbox.html","repofetch.html","repobank.html","gradebook.html","grading.html","activity-grader.html","group-inspector.html","contribution-inspector.html","assessment-studio.html","assessment-evidence-review.html","submissions.html","reclaim-inbox.html","studio-submissions.html","settings.html","issues.html","school-gradebook.html"]);
 const adminPages=new Set(["users.html","teacher-accounts.html","admin-analytics.html","manage-sections.html","manage-programs.html","manage-subjects.html","owner-schools.html"]);
 const schoolAdminPages=new Set(["school-admin.html","school-pilot.html","school-classes.html","school-profile.html","school-attendance.html","people-access.html","school-enrollment.html","school-student-records.html","reclaim-inbox.html","teacher-assessment-library.html","issues.html","school-grading-schemes.html","school-class-records.html","school-academic-configuration.html","school-academic-structure.html"]);
 const registrarPages=new Set(["school-enrollment.html","school-student-records.html","settings.html","issues.html","wiki.html"]);
 const guestPages=new Set(["guest-home.html","guest-practice.html","guest-playground.html"]);
-export function workspaceHome(access){return access.platformAdmin&&!access.role&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher?"owner-schools.html":access.schoolAdmin?"school-admin.html":access.schoolRegistrar?"school-enrollment.html":access.role||access.schoolTeacher?"teacher-home.html":access.schoolStudent||access.students?.length?"student-home.html":"guest-home.html";}
+export function workspaceHome(access){return access.platformAdmin&&!access.role&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher?"owner-schools.html":access.schoolAdmin?"school-admin.html":access.schoolRegistrar?"school-enrollment.html":access.role||access.schoolTeacher?"teacher-home.html":access.schoolFinance?"school-finance.html":access.schoolStudent||access.students?.length?"student-home.html":"guest-home.html";}
 function selectedMembership(access,uid,requested=""){
   if(!uid||access.platformAdmin||access.legacyRole==="admin"||actualSchoolChoices(access.v4Schools).length<2)return null;
   let remembered="";try{remembered=sessionStorage.getItem("Adminerva_last_verified_school_"+uid)||"";}catch{}
@@ -53,7 +53,10 @@ export function sessionDestination(candidate,access,{uid=""}={}){
       };
       page=v4Routes[page]||page;
     }
-    const allowed=page==="join-school.html"||page==="issues.html"||page==="owner-schools.html"&&(access.platformAdmin||access.role==="admin")||studentPages.has(page)&&(Boolean(access.role)||access.schoolAdmin||access.schoolStudent||access.students?.length)||staffPages.has(page)&&(Boolean(access.role)||access.schoolAdmin||access.schoolTeacher)||registrarPages.has(page)&&Boolean(access.schoolRegistrar)||schoolAdminPages.has(page)&&(access.schoolAdmin||access.role==="admin")||adminPages.has(page)&&access.role==="admin"||guestPages.has(page)&&!access.role&&!access.platformAdmin&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolStudent&&!access.students?.length;
+    const financeSchool=school||actualSchoolChoices(access.v4Schools).find(s=>!requested||s.schoolId===requested);
+    if(page==="school-student-finance.html")return access.schoolStudent&&!access.platformAdmin?page+target.search+target.hash:fallback;
+    if(page==="school-finance.html")return !access.platformAdmin&&financeSchool?.roles?.some(r=>r==="finance"||r==="school_admin")?page+target.search+target.hash:fallback;
+    const allowed=page==="join-school.html"||page==="issues.html"||page==="owner-schools.html"&&(access.platformAdmin||access.role==="admin")||studentPages.has(page)&&(Boolean(access.role)||access.schoolAdmin||access.schoolStudent||access.students?.length)||staffPages.has(page)&&(Boolean(access.role)||access.schoolAdmin||access.schoolTeacher)||registrarPages.has(page)&&Boolean(access.schoolRegistrar)||schoolAdminPages.has(page)&&(access.schoolAdmin||access.role==="admin")||adminPages.has(page)&&access.role==="admin"||guestPages.has(page)&&!access.role&&!access.platformAdmin&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolFinance&&!access.schoolStudent&&!access.students?.length;
     return allowed?page+target.search+target.hash:fallback;
   }catch{return fallback;}
 }
@@ -73,6 +76,7 @@ export function roleHome(role){
     role==="platformowner"?"owner-schools.html":
     role==="schooladmin"?"school-admin.html":
     role==="registrar"?"school-enrollment.html":
+    role==="finance"?"school-finance.html":
     role==="teacher"||role==="superadmin"?"teacher-home.html":
     role==="guest"?"guest-home.html":"";
 }
@@ -81,6 +85,7 @@ function cachedRoleAllows(page,role){
   if(role==="student")return studentPages.has(page);
   if(role==="teacher")return staffPages.has(page);
   if(role==="registrar")return registrarPages.has(page);
+  if(role==="finance")return ["school-finance.html","issues.html","settings.html","wiki.html"].includes(page);
   if(role==="schooladmin")return staffPages.has(page)||schoolAdminPages.has(page);
   if(role==="platformowner")return page==="owner-schools.html"||page==="issues.html"||page==="settings.html";
   if(role==="superadmin")return staffPages.has(page)||schoolAdminPages.has(page)||adminPages.has(page);
