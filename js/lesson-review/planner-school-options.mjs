@@ -26,7 +26,7 @@ function showOfficialMap({refreshAlignment=false}={}){
  if(instructionWorkspace){if(refreshAlignment)instructionWorkspace.refreshCurriculum();return;}
  const current=()=>{try{return auth.currentUser?.uid===lease.uid&&window.currentPlannerOfferingId===offeringId&&scope.assertLease(lease);}catch{return false;}};
  const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolPlanning");
- instructionWorkspace=mountInstructionWorkspace({host:deliveryHost,offeringId,isCurrent:current,alignmentEditor:mountAlignmentEditor,initialView:workspaceView,onViewChange:view=>{workspaceView=view;},call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
+ instructionWorkspace=mountInstructionWorkspace({host:deliveryHost,offeringId,isCurrent:current,alignmentEditor:mountAlignmentEditor,onOpenLibrary:()=>window.openLoadPlanModal?.(),initialView:workspaceView,onViewChange:view=>{workspaceView=view;},call:async(action,fields)=>{if(!current())throw Error("Class context changed.");const response=await api({...fields,schoolId:lease.schoolId,action});if(!current())throw Error("Class context changed.");return response.data;}});
 }
 deliveryPanel?.addEventListener("toggle",()=>{if(deliveryPanel.open)showOfficialMap();});
 field("plannerAlignmentClear")?.addEventListener("click",()=>{if(window.currentCurriculumAlignment&&confirm("Remove the planned curriculum link? Saved revisions remain unchanged.")){window.currentCurriculumAlignment=null;window.protectPlannerDraft?.();showOfficialMap({refreshAlignment:true});}});

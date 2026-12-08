@@ -226,3 +226,32 @@ test("intervention closure is teacher-confirmed, ignores prior tasks and retains
  assert.throws(()=>transition({...row,status:"planned"},{transition:"close",note:"Review"},indicator,policy,4000),{code:"failed-precondition"});
  assert.throws(()=>transition({...row,status:"closed"},{transition:"delivered"},null,policy,4000),{code:"failed-precondition"});
 });
+
+test("shared instruction workspace retains context and lazily mounts detailed views",async()=>{
+ const prior=globalThis.document;
+ class Node {
+  constructor(tag){this.tagName=tag;this.children=[];this.hidden=false;this.isConnected=true;this.attributes={};this.classList={toggle:()=>{}};this._text="";}
+  set textContent(value){this._text=String(value);this.children=[];}
+  get textContent(){return this._text+this.children.map(x=>x.textContent||"").join("");}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this._text="";this.children=[];this.append(...nodes);}
+  setAttribute(name,value){this.attributes[name]=value;}
+ }
+ globalThis.document={createElement:tag=>new Node(tag)};
+ try{
+  const {mountInstructionWorkspace}=await import("../js/lesson-review/instruction-workspace.mjs");
+  const host=new Node("div"),calls=[];
+  const call=async(action,fields)=>{calls.push([action,fields]);if(action==="get_curriculum_pacing")return {pacing:null};if(action==="list_class_assessment_alignment")return {assessments:[]};if(action==="list_interventions")return {summary:{planned:0,delivered:0,closed:0,olderVersion:0}};if(action==="list_delivery")return {records:[],nextCursor:null};throw Error("Unexpected action "+action);};
+  const workspace=mountInstructionWorkspace({host,call,isCurrent:()=>true,offeringId:"class-a",scope:"coordinator"});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(workspace.activeView(),"overview");
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(([,fields])=>fields.offeringId==="class-a"&&fields.scope==="coordinator"));
+  assert.equal(calls.find(([action])=>action==="list_interventions")[1].summaryOnly,true);
+  workspace.open("delivery");await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.filter(([action])=>action==="list_delivery").length,1);
+  workspace.open("overview");workspace.open("delivery");await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.filter(([action])=>action==="list_delivery").length,1);
+  workspace.dispose();assert.equal(host.children.length,0);
+ }finally{globalThis.document=prior;}
+});

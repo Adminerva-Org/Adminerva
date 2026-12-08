@@ -208,6 +208,8 @@ test("school lesson saves, frozen reviews and history enforce ownership and real
  await assert.rejects(call("teacher-a",plan),{code:"failed-precondition"});
  const supervisorLedger=await call("teacher-b",{action:"list_interventions",scope:"coordinator",offeringId:"class-a"});
  assert.equal(supervisorLedger.summary.planned,1);assert.equal("records" in supervisorLedger,false);
+ const overviewLedger=await call("teacher-a",{action:"list_interventions",offeringId:"class-a",summaryOnly:true});
+ assert.equal(overviewLedger.summary.planned,1);assert.equal("records" in overviewLedger,false);
  const update={action:"update_intervention",offeringId:"class-a",interventionId:intervention.interventionId,expectedRevision:1};
  await assert.rejects(call("teacher-a",{...update,transition:"close",note:"Review"}),{code:"failed-precondition"});
  assert.equal((await call("teacher-a",{...update,transition:"delivered"})).revision,2);

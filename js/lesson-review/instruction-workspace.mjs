@@ -25,7 +25,7 @@ function overview({host,api,current,open}){
  }
  void load();return ()=>{alive=false;++serial;host.replaceChildren();};
 }
-export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope="teacher",label="",alignmentEditor=null,onReview=null,initialView="overview",onViewChange=null}){
+export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope="teacher",label="",alignmentEditor=null,onOpenLibrary=null,initialView="overview",onViewChange=null}){
  let alive=true,active="",curriculum=null;const current=()=>alive&&isCurrent()&&host.isConnected;
  const api=(action,fields={})=>call(action,{scope,offeringId,...fields});
  const views=[["overview","Overview"],["curriculum",scope==="teacher"&&alignmentEditor?"Curriculum & lesson alignment":"Official curriculum"],["pacing","Pacing"],["delivery","Delivery records"],["assessment","Assessment alignment"],["competency","Learner support"]];
@@ -33,7 +33,7 @@ export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope=
  const title=el("h3",label||"Class curriculum and instruction","font-semibold text-base break-words");
  nav.setAttribute("role","group");nav.setAttribute("aria-label","Class instruction views");
  for(const [key,text] of views){const b=button(text,()=>open(key));b.setAttribute("aria-pressed","false");buttons.set(key,b);nav.append(b);}
- if(onReview)nav.append(button("Lesson reviews",onReview));
+ if(onOpenLibrary)nav.append(button("Saved lessons & reviews",onOpenLibrary));
  host.replaceChildren(title,nav,body);
  function open(key){
   if(!alive||!current()||!buttons.has(key))return;
@@ -46,8 +46,8 @@ export function mountInstructionWorkspace({host,call,isCurrent,offeringId,scope=
   if(key==="overview")disposers.push(overview({host:panel,api,current,open}));
   if(key==="curriculum"){curriculum=mountCurriculumMap({...args,alignmentEditor});disposers.push(()=>curriculum?.dispose());}
   if(key==="pacing")disposers.push(mountDeliveryReport(args));
-  if(key==="delivery")disposers.push(mountDeliveryLedger(args));
-  if(key==="assessment")disposers.push(mountClassAssessmentAlignment({...args,readOnly:true}));
+  if(key==="delivery"){const records=el("div","","space-y-3");if(onOpenLibrary)panel.append(button("Record delivery from a saved lesson",onOpenLibrary));panel.append(records);disposers.push(mountDeliveryLedger({...args,host:records}));}
+  if(key==="assessment"){const records=el("div","","space-y-3");if(scope==="teacher"){const link=el("a","Edit criterion mappings in Assessment Studio","av-secondary-button min-h-11 inline-flex items-center");link.href="assessment-studio.html?view=deployed";panel.append(link);}panel.append(records);disposers.push(mountClassAssessmentAlignment({...args,host:records,readOnly:true}));}
   if(key==="competency")disposers.push(mountMasteryPanel(args));
  }
  open(buttons.has(initialView)?initialView:"overview");
