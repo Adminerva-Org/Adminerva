@@ -46,14 +46,14 @@ async function creditLot(tx,accountRef,schoolId,accountId,personId,yearId,source
  if(!lot.exists||!source.exists)deny("not-found","Payment credit source is unavailable.");
  const l=lot.data(),e=verifyEntry(source,schoolId,accountId,personId,yearId);
  if(!scoped(lot,schoolId)||l.accountId!==accountId||l.personId!==personId||l.yearId!==yearId||l.sourcePaymentId!==sourcePaymentId||e.type!=="record_payment"||e.creditDeltaMinor<=0||l.originalMinor!==e.creditDeltaMinor||!Number.isSafeInteger(l.remainingMinor)||l.remainingMinor<0||l.remainingMinor>l.originalMinor||!["available","allocated","reversed"].includes(l.status)||(l.status==="available")!==(l.remainingMinor>0))deny("data-loss","Receipt credit source is inconsistent.");
- return {ref:lotRef,...l};
+ return {...l,ref:lotRef,reference:e.reference||"",createdAt:e.createdAt?.toMillis?.()||null};
 }
 async function availableCredits(tx,accountRef,schoolId,accountId,personId,yearId,state){
  const snap=await tx.get(accountRef.collection("credit_lots").where("status","==","available").limit(101));
  if(snap.size>100)deny("resource-exhausted","Too many open credit sources. Contact school Finance.");
  const lots=await Promise.all(snap.docs.map(d=>creditLot(tx,accountRef,schoolId,accountId,personId,yearId,d.id)));
  if(lots.reduce((sum,l)=>sum+l.remainingMinor,0)!==state.creditMinor)deny("data-loss","Available receipt credit does not match the account.");
- return lots.map(l=>({sourcePaymentId:l.sourcePaymentId,originalMinor:l.originalMinor,remainingMinor:l.remainingMinor}));
+ return lots.map(l=>({sourcePaymentId:l.sourcePaymentId,originalMinor:l.originalMinor,remainingMinor:l.remainingMinor,reference:l.reference,createdAt:l.createdAt}));
 }
 function checkedDate(value){if(typeof value!=="string"||!/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(value))deny("invalid-argument","Select a posting date in YYYY-MM-DD format.");const date=new Date(value+"T00:00:00.000Z");if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==value)deny("invalid-argument","Posting date is invalid.");return value;}
 function localDate(timeZone,now=new Date()){try{const parts=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}catch{deny("failed-precondition","Configure a valid school timezone before reviewing collections.");}}
@@ -343,7 +343,7 @@ function createSchoolFinanceService({db}){
      const p=reg.data(),personId=id(p.personId,"Registered person"),accountId=key(personId,yearId),accountRef=ref("finance_student_accounts/"+accountId),claimRef=accountRef.collection("claims").doc(key("fee",s.feeId)),entryRef=posting?accountRef.collection("entries").doc(requestId):null;
      if(!scoped(reg,schoolId)||p.yearId!==yearId||p.status!=="active"||p.programId!==s.programId||p.gradeLevel!==s.gradeLevel)deny("data-loss","Official registration scope mismatch.");
      const [person,account,claim,latest]=await Promise.all([tx.get(ref("people/"+personId)),tx.get(accountRef),tx.get(claimRef),tx.get(accountRef.collection("entries").orderBy("sequence","desc").limit(1))]);
-     const student=checkedPerson(person),state=accountState(account,schoolId,personId,yearId),last=latest.docs[0];if(last)verifyEntry(last,schoolId,accountId,personId,yearId);
+     const student=checkedPerson(person),state=accountState(account,schoolId,personId,yearId),last=latest.docs[0];if(state.creditMinor)await availableCredits(tx,accountRef,schoolId,accountId,personId,yearId,state);if(last)verifyEntry(last,schoolId,accountId,personId,yearId);
      if((!state.revision&&last)||(state.revision&&(!last||last.data().sequence!==state.revision||last.data().balanceMinor!==state.balanceMinor||checkedCredit(last.data().creditMinor)!==state.creditMinor)))deny("data-loss","Student ledger head is inconsistent.");
      let disposition="eligible";
      if(person.data().status!=="active"||person.data().mergedIntoPersonId)disposition="identity_review";
@@ -477,7 +477,7 @@ function createSchoolFinanceService({db}){
     delta=-e.deltaMinor;creditDelta=-e.creditDeltaMinor;gross=e.amountMinor;
     if(e.type==="record_payment"&&e.creditDeltaMinor>0){const lot=await creditLot(tx,accountRef,schoolId,accountId,personId,yearId,originalId);if(lot.status!=="available"||lot.remainingMinor!==lot.originalMinor)deny("failed-precondition","Reverse dependent credit allocations before correcting this payment.");lotWrite={ref:lot.ref,value:{remainingMinor:0,status:"reversed"}};}
     if(e.type==="apply_credit"){const lot=await creditLot(tx,accountRef,schoolId,accountId,personId,yearId,e.sourcePaymentId);const remainingMinor=lot.remainingMinor+e.amountMinor;if(lot.status==="reversed"||remainingMinor>lot.originalMinor||lot.status==="allocated"&&sources.length>=100)deny("failed-precondition","Receipt credit restoration requires review.");lotWrite={ref:lot.ref,value:{remainingMinor,status:"available"}};}
-    description="Reversal: "+str(a.reason,"Reversal reason",300);extra={reversesEntryId:originalId,approvalId:args.approvalId,requestedByUid:a.requestedByUid,requestedByPersonId:a.requestedByPersonId};claimRef=accountRef.collection("claims").doc(key("reversal",originalId));
+    description="Reversal: "+str(a.reason,"Reversal reason",300);extra={...(e.type==="apply_credit"?{sourcePaymentId:e.sourcePaymentId}:{}),reversesEntryId:originalId,approvalId:args.approvalId,requestedByUid:a.requestedByUid,requestedByPersonId:a.requestedByPersonId};claimRef=accountRef.collection("claims").doc(key("reversal",originalId));
    }
    if((await tx.get(claimRef)).exists)deny("already-exists","This fee, payment reference or reversal was already recorded. Review the existing statement.");
    const balanceMinor=nextBalance(state.balanceMinor,delta),creditMinor=nextBalance(state.creditMinor,creditDelta),revision=state.revision+1;
