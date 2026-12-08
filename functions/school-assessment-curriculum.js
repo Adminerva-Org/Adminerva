@@ -5,7 +5,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {requireReviewRole}=require("./school-planning-review.js");
 const {authorizeCoordinator}=require("./school-planning-coordinators.js");
 const {mapKey,canonicalSelection}=require("./school-curriculum-alignment.js");
-const ACTIONS=new Set(["get_assessment_alignment","save_assessment_alignment","assessment_alignment_history","get_assessment_competency_evidence","list_class_assessment_alignment"]);
+const ACTIONS=new Set(["get_assessment_alignment","save_assessment_alignment","assessment_alignment_history","get_assessment_competency_evidence","list_class_assessment_alignment","get_class_mastery","save_mastery_policy"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const hash=value=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 function id(v){if(typeof v!=="string"||!/^[-A-Za-z0-9_]{1,330}$/.test(v))deny("invalid-argument","Choose a verified school record.");return v;}
@@ -55,7 +55,8 @@ function summarizeEvidence({grades,task,taskId,schoolId,alignment}){
 function view(doc){const d=doc.data();return {...d,updatedAt:d.updatedAt?.toMillis?.()||null,createdAt:d.createdAt?.toMillis?.()||null,archivedAt:d.archivedAt?.toMillis?.()||null};}
 async function handleAssessmentAlignment({db,request,FieldValue}){
  const input=request.data||{},action=input.action,mode=input.scope==="school"?"school":input.scope==="coordinator"?"coordinator":"teacher",role=mode==="school"?"school_admin":"teacher";
- const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]}),prefix="schools/"+ctx.schoolId+"/",taskId=action==="list_class_assessment_alignment"?null:id(input.taskId);
+ const ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:[role]}),prefix="schools/"+ctx.schoolId+"/",taskId=["list_class_assessment_alignment","get_class_mastery","save_mastery_policy"].includes(action)?null:id(input.taskId);
+ if(action==="save_mastery_policy"&&mode!=="school")deny("permission-denied","School administration is required to configure mastery indicators.");
  if(action==="save_assessment_alignment"&&mode!=="teacher")deny("permission-denied","Only the responsible teacher can annotate the deployed assessment.");
  return db.runTransaction(async tx=>{
   const [school,member,taskDoc]=await Promise.all([tx.get(db.doc("platform_schools/"+ctx.schoolId)),tx.get(db.doc(prefix+"memberships/"+ctx.uid)),taskId?tx.get(db.doc(prefix+"assessments/"+taskId)):Promise.resolve(null)]);
@@ -83,6 +84,45 @@ async function handleAssessmentAlignment({db,request,FieldValue}){
    return data;
   }
   const links=db.collection(prefix+"assessment_curriculum_links");
+  if(action==="get_class_mastery"||action==="save_mastery_policy"){
+   // Lazy import keeps the reusable assessment validation helpers authoritative.
+   const {validatePolicy,DEFAULT_POLICY,buildReport}=require("./school-competency-mastery.js");
+   const policyRef=db.doc(prefix+"private_config/curriculum_mastery"),policyDoc=await tx.get(policyRef),saved=policyDoc.data();
+   if(saved&&saved.schoolId!==ctx.schoolId)deny("failed-precondition","Mastery policy identity is inconsistent.");
+   const policy={...(saved?validatePolicy(saved):DEFAULT_POLICY),revision:saved?.revision||0};
+   if(action==="save_mastery_policy"){
+    if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==policy.revision)deny("failed-precondition","Policy changed. Refresh before saving.");
+    const next=validatePolicy(input.policy),reason=typeof input.reason==="string"?input.reason.trim():"";
+    if(!reason||reason.length>500)deny("invalid-argument","Record a short reason for this school-wide policy change.");
+    if(saved&&Object.keys(next).every(k=>next[k]===policy[k]))return {policy,unchanged:true};
+    const now=FieldValue.serverTimestamp(),revision=policy.revision+1;
+    if(saved)tx.create(policyRef.collection("revisions").doc(String(policy.revision)),{...saved,archivedAt:now});
+    tx.set(policyRef,{schoolId:ctx.schoolId,...next,revision,updatedBy:ctx.uid,updatedAt:now,reason});
+    tx.create(db.collection(prefix+"planning_audit").doc(),{schoolId:ctx.schoolId,actorUid:ctx.uid,action:"curriculum_mastery_policy_saved",revision,reason,createdAt:now});
+    return {policy:{...next,revision}};
+   }
+   const personId=input.personId?id(input.personId):null;
+   if(personId&&mode!=="teacher")deny("permission-denied","Individual competency details are limited to assigned teachers.");
+   if(!publishedVersion)return {policy,publishedVersion,report:null};
+   const p=await publication(publishedVersion);
+   const [enrollments,taskDocs,mappingDocs,gradeDocs]=await Promise.all([
+    tx.get(db.collection(prefix+"enrollments").where("offeringId","==",offeringId).select("schoolId","offeringId","personId","status").limit(201)),
+    tx.get(db.collection(prefix+"assessments").where("offeringId","==",offeringId).select("schoolId","offeringId","yearId","termId","subjectId","sectionId","status","lifecycle","published","reviewerUid","ownerUid","submissionSource","blueprintId","blueprintRevision","title","instructions","description","assessmentType","personalizedTask.poolFingerprint","rubric").limit(201)),
+    tx.get(links.where("offeringId","==",offeringId).limit(201)),
+    tx.get(db.collection(prefix+"student_grades").where("offeringId","==",offeringId).select("schoolId","taskId","offeringId","personId","studentUid","status","gradeSchema","legacyScalarConvertedAt","migration","evidenceType","submissionId","submissionVersion","submissionDigest","revision","criteria","pending","awarded","total","publishedAt").limit(4001))
+   ]);
+   if(enrollments.size>200||taskDocs.size>200||mappingDocs.size>200||gradeDocs.size>4000)return {policy,publishedVersion,report:null,limited:true};
+   const enrollmentCounts=new Map();
+   for(const d of enrollments.docs){const e=d.data();if(e.schoolId===ctx.schoolId&&e.offeringId===offeringId&&e.status==="active"&&typeof e.personId==="string"&&/^[-A-Za-z0-9_]{1,128}$/.test(e.personId))enrollmentCounts.set(e.personId,(enrollmentCounts.get(e.personId)||0)+1);}
+   const ids=[...enrollmentCounts].filter(([,count])=>count===1).map(([id])=>id);
+   const peopleDocs=await Promise.all(ids.map(id=>tx.get(db.doc(prefix+"people/"+id))));
+   const people=peopleDocs.filter(d=>active(d,ctx.schoolId)&&d.data().kind==="student").map(d=>({personId:d.id,name:String(d.data().displayName||"Student").slice(0,180),authUid:d.data().authUid||"",previousAuthUids:d.data().previousAuthUids||[]}));
+   if(personId&&!people.some(p=>p.personId===personId))deny("not-found","Student is not in the verified current class roster.");
+   const alignments=new Map(mappingDocs.docs.map(d=>[d.id,d.data()]));
+   const tasks=taskDocs.docs.filter(d=>{const t=d.data();return t.schoolId===ctx.schoolId&&t.offeringId===offeringId&&t.status==="deployed"&&t.lifecycle!=="cancelled"&&["studio","github","text","link"].includes(t.submissionSource)&&["yearId","termId","subjectId","sectionId"].every(k=>t[k]===o[k])&&(mode!=="teacher"||(t.reviewerUid||t.ownerUid)===ctx.uid);}).map(d=>({taskId:d.id,task:d.data(),alignment:alignments.get(d.id)}));
+   const report=buildReport({publication:p,policy,people,tasks,grades:gradeDocs.docs.map(d=>d.data()),schoolId:ctx.schoolId,offeringId,asOf:Date.now(),personId});
+   return {policy,publishedVersion,report,unresolvedRosterRows:enrollments.docs.filter(d=>d.data().schoolId===ctx.schoolId&&d.data().offeringId===offeringId&&d.data().status==="active").length-people.length,...(mode==="teacher"?{students:people.map(({personId,name})=>({personId,name})).sort((a,b)=>a.name.localeCompare(b.name))}:{})};
+  }
   if(action==="list_class_assessment_alignment"){
    const tasks=await tx.get(db.collection(prefix+"assessments").where("offeringId","==",offeringId).select("schoolId","offeringId","status","lifecycle","title","reviewerUid","ownerUid","published","yearId","termId","subjectId","sectionId").limit(201));
    if(tasks.size>200)return {limited:true,publishedVersion,assessments:[]};
