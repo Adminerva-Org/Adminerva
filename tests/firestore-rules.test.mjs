@@ -1183,6 +1183,8 @@ test("Finance accounts, entries, uniqueness claims and approval requests are cal
   ["schools",school,"finance_student_accounts","account","entries","entry"],
   ["schools",school,"finance_student_accounts","account","claims","claim"],
   ["schools",school,"finance_student_accounts","account","credit_lots","receipt"],
+  ["schools",school,"finance_student_accounts","account","payment_plan_control","current"],
+  ["schools",school,"finance_payment_plans","plan"],
   ["schools",school,"finance_fee_definitions","fee"],
   ["schools",school,"finance_payment_references","reference"],
   ["schools",school,"finance_reversal_requests","request"],
