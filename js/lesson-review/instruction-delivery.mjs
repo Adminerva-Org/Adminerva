@@ -1,5 +1,3 @@
-import {mountMasteryPanel} from "./competency-mastery.mjs?v=20261208-2";
-import {mountClassAssessmentAlignment} from "./assessment-curriculum.mjs?v=20261207-1";
 import {mountPacingControl} from "./curriculum-pacing.mjs?v=20261207-1";
 /** Class meeting ledger. Teacher attestation, not attendance or mastery. */
 const n=(tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
@@ -28,19 +26,20 @@ function recordCard(record,api,current){
  if(record.note)card.append(n("p",record.note,"text-sm whitespace-pre-wrap break-words"));
  addHistory(card,record,api,current);return card;
 }
+export function mountDeliveryReport({host,call,isCurrent,offeringId,scope="teacher"}){
+ let alive=true;const current=()=>alive&&isCurrent()&&host.isConnected,api=(action,fields={})=>call(action,{scope,offeringId,...fields});
+ const coverage=n("p","","text-sm whitespace-pre-wrap");coverage.setAttribute("role","status");
+ const check=button("Check reported curriculum delivery",async()=>{check.disabled=true;coverage.textContent="Loading class-specific reported coverage…";try{const result=await api("get_curriculum_delivery_coverage");if(!current()||!coverage.isConnected)return;if(result.limited){coverage.textContent="Record volume exceeds the current reporting limit; no incomplete counts are shown.";return;}const c=result.reported;coverage.textContent=c?c.reportedOccurrences+" of "+c.totalOccurrences+" current-version competency occurrences explicitly reported covered · "+c.conductedMeetings+" conducted/partial meeting(s) · "+c.olderVersionMeetings+" older-version and "+c.unmappedMeetings+" unaligned meeting(s). Teacher attestation only, not independent verification or mastery.":"No official published curriculum for this class.";}catch(e){if(current())coverage.textContent=e.message;}finally{check.disabled=false;}});
+ const pacing=n("section","","border rounded-lg p-3 space-y-2");pacing.append(n("h4","Curriculum pacing and follow-up","font-semibold"));mountPacingControl({host:pacing,api,current});
+ host.replaceChildren(n("p","Reported coverage is based on teacher attestations, not independent verification.","text-sm text-slate-600"),check,coverage,pacing);
+ return ()=>{alive=false;host.replaceChildren();};
+}
 export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teacher"}){
  let alive=true,serial=0,cursor=null,rows=[];
  const current=()=>alive&&isCurrent(),api=(action,fields={})=>call(action,{scope,offeringId,...fields}),status=n("p","","text-sm"),list=n("div","","space-y-2");
  status.setAttribute("role","status");
  const refresh=button("Refresh delivery records",()=>load(true)),more=button("Load more records",()=>load(false));more.hidden=true;
- const coverage=n("p","","text-sm whitespace-pre-wrap");coverage.setAttribute("role","status");
- const check=button("Check reported curriculum delivery",async()=>{check.disabled=true;coverage.textContent="Loading class-specific reported coverage…";try{const result=await api("get_curriculum_delivery_coverage");if(!current()||!coverage.isConnected)return;if(result.limited){coverage.textContent="Record volume exceeds the current reporting limit; no incomplete counts are shown.";return;}const c=result.reported;coverage.textContent=c?c.reportedOccurrences+" of "+c.totalOccurrences+" current-version competency occurrences explicitly reported covered · "+c.conductedMeetings+" conducted/partial meeting(s) · "+c.olderVersionMeetings+" older-version and "+c.unmappedMeetings+" unaligned meeting(s). Teacher attestation only, not independent verification or mastery.":"No official published curriculum for this class.";}catch(e){if(current())coverage.textContent=e.message;}finally{check.disabled=false;}});
- const pacing=n("section","","border rounded-lg p-3 space-y-2");pacing.append(n("h4","Curriculum pacing and follow-up","font-semibold"));mountPacingControl({host:pacing,api,current});
- const assessments=n("details","","border rounded-lg p-3 space-y-2"),assessmentHost=n("div","","space-y-2");assessments.append(n("summary","Assessment competency alignment","font-semibold cursor-pointer"),assessmentHost);
- const disposeAssessments=mountClassAssessmentAlignment({host:assessmentHost,call,isCurrent:current,offeringId,scope,readOnly:true});
- const mastery=n("details","","border rounded-lg p-3 space-y-2"),masteryHost=n("div","","space-y-2");mastery.append(n("summary","Competency performance and mastery indicators","font-semibold cursor-pointer"),masteryHost);
- const disposeMastery=mountMasteryPanel({host:masteryHost,call,isCurrent:current,offeringId,scope});
- host.replaceChildren(n("p","Class-specific teacher attestations. These do not prove attendance, approved curriculum coverage or student mastery.","text-sm text-slate-600"),check,coverage,pacing,assessments,mastery,refresh,status,list,more);
+ host.replaceChildren(n("p","Class-specific teacher attestations, not attendance or mastery.","text-sm text-slate-600"),refresh,status,list,more);
  async function load(reset){
   const run=++serial;refresh.disabled=true;more.disabled=true;
   try{const page=await api("list_delivery",{cursor:reset?null:cursor});if(!current()||run!==serial)return;
@@ -49,7 +48,7 @@ export function mountDeliveryLedger({host,call,isCurrent,offeringId,scope="teach
    more.hidden=!cursor;
   }catch(e){if(current()&&run===serial)status.textContent=e.message;}finally{if(current()&&run===serial){refresh.disabled=false;more.disabled=false;}}
  }
- void load(true);return ()=>{alive=false;++serial;disposeMastery();disposeAssessments();host.replaceChildren();};
+ void load(true);return ()=>{alive=false;++serial;host.replaceChildren();};
 }
 export function mountDeliveryChooser({host,call,isCurrent,scope,options}){
  let active=true,dispose=null;const select=n("select","","w-full border rounded-lg min-h-11"),area=n("div","","space-y-3");
