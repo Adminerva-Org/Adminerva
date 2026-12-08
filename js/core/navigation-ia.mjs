@@ -59,6 +59,7 @@ export function buildNavigationIA(ctx){
       ws("student-services","Student Services",settings,"Student information, requests, documents, finance and welfare services",[
         group("My Record",[
           live("student-profile","Settings & Profile",settings,"School identity, sign-in account, connected services, notifications, display and privacy controls."),
+          ...(scope.hasSchoolStudent&&!scope.platformTestMode?[needs("student-finance","My Account & Payments","school-student-finance.html","View your own school financial statement when authorized by your school. Online collection is not enabled yet.")]:[]),
           ...(scope.hasSchoolStudent?[live("project-settings","Project & GitHub Settings",settings+"#connected-services","Manage linked repository services in your student settings.")]:[]),
           future("attendance","Attendance Record"),future("conduct","Conduct Record"),
           future("student-documents","Documents & Certificates","Student records, certificates and credentials · Future development"),
