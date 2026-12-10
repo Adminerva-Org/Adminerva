@@ -52,15 +52,21 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
     if (!current || current.status !== "draft" || !TYPES.has(current.kind)) {
       deny("failed-precondition", "Review an unpublished draft first.");
     }
+    const relative = input.durationMs !== undefined;
+    if (relative && (input.visibleFrom !== undefined || input.visibleUntil !== undefined ||
+        !Number.isSafeInteger(input.durationMs) || input.durationMs < 1 || input.durationMs > MS_30_DAYS)) {
+      deny("invalid-argument", "Choose either a valid display duration or a display window.");
+    }
     const visibleFrom = input.visibleFrom ?? now;
+    const visibleUntil = relative ? now + input.durationMs : input.visibleUntil;
     if (input.screenSafe !== true || !Number.isSafeInteger(visibleFrom) ||
-        !Number.isSafeInteger(input.visibleUntil) || visibleFrom < now ||
-        input.visibleUntil <= visibleFrom || input.visibleUntil > now + MS_30_DAYS) {
+        !Number.isSafeInteger(visibleUntil) || visibleFrom < now ||
+        visibleUntil <= visibleFrom || visibleUntil > now + MS_30_DAYS) {
       deny("invalid-argument", "Confirm the item is safe for the classroom and choose a valid display window.");
     }
     next = {...base, kind: current.kind, authorUid: current.authorUid, status: "published",
       title: requireScreenText(current.title, 100, true), body: requireScreenText(current.body ?? "", 300, false),
-      audience: "class-display", visibleFrom, visibleUntil: input.visibleUntil};
+      audience: "class-display", visibleFrom, visibleUntil};
   } else {
     if (!current || current.status !== "published") deny("failed-precondition", "Only published TV items can be withdrawn.");
     next = {...base, kind: current.kind, authorUid: current.authorUid, status: "withdrawn",

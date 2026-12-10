@@ -1,0 +1,199 @@
+const KINDS = {announcement: "Announcement", reminder: "Reminder", event: "Event"};
+const DURATIONS = new Map([["hour", 3_600_000], ["day", 86_400_000], ["week", 604_800_000]]);
+const BUTTON = "min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-50";
+const FIELD = "block w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-base";
+
+export function noticeActions(mode, record) {
+  return {
+    newDraft: mode === "adviser" || mode === "officer",
+    edit: (mode === "adviser" || mode === "officer") && record?.status === "draft" && record.canEdit === true,
+    publish: mode === "adviser" && record?.status === "draft" && record.canPublish === true,
+    withdraw: mode === "adviser" && record?.status === "published" && record.canWithdraw === true
+  };
+}
+export function publicationWindow(choice) {
+  return DURATIONS.get(choice) ?? null;
+}
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+function action(text, handler) {
+  const button = node("button", text, BUTTON);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+function field(text, control) {
+  const label = node("label", text, "block space-y-1 text-sm font-semibold");
+  label.append(control);
+  return label;
+}
+
+export function createClassTvNoticeManager({host, call}) {
+  let state = null, generation = 0, busy = false;
+  function setBusy(value) {
+    busy = value;
+    host.setAttribute("aria-busy", String(value));
+    for (const control of host.querySelectorAll("button,input,select,textarea")) control.disabled = value;
+  }
+  const status = node("p", "", "text-sm text-slate-700");
+  status.setAttribute("role", "status");
+  status.tabIndex = -1;
+  const editor = node("div", "", "space-y-2");
+  const list = node("ul", "", "divide-y divide-slate-200");
+  const actions = node("div", "", "flex flex-wrap gap-2");
+  const labels = {draft: "Draft · not on TV", published: "Approved"};
+  host.replaceChildren(node("h3", "Class notices", "font-extrabold"), status, actions, editor, list);
+
+  function setScope(scope, mode = null) {
+    const turn = ++generation;
+    state = scope && ["adviser", "officer", "school_admin"].includes(mode) ? {scope, mode} : null;
+    editor.replaceChildren();
+    list.replaceChildren();
+    actions.replaceChildren();
+    setBusy(false);
+    host.hidden = !state;
+    if (!state) {
+      status.textContent = "";
+      return;
+    }
+    actions.append(action("Refresh notices", () => void reload(turn)));
+    if (noticeActions(mode).newDraft) actions.append(action("New draft", () => draftEditor()));
+    void reload(turn);
+  }
+
+  function draftEditor(record = null) {
+    if (!state || busy || (record ? !noticeActions(state.mode, record).edit : !noticeActions(state.mode).newDraft)) return;
+    const form = node("form", "", "space-y-3 rounded-lg border border-slate-300 p-3");
+    const kind = node("select", "", FIELD);
+    for (const [key, label] of Object.entries(KINDS)) kind.append(new Option(label, key));
+    kind.value = record?.kind ?? "announcement";
+    const title = node("input", "", FIELD);
+    title.required = true;
+    title.maxLength = 100;
+    title.value = record?.title ?? "";
+    const body = node("textarea", "", FIELD);
+    body.rows = 3;
+    body.maxLength = 300;
+    body.value = record?.body ?? "";
+    const save = node("button", "Save draft", BUTTON);
+    save.type = "submit";
+    const itemId = record?.itemId ?? crypto.randomUUID();
+    form.append(node("h4", record ? "Edit draft" : "Write a classroom draft", "font-bold"),
+      node("p", "Do not include names, grades, attendance, contact information or private feedback.", "text-sm text-slate-700"),
+      field("Notice type", kind), field("Title", title), field("Message (optional)", body),
+      save, action("Cancel", () => {editor.replaceChildren(); status.focus();}));
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (busy) return;
+      // The display API requires plain single-line text.
+      const text = body.value.replace(/[\r\n\t]+/g, " ").trim();
+      if (!title.value.trim()) {
+        status.textContent = "Enter a title.";
+        title.focus();
+        return;
+      }
+      void mutate("content_draft", {itemId, expectedRevision: record?.revision ?? 0,
+        kind: kind.value, title: title.value.trim(), body: text}, "Draft saved. It is not on the TV.");
+    });
+    editor.replaceChildren(form);
+    title.focus();
+  }
+
+  function review(record) {
+    if (!state || busy || !noticeActions(state.mode, record).publish) return;
+    const form = node("form", "", "space-y-3 rounded-lg border border-slate-300 p-3");
+    const checkbox = node("input");
+    checkbox.type = "checkbox";
+    checkbox.required = true;
+    const checkboxLabel = node("label", "", "flex min-h-[44px] items-center gap-2 text-sm font-bold");
+    checkboxLabel.append(checkbox, document.createTextNode("I reviewed this exact notice. It is safe for everyone in the classroom."));
+    const duration = node("select", "", FIELD);
+    for (const [key, label] of [["hour","1 hour"],["day","24 hours"],["week","7 days"]]) duration.append(new Option(label, key));
+    const publish = node("button", "Publish to classroom TV", BUTTON);
+    publish.type = "submit";
+    form.append(node("h4", "Review before publishing", "font-bold"),
+      node("p", record.title, "break-words font-bold"), node("p", record.body, "break-words text-sm"),
+      field("Show immediately for", duration), checkboxLabel, publish,
+      action("Cancel", () => {editor.replaceChildren(); status.focus();}));
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const durationMs = publicationWindow(duration.value);
+      if (busy || !checkbox.checked || !durationMs) return;
+      void mutate("content_publish", {itemId: record.itemId, expectedRevision: record.revision,
+        screenSafe: true, durationMs}, "Notice approved for the classroom display.");
+    });
+    editor.replaceChildren(form);
+    duration.focus();
+  }
+
+  function render(records) {
+    list.replaceChildren();
+    for (const record of records) {
+      const allowed = noticeActions(state.mode, record);
+      const row = node("li", "", "space-y-2 py-3");
+      row.append(node("h4", record.title, "break-words font-semibold"),
+        node("p", record.body, "break-words text-sm"),
+        node("p", [KINDS[record.kind], labels[record.status], record.status === "published" ?
+          (record.live ? "On TV now" : "Not currently on TV") : ""].filter(Boolean).join(" · "), "text-xs text-slate-600"));
+      const buttons = node("div", "", "flex flex-wrap gap-2");
+      if (allowed.edit) buttons.append(action("Edit draft", () => draftEditor(record)));
+      if (allowed.publish) buttons.append(action("Review for TV", () => review(record)));
+      if (allowed.withdraw) buttons.append(action("Withdraw notice", () => {
+        if (!busy && window.confirm("Remove this notice from the classroom display?")) {
+          void mutate("content_withdraw", {itemId: record.itemId, expectedRevision: record.revision}, "Notice withdrawn.");
+        }
+      }));
+      if (buttons.childElementCount) row.append(buttons);
+      list.append(row);
+    }
+    if (!records.length) list.append(node("li", "No notices to show.", "py-2 text-sm text-slate-600"));
+  }
+
+  async function reload(turn, message = "") {
+    if (!state || busy) return;
+    const {scope} = state;
+    setBusy(true);
+    status.textContent = "Loading class notices…";
+    try {
+      const result = await call(scope, "content_list");
+      if (turn !== generation) return;
+      if (!Array.isArray(result?.items)) throw new Error();
+      render(result.items);
+      status.textContent = message;
+    } catch {
+      if (turn === generation) {
+        list.replaceChildren();
+        status.textContent = [message, "Class notices couldn’t load. Refresh to try again."].filter(Boolean).join(" ");
+      }
+    } finally {if (turn === generation) setBusy(false);}
+  }
+
+  async function mutate(actionName, data, message) {
+    if (!state || busy) return;
+    const turn = generation, {scope} = state;
+    setBusy(true);
+    status.textContent = "Saving…";
+    try {
+      const result = await call(scope, actionName, data);
+      if (turn !== generation) return;
+      const expected = {content_draft: "draft", content_publish: "published", content_withdraw: "withdrawn"}[actionName];
+      if (result?.itemId !== data.itemId || result?.status !== expected || result?.revision !== data.expectedRevision + 1) throw new Error();
+      editor.replaceChildren();
+      setBusy(false);
+      await reload(turn, message);
+      if (turn === generation) status.focus();
+    } catch (error) {
+      if (turn !== generation) return;
+      status.textContent = error?.code === "functions/failed-precondition" ?
+        "This notice changed. Refresh and review the saved version before retrying." :
+        "The save could not be confirmed. Refresh to check before trying again.";
+      status.focus();
+    } finally {if (turn === generation) setBusy(false);}
+  }
+  return {setScope, isBusy: () => busy};
+}

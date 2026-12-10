@@ -1,3 +1,4 @@
+import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -193,4 +194,15 @@ test("TV appointment controls use reviewed revisions and do not reveal names of 
  assert.deepEqual(result.choices.map(row=>[row.name,row.revision]),[["Returning",3],["New",0]]);
  assert.deepEqual(result.active.map(row=>[row.appointmentId,row.label,row.previousAdviser]),
   [["a","Current",false],["c","Former or unlinked learner",true]]);
+});
+
+test("Class TV notice actions separate officer drafts, adviser moderation and admin read-only review",()=>{
+ const draft={status:"draft",canEdit:true,canPublish:true,canWithdraw:true};
+ const published={...draft,status:"published"};
+ assert.deepEqual(noticeActions("officer",draft),{newDraft:true,edit:true,publish:false,withdraw:false});
+ assert.deepEqual(noticeActions("adviser",{...draft,canEdit:false}),{newDraft:true,edit:false,publish:true,withdraw:false});
+ assert.deepEqual(noticeActions("school_admin",published),{newDraft:false,edit:false,publish:false,withdraw:false});
+ assert.equal(noticeActions("adviser",published).withdraw,true);
+ assert.equal(publicationWindow("day"),86400000);
+ assert.equal(publicationWindow("__proto__"),null);
 });

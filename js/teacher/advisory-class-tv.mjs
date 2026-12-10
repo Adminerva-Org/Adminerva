@@ -1,3 +1,4 @@
+import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261211-1";
 // Mounted only after the server confirms this selected section's active adviser.
 const buttonClass = "min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-50";
 const inputClass = "min-h-[44px] min-w-0 max-w-full w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base";
@@ -29,7 +30,8 @@ export function appointmentOptions(data) {
   };
 }
 
-export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOutput, call}) {
+export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOutput, noticeHost, call}) {
+  const notices = createClassTvNoticeManager({host: noticeHost, call});
   let selected, generation = 0, busy = false;
   const clearPin = () => {
     pinOutput.textContent = "";
@@ -44,6 +46,7 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
   }
   function setScope(scope) {
     const turn = ++generation;
+    notices.setScope(null);
     selected = null;
     host.hidden = true;
     launch.disabled = true;
@@ -184,13 +187,15 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
   launch.addEventListener("click", () => {
     if (!selected || busy) return;
     dialog.showModal();
+    notices.setScope(selected, "adviser");
     refresh();
   });
   document.addEventListener("visibilitychange", () => {if (document.hidden) clearPin();});
   window.addEventListener("pagehide", clearPin);
   dialog.addEventListener("close", () => {
+    notices.setScope(null);
     clearPin();
     body.replaceChildren();
   });
-  return {setScope, refresh, isBusy: () => busy};
+  return {setScope, refresh, isBusy: () => busy || notices.isBusy()};
 }

@@ -549,3 +549,18 @@ test("the display validity ends at school midnight or device expiry, whichever i
   const beforeExpiry = await current.feed(device);
   assert.equal(beforeExpiry.validUntil, device.expiresAtMs);
 });
+
+test("notice duration is anchored to server time and cannot bypass consent or override the window", async () => {
+  const current = setup();
+  await current.access("officer", contentDraft);
+  const input = {action: "content_publish", itemId: contentDraft.itemId, expectedRevision: 1,
+    screenSafe: true, durationMs: 86400000, now: 1};
+  await assert.rejects(current.access("officer", input), denied);
+  await assert.rejects(current.access("teacher", {...input, screenSafe: false}), {code: "invalid-argument"});
+  await assert.rejects(current.access("teacher", {...input, visibleUntil: Date.UTC(2027, 0, 1)}), {code: "invalid-argument"});
+  await assert.rejects(current.access("teacher", {...input, durationMs: 31 * 86400000}), {code: "invalid-argument"});
+  assert.equal((await current.access("teacher", input)).status, "published");
+  const published = current.writes.find(({row}) => row.status === "published").row;
+  assert.equal(published.visibleFrom, Date.UTC(2026, 11, 10));
+  assert.equal(published.visibleUntil, Date.UTC(2026, 11, 11));
+});
