@@ -8,7 +8,7 @@ const DEVICE = /^[A-Za-z0-9_-]{22}$/;
 const PIN = /^[0-9]{10}$/;
 const MAJOR_PAYLOAD_LIMIT = 1024;
 const SCOPES = ["schoolId", "sectionId", "yearId"];
-const ROUTES = new Map([["/api/class-tv/pair", "pair"], ["/api/class-tv/feed", "feed"]]);
+const ROUTES = new Map([["/api/class-tv/pair", "pair"], ["/api/class-tv/feed", "feed"], ["/api/class-tv/release", "release"]]);
 
 function secureOrigin(value) {
   if (typeof value !== "string") return "";
@@ -41,7 +41,7 @@ function payload(request, operation) {
   return input;
 }
 
-function createClassTvHttpHandler({pair, feed, configuredOrigin, proxySecret}) {
+function createClassTvHttpHandler({pair, feed, release, configuredOrigin, proxySecret}) {
   return async (request, response) => {
     response.set("Cache-Control", "no-store");
     response.set("X-Content-Type-Options", "nosniff");
@@ -70,7 +70,7 @@ function createClassTvHttpHandler({pair, feed, configuredOrigin, proxySecret}) {
         const result = await pair(input, source);
         return response.status(200).json(result);
       }
-      const result = await feed(input);
+      const result = await (operation === "release" ? release(input) : feed(input));
       if (!result) return response.status(403).json({error: "Display unavailable"});
       return response.status(200).json(result);
     } catch {

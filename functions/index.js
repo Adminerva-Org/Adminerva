@@ -155,7 +155,7 @@ exports.schoolAcademics=onCall(callOptions,safeCallable(createSchoolAcademicsSer
 const {createSchoolAttendanceService}=require("./school-attendance.js");
 exports.schoolAttendance=onCall(callOptions,safeCallable(createSchoolAttendanceService({db}),{diagnosticsService:"schoolAttendance"}));
 const {createSchoolClassTvService}=require("./school-class-tv.js");
-const {createClassTvPairingService}=require("./school-class-tv-display.js");
+const {createClassTvPairingService,createClassTvReleaseService}=require("./school-class-tv-display.js");
 const {createClassTvFeedService}=require("./school-class-tv-feed.js");
 const {createClassTvHttpHandler}=require("./school-class-tv-http.js");
 const {resolveAdvisoryRoster}=require("./school-academics.js");
@@ -172,6 +172,7 @@ exports.schoolClassTvDisplay=onRequest({
   secrets:[classTvPepper,classTvProxy]
 },createClassTvHttpHandler({
   pair:createClassTvPairingService(classTvCore),feed:createClassTvFeedService(classTvCore),
+  release:createClassTvReleaseService(classTvCore),
   configuredOrigin:()=>classTvEnabled()?process.env.ADMINERVA_CLASS_TV_DISPLAY_ORIGIN:"",
   proxySecret:()=>classTvProxy.value()
 }));

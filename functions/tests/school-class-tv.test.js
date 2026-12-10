@@ -3,7 +3,7 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
-const {createClassTvPairingService, authorizeClassTvDevice} = require("../school-class-tv-display.js");
+const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService} = require("../school-class-tv-display.js");
 const {createClassTvFeedService} = require("../school-class-tv-feed.js");
 const {createSchoolClassTvService} = require("../school-class-tv.js");
 
@@ -67,6 +67,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
+    release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
@@ -630,7 +631,8 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   const source = "a".repeat(43), calls = [];
   const pair = async (data, from) => {calls.push({data, from});return {paired:true};};
   const feed = async () => null;
-  const http = createClassTvHttpHandler({pair, feed, configuredOrigin: () => origin, proxySecret: () => proof});
+  const release = async () => ({released:true});
+  const http = createClassTvHttpHandler({pair, feed, release, configuredOrigin: () => origin, proxySecret: () => proof});
   async function send({path="/api/class-tv/pair",url=path, method="POST", headers={}, data={...scope,pin:"0000000000"}} = {}) {
     const req = {path,url,method,rawBody:Buffer.from(JSON.stringify(data)), get: name =>
       ({origin,"content-type":"application/json", "x-adminerva-tv-proxy":proof, "x-adminerva-tv-source":source, ...headers})[name]};
@@ -650,5 +652,28 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   assert.equal(calls.length,0);
   assert.equal((await send()).code,200);
   assert.deepEqual(calls,[{data:{...scope,pin:"0000000000"},from:source}]);
-  assert.equal((await send({path:"/api/class-tv/feed",data:{...scope,deviceId:"a".repeat(22),token:"b".repeat(43)}})).code,403);
+  const credential = {...scope,deviceId:"a".repeat(22),token:"b".repeat(43)};
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential})).code,403);
+  assert.deepEqual((await send({path:"/api/class-tv/release",data:credential})).body,{released:true});
+});
+
+test("a paired display can release only its own slot and leave other devices running", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const a = await current.pair(pin), b = await current.pair(pin), c = await current.pair(pin);
+  assert.deepEqual(await current.pair(pin), {paired:false});
+  const before = current.writes.length;
+  assert.equal(await current.release(a, {deviceId:b.deviceId}), null);
+  assert.equal(await current.release(a, {sectionId:"outside"}), null);
+  assert.equal(current.writes.length, before);
+  assert.deepEqual(await current.release(a),{released:true});
+  assert.equal(await current.authorize(a),null);
+  assert.ok(await current.authorize(b));
+  assert.ok(await current.authorize(c));
+  assert.equal(await current.release(a),null);
+  assert.equal((await current.pair(pin)).paired,true);
+  const audit = current.writes.find(({row})=>row.action==="display_device_released").row;
+  assert.equal(audit.deviceId,a.deviceId);
+  assert.equal(audit.token,undefined);
+  assert.equal(audit.actorUid,undefined);
 });

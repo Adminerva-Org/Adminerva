@@ -5,9 +5,10 @@ Deploy the contents of this directory at the root of a dedicated HTTPS display o
 The same-origin backend receives JSON POST requests. Responses carrying a device credential or feed must be served with `Cache-Control: no-store`. Reject credentialed cross-origin requests; do not redirect an API request or expose submitted credentials in logs.
 
 - `/api/class-tv/pair`: exact `schoolId`, `sectionId`, `yearId`, and `pin`. Returns the pairing service response, including a credential only on success.
+- `/api/class-tv/release`: same request as feed. A valid device can release only its own lease. Return 401/403 if it was already unavailable.
 - `/api/class-tv/feed`: exact scope, `deviceId`, and `token`. Returns the read-only feed; return 401/403 when authorization is denied. Other upstream failures should remain retryable and must not return stale classroom data.
 
-The PIN is cleared after submission. This increment keeps the credential in memory, so closing or reloading the tab requires pairing again. Local disconnect clears the screen but does not revoke the device lease on the server; use the adviser's device controls for that. Before rollout, finish and test voluntary lease release or the documented re-pairing workflow, review dedicated-origin credential resumption and install/update isolation, and verify both allowed sections on actual classroom displays. The standalone transport, manifest, service worker, and production hosting are not configured by this directory.
+The PIN is cleared after submission. This increment keeps the credential in memory, so closing or reloading the tab requires pairing again. Use Disconnect before closing this tab to release its device slot. If the connection is unavailable, it clears the screen and the adviser can release the slot. Before rollout, verify release and re-pairing on the actual gateway, review dedicated-origin credential resumption and install/update isolation, and verify both allowed sections on actual classroom displays. The standalone transport, manifest, service worker, and production hosting are not configured by this directory.
 
 ## Reverse-proxy trust
 

@@ -100,7 +100,7 @@ function createClassTvPairingService({
 
 // Display feed and renewal must reauthorize once per operation, in the same
 // transaction as the data reads. Return only the lease expiry, not stored secrets.
-async function authorizeClassTvDevice({db, tx, scope, allowedPilot, input, secret, now}) {
+async function loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret, now}) {
   if (!Array.isArray(allowedPilot) || !allowedPilot.some(entry => sameScope(entry, scope)) ||
       !validDeviceId(input?.deviceId) || typeof input.token !== "string" ||
       !/^[A-Za-z0-9_-]{43}$/.test(input.token)) return null;
@@ -110,7 +110,43 @@ async function authorizeClassTvDevice({db, tx, scope, allowedPilot, input, secre
   const {deviceId, token} = input;
   const record = (await tx.get(deviceRef(db, scope, deviceId))).data();
   if (record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
-  return {expiresAtMs: record.expiresAtMs};
+  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch};
 }
 
-module.exports = {createClassTvPairingService, authorizeClassTvDevice};
+async function authorizeClassTvDevice(context) {
+  const lease = await loadAuthorizedDevice(context);
+  return lease ? {expiresAtMs: lease.expiresAtMs} : null;
+}
+
+function createClassTvReleaseService({
+  db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
+}) {
+  return async input => {
+    const allowedPilot = pilotScopes(configuredPilot());
+    const scope = allowedPilot.find(entry => sameScope(input, entry));
+    if (!scope) return null;
+    const scopeId = canonicalKey(scope.yearId, scope.sectionId);
+    return db.runTransaction(async tx => {
+      const time = now();
+      const lease = await loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: time});
+      if (!lease) return null;
+      const {deviceId} = input;
+      const poolRef = devicePoolRef(db, scope, scopeId);
+      const pool = (await tx.get(poolRef)).data();
+      const leases = activeLeases(pool, scope, scopeId, lease.pinEpoch, time);
+      if (!leases?.some(row => row.deviceId === deviceId && row.expiresAtMs === lease.expiresAtMs)) return null;
+      tx.set(deviceRef(db, scope, deviceId), {
+        ...scope, scopeId, deviceId, pinEpoch: lease.pinEpoch, state: "revoked", expiresAtMs: lease.expiresAtMs,
+        revokedAtMs: time
+      });
+      tx.set(poolRef, {...scope, scopeId, pinEpoch: lease.pinEpoch, leases: leases.filter(row => row.deviceId !== deviceId)});
+      tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
+        ...scope, action: "display_device_released", deviceId, pinEpoch: lease.pinEpoch, createdAtMs: time
+      });
+      return {released: true};
+    });
+  };
+}
+
+module.exports = {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService};

@@ -165,9 +165,28 @@ form.addEventListener("submit", async event => {
   }
 });
 
-disconnect.addEventListener("click", () => {
-  reset("Disconnected from this classroom.");
-  byId("locator").focus();
+disconnect.addEventListener("click", async () => {
+  if (!credential) return;
+  const {expiresAtMs: _expiresAtMs, ...request} = credential;
+  reset("Disconnecting this classroom display…");
+  const version = requestVersion;
+  const controller = new AbortController();
+  pending = controller;
+  start.disabled = true;
+  try {
+    const result = await api("release", request, controller);
+    if (version === requestVersion) status.textContent = result?.released === true || result === null ?
+      "Disconnected from this classroom." : "Screen cleared. The server couldn’t confirm release of the device slot.";
+  } catch {
+    if (version === requestVersion) status.textContent =
+      "Screen cleared. If the device slot stays occupied, ask your adviser to revoke it.";
+  } finally {
+    if (version === requestVersion) {
+      pending = null;
+      start.disabled = false;
+      if (!document.hidden) byId("locator").focus();
+    }
+  }
 });
 fullscreen.addEventListener("click", async () => {
   try {

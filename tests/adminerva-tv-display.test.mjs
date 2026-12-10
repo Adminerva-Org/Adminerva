@@ -45,3 +45,9 @@ test("dedicated app shell is independent of personal auth and does not store cla
   assert.match(script, /credentials: "omit", redirect: "error", cache: "no-store"/);
   assert.doesNotMatch(script, /innerHTML|sessionStorage|localStorage/);
 });
+
+test("disconnect clears the local screen before the network release and does not retain the token", async () => {
+  const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
+  assert.match(script, /reset\("Disconnecting this classroom display…"[\s\S]*?await api\("release", request, controller\)/);
+  assert.doesNotMatch(script, /localStorage|sessionStorage|sendBeacon/);
+});
