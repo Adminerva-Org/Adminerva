@@ -9,7 +9,8 @@ const {onDocumentCreated,onDocumentUpdated,onDocumentWritten}=require("firebase-
 const {onSchedule}=require("firebase-functions/v2/scheduler");
 const {recordJob}=require("./platform-operations-insights.js");
 const {runScheduledMonitoring:runPlatformOperationsMonitoring}=require("./platform-operations-monitor.js");
-const {onCall,HttpsError}=require("firebase-functions/v2/https");
+const {onCall,onRequest,HttpsError}=require("firebase-functions/v2/https");
+const {defineSecret}=require("firebase-functions/params");
 const {setGlobalOptions}=require("firebase-functions/v2");
 setGlobalOptions({region:"asia-southeast1"});
 const {createPracticeService,PracticeError}=require("./practice-service.js");
@@ -154,10 +155,26 @@ exports.schoolAcademics=onCall(callOptions,safeCallable(createSchoolAcademicsSer
 const {createSchoolAttendanceService}=require("./school-attendance.js");
 exports.schoolAttendance=onCall(callOptions,safeCallable(createSchoolAttendanceService({db}),{diagnosticsService:"schoolAttendance"}));
 const {createSchoolClassTvService}=require("./school-class-tv.js");
+const {createClassTvPairingService}=require("./school-class-tv-display.js");
+const {createClassTvFeedService}=require("./school-class-tv-feed.js");
+const {createClassTvHttpHandler}=require("./school-class-tv-http.js");
 const {resolveAdvisoryRoster}=require("./school-academics.js");
-exports.schoolClassTv=onCall(callOptions,safeCallable(
-  createSchoolClassTvService({db,resolveRoster:resolveAdvisoryRoster}),{diagnosticsService:"schoolClassTv"}
+const classTvPepper=defineSecret("ADMINERVA_CLASS_TV_PIN_PEPPER");
+const classTvProxy=defineSecret("ADMINERVA_CLASS_TV_PROXY_TOKEN");
+const classTvEnabled=()=>process.env.ADMINERVA_CLASS_TV_ENABLED==="true";
+const classTvPilot=()=>classTvEnabled()?process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES:"";
+const classTvCore={db,configuredPilot:classTvPilot,pairingSecret:()=>classTvPepper.value()};
+exports.schoolClassTv=onCall({...callOptions,secrets:[classTvPepper]},safeCallable(
+  createSchoolClassTvService({...classTvCore,resolveRoster:resolveAdvisoryRoster}),{diagnosticsService:"schoolClassTv"}
 ));
+exports.schoolClassTvDisplay=onRequest({
+  region:"asia-southeast1",invoker:"private",cors:false,maxInstances:2,concurrency:8,timeoutSeconds:15,
+  secrets:[classTvPepper,classTvProxy]
+},createClassTvHttpHandler({
+  pair:createClassTvPairingService(classTvCore),feed:createClassTvFeedService(classTvCore),
+  configuredOrigin:()=>classTvEnabled()?process.env.ADMINERVA_CLASS_TV_DISPLAY_ORIGIN:"",
+  proxySecret:()=>classTvProxy.value()
+}));
 
 const {createSchoolAssessmentService}=require("./school-assessments.js");
 exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessmentService({db}),{diagnosticsService:"schoolAssessments"}));

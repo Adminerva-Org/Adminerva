@@ -40,3 +40,16 @@ test("Agency capability worker is a bounded callable, not a scheduled trigger",(
  assert.equal(typeof handler.run,"function");assert.ok(handler.__endpoint.callableTrigger);assert.deepEqual(handler.__endpoint.region,["asia-southeast1"]);assert.equal(handler.__endpoint.maxInstances,1);assert.equal(handler.__endpoint.timeoutSeconds,20);
  assert.equal(handler.__endpoint.scheduleTrigger,undefined);
 });
+
+test("Class TV binds only its own secrets and the display export is private", () => {
+  const management = handlers.schoolClassTv.__endpoint;
+  const display = handlers.schoolClassTvDisplay.__endpoint;
+  const secretKeys = config => config.secretEnvironmentVariables.map(entry => entry.key).sort();
+  assert.ok(management.callableTrigger);
+  assert.deepEqual(secretKeys(management), ["ADMINERVA_CLASS_TV_PIN_PEPPER"]);
+  assert.deepEqual(secretKeys(display), ["ADMINERVA_CLASS_TV_PIN_PEPPER", "ADMINERVA_CLASS_TV_PROXY_TOKEN"]);
+  assert.equal(display.callableTrigger, undefined);
+  assert.deepEqual(display.httpsTrigger.invoker, ["private"]);
+  assert.equal(display.maxInstances, 2);
+  assert.equal(display.timeoutSeconds, 15);
+});
