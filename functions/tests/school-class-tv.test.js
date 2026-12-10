@@ -4,6 +4,7 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
 const {createClassTvPairingService, authorizeClassTvDevice} = require("../school-class-tv-display.js");
+const {createClassTvFeedService} = require("../school-class-tv-feed.js");
 const {createSchoolClassTvService} = require("../school-class-tv.js");
 
 const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
@@ -66,6 +67,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
+    feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     pair: (pin, extra = {}) => pair({...scope, pin, ...extra}),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
     advanceBy: ms => {time += ms;}, reads: () => ({transactions, rosterReads}), writes, readPaths, rows
@@ -464,4 +466,86 @@ test("device management ignores expired and prior-rotation leases and denies mis
   assert.deepEqual((await current.access("teacher", {action: "display_device_list"})).devices, []);
   await assert.rejects(current.access("teacher", {...revoke, deviceId: second.deviceId, expectedRevision: 2}),
     {code: "failed-precondition"});
+});
+
+const canonicalFeedRows = () => {
+  const from = Date.UTC(2026, 11, 10);
+  const scopeId = createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId])).digest("hex");
+  const row = {...scope, programId: "prog-a", termId: "term-a", subjectId: "sub-a", status: "active"};
+  return {
+    [prefix + "sections/section-a"]: {...scope, name: "Session room", status: "active", adviserName: "NOT DISPLAYED"},
+    [prefix + "terms/term-a"]: {schoolId: scope.schoolId, yearId: scope.yearId, status: "active",
+      startDate: "2026-12-10", endDate: "2027-02-10"},
+    [prefix + "subjects/sub-a"]: {schoolId: scope.schoolId, name: "Programming", status: "active", staffUid: "hidden"},
+    [prefix + "course_offerings/sched-a"]: row,
+    [prefix + "class_schedules/sched-a"]: {...row, offeringId: "sched-a", meetings: [
+      {day: "thu", startTime: "09:00", endTime: "10:00", room: "not projected", teacher: "not projected"},
+      {day: "fri", startTime: "08:00", endTime: "09:00"}]},
+    [prefix + "class_tv_publications/approved"]: {...scope, scopeId, audience: "class-display", status: "published",
+      kind: "reminder", title: "Bring materials", body: "Paper", visibleFrom: from - 1, visibleUntil: from + 7000,
+      authorUid: "hidden", privateNote: "not projected"},
+    [prefix + "class_tv_publications/draft"]: {...scope, scopeId, audience: "class-display", status: "draft",
+      kind: "reminder", title: "Draft", visibleFrom: from - 1, visibleUntil: from + 9000},
+    [prefix + "class_tv_publications/other-section"]: {...scope, scopeId, sectionId: "wrong",
+      audience: "class-display", status: "published", kind: "reminder", title: "wrong",
+      visibleFrom: from - 1, visibleUntil: from + 9000}
+  };
+};
+
+test("TV feed returns today's official timetable and only approved same-scope publications", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const before = current.writes.length;
+  const now = Date.UTC(2026, 11, 10);
+  assert.deepEqual(await current.feed(device), {
+    label: "Session room", validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
+    timeZone: "Asia/Manila", date: "2026-12-10", schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
+    items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
+  });
+  current.advanceBy(7000);
+  assert.deepEqual((await current.feed(device)).items, []);
+  assert.equal(current.writes.length, before);
+  assert.equal(current.reads().rosterReads, 0);
+});
+
+test("TV feed rejects revoked, expired, foreign and tampered credentials before reading display content", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  const {pin} = await rotate(current);
+  const first = await current.pair(pin);
+  const second = await current.pair(pin);
+  assert.equal(await current.feed(first, {sectionId: "different"}), null);
+  assert.equal(await current.feed(first, {token: first.token.slice(0, -1)}), null);
+  await current.access("teacher", {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId});
+  assert.equal(await current.feed(first), null);
+  current.advanceBy(8 * 60 * 60 * 1000);
+  assert.equal(await current.feed(second), null);
+  assert.ok(!current.readPaths.some(path => path.includes("subjects/")));
+});
+
+test("TV does not show out-of-term schedules, and flags an undated timetable without suppressing notices", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const path = prefix + "terms/term-a";
+  const term = current.rows[path];
+  current.rows[path] = {...term, startDate: "2026-12-11"};
+  assert.deepEqual((await current.feed(device)).schedule, []);
+  current.rows[path] = {...term, startDate: null};
+  const feed = await current.feed(device);
+  assert.equal(feed.scheduleState, "unavailable");
+  assert.deepEqual(feed.schedule, []);
+  assert.equal(feed.items.length, 1);
+});
+
+test("the display validity ends at school midnight or device expiry, whichever is first", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  current.advanceBy(15 * 60 * 60 * 1000 + 59 * 60 * 1000 + 50 * 1000);
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const beforeMidnight = await current.feed(device);
+  assert.equal(beforeMidnight.validUntil, beforeMidnight.serverNow + 10_000);
+  current.advanceBy(8 * 60 * 60 * 1000 - 5000);
+  const beforeExpiry = await current.feed(device);
+  assert.equal(beforeExpiry.validUntil, device.expiresAtMs);
 });
