@@ -2,6 +2,7 @@
 
 const {createHash} = require("node:crypto");
 const {activeRoles, TenantAccessError, verifiedUid} = require("./tenant-access.js");
+const {changeClassTvContent} = require("./school-class-tv-content.js");
 const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -137,7 +138,7 @@ function createSchoolClassTvService({
 }) {
   return async request => {
     const input = request?.data;
-    if (!input || !["access", "officer_set"].includes(input.action)) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
+    if (!input || !["access", "officer_set", "content_draft", "content_publish", "content_withdraw"].includes(input.action)) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
     const scope = pilotScopes(configuredPilot()).find(entry => sameScope(input, entry));
     if (!scope) throw disabled();
     const uid = verifiedUid(request);
@@ -146,7 +147,9 @@ function createSchoolClassTvService({
       const time = now();
       const context = await loadClassTvContext({db, tx, scope, uid, now: time, resolveRoster});
       if (input.action === "access") return {...scope, permissions: context.permissions};
-      return setOfficer({db, tx, scope, uid, input, now: time, context, resolveRoster});
+      if (input.action === "officer_set") return setOfficer({db, tx, scope, uid, input, now: time, context, resolveRoster});
+      return changeClassTvContent({db, tx, scope, uid, input, now: time, permissions: context.permissions,
+        scopeId: canonicalKey(scope.yearId, scope.sectionId)});
     });
   };
 }

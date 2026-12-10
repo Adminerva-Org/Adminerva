@@ -142,3 +142,52 @@ test("adviser can revoke a departed officer without needing stale enrollment", a
   assert.equal(current.reads().rosterReads, 0);
   await assert.rejects(current.access("officer"), denied);
 });
+
+const contentDraft = {action: "content_draft", itemId: "upcoming-activity", expectedRevision: 0,
+  kind: "reminder", title: "Bring your notebook", body: "For our next activity."};
+const start = Date.UTC(2026, 11, 10);
+const publish = {action: "content_publish", itemId: contentDraft.itemId, expectedRevision: 1,
+  screenSafe: true, visibleUntil: start + 60_000};
+
+test("a TV officer drafts content; adviser reviews only the exact stored revision", async () => {
+  const current = setup();
+  assert.deepEqual(await current.access("officer", contentDraft),
+    {itemId: contentDraft.itemId, status: "draft", revision: 1});
+  await assert.rejects(current.access("officer", publish), denied);
+  await assert.rejects(current.access("admin", publish), denied);
+  await assert.rejects(current.access("teacher", {...publish, expectedRevision: 0}), {code: "failed-precondition"});
+  await assert.rejects(current.access("teacher", {...publish, screenSafe: false}), {code: "invalid-argument"});
+  assert.deepEqual(await current.access("teacher", {...publish, title: "must not replace the reviewed text"}),
+    {itemId: contentDraft.itemId, status: "published", revision: 2});
+  assert.equal(current.writes[2].row.title, contentDraft.title);
+  assert.equal(current.writes[2].row.audience, "class-display");
+  assert.equal(current.writes[2].row.visibleFrom, start);
+  assert.deepEqual(current.writes.filter(w => w.row.action).map(w => w.row.action),
+    ["content_draft_saved", "content_published"]);
+  assert.equal(current.writes[3].row.title, undefined);
+  await assert.rejects(current.access("officer", {...contentDraft, expectedRevision: 2}), denied);
+});
+
+test("an adviser can withdraw a published item without leaving it displayable", async () => {
+  const current = setup();
+  await current.access("officer", contentDraft);
+  await current.access("teacher", publish);
+  const withdrawal = {action: "content_withdraw", itemId: contentDraft.itemId, expectedRevision: 2};
+  await assert.rejects(current.access("officer", withdrawal), denied);
+  assert.deepEqual(await current.access("teacher", withdrawal),
+    {itemId: contentDraft.itemId, status: "withdrawn", revision: 3});
+  assert.equal(current.writes[4].row.audience, undefined);
+  assert.equal(current.writes[5].row.action, "content_withdrawn");
+});
+
+test("moderation rejects unsupported content and invalid display windows without writes", async () => {
+  const current = setup();
+  for (const invalid of [{kind: "grade"}, {title: "x".repeat(101)}, {title: "line\nbreak"}]) {
+    await assert.rejects(current.access("officer", {...contentDraft, ...invalid}), {code: "invalid-argument"});
+  }
+  await current.access("officer", contentDraft);
+  for (const invalid of [{visibleUntil: start}, {visibleUntil: start + 31 * 86_400_000}, {visibleFrom: start - 1}]) {
+    await assert.rejects(current.access("teacher", {...publish, ...invalid}), {code: "invalid-argument"});
+  }
+  assert.equal(current.writes.length, 2);
+});
