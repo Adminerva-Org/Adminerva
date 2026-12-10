@@ -11,8 +11,8 @@ const key = uid => createHash("sha256").update(JSON.stringify([scope.yearId, sco
 const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
-  adviserUid: "teacher", adviserRevision: 2, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a"}], pilot = "fixture/section-a/year-a"} = {}) {
+  adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a"} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -121,7 +121,7 @@ test("suspension, archived sections and expired academic years deny every role",
   }
 });
 
-const draft = {action: "officer_set", studentUid: "officer", personId: "person-a",
+const draft = {action: "officer_set", personId: "person-a",
   enabled: true, expectedRevision: 0};
 
 test("adviser can appoint an eligible TV officer atomically with an audit event", async () => {
@@ -149,7 +149,7 @@ test("officer appointments reject non-advisers, out-of-roster targets and stale 
 
 test("adviser can revoke a departed officer without needing stale enrollment", async () => {
   const current = setup({roster: [], overrides: {[officerPath]: {...grant, revision: 7}}});
-  const result = await current.access("teacher", {action: "officer_set", studentUid: "officer",
+  const result = await current.access("teacher", {action: "officer_set", appointmentId: key("officer"),
     enabled: false, expectedRevision: 7});
   assert.deepEqual(result, {active: false, revision: 8, changed: true});
   assert.equal(current.writes[0].row.status, "ended");
@@ -241,4 +241,37 @@ test("foreign-scope and inconsistent TV content rows are withheld from managemen
     [contentRoot + sid + "_wrong"]: {...row, itemId: "invalid"}
   }});
   assert.deepEqual((await current.access("teacher", {action: "content_list"})).items.map(x => x.itemId), ["ok"]);
+});
+
+test("only the current adviser can list candidates and opaque TV appointment IDs", async () => {
+  const current = setup({roster: [
+    {personId: "person-a", name: "Fixture Student", accountLinked: true, studentNumber: "private"},
+    {personId: "unlinked", name: "Unlinked student", accountLinked: false}
+  ]});
+  const request = {action: "officer_list"};
+  for (const role of ["admin", "officer", "teacher-other"]) await assert.rejects(current.access(role, request), denied);
+  assert.deepEqual(await current.access("teacher", request), {
+    candidates: [{personId: "person-a", name: "Fixture Student"}],
+    appointments: [{appointmentId: key("officer"), personId: "person-a", revision: 1,
+      active: true, currentAdviser: true, onRoster: true}]
+  });
+  assert.deepEqual(current.writes, []);
+});
+
+test("directory retains departed appointments for revocation but does not expose names off the roster", async () => {
+  const current = setup({roster: []});
+  const data = await current.access("teacher", {action: "officer_list"});
+  assert.deepEqual(data.candidates, []);
+  assert.equal(data.appointments[0].onRoster, false);
+  assert.equal(data.appointments[0].name, undefined);
+  assert.equal(data.appointments[0].studentUid, undefined);
+  await assert.rejects(current.access("teacher", {action: "officer_set", enabled: false,
+    appointmentId: "a".repeat(64), expectedRevision: 1}), {code: "failed-precondition"});
+  assert.deepEqual(current.writes, []);
+});
+
+test("the client cannot substitute a supplied account identity for the verified person", async () => {
+  const current = setup({overrides: {[officerPath]: undefined}});
+  await current.access("teacher", {...draft, studentUid: "unrelated"});
+  assert.equal(current.writes[0].row.studentUid, "officer");
 });

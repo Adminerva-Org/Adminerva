@@ -60,9 +60,10 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
     (school.provisioningMode || "standard") === "standard" ? "canonical" : "compatibility";
   // This is a distinct TV grant, not an attendance-officer appointment.
   if (roles.includes("student")) {
-    const grant = await read(prefix + "class_tv_officers/" + canonicalKey(yearId, sectionId, uid));
-    if (sameScope(grant, scope) && grant.status === "active" && grant.studentUid === uid &&
-        grant.permission === "class_tv_content" && matchesId(grant.adviserUid) && matchesId(grant.personId)) {
+    const key = canonicalKey(yearId, sectionId, uid);
+    const grant = await read(prefix + "class_tv_officers/" + key);
+    if (validOfficerGrant(grant, scope, key) && grant.status === "active" &&
+        grant.studentUid === uid && matchesId(grant.adviserUid)) {
       const [appointment, person, appointingMember] = await Promise.all([
         read(prefix + "section_advisers/" + canonicalKey(yearId, sectionId, grant.adviserUid)),
         read(prefix + "people/" + grant.personId),
@@ -82,21 +83,62 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode};
 }
 
+function validOfficerGrant(row, scope, appointmentId) {
+  return sameScope(row, scope) && matchesId(row.studentUid) && matchesId(row.personId) &&
+    row.permission === "class_tv_content" && ["active", "ended"].includes(row.status) &&
+    Number.isSafeInteger(row.revision) && row.revision > 0 &&
+    appointmentId === canonicalKey(scope.yearId, scope.sectionId, row.studentUid);
+}
+
+async function officerDirectory({db, tx, scope, uid, context, resolveRoster}) {
+  if (!context.permissions.adviser) throw disabled();
+  const prefix = "schools/" + scope.schoolId + "/";
+  const [roster, results] = await Promise.all([
+    resolveRoster({db, tx, ...scope, enrollmentMode: context.enrollmentMode}),
+    tx.get(db.collection(prefix + "class_tv_officers").where("yearId", "==", scope.yearId)
+      .where("sectionId", "==", scope.sectionId).limit(221))
+  ]);
+  if (!Array.isArray(roster) || roster.length > 200 || results.size >= 221) {
+    throw new TenantAccessError("resource-exhausted", "The Class TV officer list needs review.");
+  }
+  const candidates = roster.filter(row => row.accountLinked === true && matchesId(row.personId)).map(row => ({
+    personId: row.personId, name: typeof row.name === "string" ? row.name.slice(0, 140) : "Student"
+  }));
+  const eligible = new Set(candidates.map(row => row.personId));
+  const appointments = results.docs.flatMap(doc => {
+    const row = doc.data();
+    if (!validOfficerGrant(row, scope, doc.id)) return [];
+    return [{
+      appointmentId: doc.id, personId: row.personId, revision: row.revision,
+      active: row.status === "active", currentAdviser: row.adviserUid === uid &&
+        row.adviserRevision === context.adviserRevision, onRoster: eligible.has(row.personId)
+    }];
+  });
+  return {candidates, appointments};
+}
+
 async function setOfficer({db, tx, scope, uid, input, now, context, resolveRoster}) {
   if (!context.permissions.adviser) throw disabled();
-  const {studentUid, personId, enabled, expectedRevision} = input;
-  if (!matchesId(studentUid) || studentUid === uid || typeof enabled !== "boolean" ||
-      !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
-      (enabled && !matchesId(personId))) {
+  const {personId, appointmentId, enabled, expectedRevision} = input;
+  if (typeof enabled !== "boolean" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+      (enabled ? !matchesId(personId) : typeof appointmentId !== "string" || !/^[a-f0-9]{64}$/.test(appointmentId))) {
     throw new TenantAccessError("invalid-argument", "Choose a student and the reviewed appointment revision.");
   }
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
-  const ref = db.doc(prefix + "class_tv_officers/" + canonicalKey(yearId, sectionId, studentUid));
+  let key = appointmentId, studentUid;
+  if (enabled) {
+    const person = (await tx.get(db.doc(prefix + "people/" + personId))).data();
+    if (person?.schoolId !== schoolId || person.kind !== "student" || person.status !== "active" ||
+        !matchesId(person.authUid) || person.authUid === uid) throw disabled();
+    studentUid = person.authUid;
+    const member = (await tx.get(db.doc(prefix + "memberships/" + studentUid))).data();
+    if (member?.schoolId !== schoolId || !activeRoles(member).includes("student")) throw disabled();
+    key = canonicalKey(yearId, sectionId, studentUid);
+  }
+  const ref = db.doc(prefix + "class_tv_officers/" + key);
   const previous = (await tx.get(ref)).data();
-  if (previous && (!sameScope(previous, scope) || previous.studentUid !== studentUid ||
-      previous.permission !== "class_tv_content" || !["active", "ended"].includes(previous.status) ||
-      !Number.isSafeInteger(previous.revision) || previous.revision < 1)) {
+  if (previous && !validOfficerGrant(previous, scope, key)) {
     throw new TenantAccessError("failed-precondition", "The existing appointment requires review.");
   }
   const revision = previous?.revision ?? 0;
@@ -107,19 +149,14 @@ async function setOfficer({db, tx, scope, uid, input, now, context, resolveRoste
     return {active: false, revision, changed: false};
   }
   if (enabled) {
-    const [member, person] = await Promise.all([
-      tx.get(db.doc(prefix + "memberships/" + studentUid)),
-      tx.get(db.doc(prefix + "people/" + personId))
-    ]).then(snapshots => snapshots.map(snapshot => snapshot.data()));
-    if (member?.schoolId !== schoolId || !activeRoles(member).includes("student") ||
-        person?.schoolId !== schoolId || person.kind !== "student" ||
-        person.status !== "active" || person.authUid !== studentUid) throw disabled();
     const roster = await resolveRoster({db, tx, ...scope, enrollmentMode: context.enrollmentMode});
     if (!Array.isArray(roster) || !roster.some(row => row.personId === personId)) throw disabled();
     if (previous?.status === "active" && previous.personId === personId &&
         previous.adviserUid === uid && previous.adviserRevision === context.adviserRevision) {
       return {active: true, revision, changed: false};
     }
+  } else {
+    studentUid = previous.studentUid;
   }
   tx.set(ref, {
     ...scope, studentUid, personId: enabled ? personId : previous.personId,
@@ -138,7 +175,7 @@ function createSchoolClassTvService({
 }) {
   return async request => {
     const input = request?.data;
-    if (!input || !["access", "officer_set", "content_list", "content_draft", "content_publish", "content_withdraw"].includes(input.action)) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
+    if (!input || !["access", "officer_set", "officer_list", "content_list", "content_draft", "content_publish", "content_withdraw"].includes(input.action)) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
     const scope = pilotScopes(configuredPilot()).find(entry => sameScope(input, entry));
     if (!scope) throw disabled();
     const uid = verifiedUid(request);
@@ -147,6 +184,7 @@ function createSchoolClassTvService({
       const time = now();
       const context = await loadClassTvContext({db, tx, scope, uid, now: time, resolveRoster});
       if (input.action === "access") return {...scope, permissions: context.permissions};
+      if (input.action === "officer_list") return officerDirectory({db, tx, scope, uid, context, resolveRoster});
       if (input.action === "officer_set") return setOfficer({db, tx, scope, uid, input, now: time, context, resolveRoster});
       const content = {db, tx, scope, uid, input, now: time, permissions: context.permissions,
         scopeId: canonicalKey(scope.yearId, scope.sectionId)};
