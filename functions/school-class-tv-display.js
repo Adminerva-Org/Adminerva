@@ -9,6 +9,8 @@ const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
 const {MAX_ACTIVE_DEVICES, activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const ADVISER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const ATTEMPTS_PER_SECTION = 24;
+const ATTEMPTS_PER_TRUSTED_SOURCE = 8;
+const SOURCE_KEY = /^[A-Za-z0-9_-]{43}$/;
 const unavailable = () => ({paired: false});
 
 async function currentDisplayConfig({db, tx, scope, scopeId, now}) {
@@ -34,13 +36,31 @@ async function currentDisplayConfig({db, tx, scope, scopeId, now}) {
     member?.schoolId === scope.schoolId && activeRoles(member).includes("teacher") ? config : null;
 }
 
-// Internal service. The display transport must enforce its own origin and
-// trusted source throttling before wiring this separately from the personal app.
+function pairingBudget(previous, time, trustedSource) {
+  const section = consumePairAttempt(previous, time, ATTEMPTS_PER_SECTION);
+  if (!section) return null;
+  const sources = previous?.windowStartMs === section.windowStartMs ? previous.sources ?? [] : [];
+  if (!Array.isArray(sources) || sources.length > ATTEMPTS_PER_SECTION ||
+      sources.some(row => !row || typeof row.key !== "string" || !SOURCE_KEY.test(row.key) ||
+        !Number.isSafeInteger(row.count) || row.count < 1 || row.count > ATTEMPTS_PER_TRUSTED_SOURCE) ||
+      new Set(sources.map(row => row.key)).size !== sources.length) return null;
+  const local = sources.find(row => row.key === trustedSource);
+  const next = consumePairAttempt(local ? {windowStartMs: section.windowStartMs, count: local.count} : null,
+    time, ATTEMPTS_PER_TRUSTED_SOURCE);
+  if (!next) return null;
+  return {...section, sources: [
+    ...sources.filter(row => row.key !== trustedSource), {key: trustedSource, count: next.count}
+  ]};
+}
+
+// The second argument is supplied exclusively by the authenticated display
+// transport. Never pass a request body or browser-provided IP into that slot.
 function createClassTvPairingService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
 }) {
-  return async input => {
+  return async (input, trustedSource) => {
+    if (typeof trustedSource !== "string" || !SOURCE_KEY.test(trustedSource)) return unavailable();
     const scope = pilotScopes(configuredPilot()).find(entry => sameScope(input, entry));
     if (!scope || typeof input.pin !== "string" || !/^[0-9]{10}$/.test(input.pin)) return unavailable();
     const secret = pairingSecret();
@@ -54,7 +74,7 @@ function createClassTvPairingService({
       const time = now();
       const previous = (await tx.get(quotaRef)).data();
       if (previous && (!sameScope(previous, scope) || previous.scopeId !== scopeId)) return unavailable();
-      const budget = consumePairAttempt(previous, time, ATTEMPTS_PER_SECTION);
+      const budget = pairingBudget(previous, time, trustedSource);
       if (!budget) return unavailable();
       const config = await currentDisplayConfig({db, tx, scope, scopeId, now: time});
       let device, leases;

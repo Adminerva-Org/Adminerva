@@ -68,7 +68,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
     feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
-    pair: (pin, extra = {}) => pair({...scope, pin, ...extra}),
+    pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
     advanceBy: ms => {time += ms;}, reads: () => ({transactions, rosterReads}), writes, readPaths, rows
   };
@@ -362,7 +362,7 @@ test("failed PIN attempts consume a durable section quota shared across requests
   const current = setup();
   const {pin} = await rotate(current);
   const wrong = pin === "0000000000" ? "0000000001" : "0000000000";
-  for (let i = 0; i < 24; i++) assert.deepEqual(await current.pair(wrong, {source: "fixture-" + i}), {paired: false});
+  for (let i = 0; i < 24; i++) assert.deepEqual(await current.pair(wrong, {source: "untrusted"}, "a".repeat(42) + "abcdefghijklmnopqrstuvwxyz"[i]), {paired: false});
   const writes = current.writes.length;
   const reads = current.readPaths.length;
   assert.deepEqual(await current.pair(pin), {paired: false});
@@ -610,4 +610,45 @@ test("admin oversight is scoped and does not inherit adviser draft, officer or P
   assert.equal(await current.authorize(device), null);
   assert.equal(current.writes.at(-1).row.action, "display_disabled");
   assert.equal(current.writes.at(-1).row.actorUid, "admin");
+});
+
+test("browser-supplied source is ignored and trusted sources have independent bounds", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const wrong = pin === "0000000000" ? "0000000001" : "0000000000";
+  for (let i = 0; i < 8; i++) assert.deepEqual(await current.pair(wrong, {source: String(i)}), {paired:false});
+  assert.deepEqual(await current.pair(pin, {source: "other"}), {paired:false});
+  assert.deepEqual(await current.pair(pin, {}, "raw IP is not a source key"), {paired:false});
+  assert.equal((await current.pair(pin, {}, "b".repeat(43))).paired, true);
+  current.advanceBy(15 * 60 * 1000);
+  assert.equal((await current.pair(pin)).paired, true);
+});
+
+test("display HTTP requires a trusted proxy and exact origin, and rejects unexpected credentials", async () => {
+  const {createClassTvHttpHandler} = require("../school-class-tv-http.js");
+  const origin = "https://tv.example.invalid", proof = Buffer.alloc(32, 2).toString("base64url");
+  const source = "a".repeat(43), calls = [];
+  const pair = async (data, from) => {calls.push({data, from});return {paired:true};};
+  const feed = async () => null;
+  const http = createClassTvHttpHandler({pair, feed, configuredOrigin: () => origin, proxySecret: () => proof});
+  async function send({path="/api/class-tv/pair",url=path, method="POST", headers={}, data={...scope,pin:"0000000000"}} = {}) {
+    const req = {path,url,method,rawBody:Buffer.from(JSON.stringify(data)), get: name =>
+      ({origin,"content-type":"application/json", "x-adminerva-tv-proxy":proof, "x-adminerva-tv-source":source, ...headers})[name]};
+    const reply = {headers:{},set(name,value){this.headers[name]=value;return this;},status(code){this.code=code;return this;},
+      json(body){this.body=body;return this;}};
+    await http(req,reply);
+    assert.equal(reply.headers["Cache-Control"], "no-store");
+    return reply;
+  }
+  assert.equal((await send({headers:{"x-adminerva-tv-proxy":"b".repeat(43)}})).code,404);
+  assert.equal((await send({headers:{origin:"https://different.invalid"}})).code,404);
+  assert.equal((await send({headers:{"x-adminerva-tv-source":"client IP"}})).code,404);
+  assert.equal((await send({path:"/api/class-tv/admin"})).code,404);
+  assert.equal((await send({url:"/api/class-tv/pair?ignored=1"})).code,404);
+  assert.equal((await send({method:"GET"})).code,405);
+  assert.equal((await send({data:{...scope,pin:"0000000000",source}})).code,400);
+  assert.equal(calls.length,0);
+  assert.equal((await send()).code,200);
+  assert.deepEqual(calls,[{data:{...scope,pin:"0000000000"},from:source}]);
+  assert.equal((await send({path:"/api/class-tv/feed",data:{...scope,deviceId:"a".repeat(22),token:"b".repeat(43)}})).code,403);
 });
