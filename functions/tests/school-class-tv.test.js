@@ -12,7 +12,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a"} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url")} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -57,7 +57,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, now: () => Date.UTC(2026, 11, 10)});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => Date.UTC(2026, 11, 10)});
   return {
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
@@ -274,4 +274,44 @@ test("the client cannot substitute a supplied account identity for the verified 
   const current = setup({overrides: {[officerPath]: undefined}});
   await current.access("teacher", {...draft, studentUid: "unrelated"});
   assert.equal(current.writes[0].row.studentUid, "officer");
+});
+
+test("active adviser can rotate the display PIN once and audits contain no PIN or verifier", async () => {
+  const current = setup(), rotate = {action: "display_rotate_pin", expectedRevision: 0};
+  await assert.rejects(current.access("admin", rotate), denied);
+  await assert.rejects(current.access("officer", rotate), denied);
+  const result = await current.access("teacher", rotate);
+  assert.match(result.pin, /^[0-9]{10}$/);
+  assert.equal(result.revision, 1);
+  assert.equal(result.configuredByCurrentAdviser, true);
+  assert.equal(current.writes[0].row.pin, undefined);
+  assert.equal(current.writes[0].row.adviserUid, "teacher");
+  assert.equal(current.writes[0].row.adviserRevision, 2);
+  assert.equal(current.writes[1].row.action, "display_pin_rotated");
+  assert.equal(current.writes[1].row.pinVerifier, undefined);
+  assert.equal((await current.access("teacher", {action: "display_settings"})).pin, undefined);
+  assert.equal((await current.access("admin", {action: "display_settings"})).configuredByCurrentAdviser, undefined);
+  await assert.rejects(current.access("teacher", rotate), {code: "failed-precondition"});
+  assert.equal(current.writes.length, 2);
+});
+
+test("admin emergency disable removes PIN material; only a new adviser rotation can enable", async () => {
+  const current = setup();
+  await current.access("teacher", {action: "display_rotate_pin", expectedRevision: 0});
+  const result = await current.access("admin", {action: "display_disable", expectedRevision: 1});
+  assert.deepEqual(result, {enabled: false, revision: 2, canDisable: true, canRotate: false});
+  assert.equal(current.writes[2].row.pinVerifier, undefined);
+  assert.equal(current.writes[2].row.pinSalt, undefined);
+  assert.equal(current.writes[3].row.action, "display_disabled");
+  await assert.rejects(current.access("teacher", {action: "display_rotate_pin", expectedRevision: 1}),
+    {code: "failed-precondition"});
+  await current.access("teacher", {action: "display_rotate_pin", expectedRevision: 2});
+  assert.equal(current.writes[4].row.pinEpoch, 2);
+});
+
+test("missing secret cannot enable a classroom display or write an audit event", async () => {
+  const current = setup({secret: ""});
+  await assert.rejects(current.access("teacher", {action: "display_rotate_pin", expectedRevision: 0}),
+    {code: "failed-precondition"});
+  assert.deepEqual(current.writes, []);
 });
