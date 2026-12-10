@@ -3,6 +3,7 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
+const {createClassTvPairingService} = require("../school-class-tv-display.js");
 const {createSchoolClassTvService} = require("../school-class-tv.js");
 
 const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
@@ -30,9 +31,11 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     ...overrides
   };
   const writes = [];
+  let time = Date.UTC(2026, 11, 10);
+  const readPaths = [];
   const tx = {
     get: async path => {
-      if (typeof path === "string") return {data: () => rows[path]};
+      if (typeof path === "string") { readPaths.push(path); return {data: () => rows[path]}; }
       const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
         key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
           op === "==" ? row[field] === value : op === "in" && value.includes(row[field])
@@ -57,12 +60,14 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => Date.UTC(2026, 11, 10)});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
   return {
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
-    reads: () => ({transactions, rosterReads}), writes
+    pair: (pin, extra = {}) => pair({...scope, pin, ...extra}),
+    advanceBy: ms => {time += ms;}, reads: () => ({transactions, rosterReads}), writes, readPaths, rows
   };
 }
 const denied = {code: "permission-denied"};
@@ -314,4 +319,94 @@ test("missing secret cannot enable a classroom display or write an audit event",
   await assert.rejects(current.access("teacher", {action: "display_rotate_pin", expectedRevision: 0}),
     {code: "failed-precondition"});
   assert.deepEqual(current.writes, []);
+});
+
+
+const rotate = (setup, expectedRevision = 0) =>
+  setup.access("teacher", {action: "display_rotate_pin", expectedRevision});
+
+test("PIN pairs independently of login, persists only the keyed device record, and audits success", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const result = await current.pair(pin);
+  assert.equal(result.paired, true);
+  assert.equal(result.expiresAtMs, Date.UTC(2026, 11, 10, 8));
+  assert.deepEqual(Object.keys(result).sort(), ["deviceId", "expiresAtMs", "paired", "token"]);
+  assert.equal(current.reads().rosterReads, 0);
+  const record = current.writes.find(({path}) => path.endsWith("class_tv_devices/" + result.deviceId)).row;
+  assert.equal(record.state, "active");
+  assert.equal(record.pinEpoch, 1);
+  assert.equal(record.schoolId, scope.schoolId);
+  assert.equal(record.token, undefined);
+  assert.equal(record.pin, undefined);
+  const audit = current.writes.find(({row}) => row.action === "display_device_paired").row;
+  assert.equal(audit.deviceId, result.deviceId);
+  assert.equal(audit.verifier, undefined);
+  assert.equal(audit.token, undefined);
+});
+
+test("invalid locators, malformed PINs and missing configuration fail before storage", async () => {
+  const current = setup();
+  assert.deepEqual(await current.pair("1234567890", {sectionId: "other"}), {paired: false});
+  assert.deepEqual(await current.pair("123"), {paired: false});
+  assert.equal(current.reads().transactions, 0);
+  const unconfigured = setup({secret: ""});
+  assert.deepEqual(await unconfigured.pair("1234567890"), {paired: false});
+  assert.equal(unconfigured.reads().transactions, 0);
+});
+
+test("failed PIN attempts consume a durable section quota shared across requests", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const wrong = pin === "0000000000" ? "0000000001" : "0000000000";
+  for (let i = 0; i < 24; i++) assert.deepEqual(await current.pair(wrong, {source: "fixture-" + i}), {paired: false});
+  const writes = current.writes.length;
+  const reads = current.readPaths.length;
+  assert.deepEqual(await current.pair(pin), {paired: false});
+  assert.equal(current.writes.length, writes);
+  assert.equal(current.readPaths.length, reads + 1);
+  current.advanceBy(15 * 60 * 1000);
+  assert.equal((await current.pair(pin)).paired, true);
+});
+
+test("the pilot has three simultaneous leases, releases expired capacity, and scopes new leases to PIN rotation", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const ids = new Set();
+  for (let i = 0; i < 3; i++) {
+    const result = await current.pair(pin);
+    assert.equal(result.paired, true);
+    ids.add(result.deviceId);
+  }
+  assert.equal(ids.size, 3);
+  assert.deepEqual(await current.pair(pin), {paired: false});
+  current.advanceBy(8 * 60 * 60 * 1000);
+  assert.equal((await current.pair(pin)).paired, true);
+  const update = await rotate(current, 1);
+  const result = await current.pair(update.pin);
+  assert.equal(result.paired, true);
+  const pool = current.writes.filter(({path}) => path.includes("class_tv_device_pools")).at(-1).row;
+  assert.deepEqual(pool.leases.map(row => row.deviceId), [result.deviceId]);
+  assert.equal(pool.pinEpoch, 2);
+});
+
+test("pairing revalidates the active adviser, school, section and year, and respects emergency shutdown", async () => {
+  for (const [path, patch] of [
+    [adviserPath, {revision: 3}],
+    [adviserPath, {status: "ended"}],
+    [prefix + "memberships/teacher", {status: "suspended"}],
+    ["platform_schools/fixture", {state: "suspended"}],
+    [prefix + "academic_years/year-a", {endDate: "2026-11-30"}],
+    [prefix + "sections/section-a", {status: "archived"}]
+  ]) {
+    const current = setup();
+    const {pin} = await rotate(current);
+    current.rows[path] = {...current.rows[path], ...patch};
+    assert.deepEqual(await current.pair(pin), {paired: false});
+    assert.equal(current.writes.some(({row}) => row.action === "display_device_paired"), false);
+  }
+  const current = setup();
+  const {pin} = await rotate(current);
+  await current.access("admin", {action: "display_disable", expectedRevision: 1});
+  assert.deepEqual(await current.pair(pin), {paired: false});
 });

@@ -29,33 +29,47 @@ function matchesId(value) {
   return typeof value === "string" && ID.test(value);
 }
 
-async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
+async function loadActiveClassTvScope({db, tx, scope, now}) {
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
   const read = async path => (await tx.get(db.doc(path))).data();
-  const [school, year, section, member, profile] = await Promise.all([
+  const [school, year, section, profile] = await Promise.all([
     read("platform_schools/" + schoolId),
     read(prefix + "academic_years/" + yearId),
     read(prefix + "sections/" + sectionId),
-    read(prefix + "memberships/" + uid),
     read(prefix + "configuration/profile")
   ]);
   const today = schoolDate(now, profile?.timezone || "Asia/Manila");
-  const roles = member?.schoolId === schoolId ? activeRoles(member) : [];
   if (!["active", "pilot"].includes(school?.state) ||
       year?.schoolId !== schoolId || year?.status !== "active" ||
       !DATE.test(today) || typeof year.startDate !== "string" || typeof year.endDate !== "string" ||
       !DATE.test(year.startDate) || !DATE.test(year.endDate) || today < year.startDate || today > year.endDate ||
       section?.schoolId !== schoolId || section?.status !== "active" ||
-      (section.yearId && section.yearId !== yearId) || roles.length === 0) throw disabled();
+      (section.yearId && section.yearId !== yearId)) throw disabled();
+  return school;
+}
+
+function isCurrentClassTvAdviser(row, scope, teacherUid) {
+  return sameScope(row, scope) && row.status === "active" && row.teacherUid === teacherUid &&
+    Number.isSafeInteger(row.revision) && row.revision > 0;
+}
+
+async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
+  const {schoolId, yearId, sectionId} = scope;
+  const prefix = "schools/" + schoolId + "/";
+  const read = async path => (await tx.get(db.doc(path))).data();
+  const [school, member] = await Promise.all([
+    loadActiveClassTvScope({db, tx, scope, now}),
+    read(prefix + "memberships/" + uid)
+  ]);
+  const roles = member?.schoolId === schoolId ? activeRoles(member) : [];
+  if (roles.length === 0) throw disabled();
 
   const schoolAdmin = roles.includes("school_admin");
   let adviserRevision = null, officer = false;
-  const isAdviser = (row, teacherUid) => sameScope(row, scope) && row.status === "active" &&
-    row.teacherUid === teacherUid && Number.isSafeInteger(row.revision) && row.revision > 0;
   if (roles.includes("teacher")) {
     const ownAppointment = await read(prefix + "section_advisers/" + canonicalKey(yearId, sectionId, uid));
-    if (isAdviser(ownAppointment, uid)) adviserRevision = ownAppointment.revision;
+    if (isCurrentClassTvAdviser(ownAppointment, scope, uid)) adviserRevision = ownAppointment.revision;
   }
   const enrollmentMode = school.compatibilityMode === "v4_only" &&
     (school.provisioningMode || "standard") === "standard" ? "canonical" : "compatibility";
@@ -70,7 +84,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
         read(prefix + "people/" + grant.personId),
         read(prefix + "memberships/" + grant.adviserUid)
       ]);
-      if (isAdviser(appointment, grant.adviserUid) && appointment.revision === grant.adviserRevision &&
+      if (isCurrentClassTvAdviser(appointment, scope, grant.adviserUid) && appointment.revision === grant.adviserRevision &&
           appointingMember?.schoolId === schoolId && activeRoles(appointingMember).includes("teacher") &&
           person?.schoolId === schoolId && person.kind === "student" && person.status === "active" &&
           person.authUid === uid) {
@@ -201,4 +215,4 @@ function createSchoolClassTvService({
   };
 }
 
-module.exports = {createSchoolClassTvService};
+module.exports = {createSchoolClassTvService, canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser};
