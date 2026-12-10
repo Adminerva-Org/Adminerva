@@ -34,11 +34,14 @@ const legacyRecovery=createLegacyLessonRecovery({db,FieldValue,resolveUserByEmai
 const legacySetup=createLegacySchoolSetup({db,FieldValue,resolveUserByEmail:email=>getAuth().getUserByEmail(email)});
 const callOptions={region:"asia-southeast1",maxInstances:3,concurrency:10,timeoutSeconds:120,cors:["https://adminerva-org.github.io","https://reporeview-e7ca4.web.app","https://reporeview-e7ca4.firebaseapp.com"]};
 const PLATFORM_PREVIEW_MUTATION=/^(create|update|upsert|edit|change|delete|archive|publish|unpublish|save|set|assign|grant|revoke|suspend|restore|import|deploy|submit|grade|review|approve|reject|reopen|close|start|end|activate|record|apply|write|link|unlink|accept|invite|enroll|remove|add|sync|finalize|release|lock|unlock|mark|request|cancel|reset|clear|purge|migrate|adopt|withdraw|return|enable|disable|refresh)/i;
-async function rejectPlatformPreviewMutation(request,{allowPlatformSchoolWrites=false}={}){
+const CLASS_TV_MUTATIONS=new Set(["officer_set","content_draft","content_publish","content_withdraw",
+  "display_rotate_pin","display_disable","display_device_revoke"]);
+async function rejectPlatformPreviewMutation(request,{allowPlatformSchoolWrites=false,diagnosticsService=null}={}){
   if(allowPlatformSchoolWrites)return null;
   const uid=request?.auth?.uid,schoolId=String(request?.data?.schoolId||"").trim(),
     action=String(request?.data?.action||"").trim();
-  if(!uid||!schoolId||!action||!PLATFORM_PREVIEW_MUTATION.test(action))return null;
+  if(!uid||!schoolId||!action||!(PLATFORM_PREVIEW_MUTATION.test(action)||
+     diagnosticsService==="schoolClassTv"&&CLASS_TV_MUTATIONS.has(action)))return null;
   const authority=await platformAuthority({db,request});
   if(!authority.platformAdmin)return null;
   if(String(request?.data?.platformMode||"").trim().toLowerCase()==="assist")

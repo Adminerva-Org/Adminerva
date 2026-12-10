@@ -1,3 +1,4 @@
+import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -166,4 +167,30 @@ test("sign-in destinations respect the selected ordinary school membership",asyn
  globalThis.location=new URL("https://adminerva.test/student-classroom.html");
  rememberWorkspace("u","school-b");
  assert.equal(rememberedWorkspace("u",access),"student-classroom.html?schoolId=school-b");
+});
+
+test("adviser Class TV controls mount hidden and use the exact server-verified section",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const html=read("teacher-advisory.html"),controller=read("js/teacher/advisory.mjs");
+ const panel=read("js/teacher/advisory-class-tv.mjs");
+ assert.match(html,/id="advisoryClassTv" hidden/);
+ assert.match(html,/<dialog id="advisoryClassTvDialog" aria-labelledby="advisoryClassTvTitle"/);
+ assert.match(controller,/picker.scope.assertLease\(lease\)/);
+ assert.match(panel,/result\?\.permissions\?\.adviser !== true/);
+ assert.match(panel,/document.hidden\) clearPin\(\)/);
+ assert.match(read("functions/index.js"),/diagnosticsService==="schoolClassTv"&&CLASS_TV_MUTATIONS.has\(action\)/);
+});
+
+test("TV appointment controls use reviewed revisions and do not reveal names of former learners",()=>{
+ const result=appointmentOptions({
+  candidates:[{personId:"active",name:"Current"},{personId:"ended",name:"Returning"},{personId:"new",name:"New"}],
+  appointments:[
+   {personId:"active",revision:2,appointmentId:"a",active:true,currentAdviser:true,onRoster:true},
+   {personId:"ended",revision:3,appointmentId:"b",active:false,currentAdviser:true,onRoster:true},
+   {personId:"gone",revision:5,appointmentId:"c",active:true,currentAdviser:false,onRoster:false}
+  ]
+ });
+ assert.deepEqual(result.choices.map(row=>[row.name,row.revision]),[["Returning",3],["New",0]]);
+ assert.deepEqual(result.active.map(row=>[row.appointmentId,row.label,row.previousAdviser]),
+  [["a","Current",false],["c","Former or unlinked learner",true]]);
 });
