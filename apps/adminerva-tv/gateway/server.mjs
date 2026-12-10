@@ -4,6 +4,8 @@ import {isIP} from "node:net";
 import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 
+import {clearDeviceCookie, issueDeviceCookie, readDeviceCookie} from "./device-session.mjs";
+
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/display.css", ["display.css", "text/css; charset=utf-8"]],
@@ -39,10 +41,11 @@ export function gatewayConfig(env) {
   const upstream = httpsOrigin(env.ADMINERVA_TV_DISPLAY_UPSTREAM);
   const proxy = secret(env.ADMINERVA_CLASS_TV_PROXY_TOKEN);
   const sourceKey = secret(env.ADMINERVA_TV_SOURCE_HMAC_KEY);
-  if (env.ADMINERVA_TV_GATEWAY_ENABLED !== "true" || !origin || !upstream || !proxy || !sourceKey ||
+  const sessionKey = secret(env.ADMINERVA_TV_SESSION_KEY);
+  if (env.ADMINERVA_TV_GATEWAY_ENABLED !== "true" || !origin || !upstream || !proxy || !sourceKey || !sessionKey ||
       origin.origin === upstream.origin || !/^[a-z0-9-]+\.run\.app$/.test(upstream.hostname) ||
-      upstream.port || proxy.equals(sourceKey)) return null;
-  return {origin:origin.origin, host:origin.host, upstream:upstream.origin, proxyToken:env.ADMINERVA_CLASS_TV_PROXY_TOKEN, sourceKey};
+      upstream.port || proxy.equals(sourceKey) || sessionKey.equals(proxy) || sessionKey.equals(sourceKey)) return null;
+  return {origin:origin.origin, host:origin.host, upstream:upstream.origin, proxyToken:env.ADMINERVA_CLASS_TV_PROXY_TOKEN, sourceKey, sessionKey};
 }
 
 export function getIdToken(audience, request = fetch, now = Date.now) {
@@ -95,12 +98,12 @@ function respond(response, code, type, body, extraHeaders = {}) {
   });
   response.end(body);
 }
-function failure(response, code) {
-  respond(response, code, "application/json; charset=utf-8", '{"error":"Display unavailable"}');
+function failure(response, code, extraHeaders) {
+  respond(response, code, "application/json; charset=utf-8", '{"error":"Display unavailable"}',extraHeaders);
 }
 
 export function createGateway({
-  config, assetsRoot = new URL("../", import.meta.url), requestUpstream = fetch,
+  config, assetsRoot = new URL("../", import.meta.url), requestUpstream = fetch, now = Date.now,
   invokeToken = config ? getIdToken(config.upstream) : async () => {throw new Error("Disabled");}
 }) {
   return async (request, response) => {
@@ -128,20 +131,45 @@ export function createGateway({
     if (typeof size !== "string" || !/^\d{1,4}$/.test(size) || Number(size) < 2 || Number(size) > LIMIT) {
       return failure(response,400);
     }
+    const pairing=path==="/api/class-tv/pair";
+    const releasing=path==="/api/class-tv/release";
+    const cleared={"Set-Cookie":clearDeviceCookie};
     try {
-      const body = await readBounded(request,LIMIT);
+      let body = await readBounded(request,LIMIT);
       if (body.length !== Number(size)) return failure(response,400);
+      const current=readDeviceCookie(oneHeader(request,"cookie"),config,now());
+      let pairingScope;
+      if (pairing) {
+        if (current) return failure(response,409);
+        try {
+          const {schoolId,sectionId,yearId}=JSON.parse(body.toString("utf8"));
+          pairingScope={schoolId,sectionId,yearId};
+        } catch {return failure(response,400);}
+      } else {
+        if (body.toString("utf8")!=="{}") return failure(response,400);
+        if (!current) return failure(response,403,cleared);
+        body=Buffer.from(JSON.stringify(current));
+      }
       const upstream = await requestUpstream(config.upstream + path,{
         method:"POST",body,redirect:"error",signal:AbortSignal.timeout(7000),
         headers:{"Authorization":"Bearer " + await invokeToken(),"Content-Type":"application/json",
           "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity}
       });
+      const extra=releasing||!pairing&&upstream.status===403?cleared:{};
       if (![200,400,403,404,503].includes(upstream.status) || !upstream.body ||
-          !upstream.headers.get("content-type")?.startsWith("application/json")) return failure(response,503);
-      if (upstream.status !== 200) return failure(response,upstream.status);
-      return respond(response,200,"application/json; charset=utf-8",await readBounded(upstream.body,MAX_RESPONSE_BYTES));
+          !upstream.headers.get("content-type")?.startsWith("application/json")) return failure(response,503,extra);
+      if (upstream.status !== 200) return failure(response,upstream.status,extra);
+      const result=await readBounded(upstream.body,MAX_RESPONSE_BYTES);
+      if (pairing) {
+        const data=JSON.parse(result.toString("utf8"));
+        if (data?.paired===false) return respond(response,200,"application/json; charset=utf-8",'{"paired":false}');
+        const cookie=data?.paired===true?issueDeviceCookie({...data,...pairingScope},config,now()):null;
+        if (!cookie) return failure(response,503);
+        return respond(response,200,"application/json; charset=utf-8",'{"paired":true}',{"Set-Cookie":cookie});
+      }
+      return respond(response,200,"application/json; charset=utf-8",releasing?'{"released":true}':result,extra);
     } catch {
-      return failure(response,503);
+      return failure(response,503,releasing?cleared:{});
     }
   };
 }

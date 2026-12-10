@@ -1,6 +1,4 @@
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
-const TOKEN = /^[A-Za-z0-9_-]{43}$/;
-const DEVICE = /^[A-Za-z0-9_-]{22}$/;
 const PIN = /^[0-9]{10}$/;
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const STATUS = new Set(["ready", "unavailable"]);
@@ -15,15 +13,6 @@ export function parseLocator(locator) {
 export function pairingInput(locator, pin) {
   const scope = parseLocator(locator);
   return scope && typeof pin === "string" && PIN.test(pin) ? {...scope, pin} : null;
-}
-
-export function deviceCredential(scope, reply) {
-  if (!scope || !reply || !parseLocator([scope.schoolId, scope.sectionId, scope.yearId].join("/")) ||
-      typeof reply.deviceId !== "string" || !DEVICE.test(reply.deviceId) ||
-      typeof reply.token !== "string" || !TOKEN.test(reply.token) ||
-      !Number.isSafeInteger(reply.expiresAtMs) || reply.expiresAtMs <= 0) return null;
-  const {schoolId, sectionId, yearId} = scope;
-  return {schoolId, sectionId, yearId, deviceId: reply.deviceId, token: reply.token, expiresAtMs: reply.expiresAtMs};
 }
 
 const plain = (value, limit) => typeof value === "string" && value.length <= limit;

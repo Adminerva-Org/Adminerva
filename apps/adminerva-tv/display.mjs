@@ -1,10 +1,10 @@
 import {configureDisplayPwa, verifyDisplayOrigin} from "./pwa.mjs";
-import {deviceCredential, pairingInput, receivedFeed} from "./protocol.mjs";
+import {pairingInput, receivedFeed} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), status = byId("status");
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
-let credential = null, requestVersion = 0, pending = null;
+let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
 let ready = false;
 
@@ -25,7 +25,7 @@ function reset(message) {
   pending = null;
   clearTimeout(refreshTimer);
   clearBoard();
-  credential = null;
+  connected = false;
   byId("pin").value = "";
   start.disabled = false;
   disconnect.hidden = true;
@@ -74,7 +74,7 @@ function expireIfNeeded() {
     return;
   }
   clearBoard();
-  if (credential) status.textContent = "Waiting for an updated classroom feed.";
+  if (connected) status.textContent = "Waiting for an updated classroom feed.";
 }
 
 async function api(action, data, controller) {
@@ -82,7 +82,7 @@ async function api(action, data, controller) {
   try {
     const response = await fetch("/api/class-tv/" + action, {
       method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json"},
-      credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+      credentials: "same-origin", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
       signal: controller.signal
     });
     if ([401, 403].includes(response.status)) return null;
@@ -96,7 +96,7 @@ async function api(action, data, controller) {
 }
 
 async function refresh() {
-  if (!credential || pending || document.hidden) return;
+  if (!connected || pending || document.hidden) return;
   clearTimeout(refreshTimer);
   const version = requestVersion;
   const beganAt = performance.now();
@@ -104,10 +104,9 @@ async function refresh() {
   pending = controller;
   let delay = 10_000;
   try {
-    const {expiresAtMs: _expiresAtMs, ...request} = credential;
-    const result = await api("feed", request, controller);
+    const result = await api("feed", {}, controller);
     if (version !== requestVersion || document.hidden) return;
-    if (result === null) return reset("This TV credential is no longer valid. Ask your adviser for the current PIN.");
+    if (result === null) return reset("Enter your classroom’s locator and current TV PIN.");
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
       clearBoard();
@@ -130,7 +129,7 @@ async function refresh() {
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  if (!ready || pending || credential) return;
+  if (!ready || pending || connected) return;
   const input = pairingInput(byId("locator").value, byId("pin").value);
   if (!input) {
     status.textContent = "Enter the class locator and your 10-digit TV PIN.";
@@ -145,12 +144,11 @@ form.addEventListener("submit", async event => {
   try {
     const reply = await api("pair", input, controller);
     if (version !== requestVersion) return;
-    const device = reply?.paired === true ? deviceCredential(input, reply) : null;
-    if (!device) {
+    if (reply?.paired !== true) {
       status.textContent = "Could not pair this display. Check the locator and PIN, or ask your adviser.";
       return;
     }
-    credential = device;  // Do not save a PIN, token, or feed to browser storage.
+    connected = true;  // The gateway holds a protected display-only cookie.
     form.hidden = true;
     disconnect.hidden = false;
     status.textContent = "Loading classroom timetable and notices…";
@@ -161,26 +159,25 @@ form.addEventListener("submit", async event => {
     if (version === requestVersion) {
       pending = null;
       start.disabled = false;
-      if (credential) void refresh();
+      if (connected) void refresh();
     }
   }
 });
 
 disconnect.addEventListener("click", async () => {
-  if (!credential) return;
-  const {expiresAtMs: _expiresAtMs, ...request} = credential;
+  if (!connected) return;
   reset("Disconnecting this classroom display…");
   const version = requestVersion;
   const controller = new AbortController();
   pending = controller;
   start.disabled = true;
   try {
-    const result = await api("release", request, controller);
+    const result = await api("release", {}, controller);
     if (version === requestVersion) status.textContent = result?.released === true || result === null ?
       "Disconnected from this classroom." : "Screen cleared. The server couldn’t confirm release of the device slot.";
   } catch {
     if (version === requestVersion) status.textContent =
-      "Screen cleared. If the device slot stays occupied, ask your adviser to revoke it.";
+      "Screen cleared. Disconnect wasn’t confirmed. Reopen the TV when online to retry, or ask your adviser to revoke it.";
   } finally {
     if (version === requestVersion) {
       pending = null;
@@ -211,10 +208,21 @@ function clock() {
   byId("clock").textContent = new Intl.DateTimeFormat("en-PH", {hour: "numeric", minute: "2-digit",
     ...(timeZone ? {timeZone} : {})}).format(new Date());
 }
+function resume() {
+  reset("Checking for a paired classroom display…");
+  connected = true;
+  form.hidden = true;
+  disconnect.hidden = false;
+  void refresh();
+}
+window.addEventListener("pageshow", event => {
+  if (event.persisted && ready) resume();
+});
+
 if (await verifyDisplayOrigin({location, fetch})) {
   ready = true;
   fullscreen.hidden = !document.fullscreenEnabled;
-  reset("Enter your classroom’s locator and TV PIN.");
+  resume();
   clock();
   setInterval(clock, 1000);
   void configureDisplayPwa({location, navigator, document, fetch});
