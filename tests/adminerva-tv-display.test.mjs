@@ -1,3 +1,5 @@
+import {createServer,request as httpRequest} from "node:http";
+import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
 import {verifyDisplayOrigin,configureDisplayPwa} from "../apps/adminerva-tv/pwa.mjs";
 import {test} from "node:test";
@@ -111,4 +113,76 @@ test("the independent manifest points at correctly sized classroom icon files", 
     assert.equal(png.toString("ascii",12,16),"IHDR");
     assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[size,size]);
   }
+});
+
+const gatewayEnv={
+ ADMINERVA_TV_GATEWAY_ENABLED:"true",ADMINERVA_TV_GATEWAY_ORIGIN:"https://display.example.invalid",
+ ADMINERVA_TV_DISPLAY_UPSTREAM:"https://class-tv-fixture.run.app",
+ ADMINERVA_CLASS_TV_PROXY_TOKEN:Buffer.alloc(32,11).toString("base64url"),
+ ADMINERVA_TV_SOURCE_HMAC_KEY:Buffer.alloc(32,12).toString("base64url")
+};
+
+test("the dedicated gateway is disabled by default and cannot forward to an arbitrary origin",()=>{
+ assert.equal(gatewayConfig({}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_GATEWAY_ENABLED:"false"}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_DISPLAY_UPSTREAM:"https://other.invalid"}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_SOURCE_HMAC_KEY:gatewayEnv.ADMINERVA_CLASS_TV_PROXY_TOKEN}),null);
+ assert.equal(gatewayConfig(gatewayEnv).host,"display.example.invalid");
+});
+
+test("gateway identity uses a fixed metadata service and is reused briefly across forwarding calls",async()=>{
+ let reads=0, now=1000;
+ const loader=getIdToken("https://class-tv-fixture.run.app",async(url,opts)=>{
+  reads++;
+  assert.equal(url.hostname,"metadata.google.internal");
+  assert.equal(url.searchParams.get("audience"),"https://class-tv-fixture.run.app");
+  assert.equal(opts.headers["Metadata-Flavor"],"Google");
+  return new Response("fixture.identity.token");
+ },()=>now);
+ assert.deepEqual(await Promise.all([loader(),loader()]),["fixture.identity.token","fixture.identity.token"]);
+ assert.equal(reads,1);
+ now+=120001;await loader();
+ assert.equal(reads,2);
+});
+
+test("gateway serves only dedicated TV assets and injects trusted headers while stripping personal cookies",async()=>{
+ const config=gatewayConfig(gatewayEnv);
+ let forwarded=[];
+ const server=createServer(createGateway({config,invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async (url,options)=>{
+   forwarded.push({url,options});
+   return new Response('{"paired":false}',{headers:{"Content-Type":"application/json","Set-Cookie":"ignored=1"}});
+  }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(path,method="GET",body="",headerOverrides={})=>new Promise((resolve,reject)=>{
+  const headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",...headerOverrides};
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method,headers},res=>{
+   let data="";res.on("data",chunk=>{data+=chunk;});res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,data}));
+  });req.on("error",reject);req.end(body);
+ });
+ try {
+  assert.equal((await send("/","HEAD")).headers["x-adminerva-tv-origin"],config.origin);
+  assert.equal((await send("/gateway/server.mjs")).status,404);
+  assert.equal((await send("/","HEAD","",{"X-Adminerva-TV-Client-IP":"bad"})).status,404);
+  assert.equal((await send("/","HEAD","",{Host:"personal.example.invalid"})).status,404);
+  const body='{"schoolId":"fixture","sectionId":"anselm","yearId":"year-a","pin":"0000000000"}';
+  const headers={Origin:config.origin,"Content-Type":"application/json","Content-Length":String(body.length),
+    Cookie:"personal=ignore",Authorization:"Bearer browser","X-Adminerva-TV-Proxy":"browser proof",
+    "X-Adminerva-TV-Source":"browser-selected","Sec-Fetch-Site":"same-origin"};
+  assert.equal((await send("/api/class-tv/pair?pin=hidden","POST",body,headers)).status,404);
+  assert.equal((await send("/api/class-tv/pair","POST",body,{...headers,Origin:"https://wrong.invalid"})).status,400);
+  assert.equal((await send("/api/class-tv/pair","POST",body,{...headers,"X-Adminerva-TV-Client-IP":["192.0.2.8","192.0.2.1"]})).status,404);
+  assert.equal(forwarded.length,0);
+  const valid=await send("/api/class-tv/pair","POST",body,headers);
+  assert.equal(valid.status,200);
+  assert.equal(valid.headers["set-cookie"],undefined);
+  assert.equal(valid.headers["cache-control"],"no-store");
+  const forwardedHeaders=forwarded[0].options.headers;
+  assert.equal(forwarded[0].url,config.upstream+"/api/class-tv/pair");
+  assert.equal(forwardedHeaders.Authorization,"Bearer fixture.id.token");
+  assert.equal(forwardedHeaders.Cookie,undefined);
+  assert.equal(forwardedHeaders["X-Adminerva-TV-Proxy"],config.proxyToken);
+  assert.match(forwardedHeaders["X-Adminerva-TV-Source"],/^[\w-]{43}$/);
+  assert.notEqual(forwardedHeaders["X-Adminerva-TV-Source"],"browser-selected");
+ } finally {await new Promise(resolve=>server.close(resolve));}
 });
