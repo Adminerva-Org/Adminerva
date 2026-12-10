@@ -1,3 +1,4 @@
+import {configureDisplayPwa, verifyDisplayOrigin} from "./pwa.mjs";
 import {deviceCredential, pairingInput, receivedFeed} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
@@ -210,12 +211,13 @@ function clock() {
   byId("clock").textContent = new Intl.DateTimeFormat("en-PH", {hour: "numeric", minute: "2-digit",
     ...(timeZone ? {timeZone} : {})}).format(new Date());
 }
-if (location.protocol === "https:" && location.pathname === "/") {
+if (await verifyDisplayOrigin({location, fetch})) {
   ready = true;
   fullscreen.hidden = !document.fullscreenEnabled;
   reset("Enter your classroom’s locator and TV PIN.");
   clock();
   setInterval(clock, 1000);
+  void configureDisplayPwa({location, navigator, document, fetch});
 } else {
   reset("Open Adminerva TV on the school’s dedicated secure display site.");
 }

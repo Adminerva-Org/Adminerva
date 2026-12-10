@@ -8,7 +8,7 @@ The same-origin backend receives JSON POST requests. Responses carrying a device
 - `/api/class-tv/release`: same request as feed. A valid device can release only its own lease. Return 401/403 if it was already unavailable.
 - `/api/class-tv/feed`: exact scope, `deviceId`, and `token`. Returns the read-only feed; return 401/403 when authorization is denied. Other upstream failures should remain retryable and must not return stale classroom data.
 
-The PIN is cleared after submission. This increment keeps the credential in memory, so closing or reloading the tab requires pairing again. Use Disconnect before closing this tab to release its device slot. If the connection is unavailable, it clears the screen and the adviser can release the slot. Before rollout, verify release and re-pairing on the actual gateway, review dedicated-origin credential resumption and install/update isolation, and verify both allowed sections on actual classroom displays. The standalone transport, manifest, service worker, and production hosting are not configured by this directory.
+The PIN is cleared after submission. This increment keeps the credential in memory, so closing or reloading the tab requires pairing again. Use Disconnect before closing this tab to release its device slot. If the connection is unavailable, it clears the screen and the adviser can release the slot. Before rollout, verify release and re-pairing on the actual gateway, review dedicated-origin credential resumption and install/update isolation, and verify both allowed sections on actual classroom displays. The manifest and service worker belong to this separate app. The production gateway and hosting are not configured by this directory.
 
 ## Reverse-proxy trust
 
@@ -23,3 +23,8 @@ The display function has a private invoker and no CORS fallback. The deployment 
 Runtime `ADMINERVA_CLASS_TV_ENABLED` defaults off and must be exactly `true` for either function to serve Class TV. Keep it off for the initial deploy. Confirm `ADMINERVA_CLASS_TV_PILOT_SCOPES` contains at most two independently verified canonical `school/section/year` entries for the chosen pilot, and set `ADMINERVA_CLASS_TV_DISPLAY_ORIGIN` to the exact dedicated HTTPS origin without a trailing slash. Neither value contains a PIN, token or person identifier.
 
 Rollback order: (1) use the Class TV emergency shutdown to immediately revoke one active section's display access, or disable the gateway route for every section; then (2) set the master flag off and redeploy both Class TV handlers, keeping the deny rules and sanitized audit records; then (3) verify pairing/feed and management denial, neutral screen after expiry, and normal school operations. If source rollback is needed, revert the reviewed merge via the usual repo process after the feature is disabled. Do not restore old PINs or broaden scope.
+
+
+## Installation and offline handling
+
+The dedicated gateway must set `X-Adminerva-TV-Origin` to the canonical HTTPS origin on the `HEAD /` response. Without that opt-in neither pairing nor installation is enabled. The PWA refuses to replace an unrelated worker. The TV worker caches exactly one neutral offline document and never intercepts display API requests or caches the live app, PINs, credentials, or classroom records. Serve the versioned software with the app's own manifest and icons; validate that installing it leaves the main Adminerva app unchanged.
