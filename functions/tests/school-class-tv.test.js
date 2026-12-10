@@ -564,3 +564,18 @@ test("notice duration is anchored to server time and cannot bypass consent or ov
   assert.equal(published.visibleFrom, Date.UTC(2026, 11, 10));
   assert.equal(published.visibleUntil, Date.UTC(2026, 11, 11));
 });
+
+test("officer discovery returns only current appointed sections in the selected pilot school", async () => {
+  const label = {...scope, status: "active", name: "Fixture classroom", privateLabel: "keep private"};
+  const current = setup({overrides: {[prefix + "sections/section-a"]: label}});
+  const action = {action: "officer_sections", sectionId: undefined, yearId: undefined, role: "officer"};
+  assert.deepEqual(await current.access("officer", action), {sections: [{...scope, name: label.name}]});
+  for (const uid of ["student", "admin", "teacher", "unassigned"]) {
+    assert.deepEqual(await current.access(uid, action), {sections: []});
+  }
+  assert.deepEqual(await current.access("officer", {...action, schoolId: "other"}), {sections: []});
+  await assert.rejects(current.access("officer", action, {email_verified: false}), {code: "unauthenticated"});
+  current.rows[officerPath] = {...grant, status: "ended"};
+  assert.deepEqual(await current.access("officer", action), {sections: []});
+  await assert.rejects(current.access("officer", {action: "content_list"}), denied);
+});

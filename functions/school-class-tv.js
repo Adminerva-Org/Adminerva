@@ -49,7 +49,7 @@ async function loadActiveClassTvScope({db, tx, scope, now}) {
       !DATE.test(year.startDate) || !DATE.test(year.endDate) || today < year.startDate || today > year.endDate ||
       section?.schoolId !== schoolId || section?.status !== "active" ||
       (section.yearId && section.yearId !== yearId)) throw disabled();
-  return school;
+  return {school, section};
 }
 
 function isCurrentClassTvAdviser(row, scope, teacherUid) {
@@ -61,7 +61,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
   const read = async path => (await tx.get(db.doc(path))).data();
-  const [school, member] = await Promise.all([
+  const [{school, section}, member] = await Promise.all([
     loadActiveClassTvScope({db, tx, scope, now}),
     read(prefix + "memberships/" + uid)
   ]);
@@ -98,7 +98,7 @@ async function loadClassTvContext({db, tx, scope, uid, now, resolveRoster}) {
   }
   const adviser = adviserRevision !== null;
   if (!schoolAdmin && !adviser && !officer) throw disabled();
-  return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode};
+  return {permissions: {schoolAdmin, adviser, officer}, adviserRevision, enrollmentMode, sectionName: section.name};
 }
 
 function validOfficerGrant(row, scope, appointmentId) {
@@ -194,9 +194,31 @@ function createSchoolClassTvService({
 }) {
   return async request => {
     const input = request?.data;
-    if (!input || !(["access", "officer_set", "officer_list"].includes(input.action) ||
+    if (!input || !(["access", "officer_set", "officer_list", "officer_sections"].includes(input.action) ||
         CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
-    const scope = pilotScopes(configuredPilot()).find(entry => sameScope(input, entry));
+    const pilot = pilotScopes(configuredPilot());
+    if (input.action === "officer_sections") {
+      const uid = verifiedUid(request);
+      if (!matchesId(uid)) throw disabled();
+      const eligible = pilot.filter(entry => entry.schoolId === input.schoolId);
+      if (!eligible.length) return {sections: []};
+      return db.runTransaction(async tx => {
+        const time = now();
+        const sections = [];
+        for (const scope of eligible) {
+          try {
+            const context = await loadClassTvContext({db, tx, scope, uid, now: time, resolveRoster});
+            if (context.permissions.officer && typeof context.sectionName === "string" && context.sectionName.trim()) {
+              sections.push({...scope, name: context.sectionName.trim().slice(0, 100)});
+            }
+          } catch (error) {
+            if (error.code !== "permission-denied") throw error;
+          }
+        }
+        return {sections};
+      });
+    }
+    const scope = pilot.find(entry => sameScope(input, entry));
     if (!scope) throw disabled();
     const uid = verifiedUid(request);
     if (!matchesId(uid)) throw disabled();

@@ -1,3 +1,4 @@
+import {officerSections} from "../js/student/class-tv-officer.mjs";
 import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
@@ -205,4 +206,14 @@ test("Class TV notice actions separate officer drafts, adviser moderation and ad
  assert.equal(noticeActions("adviser",published).withdraw,true);
  assert.equal(publicationWindow("day"),86400000);
  assert.equal(publicationWindow("__proto__"),null);
+});
+
+test("the student Class TV entry accepts only verified section metadata from the current school",()=>{
+ const section={schoolId:"mcs",sectionId:"a",yearId:"y",name:"Anselm",role:"injected"};
+ assert.deepEqual(officerSections({sections:[section,{...section,schoolId:"other"}]},"mcs"),
+  [{schoolId:"mcs",sectionId:"a",yearId:"y",name:"Anselm"}]);
+ assert.deepEqual(officerSections({sections:[{...section,sectionId:"../x"}]},"mcs"),[]);
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("student-classroom.html"),/id="classTvOfficer" hidden/);
+ assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
 });
