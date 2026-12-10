@@ -217,3 +217,14 @@ test("the student Class TV entry accepts only verified section metadata from the
  assert.match(read("student-classroom.html"),/id="classTvOfficer" hidden/);
  assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
 });
+
+test("school admins use a hidden Class TV panel with separate read-only notice and emergency-shutdown actions",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("school-admin.html"),/id="adminClassTv" hidden/);
+ const dashboard=read("js/school-admin/dashboard.mjs");
+ const oversight=read("js/school-admin/class-tv-oversight.mjs");
+ assert.match(dashboard,/callClassTv\(schoolId,"admin_sections"\)/);
+ assert.match(oversight,/call\(scope, "admin_notices"\)/);
+ assert.match(oversight,/call\(scope, "admin_display_disable", \{expectedRevision: reviewed.revision\}\)/);
+ assert.doesNotMatch(oversight,/rotate_pin|content_publish|officer_set/);
+});

@@ -579,3 +579,35 @@ test("officer discovery returns only current appointed sections in the selected 
   assert.deepEqual(await current.access("officer", action), {sections: []});
   await assert.rejects(current.access("officer", {action: "content_list"}), denied);
 });
+
+test("admin oversight is scoped and does not inherit adviser draft, officer or PIN controls", async () => {
+  const current = setup({overrides: {
+    [prefix + "sections/section-a"]: {...scope, name: "Fixture classroom", status: "active"},
+    [prefix + "memberships/teacher"]: {schoolId: "fixture", status: "active", roles: ["school_admin","teacher"]}
+  }});
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const sections = {action: "admin_sections"};
+  const view = {action: "admin_display_view"};
+  assert.deepEqual(await current.access("admin", sections), {sections: [{...scope, name:"Fixture classroom"}]});
+  assert.deepEqual(await current.access("officer", sections), {sections: []});
+  assert.deepEqual(await current.access("admin", {...sections, schoolId: "other"}), {sections: []});
+  for (const uid of ["officer","teacher-other","platform-admin"]) await assert.rejects(current.access(uid, view), denied);
+  const settings = await current.access("teacher", view);
+  assert.deepEqual(settings, {enabled:true, revision:1, canRotate:false, canDisable:true, leaseCount:1});
+  await current.access("officer", contentDraft);
+  assert.equal((await current.access("teacher", {action:"content_list"})).items.length, 1);
+  assert.deepEqual(await current.access("teacher",{action:"admin_notices"}), {items: []});
+  await current.access("teacher", {...publish, visibleUntil:Date.UTC(2026, 11, 11)});
+  const notices = await current.access("teacher", {action:"admin_notices"});
+  assert.equal(notices.items.length, 1);
+  assert.equal(notices.items[0].status, "published");
+  assert.equal(notices.items[0].canWithdraw, false);
+  const disable = {action: "admin_display_disable", expectedRevision: 1};
+  await assert.rejects(current.access("officer", disable), denied);
+  await assert.rejects(current.access("admin", {...disable, expectedRevision: 0}), {code:"failed-precondition"});
+  assert.equal((await current.access("admin", disable)).enabled, false);
+  assert.equal(await current.authorize(device), null);
+  assert.equal(current.writes.at(-1).row.action, "display_disabled");
+  assert.equal(current.writes.at(-1).row.actorUid, "admin");
+});

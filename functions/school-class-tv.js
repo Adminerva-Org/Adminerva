@@ -10,6 +10,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_disable",
   "display_device_list", "display_device_revoke"]);
 const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw"]);
+const ADMIN_ACTIONS = new Set(["admin_notices", "admin_display_view", "admin_display_disable"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const disabled = () => new TenantAccessError("permission-denied", "Class TV is not available for this account or section.");
 
@@ -194,10 +195,11 @@ function createSchoolClassTvService({
 }) {
   return async request => {
     const input = request?.data;
-    if (!input || !(["access", "officer_set", "officer_list", "officer_sections"].includes(input.action) ||
-        CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
+    if (!input || !(["access", "officer_set", "officer_list", "officer_sections", "admin_sections"].includes(input.action) ||
+        CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action) || ADMIN_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
     const pilot = pilotScopes(configuredPilot());
-    if (input.action === "officer_sections") {
+    if (input.action === "officer_sections" || input.action === "admin_sections") {
+      const role = input.action === "admin_sections" ? "schoolAdmin" : "officer";
       const uid = verifiedUid(request);
       if (!matchesId(uid)) throw disabled();
       const eligible = pilot.filter(entry => entry.schoolId === input.schoolId);
@@ -208,7 +210,7 @@ function createSchoolClassTvService({
         for (const scope of eligible) {
           try {
             const context = await loadClassTvContext({db, tx, scope, uid, now: time, resolveRoster});
-            if (context.permissions.officer && typeof context.sectionName === "string" && context.sectionName.trim()) {
+            if (context.permissions[role] && typeof context.sectionName === "string" && context.sectionName.trim()) {
               sections.push({...scope, name: context.sectionName.trim().slice(0, 100)});
             }
           } catch (error) {
@@ -228,6 +230,21 @@ function createSchoolClassTvService({
       if (input.action === "access") return {...scope, permissions: context.permissions};
       if (input.action === "officer_list") return officerDirectory({db, tx, scope, uid, context, resolveRoster});
       if (input.action === "officer_set") return setOfficer({db, tx, scope, uid, input, now: time, context, resolveRoster});
+      if (ADMIN_ACTIONS.has(input.action)) {
+        if (!context.permissions.schoolAdmin) throw disabled();
+        // The admin surface must not inherit adviser controls or draft visibility
+        // even when the same account also advises this exact section.
+        const permissions = {schoolAdmin: true, adviser: false, officer: false};
+        const scopeId = canonicalKey(scope.yearId, scope.sectionId);
+        if (input.action === "admin_notices") return listClassTvContent({db, tx, scope, uid, input, now: time, permissions, scopeId});
+        const args = {db, tx, scope, scopeId, uid, now: time, context: {...context, permissions}, secret: null};
+        if (input.action === "admin_display_disable") {
+          return manageDisplayConfig({...args, input: {...input, action: "display_disable"}});
+        }
+        const settings = await manageDisplayConfig({...args, input: {action: "display_settings"}});
+        const devices = await manageDisplayConfig({...args, input: {action: "display_device_list"}});
+        return {...settings, leaseCount: devices.devices.length};
+      }
       if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,
           scopeId: canonicalKey(scope.yearId, scope.sectionId),
