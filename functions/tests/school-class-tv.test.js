@@ -31,12 +31,27 @@ function setup({overrides = {}, roster = [{personId: "person-a"}], pilot = "fixt
   };
   const writes = [];
   const tx = {
-    get: async path => ({data: () => rows[path]}),
+    get: async path => {
+      if (typeof path === "string") return {data: () => rows[path]};
+      const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
+        key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
+          op === "==" ? row[field] === value : op === "in" && value.includes(row[field])
+        )).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
+      return {docs, size: docs.length};
+    },
     set(path, row) {writes.push({path, row}); rows[path] = row;},
     create(path, row) {writes.push({path, row}); rows[path] = row;}
   };
   let transactions = 0, rosterReads = 0;
-  const db = {doc: path => path, collection: path => ({doc: () => path + "/audit-" + writes.length}), runTransaction: fn => {transactions++; return fn(tx);}};
+  const collection = path => ({
+    doc: () => path + "/audit-" + writes.length,
+    where(...filter) {return query(path, [filter]);}
+  });
+  const query = (path, filters) => ({
+    where(...filter) {return query(path, [...filters, filter]);},
+    limit(max) {return {path, filters, max};}
+  });
+  const db = {doc: path => path, collection, runTransaction: fn => {transactions++; return fn(tx);}};
   const service = createSchoolClassTvService({db, resolveRoster: async input => {
     rosterReads++;
     assert.equal(input.tx, tx);
@@ -190,4 +205,40 @@ test("moderation rejects unsupported content and invalid display windows without
     await assert.rejects(current.access("teacher", {...publish, ...invalid}), {code: "invalid-argument"});
   }
   assert.equal(current.writes.length, 2);
+});
+
+test("management lists are scoped to the viewer and never return author identifiers", async () => {
+  const current = setup(), request = {action: "content_list"};
+  await current.access("officer", contentDraft);
+  await current.access("teacher", {...contentDraft, itemId: "teacher-draft", title: "Teacher-only draft"});
+  await current.access("teacher", {...contentDraft, itemId: "tomorrow", title: "Future event"});
+  await current.access("teacher", {...publish, itemId: "tomorrow", visibleFrom: start + 1000});
+  assert.deepEqual((await current.access("admin", request)).items, []);
+  assert.deepEqual((await current.access("officer", request)).items.map(x => x.itemId), [contentDraft.itemId]);
+  let adviser = (await current.access("teacher", request)).items;
+  assert.equal(adviser.length, 3);
+  assert.equal(adviser.find(x => x.itemId === contentDraft.itemId).canEdit, false);
+  assert.equal(adviser.find(x => x.itemId === contentDraft.itemId).canPublish, true);
+  await current.access("teacher", publish);
+  const admin = (await current.access("admin", request)).items;
+  assert.deepEqual(admin.map(x => x.itemId), [contentDraft.itemId]);
+  assert.equal(admin[0].canWithdraw, false);
+  assert.equal(admin[0].authorUid, undefined);
+  assert.equal(admin[0].studentUid, undefined);
+  assert.equal(admin[0].live, true);
+  assert.equal((await current.access("teacher", request)).items.find(x => x.itemId === contentDraft.itemId).canWithdraw, true);
+  await assert.rejects(current.access("student", request), denied);
+});
+
+test("foreign-scope and inconsistent TV content rows are withheld from management lists", async () => {
+  const sid = createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId])).digest("hex");
+  const contentRoot = prefix + "class_tv_publications/";
+  const row = {...scope, scopeId: sid, itemId: "ok", authorUid: "officer", updatedAtMs: start,
+    revision: 1, title: "Room change", kind: "reminder", status: "draft"};
+  const current = setup({overrides: {
+    [contentRoot + sid + "_ok"]: row,
+    [contentRoot + sid + "_cross"]: {...row, itemId: "cross", sectionId: "other"},
+    [contentRoot + sid + "_wrong"]: {...row, itemId: "invalid"}
+  }});
+  assert.deepEqual((await current.access("teacher", {action: "content_list"})).items.map(x => x.itemId), ["ok"]);
 });

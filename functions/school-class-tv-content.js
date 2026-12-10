@@ -74,4 +74,48 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
   return {itemId, status: next.status, revision: next.revision};
 }
 
-module.exports = {changeClassTvContent};
+async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId}) {
+  const prefix = "schools/" + scope.schoolId + "/";
+  const mode = permissions.adviser ? "adviser" : permissions.officer ? "officer" :
+    permissions.schoolAdmin ? "school_admin" : null;
+  if (!mode) deny("permission-denied", "This Class TV content action is not available to your role.");
+  let query = db.collection(prefix + "class_tv_publications").where("scopeId", "==", scopeId);
+  query = mode === "school_admin" ? query.where("status", "==", "published") :
+    query.where("status", "in", ["draft", "published"]);
+  if (mode === "officer") query = query.where("authorUid", "==", uid);
+  const found = await tx.get(query.limit(101));
+  if (found.size >= 101) deny("resource-exhausted", "Class TV content needs to be paginated before it can be listed.");
+  const items = [];
+  for (const doc of found.docs) {
+    const row = doc.data();
+    if (!sameScope(row, scope) || row.scopeId !== scopeId || typeof row.itemId !== "string" ||
+        !ID.test(row.itemId) || doc.id !== scopeId + "_" + row.itemId ||
+        !["draft", "published"].includes(row.status) || !TYPES.has(row.kind) ||
+        !Number.isSafeInteger(row.updatedAtMs) || !Number.isSafeInteger(row.revision) || row.revision < 1) continue;
+    if (mode === "officer" && row.authorUid !== uid) continue;
+    const published = row.status === "published";
+    if (published && (row.audience !== "class-display" || !Number.isSafeInteger(row.visibleFrom) ||
+        !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil <= row.visibleFrom)) continue;
+    const live = published && row.visibleFrom <= now && row.visibleUntil > now;
+    if (mode === "school_admin" && !live) continue;
+    const title = safeListedText(row.title, 100);
+    if (!title) continue;
+    items.push({
+      itemId: row.itemId, kind: row.kind, status: row.status, title,
+      body: safeListedText(row.body, 300), revision: row.revision, updatedAtMs: row.updatedAtMs,
+      ...(row.status === "published" ? {visibleFrom: row.visibleFrom, visibleUntil: row.visibleUntil, live} : {}),
+      canEdit: row.status === "draft" && row.authorUid === uid && mode !== "school_admin",
+      canPublish: row.status === "draft" && mode === "adviser",
+      canWithdraw: row.status === "published" && mode === "adviser"
+    });
+  }
+  items.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.itemId.localeCompare(b.itemId));
+  return {items};
+}
+
+function safeListedText(value, max) {
+  return typeof value === "string" && value.length <= max && !/[\u0000-\u001f\u007f-\u009f]/.test(value) ?
+    value.trim() : "";
+}
+
+module.exports = {changeClassTvContent, listClassTvContent};
