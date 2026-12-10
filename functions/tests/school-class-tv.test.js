@@ -29,9 +29,14 @@ function setup({overrides = {}, roster = [{personId: "person-a"}], pilot = "fixt
     [prefix + "people/person-a"]: {schoolId: "fixture", kind: "student", status: "active", authUid: "officer"},
     ...overrides
   };
-  const tx = {get: async path => ({data: () => rows[path]})};
+  const writes = [];
+  const tx = {
+    get: async path => ({data: () => rows[path]}),
+    set(path, row) {writes.push({path, row}); rows[path] = row;},
+    create(path, row) {writes.push({path, row}); rows[path] = row;}
+  };
   let transactions = 0, rosterReads = 0;
-  const db = {doc: path => path, runTransaction: fn => {transactions++; return fn(tx);}};
+  const db = {doc: path => path, collection: path => ({doc: () => path + "/audit-" + writes.length}), runTransaction: fn => {transactions++; return fn(tx);}};
   const service = createSchoolClassTvService({db, resolveRoster: async input => {
     rosterReads++;
     assert.equal(input.tx, tx);
@@ -42,7 +47,7 @@ function setup({overrides = {}, roster = [{personId: "person-a"}], pilot = "fixt
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
-    reads: () => ({transactions, rosterReads})
+    reads: () => ({transactions, rosterReads}), writes
   };
 }
 const denied = {code: "permission-denied"};
@@ -99,4 +104,41 @@ test("suspension, archived sections and expired academic years deny every role",
     for (const uid of ["admin", "teacher", "officer"]) await assert.rejects(current.access(uid), denied);
     assert.equal(current.reads().rosterReads, 0);
   }
+});
+
+const draft = {action: "officer_set", studentUid: "officer", personId: "person-a",
+  enabled: true, expectedRevision: 0};
+
+test("adviser can appoint an eligible TV officer atomically with an audit event", async () => {
+  const current = setup({overrides: {[officerPath]: undefined}});
+  const result = await current.access("teacher", draft);
+  assert.deepEqual(result, {active: true, revision: 1, changed: true});
+  assert.deepEqual(current.writes.map(write => write.row.action || write.row.permission),
+    ["class_tv_content", "officer_appointed"]);
+  assert.equal(current.writes[1].row.actorUid, "teacher");
+  assert.equal((await current.access("officer")).permissions.officer, true);
+  assert.deepEqual(await current.access("teacher", {...draft, expectedRevision: 1}),
+    {active: true, revision: 1, changed: false});
+  assert.equal(current.writes.length, 2);
+});
+
+test("officer appointments reject non-advisers, out-of-roster targets and stale revisions without writing", async () => {
+  const current = setup({overrides: {[officerPath]: undefined}, roster: []});
+  for (const uid of ["admin", "student", "teacher-other"]) {
+    await assert.rejects(current.access(uid, draft), denied);
+  }
+  await assert.rejects(current.access("teacher", draft), denied);
+  await assert.rejects(current.access("teacher", {...draft, expectedRevision: 4}), {code: "failed-precondition"});
+  assert.deepEqual(current.writes, []);
+});
+
+test("adviser can revoke a departed officer without needing stale enrollment", async () => {
+  const current = setup({roster: [], overrides: {[officerPath]: {...grant, revision: 7}}});
+  const result = await current.access("teacher", {action: "officer_set", studentUid: "officer",
+    enabled: false, expectedRevision: 7});
+  assert.deepEqual(result, {active: false, revision: 8, changed: true});
+  assert.equal(current.writes[0].row.status, "ended");
+  assert.equal(current.writes[1].row.action, "officer_revoked");
+  assert.equal(current.reads().rosterReads, 0);
+  await assert.rejects(current.access("officer"), denied);
 });
