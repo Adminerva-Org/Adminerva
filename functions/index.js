@@ -150,6 +150,11 @@ const {createSchoolAcademicsService}=require("./school-academics.js");
 exports.schoolAcademics=onCall(callOptions,safeCallable(createSchoolAcademicsService({db}),{diagnosticsService:"schoolAcademics"}));
 const {createSchoolAttendanceService}=require("./school-attendance.js");
 exports.schoolAttendance=onCall(callOptions,safeCallable(createSchoolAttendanceService({db}),{diagnosticsService:"schoolAttendance"}));
+const {createSchoolClassTvService}=require("./school-class-tv.js");
+const {resolveAdvisoryRoster}=require("./school-academics.js");
+exports.schoolClassTv=onCall(callOptions,safeCallable(
+  createSchoolClassTvService({db,resolveRoster:resolveAdvisoryRoster}),{diagnosticsService:"schoolClassTv"}
+));
 
 const {createSchoolAssessmentService}=require("./school-assessments.js");
 exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessmentService({db}),{diagnosticsService:"schoolAssessments"}));
