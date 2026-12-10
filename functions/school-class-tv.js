@@ -7,6 +7,9 @@ const {manageDisplayConfig} = require("./school-class-tv-display-admin.js");
 const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_disable",
+  "display_device_list", "display_device_revoke"]);
+const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const disabled = () => new TenantAccessError("permission-denied", "Class TV is not available for this account or section.");
 
@@ -191,8 +194,8 @@ function createSchoolClassTvService({
 }) {
   return async request => {
     const input = request?.data;
-    if (!input || !["access", "officer_set", "officer_list", "content_list", "content_draft", "content_publish", "content_withdraw",
-      "display_settings", "display_rotate_pin", "display_disable"].includes(input.action)) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
+    if (!input || !(["access", "officer_set", "officer_list"].includes(input.action) ||
+        CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
     const scope = pilotScopes(configuredPilot()).find(entry => sameScope(input, entry));
     if (!scope) throw disabled();
     const uid = verifiedUid(request);
@@ -203,7 +206,7 @@ function createSchoolClassTvService({
       if (input.action === "access") return {...scope, permissions: context.permissions};
       if (input.action === "officer_list") return officerDirectory({db, tx, scope, uid, context, resolveRoster});
       if (input.action === "officer_set") return setOfficer({db, tx, scope, uid, input, now: time, context, resolveRoster});
-      if (["display_settings", "display_rotate_pin", "display_disable"].includes(input.action)) {
+      if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,
           scopeId: canonicalKey(scope.yearId, scope.sectionId),
           secret: input.action === "display_rotate_pin" ? pairingSecret() : null});

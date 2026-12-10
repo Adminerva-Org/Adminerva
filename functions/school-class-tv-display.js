@@ -3,13 +3,12 @@
 const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
-const {consumePairAttempt, pinAccepted, issueDevice} = require("./school-class-tv-pairing.js");
+const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted} = require("./school-class-tv-pairing.js");
 const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
 
-const DEVICE_ID = /^[A-Za-z0-9_-]{22}$/;
+const {MAX_ACTIVE_DEVICES, activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const ADVISER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const ATTEMPTS_PER_SECTION = 24;
-const MAX_ACTIVE_DEVICES = 3;
 const unavailable = () => ({paired: false});
 
 async function currentDisplayConfig({db, tx, scope, scopeId, now}) {
@@ -35,17 +34,6 @@ async function currentDisplayConfig({db, tx, scope, scopeId, now}) {
     member?.schoolId === scope.schoolId && activeRoles(member).includes("teacher") ? config : null;
 }
 
-function activeLeases(pool, scope, scopeId, pinEpoch, now) {
-  if (!pool) return [];
-  if (!sameScope(pool, scope) || pool.scopeId !== scopeId || !Number.isSafeInteger(pool.pinEpoch) ||
-      pool.pinEpoch < 1 || pool.pinEpoch > pinEpoch || !Array.isArray(pool.leases) ||
-      pool.leases.length > MAX_ACTIVE_DEVICES || pool.leases.some(row =>
-        !row || typeof row.deviceId !== "string" || !DEVICE_ID.test(row.deviceId) ||
-        !Number.isSafeInteger(row.expiresAtMs))) return null;
-  if (new Set(pool.leases.map(row => row.deviceId)).size !== pool.leases.length) return null;
-  return pool.pinEpoch === pinEpoch ? pool.leases.filter(row => row.expiresAtMs > now) : [];
-}
-
 // Internal service. The display transport must enforce its own origin and
 // trusted source throttling before wiring this separately from the personal app.
 function createClassTvPairingService({
@@ -61,7 +49,7 @@ function createClassTvPairingService({
     const prefix = "schools/" + scope.schoolId + "/";
     const scopeId = canonicalKey(scope.yearId, scope.sectionId);
     const quotaRef = db.doc(prefix + "class_tv_pair_attempts/" + scopeId);
-    const poolRef = db.doc(prefix + "class_tv_device_pools/" + scopeId);
+    const poolRef = devicePoolRef(db, scope, scopeId);
     return db.runTransaction(async tx => {
       const time = now();
       const previous = (await tx.get(quotaRef)).data();
@@ -81,7 +69,7 @@ function createClassTvPairingService({
       if (!device) return unavailable();
       const {deviceId, expiresAtMs} = device.credential;
       tx.set(poolRef, {...scope, scopeId, pinEpoch: config.pinEpoch, leases: [...leases, {deviceId, expiresAtMs}]});
-      tx.create(db.doc(prefix + "class_tv_devices/" + deviceId), {...device.record, scopeId});
+      tx.create(deviceRef(db, scope, deviceId), {...device.record, scopeId});
       tx.create(db.collection(prefix + "class_tv_audit").doc(), {
         ...scope, action: "display_device_paired", deviceId, pinEpoch: config.pinEpoch, createdAtMs: time
       });
@@ -90,4 +78,19 @@ function createClassTvPairingService({
   };
 }
 
-module.exports = {createClassTvPairingService, currentDisplayConfig};
+// Display feed and renewal must reauthorize once per operation, in the same
+// transaction as the data reads. Return only the lease expiry, not stored secrets.
+async function authorizeClassTvDevice({db, tx, scope, allowedPilot, input, secret, now}) {
+  if (!Array.isArray(allowedPilot) || !allowedPilot.some(entry => sameScope(entry, scope)) ||
+      !validDeviceId(input?.deviceId) || typeof input.token !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(input.token)) return null;
+  const scopeId = canonicalKey(scope.yearId, scope.sectionId);
+  const config = await currentDisplayConfig({db, tx, scope, scopeId, now});
+  if (!config) return null;
+  const {deviceId, token} = input;
+  const record = (await tx.get(deviceRef(db, scope, deviceId))).data();
+  if (record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
+  return {expiresAtMs: record.expiresAtMs};
+}
+
+module.exports = {createClassTvPairingService, authorizeClassTvDevice};

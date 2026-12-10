@@ -2,6 +2,7 @@
 
 const {TenantAccessError} = require("./tenant-access.js");
 const {sameScope} = require("./school-class-tv-policy.js");
+const {activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const {preparePin} = require("./school-class-tv-pairing.js");
 
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
@@ -23,6 +24,46 @@ function displayConfigSummary(config, context, uid) {
   };
 }
 
+async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, context, config}) {
+  const revoke = input.action === "display_device_revoke";
+  const currentAdviser = context.permissions.adviser && config?.adviserUid === uid &&
+    config.adviserRevision === context.adviserRevision;
+  if (revoke && !currentAdviser) deny("permission-denied", "Only the configuring adviser can revoke a TV device.");
+  if (!config?.enabled || !(currentAdviser || context.permissions.schoolAdmin)) {
+    if (revoke) deny("failed-precondition", "Display settings changed. Reload before revoking a device.");
+    return {revision: config?.revision ?? 0, canRevoke: false, devices: []};
+  }
+  const poolRef = devicePoolRef(db, scope, scopeId);
+  const pool = (await tx.get(poolRef)).data();
+  const leases = activeLeases(pool, scope, scopeId, config.pinEpoch, now);
+  if (!leases) deny("failed-precondition", "The TV device list requires review.");
+  if (!revoke) return {
+    revision: config.revision, canRevoke: currentAdviser,
+    devices: leases.map(({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs}))
+  };
+
+  if (!validDeviceId(input.deviceId) || input.expectedRevision !== config.revision ||
+      !leases.some(row => row.deviceId === input.deviceId)) {
+    deny("failed-precondition", "TV devices changed. Reload before revoking a device.");
+  }
+  const ref = deviceRef(db, scope, input.deviceId);
+  const row = (await tx.get(ref)).data();
+  const lease = leases.find(item => item.deviceId === input.deviceId);
+  if (!sameScope(row, scope) || row.scopeId !== scopeId || row.deviceId !== input.deviceId ||
+      row.state !== "active" || row.pinEpoch !== config.pinEpoch || row.expiresAtMs !== lease.expiresAtMs) {
+    deny("failed-precondition", "The selected TV device requires review.");
+  }
+  tx.set(ref, {...scope, scopeId, deviceId: row.deviceId, pinEpoch: row.pinEpoch,
+    state: "revoked", expiresAtMs: row.expiresAtMs, revokedAtMs: now});
+  tx.set(poolRef, {...scope, scopeId, pinEpoch: config.pinEpoch,
+    leases: leases.filter(item => item.deviceId !== row.deviceId)});
+  tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
+    ...scope, action: "display_device_revoked", actorUid: uid, deviceId: row.deviceId,
+    pinEpoch: row.pinEpoch, createdAtMs: now
+  });
+  return {revoked: true};
+}
+
 async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, context, secret}) {
   const {adviser, schoolAdmin} = context.permissions;
   const rotate = input.action === "display_rotate_pin";
@@ -38,6 +79,9 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
       typeof existing.enabled !== "boolean" || typeof existing.adviserUid !== "string" ||
       !Number.isSafeInteger(existing.adviserRevision) || existing.adviserRevision < 1)) {
     deny("failed-precondition", "Class TV display settings require review.");
+  }
+  if (input.action === "display_device_list" || input.action === "display_device_revoke") {
+    return manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, context, config: existing});
   }
   if (!rotate && !disable) return displayConfigSummary(existing, context, uid);
   const revision = existing?.revision ?? 0;

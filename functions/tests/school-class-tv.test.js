@@ -3,7 +3,7 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
-const {createClassTvPairingService} = require("../school-class-tv-display.js");
+const {createClassTvPairingService, authorizeClassTvDevice} = require("../school-class-tv-display.js");
 const {createSchoolClassTvService} = require("../school-class-tv.js");
 
 const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
@@ -67,6 +67,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
     pair: (pin, extra = {}) => pair({...scope, pin, ...extra}),
+    authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
     advanceBy: ms => {time += ms;}, reads: () => ({transactions, rosterReads}), writes, readPaths, rows
   };
 }
@@ -409,4 +410,58 @@ test("pairing revalidates the active adviser, school, section and year, and resp
   const {pin} = await rotate(current);
   await current.access("admin", {action: "display_disable", expectedRevision: 1});
   assert.deepEqual(await current.pair(pin), {paired: false});
+});
+
+test("the adviser can revoke just one device, with an audit event and no stored verifier", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const first = await current.pair(pin);
+  const second = await current.pair(pin);
+  const third = await current.pair(pin);
+  assert.deepEqual(await current.authorize(first), {expiresAtMs: first.expiresAtMs});
+  assert.equal(await current.authorize(first, []), null);
+  const list = {action: "display_device_list"};
+  const before = await current.access("teacher", list);
+  assert.deepEqual(before, {revision: 1, canRevoke: true, devices: [first, second, third].map(
+    ({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs})
+  )});
+  assert.equal((await current.access("admin", list)).canRevoke, false);
+  await assert.rejects(current.access("officer", list), denied);
+  const revoke = {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId};
+  await assert.rejects(current.access("admin", revoke), denied);
+  await assert.rejects(current.access("teacher", {...revoke, expectedRevision: 0}), {code: "failed-precondition"});
+  assert.deepEqual(await current.access("teacher", revoke), {revoked: true});
+  const row = current.rows[prefix + "class_tv_devices/" + first.deviceId];
+  assert.equal(row.state, "revoked");
+  assert.equal(row.verifier, undefined);
+  assert.equal(await current.authorize(first), null);
+  assert.deepEqual(await current.authorize(second), {expiresAtMs: second.expiresAtMs});
+  assert.equal(current.rows[prefix + "class_tv_devices/" + second.deviceId].state, "active");
+  assert.deepEqual((await current.access("teacher", list)).devices.map(row => row.deviceId), [second.deviceId, third.deviceId]);
+  const audit = current.writes.filter(({row}) => row.action === "display_device_revoked").map(({row}) => row);
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].deviceId, first.deviceId);
+  assert.equal(audit[0].actorUid, "teacher");
+  assert.equal(audit[0].token, undefined);
+  await assert.rejects(current.access("teacher", revoke), {code: "failed-precondition"});
+  assert.equal((await current.pair(pin)).paired, true);
+});
+
+test("device management ignores expired and prior-rotation leases and denies mismatched records", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const first = await current.pair(pin);
+  const revoke = {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId};
+  const path = prefix + "class_tv_devices/" + first.deviceId;
+  current.rows[path] = {...current.rows[path], sectionId: "elsewhere"};
+  await assert.rejects(current.access("teacher", revoke), {code: "failed-precondition"});
+  assert.equal(current.rows[path].state, "active");
+  current.advanceBy(8 * 60 * 60 * 1000);
+  assert.deepEqual((await current.access("teacher", {action: "display_device_list"})).devices, []);
+  const second = await current.pair(pin);
+  await rotate(current, 1);
+  assert.equal(await current.authorize(second), null);
+  assert.deepEqual((await current.access("teacher", {action: "display_device_list"})).devices, []);
+  await assert.rejects(current.access("teacher", {...revoke, deviceId: second.deviceId, expectedRevision: 2}),
+    {code: "failed-precondition"});
 });
