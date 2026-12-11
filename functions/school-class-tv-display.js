@@ -3,7 +3,7 @@
 const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
-const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted} = require("./school-class-tv-pairing.js");
+const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
 const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
 
 const {MAX_ACTIVE_DEVICES, activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
@@ -113,12 +113,36 @@ async function loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret,
   const {deviceId, token} = input;
   const record = (await tx.get(deviceRef(db, scope, deviceId))).data();
   if (record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
-  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch};
+  return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch, record};
 }
 
 async function authorizeClassTvDevice(context) {
   const lease = await loadAuthorizedDevice(context);
   return lease ? {expiresAtMs: lease.expiresAtMs} : null;
+}
+
+// Prepare renewal only after verifying the exact device and matching pool
+// entry. The caller commits the plan after all feed reads have completed.
+async function prepareClassTvRenewal(context) {
+  const lease = await loadAuthorizedDevice(context);
+  if (!lease) return null;
+  const {db, tx, scope, input, now} = context;
+  const next = renewedDeviceExpiry(lease.record, now);
+  if (!next) return {expiresAtMs: lease.expiresAtMs, apply: () => {}};
+  const scopeId = canonicalKey(scope.yearId, scope.sectionId);
+  const poolRef = devicePoolRef(db, scope, scopeId);
+  const pool = (await tx.get(poolRef)).data();
+  const leases = activeLeases(pool, scope, scopeId, lease.pinEpoch, now);
+  if (!leases?.some(row => row.deviceId === input.deviceId && row.expiresAtMs === lease.expiresAtMs)) return null;
+  return {expiresAtMs: next, apply: () => {
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now});
+    tx.set(poolRef, {...scope, scopeId, pinEpoch: lease.pinEpoch,
+      leases: leases.map(row => row.deviceId === input.deviceId ? {...row, expiresAtMs: next} : row)});
+    tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
+      ...scope, action: "display_device_renewed", deviceId: input.deviceId,
+      pinEpoch: lease.pinEpoch, createdAtMs: now, expiresAtMs: next
+    });
+  }};
 }
 
 function createClassTvReleaseService({
@@ -152,4 +176,4 @@ function createClassTvReleaseService({
   };
 }
 
-module.exports = {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService};
+module.exports = {createClassTvPairingService, authorizeClassTvDevice, prepareClassTvRenewal, createClassTvReleaseService};
