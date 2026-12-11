@@ -2,7 +2,7 @@
 
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {preparePin, pinAccepted, issueDevice, deviceAccepted, consumePairAttempt} =
+const {preparePin, pinAccepted, issueDevice, deviceAccepted, consumePairAttempt, renewedDeviceExpiry, DEVICE_IDLE_MS, DEVICE_MAX_MS} =
   require("../school-class-tv-pairing.js");
 
 const scope = {schoolId: "fixture", sectionId: "section-a", yearId: "year-a"};
@@ -69,4 +69,21 @@ test("attempt counters reject exhausted or corrupt buckets and restart at the wi
   assert.deepEqual(consumePairAttempt(second, 2 * period, 2), {windowStartMs: 2 * period, count: 1});
   assert.equal(consumePairAttempt({windowStartMs: 3 * period, count: 0}, 2 * period, 2), null);
   assert.equal(consumePairAttempt({windowStartMs: period, count: -1}, period + 7, 2), null);
+});
+
+
+test("renewal remains bounded by absolute age and cannot extend expired or legacy credentials",()=>{
+ const {record:config}=preparePin(pinInput);
+ const {record,credential}=issueDevice({...pinInput,config});
+ const day=86400000;
+ assert.equal(credential.expiresAtMs,now+DEVICE_IDLE_MS);
+ assert.equal(renewedDeviceExpiry(record,now+22*day),null);
+ assert.equal(renewedDeviceExpiry(record,now+23*day),now+53*day);
+ assert.equal(renewedDeviceExpiry(record,credential.expiresAtMs),null);
+ const late={...record,renewedAtMs:now+145*day,expiresAtMs:now+175*day};
+ assert.equal(renewedDeviceExpiry(late,now+170*day),now+DEVICE_MAX_MS);
+ const capped={...late,renewedAtMs:now+170*day,expiresAtMs:now+DEVICE_MAX_MS};
+ assert.equal(renewedDeviceExpiry(capped,now+179*day),null);
+ assert.equal(deviceAccepted({...pinInput,config,record:capped,...credential,now:now+DEVICE_MAX_MS}),false);
+ assert.equal(renewedDeviceExpiry({...record,leaseVersion:undefined},now+23*day),null);
 });
