@@ -352,7 +352,7 @@ test("PIN pairs independently of login, persists only the keyed device record, a
   const {pin} = await rotate(current);
   const result = await current.pair(pin);
   assert.equal(result.paired, true);
-  assert.equal(result.expiresAtMs, Date.UTC(2026, 11, 10, 8));
+  assert.equal(result.expiresAtMs, Date.UTC(2026, 11, 10) + 30 * 86400000);
   assert.deepEqual(Object.keys(result).sort(), ["deviceId", "expiresAtMs", "paired", "token"]);
   assert.equal(current.reads().rosterReads, 0);
   const record = current.writes.find(({path}) => path.endsWith("class_tv_devices/" + result.deviceId)).row;
@@ -402,7 +402,7 @@ test("the pilot has three simultaneous leases, releases expired capacity, and sc
   }
   assert.equal(ids.size, 3);
   assert.deepEqual(await current.pair(pin), {paired: false});
-  current.advanceBy(8 * 60 * 60 * 1000);
+  current.advanceBy(30 * 86400000);
   assert.equal((await current.pair(pin)).paired, true);
   const update = await rotate(current, 1);
   const result = await current.pair(update.pin);
@@ -477,7 +477,7 @@ test("device management ignores expired and prior-rotation leases and denies mis
   current.rows[path] = {...current.rows[path], sectionId: "elsewhere"};
   await assert.rejects(current.access("teacher", revoke), {code: "failed-precondition"});
   assert.equal(current.rows[path].state, "active");
-  current.advanceBy(8 * 60 * 60 * 1000);
+  current.advanceBy(30 * 86400000);
   assert.deepEqual((await current.access("teacher", {action: "display_device_list"})).devices, []);
   const second = await current.pair(pin);
   await rotate(current, 1);
@@ -518,7 +518,7 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   const before = current.writes.length;
   const now = Date.UTC(2026, 11, 10);
   assert.deepEqual(await current.feed(device), {
-    label: "Session room", validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
+    label: "Session room", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
     timeZone: "Asia/Manila", date: "2026-12-10", schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
     items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
   });
@@ -537,7 +537,7 @@ test("TV feed rejects revoked, expired, foreign and tampered credentials before 
   assert.equal(await current.feed(first, {token: first.token.slice(0, -1)}), null);
   await current.access("teacher", {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId});
   assert.equal(await current.feed(first), null);
-  current.advanceBy(8 * 60 * 60 * 1000);
+  current.advanceBy(30 * 86400000);
   assert.equal(await current.feed(second), null);
   assert.ok(!current.readPaths.some(path => path.includes("subjects/")));
 });
@@ -573,9 +573,13 @@ test("the display validity ends at school midnight or device expiry, whichever i
   const device = await current.pair(pin);
   const beforeMidnight = await current.feed(device);
   assert.equal(beforeMidnight.validUntil, beforeMidnight.serverNow + 10_000);
+  // Preserve the original short-lease boundary test for legacy records.
+  const row = current.rows[prefix + "class_tv_devices/" + device.deviceId];
+  delete row.leaseVersion; delete row.renewedAtMs;
+  row.expiresAtMs = row.createdAtMs + 8 * 60 * 60 * 1000;
   current.advanceBy(8 * 60 * 60 * 1000 - 5000);
   const beforeExpiry = await current.feed(device);
-  assert.equal(beforeExpiry.validUntil, device.expiresAtMs);
+  assert.equal(beforeExpiry.validUntil, row.expiresAtMs);
 });
 
 test("notice duration is anchored to server time and cannot bypass consent or override the window", async () => {
@@ -749,4 +753,40 @@ test("canonical discovery is membership and grant scoped; arbitrary locators nev
   assert.equal(current.writes.length,0);
   current.rows[officerPath]={...grant,status:"ended"};
   assert.deepEqual(await current.access("officer",{action:"officer_sections"}),{sections:[]});
+});
+
+
+test("active TV renews after a long shutdown without increasing device capacity or writing on every feed",async()=>{
+ const current=setup({overrides:canonicalFeedRows(),pilot:"canonical-advisories"});
+ const {pin}=await rotate(current);
+ const device=await current.pair(pin);
+ const day=86400000;
+ current.advanceBy(day);
+ assert.equal((await current.feed(device)).leaseExpiresAtMs,device.expiresAtMs);
+ const before=current.writes.length;
+ current.advanceBy(23*day);
+ const feed=await current.feed(device);
+ assert.equal(feed.leaseExpiresAtMs,Date.UTC(2026,11,10)+54*day);
+ assert.equal(current.writes.length,before+3);
+ const pool=current.writes.filter(x=>x.path.includes("class_tv_device_pools")).at(-1).row;
+ assert.deepEqual(pool.leases,[{deviceId:device.deviceId,expiresAtMs:feed.leaseExpiresAtMs}]);
+ assert.equal((await current.feed(device)).leaseExpiresAtMs,feed.leaseExpiresAtMs);
+ assert.equal(current.writes.length,before+3);
+ await current.access("teacher",{action:"display_device_revoke",expectedRevision:1,deviceId:device.deviceId});
+ assert.equal(await current.feed(device),null);
+});
+
+test("renewal cannot restore expired, rotated or corrupt device leases",async()=>{
+ for(const kind of ["expired","rotated","pool","adviser"]){
+  const current=setup({overrides:canonicalFeedRows()});
+  const {pin}=await rotate(current);
+  const device=await current.pair(pin);
+  current.advanceBy((kind==="expired"?30:24)*86400000);
+  if(kind==="rotated") await rotate(current,1);
+  if(kind==="pool") current.writes.filter(x=>x.path.includes("class_tv_device_pools")).at(-1).row.leases=[];
+  if(kind==="adviser") current.rows[adviserPath]={...current.rows[adviserPath],status:"ended"};
+  const before=current.writes.length;
+  assert.equal(await current.feed(device),null,kind);
+  assert.equal(current.writes.length,before);
+ }
 });
