@@ -4,7 +4,7 @@
 set -euo pipefail
 set +x
 origin="${1:-}"
-if [[ ! "$origin" =~ ^https://[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$ || "$origin" == *.run.app ]]; then
+if [[ ! "$origin" =~ ^https://[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$ ]]; then
   echo "Usage: bash check-live-gateway.sh https://<approved-tv-host>" >&2
   exit 2
 fi
@@ -61,4 +61,4 @@ request 400 "Feed rejects foreign origin" /api/class-tv/feed \
 request 403 "Feed rejects unpaired device" /api/class-tv/feed \
   -H "Origin: $origin" -H 'Content-Type: application/json' --data '{}'
 request 404 "Gateway rejects unknown route" /tv-smoke-unknown
-echo "Public smoke checks passed. Paired access, IAM, direct endpoint denial, LB header replacement, rate limits and actual classroom acceptance remain separate gates."
+echo "Public smoke checks passed. Paired access, IAM, private upstream denial, selected transport and rate limits and actual classroom acceptance remain separate gates."
