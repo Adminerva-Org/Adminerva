@@ -1,3 +1,6 @@
+import {officerSections} from "../js/student/class-tv-officer.mjs";
+import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
+import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -15,6 +18,8 @@ test("teacher navigation reserves Department but verifies Advisory independently
  assert.deepEqual(teaching(nav("teacher-home.html")),["department","classroom","preparation"]);
  assert.deepEqual(teaching(nav("teacher-home.html","","",adviser)),["department","classroom","advisory","preparation"]);
  assert.equal(nav("teacher-advisory.html","","#attendance",adviser).currentPage,"Attendance");
+ assert.equal(nav("teacher-advisory.html","","#class-tv",adviser).currentPage,"Class TV");
+ assert.ok(!nav("teacher-advisory.html","","#class-tv",teacher).workspaces.some(w=>w.id==="advisory"));
  assert.ok(!nav("teacher-advisory.html").workspaces.some(w=>w.id==="advisory"));
  assert.ok(nav("future-workspace.html","?workspace=department").groups.every(g=>g.items.every(i=>i[3].future)));
 });
@@ -166,6 +171,67 @@ test("sign-in destinations respect the selected ordinary school membership",asyn
  globalThis.location=new URL("https://adminerva.test/student-classroom.html");
  rememberWorkspace("u","school-b");
  assert.equal(rememberedWorkspace("u",access),"student-classroom.html?schoolId=school-b");
+});
+
+test("adviser Class TV controls mount hidden and use the exact server-verified section",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const html=read("teacher-advisory.html"),controller=read("js/teacher/advisory.mjs");
+ const panel=read("js/teacher/advisory-class-tv.mjs");
+ assert.match(html,/id="advisoryClassTv" hidden/);
+ assert.match(html,/id="class-tv"/);
+ assert.match(controller,/availability:el\("advisoryClassTvAvailability"\)/);
+ assert.match(panel,/catch\(unavailable\)/);
+ assert.match(html,/<dialog id="advisoryClassTvDialog" aria-labelledby="advisoryClassTvTitle"/);
+ assert.match(controller,/picker.scope.assertLease\(lease\)/);
+ assert.match(panel,/result\?\.permissions\?\.adviser !== true/);
+ assert.match(panel,/document.hidden\) clearPin\(\)/);
+ assert.match(read("functions/index.js"),/diagnosticsService==="schoolClassTv"&&CLASS_TV_MUTATIONS.has\(action\)/);
+});
+
+test("TV appointment controls use reviewed revisions and do not reveal names of former learners",()=>{
+ const result=appointmentOptions({
+  candidates:[{personId:"active",name:"Current"},{personId:"ended",name:"Returning"},{personId:"new",name:"New"}],
+  appointments:[
+   {personId:"active",revision:2,appointmentId:"a",active:true,currentAdviser:true,onRoster:true},
+   {personId:"ended",revision:3,appointmentId:"b",active:false,currentAdviser:true,onRoster:true},
+   {personId:"gone",revision:5,appointmentId:"c",active:true,currentAdviser:false,onRoster:false}
+  ]
+ });
+ assert.deepEqual(result.choices.map(row=>[row.name,row.revision]),[["Returning",3],["New",0]]);
+ assert.deepEqual(result.active.map(row=>[row.appointmentId,row.label,row.previousAdviser]),
+  [["a","Current",false],["c","Former or unlinked learner",true]]);
+});
+
+test("Class TV notice actions separate officer drafts, adviser moderation and admin read-only review",()=>{
+ const draft={status:"draft",canEdit:true,canPublish:true,canWithdraw:true};
+ const published={...draft,status:"published"};
+ assert.deepEqual(noticeActions("officer",draft),{newDraft:true,edit:true,publish:false,withdraw:false});
+ assert.deepEqual(noticeActions("adviser",{...draft,canEdit:false}),{newDraft:true,edit:false,publish:true,withdraw:false});
+ assert.deepEqual(noticeActions("school_admin",published),{newDraft:false,edit:false,publish:false,withdraw:false});
+ assert.equal(noticeActions("adviser",published).withdraw,true);
+ assert.equal(publicationWindow("day"),86400000);
+ assert.equal(publicationWindow("__proto__"),null);
+});
+
+test("the student Class TV entry accepts only verified section metadata from the current school",()=>{
+ const section={schoolId:"mcs",sectionId:"a",yearId:"y",name:"Anselm",role:"injected"};
+ assert.deepEqual(officerSections({sections:[section,{...section,schoolId:"other"}]},"mcs"),
+  [{schoolId:"mcs",sectionId:"a",yearId:"y",name:"Anselm"}]);
+ assert.deepEqual(officerSections({sections:[{...section,sectionId:"../x"}]},"mcs"),[]);
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("student-classroom.html"),/id="classTvOfficer" hidden/);
+ assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
+});
+
+test("school admins use a hidden Class TV panel with separate read-only notice and emergency-shutdown actions",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("school-admin.html"),/id="adminClassTv" hidden/);
+ const dashboard=read("js/school-admin/dashboard.mjs");
+ const oversight=read("js/school-admin/class-tv-oversight.mjs");
+ assert.match(dashboard,/callClassTv\(schoolId,"admin_sections"\)/);
+ assert.match(oversight,/call\(scope, "admin_notices"\)/);
+ assert.match(oversight,/call\(scope, "admin_display_disable", \{expectedRevision: reviewed.revision\}\)/);
+ assert.doesNotMatch(oversight,/rotate_pin|content_publish|officer_set/);
 });
 
 

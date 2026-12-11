@@ -1,0 +1,208 @@
+// Real Chromium against the checked-in display and gateway. HTTPS, upstream,
+// credentials and classroom content all stay in this isolated local fixture.
+import assert from "node:assert/strict";
+import {createHash, X509Certificate} from "node:crypto";
+import {execFileSync} from "node:child_process";
+import {mkdtemp, readFile, rm} from "node:fs/promises";
+import {createServer} from "node:https";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {chromium} from "playwright";
+import {createGateway, gatewayConfig} from "../apps/adminerva-tv/gateway/server.mjs";
+
+const tmp = await mkdtemp(join(tmpdir(), "adminerva-tv-browser-"));
+const key = join(tmp, "key");
+const cert = join(tmp, "cert");
+const upstream = "https://class-tv-fixture.run.app";
+const cookieName = "__Host-AdminervaTv";
+const locator = "fixture-school/fixture-section/fixture-year";
+const scope = {schoolId:"fixture-school", sectionId:"fixture-section", yearId:"fixture-year"};
+const pin = "0012345678";
+const token = Buffer.alloc(32, 4).toString("base64url");
+const literalNotice = "<strong>Bring paper</strong>";
+const json = (value, status = 200) => Response.json(value, {status});
+let server, browser, gateway;
+let active = false, failNextFeed = false, shortFeed = false, dedicated = true;
+let leaseExpiry = 0;
+let releaseCalls = 0, originOffline = false, failRelease = false, feedCalls = 0;
+try {
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+    "-days", "1", "-keyout", key, "-out", cert], {stdio:"ignore"});
+  const certificate = await readFile(cert);
+  const spki = createHash("sha256").update(new X509Certificate(certificate).publicKey.export({type:"spki",format:"der"})).digest("base64");
+  server = createServer({key:await readFile(key), cert:certificate}, (req, res) => {
+    if (originOffline) return req.socket.destroy();
+    if (!dedicated && req.url === "/" && req.method === "HEAD") {
+      res.writeHead(200);
+      res.end();
+      return;
+    }
+    // Simulate the fixture's localhost perimeter, not a production LB.
+    req.headers["x-adminerva-tv-client-ip"] = "127.0.0.1";
+    req.headersDistinct["x-adminerva-tv-client-ip"] = ["127.0.0.1"];
+    void gateway(req,res);
+  });
+  await new Promise((done,reject) => {
+    server.once("error", reject);
+    server.listen(0,"127.0.0.1",done);
+  });
+  const origin = "https://127.0.0.1:" + server.address().port;
+  const config = gatewayConfig({
+    ADMINERVA_TV_GATEWAY_ENABLED:"true", ADMINERVA_TV_GATEWAY_ORIGIN:origin,
+    ADMINERVA_TV_DISPLAY_UPSTREAM:upstream,
+    ADMINERVA_CLASS_TV_PROXY_TOKEN:Buffer.alloc(32, 1).toString("base64url"),
+    ADMINERVA_TV_SOURCE_HMAC_KEY:Buffer.alloc(32, 2).toString("base64url"),
+    ADMINERVA_TV_SESSION_KEY:Buffer.alloc(32, 3).toString("base64url")
+  });
+  gateway = createGateway({config, invokeToken:async () => "fixture.identity.only", requestUpstream:async (url, init) => {
+    assert.ok(url.startsWith(upstream + "/api/class-tv/"));
+    const input = JSON.parse(init.body);
+    const action = new URL(url).pathname.split("/").at(-1);
+    if (action === "pair") {
+      if (JSON.stringify(input) !== JSON.stringify({...scope,pin})) return json({paired:false});
+      active = true;
+      leaseExpiry = Date.now()+30*86400000;
+      return json({paired:true, deviceId:Buffer.alloc(16, 5).toString("base64url"), token, expiresAtMs:Date.now()+120_000});
+    }
+    if (!active || input.token !== token) return json({},403);
+    if (action === "release") {
+      if (failRelease) return json({},503);
+      releaseCalls++;
+      active = false;
+      return json({released:true});
+    }
+    assert.equal(action,"feed");
+    feedCalls++;
+    if (failNextFeed) return json({},503);
+    const serverNow = Date.UTC(2026,11,10,0,30);
+    const validUntil = serverNow + (shortFeed ? 1800 : 30000);
+    return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
+      serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
+      schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
+        {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
+      items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
+        {kind:"announcement",title:"First announcement",body:"<em>First notice</em>",visibleUntil:validUntil},
+        {kind:"announcement",title:"Second announcement",body:"Second notice",visibleUntil:validUntil}]});
+  }});
+
+  browser = await chromium.launch({headless:true,
+    args:["--disable-dev-shm-usage","--ignore-certificate-errors-spki-list=" + spki]});
+  for (const [width,height] of [[320,740],[1920,1080]]) {
+    const context = await browser.newContext({viewport:{width,height}});
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const board = page.locator("#board");
+    const pressStart = async value => {
+      await page.getByLabel("Class locator").fill(locator);
+      await page.getByLabel("TV PIN").fill(value);
+      await page.getByRole("button",{name:"Start display"}).click();
+    };
+    const fits = async () => assert.ok(await page.evaluate(() =>
+      document.documentElement.scrollWidth <= innerWidth + 1), "Horizontal overflow at " + width);
+    await page.goto(origin + "/");
+    await page.getByLabel("Class locator").waitFor();
+    await fits();
+    await pressStart("0000000000");
+    await page.getByText("Could not pair this display.",{exact:false}).waitFor();
+    assert.equal(await page.getByLabel("TV PIN").inputValue(),"");
+    await pressStart(pin);
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
+    await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
+    await page.getByText(literalNotice,{exact:true}).waitFor();
+    assert.equal(await board.locator("#items strong, #announcement-text em").count(),0,"Classroom notices render as literal text");
+    await page.locator("#announcement-text").getByText("First announcement — <em>First notice</em>",{exact:true}).waitFor();
+    const pause = page.locator("#announcement-pause");
+    await pause.click();
+    assert.equal(await pause.getAttribute("aria-pressed"),"true");
+    await pause.click();
+    assert.equal(await pause.getAttribute("aria-pressed"),"false");
+    await fits();
+
+    const lease = (await context.cookies(origin)).find(cookie => cookie.name === cookieName);
+    assert.ok(lease?.httpOnly && lease.secure && lease.sameSite === "Strict");
+    assert.ok(!lease.value.includes(token));
+    assert.ok(lease.expires > Date.now()/1000 + 29*86400, "Renewed device cookie persists for long shutdowns");
+    assert.deepEqual(await page.evaluate(() => [document.cookie,localStorage.length,sessionStorage.length]),["",0,0]);
+    await page.waitForFunction(() => navigator.serviceWorker.getRegistration("/").then(r => r?.active?.state === "activated"));
+    assert.deepEqual(await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async name =>
+      (await (await caches.open(name)).keys()).map(req => new URL(req.url).pathname)))).flat()),["/tv-offline.html"]);
+
+    await page.reload();
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    const feedsBeforeOffline = feedCalls;
+    await context.setOffline(true);
+    await page.getByText("Offline. Classroom content is hidden.",{exact:true}).waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
+    assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
+    assert.equal(await page.locator("#announcement-text").textContent(),"");
+    await context.setOffline(false);
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    assert.ok(feedCalls > feedsBeforeOffline,"Reconnection must request a fresh authorized feed");
+    assert.equal(await page.locator("#pair").isHidden(),true,"A valid device should not need to pair again");
+    shortFeed = true;
+    await page.reload();
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    failNextFeed = true;
+    await board.waitFor({state:"hidden",timeout:5000});
+    assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Expired content is removed, not just hidden");
+    assert.equal(await board.locator(".schedule-marker").count(),0,"Expired markers are removed with their timetable");
+    assert.equal(await page.locator("#announcement-text").textContent(),"");
+    shortFeed = failNextFeed = false;
+
+    await page.reload();
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    active = false; // Test-only stand-in for an upstream adviser/admin revocation.
+    await page.reload();
+    await page.getByLabel("Class locator").waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
+
+    await pressStart(pin);
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    const before = releaseCalls;
+    failRelease = true;
+    await page.getByRole("button",{name:"Disconnect this screen"}).click();
+    await page.getByText("Screen cleared. Reconnect to the network",{exact:false}).waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),true);
+    const feedsBeforeReload = feedCalls;
+    await page.reload();
+    await page.getByRole("button",{name:"Retry disconnect"}).waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal(feedCalls,feedsBeforeReload,"A pending disconnect must not resume the classroom feed");
+    assert.deepEqual(await page.evaluate(() => Object.entries(localStorage)),[["adminerva-tv:disconnect-pending","1"]]);
+    failRelease = false;
+    await page.getByRole("button",{name:"Retry disconnect"}).click();
+    await page.getByText("Disconnected from this classroom.",{exact:true}).waitFor();
+    assert.equal(releaseCalls,before+1);
+    assert.equal(await page.evaluate(() => localStorage.length),0);
+    assert.equal(await board.isHidden(),true);
+    assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
+
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    originOffline = true;
+    try {
+      await page.goto(origin + "/");
+      await page.getByRole("heading",{name:"Adminerva TV is offline"}).waitFor();
+    } finally { originOffline = false; }
+    assert.equal(await page.getByText(literalNotice).count(),0);
+    await context.close();
+    console.log("Adminerva TV fixture passed:",width,height);
+  }
+
+  dedicated = false;
+  const ordinary = await browser.newPage();
+  await ordinary.goto(origin + "/");
+  await ordinary.getByText("Open Adminerva TV on the school’s dedicated secure display site.").waitFor();
+  assert.equal(await ordinary.locator("#pair").isHidden(),true);
+  assert.equal(await ordinary.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length),0);
+  await ordinary.close();
+  console.log("Adminerva TV rejects a browser origin without the gateway proof");
+} finally {
+  await browser?.close();
+  if (server?.listening) await new Promise(done => server.close(done));
+  await rm(tmp,{recursive:true,force:true});
+}

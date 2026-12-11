@@ -1,0 +1,135 @@
+"use strict";
+
+const {TenantAccessError} = require("./tenant-access.js");
+const {sameScope} = require("./school-class-tv-policy.js");
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const TYPES = new Set(["announcement", "event", "reminder"]);
+const STATES = new Set(["draft", "published", "withdrawn"]);
+const MS_30_DAYS = 30 * 86_400_000;
+const deny = (code, message) => { throw new TenantAccessError(code, message); };
+
+function requireScreenText(value, max, required) {
+  if (typeof value !== "string" || value.length > max || /[\u0000-\u001f\u007f-\u009f]/.test(value) ||
+      (required && !value.trim())) deny("invalid-argument", "Enter plain, classroom-safe display text.");
+  return value.trim();
+}
+
+async function changeClassTvContent({db, tx, scope, uid, input, now, permissions, scopeId}) {
+  const publish = input.action === "content_publish";
+  const withdraw = input.action === "content_withdraw";
+  const draft = input.action === "content_draft";
+  if ((publish || withdraw) ? !permissions.adviser : !draft || !(permissions.adviser || permissions.officer)) {
+    deny("permission-denied", "This Class TV content action is not available to your role.");
+  }
+  const {itemId, expectedRevision} = input;
+  if (typeof itemId !== "string" || !ID.test(itemId) ||
+      !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+    deny("invalid-argument", "Choose a valid TV item and reviewed revision.");
+  }
+  const prefix = "schools/" + scope.schoolId + "/";
+  const ref = db.doc(prefix + "class_tv_publications/" + scopeId + "_" + itemId);
+  const current = (await tx.get(ref)).data();
+  if (current && (!sameScope(current, scope) || current.scopeId !== scopeId || current.itemId !== itemId ||
+      !Number.isSafeInteger(current.revision) || current.revision < 1 || !STATES.has(current.status) ||
+      typeof current.authorUid !== "string" || !current.authorUid)) {
+    deny("failed-precondition", "This item requires review.");
+  }
+  const revision = current?.revision ?? 0;
+  if (revision !== expectedRevision || revision >= Number.MAX_SAFE_INTEGER) {
+    deny("failed-precondition", "This item changed. Reload it before saving.");
+  }
+  const base = {...scope, scopeId, itemId, revision: revision + 1, updatedAtMs: now};
+  let next;
+  if (draft) {
+    if (current && (current.status !== "draft" || current.authorUid !== uid)) {
+      deny("permission-denied", "Only the writer can edit their unpublished draft.");
+    }
+    if (!TYPES.has(input.kind)) deny("invalid-argument", "Choose an announcement, reminder or event.");
+    next = {...base, kind: input.kind, authorUid: uid, status: "draft",
+      title: requireScreenText(input.title, 100, true), body: requireScreenText(input.body ?? "", 300, false)};
+  } else if (publish) {
+    if (!current || current.status !== "draft" || !TYPES.has(current.kind)) {
+      deny("failed-precondition", "Review an unpublished draft first.");
+    }
+    const relative = input.durationMs !== undefined;
+    if (relative && (input.visibleFrom !== undefined || input.visibleUntil !== undefined ||
+        !Number.isSafeInteger(input.durationMs) || input.durationMs < 1 || input.durationMs > MS_30_DAYS)) {
+      deny("invalid-argument", "Choose either a valid display duration or a display window.");
+    }
+    const visibleFrom = input.visibleFrom ?? now;
+    const visibleUntil = relative ? now + input.durationMs : input.visibleUntil;
+    if (input.screenSafe !== true || !Number.isSafeInteger(visibleFrom) ||
+        !Number.isSafeInteger(visibleUntil) || visibleFrom < now ||
+        visibleUntil <= visibleFrom || visibleUntil > now + MS_30_DAYS) {
+      deny("invalid-argument", "Confirm the item is safe for the classroom and choose a valid display window.");
+    }
+    next = {...base, kind: current.kind, authorUid: current.authorUid, status: "published",
+      title: requireScreenText(current.title, 100, true), body: requireScreenText(current.body ?? "", 300, false),
+      audience: "class-display", visibleFrom, visibleUntil};
+  } else {
+    if (!current || current.status !== "published") deny("failed-precondition", "Only published TV items can be withdrawn.");
+    next = {...base, kind: current.kind, authorUid: current.authorUid, status: "withdrawn",
+      title: current.title, body: current.body};
+  }
+  tx.set(ref, next);
+  tx.create(db.collection(prefix + "class_tv_audit").doc(), {
+    ...scope, itemId, action: publish ? "content_published" : withdraw ? "content_withdrawn" : "content_draft_saved",
+    actorUid: uid, previousRevision: revision, revision: next.revision, createdAtMs: now
+  });
+  return {itemId, status: next.status, revision: next.revision};
+}
+
+function currentClassTvPublications(scopedCollection, now) {
+  return scopedCollection.where("status", "==", "published")
+    .where("audience", "==", "class-display").where("visibleUntil", ">", now);
+}
+
+async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId}) {
+  const prefix = "schools/" + scope.schoolId + "/";
+  const mode = permissions.adviser ? "adviser" : permissions.officer ? "officer" :
+    permissions.schoolAdmin ? "school_admin" : null;
+  if (!mode) deny("permission-denied", "This Class TV content action is not available to your role.");
+  let scoped = db.collection(prefix + "class_tv_publications").where("scopeId", "==", scopeId);
+  if (mode === "officer") scoped = scoped.where("authorUid", "==", uid);
+  // Expired publications remain in the audit history, not in the working list.
+  const [publishedFound, draftsFound] = await Promise.all([
+    tx.get(currentClassTvPublications(scoped,now).limit(101)),
+    mode === "school_admin" ? Promise.resolve({docs: []}) : tx.get(scoped.where("status", "==", "draft").limit(101))
+  ]);
+  const documents = [...publishedFound.docs,...draftsFound.docs];
+  if (documents.length > 100) deny("resource-exhausted", "Class TV content needs to be paginated before it can be listed.");
+  const items = [];
+  for (const doc of documents) {
+    const row = doc.data();
+    if (!sameScope(row, scope) || row.scopeId !== scopeId || typeof row.itemId !== "string" ||
+        !ID.test(row.itemId) || doc.id !== scopeId + "_" + row.itemId ||
+        !["draft", "published"].includes(row.status) || !TYPES.has(row.kind) ||
+        !Number.isSafeInteger(row.updatedAtMs) || !Number.isSafeInteger(row.revision) || row.revision < 1) continue;
+    if (mode === "officer" && row.authorUid !== uid) continue;
+    const published = row.status === "published";
+    if (published && (row.audience !== "class-display" || !Number.isSafeInteger(row.visibleFrom) ||
+        !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil <= row.visibleFrom || row.visibleUntil <= now)) continue;
+    const live = published && row.visibleFrom <= now && row.visibleUntil > now;
+    if (mode === "school_admin" && !live) continue;
+    const title = safeListedText(row.title, 100);
+    if (!title) continue;
+    items.push({
+      itemId: row.itemId, kind: row.kind, status: row.status, title,
+      body: safeListedText(row.body, 300), revision: row.revision, updatedAtMs: row.updatedAtMs,
+      ...(row.status === "published" ? {visibleFrom: row.visibleFrom, visibleUntil: row.visibleUntil, live} : {}),
+      canEdit: row.status === "draft" && row.authorUid === uid && mode !== "school_admin",
+      canPublish: row.status === "draft" && mode === "adviser",
+      canWithdraw: row.status === "published" && mode === "adviser"
+    });
+  }
+  items.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.itemId.localeCompare(b.itemId));
+  return {items};
+}
+
+function safeListedText(value, max) {
+  return typeof value === "string" && value.length <= max && !/[\u0000-\u001f\u007f-\u009f]/.test(value) ?
+    value.trim() : "";
+}
+
+module.exports = {changeClassTvContent, currentClassTvPublications, listClassTvContent};

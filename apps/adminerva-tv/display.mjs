@@ -1,0 +1,425 @@
+import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
+import {pairingInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
+
+const byId = id => document.getElementById(id);
+const form = byId("pair"), board = byId("board"), status = byId("status");
+const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
+let connected = false, requestVersion = 0, pending = null;
+let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
+let schoolTimeAnchor = null, scheduleRows = [];
+let ready = false;
+let verifiedSchedule = false, availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
+const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
+let announcements = [], announcementSignature = "", announcementSince = 0, announcementPaused = false, announcementIndex = 0;
+const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
+let releasePending = false;
+
+function rememberRelease(pendingRelease) {
+  releasePending = pendingRelease;
+  try {
+    // One non-sensitive flag, never a locator, PIN, token, or display record.
+    if (pendingRelease) localStorage.setItem(DISCONNECT_PENDING, "1");
+    else localStorage.removeItem(DISCONNECT_PENDING);
+  } catch { /* Still keep the current tab blank and retry its release. */ }
+}
+
+function awaitingRelease() {
+  if (releasePending) return true;
+  try { return localStorage.getItem(DISCONNECT_PENDING) === "1"; }
+  catch { return true; } // Without persistence, do not automatically resume on startup.
+}
+
+function clearBoard(preserveRotation = false) {
+  clearTimeout(expiryTimer);
+  expiresAt = null;
+  timeZone = "";
+  schoolTimeAnchor = null;
+  scheduleRows = [];
+  verifiedSchedule = false;
+  announcements = [];
+  byId("announcement-text").textContent = "";
+  byId("announcement-strip").hidden = true;
+  if (!preserveRotation) {
+    announcementSignature = ""; announcementIndex = 0; announcementSince = 0;
+    announcementPaused = false;
+    byId("announcement-pause").textContent = "Pause rotation";
+    byId("announcement-pause").setAttribute("aria-pressed", "false");
+  }
+  byId("schedule-countdown").textContent = "";
+  board.hidden = true;
+  byId("display-title").textContent = "Classroom display";
+  byId("school-date").textContent = "";
+  byId("schedule").replaceChildren();
+  byId("items").replaceChildren();
+}
+
+function reset(message) {
+  requestVersion++;
+  pending?.abort();
+  pending = null;
+  clearTimeout(refreshTimer);
+  clearBoard();
+  connected = false;
+  byId("pin").value = "";
+  start.disabled = false;
+  disconnect.hidden = true;
+  form.hidden = !ready;
+  status.textContent = message;
+}
+
+function listRow(list, label, title, body, marker = null) {
+  const row = document.createElement("li");
+  const heading = document.createElement("b");
+  heading.textContent = label;
+  if (marker) {
+    const badge = document.createElement("span");
+    badge.className = "schedule-marker";
+    badge.textContent = marker;
+    row.dataset.schedule = marker.toLowerCase();
+    row.append(badge, document.createTextNode(" "));
+  }
+  row.append(heading, document.createTextNode(" " + title));
+  if (body) {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = body;
+    row.append(paragraph);
+  }
+  list.append(row);
+}
+
+function show(feed) {
+  clearBoard(true);
+  byId("display-title").textContent = feed.label;
+  byId("school-date").textContent = feed.date;
+  timeZone = feed.timeZone;
+  schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};
+  const schedule = byId("schedule"), items = byId("items");
+  scheduleRows = feed.schedule;
+  verifiedSchedule = feed.scheduleState === "ready";
+  for (const row of scheduleRows) {
+    listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
+  }
+  for (const item of feed.items) listRow(items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
+    item.title, item.body);
+  announcements = feed.items.filter(item => item.kind === "announcement");
+  const signature = JSON.stringify(announcements);
+  if (signature !== announcementSignature) {
+    announcementSignature = signature;
+    announcementIndex = 0;
+    announcementSince = performance.now();
+  }
+  byId("schedule-empty").textContent = feed.schedule.length ? "" :
+    feed.scheduleState === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
+  byId("items-empty").textContent = feed.items.length ? "" :
+    feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
+  expiresAt = {wall: Date.now() + feed.ttlMs, monotonic: performance.now() + feed.ttlMs};
+  board.hidden = false;
+  clock();
+  status.textContent = "Display connected";
+  expiryTimer = setTimeout(expireIfNeeded, feed.ttlMs);
+}
+
+function expireIfNeeded() {
+  if (!expiresAt) return;
+  const remaining = Math.min(expiresAt.wall - Date.now(), expiresAt.monotonic - performance.now());
+  if (remaining > 0 && !document.hidden) {
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(expireIfNeeded, remaining);
+    return;
+  }
+  clearBoard();
+  if (connected) status.textContent = "Waiting for an updated classroom feed.";
+}
+
+async function api(action, data, controller) {
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch("/api/class-tv/" + action, {
+      method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json"},
+      credentials: "same-origin", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+      signal: controller.signal
+    });
+    if ([401, 403].includes(response.status)) return null;
+    if (!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) {
+      throw new Error("Display service unavailable");
+    }
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function refresh() {
+  if (!connected || pending || document.hidden || navigator.onLine === false) return;
+  clearTimeout(refreshTimer);
+  const version = requestVersion;
+  const beganAt = performance.now();
+  const controller = new AbortController();
+  pending = controller;
+  let delay = 10_000;
+  try {
+    const result = await api("feed", {}, controller);
+    if (version !== requestVersion || document.hidden || navigator.onLine === false) return;
+    if (result === null) return reset("Enter your classroom’s locator and current TV PIN.");
+    const feed = receivedFeed(result, performance.now() - beganAt);
+    if (!feed) {
+      clearBoard();
+      status.textContent = "Waiting for a verified classroom feed.";
+      return;
+    }
+    show(feed);
+    delay = Math.min(15_000, Math.max(7000, Math.floor(feed.ttlMs / 2)));
+  } catch {
+    if (version !== requestVersion) return;
+    expireIfNeeded();
+    status.textContent = board.hidden ? "Reconnecting. Classroom content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
+  } finally {
+    if (version === requestVersion) {
+      pending = null;
+      if (!document.hidden) refreshTimer = setTimeout(refresh, delay);
+    }
+  }
+}
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!ready || pending || connected || releasePending) return;
+  const input = pairingInput(byId("locator").value, byId("pin").value);
+  if (!input) {
+    status.textContent = "Enter the class locator and your 10-digit TV PIN.";
+    return;
+  }
+  const version = requestVersion;
+  const controller = new AbortController();
+  pending = controller;
+  start.disabled = true;
+  byId("pin").value = "";
+  status.textContent = "Connecting to your classroom…";
+  try {
+    const reply = await api("pair", input, controller);
+    if (version !== requestVersion) return;
+    if (reply?.paired !== true) {
+      status.textContent = "Could not pair this display. Check the locator and PIN, or ask your adviser.";
+      return;
+    }
+    connected = true;  // The gateway holds a protected display-only cookie.
+    form.hidden = true;
+    disconnect.textContent = "Disconnect this screen";
+    disconnect.hidden = false;
+    status.textContent = "Loading classroom timetable and notices…";
+    disconnect.focus();
+  } catch {
+    if (version === requestVersion) status.textContent = "The display service is unavailable. Try again shortly.";
+  } finally {
+    if (version === requestVersion) {
+      pending = null;
+      start.disabled = false;
+      if (connected) void refresh();
+    }
+  }
+});
+
+async function finishDisconnect() {
+  if (!ready || (pending && releasePending)) return;
+  rememberRelease(true);
+  reset("Disconnecting this classroom display…");
+  const version = requestVersion;
+  const controller = new AbortController();
+  pending = controller;
+  form.hidden = true;
+  try {
+    const result = await api("release", {}, controller);
+    if (version !== requestVersion) return;
+    if (result !== null && result?.released !== true) throw new Error("Disconnect not confirmed");
+    rememberRelease(false);
+    reset("Disconnected from this classroom.");
+    if (!document.hidden) byId("locator").focus();
+  } catch {
+    if (version !== requestVersion) return;
+    status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your adviser to revoke this device.";
+  } finally {
+    if (version === requestVersion) {
+      pending = null;
+      disconnect.textContent = "Retry disconnect";
+      disconnect.hidden = false;
+    }
+  }
+}
+disconnect.addEventListener("click", () => {
+  if (connected || releasePending) void finishDisconnect();
+});
+window.addEventListener("storage", event => {
+  if (!ready || event.key !== DISCONNECT_PENDING) return;
+  if (event.newValue === "1") {
+    // Another tab owns the request. Blank this tab without racing its release.
+    reset("This display is disconnecting in another tab.");
+    releasePending = true;
+    form.hidden = true;
+    disconnect.textContent = "Retry disconnect";
+    disconnect.hidden = false;
+  } else if (releasePending && !pending) {
+    releasePending = false;
+    reset("Disconnected from this classroom.");
+  }
+});
+fullscreen.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch { status.textContent = "Full screen isn’t available on this browser."; }
+});
+document.addEventListener("fullscreenchange", () => {
+  fullscreen.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+});
+document.addEventListener("visibilitychange", () => {
+  expireIfNeeded();
+  if (document.hidden) clearTimeout(refreshTimer);
+  else void refresh();
+});
+window.addEventListener("offline", () => {
+  if (!connected) return;
+  // Stop the in-flight refresh from restoring a board after the connection drops.
+  requestVersion++;
+  pending?.abort();
+  pending = null;
+  clearTimeout(refreshTimer);
+  clearBoard();
+  status.textContent = "Offline. Classroom content is hidden.";
+});
+window.addEventListener("online", () => {
+  if (releasePending) void finishDisconnect();
+  else void refresh();
+  if (ready) void checkForUpdate();
+});
+window.addEventListener("pagehide", () => reset("This classroom display is disconnected."));
+
+function renderAnnouncement() {
+  const strip = byId("announcement-strip"), pause = byId("announcement-pause");
+  if (board.hidden || !announcements.length) {
+    strip.hidden = true;
+    byId("announcement-text").textContent = "";
+    return;
+  }
+  const now = performance.now();
+  if (!announcementPaused && now - announcementSince >= 12000) {
+    announcementIndex = (announcementIndex + 1) % announcements.length;
+    announcementSince = now;
+  }
+  const item = announcements[announcementIndex];
+  const text = item.title + (item.body ? " — " + item.body : "");
+  if (byId("announcement-text").textContent !== text) byId("announcement-text").textContent = text;
+  pause.hidden = announcements.length < 2;
+  strip.hidden = false;
+}
+byId("announcement-pause").addEventListener("click", () => {
+  announcementPaused = !announcementPaused;
+  announcementSince = performance.now();
+  byId("announcement-pause").setAttribute("aria-pressed", String(announcementPaused));
+  byId("announcement-pause").textContent = announcementPaused ? "Resume rotation" : "Pause rotation";
+});
+async function checkForUpdate() {
+  if (!ready || updateCheck || navigator.onLine === false || reloading) return;
+  updateCheck = true;
+  try {
+    const release = await checkDisplayRelease({location,fetch,current:currentRelease});
+    if (!release) return; // Network failures are not an update signal.
+    if (!release.available) {
+      availableUpdate = null;
+      byId("tv-update").hidden = true;
+      return;
+    }
+    if (availableUpdate?.version !== release.version) deferredUntil = 0;
+    availableUpdate = release;
+    byId("tv-update-message").textContent = release.critical ?
+      "Required TV security update. The screen will restart when the current device operation finishes." :
+      "Adminerva TV update available. It will reload during a verified break, or you can update now.";
+    byId("tv-update-later").hidden = release.critical;
+    byId("tv-update").hidden = false;
+    maybeApplyUpdate();
+  } finally { updateCheck = false; }
+}
+function maybeApplyUpdate(manual = false) {
+  if (!availableUpdate || reloading) return;
+  expireIfNeeded();
+  const schoolTime = schoolTimeAnchor ?
+    schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : null;
+  const countdown = schoolTime === null ? null : scheduleCountdown(scheduleRows,schoolTime,timeZone);
+  const verifiedGap = !board.hidden && verifiedSchedule && schoolTime !== null &&
+    !scheduleMarkers(scheduleRows,schoolTime,timeZone).includes("Now") &&
+    (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
+  const guard = currentReloadGuard();
+  const busy = !!pending || releasePending;
+  const idle = !connected && !form.hidden && !byId("locator").value && !byId("pin").value;
+  byId("tv-update-now").disabled = busy;
+  if (!shouldApplyDisplayUpdate({critical:availableUpdate.critical,manual,busy,
+    offline:navigator.onLine === false,visible:!document.hidden,
+    idle,verifiedGap,deferred:Date.now() < deferredUntil,
+    attempted:guard.attempted})) return;
+  if (!manual && !guard.record()) return;
+  if (manual) guard.record();
+  reloading = true;
+  clearTimeout(refreshTimer);
+  clearBoard();
+  status.textContent = "Updating Adminerva TV…";
+  location.reload();
+}
+byId("tv-update-now").addEventListener("click", () => maybeApplyUpdate(true));
+byId("tv-update-later").addEventListener("click", () => {
+  if (!availableUpdate || availableUpdate.critical) return;
+  deferredUntil = Date.now() + 30 * 60 * 1000;
+  byId("tv-update").hidden = true;
+});
+function clock() {
+  expireIfNeeded();
+  renderAnnouncement();
+  maybeApplyUpdate();
+  const time = schoolTimeAnchor ?
+    schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
+  if (schoolTimeAnchor && !board.hidden) {
+    const markers = scheduleMarkers(scheduleRows,time,timeZone);
+    for (const [index,row] of [...byId("schedule").children].entries()) {
+      const marker = markers[index];
+      let badge = row.querySelector(".schedule-marker");
+      if (!marker) { badge?.remove(); delete row.dataset.schedule; continue; }
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "schedule-marker";
+        row.prepend(badge);
+      }
+      if (badge.textContent !== marker) badge.textContent = marker;
+      row.dataset.schedule = marker.toLowerCase();
+    }
+    const countdown = scheduleCountdown(scheduleRows,time,timeZone);
+    const seconds = countdown?.remainingSeconds ?? 0;
+    const duration = Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0");
+    byId("schedule-countdown").textContent = countdown ?
+      (countdown.kind === "ends" ? "Current class ends in " : "Next class starts in ") + duration : "";
+  }
+  byId("clock").textContent = new Intl.DateTimeFormat("en-PH", {hour: "numeric", minute: "2-digit",
+    ...(timeZone ? {timeZone} : {})}).format(time);
+}
+function resume() {
+  disconnect.textContent = "Disconnect this screen";
+  if (awaitingRelease()) return void finishDisconnect();
+  reset("Checking for a paired classroom display…");
+  connected = true;
+  form.hidden = true;
+  disconnect.hidden = false;
+  void refresh();
+}
+window.addEventListener("pageshow", event => {
+  if (event.persisted && ready) resume();
+});
+
+if (await verifyDisplayOrigin({location, fetch})) {
+  ready = true;
+  fullscreen.hidden = !document.fullscreenEnabled;
+  resume();
+  clock();
+  setInterval(clock, 1000);
+  void configureDisplayPwa({location, navigator, document, fetch});
+  void checkForUpdate();
+  setInterval(checkForUpdate, 30 * 60 * 1000);
+} else {
+  reset("Open Adminerva TV on the school’s dedicated secure display site.");
+}

@@ -3,10 +3,33 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
+import {createAdvisoryClassTv} from "./advisory-class-tv.mjs?v=20261211-3";
+
 const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
 const api=httpsCallable(functions,"schoolAcademics");
 const attendanceApi=httpsCallable(functions,"schoolAttendance");
+const classTvApi=httpsCallable(functions,"schoolClassTv");
+const tvDialog=el("advisoryClassTvDialog");
+const classTv=createAdvisoryClassTv({
+ host:el("advisoryClassTv"),launch:el("advisoryClassTvOpen"),dialog:tvDialog,status:el("advisoryClassTvStatus"),
+ body:el("advisoryClassTvBody"),pinOutput:el("advisoryClassTvPin"),noticeHost:el("advisoryClassTvNotices"),availability:el("advisoryClassTvAvailability"),
+ async call(scope,action,details={}){
+  const uid=auth.currentUser?.uid;
+  if(!uid||!picker?.scope.current)throw Error("Choose a verified school first.");
+  const lease=picker.scope.lease();
+  if(lease.schoolId!==scope.schoolId||current?.sectionId!==scope.sectionId||current?.yearId!==scope.yearId)
+   throw Error("Class TV section changed.");
+  const result=(await classTvApi({...details,...scope,action})).data;
+  picker.scope.assertLease(lease);
+  if(uid!==auth.currentUser?.uid||current?.sectionId!==scope.sectionId||current?.yearId!==scope.yearId)
+   throw Error("Class TV section changed.");
+  return result;
+ }
+});
+el("advisoryClassTvReload").addEventListener("click",classTv.refresh);
+el("advisoryClassTvClose").addEventListener("click",()=>{if(!classTv.isBusy())tvDialog.close();});
+tvDialog.addEventListener("cancel",event=>{if(classTv.isBusy())event.preventDefault();});
 const select=el("advisorySection"),status=el("advisoryStatus");
 let picker=null,sections=[],current=null,busy=false,epoch=0,attendanceRevision=0,attendanceDirty=false,attendanceRows=new Map(),loadedAttendance=null;
 
@@ -553,6 +576,8 @@ function renderClasses(){
 function render(){
   current=sections.find(row=>row.advisoryId===select.value)||sections[0]||null;
   el("advisoryWorkspace").hidden=!current;
+  classTv.setScope(current?.sectionId&&current?.yearId&&picker?.scope.current?.schoolId?
+    {schoolId:picker.scope.current.schoolId,sectionId:current.sectionId,yearId:current.yearId}:null);
   if(!current){
     el("advisoryStudentCount").textContent="—";el("advisoryClassCount").textContent="—";
     el("advisoryUnstaffedCount").textContent="—";el("advisoryAccountCount").textContent="—";return;
@@ -638,7 +663,7 @@ window.addEventListener("beforeunload",event=>{if(attendanceDirty){event.prevent
 picker=createTenantSchoolPicker({
  host:el("advisorySchoolSwitcher"),status:null,
  onBeforeChange:async()=>{
-  if(busy||reportBusy||officerBusy||(el("advisoryReportDialog").open||el("advisorySf2Dialog").open||el("advisoryExportDialog").open||el("advisoryDayDialog").open||el("advisoryOfficerDialog").open))throw Error("Finish the current advisory operation before switching schools.");
+  if(busy||reportBusy||officerBusy||classTv.isBusy()||tvDialog.open||(el("advisoryReportDialog").open||el("advisorySf2Dialog").open||el("advisoryExportDialog").open||el("advisoryDayDialog").open||el("advisoryOfficerDialog").open))throw Error("Finish the current advisory operation before switching schools.");
   if(attendanceDirty)throw Error("Save or discard unsaved advisory attendance before switching schools.");
   ++epoch;sections=[];current=null;clearDay();monthData=null;schoolToday=null;monthTouched=false;el("advisoryAttendanceMonth").value=localDate().slice(0,7);select.replaceChildren();render();renderAttendanceRows();
 },

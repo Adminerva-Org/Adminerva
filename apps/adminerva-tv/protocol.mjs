@@ -1,0 +1,90 @@
+const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const PIN = /^[0-9]{10}$/;
+const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const STATUS = new Set(["ready", "unavailable"]);
+
+export function parseLocator(locator) {
+  const parts = typeof locator === "string" ? locator.trim().split("/") : [];
+  if (parts.length !== 3 || !parts.every(part => ID.test(part))) return null;
+  const [schoolId, sectionId, yearId] = parts;
+  return {schoolId, sectionId, yearId};
+}
+
+export function pairingInput(locator, pin) {
+  const scope = parseLocator(locator);
+  return scope && typeof pin === "string" && PIN.test(pin) ? {...scope, pin} : null;
+}
+
+const plain = (value, limit) => typeof value === "string" && value.length <= limit;
+export function receivedFeed(reply, elapsedMs) {
+  if (!reply || !plain(reply.label, 100) || !reply.label.trim() ||
+      !Number.isSafeInteger(reply.serverNow) || !Number.isSafeInteger(reply.validUntil) ||
+      reply.validUntil <= reply.serverNow || !Number.isFinite(elapsedMs) || elapsedMs < 0 ||
+      !plain(reply.timeZone, 80) || typeof reply.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(reply.date) ||
+      !STATUS.has(reply.itemState) || !STATUS.has(reply.scheduleState) ||
+      !Array.isArray(reply.items) || !Array.isArray(reply.schedule) ||
+      reply.items.length > 20 || reply.schedule.length > 60) return null;
+  try {
+    new Intl.DateTimeFormat("en", {timeZone: reply.timeZone}).format(reply.serverNow);
+  } catch { return null; }
+  const ttlMs = Math.min(30_000, reply.validUntil - reply.serverNow) - elapsedMs;
+  if (!(ttlMs > 0)) return null;
+  const schedule = [];
+  for (const row of reply.schedule) {
+    if (!row || typeof row.startTime !== "string" || typeof row.endTime !== "string" ||
+        !CLOCK.test(row.startTime) || !CLOCK.test(row.endTime) || row.startTime >= row.endTime ||
+        !plain(row.subject, 100)) continue;
+    schedule.push({startTime: row.startTime, endTime: row.endTime, subject: row.subject});
+  }
+  const items = [];
+  for (const row of reply.items) {
+    if (!row || !["announcement", "event", "reminder"].includes(row.kind) ||
+        !plain(row.title, 100) || !plain(row.body, 300) ||
+        !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil < reply.validUntil) continue;
+    items.push({kind: row.kind, title: row.title, body: row.body});
+  }
+  return {label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
+    displayTimeMs: reply.serverNow,
+    scheduleState: reply.scheduleState, itemState: reply.itemState,
+    schedule: reply.scheduleState === "ready" ? schedule : [],
+    items: reply.itemState === "ready" ? items : []};
+}
+
+// Mark only official rows already validated by receivedFeed. All rows tied
+// for the next start receive the marker; no assumption about periods between rows.
+function schoolClock(timeMs, timeZone) {
+  let minute;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {timeZone,hour:"2-digit",minute:"2-digit",
+      second:"2-digit",hourCycle:"h23",numberingSystem:"latn"}).formatToParts(timeMs);
+    minute = parts.find(p => p.type === "hour")?.value + ":" + parts.find(p => p.type === "minute")?.value;
+    const second = Number(parts.find(p => p.type === "second")?.value);
+    return CLOCK.test(minute) && Number.isInteger(second) ? {minute, second} : null;
+  } catch { return null; }
+}
+
+export function scheduleMarkers(rows, timeMs, timeZone) {
+  const clock = schoolClock(timeMs, timeZone);
+  if (!clock) return rows.map(() => null);
+  const {minute} = clock;
+  let next = null;
+  for (const row of rows) if (row.startTime > minute && (next === null || row.startTime < next)) next = row.startTime;
+  return rows.map(row => row.startTime <= minute && minute < row.endTime ? "Now" :
+    row.startTime === next ? "Next" : null);
+}
+
+// Use the verified school clock, never a device-local timetable or a guessed bell.
+export function scheduleCountdown(rows, timeMs, timeZone) {
+  const clock = schoolClock(timeMs, timeZone);
+  if (!clock) return null;
+  const markers = scheduleMarkers(rows, timeMs, timeZone);
+  const active = rows.filter((_, i) => markers[i] === "Now");
+  const upcoming = rows.filter((_, i) => markers[i] === "Next");
+  // Overlapping periods have no unambiguous current-period end.
+  if (active.length > 1) return null;
+  const target = active.length ? active[0].endTime : upcoming[0]?.startTime;
+  if (!target || !CLOCK.test(target)) return null;
+  const seconds = value => Number(value.slice(0,2))*3600 + Number(value.slice(3))*60;
+  const remainingSeconds = seconds(target) - seconds(clock.minute) - clock.second;
+  return remainingSeconds > 0 ? {kind: active.length ? "ends" : "starts", remainingSeconds} : null;
+}

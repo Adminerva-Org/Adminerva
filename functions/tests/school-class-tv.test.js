@@ -1,0 +1,792 @@
+"use strict";
+
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {createHash} = require("node:crypto");
+const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService} = require("../school-class-tv-display.js");
+const {createClassTvFeedService} = require("../school-class-tv-feed.js");
+const {createSchoolClassTvService, readClassTvDocuments} = require("../school-class-tv.js");
+
+const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
+const prefix = "schools/fixture/";
+const key = uid => createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId, uid])).digest("hex");
+const adviserPath = prefix + "section_advisers/" + key("teacher");
+const officerPath = prefix + "class_tv_officers/" + key("officer");
+const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
+  adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url")} = {}) {
+  const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
+  const rows = {
+    "platform_schools/fixture": {state: "active"},
+    [prefix + "academic_years/year-a"]: {schoolId: "fixture", status: "active", startDate: "2026-06-01", endDate: "2027-05-30"},
+    [prefix + "sections/section-a"]: {schoolId: "fixture", status: "active"},
+    [prefix + "memberships/admin"]: membership("school_admin"),
+    [prefix + "memberships/teacher"]: membership("teacher"),
+    [prefix + "memberships/teacher-other"]: membership("teacher"),
+    [prefix + "memberships/officer"]: membership("student"),
+    [prefix + "memberships/student"]: membership("student"),
+    [prefix + "memberships/registrar"]: membership("registrar"),
+    [adviserPath]: {...scope, status: "active", teacherUid: "teacher", revision: 2},
+    [officerPath]: grant,
+    [prefix + "people/person-a"]: {schoolId: "fixture", kind: "student", status: "active", authUid: "officer"},
+    ...overrides
+  };
+  const writes = [];
+  let time = Date.UTC(2026, 11, 10);
+  const readPaths = [];
+  const tx = {
+    get: async path => {
+      if (typeof path === "string") { readPaths.push(path); return {data: () => rows[path]}; }
+      const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
+        key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
+          op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "in" && value.includes(row[field])
+        )).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
+      return {docs, size: docs.length};
+    },
+    set(path, row) {writes.push({path, row}); rows[path] = row;},
+    create(path, row) {writes.push({path, row}); rows[path] = row;}
+  };
+  let transactions = 0, rosterReads = 0;
+  const collection = path => ({
+    doc: () => path + "/audit-" + writes.length,
+    where(...filter) {return query(path, [filter]);}
+  });
+  const query = (path, filters) => ({
+    where(...filter) {return query(path, [...filters, filter]);},
+    limit(max) {return {path, filters, max};}
+  });
+  const db = {doc: path => path, collection, runTransaction: fn => {transactions++; return fn(tx);}};
+  const service = createSchoolClassTvService({db, resolveRoster: async input => {
+    rosterReads++;
+    assert.equal(input.tx, tx);
+    assert.equal(input.sectionId, scope.sectionId);
+    return roster;
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  return {
+    access: (uid, data = {}, auth = {}) => service({
+      data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
+    }),
+    release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
+    feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
+    pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
+    authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
+    advanceBy: ms => {time += ms;}, reads: () => ({transactions, rosterReads}), writes, readPaths, rows
+  };
+}
+const denied = {code: "permission-denied"};
+
+test("feature flag and exact pilot scope are enforced before reading school data", async () => {
+  const off = setup({pilot: ""});
+  await assert.rejects(off.access("admin"), denied);
+  assert.equal(off.reads().transactions, 0);
+  const current = setup();
+  for (const field of ["schoolId", "sectionId", "yearId"]) {
+    await assert.rejects(current.access("admin", {[field]: "foreign"}), denied);
+  }
+  assert.equal(current.reads().transactions, 0);
+});
+
+test("returns least-privilege flags for actual admins, advisers, and TV officers", async () => {
+  const current = setup();
+  assert.deepEqual(await current.access("admin"), {...scope, permissions: {schoolAdmin: true, adviser: false, officer: false}});
+  assert.deepEqual(await current.access("teacher"), {...scope, permissions: {schoolAdmin: false, adviser: true, officer: false}});
+  assert.equal(current.reads().rosterReads, 0);
+  assert.deepEqual(await current.access("officer"), {...scope, permissions: {schoolAdmin: false, adviser: false, officer: true}});
+  assert.equal(current.reads().rosterReads, 1);
+});
+
+test("no ordinary students, platform role substitution, or unrelated staff", async () => {
+  const current = setup();
+  for (const uid of ["student", "teacher-other", "registrar", "platform-admin"]) {
+    await assert.rejects(current.access(uid, {roles: ["school_admin"]}), denied);
+  }
+  await assert.rejects(current.access("admin", {}, {email_verified: false}), {code: "unauthenticated"});
+  assert.equal(current.reads().rosterReads, 0);
+});
+
+test("ended, foreign, attendance-only, or stale adviser appointments do not confer TV access", async () => {
+  for (const row of [
+    {...grant, status: "ended"}, {...grant, sectionId: "foreign"},
+    {...grant, permission: "attendance_draft"}, {...grant, adviserRevision: 1}
+  ]) {
+    await assert.rejects(setup({overrides: {[officerPath]: row}}).access("officer"), denied);
+  }
+  await assert.rejects(setup({roster: []}).access("officer"), denied);
+  const ended = setup({overrides: {[adviserPath]: {...scope, status: "ended", teacherUid: "teacher", revision: 2}}});
+  await assert.rejects(ended.access("teacher"), denied);
+  await assert.rejects(ended.access("officer"), denied);
+});
+
+test("suspension, archived sections and expired academic years deny every role", async () => {
+  for (const overrides of [
+    {"platform_schools/fixture": {state: "suspended"}},
+    {[prefix + "sections/section-a"]: {schoolId: "fixture", status: "archived"}},
+    {[prefix + "academic_years/year-a"]: {schoolId: "fixture", status: "active", startDate: "2025-06-01", endDate: "2026-05-30"}}
+  ]) {
+    const current = setup({overrides});
+    for (const uid of ["admin", "teacher", "officer"]) await assert.rejects(current.access(uid), denied);
+    assert.equal(current.reads().rosterReads, 0);
+  }
+});
+
+const draft = {action: "officer_set", personId: "person-a",
+  enabled: true, expectedRevision: 0};
+
+test("adviser can appoint an eligible TV officer atomically with an audit event", async () => {
+  const current = setup({overrides: {[officerPath]: undefined}});
+  const result = await current.access("teacher", draft);
+  assert.deepEqual(result, {active: true, revision: 1, changed: true});
+  assert.deepEqual(current.writes.map(write => write.row.action || write.row.permission),
+    ["class_tv_content", "officer_appointed"]);
+  assert.equal(current.writes[1].row.actorUid, "teacher");
+  assert.equal((await current.access("officer")).permissions.officer, true);
+  assert.deepEqual(await current.access("teacher", {...draft, expectedRevision: 1}),
+    {active: true, revision: 1, changed: false});
+  assert.equal(current.writes.length, 2);
+});
+
+test("officer appointments reject non-advisers, out-of-roster targets and stale revisions without writing", async () => {
+  const current = setup({overrides: {[officerPath]: undefined}, roster: []});
+  for (const uid of ["admin", "student", "teacher-other"]) {
+    await assert.rejects(current.access(uid, draft), denied);
+  }
+  await assert.rejects(current.access("teacher", draft), denied);
+  await assert.rejects(current.access("teacher", {...draft, expectedRevision: 4}), {code: "failed-precondition"});
+  assert.deepEqual(current.writes, []);
+});
+
+test("adviser can revoke a departed officer without needing stale enrollment", async () => {
+  const current = setup({roster: [], overrides: {[officerPath]: {...grant, revision: 7}}});
+  const result = await current.access("teacher", {action: "officer_set", appointmentId: key("officer"),
+    enabled: false, expectedRevision: 7});
+  assert.deepEqual(result, {active: false, revision: 8, changed: true});
+  assert.equal(current.writes[0].row.status, "ended");
+  assert.equal(current.writes[1].row.action, "officer_revoked");
+  assert.equal(current.reads().rosterReads, 0);
+  await assert.rejects(current.access("officer"), denied);
+});
+
+const contentDraft = {action: "content_draft", itemId: "upcoming-activity", expectedRevision: 0,
+  kind: "reminder", title: "Bring your notebook", body: "For our next activity."};
+const start = Date.UTC(2026, 11, 10);
+const publish = {action: "content_publish", itemId: contentDraft.itemId, expectedRevision: 1,
+  screenSafe: true, visibleUntil: start + 60_000};
+
+test("a TV officer drafts content; adviser reviews only the exact stored revision", async () => {
+  const current = setup();
+  assert.deepEqual(await current.access("officer", contentDraft),
+    {itemId: contentDraft.itemId, status: "draft", revision: 1});
+  await assert.rejects(current.access("officer", publish), denied);
+  await assert.rejects(current.access("admin", publish), denied);
+  await assert.rejects(current.access("teacher", {...publish, expectedRevision: 0}), {code: "failed-precondition"});
+  await assert.rejects(current.access("teacher", {...publish, screenSafe: false}), {code: "invalid-argument"});
+  assert.deepEqual(await current.access("teacher", {...publish, title: "must not replace the reviewed text"}),
+    {itemId: contentDraft.itemId, status: "published", revision: 2});
+  assert.equal(current.writes[2].row.title, contentDraft.title);
+  assert.equal(current.writes[2].row.audience, "class-display");
+  assert.equal(current.writes[2].row.visibleFrom, start);
+  assert.deepEqual(current.writes.filter(w => w.row.action).map(w => w.row.action),
+    ["content_draft_saved", "content_published"]);
+  assert.equal(current.writes[3].row.title, undefined);
+  await assert.rejects(current.access("officer", {...contentDraft, expectedRevision: 2}), denied);
+});
+
+test("an adviser can withdraw a published item without leaving it displayable", async () => {
+  const current = setup();
+  await current.access("officer", contentDraft);
+  await current.access("teacher", publish);
+  const withdrawal = {action: "content_withdraw", itemId: contentDraft.itemId, expectedRevision: 2};
+  await assert.rejects(current.access("officer", withdrawal), denied);
+  assert.deepEqual(await current.access("teacher", withdrawal),
+    {itemId: contentDraft.itemId, status: "withdrawn", revision: 3});
+  assert.equal(current.writes[4].row.audience, undefined);
+  assert.equal(current.writes[5].row.action, "content_withdrawn");
+});
+
+test("moderation rejects unsupported content and invalid display windows without writes", async () => {
+  const current = setup();
+  for (const invalid of [{kind: "grade"}, {title: "x".repeat(101)}, {title: "line\nbreak"}]) {
+    await assert.rejects(current.access("officer", {...contentDraft, ...invalid}), {code: "invalid-argument"});
+  }
+  await current.access("officer", contentDraft);
+  for (const invalid of [{visibleUntil: start}, {visibleUntil: start + 31 * 86_400_000}, {visibleFrom: start - 1}]) {
+    await assert.rejects(current.access("teacher", {...publish, ...invalid}), {code: "invalid-argument"});
+  }
+  assert.equal(current.writes.length, 2);
+});
+
+test("management lists are scoped to the viewer and never return author identifiers", async () => {
+  const current = setup(), request = {action: "content_list"};
+  await current.access("officer", contentDraft);
+  await current.access("teacher", {...contentDraft, itemId: "teacher-draft", title: "Teacher-only draft"});
+  await current.access("teacher", {...contentDraft, itemId: "tomorrow", title: "Future event"});
+  await current.access("teacher", {...publish, itemId: "tomorrow", visibleFrom: start + 1000});
+  assert.deepEqual((await current.access("admin", request)).items, []);
+  assert.deepEqual((await current.access("officer", request)).items.map(x => x.itemId), [contentDraft.itemId]);
+  let adviser = (await current.access("teacher", request)).items;
+  assert.equal(adviser.length, 3);
+  assert.equal(adviser.find(x => x.itemId === contentDraft.itemId).canEdit, false);
+  assert.equal(adviser.find(x => x.itemId === contentDraft.itemId).canPublish, true);
+  await current.access("teacher", publish);
+  const admin = (await current.access("admin", request)).items;
+  assert.deepEqual(admin.map(x => x.itemId), [contentDraft.itemId]);
+  assert.equal(admin[0].canWithdraw, false);
+  assert.equal(admin[0].authorUid, undefined);
+  assert.equal(admin[0].studentUid, undefined);
+  assert.equal(admin[0].live, true);
+  assert.equal((await current.access("teacher", request)).items.find(x => x.itemId === contentDraft.itemId).canWithdraw, true);
+  await assert.rejects(current.access("student", request), denied);
+});
+
+test("expired publications do not consume the working notice limit for any role", async () => {
+  const scopeId = createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId])).digest("hex");
+  const path = prefix + "class_tv_publications/" + scopeId + "_";
+  const published = {...scope,scopeId,status:"published",audience:"class-display",title:"Current notice",body:"",
+    kind:"reminder",authorUid:"officer",revision:2,updatedAtMs:start,visibleFrom:start-1000};
+  const overrides = Object.fromEntries(Array.from({length:105},(_, i) => [path+"expired-"+i,
+    {...published,itemId:"expired-"+i,visibleUntil:start}]));
+  overrides[prefix+"sections/"+scope.sectionId] = {...scope,status:"active",name:"Fixture section"};
+  overrides[path+"active"] = {...published,itemId:"active",visibleUntil:start+60_000};
+  const current = setup({overrides});
+  for (const uid of ["teacher","officer","admin"]) {
+    assert.deepEqual((await current.access(uid,{action:"content_list"})).items.map(x=>x.itemId),["active"]);
+  }
+  const device = await current.pair((await rotate(current)).pin);
+  assert.deepEqual((await current.feed(device)).items.map(x=>x.title),["Current notice"]);
+  assert.equal(current.writes.filter(x=>x.path.includes("class_tv_publications")).length,0);
+});
+
+test("foreign-scope and inconsistent TV content rows are withheld from management lists", async () => {
+  const sid = createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId])).digest("hex");
+  const contentRoot = prefix + "class_tv_publications/";
+  const row = {...scope, scopeId: sid, itemId: "ok", authorUid: "officer", updatedAtMs: start,
+    revision: 1, title: "Room change", kind: "reminder", status: "draft"};
+  const current = setup({overrides: {
+    [contentRoot + sid + "_ok"]: row,
+    [contentRoot + sid + "_cross"]: {...row, itemId: "cross", sectionId: "other"},
+    [contentRoot + sid + "_wrong"]: {...row, itemId: "invalid"}
+  }});
+  assert.deepEqual((await current.access("teacher", {action: "content_list"})).items.map(x => x.itemId), ["ok"]);
+});
+
+test("only the current adviser can list candidates and opaque TV appointment IDs", async () => {
+  const current = setup({roster: [
+    {personId: "person-a", name: "Fixture Student", accountLinked: true, studentNumber: "private"},
+    {personId: "unlinked", name: "Unlinked student", accountLinked: false}
+  ]});
+  const request = {action: "officer_list"};
+  for (const role of ["admin", "officer", "teacher-other"]) await assert.rejects(current.access(role, request), denied);
+  assert.deepEqual(await current.access("teacher", request), {
+    candidates: [{personId: "person-a", name: "Fixture Student"}],
+    appointments: [{appointmentId: key("officer"), personId: "person-a", revision: 1,
+      active: true, currentAdviser: true, onRoster: true}]
+  });
+  assert.deepEqual(current.writes, []);
+});
+
+test("directory retains departed appointments for revocation but does not expose names off the roster", async () => {
+  const current = setup({roster: []});
+  const data = await current.access("teacher", {action: "officer_list"});
+  assert.deepEqual(data.candidates, []);
+  assert.equal(data.appointments[0].onRoster, false);
+  assert.equal(data.appointments[0].name, undefined);
+  assert.equal(data.appointments[0].studentUid, undefined);
+  await assert.rejects(current.access("teacher", {action: "officer_set", enabled: false,
+    appointmentId: "a".repeat(64), expectedRevision: 1}), {code: "failed-precondition"});
+  assert.deepEqual(current.writes, []);
+});
+
+test("the client cannot substitute a supplied account identity for the verified person", async () => {
+  const current = setup({overrides: {[officerPath]: undefined}});
+  await current.access("teacher", {...draft, studentUid: "unrelated"});
+  assert.equal(current.writes[0].row.studentUid, "officer");
+});
+
+test("active adviser can rotate the display PIN once and audits contain no PIN or verifier", async () => {
+  const current = setup(), rotate = {action: "display_rotate_pin", expectedRevision: 0};
+  await assert.rejects(current.access("admin", rotate), denied);
+  await assert.rejects(current.access("officer", rotate), denied);
+  const result = await current.access("teacher", rotate);
+  assert.match(result.pin, /^[0-9]{10}$/);
+  assert.equal(result.revision, 1);
+  assert.equal(result.configuredByCurrentAdviser, true);
+  assert.equal(current.writes[0].row.pin, undefined);
+  assert.equal(current.writes[0].row.adviserUid, "teacher");
+  assert.equal(current.writes[0].row.adviserRevision, 2);
+  assert.equal(current.writes[1].row.action, "display_pin_rotated");
+  assert.equal(current.writes[1].row.pinVerifier, undefined);
+  assert.equal((await current.access("teacher", {action: "display_settings"})).pin, undefined);
+  assert.equal((await current.access("admin", {action: "display_settings"})).configuredByCurrentAdviser, undefined);
+  await assert.rejects(current.access("teacher", rotate), {code: "failed-precondition"});
+  assert.equal(current.writes.length, 2);
+});
+
+test("admin emergency disable removes PIN material; only a new adviser rotation can enable", async () => {
+  const current = setup();
+  await current.access("teacher", {action: "display_rotate_pin", expectedRevision: 0});
+  const result = await current.access("admin", {action: "display_disable", expectedRevision: 1});
+  assert.deepEqual(result, {enabled: false, revision: 2, canDisable: true, canRotate: false});
+  assert.equal(current.writes[2].row.pinVerifier, undefined);
+  assert.equal(current.writes[2].row.pinSalt, undefined);
+  assert.equal(current.writes[3].row.action, "display_disabled");
+  await assert.rejects(current.access("teacher", {action: "display_rotate_pin", expectedRevision: 1}),
+    {code: "failed-precondition"});
+  await current.access("teacher", {action: "display_rotate_pin", expectedRevision: 2});
+  assert.equal(current.writes[4].row.pinEpoch, 2);
+});
+
+test("missing secret cannot enable a classroom display or write an audit event", async () => {
+  const current = setup({secret: ""});
+  await assert.rejects(current.access("teacher", {action: "display_rotate_pin", expectedRevision: 0}),
+    {code: "failed-precondition"});
+  assert.deepEqual(current.writes, []);
+});
+
+
+const rotate = (setup, expectedRevision = 0) =>
+  setup.access("teacher", {action: "display_rotate_pin", expectedRevision});
+
+test("PIN pairs independently of login, persists only the keyed device record, and audits success", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const result = await current.pair(pin);
+  assert.equal(result.paired, true);
+  assert.equal(result.expiresAtMs, Date.UTC(2026, 11, 10) + 30 * 86400000);
+  assert.deepEqual(Object.keys(result).sort(), ["deviceId", "expiresAtMs", "paired", "token"]);
+  assert.equal(current.reads().rosterReads, 0);
+  const record = current.writes.find(({path}) => path.endsWith("class_tv_devices/" + result.deviceId)).row;
+  assert.equal(record.state, "active");
+  assert.equal(record.pinEpoch, 1);
+  assert.equal(record.schoolId, scope.schoolId);
+  assert.equal(record.token, undefined);
+  assert.equal(record.pin, undefined);
+  const audit = current.writes.find(({row}) => row.action === "display_device_paired").row;
+  assert.equal(audit.deviceId, result.deviceId);
+  assert.equal(audit.verifier, undefined);
+  assert.equal(audit.token, undefined);
+});
+
+test("invalid locators, malformed PINs and missing configuration fail before storage", async () => {
+  const current = setup();
+  assert.deepEqual(await current.pair("1234567890", {sectionId: "other"}), {paired: false});
+  assert.deepEqual(await current.pair("123"), {paired: false});
+  assert.equal(current.reads().transactions, 0);
+  const unconfigured = setup({secret: ""});
+  assert.deepEqual(await unconfigured.pair("1234567890"), {paired: false});
+  assert.equal(unconfigured.reads().transactions, 0);
+});
+
+test("failed PIN attempts consume a durable section quota shared across requests", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const wrong = pin === "0000000000" ? "0000000001" : "0000000000";
+  for (let i = 0; i < 24; i++) assert.deepEqual(await current.pair(wrong, {source: "untrusted"}, "a".repeat(42) + "abcdefghijklmnopqrstuvwxyz"[i]), {paired: false});
+  const writes = current.writes.length;
+  const reads = current.readPaths.length;
+  assert.deepEqual(await current.pair(pin), {paired: false});
+  assert.equal(current.writes.length, writes);
+  assert.equal(current.readPaths.length, reads + 1);
+  current.advanceBy(15 * 60 * 1000);
+  assert.equal((await current.pair(pin)).paired, true);
+});
+
+test("the pilot has three simultaneous leases, releases expired capacity, and scopes new leases to PIN rotation", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const ids = new Set();
+  for (let i = 0; i < 3; i++) {
+    const result = await current.pair(pin);
+    assert.equal(result.paired, true);
+    ids.add(result.deviceId);
+  }
+  assert.equal(ids.size, 3);
+  assert.deepEqual(await current.pair(pin), {paired: false});
+  current.advanceBy(30 * 86400000);
+  assert.equal((await current.pair(pin)).paired, true);
+  const update = await rotate(current, 1);
+  const result = await current.pair(update.pin);
+  assert.equal(result.paired, true);
+  const pool = current.writes.filter(({path}) => path.includes("class_tv_device_pools")).at(-1).row;
+  assert.deepEqual(pool.leases.map(row => row.deviceId), [result.deviceId]);
+  assert.equal(pool.pinEpoch, 2);
+});
+
+test("pairing revalidates the active adviser, school, section and year, and respects emergency shutdown", async () => {
+  for (const [path, patch] of [
+    [adviserPath, {revision: 3}],
+    [adviserPath, {status: "ended"}],
+    [prefix + "memberships/teacher", {status: "suspended"}],
+    ["platform_schools/fixture", {state: "suspended"}],
+    [prefix + "academic_years/year-a", {endDate: "2026-11-30"}],
+    [prefix + "sections/section-a", {status: "archived"}]
+  ]) {
+    const current = setup();
+    const {pin} = await rotate(current);
+    current.rows[path] = {...current.rows[path], ...patch};
+    assert.deepEqual(await current.pair(pin), {paired: false});
+    assert.equal(current.writes.some(({row}) => row.action === "display_device_paired"), false);
+  }
+  const current = setup();
+  const {pin} = await rotate(current);
+  await current.access("admin", {action: "display_disable", expectedRevision: 1});
+  assert.deepEqual(await current.pair(pin), {paired: false});
+});
+
+test("the adviser can revoke just one device, with an audit event and no stored verifier", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const first = await current.pair(pin);
+  const second = await current.pair(pin);
+  const third = await current.pair(pin);
+  assert.deepEqual(await current.authorize(first), {expiresAtMs: first.expiresAtMs});
+  assert.equal(await current.authorize(first, []), null);
+  const list = {action: "display_device_list"};
+  const before = await current.access("teacher", list);
+  assert.deepEqual(before, {revision: 1, canRevoke: true, devices: [first, second, third].map(
+    ({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs})
+  )});
+  assert.equal((await current.access("admin", list)).canRevoke, false);
+  await assert.rejects(current.access("officer", list), denied);
+  const revoke = {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId};
+  await assert.rejects(current.access("admin", revoke), denied);
+  await assert.rejects(current.access("teacher", {...revoke, expectedRevision: 0}), {code: "failed-precondition"});
+  assert.deepEqual(await current.access("teacher", revoke), {revoked: true});
+  const row = current.rows[prefix + "class_tv_devices/" + first.deviceId];
+  assert.equal(row.state, "revoked");
+  assert.equal(row.verifier, undefined);
+  assert.equal(await current.authorize(first), null);
+  assert.deepEqual(await current.authorize(second), {expiresAtMs: second.expiresAtMs});
+  assert.equal(current.rows[prefix + "class_tv_devices/" + second.deviceId].state, "active");
+  assert.deepEqual((await current.access("teacher", list)).devices.map(row => row.deviceId), [second.deviceId, third.deviceId]);
+  const audit = current.writes.filter(({row}) => row.action === "display_device_revoked").map(({row}) => row);
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].deviceId, first.deviceId);
+  assert.equal(audit[0].actorUid, "teacher");
+  assert.equal(audit[0].token, undefined);
+  await assert.rejects(current.access("teacher", revoke), {code: "failed-precondition"});
+  assert.equal((await current.pair(pin)).paired, true);
+});
+
+test("device management ignores expired and prior-rotation leases and denies mismatched records", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const first = await current.pair(pin);
+  const revoke = {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId};
+  const path = prefix + "class_tv_devices/" + first.deviceId;
+  current.rows[path] = {...current.rows[path], sectionId: "elsewhere"};
+  await assert.rejects(current.access("teacher", revoke), {code: "failed-precondition"});
+  assert.equal(current.rows[path].state, "active");
+  current.advanceBy(30 * 86400000);
+  assert.deepEqual((await current.access("teacher", {action: "display_device_list"})).devices, []);
+  const second = await current.pair(pin);
+  await rotate(current, 1);
+  assert.equal(await current.authorize(second), null);
+  assert.deepEqual((await current.access("teacher", {action: "display_device_list"})).devices, []);
+  await assert.rejects(current.access("teacher", {...revoke, deviceId: second.deviceId, expectedRevision: 2}),
+    {code: "failed-precondition"});
+});
+
+const canonicalFeedRows = () => {
+  const from = Date.UTC(2026, 11, 10);
+  const scopeId = createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId])).digest("hex");
+  const row = {...scope, programId: "prog-a", termId: "term-a", subjectId: "sub-a", status: "active"};
+  return {
+    [prefix + "sections/section-a"]: {...scope, name: "Session room", status: "active", adviserName: "NOT DISPLAYED"},
+    [prefix + "terms/term-a"]: {schoolId: scope.schoolId, yearId: scope.yearId, status: "active",
+      startDate: "2026-12-10", endDate: "2027-02-10"},
+    [prefix + "subjects/sub-a"]: {schoolId: scope.schoolId, name: "Programming", status: "active", staffUid: "hidden"},
+    [prefix + "course_offerings/sched-a"]: row,
+    [prefix + "class_schedules/sched-a"]: {...row, offeringId: "sched-a", meetings: [
+      {day: "thu", startTime: "09:00", endTime: "10:00", room: "not projected", teacher: "not projected"},
+      {day: "fri", startTime: "08:00", endTime: "09:00"}]},
+    [prefix + "class_tv_publications/approved"]: {...scope, scopeId, audience: "class-display", status: "published",
+      kind: "reminder", title: "Bring materials", body: "Paper", visibleFrom: from - 1, visibleUntil: from + 7000,
+      authorUid: "hidden", privateNote: "not projected"},
+    [prefix + "class_tv_publications/draft"]: {...scope, scopeId, audience: "class-display", status: "draft",
+      kind: "reminder", title: "Draft", visibleFrom: from - 1, visibleUntil: from + 9000},
+    [prefix + "class_tv_publications/other-section"]: {...scope, scopeId, sectionId: "wrong",
+      audience: "class-display", status: "published", kind: "reminder", title: "wrong",
+      visibleFrom: from - 1, visibleUntil: from + 9000}
+  };
+};
+
+test("TV feed returns today's official timetable and only approved same-scope publications", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const before = current.writes.length;
+  const now = Date.UTC(2026, 11, 10);
+  assert.deepEqual(await current.feed(device), {
+    label: "Session room", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
+    timeZone: "Asia/Manila", date: "2026-12-10", schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
+    items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
+  });
+  current.advanceBy(7000);
+  assert.deepEqual((await current.feed(device)).items, []);
+  assert.equal(current.writes.length, before);
+  assert.equal(current.reads().rosterReads, 0);
+});
+
+test("TV feed rejects revoked, expired, foreign and tampered credentials before reading display content", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  const {pin} = await rotate(current);
+  const first = await current.pair(pin);
+  const second = await current.pair(pin);
+  assert.equal(await current.feed(first, {sectionId: "different"}), null);
+  assert.equal(await current.feed(first, {token: first.token.slice(0, -1)}), null);
+  await current.access("teacher", {action: "display_device_revoke", expectedRevision: 1, deviceId: first.deviceId});
+  assert.equal(await current.feed(first), null);
+  current.advanceBy(30 * 86400000);
+  assert.equal(await current.feed(second), null);
+  assert.ok(!current.readPaths.some(path => path.includes("subjects/")));
+});
+
+test("TV distinguishes out-of-term schedules from invalid calendar or scope data", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const path = prefix + "terms/term-a";
+  const term = current.rows[path];
+  for (const change of [{startDate:"2026-12-11"},{status:"archived"}]) {
+    current.rows[path] = {...term,...change};
+    const feed = await current.feed(device);
+    assert.equal(feed.scheduleState,"ready");
+    assert.deepEqual(feed.schedule,[]);
+  }
+  for (const change of [{startDate:null},{startDate:"2026-02-30"},{endDate:"2027-13-01"},
+    {startDate:"2027-02-11"},{schoolId:"other"},{yearId:"other"}]) {
+    current.rows[path] = {...term,...change};
+    const feed = await current.feed(device);
+    assert.equal(feed.scheduleState,"unavailable",JSON.stringify(change));
+    assert.deepEqual(feed.schedule,[]);
+    assert.equal(feed.items.length,1);
+  }
+  delete current.rows[path];
+  assert.equal((await current.feed(device)).scheduleState,"unavailable");
+});
+
+test("the display validity ends at school midnight or device expiry, whichever is first", async () => {
+  const current = setup({overrides: canonicalFeedRows()});
+  current.advanceBy(15 * 60 * 60 * 1000 + 59 * 60 * 1000 + 50 * 1000);
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const beforeMidnight = await current.feed(device);
+  assert.equal(beforeMidnight.validUntil, beforeMidnight.serverNow + 10_000);
+  // Preserve the original short-lease boundary test for legacy records.
+  const row = current.rows[prefix + "class_tv_devices/" + device.deviceId];
+  delete row.leaseVersion; delete row.renewedAtMs;
+  row.expiresAtMs = row.createdAtMs + 8 * 60 * 60 * 1000;
+  current.advanceBy(8 * 60 * 60 * 1000 - 5000);
+  const beforeExpiry = await current.feed(device);
+  assert.equal(beforeExpiry.validUntil, row.expiresAtMs);
+});
+
+test("notice duration is anchored to server time and cannot bypass consent or override the window", async () => {
+  const current = setup();
+  await current.access("officer", contentDraft);
+  const input = {action: "content_publish", itemId: contentDraft.itemId, expectedRevision: 1,
+    screenSafe: true, durationMs: 86400000, now: 1};
+  await assert.rejects(current.access("officer", input), denied);
+  await assert.rejects(current.access("teacher", {...input, screenSafe: false}), {code: "invalid-argument"});
+  await assert.rejects(current.access("teacher", {...input, visibleUntil: Date.UTC(2027, 0, 1)}), {code: "invalid-argument"});
+  await assert.rejects(current.access("teacher", {...input, durationMs: 31 * 86400000}), {code: "invalid-argument"});
+  assert.equal((await current.access("teacher", input)).status, "published");
+  const published = current.writes.find(({row}) => row.status === "published").row;
+  assert.equal(published.visibleFrom, Date.UTC(2026, 11, 10));
+  assert.equal(published.visibleUntil, Date.UTC(2026, 11, 11));
+});
+
+test("officer discovery returns only current appointed sections in the selected pilot school", async () => {
+  const label = {...scope, status: "active", name: "Fixture classroom", privateLabel: "keep private"};
+  const current = setup({overrides: {[prefix + "sections/section-a"]: label}});
+  const action = {action: "officer_sections", sectionId: undefined, yearId: undefined, role: "officer"};
+  assert.deepEqual(await current.access("officer", action), {sections: [{...scope, name: label.name}]});
+  for (const uid of ["student", "admin", "teacher", "unassigned"]) {
+    assert.deepEqual(await current.access(uid, action), {sections: []});
+  }
+  assert.deepEqual(await current.access("officer", {...action, schoolId: "other"}), {sections: []});
+  await assert.rejects(current.access("officer", action, {email_verified: false}), {code: "unauthenticated"});
+  current.rows[officerPath] = {...grant, status: "ended"};
+  assert.deepEqual(await current.access("officer", action), {sections: []});
+  await assert.rejects(current.access("officer", {action: "content_list"}), denied);
+});
+
+test("admin oversight is scoped and does not inherit adviser draft, officer or PIN controls", async () => {
+  const current = setup({overrides: {
+    [prefix + "sections/section-a"]: {...scope, name: "Fixture classroom", status: "active"},
+    [prefix + "memberships/teacher"]: {schoolId: "fixture", status: "active", roles: ["school_admin","teacher"]}
+  }});
+  const {pin} = await rotate(current);
+  const device = await current.pair(pin);
+  const sections = {action: "admin_sections"};
+  const view = {action: "admin_display_view"};
+  assert.deepEqual(await current.access("admin", sections), {sections: [{...scope, name:"Fixture classroom"}]});
+  assert.deepEqual(await current.access("officer", sections), {sections: []});
+  assert.deepEqual(await current.access("admin", {...sections, schoolId: "other"}), {sections: []});
+  for (const uid of ["officer","teacher-other","platform-admin"]) await assert.rejects(current.access(uid, view), denied);
+  const settings = await current.access("teacher", view);
+  assert.deepEqual(settings, {enabled:true, revision:1, canRotate:false, canDisable:true, leaseCount:1});
+  await current.access("officer", contentDraft);
+  assert.equal((await current.access("teacher", {action:"content_list"})).items.length, 1);
+  assert.deepEqual(await current.access("teacher",{action:"admin_notices"}), {items: []});
+  await current.access("teacher", {...publish, visibleUntil:Date.UTC(2026, 11, 11)});
+  const notices = await current.access("teacher", {action:"admin_notices"});
+  assert.equal(notices.items.length, 1);
+  assert.equal(notices.items[0].status, "published");
+  assert.equal(notices.items[0].canWithdraw, false);
+  const disable = {action: "admin_display_disable", expectedRevision: 1};
+  await assert.rejects(current.access("officer", disable), denied);
+  await assert.rejects(current.access("admin", {...disable, expectedRevision: 0}), {code:"failed-precondition"});
+  assert.equal((await current.access("admin", disable)).enabled, false);
+  assert.equal(await current.authorize(device), null);
+  assert.equal(current.writes.at(-1).row.action, "display_disabled");
+  assert.equal(current.writes.at(-1).row.actorUid, "admin");
+});
+
+test("browser-supplied source is ignored and trusted sources have independent bounds", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const wrong = pin === "0000000000" ? "0000000001" : "0000000000";
+  for (let i = 0; i < 8; i++) assert.deepEqual(await current.pair(wrong, {source: String(i)}), {paired:false});
+  assert.deepEqual(await current.pair(pin, {source: "other"}), {paired:false});
+  assert.deepEqual(await current.pair(pin, {}, "raw IP is not a source key"), {paired:false});
+  assert.equal((await current.pair(pin, {}, "b".repeat(43))).paired, true);
+  current.advanceBy(15 * 60 * 1000);
+  assert.equal((await current.pair(pin)).paired, true);
+});
+
+test("display HTTP requires a trusted proxy and exact origin, and rejects unexpected credentials", async () => {
+  const {createClassTvHttpHandler} = require("../school-class-tv-http.js");
+  const origin = "https://tv.example.invalid", proof = Buffer.alloc(32, 2).toString("base64url");
+  const source = "a".repeat(43), calls = [];
+  const pair = async (data, from) => {calls.push({data, from});return {paired:true};};
+  const feed = async () => null;
+  const release = async () => ({released:true});
+  const http = createClassTvHttpHandler({pair, feed, release, configuredOrigin: () => origin, proxySecret: () => proof});
+  async function send({path="/api/class-tv/pair",url=path, method="POST", headers={}, data={...scope,pin:"0000000000"}} = {}) {
+    const req = {path,url,method,rawBody:Buffer.from(JSON.stringify(data)), get: name =>
+      ({origin,"content-type":"application/json", "x-adminerva-tv-proxy":proof, "x-adminerva-tv-source":source, ...headers})[name]};
+    const reply = {headers:{},set(name,value){this.headers[name]=value;return this;},status(code){this.code=code;return this;},
+      json(body){this.body=body;return this;}};
+    await http(req,reply);
+    assert.equal(reply.headers["Cache-Control"], "no-store");
+    return reply;
+  }
+  assert.equal((await send({headers:{"x-adminerva-tv-proxy":"b".repeat(43)}})).code,404);
+  assert.equal((await send({headers:{origin:"https://different.invalid"}})).code,404);
+  assert.equal((await send({headers:{"x-adminerva-tv-source":"client IP"}})).code,404);
+  assert.equal((await send({path:"/api/class-tv/admin"})).code,404);
+  assert.equal((await send({url:"/api/class-tv/pair?ignored=1"})).code,404);
+  assert.equal((await send({method:"GET"})).code,405);
+  assert.equal((await send({data:{...scope,pin:"0000000000",source}})).code,400);
+  assert.equal(calls.length,0);
+  assert.equal((await send()).code,200);
+  assert.deepEqual(calls,[{data:{...scope,pin:"0000000000"},from:source}]);
+  const credential = {...scope,deviceId:"a".repeat(22),token:"b".repeat(43)};
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential})).code,403);
+  assert.deepEqual((await send({path:"/api/class-tv/release",data:credential})).body,{released:true});
+});
+
+test("a paired display can release only its own slot and leave other devices running", async () => {
+  const current = setup();
+  const {pin} = await rotate(current);
+  const a = await current.pair(pin), b = await current.pair(pin), c = await current.pair(pin);
+  assert.deepEqual(await current.pair(pin), {paired:false});
+  const before = current.writes.length;
+  assert.equal(await current.release(a, {deviceId:b.deviceId}), null);
+  assert.equal(await current.release(a, {sectionId:"outside"}), null);
+  assert.equal(current.writes.length, before);
+  assert.deepEqual(await current.release(a),{released:true});
+  assert.equal(await current.authorize(a),null);
+  assert.ok(await current.authorize(b));
+  assert.ok(await current.authorize(c));
+  assert.equal(await current.release(a),null);
+  assert.equal((await current.pair(pin)).paired,true);
+  const audit = current.writes.find(({row})=>row.action==="display_device_released").row;
+  assert.equal(audit.deviceId,a.deviceId);
+  assert.equal(audit.token,undefined);
+  assert.equal(audit.actorUid,undefined);
+});
+
+
+test("TV transaction reads use one SDK batch and preserve snapshot ordering", async () => {
+  const refs=["school","year","section","profile"];
+  let calls=0;
+  const result=await readClassTvDocuments({
+    getAll:async(...actual)=>{calls++;assert.deepEqual(actual,refs);return actual.map(ref=>({data:()=>ref}));},
+    get:async()=>{throw Error("Unexpected independent transactional read");}
+  },refs);
+  assert.equal(calls,1);assert.deepEqual(result,refs);
+});
+
+
+test("canonical TV access needs no section allowlist and requires an actual adviser", async () => {
+  const second = {...scope, sectionId:"section-b"};
+  const secondKey=createHash("sha256").update(JSON.stringify([scope.yearId,second.sectionId,"teacher-other"])).digest("hex");
+  const current=setup({pilot:"canonical-advisories",overrides:{
+    [prefix+"sections/section-b"]:{...second,status:"active",name:"Another advisory"},
+    [prefix+"section_advisers/"+secondKey]:{...second,status:"active",teacherUid:"teacher-other",revision:1}
+  }});
+  await assert.rejects(current.access("teacher",{...second,action:"display_rotate_pin",expectedRevision:0}),denied);
+  await assert.rejects(current.access("admin",{...second,action:"display_rotate_pin",expectedRevision:0}),denied);
+  const {pin}=await current.access("teacher-other",{...second,action:"display_rotate_pin",expectedRevision:0});
+  const device=await current.pair(pin,second);
+  assert.equal(device.paired,true);
+  assert.equal(await current.feed(device),null,"Device is not valid for another section");
+  assert.deepEqual(await current.access("admin",{action:"admin_sections"}),{sections:[{...second,name:"Another advisory"}]});
+  await current.access("admin",{...second,action:"admin_display_disable",expectedRevision:1});
+  assert.deepEqual(await current.pair(pin,second),{paired:false});
+  assert.deepEqual(await current.access("admin",{action:"admin_sections"}),{sections:[]});
+  await assert.rejects(current.access("teacher-other",{...second,schoolId:"foreign",action:"display_rotate_pin",expectedRevision:0}),denied);
+});
+
+test("canonical discovery is membership and grant scoped; arbitrary locators never create quota records",async()=>{
+  const current=setup({pilot:"canonical-advisories",overrides:{
+    [prefix+"sections/section-a"]:{...scope,status:"active",name:"Advisory"}
+  }});
+  assert.deepEqual(await current.access("officer",{action:"officer_sections"}),{sections:[{...scope,name:"Advisory"}]});
+  assert.deepEqual(await current.access("student",{action:"officer_sections"}),{sections:[]});
+  assert.deepEqual(await current.access("officer",{action:"officer_sections",schoolId:"foreign"}),{sections:[]});
+  assert.deepEqual(await current.pair("1234567890",{schoolId:"foreign",sectionId:"random"}),{paired:false});
+  assert.deepEqual(await current.pair("1234567890"),{paired:false});
+  assert.equal(current.writes.length,0);
+  current.rows[officerPath]={...grant,status:"ended"};
+  assert.deepEqual(await current.access("officer",{action:"officer_sections"}),{sections:[]});
+});
+
+
+test("active TV renews after a long shutdown without increasing device capacity or writing on every feed",async()=>{
+ const current=setup({overrides:canonicalFeedRows(),pilot:"canonical-advisories"});
+ const {pin}=await rotate(current);
+ const device=await current.pair(pin);
+ const day=86400000;
+ current.advanceBy(day);
+ assert.equal((await current.feed(device)).leaseExpiresAtMs,device.expiresAtMs);
+ const before=current.writes.length;
+ current.advanceBy(23*day);
+ const feed=await current.feed(device);
+ assert.equal(feed.leaseExpiresAtMs,Date.UTC(2026,11,10)+54*day);
+ assert.equal(current.writes.length,before+3);
+ const pool=current.writes.filter(x=>x.path.includes("class_tv_device_pools")).at(-1).row;
+ assert.deepEqual(pool.leases,[{deviceId:device.deviceId,expiresAtMs:feed.leaseExpiresAtMs}]);
+ assert.equal((await current.feed(device)).leaseExpiresAtMs,feed.leaseExpiresAtMs);
+ assert.equal(current.writes.length,before+3);
+ await current.access("teacher",{action:"display_device_revoke",expectedRevision:1,deviceId:device.deviceId});
+ assert.equal(await current.feed(device),null);
+});
+
+test("renewal cannot restore expired, rotated or corrupt device leases",async()=>{
+ for(const kind of ["expired","rotated","pool","adviser"]){
+  const current=setup({overrides:canonicalFeedRows()});
+  const {pin}=await rotate(current);
+  const device=await current.pair(pin);
+  current.advanceBy((kind==="expired"?30:24)*86400000);
+  if(kind==="rotated") await rotate(current,1);
+  if(kind==="pool") current.writes.filter(x=>x.path.includes("class_tv_device_pools")).at(-1).row.leases=[];
+  if(kind==="adviser") current.rows[adviserPath]={...current.rows[adviserPath],status:"ended"};
+  const before=current.writes.length;
+  assert.equal(await current.feed(device),null,kind);
+  assert.equal(current.writes.length,before);
+ }
+});

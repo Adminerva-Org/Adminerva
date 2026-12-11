@@ -26,6 +26,30 @@
     <p id="adminOverviewStatus" role="status" aria-live="polite" class="text-sm text-slate-600 mt-2">Loading school operations…</p><p id="adminLastChecked" class="text-xs text-slate-500 mt-1"></p>
   </header>
 
+  <section id="adminClassTv" hidden class="av-panel p-4 sm:p-5 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 class="font-extrabold">Class TV oversight</h2>
+        <p class="text-sm text-slate-600">Review pilot displays and approved notices. Advisers control publishing and PINs.</p>
+      </div>
+      <button id="adminClassTvOpen" type="button" class="av-btn">Review classroom displays</button>
+    </div>
+    <dialog id="adminClassTvDialog" aria-labelledby="adminClassTvTitle" class="w-[min(94vw,680px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="adminClassTvTitle" class="font-extrabold">Class TV oversight</h2>
+        <div class="flex flex-wrap gap-2">
+          <button id="adminClassTvReload" type="button" class="av-btn">Refresh</button>
+          <button id="adminClassTvClose" type="button" class="av-btn">Close</button>
+        </div>
+      </div>
+      <label class="block text-sm font-bold">Pilot section
+        <select id="adminClassTvSection" class="mt-1 w-full min-h-[44px] rounded-lg border px-3 text-base"></select>
+      </label>
+      <p id="adminClassTvStatus" class="text-sm text-slate-700" role="status"></p>
+      <button id="adminClassTvDisable" type="button" class="av-btn" hidden>Turn off this section’s displays</button>
+      <section id="adminClassTvNotices" class="space-y-3 border-t pt-4" hidden></section>
+    </dialog>
+  </section>
+
   <section id="adminSourceFailures" hidden class="av-panel p-4 border-l-4 border-l-amber-500" aria-labelledby="adminSourceFailureHeading"><h2 id="adminSourceFailureHeading" class="font-extrabold">Checks needing attention</h2><ul id="adminSourceFailureList" class="mt-2 space-y-2 text-sm text-slate-700"></ul><button id="adminRetryUnavailable" type="button" hidden class="av-btn mt-3">Retry unavailable checks</button></section>
   <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 avx-operations-summary" aria-label="School operations summary">
     <article class="av-panel p-4">
@@ -224,7 +248,7 @@
 <script defer src="js/core/adminerva-nav.js?v=ee059a7d4ed2"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=ee059a7d4ed2"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261204-trusted-checks1"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261211-class-tv1"></script>
 
 
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=ee059a7d4ed2"></script>

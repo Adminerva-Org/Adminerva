@@ -24,6 +24,26 @@
     <div id="classroomSchoolSwitcher" hidden class="mt-4 max-w-sm"></div>
   </header>
 
+  <section id="classTvOfficer" hidden class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 class="text-lg font-extrabold">Class TV officer</h2>
+        <p class="text-sm text-slate-600">Draft classroom notices for your adviser to review.</p>
+      </div>
+      <button id="classTvOfficerOpen" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Manage notice drafts</button>
+    </div>
+    <dialog id="classTvOfficerDialog" aria-labelledby="classTvOfficerTitle" class="w-[min(94vw,680px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="classTvOfficerTitle" class="font-extrabold">Class TV notice drafts</h2>
+        <button id="classTvOfficerClose" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Close</button>
+      </div>
+      <p class="text-sm text-slate-600">Saving a draft does not put it on the TV. Only your adviser can approve it.</p>
+      <label class="block text-sm font-bold">Advisory section
+        <select id="classTvOfficerSection" class="mt-1 w-full min-h-[44px] rounded-lg border px-3 text-base"></select>
+      </label>
+      <section id="classTvOfficerNotices" class="space-y-3 border-t pt-4" hidden></section>
+    </dialog>
+  </section>
+
   <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm" aria-labelledby="subjectsHeading">
     <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
       <div>
@@ -41,5 +61,5 @@
 <script src="js/core/adminerva-loader.js?v=ee059a7d4ed2"></script>
 <script src="js/core/adminerva-nav.js?v=ee059a7d4ed2"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=ee059a7d4ed2"></script>
-<script type="module" src="js/student/classroom.mjs?v=210b1583efa9"></script>
+<script type="module" src="js/student/classroom.mjs?v=20261211-class-tv1"></script>
 </body></html>

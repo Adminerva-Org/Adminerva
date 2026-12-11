@@ -274,7 +274,7 @@ export function buildNavigationIA(ctx){
       ...(scope.hasAdvisory===true?[ws("advisory","Advisory / Homeroom","teacher-advisory.html","Official advisory section, attendance and classroom display",[
         group("Overview",[live("advisory-overview","Advisory Overview","teacher-advisory.html","Official advisory section roster and subject-teacher coverage, separate from instructional class authority.")]),
         group("Attendance",[live("advisory-attendance","Attendance","teacher-advisory.html#attendance","School-authoritative daily advisory attendance, revisioned and independent from Classroom activity.")]),
-        group("Class TV",[future("advisory-tv","Class TV","Planned Adminerva TV management for authorized advisers and appointed officers; no display or access grants yet.")])
+        group("Class TV",[live("advisory-tv","Class TV","teacher-advisory.html#class-tv","Open classroom display management. Controls require separate server-verified Class TV access.")])
       ])]:[]),
       ws("preparation","Teaching Resources","lesson-planner.html","Reusable teaching plans, learning materials and assessment design before deployment to a class",[
         group("Plan & Prepare",[
