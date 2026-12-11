@@ -1,5 +1,5 @@
 import {createServer} from "node:http";
-import {createHmac} from "node:crypto";
+import {createHash, createHmac} from "node:crypto";
 import {isIP} from "node:net";
 import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
@@ -45,7 +45,8 @@ export function gatewayConfig(env) {
   if (env.ADMINERVA_TV_GATEWAY_ENABLED !== "true" || !origin || !upstream || !proxy || !sourceKey || !sessionKey ||
       origin.origin === upstream.origin || !/^[a-z0-9-]+\.run\.app$/.test(upstream.hostname) ||
       upstream.port || proxy.equals(sourceKey) || sessionKey.equals(proxy) || sessionKey.equals(sourceKey)) return null;
-  return {origin:origin.origin, host:origin.host, upstream:upstream.origin, proxyToken:env.ADMINERVA_CLASS_TV_PROXY_TOKEN, sourceKey, sessionKey};
+  return {origin:origin.origin, host:origin.host, upstream:upstream.origin, proxyToken:env.ADMINERVA_CLASS_TV_PROXY_TOKEN, sourceKey, sessionKey,
+    criticalUpdate:env.ADMINERVA_TV_CRITICAL_UPDATE === "true"};
 }
 
 export function getIdToken(audience, request = fetch, now = Date.now) {
@@ -106,6 +107,21 @@ export function createGateway({
   config, assetsRoot = new URL("../", import.meta.url), requestUpstream = fetch, now = Date.now,
   invokeToken = config ? getIdToken(config.upstream) : async () => {throw new Error("Disabled");}
 }) {
+  // Each immutable gateway revision fingerprints its actual packaged shell.
+  // No student data, secrets or deployment environment values enter the digest.
+  let release;
+  function releaseId() {
+    if (!release) release = (async () => {
+      const hash = createHash("sha256");
+      for (const [route,[name]] of ASSETS) {
+        hash.update(route + "\0");
+        hash.update(await readFile(new URL(name,assetsRoot)));
+        hash.update("\0");
+      }
+      return hash.digest("hex");
+    })().catch(error => { release = undefined; throw error; });
+    return release;
+  }
   return async (request, response) => {
     const path = request.url;
     // Production perimeter must disable the default gateway URL and replace
@@ -116,9 +132,13 @@ export function createGateway({
     if (asset && ["GET","HEAD"].includes(request.method)) {
       try {
         const [name,type] = asset;
-        const bytes = await readFile(new URL(name,assetsRoot));
+        let bytes = await readFile(new URL(name,assetsRoot));
+        const version = await releaseId();
+        if (path === "/") bytes = Buffer.from(bytes.toString("utf8").replace("</head>",
+          '<meta name="adminerva-tv-release" content="' + version + '">\n</head>'));
         return respond(response,200,type,request.method === "HEAD" ? undefined : bytes,
-          {"X-Adminerva-TV-Origin":config.origin,"Content-Length":String(bytes.length)});
+          {"X-Adminerva-TV-Origin":config.origin,"X-Adminerva-TV-Release":version,
+            "X-Adminerva-TV-Critical":config.criticalUpdate ? "true" : "false","Content-Length":String(bytes.length)});
       } catch {return failure(response,503);}
     }
     if (!API.has(path)) return failure(response,404);
