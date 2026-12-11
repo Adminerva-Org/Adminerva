@@ -8,6 +8,7 @@ let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
 let schoolTimeAnchor = null, scheduleRows = [];
 let ready = false;
+let announcements = [], announcementSignature = "", announcementSince = 0, announcementPaused = false, announcementIndex = 0;
 const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
 
@@ -26,12 +27,21 @@ function awaitingRelease() {
   catch { return true; } // Without persistence, do not automatically resume on startup.
 }
 
-function clearBoard() {
+function clearBoard(preserveRotation = false) {
   clearTimeout(expiryTimer);
   expiresAt = null;
   timeZone = "";
   schoolTimeAnchor = null;
   scheduleRows = [];
+  announcements = [];
+  byId("announcement-text").textContent = "";
+  byId("announcement-strip").hidden = true;
+  if (!preserveRotation) {
+    announcementSignature = ""; announcementIndex = 0; announcementSince = 0;
+    announcementPaused = false;
+    byId("announcement-pause").textContent = "Pause rotation";
+    byId("announcement-pause").setAttribute("aria-pressed", "false");
+  }
   byId("schedule-countdown").textContent = "";
   board.hidden = true;
   byId("display-title").textContent = "Classroom display";
@@ -75,7 +85,7 @@ function listRow(list, label, title, body, marker = null) {
 }
 
 function show(feed) {
-  clearBoard();
+  clearBoard(true);
   byId("display-title").textContent = feed.label;
   byId("school-date").textContent = feed.date;
   timeZone = feed.timeZone;
@@ -87,6 +97,13 @@ function show(feed) {
   }
   for (const item of feed.items) listRow(items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
     item.title, item.body);
+  announcements = feed.items.filter(item => item.kind === "announcement");
+  const signature = JSON.stringify(announcements);
+  if (signature !== announcementSignature) {
+    announcementSignature = signature;
+    announcementIndex = 0;
+    announcementSince = performance.now();
+  }
   byId("schedule-empty").textContent = feed.schedule.length ? "" :
     feed.scheduleState === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
   byId("items-empty").textContent = feed.items.length ? "" :
@@ -271,8 +288,33 @@ window.addEventListener("online", () => {
 });
 window.addEventListener("pagehide", () => reset("This classroom display is disconnected."));
 
+function renderAnnouncement() {
+  const strip = byId("announcement-strip"), pause = byId("announcement-pause");
+  if (board.hidden || !announcements.length) {
+    strip.hidden = true;
+    byId("announcement-text").textContent = "";
+    return;
+  }
+  const now = performance.now();
+  if (!announcementPaused && now - announcementSince >= 12000) {
+    announcementIndex = (announcementIndex + 1) % announcements.length;
+    announcementSince = now;
+  }
+  const item = announcements[announcementIndex];
+  const text = item.title + (item.body ? " — " + item.body : "");
+  if (byId("announcement-text").textContent !== text) byId("announcement-text").textContent = text;
+  pause.hidden = announcements.length < 2;
+  strip.hidden = false;
+}
+byId("announcement-pause").addEventListener("click", () => {
+  announcementPaused = !announcementPaused;
+  announcementSince = performance.now();
+  byId("announcement-pause").setAttribute("aria-pressed", String(announcementPaused));
+  byId("announcement-pause").textContent = announcementPaused ? "Resume rotation" : "Pause rotation";
+});
 function clock() {
   expireIfNeeded();
+  renderAnnouncement();
   const time = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
   if (schoolTimeAnchor && !board.hidden) {
