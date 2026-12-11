@@ -33,15 +33,23 @@ function matchesId(value) {
   return typeof value === "string" && ID.test(value);
 }
 
+// One batched SDK read avoids concurrent streams on the same transaction.
+// The sequential adapter is used by the lightweight transaction fixtures.
+async function readClassTvDocuments(tx, refs) {
+  if (typeof tx.getAll === "function") return (await tx.getAll(...refs)).map(snapshot => snapshot.data());
+  const rows = [];
+  for (const ref of refs) rows.push((await tx.get(ref)).data());
+  return rows;
+}
+
 async function loadActiveClassTvScope({db, tx, scope, now}) {
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
-  const read = async path => (await tx.get(db.doc(path))).data();
-  const [school, year, section, profile] = await Promise.all([
-    read("platform_schools/" + schoolId),
-    read(prefix + "academic_years/" + yearId),
-    read(prefix + "sections/" + sectionId),
-    read(prefix + "configuration/profile")
+  const [school, year, section, profile] = await readClassTvDocuments(tx, [
+    db.doc("platform_schools/" + schoolId),
+    db.doc(prefix + "academic_years/" + yearId),
+    db.doc(prefix + "sections/" + sectionId),
+    db.doc(prefix + "configuration/profile")
   ]);
   const today = schoolDate(now, profile?.timezone || "Asia/Manila");
   if (!["active", "pilot"].includes(school?.state) ||
@@ -257,4 +265,4 @@ function createSchoolClassTvService({
   };
 }
 
-module.exports = {createSchoolClassTvService, canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser};
+module.exports = {readClassTvDocuments, createSchoolClassTvService, canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser};
