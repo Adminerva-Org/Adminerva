@@ -1,7 +1,7 @@
 "use strict";
 
 const {currentClassTvPublications} = require("./school-class-tv-content.js");
-const {authorizeClassTvDevice} = require("./school-class-tv-display.js");
+const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
 const {displayProjection, requestedTvScope, sameScope} = require("./school-class-tv-policy.js");
 
@@ -94,7 +94,7 @@ function createClassTvFeedService({
     const scopeId = canonicalKey(scope.yearId, scope.sectionId);
     return db.runTransaction(async tx => {
       const serverNow = now();
-      const lease = await authorizeClassTvDevice({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: serverNow});
+      const lease = await prepareClassTvRenewal({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: serverNow});
       if (!lease) return null;
       const [section, profile, publications] = await Promise.all([
         tx.get(db.doc(prefix + "sections/" + scope.sectionId)),
@@ -116,7 +116,9 @@ function createClassTvFeedService({
           publications.docs.map(doc => doc.data()).filter(row => row.scopeId === scopeId) : []
       });
       if (!projected) return null;
-      return {...projected, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
+      lease.apply();
+      // Private gateway metadata; never expose it in the browser feed.
+      return {...projected, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState};
     });
   };
