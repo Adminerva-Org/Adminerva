@@ -200,6 +200,7 @@ form.addEventListener("submit", async event => {
     const reply = await api("pair", input, controller);
     if (version !== requestVersion) return;
     if (reply?.paired !== true) {
+      byId("pin").value = "";
       status.textContent = "Could not pair this display. Check the access code or ask your adviser.";
       return;
     }
