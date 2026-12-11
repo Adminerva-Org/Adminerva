@@ -55,3 +55,19 @@ export function shouldApplyDisplayUpdate({critical, manual, busy, offline, visib
   if (attempted) return false;
   return critical || (!deferred && (idle || verifiedGap));
 }
+
+
+// A content-free, tab-scoped cooldown prevents repeated automatic reloads
+// during a rolling release or when a refresh cannot reach the new revision.
+export function displayReloadGuard(storage, now = Date.now()) {
+  try {
+    const last = Number(storage.getItem("adminerva-tv:last-update-at") || 0);
+    return {attempted:last > 0 && (now < last || now - last < 300000),
+      record:() => {try {storage.setItem("adminerva-tv:last-update-at", String(now)); return true;} catch {return false;}}};
+  } catch {return {attempted:true, record:() => false};}
+}
+
+export function currentReloadGuard() {
+  try {return displayReloadGuard(window.sessionStorage);}
+  catch {return {attempted:true, record:() => false};}
+}
