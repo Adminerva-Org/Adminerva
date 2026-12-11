@@ -340,6 +340,7 @@ async function checkForUpdate() {
 }
 function maybeApplyUpdate(manual = false) {
   if (!availableUpdate || reloading) return;
+  expireIfNeeded();
   const schoolTime = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : null;
   const countdown = schoolTime === null ? null : scheduleCountdown(scheduleRows,schoolTime,timeZone);
@@ -347,12 +348,12 @@ function maybeApplyUpdate(manual = false) {
     !scheduleMarkers(scheduleRows,schoolTime,timeZone).includes("Now") &&
     (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
   const guard = currentReloadGuard();
-  const busy = !!pending || releasePending || (!form.hidden &&
-    (!!byId("locator").value || !!byId("pin").value));
+  const busy = !!pending || releasePending;
+  const idle = !connected && !form.hidden && !byId("locator").value && !byId("pin").value;
   byId("tv-update-now").disabled = busy;
   if (!shouldApplyDisplayUpdate({critical:availableUpdate.critical,manual,busy,
     offline:navigator.onLine === false,visible:!document.hidden,
-    idle:!connected && !form.hidden,verifiedGap,deferred:Date.now() < deferredUntil,
+    idle,verifiedGap,deferred:Date.now() < deferredUntil,
     attempted:guard.attempted})) return;
   if (!manual && !guard.record()) return;
   if (manual) guard.record();
