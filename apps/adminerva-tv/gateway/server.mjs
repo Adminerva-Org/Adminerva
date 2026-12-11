@@ -176,6 +176,7 @@ export function createGateway({
     const pairing=path==="/api/class-tv/pair";
     const releasing=path==="/api/class-tv/release";
     const cleared={"Set-Cookie":clearDeviceCookie};
+    let stage="request";
     try {
       let body = await readBounded(request,LIMIT);
       if (body.length !== Number(size)) return failure(response,400);
@@ -184,8 +185,9 @@ export function createGateway({
       if (pairing) {
         if (current) return failure(response,409);
         try {
-          const {schoolId,sectionId,yearId}=JSON.parse(body.toString("utf8"));
-          pairingScope={schoolId,sectionId,yearId};
+          const input=JSON.parse(body.toString("utf8"));
+          if(input && Object.keys(input).length===1 && typeof input.code==="string" && /^[0-9]{12}$/.test(input.code)) pairingScope=null;
+          else {const {schoolId,sectionId,yearId}=input; pairingScope={schoolId,sectionId,yearId};}
         } catch {return failure(response,400);}
       } else {
         if (body.toString("utf8")!=="{}") return failure(response,400);
@@ -194,21 +196,28 @@ export function createGateway({
         body=Buffer.from(JSON.stringify(credential));
       }
       if (direct && pairing && !admitPair()) return failure(response,429,{"Retry-After":"60"});
+      stage="identity";
+      const identityToken=await invokeToken();
+      stage="upstream";
       const upstream = await requestUpstream(config.upstream + path,{
         method:"POST",body,redirect:"error",signal:AbortSignal.timeout(7000),
-        headers:{"Authorization":"Bearer " + await invokeToken(),"Content-Type":"application/json",
+        headers:{"Authorization":"Bearer " + identityToken,"Content-Type":"application/json",
           "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity}
       });
       const extra=!pairing&&upstream.status===403?cleared:{};
       if (![200,400,403,404,503].includes(upstream.status) || !upstream.body ||
-          !upstream.headers.get("content-type")?.startsWith("application/json")) return failure(response,503,extra);
+          !upstream.headers.get("content-type")?.startsWith("application/json")) {
+        console.warn("class-tv upstream transport failure",{operation:path.split("/").at(-1),status:upstream.status});
+        return failure(response,503,extra);
+      }
       if (upstream.status !== 200) return failure(response,upstream.status,extra);
+      stage="response";
       const result=await readBounded(upstream.body,MAX_RESPONSE_BYTES);
       if (pairing) {
         const data=JSON.parse(result.toString("utf8"));
         if (data?.paired===false) return respond(response,200,"application/json; charset=utf-8",'{"paired":false}');
         const cookie=data?.paired===true?issueDeviceCookie({...data,...pairingScope},config,now()):null;
-        if (!cookie) return failure(response,503);
+        if (!cookie) {console.warn("class-tv invalid pairing credential");return failure(response,503);}
         return respond(response,200,"application/json; charset=utf-8",'{"paired":true}',{"Set-Cookie":cookie});
       }
       if (releasing) {
@@ -231,6 +240,7 @@ export function createGateway({
       }
       return respond(response,200,"application/json; charset=utf-8",JSON.stringify(display),extra);
     } catch {
+      console.warn("class-tv gateway failure",{stage,operation:path.split("/").at(-1)});
       return failure(response,503);
     }
   };
