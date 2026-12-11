@@ -6,7 +6,7 @@ import {verifyDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyD
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -50,6 +50,7 @@ test("dedicated app shell is independent of personal auth and does not store cla
   const html = await readFile(new URL("../apps/adminerva-tv/index.html", import.meta.url), "utf8");
   const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
   assert.match(html, /id="pin" type="password" inputmode="numeric"/);
+  assert.doesNotMatch(html,/id="locator"/);
   assert.doesNotMatch(html, /firebase|service-worker|adminerva-nav/i);
   assert.match(script, /credentials: "same-origin", redirect: "error", cache: "no-store"/);
   assert.doesNotMatch(script, /innerHTML|sessionStorage/);
@@ -356,4 +357,40 @@ test("direct Cloud Run serves the exact dedicated shell without a load balancer 
   assert.equal(result.headers["x-adminerva-tv-origin"],config.origin);
   assert.equal(result.headers["cache-control"],"no-store");
  } finally {await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("one classroom code preserves leading zeros and accepts formatted digits",()=>{
+  assert.deepEqual(accessCodeInput("0012-3456-7890"),{code:"001234567890"});
+  assert.deepEqual(accessCodeInput("001234567890"),{code:"001234567890"});
+  for(const value of ["1234567890","0012-3456-789","0012/3456/7890",123456789012])assert.equal(accessCodeInput(value),null);
+});
+
+test("gateway uses only the private upstream resolved scope for code-only pairing",async()=>{
+ const config=gatewayConfig(gatewayEnv);
+ const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
+ const forwarded=[];
+ const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async(url,options)=>{
+   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture}:feed);
+  }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(path,value,cookie)=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(value);
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",
+   headers:{Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
+    "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})}},res=>{
+   let data="";res.on("data",chunk=>data+=chunk);res.on("end",()=>resolve({status:res.statusCode,data,headers:res.headers}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+   const paired=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(paired.status,200);
+   assert.deepEqual(JSON.parse(paired.data),{paired:true});
+   const cookie=paired.headers["set-cookie"][0].split(";")[0];
+   assert.deepEqual(readDeviceCookie(cookie,config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+   assert.equal((await send("/api/class-tv/feed",{},cookie)).status,200);
+   assert.deepEqual(forwarded[0],{code:"001234567890"});
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });

@@ -1,5 +1,5 @@
 import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {pairingInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), status = byId("status");
@@ -140,6 +140,8 @@ async function api(action, data, controller) {
       signal: controller.signal
     });
     if ([401, 403].includes(response.status)) return null;
+    if(response.status===429)throw new Error("pair-rate-limit");
+    if(response.status===409)throw new Error("already-paired");
     if (!response.ok || !response.headers.get("content-type")?.startsWith("application/json")) {
       throw new Error("Display service unavailable");
     }
@@ -160,7 +162,7 @@ async function refresh() {
   try {
     const result = await api("feed", {}, controller);
     if (version !== requestVersion || document.hidden || navigator.onLine === false) return;
-    if (result === null) return reset("Enter your classroom’s locator and current TV PIN.");
+    if (result === null) return reset("Enter your classroom access code.");
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
       clearBoard();
@@ -184,32 +186,34 @@ async function refresh() {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (!ready || pending || connected || releasePending) return;
-  const input = pairingInput(byId("locator").value, byId("pin").value);
+  const input = accessCodeInput(byId("pin").value);
   if (!input) {
-    status.textContent = "Enter the class locator and your 10-digit TV PIN.";
+    status.textContent = "Enter the 12-digit classroom access code.";
     return;
   }
   const version = requestVersion;
   const controller = new AbortController();
   pending = controller;
   start.disabled = true;
-  byId("pin").value = "";
   status.textContent = "Connecting to your classroom…";
   try {
     const reply = await api("pair", input, controller);
     if (version !== requestVersion) return;
     if (reply?.paired !== true) {
-      status.textContent = "Could not pair this display. Check the locator and PIN, or ask your adviser.";
+      byId("pin").value = "";
+      status.textContent = "Could not pair this display. Check the access code or ask your adviser.";
       return;
     }
+    byId("pin").value = "";
     connected = true;  // The gateway holds a protected display-only cookie.
     form.hidden = true;
     disconnect.textContent = "Disconnect this screen";
     disconnect.hidden = false;
     status.textContent = "Loading classroom timetable and notices…";
     disconnect.focus();
-  } catch {
-    if (version === requestVersion) status.textContent = "The display service is unavailable. Try again shortly.";
+  } catch (error) {
+    if(version===requestVersion && error.message==="already-paired"){connected=true;form.hidden=true;disconnect.hidden=false;}
+    else if (version === requestVersion) status.textContent = error.message==="pair-rate-limit" ? "Too many pairing attempts. Try again shortly." : "The display service could not connect to the backend. Your access code has not changed.";
   } finally {
     if (version === requestVersion) {
       pending = null;
@@ -233,7 +237,7 @@ async function finishDisconnect() {
     if (result !== null && result?.released !== true) throw new Error("Disconnect not confirmed");
     rememberRelease(false);
     reset("Disconnected from this classroom.");
-    if (!document.hidden) byId("locator").focus();
+    if (!document.hidden) byId("pin").focus();
   } catch {
     if (version !== requestVersion) return;
     status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your adviser to revoke this device.";
@@ -349,7 +353,7 @@ function maybeApplyUpdate(manual = false) {
     (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
   const guard = currentReloadGuard();
   const busy = !!pending || releasePending;
-  const idle = !connected && !form.hidden && !byId("locator").value && !byId("pin").value;
+  const idle = !connected && !form.hidden && !byId("pin").value;
   byId("tv-update-now").disabled = busy;
   if (!shouldApplyDisplayUpdate({critical:availableUpdate.critical,manual,busy,
     offline:navigator.onLine === false,visible:!document.hidden,

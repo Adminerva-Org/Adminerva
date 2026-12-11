@@ -60,5 +60,9 @@ request 400 "Feed rejects foreign origin" /api/class-tv/feed \
   -H 'Origin: https://invalid.example' -H 'Content-Type: application/json' --data '{}'
 request 403 "Feed rejects unpaired device" /api/class-tv/feed \
   -H "Origin: $origin" -H 'Content-Type: application/json' --data '{}'
+# Same-origin malformed pairing reaches the private backend and must return 400.
+# Unlike a feed without a cookie, this proves the gateway can invoke upstream.
+request 400 "Private backend invocation and validation" /api/class-tv/pair \
+  -H "Origin: $origin" -H 'Content-Type: application/json' --data '{}'
 request 404 "Gateway rejects unknown route" /tv-smoke-unknown
 echo "Public smoke checks passed. Paired access, IAM, private upstream denial, selected transport and rate limits and actual classroom acceptance remain separate gates."

@@ -3,6 +3,7 @@
 const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
+const {codeKey,codeRef}=require("./school-class-tv-access-code.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
 const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
 
@@ -62,26 +63,45 @@ function createClassTvPairingService({
   return async (input, trustedSource) => {
     if (typeof trustedSource !== "string" || !SOURCE_KEY.test(trustedSource)) return unavailable();
     const mode = configuredPilot();
-    const scope = requestedTvScope(input, mode);
-    if (!scope || typeof input.pin !== "string" || !/^[0-9]{10}$/.test(input.pin)) return unavailable();
+    const codeOnly=typeof input?.code==="string" && /^[0-9]{12}$/.test(input.code) && Object.keys(input).length===1;
+    const legacyScope = requestedTvScope(input, mode);
+    if (!codeOnly && (!legacyScope || typeof input.pin !== "string" || !/^[0-9]{10}$/.test(input.pin))) return unavailable();
+    if(codeOnly && mode!==CANONICAL_SCOPE_MODE)return unavailable();
     const secret = pairingSecret();
     if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret) ||
         Buffer.from(secret, "base64url").toString("base64url") !== secret) return unavailable();
-    const prefix = "schools/" + scope.schoolId + "/";
-    const scopeId = canonicalKey(scope.yearId, scope.sectionId);
-    const quotaRef = db.doc(prefix + "class_tv_pair_attempts/" + scopeId);
-    const poolRef = devicePoolRef(db, scope, scopeId);
     return db.runTransaction(async tx => {
       const time = now();
+      let scope=legacyScope, lookup=null, index=null, globalBudget=null, globalRef=null;
+      if(codeOnly){
+        lookup=codeKey(secret,input.code);
+        if(!lookup)return unavailable();
+        // Bound even misses; a fixed server-only counter cannot be bypassed by
+        // random codes or spoofed network headers. No per-guess document creation.
+        globalRef=db.doc("system_private/class_tv_code_budget");
+        globalBudget=consumePairAttempt((await tx.get(globalRef)).data(),time,100);
+        if(!globalBudget)return unavailable();
+        index=(await tx.get(codeRef(db,lookup))).data();
+        scope=requestedTvScope(index,mode);
+      }
+      function finish(result){
+        if(globalBudget)tx.set(globalRef,globalBudget);
+        return result;
+      }
+      if(!scope)return finish(unavailable());
+      const prefix = "schools/" + scope.schoolId + "/";
+      const scopeId = canonicalKey(scope.yearId, scope.sectionId);
+      const quotaRef = db.doc(prefix + "class_tv_pair_attempts/" + scopeId);
+      const poolRef = devicePoolRef(db, scope, scopeId);
       const previous = (await tx.get(quotaRef)).data();
-      if (previous && (!sameScope(previous, scope) || previous.scopeId !== scopeId)) return unavailable();
+      if (previous && (!sameScope(previous, scope) || previous.scopeId !== scopeId)) return finish(unavailable());
       const budget = pairingBudget(previous, time, trustedSource);
-      if (!budget) return unavailable();
+      if (!budget) return finish(unavailable());
       const config = await currentDisplayConfig({db, tx, scope, scopeId, now: time});
       // Public requests for arbitrary or disabled scopes must not create quota records.
-      if (mode === CANONICAL_SCOPE_MODE && !config) return unavailable();
+      if (mode === CANONICAL_SCOPE_MODE && !config) return finish(unavailable());
       let device, leases;
-      if (pinAccepted({scope, config, secret, pin: input.pin})) {
+      if (codeOnly ? config?.accessCodeKey===lookup && config.pinEpoch===index?.pinEpoch : pinAccepted({scope, config, secret, pin: input.pin})) {
         const pool = (await tx.get(poolRef)).data();
         leases = activeLeases(pool, scope, scopeId, config.pinEpoch, time);
         if (leases && leases.length < MAX_ACTIVE_DEVICES) device = issueDevice({scope, config, secret, now: time});
@@ -89,14 +109,14 @@ function createClassTvPairingService({
 
       // Unsuccessful attempts must commit the quota instead of throwing in the transaction.
       tx.set(quotaRef, {...scope, scopeId, ...budget});
-      if (!device) return unavailable();
+      if (!device) return finish(unavailable());
       const {deviceId, expiresAtMs} = device.credential;
       tx.set(poolRef, {...scope, scopeId, pinEpoch: config.pinEpoch, leases: [...leases, {deviceId, expiresAtMs}]});
       tx.create(deviceRef(db, scope, deviceId), {...device.record, scopeId});
       tx.create(db.collection(prefix + "class_tv_audit").doc(), {
         ...scope, action: "display_device_paired", deviceId, pinEpoch: config.pinEpoch, createdAtMs: time
       });
-      return {paired: true, ...device.credential};
+      return finish({paired: true, ...device.credential, ...(codeOnly?scope:{})});
     });
   };
 }

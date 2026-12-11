@@ -12,9 +12,9 @@ const advisoryHarness = [
   'import {createAdvisoryClassTv} from "/teacher/advisory-class-tv.mjs";',
   'const scope = {schoolId:"fixture-school",sectionId:"fixture-section",yearId:"fixture-year"};',
   'const el = id => document.getElementById(id);',
-  'let allowed = true;',
-  'const panel = createAdvisoryClassTv({host:el("host"),launch:el("launch"),dialog:el("dialog"),status:el("status"),body:el("body"),pinOutput:el("pin"),noticeHost:el("notice"),availability:el("availability"),call:async (_scope,action) => { if (action === "access" && !allowed) throw Error("Unavailable"); return ({',
-  ' access:{...scope,permissions:{adviser:true}},display_settings:{revision:0,enabled:false,canRotate:true},display_device_list:{devices:[]},officer_list:{candidates:[],appointments:[]},content_list:{items:[]},display_rotate_pin:{pin:"0012345678"}',
+  'let allowed = true, enabled = false, revision = 0;',
+  'const panel = createAdvisoryClassTv({host:el("host"),launch:el("launch"),dialog:el("dialog"),status:el("status"),body:el("body"),pinOutput:el("pin"),noticeHost:el("notice"),availability:el("availability"),call:async (_scope,action) => { if (action === "access" && !allowed) throw Error("Unavailable"); if(action==="display_rotate_code"){enabled=true;revision++;return {code:"001234567890"};} return ({',
+  ' access:{...scope,permissions:{adviser:true}},display_settings:{revision,enabled,configuredByCurrentAdviser:enabled,canRotate:true,canDisable:enabled,hasAccessCode:enabled},display_device_list:{devices:[]},officer_list:{candidates:[],appointments:[]},content_list:{items:[]},display_access_code:{code:"001234567890"}',
   '})[action]; }});',
   'window.fixtureAdvisoryAccess = value => { allowed=value; panel.setScope(scope); };',
   'panel.setScope(scope); el("close").onclick = () => el("dialog").close();'
@@ -153,24 +153,25 @@ try {
   assert.equal(await page.locator("#host").isHidden(),true);
   await page.evaluate(() => window.fixtureAdvisoryAccess(true));
   await page.getByRole("button",{name:"Manage Class TV"}).click();
-  const locator = page.getByLabel("Class locator",{exact:true});
-  const exactLocator = "fixture-school/fixture-section/fixture-year";
-  await locator.waitFor();
-  assert.equal(await locator.inputValue(),exactLocator);
-  assert.equal(await locator.evaluate(x=>x.readOnly),true);
-  await page.getByRole("button",{name:"Generate TV PIN"}).click();
-  await page.getByText("0012345678",{exact:true}).waitFor();
-  await page.getByRole("button",{name:"Copy class locator"}).click();
-  await page.getByText("Class locator copied.",{exact:true}).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.fixtureClipboard),[exactLocator],"Only the locator is copied, not the PIN");
-  await page.evaluate(() => {window.fixtureDenyClipboard=true;});
-  await page.getByRole("button",{name:"Copy class locator"}).click();
-  await page.getByText("Class locator selected.",{exact:false}).waitFor();
-  assert.deepEqual(await locator.evaluate(x => [document.activeElement===x,x.selectionStart,x.selectionEnd]),
-    [true,0,exactLocator.length]);
+  await page.getByRole("button",{name:"Enable classroom TV"}).click();
+  await page.getByText("0012-3456-7890",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Class locator").count(),0);
+  await page.getByRole("button",{name:"Copy access code"}).click();
+  await page.getByText("Access code copied.",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.fixtureClipboard),["001234567890"]);
+  await page.getByRole("button",{name:"Show / hide access code"}).click();
+  assert.equal(await page.locator("#pin").isHidden(),true);
   await page.getByRole("button",{name:"Close fixture"}).click();
   await page.waitForFunction(() => document.querySelector("#pin").textContent === "");
-  console.log("Class TV management browser fixture passed: role workflow, changed-draft recovery, and adviser locator");
+  await page.getByRole("button",{name:"Manage Class TV"}).click();
+  await page.getByRole("button",{name:"Show / hide access code"}).click();
+  await page.getByText("0012-3456-7890",{exact:true}).waitFor();
+  await page.evaluate(() => {window.fixtureDenyClipboard=true;});
+  await page.getByRole("button",{name:"Copy access code"}).click();
+  await page.getByText("Access code shown. Copy the digits manually.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close fixture"}).click();
+  await page.waitForFunction(() => document.querySelector("#pin").textContent === "");
+  console.log("Class TV management browser fixture passed: role workflow, changed-draft recovery and persistent access code");
 } finally {
   await browser?.close();
   if (server.listening) await new Promise(done => server.close(done));

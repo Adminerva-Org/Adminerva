@@ -4,6 +4,7 @@ const {TenantAccessError} = require("./tenant-access.js");
 const {sameScope} = require("./school-class-tv-policy.js");
 const {activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const {preparePin} = require("./school-class-tv-pairing.js");
+const {allocateCode,recoverCode,codeRef}=require("./school-class-tv-access-code.js");
 
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
 
@@ -16,6 +17,7 @@ function displayConfigSummary(config, context, uid) {
     enabled: config?.enabled === true,
     revision: config?.revision ?? 0,
     canRotate: context.permissions.adviser,
+    ...(config?.accessCodeKey ? {hasAccessCode:true} : {}),
     canDisable: context.permissions.adviser || context.permissions.schoolAdmin,
     ...(context.permissions.adviser ? {
       configuredByCurrentAdviser: Boolean(config && config.adviserUid === uid &&
@@ -66,9 +68,10 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
 
 async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, context, secret}) {
   const {adviser, schoolAdmin} = context.permissions;
-  const rotate = input.action === "display_rotate_pin";
+  const codeAction = input.action === "display_access_code" || input.action === "display_rotate_code";
+  const rotate = input.action === "display_rotate_pin" || input.action === "display_rotate_code";
   const disable = input.action === "display_disable";
-  if (!(adviser || schoolAdmin) || (rotate && !adviser)) {
+  if (!(adviser || schoolAdmin) || ((rotate || codeAction) && !adviser)) {
     deny("permission-denied", "This Class TV display action is not available to your role.");
   }
   const ref = displayConfigRef(db, scope, scopeId);
@@ -83,6 +86,25 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   if (input.action === "display_device_list" || input.action === "display_device_revoke") {
     return manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, context, config: existing});
   }
+  if (input.action === "display_access_code") {
+    if (!existing?.enabled || existing.adviserUid !== uid || existing.adviserRevision !== context.adviserRevision)
+      deny("failed-precondition","Enable your classroom display first.");
+    if(existing.accessCodeKey){
+      const code=recoverCode({scope,config:existing,secret});
+      if(!code)deny("failed-precondition","The existing access code cannot be recovered. Rotate it explicitly.");
+      return {code};
+    }
+    // Migrate in place: retain the legacy verifier, epoch, devices and revision history.
+    if(existing.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Display settings require review.");
+    const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret});
+    if(!allocated)deny("unavailable","Could not allocate classroom access code.");
+    tx.create(allocated.ref,{...scope,pinEpoch:existing.pinEpoch});
+    tx.set(ref,{...existing,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
+    tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
+      ...scope,action:"display_code_migrated",actorUid:uid,pinEpoch:existing.pinEpoch,createdAtMs:now
+    });
+    return {code:allocated.code};
+  }
   if (!rotate && !disable) return displayConfigSummary(existing, context, uid);
   const revision = existing?.revision ?? 0;
   if (input.expectedRevision !== revision || revision === Number.MAX_SAFE_INTEGER) {
@@ -90,13 +112,18 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   }
   if (disable && !existing?.enabled) return displayConfigSummary(existing, context, uid);
 
-  let next, pin;
+  let next, pin, allocated;
   if (rotate) {
     const prepared = preparePin({scope, secret, previousEpoch: existing?.pinEpoch ?? 0, now});
     if (!prepared) deny("failed-precondition", "Secure Class TV pairing is not configured.");
     pin = prepared.pin;
     next = {...prepared.record, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
       revision: revision + 1};
+    if(codeAction){
+      allocated=await allocateCode({db,tx,scope,epoch:next.pinEpoch,secret});
+      if(!allocated)deny("unavailable","Could not allocate classroom access code.");
+      Object.assign(next,allocated.fields);
+    }
   } else {
     // Enabling again requires a new rotation. Do not retain a disabled PIN verifier.
     next = {
@@ -105,13 +132,15 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
       revision: revision + 1, updatedAtMs: now
     };
   }
+  if(existing?.accessCodeKey && /^[A-Za-z0-9_-]{43}$/.test(existing.accessCodeKey)) tx.delete(codeRef(db,existing.accessCodeKey));
+  if(allocated)tx.create(allocated.ref,{...scope,pinEpoch:next.pinEpoch});
   tx.set(ref, next);
   tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
     ...scope, action: rotate ? "display_pin_rotated" : "display_disabled",
     actorUid: uid, previousRevision: revision, revision: next.revision, pinEpoch: next.pinEpoch, createdAtMs: now
   });
-  // The active adviser sees the PIN once, on successful rotation only.
-  return {...displayConfigSummary(next, context, uid), ...(rotate ? {pin} : {})};
+  // New access codes remain encrypted and retrievable by the current adviser.
+  return {...displayConfigSummary(next, context, uid), ...(allocated ? {code:allocated.code} : rotate ? {pin} : {})};
 }
 
 module.exports = {displayConfigRef, manageDisplayConfig};

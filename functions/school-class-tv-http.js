@@ -31,6 +31,7 @@ function payload(request, operation) {
   let input;
   try { input = JSON.parse(request.rawBody.toString("utf8")); }
   catch { return null; }
+  if(operation==="pair" && input && Object.getPrototypeOf(input)===Object.prototype && Object.keys(input).length===1 && typeof input.code==="string" && /^[0-9]{12}$/.test(input.code))return input;
   if (!input || Object.getPrototypeOf(input) !== Object.prototype ||
       !SCOPES.every(key => typeof input[key] === "string" && ID.test(input[key]))) return null;
   const keys = SCOPES.concat(operation === "pair" ? ["pin"] : ["deviceId", "token"]);
@@ -73,7 +74,10 @@ function createClassTvHttpHandler({pair, feed, release, configuredOrigin, proxyS
       const result = await (operation === "release" ? release(input) : feed(input));
       if (!result) return response.status(403).json({error: "Display unavailable"});
       return response.status(200).json(result);
-    } catch {
+    } catch (error) {
+      // Emit only a bounded error category; never log credential or body data.
+      const code=String(error?.code||"");
+      console.warn("class-tv upstream failure",{operation,code:/^[a-z0-9_-]{1,40}$/i.test(code)?code:"unknown"});
       // Do not log raw body, credential, IP, headers or exception payload.
       return response.status(503).json({error: "Display unavailable"});
     }

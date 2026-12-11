@@ -31,11 +31,9 @@
     <noscript><p>JavaScript is required to start Adminerva TV.</p></noscript>
     <form id="pair" method="post" autocomplete="off" hidden>
       <h2>Start this display</h2>
-      <p>Use the class locator and 10-digit TV PIN from your adviser. No school account is needed.</p>
-      <label for="locator">Class locator</label>
-      <input id="locator" required placeholder="school/section/year" maxlength="242" autocapitalize="none" spellcheck="false">
-      <label for="pin">TV PIN</label>
-      <input id="pin" type="password" inputmode="numeric" pattern="[0-9]{10}" required minlength="10" maxlength="10">
+      <p>Enter the reusable classroom access code from your adviser. No school account is needed.</p>
+      <label for="pin">Classroom access code</label>
+      <input id="pin" type="password" inputmode="numeric" autocomplete="off" required maxlength="14" placeholder="0000-0000-0000">
       <button type="submit">Start display</button>
     </form>
     <div id="board" hidden>
