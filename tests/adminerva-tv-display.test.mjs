@@ -222,11 +222,13 @@ test("gateway resumes a browser after reload and never returns a raw device cred
  const config=gatewayConfig(gatewayEnv);
  const forwarded=[];
  let releaseReply = Response.json({released:true});
+ const renewedExpiry=start+30*86400000;
+ let feedReply={...feed,leaseExpiresAtMs:renewedExpiry};
  const server=createServer(createGateway({config, now:()=>start, invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url, options)=>{
    forwarded.push(JSON.parse(options.body.toString("utf8")));
    if (url.endsWith("/release")) return releaseReply.clone();
-   const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:feed;
+   const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:feedReply;
    return Response.json(body);
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -247,6 +249,14 @@ test("gateway resumes a browser after reload and never returns a raw device cred
   const resumed=await send("/api/class-tv/feed",{},cookie);
   assert.equal(resumed.status,200);
   assert.equal(JSON.parse(resumed.data).label,feed.label);
+  assert.equal(JSON.parse(resumed.data).leaseExpiresAtMs,undefined);
+  const renewedCookie=resumed.headers["set-cookie"][0].split(";")[0];
+  assert.equal(readDeviceCookie(renewedCookie,config,start,true).expiresAtMs,renewedExpiry);
+  const again=await send("/api/class-tv/feed",{},renewedCookie);
+  assert.equal(again.status,200);assert.equal(again.headers["set-cookie"],undefined);
+  feedReply={...feed,leaseExpiresAtMs:start+31*86400000};
+  assert.equal((await send("/api/class-tv/feed",{},renewedCookie)).status,503);
+  feedReply={...feed,leaseExpiresAtMs:renewedExpiry};
   assert.equal((await send("/api/class-tv/feed",{...scope,token:deviceFixture.token},cookie)).status,400);
   assert.equal((await send("/api/class-tv/pair",{...scope,pin:"0000000001"},cookie)).status,409);
   for (const reply of [Response.json({}, {status:503}), Response.json({released:false})]) {
@@ -260,7 +270,7 @@ test("gateway resumes a browser after reload and never returns a raw device cred
   assert.equal(released.status,200);
   assert.match(released.headers["set-cookie"][0],/Max-Age=0/);
   assert.deepEqual(forwarded[1],{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
-  assert.equal(forwarded.length,5);
+  assert.equal(forwarded.length,7);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });
 
