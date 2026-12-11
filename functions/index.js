@@ -162,7 +162,8 @@ const {resolveAdvisoryRoster}=require("./school-academics.js");
 const classTvPepper=defineSecret("ADMINERVA_CLASS_TV_PIN_PEPPER");
 const classTvProxy=defineSecret("ADMINERVA_CLASS_TV_PROXY_TOKEN");
 const classTvEnabled=()=>process.env.ADMINERVA_CLASS_TV_ENABLED==="true";
-const classTvPilot=()=>classTvEnabled()?process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES:"";
+const {CANONICAL_SCOPE_MODE}=require("./school-class-tv-policy.js");
+const classTvPilot=()=>classTvEnabled()?CANONICAL_SCOPE_MODE:"";
 const classTvCore={db,configuredPilot:classTvPilot,pairingSecret:()=>classTvPepper.value()};
 exports.schoolClassTv=onCall({...callOptions,secrets:[classTvPepper]},safeCallable(
   createSchoolClassTvService({...classTvCore,resolveRoster:resolveAdvisoryRoster}),{diagnosticsService:"schoolClassTv"}
