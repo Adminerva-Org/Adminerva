@@ -3,7 +3,7 @@
 const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {authorizeClassTvDevice} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
-const {displayProjection, pilotScopes, sameScope} = require("./school-class-tv-policy.js");
+const {displayProjection, requestedTvScope, sameScope} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -87,8 +87,8 @@ function createClassTvFeedService({
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
 }) {
   return async input => {
-    const allowedPilot = pilotScopes(configuredPilot());
-    const scope = allowedPilot.find(entry => sameScope(input, entry));
+    const scope = requestedTvScope(input, configuredPilot());
+    const allowedPilot = scope ? [scope] : [];
     if (!scope) return null;
     const prefix = "schools/" + scope.schoolId + "/";
     const scopeId = canonicalKey(scope.yearId, scope.sectionId);
