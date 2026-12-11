@@ -1,7 +1,7 @@
 "use strict";
 
 const {activeRoles} = require("./tenant-access.js");
-const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser} = require("./school-class-tv.js");
+const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted} = require("./school-class-tv-pairing.js");
 const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
@@ -28,9 +28,9 @@ async function currentDisplayConfig({db, tx, scope, scopeId, now}) {
     if (error.code === "permission-denied") return null;
     throw error;
   }
-  const [appointment, member] = await Promise.all([
-    read(db.doc(prefix + "section_advisers/" + canonicalKey(scope.yearId, scope.sectionId, uid))),
-    read(db.doc(prefix + "memberships/" + uid))
+  const [appointment, member] = await readClassTvDocuments(tx, [
+    db.doc(prefix + "section_advisers/" + canonicalKey(scope.yearId, scope.sectionId, uid)),
+    db.doc(prefix + "memberships/" + uid)
   ]);
   return isCurrentClassTvAdviser(appointment, scope, uid) && appointment.revision === config.adviserRevision &&
     member?.schoolId === scope.schoolId && activeRoles(member).includes("teacher") ? config : null;
