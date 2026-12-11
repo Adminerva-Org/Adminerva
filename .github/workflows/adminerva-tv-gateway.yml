@@ -1,0 +1,44 @@
+name: Adminerva TV gateway candidate
+on:
+  pull_request:
+    paths:
+      - 'apps/adminerva-tv/**'
+      - '.github/workflows/adminerva-tv-gateway.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/adminerva-tv/**'
+      - '.github/workflows/adminerva-tv-gateway.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disabled-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate operator scripts
+        run: |
+          bash -n apps/adminerva-tv/ops/check-secrets.sh
+          bash -n apps/adminerva-tv/ops/deploy-disabled-gateway.sh
+      - name: Build candidate container
+        run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t adminerva-tv:candidate apps/adminerva-tv
+      - name: Verify disabled gateway and non-root runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect adminerva-tv:candidate --format '{{.Config.User}}')" = node
+          docker run -d --name tv-candidate -p 127.0.0.1:18080:8080 adminerva-tv:candidate
+          trap 'docker rm -f tv-candidate >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..20}; do
+            if curl --silent --output /dev/null http://127.0.0.1:18080/; then break; fi
+            sleep 1
+          done
+          for path in / /tv.webmanifest /api/class-tv/feed; do
+            code="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:18080$path")"
+            test "$code" = 404
+          done
+          code="$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:18080/api/class-tv/pair)"
+          test "$code" = 404
+          docker image inspect adminerva-tv:candidate --format 'Local candidate image ID: {{.Id}}'
