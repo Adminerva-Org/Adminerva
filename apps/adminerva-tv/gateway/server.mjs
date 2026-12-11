@@ -157,7 +157,7 @@ export function createGateway({
     try {
       let body = await readBounded(request,LIMIT);
       if (body.length !== Number(size)) return failure(response,400);
-      const current=readDeviceCookie(oneHeader(request,"cookie"),config,now());
+      const current=readDeviceCookie(oneHeader(request,"cookie"),config,now(),true);
       let pairingScope;
       if (pairing) {
         if (current) return failure(response,409);
@@ -168,7 +168,8 @@ export function createGateway({
       } else {
         if (body.toString("utf8")!=="{}") return failure(response,400);
         if (!current) return failure(response,403,cleared);
-        body=Buffer.from(JSON.stringify(current));
+        const {expiresAtMs:_expiresAtMs,...credential}=current;
+        body=Buffer.from(JSON.stringify(credential));
       }
       const upstream = await requestUpstream(config.upstream + path,{
         method:"POST",body,redirect:"error",signal:AbortSignal.timeout(7000),
@@ -191,7 +192,21 @@ export function createGateway({
         if (JSON.parse(result.toString("utf8"))?.released !== true) return failure(response,503);
         return respond(response,200,"application/json; charset=utf-8",'{"released":true}',cleared);
       }
-      return respond(response,200,"application/json; charset=utf-8",result,extra);
+      const data=JSON.parse(result.toString("utf8"));
+      if (!data || typeof data !== "object" || Array.isArray(data)) return failure(response,503);
+      const {leaseExpiresAtMs,...display}=data;
+      // Older gateway fixtures/upstreams can serve a feed without extending a
+      // cookie. New backend responses always include the server-owned expiry.
+      if (leaseExpiresAtMs !== undefined) {
+        if (!Number.isSafeInteger(leaseExpiresAtMs) || leaseExpiresAtMs < current.expiresAtMs ||
+            leaseExpiresAtMs <= now()) return failure(response,503);
+        if (leaseExpiresAtMs > current.expiresAtMs) {
+          const renewed=issueDeviceCookie({...current,expiresAtMs:leaseExpiresAtMs},config,now());
+          if (!renewed) return failure(response,503);
+          return respond(response,200,"application/json; charset=utf-8",JSON.stringify(display),{"Set-Cookie":renewed});
+        }
+      }
+      return respond(response,200,"application/json; charset=utf-8",JSON.stringify(display),extra);
     } catch {
       return failure(response,503);
     }
