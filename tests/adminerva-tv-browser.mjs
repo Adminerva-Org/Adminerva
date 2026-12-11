@@ -23,6 +23,7 @@ const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
 let server, browser, gateway;
 let active = false, failNextFeed = false, shortFeed = false, dedicated = true;
+let leaseExpiry = 0;
 let releaseCalls = 0, originOffline = false, failRelease = false, feedCalls = 0;
 try {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
@@ -61,6 +62,7 @@ try {
     if (action === "pair") {
       if (JSON.stringify(input) !== JSON.stringify({...scope,pin})) return json({paired:false});
       active = true;
+      leaseExpiry = Date.now()+30*86400000;
       return json({paired:true, deviceId:Buffer.alloc(16, 5).toString("base64url"), token, expiresAtMs:Date.now()+120_000});
     }
     if (!active || input.token !== token) return json({},403);
@@ -76,7 +78,7 @@ try {
     const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
-      serverNow,validUntil,scheduleState:"ready",itemState:"ready",
+      serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
@@ -121,6 +123,7 @@ try {
     const lease = (await context.cookies(origin)).find(cookie => cookie.name === cookieName);
     assert.ok(lease?.httpOnly && lease.secure && lease.sameSite === "Strict");
     assert.ok(!lease.value.includes(token));
+    assert.ok(lease.expires > Date.now()/1000 + 29*86400, "Renewed device cookie persists for long shutdowns");
     assert.deepEqual(await page.evaluate(() => [document.cookie,localStorage.length,sessionStorage.length]),["",0,0]);
     await page.waitForFunction(() => navigator.serviceWorker.getRegistration("/").then(r => r?.active?.state === "activated"));
     assert.deepEqual(await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async name =>
