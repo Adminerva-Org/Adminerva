@@ -168,7 +168,13 @@ test("gateway serves only dedicated TV assets and injects trusted headers while 
   });req.on("error",reject);req.end(body);
  });
  try {
-  assert.equal((await send("/","HEAD")).headers["x-adminerva-tv-origin"],config.origin);
+  const head=await send("/","HEAD");
+  assert.equal(head.headers["x-adminerva-tv-origin"],config.origin);
+  assert.match(head.headers["x-adminerva-tv-release"],/^[a-f0-9]{64}$/);
+  assert.equal(head.headers["x-adminerva-tv-critical"],"false");
+  const shell=await send("/");
+  assert.equal(shell.headers["x-adminerva-tv-release"],head.headers["x-adminerva-tv-release"]);
+  assert.ok(shell.data.includes('name="adminerva-tv-release" content="'+head.headers["x-adminerva-tv-release"]+'"'));
   assert.equal((await send("/gateway/server.mjs")).status,404);
   assert.equal((await send("/","HEAD","",{"X-Adminerva-TV-Client-IP":"bad"})).status,404);
   assert.equal((await send("/","HEAD","",{Host:"personal.example.invalid"})).status,404);
