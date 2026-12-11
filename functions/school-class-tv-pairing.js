@@ -8,6 +8,10 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const DEVICE_ID = /^[A-Za-z0-9_-]{22}$/;
 const SALT = /^[A-Za-z0-9_-]{22}$/;
 const MS_8_HOURS = 8 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+const DEVICE_IDLE_MS = 30 * DAY;
+const DEVICE_MAX_MS = 180 * DAY;
+const RENEW_WITHIN_MS = 7 * DAY;
 const WINDOW_MS = 15 * 60 * 1000;
 
 function validScope(scope) {
@@ -22,7 +26,7 @@ function pepper(value) {
 }
 
 function validTime(now) {
-  return Number.isSafeInteger(now) && now >= 0 && Number.isSafeInteger(now + MS_8_HOURS);
+  return Number.isSafeInteger(now) && now >= 0 && Number.isSafeInteger(now + DEVICE_MAX_MS);
 }
 
 function validEpoch(epoch) {
@@ -80,12 +84,12 @@ function issueDevice({scope, config, secret, now}) {
   if (!key || !validConfiguration(config, scope) || !validTime(now)) return null;
   const deviceId = randomBytes(16).toString("base64url");
   const token = randomBytes(32).toString("base64url");
-  const expiresAtMs = now + MS_8_HOURS;
+  const expiresAtMs = now + DEVICE_IDLE_MS;
   return {
     credential: {deviceId, token, expiresAtMs},
     record: {
       schoolId: scope.schoolId, sectionId: scope.sectionId, yearId: scope.yearId,
-      deviceId, pinEpoch: config.pinEpoch, state: "active", createdAtMs: now, expiresAtMs,
+      deviceId, pinEpoch: config.pinEpoch, state: "active", createdAtMs: now, expiresAtMs, leaseVersion: 2, renewedAtMs: now,
       verifier: signature(key, "device", scope, config.pinEpoch, deviceId, token)
     }
   };
@@ -99,8 +103,26 @@ function deviceAccepted({scope, config, record, secret, deviceId, token, now}) {
     sameScope(record, scope) && record.state === "active" && record.deviceId === deviceId &&
     record.pinEpoch === config.pinEpoch && Number.isSafeInteger(record.createdAtMs) &&
     Number.isSafeInteger(record.expiresAtMs) && record.createdAtMs <= now &&
-    record.expiresAtMs > now && record.expiresAtMs <= record.createdAtMs + MS_8_HOURS &&
+    record.expiresAtMs > now && validLeaseWindow(record, now) &&
     matches(signature(key, "device", scope, record.pinEpoch, deviceId, token), record.verifier));
+}
+
+// Existing eight-hour records remain bounded by their original expiry. New
+// leases are renewable but cannot outlive the absolute age of the pairing.
+function validLeaseWindow(record, now) {
+  if (record.leaseVersion === undefined) return record.expiresAtMs <= record.createdAtMs + MS_8_HOURS;
+  return record.leaseVersion === 2 && Number.isSafeInteger(record.renewedAtMs) &&
+    record.renewedAtMs >= record.createdAtMs && record.renewedAtMs <= now &&
+    record.expiresAtMs <= record.renewedAtMs + DEVICE_IDLE_MS &&
+    record.expiresAtMs <= record.createdAtMs + DEVICE_MAX_MS;
+}
+
+function renewedDeviceExpiry(record, now) {
+  if (!record || record.leaseVersion !== 2 || !validTime(now) ||
+      !validLeaseWindow(record, now) || record.expiresAtMs <= now ||
+      record.expiresAtMs - now > RENEW_WITHIN_MS) return null;
+  const next = Math.min(now + DEVICE_IDLE_MS, record.createdAtMs + DEVICE_MAX_MS);
+  return next > record.expiresAtMs ? next : null;
 }
 
 // Apply to both a section-wide and a server-derived source bucket in the same
@@ -115,4 +137,4 @@ function consumePairAttempt(previous, now, maxAttempts) {
   return {windowStartMs, count: count + 1};
 }
 
-module.exports = {preparePin, pinAccepted, issueDevice, deviceAccepted, consumePairAttempt};
+module.exports = {preparePin, pinAccepted, issueDevice, deviceAccepted, consumePairAttempt, renewedDeviceExpiry, DEVICE_IDLE_MS, DEVICE_MAX_MS};
