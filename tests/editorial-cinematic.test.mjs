@@ -50,3 +50,52 @@ test('editorial pages reference only existing local static assets or destination
     }
   }
 });
+
+test('Pulse keeps the selected stream as sources settle independently',async()=>{
+  const {runInNewContext}=await import('node:vm');
+  function node(){
+    const listeners={};
+    return {attrs:{},dataset:{},children:[],textContent:'',
+      append(...children){this.children.push(...children);},
+      replaceChildren(...children){this.children=children;},
+      addEventListener(event,handler){listeners[event]=handler;},
+      setAttribute(key,value){this.attrs[key]=value;},
+      click(){listeners.click?.();}};
+  }
+  const ids=new Map(),streams=['releases','weekly-pulse','experiences','announcements'];
+  const byId=id=>{if(!ids.has(id))ids.set(id,node());return ids.get(id);};
+  const tabs=Object.fromEntries(streams.map(key=>[key,Object.assign(node(),{dataset:{signalChannel:key}})]));
+  const deferred=Object.fromEntries(streams.map(key=>[key,Promise.withResolvers()]));
+  const logic=(await text('js/core/pulse-page.mjs')).replace(/^import [^\n]+\n/gm,'');
+  const running=runInNewContext('(async()=>{'+logic+'})()',{
+    document:{getElementById:byId,querySelectorAll:()=>Object.values(tabs),querySelector:()=>node(),createElement:node},
+    mountExperienceMode(){},bindDepth(){},loadPublicReleases:()=>deferred.releases.promise,
+    loadPublicChannel:key=>deferred[key].promise
+  });
+  const heading=()=>byId('signal-story').children[1]?.textContent;
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const item={id:'one',title:'Fixture weekly story',summary:'A fixture only.',url:'pulse.html',publishedAt:'2026-12-11T08:00:00+08:00'};
+  tabs['weekly-pulse'].click();
+  assert.match(heading(),/Loading this stream/);
+  assert.equal(byId('signal-next').disabled,true);
+  deferred.releases.resolve([{...item,title:'Fixture release',version:'1.0.0'}]);
+  await settle();
+  assert.match(heading(),/Loading this stream/);
+  assert.equal(tabs['weekly-pulse'].attrs['aria-pressed'],'true');
+  deferred['weekly-pulse'].resolve([item]);
+  await settle();
+  assert.equal(heading(),item.title,'The selected story renders while other sources are still pending');
+  tabs.announcements.click();
+  deferred.announcements.reject(new Error('Fixture outage'));
+  await settle();
+  assert.match(heading(),/unavailable/);
+  tabs['weekly-pulse'].click();
+  deferred.experiences.resolve([]);
+  await running;
+  assert.equal(heading(),item.title);
+  assert.equal(tabs['weekly-pulse'].attrs['aria-pressed'],'true');
+  tabs.experiences.click();
+  assert.match(heading(),/being prepared/,'An approved but empty stream is not a source failure');
+  tabs.releases.click();
+  assert.equal(heading(),'Fixture release');
+});
