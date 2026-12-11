@@ -62,3 +62,8 @@ li p { margin: .25rem 0 0; color: var(--dim); }
   #announcement-strip { grid-template-columns: minmax(0,1fr); }
   #announcement-pause { justify-self: start; }
 }
+
+#tv-update { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem; margin:0 0 1rem;
+  padding:.75rem 1rem; border:1px solid #d3ba77; border-radius:.65rem; background:#332e24; }
+#tv-update-message { flex:1 1 18rem; margin:0; color:#fff1cb; }
+#tv-update button { flex:0 1 auto; }
