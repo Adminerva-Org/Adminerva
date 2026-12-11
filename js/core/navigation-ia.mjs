@@ -450,6 +450,12 @@ export function buildNavigationIA(ctx){
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
 
   return {
+    publicResources:[
+      {id:"downloads",label:"Apps & Downloads",route:"downloads.html"},
+      {id:"opportunities",label:"Opportunity Hunter",route:"opportunities.html"},
+      {id:"pulse",label:"Adminerva Pulse",route:"pulse.html"},
+      {id:"updates",label:"What's New",route:"patch-notes.html"}
+    ],
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
     currentPage:isHome?"Home":currentItem?.[1]||activeWorkspace?.label||"Adminerva",
     currentArea:isHome?"Home":activeWorkspace?.label||"Adminerva",

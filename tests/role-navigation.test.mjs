@@ -228,3 +228,24 @@ test("school admins use a hidden Class TV panel with separate read-only notice a
  assert.match(oversight,/call\(scope, "admin_display_disable", \{expectedRevision: reviewed.revision\}\)/);
  assert.doesNotMatch(oversight,/rotate_pin|content_publish|officer_set/);
 });
+
+
+test("public downloads and information are reachable from every role without granting school workspaces",()=>{
+ const expected=["downloads.html","opportunities.html","pulse.html","patch-notes.html"];
+ for(const ctx of [teacher,adviser,student,{isStudent:true},{isSchoolAdmin:true},{isRegistrar:true},{isPlatformOwner:true},{isSchoolAdmin:true,hasSchoolTeacher:true}]){
+  const ia=nav("school-admin.html","","",ctx);
+  assert.deepEqual(ia.publicResources.map(item=>item.route),expected);
+  for(const route of expected) assert.ok(readFileSync(route,"utf8").length>0);
+ }
+ const admin=nav("school-admin.html","","",{isSchoolAdmin:true});
+ assert.ok(!admin.workspaces.some(w=>["classroom","advisory","preparation"].includes(w.id)));
+ const dual=nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true,hasAdvisory:true});
+ assert.ok(dual.workspaces.some(w=>w.id==="advisory"));
+ const markup=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(markup,/aria-label="Apps and public resources"/);
+ assert.match(markup,/href="downloads.html" class="av-account-action/);
+ const downloads=readFileSync("downloads.html","utf8");
+ assert.match(downloads,/id="windows-title">Adminerva for Windows/);
+ assert.match(downloads,/id="tv-windows-title">Adminerva TV for Windows/);
+ assert.match(downloads,/Official Windows TV download: <strong>Not available yet/);
+});
