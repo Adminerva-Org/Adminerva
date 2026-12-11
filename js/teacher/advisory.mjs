@@ -3,7 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
-import {createAdvisoryClassTv} from "./advisory-class-tv.mjs?v=20261211-2";
+import {createAdvisoryClassTv} from "./advisory-class-tv.mjs?v=20261211-3";
 
 const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
@@ -13,7 +13,7 @@ const classTvApi=httpsCallable(functions,"schoolClassTv");
 const tvDialog=el("advisoryClassTvDialog");
 const classTv=createAdvisoryClassTv({
  host:el("advisoryClassTv"),launch:el("advisoryClassTvOpen"),dialog:tvDialog,status:el("advisoryClassTvStatus"),
- body:el("advisoryClassTvBody"),pinOutput:el("advisoryClassTvPin"),noticeHost:el("advisoryClassTvNotices"),
+ body:el("advisoryClassTvBody"),pinOutput:el("advisoryClassTvPin"),noticeHost:el("advisoryClassTvNotices"),availability:el("advisoryClassTvAvailability"),
  async call(scope,action,details={}){
   const uid=auth.currentUser?.uid;
   if(!uid||!picker?.scope.current)throw Error("Choose a verified school first.");
