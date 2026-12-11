@@ -120,6 +120,16 @@ try {
 
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    const feedsBeforeOffline = feedCalls;
+    await context.setOffline(true);
+    await page.getByText("Offline. Classroom content is hidden.",{exact:true}).waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
+    assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
+    await context.setOffline(false);
+    await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    assert.ok(feedCalls > feedsBeforeOffline,"Reconnection must request a fresh authorized feed");
+    assert.equal(await page.locator("#pair").isHidden(),true,"A valid device should not need to pair again");
     shortFeed = true;
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();

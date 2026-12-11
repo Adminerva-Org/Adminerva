@@ -126,7 +126,7 @@ async function api(action, data, controller) {
 }
 
 async function refresh() {
-  if (!connected || pending || document.hidden) return;
+  if (!connected || pending || document.hidden || navigator.onLine === false) return;
   clearTimeout(refreshTimer);
   const version = requestVersion;
   const beganAt = performance.now();
@@ -135,7 +135,7 @@ async function refresh() {
   let delay = 10_000;
   try {
     const result = await api("feed", {}, controller);
-    if (version !== requestVersion || document.hidden) return;
+    if (version !== requestVersion || document.hidden || navigator.onLine === false) return;
     if (result === null) return reset("Enter your classroom’s locator and current TV PIN.");
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
@@ -251,6 +251,16 @@ document.addEventListener("visibilitychange", () => {
   expireIfNeeded();
   if (document.hidden) clearTimeout(refreshTimer);
   else void refresh();
+});
+window.addEventListener("offline", () => {
+  if (!connected) return;
+  // Stop the in-flight refresh from restoring a board after the connection drops.
+  requestVersion++;
+  pending?.abort();
+  pending = null;
+  clearTimeout(refreshTimer);
+  clearBoard();
+  status.textContent = "Offline. Classroom content is hidden.";
 });
 window.addEventListener("online", () => {
   if (releasePending) void finishDisconnect();
