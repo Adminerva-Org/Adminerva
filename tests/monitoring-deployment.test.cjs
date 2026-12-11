@@ -115,3 +115,14 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["firestore.rules","functions/school-class-tv-feed.js"]}).output,broad);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+
+test("Firebase deploy workflow contains exactly one scope selector and no dangling trailing content",()=>{
+  const fs=require("node:fs");
+  const path=require("node:path");
+  const workflow=fs.readFileSync(path.resolve(__dirname,"../.github/workflows/firebase-deploy.yml"),"utf8");
+  assert.equal((workflow.match(/^\s*id: deploy_scope$/gm)||[]).length,1);
+  assert.equal((workflow.match(/^\s*- name: Deploy Functions and Firestore indexes$/gm)||[]).length,1);
+  assert.match(workflow,/run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive\s*$/);
+  assert.ok(workflow.split("\n").filter(line=>line.startsWith(" ")&&!line.startsWith("  ")).length===0);
+});
