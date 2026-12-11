@@ -13,4 +13,3 @@ export function scopedTvSections(result, schoolId) {
   }
   return [...unique.values()];
 }
-
