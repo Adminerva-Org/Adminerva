@@ -790,3 +790,35 @@ test("renewal cannot restore expired, rotated or corrupt device leases",async()=
   assert.equal(current.writes.length,before);
  }
 });
+
+
+test("active advisory without academic-year dates supports setup, pairing and authorized feed",async()=>{
+  const yearPath=prefix+"academic_years/year-a";
+  const current=setup({pilot:"canonical-advisories",overrides:{
+    [yearPath]:{schoolId:scope.schoolId,status:"active",startDate:null,endDate:null},
+    [prefix+"sections/section-a"]:{schoolId:scope.schoolId,status:"active",name:"Advisory"},
+    [prefix+"memberships/teacher"]:{schoolId:scope.schoolId,status:"active",roles:["school_admin","teacher"]}
+  }});
+  assert.equal((await current.access("teacher")).permissions.adviser,true);
+  await assert.rejects(current.access("teacher-other"),denied);
+  await assert.rejects(current.access("admin",{action:"display_rotate_pin",expectedRevision:0}),denied);
+  const {pin}=await current.access("teacher",{action:"display_rotate_pin",expectedRevision:0});
+  const device=await current.pair(pin);
+  assert.equal(device.paired,true);
+  assert.equal((await current.feed(device)).label,"Advisory");
+  current.rows[yearPath].endDate="2026-11-30";
+  assert.equal(await current.feed(device),null);
+  await assert.rejects(current.access("teacher"),denied);
+});
+
+test("optional academic-year boundaries still enforce all configured valid dates",async()=>{
+  const yearPath=prefix+"academic_years/year-a";
+  for(const dates of [{},{startDate:"2026-06-01"},{endDate:"2027-05-30"}]){
+    const current=setup({pilot:"canonical-advisories",overrides:{[yearPath]:{schoolId:scope.schoolId,status:"active",...dates}}});
+    assert.equal((await current.access("teacher")).permissions.adviser,true);
+  }
+  for(const dates of [{startDate:"2027-01-01"},{endDate:"2026-11-30"},{startDate:"2026-02-30"},{endDate:"2027-13-01"},{startDate:123},{endDate:""}]){
+    const current=setup({pilot:"canonical-advisories",overrides:{[yearPath]:{schoolId:scope.schoolId,status:"active",...dates}}});
+    await assert.rejects(current.access("teacher"),denied);
+  }
+});
