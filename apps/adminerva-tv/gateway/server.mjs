@@ -155,7 +155,7 @@ export function createGateway({
         headers:{"Authorization":"Bearer " + await invokeToken(),"Content-Type":"application/json",
           "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity}
       });
-      const extra=releasing||!pairing&&upstream.status===403?cleared:{};
+      const extra=!pairing&&upstream.status===403?cleared:{};
       if (![200,400,403,404,503].includes(upstream.status) || !upstream.body ||
           !upstream.headers.get("content-type")?.startsWith("application/json")) return failure(response,503,extra);
       if (upstream.status !== 200) return failure(response,upstream.status,extra);
@@ -167,9 +167,13 @@ export function createGateway({
         if (!cookie) return failure(response,503);
         return respond(response,200,"application/json; charset=utf-8",'{"paired":true}',{"Set-Cookie":cookie});
       }
-      return respond(response,200,"application/json; charset=utf-8",releasing?'{"released":true}':result,extra);
+      if (releasing) {
+        if (JSON.parse(result.toString("utf8"))?.released !== true) return failure(response,503);
+        return respond(response,200,"application/json; charset=utf-8",'{"released":true}',cleared);
+      }
+      return respond(response,200,"application/json; charset=utf-8",result,extra);
     } catch {
-      return failure(response,503,releasing?cleared:{});
+      return failure(response,503);
     }
   };
 }

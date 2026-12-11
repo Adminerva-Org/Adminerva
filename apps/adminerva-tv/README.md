@@ -1,6 +1,6 @@
 # Adminerva TV classroom display
 
-Deploy the contents of this directory at the root of a dedicated HTTPS display origin, never under the signed-in Adminerva Pages or service-worker scope. The display does not use the personal app's Firebase SDK, cookies, session storage, or navigation. The separate gateway holds its own encrypted, host-only display cookie. Do not publish the display origin until the pilot and the transport have passed release review.
+Deploy the contents of this directory at the root of a dedicated HTTPS display origin, never under the signed-in Adminerva Pages or service-worker scope. The display does not use the personal app's Firebase SDK, cookies, storage, or navigation. The separate gateway holds its own encrypted, host-only display cookie. Do not publish the display origin until the pilot and the transport have passed release review.
 
 The same-origin gateway receives JSON POST requests. Responses carrying a device cookie or feed must be served with `Cache-Control: no-store`. Reject credentialed cross-origin requests; do not redirect an API request or expose submitted credentials in logs.
 
@@ -8,7 +8,7 @@ The same-origin gateway receives JSON POST requests. Responses carrying a device
 - `/api/class-tv/release`: an empty JSON object and the TV-only cookie. A valid device can release only its own lease. Return 401/403 if it was already unavailable.
 - `/api/class-tv/feed`: an empty JSON object and the TV-only cookie. Returns the read-only feed; return 401/403 when authorization is denied. Other upstream failures should remain retryable and must not return stale classroom data.
 
-The PIN is cleared after submission and never persisted. A reload resumes a device only while its cookie and the independently verified server-side lease remain valid. The browser never receives the raw device credential; the gateway alone decrypts it for the private upstream. Use Disconnect to clear the cookie and release the slot. If the device is offline the UI clears immediately, but server release and cookie deletion cannot be confirmed until the next connected request. Use adviser revocation if the device is inaccessible. Test the actual gateway and classroom browser before enabling the pilot.
+The PIN is cleared after submission and never persisted. A reload resumes a device only while its cookie and the independently verified server-side lease remain valid. The browser never receives the raw device credential; the gateway alone decrypts it for the private upstream. Use Disconnect to clear the cookie and release the slot. If the device is offline the UI clears immediately. A content-free local flag prevents classroom data from resurfacing on reload until the gateway confirms the lease is gone. The display retries cleanup on reconnect and offers a manual retry. The original protected cookie is retained during a transient failure solely so it can release the same slot. Use adviser revocation if the device is inaccessible. Test the actual gateway and classroom browser before enabling the pilot.
 
 ## Reverse-proxy trust
 

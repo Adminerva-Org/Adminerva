@@ -40,13 +40,14 @@ test("dedicated app shell is independent of personal auth and does not store cla
   assert.match(html, /id="pin" type="password" inputmode="numeric"/);
   assert.doesNotMatch(html, /firebase|service-worker|adminerva-nav/i);
   assert.match(script, /credentials: "same-origin", redirect: "error", cache: "no-store"/);
-  assert.doesNotMatch(script, /innerHTML|sessionStorage|localStorage/);
+  assert.doesNotMatch(script, /innerHTML|sessionStorage/);
 });
 
 test("disconnect clears the local screen before the network release and does not retain the token", async () => {
   const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
   assert.match(script, /reset\("Disconnecting this classroom display…"[\s\S]*?await api\("release", \{\}, controller\)/);
-  assert.doesNotMatch(script, /localStorage|sessionStorage|sendBeacon/);
+  assert.match(script, /localStorage.setItem\(DISCONNECT_PENDING, "1"\)/);
+  assert.doesNotMatch(script, /sessionStorage|sendBeacon/);
 });
 
 test("only the dedicated origin can start the display or claim a service worker", async () => {
@@ -202,10 +203,12 @@ test("the encrypted device cookie is host-bound, authenticated, time-bound and n
 test("gateway resumes a browser after reload and never returns a raw device credential to it",async()=>{
  const config=gatewayConfig(gatewayEnv);
  const forwarded=[];
+ let releaseReply = Response.json({released:true});
  const server=createServer(createGateway({config, now:()=>start, invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url, options)=>{
    forwarded.push(JSON.parse(options.body.toString("utf8")));
-   const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:url.endsWith("/release")?{released:true}:feed;
+   if (url.endsWith("/release")) return releaseReply.clone();
+   const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:feed;
    return Response.json(body);
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -228,10 +231,17 @@ test("gateway resumes a browser after reload and never returns a raw device cred
   assert.equal(JSON.parse(resumed.data).label,feed.label);
   assert.equal((await send("/api/class-tv/feed",{...scope,token:deviceFixture.token},cookie)).status,400);
   assert.equal((await send("/api/class-tv/pair",{...scope,pin:"0000000001"},cookie)).status,409);
+  for (const reply of [Response.json({}, {status:503}), Response.json({released:false})]) {
+   releaseReply=reply;
+   const unavailable=await send("/api/class-tv/release",{},cookie);
+   assert.equal(unavailable.status,503);
+   assert.equal(unavailable.headers["set-cookie"],undefined, "The retry credential survives a transient failure");
+  }
+  releaseReply=Response.json({released:true});
   const released=await send("/api/class-tv/release",{},cookie);
   assert.equal(released.status,200);
   assert.match(released.headers["set-cookie"][0],/Max-Age=0/);
   assert.deepEqual(forwarded[1],{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
-  assert.equal(forwarded.length,3);
+  assert.equal(forwarded.length,5);
  }finally{await new Promise(resolve=>server.close(resolve));}
 });

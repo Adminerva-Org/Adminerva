@@ -7,6 +7,23 @@ const start = form.querySelector("button"), disconnect = byId("disconnect"), ful
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
 let ready = false;
+const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
+let releasePending = false;
+
+function rememberRelease(pendingRelease) {
+  releasePending = pendingRelease;
+  try {
+    // One non-sensitive flag, never a locator, PIN, token, or display record.
+    if (pendingRelease) localStorage.setItem(DISCONNECT_PENDING, "1");
+    else localStorage.removeItem(DISCONNECT_PENDING);
+  } catch { /* Still keep the current tab blank and retry its release. */ }
+}
+
+function awaitingRelease() {
+  if (releasePending) return true;
+  try { return localStorage.getItem(DISCONNECT_PENDING) === "1"; }
+  catch { return true; } // Without persistence, do not automatically resume on startup.
+}
 
 function clearBoard() {
   clearTimeout(expiryTimer);
@@ -129,7 +146,7 @@ async function refresh() {
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  if (!ready || pending || connected) return;
+  if (!ready || pending || connected || releasePending) return;
   const input = pairingInput(byId("locator").value, byId("pin").value);
   if (!input) {
     status.textContent = "Enter the class locator and your 10-digit TV PIN.";
@@ -150,6 +167,7 @@ form.addEventListener("submit", async event => {
     }
     connected = true;  // The gateway holds a protected display-only cookie.
     form.hidden = true;
+    disconnect.textContent = "Disconnect this screen";
     disconnect.hidden = false;
     status.textContent = "Loading classroom timetable and notices…";
     disconnect.focus();
@@ -164,26 +182,47 @@ form.addEventListener("submit", async event => {
   }
 });
 
-disconnect.addEventListener("click", async () => {
-  if (!connected) return;
+async function finishDisconnect() {
+  if (!ready || (pending && releasePending)) return;
+  rememberRelease(true);
   reset("Disconnecting this classroom display…");
   const version = requestVersion;
   const controller = new AbortController();
   pending = controller;
-  start.disabled = true;
+  form.hidden = true;
   try {
     const result = await api("release", {}, controller);
-    if (version === requestVersion) status.textContent = result?.released === true || result === null ?
-      "Disconnected from this classroom." : "Screen cleared. The server couldn’t confirm release of the device slot.";
+    if (version !== requestVersion) return;
+    if (result !== null && result?.released !== true) throw new Error("Disconnect not confirmed");
+    rememberRelease(false);
+    reset("Disconnected from this classroom.");
+    if (!document.hidden) byId("locator").focus();
   } catch {
-    if (version === requestVersion) status.textContent =
-      "Screen cleared. Disconnect wasn’t confirmed. Reopen the TV when online to retry, or ask your adviser to revoke it.";
+    if (version !== requestVersion) return;
+    status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your adviser to revoke this device.";
   } finally {
     if (version === requestVersion) {
       pending = null;
-      start.disabled = false;
-      if (!document.hidden) byId("locator").focus();
+      disconnect.textContent = "Retry disconnect";
+      disconnect.hidden = false;
     }
+  }
+}
+disconnect.addEventListener("click", () => {
+  if (connected || releasePending) void finishDisconnect();
+});
+window.addEventListener("storage", event => {
+  if (!ready || event.key !== DISCONNECT_PENDING) return;
+  if (event.newValue === "1") {
+    // Another tab owns the request. Blank this tab without racing its release.
+    reset("This display is disconnecting in another tab.");
+    releasePending = true;
+    form.hidden = true;
+    disconnect.textContent = "Retry disconnect";
+    disconnect.hidden = false;
+  } else if (releasePending && !pending) {
+    releasePending = false;
+    reset("Disconnected from this classroom.");
   }
 });
 fullscreen.addEventListener("click", async () => {
@@ -200,7 +239,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) clearTimeout(refreshTimer);
   else void refresh();
 });
-window.addEventListener("online", () => void refresh());
+window.addEventListener("online", () => {
+  if (releasePending) void finishDisconnect();
+  else void refresh();
+});
 window.addEventListener("pagehide", () => reset("This classroom display is disconnected."));
 
 function clock() {
@@ -209,6 +251,8 @@ function clock() {
     ...(timeZone ? {timeZone} : {})}).format(new Date());
 }
 function resume() {
+  disconnect.textContent = "Disconnect this screen";
+  if (awaitingRelease()) return void finishDisconnect();
   reset("Checking for a paired classroom display…");
   connected = true;
   form.hidden = true;

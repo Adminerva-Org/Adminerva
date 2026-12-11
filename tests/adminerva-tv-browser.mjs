@@ -23,7 +23,7 @@ const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
 let server, browser, gateway;
 let active = false, failNextFeed = false, shortFeed = false, dedicated = true;
-let releaseCalls = 0, originOffline = false;
+let releaseCalls = 0, originOffline = false, failRelease = false, feedCalls = 0;
 try {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
@@ -65,11 +65,13 @@ try {
     }
     if (!active || input.token !== token) return json({},403);
     if (action === "release") {
+      if (failRelease) return json({},503);
       releaseCalls++;
       active = false;
       return json({released:true});
     }
     assert.equal(action,"feed");
+    feedCalls++;
     if (failNextFeed) return json({},503);
     const serverNow = Date.now();
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
@@ -135,9 +137,22 @@ try {
     await pressStart(pin);
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     const before = releaseCalls;
+    failRelease = true;
     await page.getByRole("button",{name:"Disconnect this screen"}).click();
+    await page.getByText("Screen cleared. Reconnect to the network",{exact:false}).waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),true);
+    const feedsBeforeReload = feedCalls;
+    await page.reload();
+    await page.getByRole("button",{name:"Retry disconnect"}).waitFor();
+    assert.equal(await board.isHidden(),true);
+    assert.equal(feedCalls,feedsBeforeReload,"A pending disconnect must not resume the classroom feed");
+    assert.deepEqual(await page.evaluate(() => Object.entries(localStorage)),[["adminerva-tv:disconnect-pending","1"]]);
+    failRelease = false;
+    await page.getByRole("button",{name:"Retry disconnect"}).click();
     await page.getByText("Disconnected from this classroom.",{exact:true}).waitFor();
     assert.equal(releaseCalls,before+1);
+    assert.equal(await page.evaluate(() => localStorage.length),0);
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
 
