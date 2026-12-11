@@ -1,12 +1,12 @@
 import {configureDisplayPwa, verifyDisplayOrigin} from "./pwa.mjs";
-import {pairingInput, receivedFeed, scheduleMarkers} from "./protocol.mjs";
+import {pairingInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), status = byId("status");
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
-let schoolTimeAnchor = null;
+let schoolTimeAnchor = null, scheduleRows = [];
 let ready = false;
 const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
@@ -31,6 +31,8 @@ function clearBoard() {
   expiresAt = null;
   timeZone = "";
   schoolTimeAnchor = null;
+  scheduleRows = [];
+  byId("schedule-countdown").textContent = "";
   board.hidden = true;
   byId("display-title").textContent = "Classroom display";
   byId("school-date").textContent = "";
@@ -79,9 +81,9 @@ function show(feed) {
   timeZone = feed.timeZone;
   schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};
   const schedule = byId("schedule"), items = byId("items");
-  const markers = scheduleMarkers(feed.schedule,feed.displayTimeMs,feed.timeZone);
-  for (const [index,row] of feed.schedule.entries()) {
-    listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"",markers[index]);
+  scheduleRows = feed.schedule;
+  for (const row of scheduleRows) {
+    listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
   }
   for (const item of feed.items) listRow(items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
     item.title, item.body);
@@ -91,6 +93,7 @@ function show(feed) {
     feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
   expiresAt = {wall: Date.now() + feed.ttlMs, monotonic: performance.now() + feed.ttlMs};
   board.hidden = false;
+  clock();
   status.textContent = "Display connected";
   expiryTimer = setTimeout(expireIfNeeded, feed.ttlMs);
 }
@@ -272,6 +275,26 @@ function clock() {
   expireIfNeeded();
   const time = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
+  if (schoolTimeAnchor && !board.hidden) {
+    const markers = scheduleMarkers(scheduleRows,time,timeZone);
+    for (const [index,row] of [...byId("schedule").children].entries()) {
+      const marker = markers[index];
+      let badge = row.querySelector(".schedule-marker");
+      if (!marker) { badge?.remove(); delete row.dataset.schedule; continue; }
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "schedule-marker";
+        row.prepend(badge);
+      }
+      if (badge.textContent !== marker) badge.textContent = marker;
+      row.dataset.schedule = marker.toLowerCase();
+    }
+    const countdown = scheduleCountdown(scheduleRows,time,timeZone);
+    const seconds = countdown?.remainingSeconds ?? 0;
+    const duration = Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0");
+    byId("schedule-countdown").textContent = countdown ?
+      (countdown.kind === "ends" ? "Current class ends in " : "Next class starts in ") + duration : "";
+  }
   byId("clock").textContent = new Intl.DateTimeFormat("en-PH", {hour: "numeric", minute: "2-digit",
     ...(timeZone ? {timeZone} : {})}).format(time);
 }
