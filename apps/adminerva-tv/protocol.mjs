@@ -44,7 +44,24 @@ export function receivedFeed(reply, elapsedMs) {
     items.push({kind: row.kind, title: row.title, body: row.body});
   }
   return {label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
+    displayTimeMs: reply.serverNow,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     schedule: reply.scheduleState === "ready" ? schedule : [],
     items: reply.itemState === "ready" ? items : []};
+}
+
+// Mark only official rows already validated by receivedFeed. All rows tied
+// for the next start receive the marker; no assumption about periods between rows.
+export function scheduleMarkers(rows, timeMs, timeZone) {
+  let minute;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {timeZone,hour:"2-digit",minute:"2-digit",
+      hourCycle:"h23",numberingSystem:"latn"}).formatToParts(timeMs);
+    minute = parts.find(p => p.type === "hour")?.value + ":" + parts.find(p => p.type === "minute")?.value;
+  } catch { return rows.map(() => null); }
+  if (!CLOCK.test(minute)) return rows.map(() => null);
+  let next = null;
+  for (const row of rows) if (row.startTime > minute && (next === null || row.startTime < next)) next = row.startTime;
+  return rows.map(row => row.startTime <= minute && minute < row.endTime ? "Now" :
+    row.startTime === next ? "Next" : null);
 }

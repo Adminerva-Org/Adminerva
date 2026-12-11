@@ -33,5 +33,10 @@ button:disabled { opacity: .65; cursor: wait; }
 ul { margin: 0; list-style: none; padding: 0; }
 li { padding: .65rem 0; border-top: 1px solid #435873; font-size: clamp(1.05rem, 1.65vw, 2rem); overflow-wrap: anywhere; }
 li b { color: var(--accent); }
+.schedule-marker {
+  display: inline-block; margin-inline-end: .35em; border: 1px solid var(--accent);
+  border-radius: .4em; padding: .12em .45em; font-size: .75em; font-weight: 700;
+}
+[data-schedule="now"] .schedule-marker { background: var(--accent); color: #0b1729; }
 li p { margin: .25rem 0 0; color: var(--dim); }
 @media (max-width: 42rem) { #board { grid-template-columns: minmax(0, 1fr); } }

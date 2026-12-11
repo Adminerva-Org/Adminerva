@@ -73,11 +73,12 @@ try {
     assert.equal(action,"feed");
     feedCalls++;
     if (failNextFeed) return json({},503);
-    const serverNow = Date.now();
+    const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,scheduleState:"ready",itemState:"ready",
-      schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"}],
+      schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
+        {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil}]});
   }});
 
@@ -103,7 +104,8 @@ try {
     assert.equal(await page.getByLabel("TV PIN").inputValue(),"");
     await pressStart(pin);
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
-    await page.getByText("Fixture programming",{exact:false}).waitFor();
+    await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
+    await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
     await page.getByText(literalNotice,{exact:true}).waitFor();
     assert.equal(await board.locator("strong").count(),0,"Classroom notices render as literal text");
     await fits();
@@ -124,6 +126,7 @@ try {
     failNextFeed = true;
     await board.waitFor({state:"hidden",timeout:5000});
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Expired content is removed, not just hidden");
+    assert.equal(await board.locator(".schedule-marker").count(),0,"Expired markers are removed with their timetable");
     shortFeed = failNextFeed = false;
 
     await page.reload();

@@ -1,11 +1,12 @@
 import {configureDisplayPwa, verifyDisplayOrigin} from "./pwa.mjs";
-import {pairingInput, receivedFeed} from "./protocol.mjs";
+import {pairingInput, receivedFeed, scheduleMarkers} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), status = byId("status");
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
+let schoolTimeAnchor = null;
 let ready = false;
 const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
@@ -29,6 +30,7 @@ function clearBoard() {
   clearTimeout(expiryTimer);
   expiresAt = null;
   timeZone = "";
+  schoolTimeAnchor = null;
   board.hidden = true;
   byId("display-title").textContent = "Classroom display";
   byId("school-date").textContent = "";
@@ -50,10 +52,17 @@ function reset(message) {
   status.textContent = message;
 }
 
-function listRow(list, label, title, body) {
+function listRow(list, label, title, body, marker = null) {
   const row = document.createElement("li");
   const heading = document.createElement("b");
   heading.textContent = label;
+  if (marker) {
+    const badge = document.createElement("span");
+    badge.className = "schedule-marker";
+    badge.textContent = marker;
+    row.dataset.schedule = marker.toLowerCase();
+    row.append(badge, document.createTextNode(" "));
+  }
   row.append(heading, document.createTextNode(" " + title));
   if (body) {
     const paragraph = document.createElement("p");
@@ -68,8 +77,12 @@ function show(feed) {
   byId("display-title").textContent = feed.label;
   byId("school-date").textContent = feed.date;
   timeZone = feed.timeZone;
+  schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};
   const schedule = byId("schedule"), items = byId("items");
-  for (const row of feed.schedule) listRow(schedule, row.startTime + "–" + row.endTime, row.subject, "");
+  const markers = scheduleMarkers(feed.schedule,feed.displayTimeMs,feed.timeZone);
+  for (const [index,row] of feed.schedule.entries()) {
+    listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"",markers[index]);
+  }
   for (const item of feed.items) listRow(items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
     item.title, item.body);
   byId("schedule-empty").textContent = feed.schedule.length ? "" :
@@ -247,8 +260,10 @@ window.addEventListener("pagehide", () => reset("This classroom display is disco
 
 function clock() {
   expireIfNeeded();
+  const time = schoolTimeAnchor ?
+    schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
   byId("clock").textContent = new Intl.DateTimeFormat("en-PH", {hour: "numeric", minute: "2-digit",
-    ...(timeZone ? {timeZone} : {})}).format(new Date());
+    ...(timeZone ? {timeZone} : {})}).format(time);
 }
 function resume() {
   disconnect.textContent = "Disconnect this screen";

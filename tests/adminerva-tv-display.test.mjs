@@ -6,7 +6,7 @@ import {verifyDisplayOrigin,configureDisplayPwa} from "../apps/adminerva-tv/pwa.
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, receivedFeed} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, receivedFeed, scheduleMarkers} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -32,6 +32,18 @@ test("display payload is allowlisted and its freshness includes network time", (
   assert.equal(receivedFeed({...feed, timeZone: "fake/timezone"}, 0), null);
   assert.equal(receivedFeed({...feed, validUntil: start + 100_000}, 0).ttlMs, 30000);
   assert.deepEqual(receivedFeed({...feed, itemState: "unavailable"}, 0).items, []);
+});
+
+test("the official timetable marks the current and next slots in the school timezone", () => {
+  const rows = [{startTime:"10:00",endTime:"11:00"},{startTime:"08:00",endTime:"09:00"},
+    {startTime:"10:00",endTime:"10:30"},{startTime:"09:10",endTime:"09:50"}];
+  const at = (hour, minute) => Date.UTC(2026,11,10,hour,minute);
+  assert.deepEqual(scheduleMarkers(rows,at(0,55),"Asia/Manila"),[null,"Now",null,"Next"]);
+  assert.deepEqual(scheduleMarkers(rows,at(1,0),"Asia/Manila"),[null,null,null,"Next"]);
+  assert.deepEqual(scheduleMarkers(rows,at(2,0),"Asia/Manila"),["Now",null,"Now",null]);
+  assert.deepEqual(scheduleMarkers(rows,at(3,0),"Asia/Manila"),[null,null,null,null]);
+  assert.deepEqual(scheduleMarkers(rows,at(3,0),"Invalid/Zone"),[null,null,null,null]);
+  assert.equal(receivedFeed(feed,500).displayTimeMs,start);
 });
 
 test("dedicated app shell is independent of personal auth and does not store classroom data", async () => {
