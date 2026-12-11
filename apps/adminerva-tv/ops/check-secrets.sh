@@ -17,7 +17,7 @@ names=(
   ADMINERVA_TV_SESSION_KEY
 )
 # Permission errors must never trigger creation.
-existing="$(gcloud secrets list --project="$project" --format='value(name)' --quiet)"
+existing="$(gcloud secrets list --project="$project" --format='value(name)' --quiet | sed 's|.*/||')"
 missing=()
 blocked=0
 for name in "${names[@]}"; do
