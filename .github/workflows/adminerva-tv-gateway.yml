@@ -22,6 +22,7 @@ jobs:
         run: |
           bash -n apps/adminerva-tv/ops/check-secrets.sh
           bash -n apps/adminerva-tv/ops/deploy-disabled-gateway.sh
+          bash -n apps/adminerva-tv/ops/check-live-gateway.sh
       - name: Build candidate container
         run: docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t adminerva-tv:candidate apps/adminerva-tv
       - name: Verify disabled gateway and non-root runtime
