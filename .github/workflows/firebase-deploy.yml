@@ -2,6 +2,11 @@ name: Firebase backend deployment
 
 on:
   workflow_dispatch:
+    inputs:
+      class_tv_only:
+        description: "Redeploy only the two Class TV functions from main"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -31,12 +36,19 @@ jobs:
         id: deploy_scope
         env:
           BEFORE: ${{ github.event.before }}
+          CLASS_TV_ONLY: ${{ inputs.class_tv_only }}
         shell: bash
         run: |
           set -euo pipefail
           scope=full
           class_tv_indexes=false
-          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${CLASS_TV_ONLY:-false}" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::A Class TV redeploy must use the reviewed main branch."
+              exit 1
+            fi
+            scope=school_class_tv
+          elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
             if grep -Eq '^functions/school-class-tv(-[a-z-]+)?\.js$' <<< "$changes" &&
                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then

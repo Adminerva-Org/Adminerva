@@ -16,6 +16,8 @@ Use this checklist for a real, restricted production release, not instance setup
 - [ ] Confirm the backend release deploys the checked-in Firestore indexes and only the two Class TV functions unless a broader deployment was approved. Verify that both new collection-scope `class_tv_publications` indexes are ready in production before enabling the master switch; check the Ready status in the production console as described in the [Firestore index guide](https://firebase.google.com/docs/firestore/query-data/indexing). Successful emulator queries do not prove the production indexes are built. Confirm both master switches are off before deploying and that management and display are denied while off. Record the previous known-good app and gateway revisions, rollback owner, and the controls available to that owner.
 - [ ] On the actual classroom browser, verify that the dedicated host and install do not replace the main Adminerva app or its worker. Confirm that unconfigured and out-of-scope classes remain denied, without issuing access to those classes.
 
+After initial index deployment and review, the existing Firebase backend workflow has a main-only **Redeploy only the two Class TV functions** option. Select it when applying a reviewed flag change or restoring the disabled state; it does not provision the gateway, update indexes, change flags by itself, or select the pilot scope. Never use a branch or the default full deployment for a TV-only rollback.
+
 ## Gate 3: Enable the scoped pilot and verify
 
 - [ ] Enable only the verified scope after Gates 1 and 2 are recorded. Verify the exact live URL and the active adviser, appointed officer and admin screens. Do not use a student's account as an operator. Use an approved account for each role.
