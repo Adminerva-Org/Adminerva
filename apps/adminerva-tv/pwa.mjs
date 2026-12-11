@@ -29,3 +29,29 @@ export async function configureDisplayPwa({location, navigator, document, fetch}
     return false;
   }
 }
+
+
+const RELEASE = /^[a-f0-9]{64}$/;
+export async function checkDisplayRelease({location, fetch, current}) {
+  if (!RELEASE.test(current || "") || location.protocol !== "https:" ||
+      location.pathname !== "/" || location.search) return null;
+  try {
+    const response = await fetch("/", {method:"HEAD", credentials:"omit", cache:"no-store",
+      redirect:"error", signal:AbortSignal.timeout(5000)});
+    if (!response.ok || response.headers.get("X-Adminerva-TV-Origin") !== location.origin) return null;
+    const version = response.headers.get("X-Adminerva-TV-Release");
+    if (!RELEASE.test(version || "")) return null;
+    return {version, available:version !== current,
+      critical:response.headers.get("X-Adminerva-TV-Critical") === "true"};
+  } catch { return null; }
+}
+
+// Only a verified timetable gap or an idle, unpaired screen is safe for
+// unattended routine updates. Unknown timetable state is not a break.
+export function shouldApplyDisplayUpdate({critical, manual, busy, offline, visible,
+  idle, verifiedGap, deferred, attempted}) {
+  if (busy || offline || !visible) return false;
+  if (manual) return true;
+  if (attempted) return false;
+  return critical || (!deferred && (idle || verifiedGap));
+}
