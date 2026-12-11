@@ -84,13 +84,13 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),"adminerva-class-tv-release-"));
   try {
     // Simulate only the checked change list. Never invoke the deploy steps.
-    fs.writeFileSync(path.join(dir,"git"), '#!/bin/sh\ncase "$1" in cat-file) exit 0;; diff) printf "%s\\n" "$FIXTURE_CHANGED";; *) exit 99;; esac\n', {mode:0o755});
+    fs.writeFileSync(path.join(dir,"git"), '#!/bin/sh\ncase "$1" in cat-file) exit 0;; diff) printf "%s\\n" "$FIXTURE_CHANGED";; show) case "$2" in before:*) printf "%s\\n" "$FIXTURE_BEFORE_ENV";; after:*) printf "%s\\n" "$FIXTURE_AFTER_ENV";; *) exit 99;; esac;; *) exit 99;; esac\n', {mode:0o755});
     const output = path.join(dir,"outputs");
-    const select = ({event,ref="refs/heads/main",manual="",paths=[]}) => {
+    const select = ({event,ref="refs/heads/main",manual="",paths=[],beforeEnv="",afterEnv=""}) => {
       fs.writeFileSync(output,"");
       const r = spawnSync("bash",["-c",script],{encoding:"utf8",env:{...process.env,
         PATH:dir+path.delimiter+process.env.PATH, GITHUB_OUTPUT:output,GITHUB_EVENT_NAME:event,
-        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,FIXTURE_CHANGED:paths.join("\n")}});
+        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
       return {status:r.status,stdout:r.stdout, output:fs.readFileSync(output,"utf8")};
     };
     const narrow = "scope=school_class_tv\nclass_tv_indexes=false\n";
@@ -102,6 +102,13 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(wrongBranch.output,"");
     assert.equal(select({event:"workflow_dispatch",manual:"false"}).output,broad);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
+    const envPath = "functions/.env.reporeview-e7ca4";
+    const enabled = "ADMINERVA_CLASS_TV_ENABLED=true\nADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://tv.example.invalid";
+    assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled}).output,narrow);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:"ADMINERVA_CLASS_TV_ENABLED=false"}).output,narrow);
+    assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\nOTHER_SETTING=yes"}).output,broad);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:"OTHER_SETTING=yes",afterEnv:enabled}).output,broad);
+
     assert.equal(select({event:"push",paths:["firestore.indexes.json","functions/index.js","functions/school-class-tv-feed.js"]}).output,
       "scope=school_class_tv\nclass_tv_indexes=true\n");
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js","functions/school-enrollment.js"]}).output,broad);
