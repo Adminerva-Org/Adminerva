@@ -23,6 +23,8 @@ const KEY = /^[A-Za-z0-9_-]{43}$/;
 const LIMIT = 1024;
 const MAX_RESPONSE_BYTES = 96 * 1024;
 const DISALLOWED_SEC_FETCH = new Set(["cross-site", "same-site"]);
+// Both the legacy service URL and deterministic Cloud Run service URL are supported.
+const RUN_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)?\.run\.app$/;
 
 function httpsOrigin(value) {
   if (typeof value !== "string") return null;
@@ -39,14 +41,18 @@ function secret(value) {
 export function gatewayConfig(env) {
   const origin = httpsOrigin(env.ADMINERVA_TV_GATEWAY_ORIGIN);
   const upstream = httpsOrigin(env.ADMINERVA_TV_DISPLAY_UPSTREAM);
+  const transport = env.ADMINERVA_TV_TRANSPORT ?? "load-balancer";
   const proxy = secret(env.ADMINERVA_CLASS_TV_PROXY_TOKEN);
   const sourceKey = secret(env.ADMINERVA_TV_SOURCE_HMAC_KEY);
   const sessionKey = secret(env.ADMINERVA_TV_SESSION_KEY);
   if (env.ADMINERVA_TV_GATEWAY_ENABLED !== "true" || !origin || !upstream || !proxy || !sourceKey || !sessionKey ||
-      origin.origin === upstream.origin || !/^[a-z0-9-]+\.run\.app$/.test(upstream.hostname) ||
+      origin.origin === upstream.origin || !RUN_HOST.test(upstream.hostname) ||
+      !["load-balancer","cloud-run-direct"].includes(transport) ||
+      (transport === "cloud-run-direct" && (!RUN_HOST.test(origin.hostname) || origin.port)) ||
+      (transport === "load-balancer" && RUN_HOST.test(origin.hostname)) ||
       upstream.port || proxy.equals(sourceKey) || sessionKey.equals(proxy) || sessionKey.equals(sourceKey)) return null;
   return {origin:origin.origin, host:origin.host, upstream:upstream.origin, proxyToken:env.ADMINERVA_CLASS_TV_PROXY_TOKEN, sourceKey, sessionKey,
-    criticalUpdate:env.ADMINERVA_TV_CRITICAL_UPDATE === "true"};
+    transport, criticalUpdate:env.ADMINERVA_TV_CRITICAL_UPDATE === "true"};
 }
 
 export function getIdToken(audience, request = fetch, now = Date.now) {
@@ -110,6 +116,22 @@ export function createGateway({
   // Each immutable gateway revision fingerprints its actual packaged shell.
   // No student data, secrets or deployment environment values enter the digest.
   let release;
+  // Direct Cloud Run has no verified per-client IP contract. Charge every pair
+  // attempt to one opaque source bucket per section, never a browser header.
+  // Keep the existing durable eight-attempt source quota and a small process-
+  // local admission budget before any upstream call. The latter is not a
+  // distributed edge rate limiter and resets when an instance restarts.
+  const direct = config?.transport === "cloud-run-direct";
+  const sharedSource = direct ? createHmac("sha256", config.sourceKey)
+    .update("adminerva-tv-direct-shared-v1").digest("base64url") : null;
+  let pairWindow = -1, pairCount = 0;
+  function admitPair() {
+    const window = Math.floor(now() / 60_000);
+    if (window !== pairWindow) {pairWindow = window; pairCount = 0;}
+    if (pairCount >= 12) return false;
+    pairCount++;
+    return true;
+  }
   function releaseId() {
     if (!release) release = (async () => {
       const hash = createHash("sha256");
@@ -126,7 +148,7 @@ export function createGateway({
     const path = request.url;
     // Production perimeter must disable the default gateway URL and replace
     // this LB header. Never trust a request-supplied forwarded chain.
-    const identity = config && networkSource(oneHeader(request,"x-adminerva-tv-client-ip"), config.sourceKey);
+    const identity = config && (direct ? sharedSource : networkSource(oneHeader(request,"x-adminerva-tv-client-ip"), config.sourceKey));
     if (!config || !identity || oneHeader(request,"host") !== config.host) return failure(response,404);
     const asset = ASSETS.get(path);
     if (asset && ["GET","HEAD"].includes(request.method)) {
@@ -171,6 +193,7 @@ export function createGateway({
         const {expiresAtMs:_expiresAtMs,...credential}=current;
         body=Buffer.from(JSON.stringify(credential));
       }
+      if (direct && pairing && !admitPair()) return failure(response,429,{"Retry-After":"60"});
       const upstream = await requestUpstream(config.upstream + path,{
         method:"POST",body,redirect:"error",signal:AbortSignal.timeout(7000),
         headers:{"Authorization":"Bearer " + await invokeToken(),"Content-Type":"application/json",
