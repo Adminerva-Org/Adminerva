@@ -80,19 +80,27 @@ async function changeClassTvContent({db, tx, scope, uid, input, now, permissions
   return {itemId, status: next.status, revision: next.revision};
 }
 
+function currentClassTvPublications(scopedCollection, now) {
+  return scopedCollection.where("status", "==", "published")
+    .where("audience", "==", "class-display").where("visibleUntil", ">", now);
+}
+
 async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId}) {
   const prefix = "schools/" + scope.schoolId + "/";
   const mode = permissions.adviser ? "adviser" : permissions.officer ? "officer" :
     permissions.schoolAdmin ? "school_admin" : null;
   if (!mode) deny("permission-denied", "This Class TV content action is not available to your role.");
-  let query = db.collection(prefix + "class_tv_publications").where("scopeId", "==", scopeId);
-  query = mode === "school_admin" ? query.where("status", "==", "published") :
-    query.where("status", "in", ["draft", "published"]);
-  if (mode === "officer") query = query.where("authorUid", "==", uid);
-  const found = await tx.get(query.limit(101));
-  if (found.size >= 101) deny("resource-exhausted", "Class TV content needs to be paginated before it can be listed.");
+  let scoped = db.collection(prefix + "class_tv_publications").where("scopeId", "==", scopeId);
+  if (mode === "officer") scoped = scoped.where("authorUid", "==", uid);
+  // Expired publications remain in the audit history, not in the working list.
+  const [publishedFound, draftsFound] = await Promise.all([
+    tx.get(currentClassTvPublications(scoped,now).limit(101)),
+    mode === "school_admin" ? Promise.resolve({docs: []}) : tx.get(scoped.where("status", "==", "draft").limit(101))
+  ]);
+  const documents = [...publishedFound.docs,...draftsFound.docs];
+  if (documents.length > 100) deny("resource-exhausted", "Class TV content needs to be paginated before it can be listed.");
   const items = [];
-  for (const doc of found.docs) {
+  for (const doc of documents) {
     const row = doc.data();
     if (!sameScope(row, scope) || row.scopeId !== scopeId || typeof row.itemId !== "string" ||
         !ID.test(row.itemId) || doc.id !== scopeId + "_" + row.itemId ||
@@ -101,7 +109,7 @@ async function listClassTvContent({db, tx, scope, uid, now, permissions, scopeId
     if (mode === "officer" && row.authorUid !== uid) continue;
     const published = row.status === "published";
     if (published && (row.audience !== "class-display" || !Number.isSafeInteger(row.visibleFrom) ||
-        !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil <= row.visibleFrom)) continue;
+        !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil <= row.visibleFrom || row.visibleUntil <= now)) continue;
     const live = published && row.visibleFrom <= now && row.visibleUntil > now;
     if (mode === "school_admin" && !live) continue;
     const title = safeListedText(row.title, 100);
@@ -124,4 +132,4 @@ function safeListedText(value, max) {
     value.trim() : "";
 }
 
-module.exports = {changeClassTvContent, listClassTvContent};
+module.exports = {changeClassTvContent, currentClassTvPublications, listClassTvContent};

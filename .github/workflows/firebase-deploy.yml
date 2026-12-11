@@ -35,11 +35,13 @@ jobs:
         run: |
           set -euo pipefail
           scope=full
+          class_tv_indexes=false
           if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
-            if [[ "$changes" == *"functions/school-class-tv.js"* ]] &&
-               [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js)$' || true)" ]]; then
+            if grep -Eq '^functions/school-class-tv(-[a-z-]+)?\.js$' <<< "$changes" &&
+               [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then
               scope=school_class_tv
+              if grep -qxF "firestore.indexes.json" <<< "$changes"; then class_tv_indexes=true; fi
             elif [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
               scope=studio_browser_java
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-projects.js)" ]]; then
@@ -87,6 +89,7 @@ jobs:
             fi
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "class_tv_indexes=$class_tv_indexes" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -180,6 +183,9 @@ jobs:
       - name: Deploy advisory and attendance only
         if: steps.deploy_scope.outputs.scope == 'advisory_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAcademics,functions:schoolAttendance --non-interactive
+      - name: Deploy indexes for the restricted Class TV release
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv' && steps.deploy_scope.outputs.class_tv_indexes == 'true'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:indexes --non-interactive
       - name: Deploy verified Class TV handlers only
         # Both Secret Manager bindings must exist before merge. Runtime pilot
         # and display origin stay disabled unless separately configured.

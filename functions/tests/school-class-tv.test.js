@@ -39,7 +39,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
       if (typeof path === "string") { readPaths.push(path); return {data: () => rows[path]}; }
       const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
         key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
-          op === "==" ? row[field] === value : op === "in" && value.includes(row[field])
+          op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "in" && value.includes(row[field])
         )).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
       return {docs, size: docs.length};
     },
@@ -237,6 +237,24 @@ test("management lists are scoped to the viewer and never return author identifi
   assert.equal(admin[0].live, true);
   assert.equal((await current.access("teacher", request)).items.find(x => x.itemId === contentDraft.itemId).canWithdraw, true);
   await assert.rejects(current.access("student", request), denied);
+});
+
+test("expired publications do not consume the working notice limit for any role", async () => {
+  const scopeId = createHash("sha256").update(JSON.stringify([scope.yearId, scope.sectionId])).digest("hex");
+  const path = prefix + "class_tv_publications/" + scopeId + "_";
+  const published = {...scope,scopeId,status:"published",audience:"class-display",title:"Current notice",body:"",
+    kind:"reminder",authorUid:"officer",revision:2,updatedAtMs:start,visibleFrom:start-1000};
+  const overrides = Object.fromEntries(Array.from({length:105},(_, i) => [path+"expired-"+i,
+    {...published,itemId:"expired-"+i,visibleUntil:start}]));
+  overrides[prefix+"sections/"+scope.sectionId] = {...scope,status:"active",name:"Fixture section"};
+  overrides[path+"active"] = {...published,itemId:"active",visibleUntil:start+60_000};
+  const current = setup({overrides});
+  for (const uid of ["teacher","officer","admin"]) {
+    assert.deepEqual((await current.access(uid,{action:"content_list"})).items.map(x=>x.itemId),["active"]);
+  }
+  const device = await current.pair((await rotate(current)).pin);
+  assert.deepEqual((await current.feed(device)).items.map(x=>x.title),["Current notice"]);
+  assert.equal(current.writes.filter(x=>x.path.includes("class_tv_publications")).length,0);
 });
 
 test("foreign-scope and inconsistent TV content rows are withheld from management lists", async () => {

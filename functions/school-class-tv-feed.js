@@ -1,5 +1,6 @@
 "use strict";
 
+const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {authorizeClassTvDevice} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
 const {displayProjection, pilotScopes, sameScope} = require("./school-class-tv-policy.js");
@@ -95,9 +96,8 @@ function createClassTvFeedService({
       const [section, profile, publications] = await Promise.all([
         tx.get(db.doc(prefix + "sections/" + scope.sectionId)),
         tx.get(db.doc(prefix + "configuration/profile")),
-        tx.get(db.collection(prefix + "class_tv_publications")
-          .where("scopeId", "==", scopeId).where("status", "==", "published")
-          .where("audience", "==", "class-display").limit(LIMIT + 1))
+        tx.get(currentClassTvPublications(db.collection(prefix + "class_tv_publications")
+          .where("scopeId", "==", scopeId),serverNow).limit(LIMIT + 1))
       ]);
       const sectionRow = section.data();
       if (sectionRow?.schoolId !== scope.schoolId || sectionRow.status !== "active" ||

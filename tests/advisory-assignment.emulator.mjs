@@ -146,9 +146,17 @@ test("Class TV pairing caps simultaneous leases and revalidates display access a
   [root+"course_offerings/offering-a"]:official,
   [root+"class_schedules/offering-a"]:{...official,offeringId:"offering-a",meetings:[{day:"thu",startTime:"08:00",endTime:"09:00"}]},
   [root+"class_tv_publications/"+scopeId+"_approved"]:{...scope,scopeId,itemId:"approved",kind:"reminder",status:"published",
-   audience:"class-display",title:"Bring paper",body:"",visibleFrom:time,visibleUntil:time+60_000}
+   audience:"class-display",title:"Bring paper",body:"",visibleFrom:time,visibleUntil:time+60_000,updatedAtMs:time,revision:2}
  };
- await Promise.all(Object.entries(records).map(([path,data])=>db.doc(path).set(data)));
+ const batch=db.batch();
+ for(const [path,data] of Object.entries(records)) batch.set(db.doc(path),data);
+ const notices=root+"class_tv_publications/"+scopeId+"_";
+ for(let i=0;i<105;i++){
+  const itemId="expired-"+i;
+  batch.set(db.doc(notices+itemId),{...records[notices+"approved"],itemId,title:"Old notice",
+   visibleFrom:time-60_000,visibleUntil:time,updatedAtMs:time-60_000});
+ }
+ await batch.commit();
  const {pin}=await invoke("adviser","display_rotate_pin",{expectedRevision:0});
  const attempts=await Promise.all(Array.from({length:4},(_,index)=>pair({...scope,pin},"a".repeat(42)+index)));
  const paired=attempts.filter(row=>row.paired);
@@ -166,7 +174,8 @@ test("Class TV pairing caps simultaneous leases and revalidates display access a
  }
  const output=await feed(request(first));
  assert.deepEqual(output.schedule,[{startTime:"08:00",endTime:"09:00",subject:"Programming"}]);
- assert.equal(output.items[0].title,"Bring paper");
+ assert.deepEqual(output.items.map(item=>item.title),["Bring paper"]);
+ assert.deepEqual((await invoke("admin","admin_notices")).items.map(item=>item.title),["Bring paper"]);
  const ts=(await db.doc(root+"class_tv_device_pools/"+scopeId).get()).data();
  assert.equal(ts.leases.length,3);
  assert.deepEqual(await release(request(first)),{released:true});

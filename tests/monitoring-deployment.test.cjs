@@ -53,3 +53,19 @@ test("Class TV binds only its own secrets and the display export is private", ()
   assert.equal(display.maxInstances, 2);
   assert.equal(display.timeoutSeconds, 15);
 });
+
+test("Class TV publishes the two active-notice indexes before deploying its functions", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.resolve(__dirname,"..");
+  const config = JSON.parse(fs.readFileSync(path.join(root,"firestore.indexes.json"),"utf8"));
+  const indexes = config.indexes.filter(index => index.collectionGroup === "class_tv_publications");
+  assert.deepEqual(indexes.map(index => index.fields.map(field => field.fieldPath)), [
+    ["scopeId","status","audience","visibleUntil"],
+    ["scopeId","authorUid","status","audience","visibleUntil"]
+  ]);
+  assert.ok(indexes.every(index => index.queryScope === "COLLECTION" &&
+    index.fields.every(field => field.order === "ASCENDING")));
+  const workflow = fs.readFileSync(path.join(root,".github/workflows/firebase-deploy.yml"),"utf8");
+  assert.match(workflow, /Deploy indexes for the restricted Class TV release\n[^\n]+class_tv_indexes[^\n]+\n[^\n]+--only firestore:indexes[^\n]*\n\s*- name: Deploy verified Class TV handlers only/);
+});
