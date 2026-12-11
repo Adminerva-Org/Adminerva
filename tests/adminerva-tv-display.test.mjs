@@ -6,7 +6,7 @@ import {verifyDisplayOrigin,configureDisplayPwa} from "../apps/adminerva-tv/pwa.
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {pairingInput, receivedFeed, scheduleMarkers} from "../apps/adminerva-tv/protocol.mjs";
+import {pairingInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
 
 const start = Date.UTC(2026, 11, 10, 1);
 const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
@@ -256,4 +256,15 @@ test("gateway resumes a browser after reload and never returns a raw device cred
   assert.deepEqual(forwarded[1],{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
   assert.equal(forwarded.length,5);
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test("countdown transitions at the official bell and does not guess overlapping periods", () => {
+  const rows = [{startTime:"09:00",endTime:"10:00"},{startTime:"10:05",endTime:"11:00"}];
+  const at = (h,m,s=0) => Date.UTC(2026,11,10,h,m,s);
+  assert.deepEqual(scheduleCountdown(rows,at(0,59,59),"Asia/Manila"),{kind:"starts",remainingSeconds:1});
+  assert.deepEqual(scheduleCountdown(rows,at(1,0),"Asia/Manila"),{kind:"ends",remainingSeconds:3600});
+  assert.deepEqual(scheduleCountdown(rows,at(2,0),"Asia/Manila"),{kind:"starts",remainingSeconds:300});
+  assert.equal(scheduleCountdown(rows,at(3,0),"Asia/Manila"),null);
+  assert.equal(scheduleCountdown([...rows,rows[0]],at(1,0),"Asia/Manila"),null);
+  assert.equal(scheduleCountdown(rows,at(1,0),"Invalid/Zone"),null);
 });
