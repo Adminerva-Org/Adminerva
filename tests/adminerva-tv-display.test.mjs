@@ -339,3 +339,21 @@ test("direct hosting requires an explicit Cloud Run origin and supports both ser
  assert.equal(gatewayConfig({...env,ADMINERVA_TV_DISPLAY_UPSTREAM:"https://other.invalid"}),null);
  assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_TRANSPORT:"unknown"}),null);
 });
+
+
+test("direct Cloud Run serves the exact dedicated shell without a load balancer header",async()=>{
+ const config=gatewayConfig({...gatewayEnv,ADMINERVA_TV_TRANSPORT:"cloud-run-direct",
+  ADMINERVA_TV_GATEWAY_ORIGIN:"https://tv-123.asia-southeast1.run.app"});
+ const server=createServer(createGateway({config,invokeToken:async()=>{throw Error("No forwarding expected");}}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ try {
+  const result=await new Promise((resolve,reject)=>{
+   const req=httpRequest({host:"127.0.0.1",port:server.address().port,path:"/",method:"HEAD",
+    headers:{Host:config.host}},res=>{res.resume();res.on("end",()=>resolve({status:res.statusCode,headers:res.headers}));});
+   req.on("error",reject);req.end();
+  });
+  assert.equal(result.status,200);
+  assert.equal(result.headers["x-adminerva-tv-origin"],config.origin);
+  assert.equal(result.headers["cache-control"],"no-store");
+ } finally {await new Promise(resolve=>server.close(resolve));}
+});
