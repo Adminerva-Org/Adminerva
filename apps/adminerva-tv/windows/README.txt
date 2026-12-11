@@ -7,16 +7,20 @@ confirmed dedicated production TV address. The gateway must be live first.
 1. Extract the downloaded ZIP.
 2. Open PowerShell in the extracted folder and review the setup script.
 3. Run .\Install-Adminerva-TV.ps1 and enter the approved HTTPS origin.
-4. Type YES to create the desktop and Startup shortcuts.
+4. Type YES to apply the default fullscreen and Windows sign-in preferences.
 5. Pair with the adviser-provided classroom locator and PIN.
 
 The TV opens automatically after sign-in to the same Windows account.
 The dedicated Edge profile is separate from personal browser sessions.
-Valid pairing resumes through the gateway; expired or revoked device
-credentials may require pairing again. Server-hosted TV updates are applied
+Valid pairing resumes through the gateway. New leases last 30 days and
+renew on successful feeds within seven days of expiry, up to 180 days
+from pairing. Expired or revoked devices require pairing again. Server-hosted TV updates are applied
 by the display itself. The startup script does not update its own files.
-Use the Full screen button as supported by the browser. Automatic Windows
-logon, system kiosk configuration and fullscreen restoration are not provided.
+Fullscreen is requested at launch; if Edge ignores it, use the Full screen
+button or F11. Rerun setup with -Windowed for a maximized window, or
+-NoStartup to remove automatic sign-in launch while retaining the desktop
+shortcut. Automatic Windows logon, system kiosk configuration and fullscreen
+restoration after reload are not guaranteed.
 
 To remove startup and desktop shortcuts, disconnect the display, then run
 .\Install-Adminerva-TV.ps1 -Uninstall
