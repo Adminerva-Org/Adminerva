@@ -50,10 +50,20 @@ jobs:
             scope=school_class_tv
           elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
-            # A production dotenv-only TV switch change must not redeploy unrelated functions.
-            # Check both revisions so deleting an unrelated setting cannot enter this scope.
+            # Only the two TV settings may use the narrow dotenv release.
+            # Check both revisions, including deletion of unrelated settings.
+            tv_env_only() {
+              local rev="$1" content
+              if ! git cat-file -e "$rev:functions/.env.reporeview-e7ca4" 2>/dev/null; then
+                return 0
+              fi
+              content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
+              ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
+            }
             if [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
-               ! git show "$BEFORE:functions/.env.reporeview-e7ca4" 2>/dev/null | grep -Ev '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)
+               tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
+              scope=school_class_tv
+            elif grep -Eq '^functions/school-class-tv(-[a-z-]+)?\.js$' <<< "$changes" &&
                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then
               scope=school_class_tv
               if grep -qxF "firestore.indexes.json" <<< "$changes"; then class_tv_indexes=true; fi
