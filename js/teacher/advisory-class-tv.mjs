@@ -88,13 +88,12 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
     try {
       const result = await call(scope, actionName, payload);
       if (turn !== generation || !dialog.open) return;
-      if (actionName === "display_rotate_pin" && typeof result?.pin === "string" &&
-          /^[0-9]{10}$/.test(result.pin) && !document.hidden) {
-        pinOutput.textContent = result.pin;
-        pinOutput.hidden = false;
-        pinOutput.focus();
-      }
       await load(turn, message);
+      if (actionName === "display_rotate_code" && turn === generation && dialog.open && !document.hidden &&
+          typeof result?.code === "string" && /^[0-9]{12}$/.test(result.code)) {
+        pinOutput.textContent = result.code.match(/.{4}/g).join("-");
+        pinOutput.hidden = false;
+      }
     } catch (error) {
       if (turn === generation && dialog.open) {
         status.textContent = error?.code === "functions/failed-precondition" ?
@@ -109,39 +108,48 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
   function controls(settings, devices, directory) {
     const displays = node("section", "", "space-y-3");
     displays.append(node("h3", "Classroom displays", "font-extrabold"));
-    const locator = [selected.schoolId, selected.sectionId, selected.yearId].join("/");
-    const locatorLabel = node("label", "Class locator", "block text-sm font-bold");
-    const locatorField = node("input", "", inputClass);
-    locatorField.type = "text";
-    locatorField.value = locator;
-    locatorField.readOnly = true;
-    locatorLabel.append(locatorField);
-    const copyNotice = node("p", "", "text-sm text-slate-700");
-    copyNotice.setAttribute("role", "status");
-    const copyLocator = action("Copy class locator", async () => {
-      try {
-        await navigator.clipboard.writeText(locator);
-        if (locatorField.isConnected && dialog.open) copyNotice.textContent = "Class locator copied.";
-      } catch {
-        if (!locatorField.isConnected || !dialog.open) return;
-        locatorField.focus();
-        locatorField.select();
-        copyNotice.textContent = "Class locator selected. Copy it or enter it manually on the TV.";
-      }
-    });
-    displays.append(locatorLabel, copyLocator, copyNotice);
-    displays.append(node("p", settings.enabled && settings.configuredByCurrentAdviser ? "Display is enabled." :
-      settings.enabled ? "A previous adviser configured the display. Generate a new PIN before use." : "Display is off.",
-    "text-sm text-slate-700"));
-    const buttons = node("div", "", "flex flex-wrap gap-2");
-    if (settings.canRotate) buttons.append(action(settings.enabled ? "Rotate TV PIN" : "Generate TV PIN", () =>
-      mutate("display_rotate_pin", {expectedRevision: settings.revision},
-        "TV PIN generated. Share it only for classroom use.",
-        settings.enabled ? "Rotate the TV PIN? This disconnects every screen paired with the old PIN." : null)));
-    if (settings.canDisable && settings.enabled) buttons.append(action("Turn off displays", () =>
-      mutate("display_disable", {expectedRevision: settings.revision},
-        "Displays turned off.", "Turn off every display for this section? A new PIN will be required to restart.")));
-    displays.append(buttons);
+    const current=settings.enabled && settings.configuredByCurrentAdviser;
+    displays.append(node("p", current ? "Display is enabled. Your classroom access code is reusable." :
+      settings.enabled ? "A previous adviser configured the display. Create your own access code before use." : "Display is off.",
+      "text-sm text-slate-700"));
+    const buttons=node("div","","flex flex-wrap gap-2");
+    const codeStatus=node("p","","text-sm text-slate-700");
+    codeStatus.setAttribute("role","status");
+    async function reveal(copy=false){
+      if(!selected||busy||!dialog.open)return;
+      const scope=selected,turn=generation;
+      if(!copy&&!pinOutput.hidden){clearPin();return;}
+      setBusy(true);
+      try{
+        const result=await call(scope,"display_access_code");
+        if(turn!==generation||!dialog.open||document.hidden)return;
+        if(typeof result?.code!=="string"||!(/^[0-9]{12}$/).test(result.code))throw Error("Invalid code");
+        if(!settings.hasAccessCode)await load(turn,"Access code ready. Existing devices are unchanged.");
+        if(turn!==generation||!dialog.open||document.hidden)return;
+        pinOutput.textContent=result.code.match(/.{4}/g).join("-");
+        pinOutput.hidden=false;
+        if(copy){
+          try{await navigator.clipboard.writeText(result.code);status.textContent="Access code copied.";}
+          catch{status.textContent="Access code shown. Copy the digits manually.";}
+        }else status.textContent="Your existing classroom access code.";
+      }catch{if(turn===generation&&dialog.open)status.textContent="Could not retrieve access code. Try again; do not rotate it for a connection error.";}
+      finally{if(turn===generation)setBusy(false);}
+    }
+    if(current){
+      buttons.append(action("Show / hide access code",()=>reveal()),action("Copy access code",()=>reveal(true)));
+    }
+    const open=node("a","Open TV display",buttonClass);
+    open.href="https://adminerva-tv-gateway-902176956124.asia-southeast1.run.app/";
+    open.target="_blank";open.rel="noopener noreferrer";
+    buttons.append(open);
+    if(settings.canRotate)buttons.append(action(current ? "Regenerate access code" : "Enable classroom TV",()=>
+      mutate("display_rotate_code",{expectedRevision:settings.revision},
+        "Classroom access code ready. It can be retrieved any time.",
+        settings.enabled ? "Replace the classroom access code? This disconnects all currently paired screens." : null)));
+    if(settings.canDisable&&settings.enabled)buttons.append(action("Turn off displays",()=>
+      mutate("display_disable",{expectedRevision:settings.revision},"Displays turned off.",
+        "Turn off every display for this section? A new access code will be needed to restart.")));
+    displays.append(buttons,codeStatus);
     const deviceList = node("ul", "", "divide-y");
     for (const [index, device] of devices.devices.entries()) {
       const row = node("li", "", "flex flex-wrap items-center justify-between gap-2 py-2 text-sm");
@@ -149,7 +157,7 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       row.append(node("span", "Device " + (index + 1) + " · " + device.deviceId.slice(-5) + " · Expires " + expiry + " PHT"));
       if (devices.canRevoke) row.append(action("Revoke device " + (index + 1), () =>
         mutate("display_device_revoke", {expectedRevision: devices.revision, deviceId: device.deviceId},
-          "Device revoked. Other displays are unchanged.", "Revoke this device? Someone with the current PIN can pair it again.")));
+          "Device revoked. Other displays are unchanged.", "Revoke this device? Someone with the current access code can pair it again.")));
       deviceList.append(row);
     }
     if (deviceList.childElementCount) displays.append(deviceList);
