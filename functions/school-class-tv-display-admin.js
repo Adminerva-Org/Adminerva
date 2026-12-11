@@ -17,7 +17,7 @@ function displayConfigSummary(config, context, uid) {
     enabled: config?.enabled === true,
     revision: config?.revision ?? 0,
     canRotate: context.permissions.adviser,
-    hasAccessCode: Boolean(config?.accessCodeKey),
+    ...(config?.accessCodeKey ? {hasAccessCode:true} : {}),
     canDisable: context.permissions.adviser || context.permissions.schoolAdmin,
     ...(context.permissions.adviser ? {
       configuredByCurrentAdviser: Boolean(config && config.adviserUid === uid &&
@@ -95,6 +95,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
       return {code};
     }
     // Migrate in place: retain the legacy verifier, epoch, devices and revision history.
+    if(existing.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Display settings require review.");
     const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret});
     if(!allocated)deny("unavailable","Could not allocate classroom access code.");
     tx.create(allocated.ref,{...scope,pinEpoch:existing.pinEpoch});
@@ -138,7 +139,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     ...scope, action: rotate ? "display_pin_rotated" : "display_disabled",
     actorUid: uid, previousRevision: revision, revision: next.revision, pinEpoch: next.pinEpoch, createdAtMs: now
   });
-  // The active adviser sees the PIN once, on successful rotation only.
+  // New access codes remain encrypted and retrievable by the current adviser.
   return {...displayConfigSummary(next, context, uid), ...(allocated ? {code:allocated.code} : rotate ? {pin} : {})};
 }
 
