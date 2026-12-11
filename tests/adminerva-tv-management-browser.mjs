@@ -6,6 +6,17 @@ import {readFile} from "node:fs/promises";
 import {chromium} from "playwright";
 
 const source = await readFile(new URL("../js/class-tv/notice-manager.mjs", import.meta.url));
+const advisorySource = await readFile(new URL("../js/teacher/advisory-class-tv.mjs", import.meta.url));
+const advisoryFixture = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Class TV advisory fixture</title><section id="host" hidden><button id="launch">Manage Class TV</button></section><dialog id="dialog"><p id="status"></p><output id="pin" tabindex="-1" hidden></output><div id="body"></div><div id="notice"></div><button id="close">Close fixture</button></dialog><script type="module" src="/advisory-fixture.mjs"></script></html>';
+const advisoryHarness = [
+  'import {createAdvisoryClassTv} from "/teacher/advisory-class-tv.mjs";',
+  'const scope = {schoolId:"fixture-school",sectionId:"fixture-section",yearId:"fixture-year"};',
+  'const el = id => document.getElementById(id);',
+  'const panel = createAdvisoryClassTv({host:el("host"),launch:el("launch"),dialog:el("dialog"),status:el("status"),body:el("body"),pinOutput:el("pin"),noticeHost:el("notice"),call:async (_scope,action) => ({',
+  ' access:{...scope,permissions:{adviser:true}},display_settings:{revision:0,enabled:false,canRotate:true},display_device_list:{devices:[]},officer_list:{candidates:[],appointments:[]},content_list:{items:[]},display_rotate_pin:{pin:"0012345678"}',
+  '})[action]});',
+  'panel.setScope(scope); el("close").onclick = () => el("dialog").close();'
+].join("\n");
 const fixture = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Class TV management fixture</title><main></main><script type="module" src="/fixture.mjs"></script></html>';
 const harness = [
   'import {createClassTvNoticeManager} from "/notice-manager.mjs";',
@@ -35,11 +46,15 @@ const harness = [
 
 const assets = new Map([
   ["/", ["text/html; charset=utf-8",fixture]],
+  ["/advisory", ["text/html; charset=utf-8",advisoryFixture]],
+  ["/advisory-fixture.mjs", ["text/javascript; charset=utf-8",advisoryHarness]],
+  ["/teacher/advisory-class-tv.mjs", ["text/javascript; charset=utf-8",advisorySource]],
+  ["/class-tv/notice-manager.mjs", ["text/javascript; charset=utf-8",source]],
   ["/notice-manager.mjs", ["text/javascript; charset=utf-8",source]],
   ["/fixture.mjs", ["text/javascript; charset=utf-8",harness]]
 ]);
 const server = createServer((req,res) => {
-  const response = assets.get(req.url);
+  const response = assets.get(new URL(req.url,"http://localhost").pathname);
   if (!response) { res.writeHead(404); return res.end(); }
   res.writeHead(200,{"Content-Type":response[0]});
   res.end(response[1]);
@@ -120,7 +135,34 @@ try {
   await adviser.getByRole("button",{name:"Review for TV"}).click();
   await adviser.locator("form").getByText("Current reviewed title",{exact:true}).waitFor();
   assert.equal(await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).evaluate(x=>x.checked),false);
-  console.log("Class TV management browser fixture passed: role workflow and changed-draft recovery");
+  await page.addInitScript(() => {
+    window.fixtureClipboard = [];
+    window.fixtureDenyClipboard = false;
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value => {
+      if (window.fixtureDenyClipboard) throw Error("Fixture permission denied");
+      window.fixtureClipboard.push(value);
+    }}});
+  });
+  await page.goto("http://127.0.0.1:" + server.address().port + "/advisory");
+  await page.getByRole("button",{name:"Manage Class TV"}).click();
+  const locator = page.getByLabel("Class locator",{exact:true});
+  const exactLocator = "fixture-school/fixture-section/fixture-year";
+  await locator.waitFor();
+  assert.equal(await locator.inputValue(),exactLocator);
+  assert.equal(await locator.evaluate(x=>x.readOnly),true);
+  await page.getByRole("button",{name:"Generate TV PIN"}).click();
+  await page.getByText("0012345678",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Copy class locator"}).click();
+  await page.getByText("Class locator copied.",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.fixtureClipboard),[exactLocator],"Only the locator is copied, not the PIN");
+  await page.evaluate(() => {window.fixtureDenyClipboard=true;});
+  await page.getByRole("button",{name:"Copy class locator"}).click();
+  await page.getByText("Class locator selected.",{exact:false}).waitFor();
+  assert.deepEqual(await locator.evaluate(x => [document.activeElement===x,x.selectionStart,x.selectionEnd]),
+    [true,0,exactLocator.length]);
+  await page.getByRole("button",{name:"Close fixture"}).click();
+  await page.waitForFunction(() => document.querySelector("#pin").textContent === "");
+  console.log("Class TV management browser fixture passed: role workflow, changed-draft recovery, and adviser locator");
 } finally {
   await browser?.close();
   if (server.listening) await new Promise(done => server.close(done));

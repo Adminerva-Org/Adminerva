@@ -101,7 +101,26 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
     const displays = node("section", "", "space-y-3");
     displays.append(node("h3", "Classroom displays", "font-extrabold"));
     const locator = [selected.schoolId, selected.sectionId, selected.yearId].join("/");
-    displays.append(node("p", "Class locator: " + locator, "break-all text-sm text-slate-700"));
+    const locatorLabel = node("label", "Class locator", "block text-sm font-bold");
+    const locatorField = node("input", "", inputClass);
+    locatorField.type = "text";
+    locatorField.value = locator;
+    locatorField.readOnly = true;
+    locatorLabel.append(locatorField);
+    const copyNotice = node("p", "", "text-sm text-slate-700");
+    copyNotice.setAttribute("role", "status");
+    const copyLocator = action("Copy class locator", async () => {
+      try {
+        await navigator.clipboard.writeText(locator);
+        if (locatorField.isConnected && dialog.open) copyNotice.textContent = "Class locator copied.";
+      } catch {
+        if (!locatorField.isConnected || !dialog.open) return;
+        locatorField.focus();
+        locatorField.select();
+        copyNotice.textContent = "Class locator selected. Copy it or enter it manually on the TV.";
+      }
+    });
+    displays.append(locatorLabel, copyLocator, copyNotice);
     displays.append(node("p", settings.enabled && settings.configuredByCurrentAdviser ? "Display is enabled." :
       settings.enabled ? "A previous adviser configured the display. Generate a new PIN before use." : "Display is off.",
     "text-sm text-slate-700"));

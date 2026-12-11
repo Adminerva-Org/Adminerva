@@ -23,6 +23,7 @@ on:
       - "tests/adminerva-tv-browser.mjs"
       - "tests/adminerva-tv-management-browser.mjs"
       - "js/class-tv/**"
+      - "js/teacher/advisory-class-tv.mjs"
       - "apps/adminerva-tv/**"
       - ".github/workflows/immersive-viewport.yml"
   workflow_dispatch:
