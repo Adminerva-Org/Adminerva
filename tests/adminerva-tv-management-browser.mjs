@@ -7,14 +7,16 @@ import {chromium} from "playwright";
 
 const source = await readFile(new URL("../js/class-tv/notice-manager.mjs", import.meta.url));
 const advisorySource = await readFile(new URL("../js/teacher/advisory-class-tv.mjs", import.meta.url));
-const advisoryFixture = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Class TV advisory fixture</title><section id="host" hidden><button id="launch">Manage Class TV</button></section><dialog id="dialog"><p id="status"></p><output id="pin" tabindex="-1" hidden></output><div id="body"></div><div id="notice"></div><button id="close">Close fixture</button></dialog><script type="module" src="/advisory-fixture.mjs"></script></html>';
+const advisoryFixture = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Class TV advisory fixture</title><p id="availability" role="status"></p><section id="host" hidden><button id="launch">Manage Class TV</button></section><dialog id="dialog"><p id="status"></p><output id="pin" tabindex="-1" hidden></output><div id="body"></div><div id="notice"></div><button id="close">Close fixture</button></dialog><script type="module" src="/advisory-fixture.mjs"></script></html>';
 const advisoryHarness = [
   'import {createAdvisoryClassTv} from "/teacher/advisory-class-tv.mjs";',
   'const scope = {schoolId:"fixture-school",sectionId:"fixture-section",yearId:"fixture-year"};',
   'const el = id => document.getElementById(id);',
-  'const panel = createAdvisoryClassTv({host:el("host"),launch:el("launch"),dialog:el("dialog"),status:el("status"),body:el("body"),pinOutput:el("pin"),noticeHost:el("notice"),call:async (_scope,action) => ({',
+  'let allowed = true;',
+  'const panel = createAdvisoryClassTv({host:el("host"),launch:el("launch"),dialog:el("dialog"),status:el("status"),body:el("body"),pinOutput:el("pin"),noticeHost:el("notice"),availability:el("availability"),call:async (_scope,action) => { if (action === "access" && !allowed) throw Error("Unavailable"); return ({',
   ' access:{...scope,permissions:{adviser:true}},display_settings:{revision:0,enabled:false,canRotate:true},display_device_list:{devices:[]},officer_list:{candidates:[],appointments:[]},content_list:{items:[]},display_rotate_pin:{pin:"0012345678"}',
-  '})[action]});',
+  '})[action]; }});',
+  'window.fixtureAdvisoryAccess = value => { allowed=value; panel.setScope(scope); };',
   'panel.setScope(scope); el("close").onclick = () => el("dialog").close();'
 ].join("\n");
 const fixture = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Class TV management fixture</title><main></main><script type="module" src="/fixture.mjs"></script></html>';
@@ -144,6 +146,12 @@ try {
     }}});
   });
   await page.goto("http://127.0.0.1:" + server.address().port + "/advisory");
+  await page.locator("#host").waitFor({state:"visible"});
+  assert.equal(await page.locator("#availability").isHidden(),true);
+  await page.evaluate(() => window.fixtureAdvisoryAccess(false));
+  await page.getByText("Class TV is currently unavailable for this advisory.",{exact:false}).waitFor();
+  assert.equal(await page.locator("#host").isHidden(),true);
+  await page.evaluate(() => window.fixtureAdvisoryAccess(true));
   await page.getByRole("button",{name:"Manage Class TV"}).click();
   const locator = page.getByLabel("Class locator",{exact:true});
   const exactLocator = "fixture-school/fixture-section/fixture-year";
