@@ -36,3 +36,9 @@ After initial index deployment and review, the existing Firebase backend workflo
 | Live acceptance | Time and result of adviser/officer/admin checks, actual display check, and emergency shutdown; release left enabled or disabled. |
 
 Record the time, reviewer or operator, evidence link, result, and any remaining conditions for each gate. A gate without evidence remains open; a scheduled check is not a pass.
+
+## Windows and renewable-session acceptance
+
+- [ ] Verify a paired device survives a Windows sign-out/restart and next-day launch, including a representative long shutdown before its existing lease expires. Confirm renewal extends the same pool slot and cookie, not a new device; inspect only non-sensitive expiry metadata.
+- [ ] Verify revocation and PIN rotation deny renewal; expired leases require explicit pairing again. Verify 180-day absolute age in the regression suite.
+- [ ] On the actual Windows device, verify automatic sign-in launch, dedicated profile, fullscreen request and fallback, windowed/no-startup options and uninstall; ensure the main Adminerva installation remains unaffected. Verify the official distribution source before publishing.
