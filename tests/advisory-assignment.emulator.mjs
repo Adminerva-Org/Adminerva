@@ -176,6 +176,13 @@ test("Class TV pairing caps simultaneous leases and revalidates display access a
  assert.deepEqual(output.schedule,[{startTime:"08:00",endTime:"09:00",subject:"Programming"}]);
  assert.deepEqual(output.items.map(item=>item.title),["Bring paper"]);
  assert.deepEqual((await invoke("admin","admin_notices")).items.map(item=>item.title),["Bring paper"]);
+ const termDoc=db.doc(root+"terms/term-a");
+ await termDoc.update({startDate:"2026-02-30"});
+ const degraded=await feed(request(first));
+ assert.equal(degraded.scheduleState,"unavailable");
+ assert.deepEqual(degraded.schedule,[]);
+ assert.deepEqual(degraded.items.map(item=>item.title),["Bring paper"]);
+ await termDoc.update({startDate:"2026-11-01"});
  const ts=(await db.doc(root+"class_tv_device_pools/"+scopeId).get()).data();
  assert.equal(ts.leases.length,3);
  assert.deepEqual(await release(request(first)),{released:true});

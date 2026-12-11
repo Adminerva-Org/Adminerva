@@ -29,10 +29,17 @@ function localCalendar(now, timeZone) {
   }
 }
 
-function currentTerm(row, scope, date) {
-  return row?.schoolId === scope.schoolId && row.yearId === scope.yearId && row.status === "active" &&
-    typeof row.startDate === "string" && DATE.test(row.startDate) &&
-    typeof row.endDate === "string" && DATE.test(row.endDate) && row.startDate <= date && date <= row.endDate;
+function validCalendarDate(value) {
+  if (typeof value !== "string" || !DATE.test(value) || value.startsWith("0000")) return false;
+  const parsed = new Date(value + "T00:00:00.000Z");
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0,10) === value;
+}
+
+function termOnDate(row, scope, date) {
+  if (row?.schoolId !== scope.schoolId || row.yearId !== scope.yearId || typeof row.status !== "string") return null;
+  if (row.status !== "active") return false;
+  if (!validCalendarDate(row.startDate) || !validCalendarDate(row.endDate) || row.startDate > row.endDate) return null;
+  return row.startDate <= date && date <= row.endDate;
 }
 
 async function officialSlots({db, tx, prefix, scope, day, date}) {
@@ -53,15 +60,11 @@ async function officialSlots({db, tx, prefix, scope, day, date}) {
     [...new Set(candidates.map(row => row[key]))].map(async id => [id, await get(group, id)])
   ));
   const terms = await unique("terms", "termId");
-  const current = candidates.filter(row => currentTerm(terms.get(row.termId), scope, date));
-  // An active but undated offering is not a reliable basis for today's screen.
-  // Keep publications available while flagging the timetable as unverified.
-  if (candidates.some(row => {
-    const term = terms.get(row.termId);
-    return term?.schoolId === scope.schoolId && term.yearId === scope.yearId && term.status === "active" &&
-      !(typeof term.startDate === "string" && DATE.test(term.startDate) &&
-        typeof term.endDate === "string" && DATE.test(term.endDate));
-  })) return {state: "unavailable", rows: []};
+  const termStates = new Map([...terms].map(([termId,term]) => [termId,termOnDate(term,scope,date)]));
+  // A malformed or mismatched term is not evidence that today has no classes.
+  // Keep approved notices visible and distinguish unverified from truly empty.
+  if ([...termStates.values()].includes(null)) return {state: "unavailable", rows: []};
+  const current = candidates.filter(row => termStates.get(row.termId) === true);
 
   const subjects = new Map(await Promise.all([...new Set(current.map(row => row.subjectId))]
     .map(async id => [id, await get("subjects", id)])));

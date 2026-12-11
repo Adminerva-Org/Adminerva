@@ -542,19 +542,28 @@ test("TV feed rejects revoked, expired, foreign and tampered credentials before 
   assert.ok(!current.readPaths.some(path => path.includes("subjects/")));
 });
 
-test("TV does not show out-of-term schedules, and flags an undated timetable without suppressing notices", async () => {
+test("TV distinguishes out-of-term schedules from invalid calendar or scope data", async () => {
   const current = setup({overrides: canonicalFeedRows()});
   const {pin} = await rotate(current);
   const device = await current.pair(pin);
   const path = prefix + "terms/term-a";
   const term = current.rows[path];
-  current.rows[path] = {...term, startDate: "2026-12-11"};
-  assert.deepEqual((await current.feed(device)).schedule, []);
-  current.rows[path] = {...term, startDate: null};
-  const feed = await current.feed(device);
-  assert.equal(feed.scheduleState, "unavailable");
-  assert.deepEqual(feed.schedule, []);
-  assert.equal(feed.items.length, 1);
+  for (const change of [{startDate:"2026-12-11"},{status:"archived"}]) {
+    current.rows[path] = {...term,...change};
+    const feed = await current.feed(device);
+    assert.equal(feed.scheduleState,"ready");
+    assert.deepEqual(feed.schedule,[]);
+  }
+  for (const change of [{startDate:null},{startDate:"2026-02-30"},{endDate:"2027-13-01"},
+    {startDate:"2027-02-11"},{schoolId:"other"},{yearId:"other"}]) {
+    current.rows[path] = {...term,...change};
+    const feed = await current.feed(device);
+    assert.equal(feed.scheduleState,"unavailable",JSON.stringify(change));
+    assert.deepEqual(feed.schedule,[]);
+    assert.equal(feed.items.length,1);
+  }
+  delete current.rows[path];
+  assert.equal((await current.feed(device)).scheduleState,"unavailable");
 });
 
 test("the display validity ends at school midnight or device expiry, whichever is first", async () => {
