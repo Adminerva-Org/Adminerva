@@ -15,6 +15,13 @@ export function pairingInput(locator, pin) {
   return scope && typeof pin === "string" && PIN.test(pin) ? {...scope, pin} : null;
 }
 
+export function accessCodeInput(value) {
+  if(typeof value!=="string")return null;
+  const trimmed=value.trim();
+  if(!/^(?:[0-9]{12}|[0-9]{4}[- ][0-9]{4}[- ][0-9]{4})$/.test(trimmed))return null;
+  return {code:trimmed.replace(/[- ]/g,"")};
+}
+
 const plain = (value, limit) => typeof value === "string" && value.length <= limit;
 export function receivedFeed(reply, elapsedMs) {
   if (!reply || !plain(reply.label, 100) || !reply.label.trim() ||
