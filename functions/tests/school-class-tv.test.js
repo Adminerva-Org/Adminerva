@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
 const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService} = require("../school-class-tv-display.js");
 const {createClassTvFeedService} = require("../school-class-tv-feed.js");
-const {createSchoolClassTvService} = require("../school-class-tv.js");
+const {createSchoolClassTvService, readClassTvDocuments} = require("../school-class-tv.js");
 
 const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
 const prefix = "schools/fixture/";
@@ -703,4 +703,15 @@ test("a paired display can release only its own slot and leave other devices run
   assert.equal(audit.deviceId,a.deviceId);
   assert.equal(audit.token,undefined);
   assert.equal(audit.actorUid,undefined);
+});
+
+
+test("TV transaction reads use one SDK batch and preserve snapshot ordering", async () => {
+  const refs=["school","year","section","profile"];
+  let calls=0;
+  const result=await readClassTvDocuments({
+    getAll:async(...actual)=>{calls++;assert.deepEqual(actual,refs);return actual.map(ref=>({data:()=>ref}));},
+    get:async()=>{throw Error("Unexpected independent transactional read");}
+  },refs);
+  assert.equal(calls,1);assert.deepEqual(result,refs);
 });
