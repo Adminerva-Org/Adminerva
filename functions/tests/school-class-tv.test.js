@@ -44,7 +44,8 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
       return {docs, size: docs.length};
     },
     set(path, row) {writes.push({path, row}); rows[path] = row;},
-    create(path, row) {writes.push({path, row}); rows[path] = row;}
+    create(path, row) {writes.push({path, row}); rows[path] = row;},
+    delete(path) {delete rows[path];}
   };
   let transactions = 0, rosterReads = 0;
   const collection = path => ({
@@ -69,6 +70,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     }),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
+    pairCode: (code, source = "a".repeat(43)) => pair({code},source),
     pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
     advanceBy: ms => {time += ms;}, reads: () => ({transactions, rosterReads}), writes, readPaths, rows
@@ -821,4 +823,50 @@ test("optional academic-year boundaries still enforce all configured valid dates
     const current=setup({pilot:"canonical-advisories",overrides:{[yearPath]:{schoolId:scope.schoolId,status:"active",...dates}}});
     await assert.rejects(current.access("teacher"),denied);
   }
+});
+
+
+test("persistent code is retrieved only by the configuring adviser and pairs without a locator",async()=>{
+  const current=setup({pilot:"canonical-advisories"});
+  const created=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+  assert.match(created.code,/^[0-9]{12}$/);
+  assert.equal(created.pin,undefined);
+  assert.equal((await current.access("teacher",{action:"display_access_code"})).code,created.code);
+  await assert.rejects(current.access("admin",{action:"display_access_code"}),denied);
+  await assert.rejects(current.access("teacher-other",{action:"display_access_code"}),denied);
+  await assert.rejects(current.access("officer",{action:"display_access_code"}),denied);
+  assert.equal(JSON.stringify(current.rows).includes(created.code),false);
+  const index=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
+  assert.ok(index);
+  const paired=await current.pairCode(created.code);
+  assert.equal(paired.paired,true);
+  assert.equal(paired.schoolId,scope.schoolId);
+  assert.ok(await current.authorize(paired));
+  const rotated=await current.access("teacher",{action:"display_rotate_code",expectedRevision:1});
+  assert.notEqual(rotated.code,created.code);
+  assert.equal(current.rows[index],undefined);
+  assert.deepEqual(await current.pairCode(created.code),{paired:false});
+  assert.equal(await current.authorize(paired),null);
+  assert.equal((await current.pairCode(rotated.code)).paired,true);
+  await current.access("teacher",{action:"display_disable",expectedRevision:2});
+  assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
+});
+
+test("legacy PIN migration retains existing device authorization and returns one stable code",async()=>{
+  const current=setup({pilot:"canonical-advisories"});
+  const old=await current.access("teacher",{action:"display_rotate_pin",expectedRevision:0});
+  const device=await current.pair(old.pin);
+  assert.equal(device.paired,true);
+  const {code}=await current.access("teacher",{action:"display_access_code"});
+  assert.match(code,/^[0-9]{12}$/);
+  assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
+  assert.ok(await current.authorize(device));
+  assert.equal((await current.pairCode(code)).paired,true);
+});
+
+test("unknown code attempts use one bounded private counter and never allocate arbitrary scope records",async()=>{
+  const current=setup({pilot:"canonical-advisories"});
+  for(let i=0;i<101;i++)assert.deepEqual(await current.pairCode(String(i).padStart(12,"0")),{paired:false});
+  assert.equal(current.writes.length,100);
+  assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
 });
