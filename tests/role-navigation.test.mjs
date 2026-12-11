@@ -252,5 +252,6 @@ test("public downloads and information are reachable from every role without gra
  const downloads=readFileSync("downloads.html","utf8");
  assert.match(downloads,/id="windows-title">Adminerva for Windows/);
  assert.match(downloads,/id="tv-windows-title">Adminerva TV for Windows/);
- assert.match(downloads,/Official Windows TV download: <strong>Not available yet/);
+ assert.match(downloads,/Official Windows installer: <strong>Not available yet/);
+ assert.match(downloads,/href="https:\/\/adminerva-tv-gateway-902176956124\.asia-southeast1\.run\.app\/"[^>]*>Launch Adminerva TV/);
 });
