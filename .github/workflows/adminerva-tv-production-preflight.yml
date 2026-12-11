@@ -1,0 +1,65 @@
+name: Adminerva TV production preflight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: adminerva-tv-metadata-preflight
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required secret metadata only
+        shell: bash
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          if [[ -z "${FIREBASE_SERVICE_ACCOUNT:-}" ]]; then
+            echo "::error::Production deployment identity is unavailable."
+            exit 1
+          fi
+          command -v gcloud >/dev/null || { echo "::error::Google Cloud CLI unavailable."; exit 1; }
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          export CLOUDSDK_CONFIG="$work/config"
+          mkdir -p "$CLOUDSDK_CONFIG"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$work/identity.json"
+          unset FIREBASE_SERVICE_ACCOUNT
+          if ! gcloud auth activate-service-account --key-file="$work/identity.json" --quiet >/dev/null 2>&1; then
+            echo "::error::Production identity authentication failed."
+            exit 1
+          fi
+          rm -f "$work/identity.json"
+          project=reporeview-e7ca4
+          names=(ADMINERVA_CLASS_TV_PIN_PEPPER ADMINERVA_CLASS_TV_PROXY_TOKEN ADMINERVA_TV_SOURCE_HMAC_KEY ADMINERVA_TV_SESSION_KEY)
+          if ! existing="$(gcloud secrets list --project="$project" --format='value(name)' --quiet 2>/dev/null | sed 's|.*/||')"; then
+            echo "::error::Secret metadata list unavailable; an authorized cloud operator must verify resources."
+            exit 1
+          fi
+          echo "### Adminerva TV secret metadata" >> "$GITHUB_STEP_SUMMARY"
+          blocked=0
+          for name in "${names[@]}"; do
+            if ! grep -Fxq "$name" <<< "$existing"; then
+              status="MISSING"
+              blocked=1
+            elif ! enabled="$(gcloud secrets versions list "$name" --project="$project" --filter='state=ENABLED' --format='value(name)' --limit=1 --quiet 2>/dev/null)"; then
+              status="UNVERIFIED (metadata permission or API error)"
+              blocked=1
+            elif [[ -z "$enabled" ]]; then
+              status="NO ENABLED VERSION"
+              blocked=1
+            else
+              status="ENABLED VERSION PRESENT"
+            fi
+            printf '%s: %s\n' "$name" "$status"
+            printf -- '- %s: %s\n' "$name" "$status" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "Metadata only. Values, bindings, key independence, IAM and gateway remain unverified." >> "$GITHUB_STEP_SUMMARY"
+          echo "No production resources modified."
+          exit "$blocked"
