@@ -2,11 +2,11 @@
 
 Use this checklist for a real, restricted production release, not instance setup or a demo. Record evidence and reviewer sign-off in the release ticket before asking to enable the pilot. Keep the main app's deployment and the TV gateway's deployment separate. The [gateway runbook](../apps/adminerva-tv/README.md) describes the setting names and rollback order.
 
-## Gate 1: Confirm the only eligible sections
+## Gate 1: Confirm St. Anselm as the only eligible section
 
 - [ ] A school operator verifies the school, active academic year, and canonical section record for St. Anselm. A display label on its own is not evidence of identity.
-- [ ] Verify the owner's current active advisory assignment using the school's normal Adminerva admin view. If it identifies the same canonical section and year, record one scope; otherwise record exactly two. If there are multiple assignments or the record is inactive, stop and resolve the ambiguity with the owner.
-- [ ] Record only the verified school/section/year scope and the evidence location in authorized deployment records. Do not attach rosters, student screenshots, names, contact data, grades, attendance, PINs or cookies to the repository or logs.
+- [ ] The owner confirmed St. Anselm is also his advisory and is the only approved pilot. Verify the current active advisory assignment in the authorized Adminerva admin view and match its canonical school, section and year to the St. Anselm record. If the records disagree or are ambiguous or inactive, keep Class TV disabled. Do not add another section.
+- [ ] Configure exactly one verified `schoolId/sectionId/yearId` entry in `ADMINERVA_CLASS_TV_PILOT_SCOPES`. Record only that scope and the evidence location in authorized deployment records. Do not attach rosters, student screenshots, names, contact data, grades, attendance, PINs or cookies to the repository or logs.
 - [ ] Verify the agreed role matrix: current adviser manages officers, devices and publication; appointed enrolled officer can draft but not publish; school admin sees approved content and can shut down; ordinary students and out-of-scope staff see no controls. No new role grants or repurposed attendance access.
 
 ## Gate 2: Deploy disabled, with review and evidence
@@ -26,4 +26,12 @@ After initial index deployment and review, the existing Firebase backend workflo
 - [ ] Demonstrate the emergency stop with the pilot owner: adviser/admin stops the section, verify old screens lose access and the rest of Adminerva continues to work. Re-enable only through the approved pilot process with a fresh PIN, or leave disabled if any gate fails.
 - [ ] Report the live scope, verified URL, workflow tested and anything still unverified. If no step above enabled the pilot, say it is not live.
 
-Record at each gate: **time, reviewer/operator, evidence link, result, remaining condition**. A gate without evidence remains open; a scheduled check is not a pass.
+## Operator handoff
+
+| Gate | Evidence to record in the authorized release ticket |
+| --- | --- |
+| Scope | Verified canonical St. Anselm scope and confirmation that the current adviser assignment matches it. |
+| Disabled release | Reviewed commit and CI runs; both indexes ready; secret bindings and private gateway verified; disabled revisions and rollback owner. |
+| Live acceptance | Time and result of adviser/officer/admin checks, actual display check, and emergency shutdown; release left enabled or disabled. |
+
+Record the time, reviewer or operator, evidence link, result, and any remaining conditions for each gate. A gate without evidence remains open; a scheduled check is not a pass.
