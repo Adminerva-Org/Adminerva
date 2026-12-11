@@ -1,6 +1,8 @@
 param(
     [string]$Origin,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [switch]$Windowed,
+    [switch]$NoStartup
 )
 $ErrorActionPreference = 'Stop'
 $startup = [Environment]::GetFolderPath('Startup')
@@ -37,18 +39,26 @@ $edge = $roots | Where-Object { $_ } | ForEach-Object {
 } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (-not $edge) { throw 'Microsoft Edge not found. Contact school IT.' }
 Write-Host "Verified TV origin: $origin"
-Write-Host 'This adds a desktop shortcut and opens the TV automatically at Windows sign-in.'
-if ((Read-Host 'Type YES to install and enable startup') -cne 'YES') { return }
+Write-Host 'This adds a desktop shortcut.'
+if (-not $NoStartup) { Write-Host 'TV will also open automatically at Windows sign-in.' }
+if (-not $Windowed) { Write-Host 'Fullscreen startup will be requested; use F11 or the TV Full screen button if needed.' }
+if ((Read-Host 'Type YES to apply these installation preferences') -cne 'YES') { return }
 New-Item -ItemType Directory -Path $profile -Force | Out-Null
 $shell = New-Object -ComObject WScript.Shell
-foreach ($link in @($desktopLink, $startupLink)) {
+  $links = @($desktopLink)
+if (-not $NoStartup) { $links += $startupLink }
+elseif (Test-Path -LiteralPath $startupLink) { Remove-Item -LiteralPath $startupLink -Force }
+foreach ($link in $links) {
     $shortcut = $shell.CreateShortcut($link)
     $shortcut.TargetPath = $edge
     $shortcut.Arguments = '--user-data-dir="' + $profile + '" --app="' + $origin + '/" --start-maximized --no-first-run'
+    # Keep a persistent profile; Edge kiosk/InPrivate would discard pairing.
+    if (-not $Windowed) { $shortcut.Arguments += ' --start-fullscreen' }
     $shortcut.WorkingDirectory = Split-Path -Parent $edge
     $shortcut.Description = 'Adminerva TV - dedicated classroom display'
     $shortcut.Save()
 }
-Write-Host 'Installed. TV opens at sign-in to this Windows account.'
+Write-Host 'Installed. Desktop shortcut is ready.'
+if (-not $NoStartup) { Write-Host 'TV opens at sign-in to this Windows account.' }
 Write-Host 'Pair using the current adviser-provided locator and PIN.'
 Start-Process -FilePath $desktopLink
