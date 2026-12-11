@@ -7,7 +7,7 @@ const {manageDisplayConfig} = require("./school-class-tv-display-admin.js");
 const {pilotScopes, sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_disable",
+const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_access_code", "display_rotate_code", "display_disable",
   "display_device_list", "display_device_revoke"]);
 const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw"]);
 const ADMIN_ACTIONS = new Set(["admin_notices", "admin_display_view", "admin_display_disable"]);
@@ -295,7 +295,7 @@ function createSchoolClassTvService({
       if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,
           scopeId: canonicalKey(scope.yearId, scope.sectionId),
-          secret: input.action === "display_rotate_pin" ? pairingSecret() : null});
+          secret: ["display_rotate_pin","display_access_code","display_rotate_code"].includes(input.action) ? pairingSecret() : null});
       }
       const content = {db, tx, scope, uid, input, now: time, permissions: context.permissions,
         scopeId: canonicalKey(scope.yearId, scope.sectionId)};
