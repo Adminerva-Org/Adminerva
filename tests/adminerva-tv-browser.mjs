@@ -79,7 +79,9 @@ try {
       serverNow,validUntil,scheduleState:"ready",itemState:"ready",
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
-      items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil}]});
+      items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
+        {kind:"announcement",title:"First announcement",body:"<em>First notice</em>",visibleUntil:validUntil},
+        {kind:"announcement",title:"Second announcement",body:"Second notice",visibleUntil:validUntil}]});
   }});
 
   browser = await chromium.launch({headless:true,
@@ -107,7 +109,13 @@ try {
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
     await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
     await page.getByText(literalNotice,{exact:true}).waitFor();
-    assert.equal(await board.locator("strong").count(),0,"Classroom notices render as literal text");
+    assert.equal(await board.locator("#items strong, #announcement-text em").count(),0,"Classroom notices render as literal text");
+    await page.locator("#announcement-text").getByText("First announcement — <em>First notice</em>",{exact:true}).waitFor();
+    const pause = page.locator("#announcement-pause");
+    await pause.click();
+    assert.equal(await pause.getAttribute("aria-pressed"),"true");
+    await pause.click();
+    assert.equal(await pause.getAttribute("aria-pressed"),"false");
     await fits();
 
     const lease = (await context.cookies(origin)).find(cookie => cookie.name === cookieName);
@@ -126,6 +134,7 @@ try {
     assert.equal(await board.isHidden(),true);
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
+    assert.equal(await page.locator("#announcement-text").textContent(),"");
     await context.setOffline(false);
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     assert.ok(feedCalls > feedsBeforeOffline,"Reconnection must request a fresh authorized feed");
@@ -137,6 +146,7 @@ try {
     await board.waitFor({state:"hidden",timeout:5000});
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Expired content is removed, not just hidden");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Expired markers are removed with their timetable");
+    assert.equal(await page.locator("#announcement-text").textContent(),"");
     shortFeed = failNextFeed = false;
 
     await page.reload();
