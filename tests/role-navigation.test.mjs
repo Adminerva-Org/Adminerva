@@ -18,6 +18,8 @@ test("teacher navigation reserves Department but verifies Advisory independently
  assert.deepEqual(teaching(nav("teacher-home.html")),["department","classroom","preparation"]);
  assert.deepEqual(teaching(nav("teacher-home.html","","",adviser)),["department","classroom","advisory","preparation"]);
  assert.equal(nav("teacher-advisory.html","","#attendance",adviser).currentPage,"Attendance");
+ assert.equal(nav("teacher-advisory.html","","#class-tv",adviser).currentPage,"Class TV");
+ assert.ok(!nav("teacher-advisory.html","","#class-tv",teacher).workspaces.some(w=>w.id==="advisory"));
  assert.ok(!nav("teacher-advisory.html").workspaces.some(w=>w.id==="advisory"));
  assert.ok(nav("future-workspace.html","?workspace=department").groups.every(g=>g.items.every(i=>i[3].future)));
 });
@@ -176,6 +178,9 @@ test("adviser Class TV controls mount hidden and use the exact server-verified s
  const html=read("teacher-advisory.html"),controller=read("js/teacher/advisory.mjs");
  const panel=read("js/teacher/advisory-class-tv.mjs");
  assert.match(html,/id="advisoryClassTv" hidden/);
+ assert.match(html,/id="class-tv"/);
+ assert.match(controller,/availability:el\("advisoryClassTvAvailability"\)/);
+ assert.match(panel,/catch\(unavailable\)/);
  assert.match(html,/<dialog id="advisoryClassTvDialog" aria-labelledby="advisoryClassTvTitle"/);
  assert.match(controller,/picker.scope.assertLease\(lease\)/);
  assert.match(panel,/result\?\.permissions\?\.adviser !== true/);
