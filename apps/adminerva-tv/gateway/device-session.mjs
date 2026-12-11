@@ -6,7 +6,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const DEVICE = /^[A-Za-z0-9_-]{22}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const VALUE = /^[A-Za-z0-9_-]{30,1024}$/;
-const MAX_LIFETIME = 8 * 60 * 60 * 1000;
+const MAX_LIFETIME = 30 * 24 * 60 * 60 * 1000;
 export const clearDeviceCookie = NAME + "=; Max-Age=0; " + FLAGS;
 
 const matches = (pattern, value) => typeof value === "string" && pattern.test(value);
@@ -32,7 +32,7 @@ export function issueDeviceCookie(value, config, now) {
   return NAME+"="+Buffer.concat([nonce,cipher.getAuthTag(),payload]).toString("base64url")+"; Max-Age="+seconds+"; "+FLAGS;
 }
 
-export function readDeviceCookie(cookieHeader, config, now) {
+export function readDeviceCookie(cookieHeader, config, now, includeExpiry = false) {
   if (typeof cookieHeader !== "string" || cookieHeader.length > 8192) return null;
   const values=cookieHeader.split(";").map(item=>item.trim()).filter(item=>item.startsWith(NAME+"="));
   if (values.length!==1) return null;
@@ -46,6 +46,7 @@ export function readDeviceCookie(cookieHeader, config, now) {
     decipher.setAuthTag(bytes.subarray(12,28));
     const session=checkedSession(JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]).toString("utf8")),now);
     if (!session) return null;
+    if (includeExpiry) return session;
     const {expiresAtMs:_expiresAtMs,...credential}=session;
     return credential;
   } catch { return null; }
