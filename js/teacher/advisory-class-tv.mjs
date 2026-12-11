@@ -30,7 +30,7 @@ export function appointmentOptions(data) {
   };
 }
 
-export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOutput, noticeHost, call}) {
+export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOutput, noticeHost, availability, call}) {
   const notices = createClassTvNoticeManager({host: noticeHost, call});
   let selected, generation = 0, busy = false;
   const clearPin = () => {
@@ -54,14 +54,23 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
     setBusy(false);
     clearPin();
     body.replaceChildren();
+    if (availability) {
+      availability.hidden = !scope;
+      availability.textContent = "Checking Class TV availability…";
+    }
     if (!scope) return;
+    const unavailable = () => {
+      if (turn === generation && availability) availability.textContent = "Class TV is currently unavailable for this advisory. Refresh to check again.";
+    };
     void call(scope, "access").then(result => {
-      if (turn !== generation || result?.permissions?.adviser !== true ||
-          ["schoolId", "sectionId", "yearId"].some(key => result[key] !== scope[key])) return;
+      if (turn !== generation) return;
+      if (result?.permissions?.adviser !== true ||
+          ["schoolId", "sectionId", "yearId"].some(key => result[key] !== scope[key])) return unavailable();
       selected = scope;
       launch.disabled = false;
       host.hidden = false;
-    }).catch(() => { /* Non-pilot, unverified or unavailable: keep controls hidden. */ });
+      if (availability) availability.hidden = true;
+    }).catch(unavailable);
   }
 
   function action(label, handler) {
