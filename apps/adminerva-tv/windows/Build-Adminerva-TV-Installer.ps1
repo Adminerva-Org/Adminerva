@@ -4,7 +4,7 @@ param(
     [switch]$Fixture
 )
 $ErrorActionPreference = 'Stop'
-if ($Origin -cnotmatch '^https://[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$' -or $Origin -like '*.run.app') {
+if ($Origin -cnotmatch '^https://[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$') {
     throw 'Supply the approved dedicated HTTPS hostname, without path, credentials or port.'
 }
 $uri = [Uri]$Origin
