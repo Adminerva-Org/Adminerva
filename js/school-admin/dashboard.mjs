@@ -14,29 +14,6 @@ const classRecordApi=httpsCallable(functions,"schoolClassRecordAdmin");
 const gradingPolicyApi=httpsCallable(functions,"schoolClassRecord");
 const supportApi=httpsCallable(functions,"schoolSupport");
 const classTvApi=httpsCallable(functions,"schoolClassTv");
-const tvDialog=get("adminClassTvDialog");
-async function callClassTv(schoolId, action, data={}){
- const lease=picker.scope.lease();
- if(lease.schoolId!==schoolId||auth.currentUser?.uid!==lease.uid)throw Error("Class TV school access changed.");
- const result=(await classTvApi({...data,...platformModePayload(),schoolId,action})).data;
- picker.scope.assertLease(lease);
- if(auth.currentUser?.uid!==lease.uid)throw Error("Class TV account changed.");
- return result;
-}
-const classTv=createClassTvOversight({
- host:get("adminClassTv"),launch:get("adminClassTvOpen"),dialog:tvDialog,sectionSelect:get("adminClassTvSection"),
- noticeHost:get("adminClassTvNotices"),status:get("adminClassTvStatus"),disable:get("adminClassTvDisable"),
- lookup:schoolId=>callClassTv(schoolId,"admin_sections"),
- call:({schoolId,sectionId,yearId},action,data={})=>callClassTv(schoolId,action,{...data,sectionId,yearId})
-});
-get("adminClassTvReload").addEventListener("click",classTv.refresh);
-get("adminClassTvClose").addEventListener("click",()=>{if(!classTv.isBusy())tvDialog.close();});
-window.addEventListener("pagehide",classTv.clear);
-let classTvUid=auth.currentUser?.uid;
-auth.onAuthStateChanged(user=>{
- if(classTvUid&&user?.uid!==classTvUid)classTv.clear();
- classTvUid=user?.uid;
-});
 const status=get("adminOverviewStatus"),attentionList=get("adminAttentionList"),recordList=get("adminClassRecordList");
 const refresh=get("adminRefresh"),attentionFilter=get("adminAttentionFilter"),recordFilter=get("adminRecordFilter"),recordSearch=get("adminRecordSearch");
 let picker=null,loadGeneration=0,model={},attentionLimit=10,recordLimit=20,enrollmentHref="people-access.html#classes",sourceErrors=new Map(),loading=false;
@@ -442,6 +419,29 @@ async function loadDashboard({retryOnly=false}={}){
   renderFailures();renderRecommendation({final:true});
 }
 refresh.addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard();else void picker.load().catch(()=>{status.textContent="School access unavailable.";});});
+const tvDialog=get("adminClassTvDialog");
+async function callClassTv(schoolId, action, data={}){
+ const lease=picker.scope.lease();
+ if(lease.schoolId!==schoolId||auth.currentUser?.uid!==lease.uid)throw Error("Class TV school access changed.");
+ const result=(await classTvApi({...data,...platformModePayload(),schoolId,action})).data;
+ picker.scope.assertLease(lease);
+ if(auth.currentUser?.uid!==lease.uid)throw Error("Class TV account changed.");
+ return result;
+}
+const classTv=createClassTvOversight({
+ host:get("adminClassTv"),launch:get("adminClassTvOpen"),dialog:tvDialog,sectionSelect:get("adminClassTvSection"),
+ noticeHost:get("adminClassTvNotices"),status:get("adminClassTvStatus"),disable:get("adminClassTvDisable"),
+ lookup:schoolId=>callClassTv(schoolId,"admin_sections"),
+ call:({schoolId,sectionId,yearId},action,data={})=>callClassTv(schoolId,action,{...data,sectionId,yearId})
+});
+get("adminClassTvReload").addEventListener("click",classTv.refresh);
+get("adminClassTvClose").addEventListener("click",()=>{if(!classTv.isBusy())tvDialog.close();});
+window.addEventListener("pagehide",classTv.clear);
+let classTvUid=auth.currentUser?.uid;
+auth.onAuthStateChanged(user=>{
+ if(classTvUid&&user?.uid!==classTvUid)classTv.clear();
+ classTvUid=user?.uid;
+});
 get("adminRetryUnavailable").addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard({retryOnly:true});});
 attentionFilter.addEventListener("change",()=>{attentionLimit=10;renderAttention();});
 recordFilter.addEventListener("change",()=>{recordLimit=20;renderRecords();});
