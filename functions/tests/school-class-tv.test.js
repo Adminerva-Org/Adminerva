@@ -715,3 +715,38 @@ test("TV transaction reads use one SDK batch and preserve snapshot ordering", as
   },refs);
   assert.equal(calls,1);assert.deepEqual(result,refs);
 });
+
+
+test("canonical TV access needs no section allowlist and requires an actual adviser", async () => {
+  const second = {...scope, sectionId:"section-b"};
+  const secondKey=createHash("sha256").update(JSON.stringify([scope.yearId,second.sectionId,"teacher-other"])).digest("hex");
+  const current=setup({pilot:"canonical-advisories",overrides:{
+    [prefix+"sections/section-b"]:{...second,status:"active",name:"Another advisory"},
+    [prefix+"section_advisers/"+secondKey]:{...second,status:"active",teacherUid:"teacher-other",revision:1}
+  }});
+  await assert.rejects(current.access("teacher",{...second,action:"display_rotate_pin",expectedRevision:0}),denied);
+  await assert.rejects(current.access("admin",{...second,action:"display_rotate_pin",expectedRevision:0}),denied);
+  const {pin}=await current.access("teacher-other",{...second,action:"display_rotate_pin",expectedRevision:0});
+  const device=await current.pair(pin,second);
+  assert.equal(device.paired,true);
+  assert.equal(await current.feed(device),null,"Device is not valid for another section");
+  assert.deepEqual(await current.access("admin",{action:"admin_sections"}),{sections:[{...second,name:"Another advisory"}]});
+  await current.access("admin",{...second,action:"admin_display_disable",expectedRevision:1});
+  assert.deepEqual(await current.pair(pin,second),{paired:false});
+  assert.deepEqual(await current.access("admin",{action:"admin_sections"}),{sections:[]});
+  await assert.rejects(current.access("teacher-other",{...second,schoolId:"foreign",action:"display_rotate_pin",expectedRevision:0}),denied);
+});
+
+test("canonical discovery is membership and grant scoped; arbitrary locators never create quota records",async()=>{
+  const current=setup({pilot:"canonical-advisories",overrides:{
+    [prefix+"sections/section-a"]:{...scope,status:"active",name:"Advisory"}
+  }});
+  assert.deepEqual(await current.access("officer",{action:"officer_sections"}),{sections:[{...scope,name:"Advisory"}]});
+  assert.deepEqual(await current.access("student",{action:"officer_sections"}),{sections:[]});
+  assert.deepEqual(await current.access("officer",{action:"officer_sections",schoolId:"foreign"}),{sections:[]});
+  assert.deepEqual(await current.pair("1234567890",{schoolId:"foreign",sectionId:"random"}),{paired:false});
+  assert.deepEqual(await current.pair("1234567890"),{paired:false});
+  assert.equal(current.writes.length,0);
+  current.rows[officerPath]={...grant,status:"ended"};
+  assert.deepEqual(await current.access("officer",{action:"officer_sections"}),{sections:[]});
+});
