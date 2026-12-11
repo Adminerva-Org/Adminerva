@@ -327,3 +327,15 @@ test("TV reload guard stores only a timestamp and fails safe when storage is blo
  assert.equal(displayReloadGuard(storage,1300000).attempted,false);
  assert.equal(displayReloadGuard({getItem:()=>{throw Error("blocked");}}).attempted,true);
 });
+
+
+test("direct hosting requires an explicit Cloud Run origin and supports both service URL formats",()=>{
+ const env={...gatewayEnv,ADMINERVA_TV_TRANSPORT:"cloud-run-direct",
+  ADMINERVA_TV_GATEWAY_ORIGIN:"https://tv-123.asia-southeast1.run.app",
+  ADMINERVA_TV_DISPLAY_UPSTREAM:"https://fixture-display-abc-as.a.run.app"};
+ assert.equal(gatewayConfig(env).transport,"cloud-run-direct");
+ assert.equal(gatewayConfig({...env,ADMINERVA_TV_TRANSPORT:"load-balancer"}),null);
+ assert.equal(gatewayConfig({...env,ADMINERVA_TV_GATEWAY_ORIGIN:"https://display.example.invalid"}),null);
+ assert.equal(gatewayConfig({...env,ADMINERVA_TV_DISPLAY_UPSTREAM:"https://other.invalid"}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_TRANSPORT:"unknown"}),null);
+});
