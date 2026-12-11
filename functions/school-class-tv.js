@@ -42,6 +42,15 @@ async function readClassTvDocuments(tx, refs) {
   return rows;
 }
 
+// Active academic years may be provisioned before exact dates are entered.
+// Honor every configured boundary; malformed dates still fail closed.
+function optionalYearBoundary(value) {
+  if (value == null) return true;
+  if (typeof value !== "string" || !DATE.test(value) || value.startsWith("0000")) return false;
+  const parsed = new Date(value + "T00:00:00.000Z");
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 async function loadActiveClassTvScope({db, tx, scope, now}) {
   const {schoolId, yearId, sectionId} = scope;
   const prefix = "schools/" + schoolId + "/";
@@ -54,8 +63,9 @@ async function loadActiveClassTvScope({db, tx, scope, now}) {
   const today = schoolDate(now, profile?.timezone || "Asia/Manila");
   if (!["active", "pilot"].includes(school?.state) ||
       year?.schoolId !== schoolId || year?.status !== "active" ||
-      !DATE.test(today) || typeof year.startDate !== "string" || typeof year.endDate !== "string" ||
-      !DATE.test(year.startDate) || !DATE.test(year.endDate) || today < year.startDate || today > year.endDate ||
+      !DATE.test(today) || !optionalYearBoundary(year.startDate) || !optionalYearBoundary(year.endDate) ||
+      (year.startDate != null && today < year.startDate) ||
+      (year.endDate != null && today > year.endDate) ||
       section?.schoolId !== schoolId || section?.status !== "active" ||
       (section.yearId && section.yearId !== yearId)) throw disabled();
   return {school, section};
