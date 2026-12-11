@@ -1,7 +1,7 @@
 "use strict";
 
-// Production remains disabled unless the operator configures one exact
-// school and academic year with one or two exact sections. Labels do not grant access.
+// Canonical mode validates exact identifiers; the service must still verify
+// the school, year, section, active adviser and per-device or user authority.
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const KINDS = new Set(["announcement", "reminder", "event"]);
@@ -30,6 +30,16 @@ function sameScope(record, scope) {
   return Boolean(record && scope && ["schoolId", "sectionId", "yearId"].every(
     key => typeof scope[key] === "string" && ID.test(scope[key]) && record[key] === scope[key]
   ));
+}
+
+const CANONICAL_SCOPE_MODE = "canonical-advisories";
+
+function requestedTvScope(input, mode) {
+  if (!sameScope(input, input)) return null;
+  const {schoolId, sectionId, yearId} = input;
+  const scope = {schoolId, sectionId, yearId};
+  return mode === CANONICAL_SCOPE_MODE ? scope :
+    pilotScopes(mode).find(entry => sameScope(scope, entry)) || null;
 }
 
 function text(value, max) {
@@ -64,4 +74,4 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   return {label, validUntil, schedule: slots, items};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection};
+module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope};
