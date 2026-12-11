@@ -2,7 +2,7 @@ import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/d
 import {createServer,request as httpRequest} from "node:http";
 import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
-import {verifyDisplayOrigin,configureDisplayPwa} from "../apps/adminerva-tv/pwa.mjs";
+import {verifyDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -267,4 +267,47 @@ test("countdown transitions at the official bell and does not guess overlapping 
   assert.equal(scheduleCountdown(rows,at(3,0),"Asia/Manila"),null);
   assert.equal(scheduleCountdown([...rows,rows[0]],at(1,0),"Asia/Manila"),null);
   assert.equal(scheduleCountdown(rows,at(1,0),"Invalid/Zone"),null);
+});
+
+
+test("TV release checks reject foreign or malformed releases and omit credentials",async()=>{
+ const location=new URL("https://display.example.invalid/");
+ const current="a".repeat(64),version="b".repeat(64);
+ const reply=(origin,release=version,critical="false")=>({ok:true,headers:new Map([
+  ["X-Adminerva-TV-Origin",origin],["X-Adminerva-TV-Release",release],["X-Adminerva-TV-Critical",critical]])});
+ const check=fetch=>checkDisplayRelease({location,current,fetch});
+ assert.deepEqual(await check(async(path,options)=>{
+  assert.equal(path,"/");assert.equal(options.method,"HEAD");assert.equal(options.credentials,"omit");
+  assert.equal(options.cache,"no-store");assert.equal(options.redirect,"error");
+  return reply(location.origin,version,"true");
+ }),{version,available:true,critical:true});
+ assert.equal((await check(async()=>reply(location.origin,current))).available,false);
+ assert.equal(await check(async()=>reply("https://other.invalid")),null);
+ assert.equal(await check(async()=>reply(location.origin,"invalid")),null);
+ assert.equal(await check(async()=>{throw Error("offline");}),null);
+});
+test("TV routine updates wait for a safe break; critical updates never interrupt device operations",()=>{
+ const state={critical:false,manual:false,busy:false,offline:false,visible:true,idle:false,
+  verifiedGap:false,deferred:false,attempted:false};
+ const may=overrides=>shouldApplyDisplayUpdate({...state,...overrides});
+ assert.equal(may({}),false);
+ assert.equal(may({verifiedGap:true}),true);
+ assert.equal(may({idle:true}),true);
+ assert.equal(may({verifiedGap:true,deferred:true}),false);
+ assert.equal(may({critical:true,deferred:true}),true);
+ assert.equal(may({critical:true,busy:true}),false);
+ assert.equal(may({critical:true,offline:true}),false);
+ assert.equal(may({critical:true,visible:false}),false);
+ assert.equal(may({critical:true,attempted:true}),false);
+ assert.equal(may({manual:true,attempted:true}),true);
+ assert.equal(may({manual:true,busy:true}),false);
+});
+test("TV reload guard stores only a timestamp and fails safe when storage is blocked",()=>{
+ const values=new Map(),storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+ const first=displayReloadGuard(storage,1000000);
+ assert.equal(first.attempted,false);assert.equal(first.record(),true);
+ assert.deepEqual([...values.values()],["1000000"]);
+ assert.equal(displayReloadGuard(storage,1001000).attempted,true);
+ assert.equal(displayReloadGuard(storage,1300000).attempted,false);
+ assert.equal(displayReloadGuard({getItem:()=>{throw Error("blocked");}}).attempted,true);
 });
