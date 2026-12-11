@@ -34,6 +34,11 @@
       <button type="submit">Start display</button>
     </form>
     <div id="board" hidden>
+      <aside id="announcement-strip" aria-label="Class announcements" hidden>
+        <strong>Announcements</strong>
+        <p id="announcement-text"></p>
+        <button id="announcement-pause" type="button" aria-pressed="false">Pause rotation</button>
+      </aside>
       <section aria-labelledby="schedule-heading">
         <h2 id="schedule-heading">Today’s timetable</h2>
         <p id="schedule-countdown"></p>
