@@ -4,7 +4,7 @@ const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted} = require("./school-class-tv-pairing.js");
-const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
+const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
 
 const {MAX_ACTIVE_DEVICES, activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const ADVISER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -61,7 +61,8 @@ function createClassTvPairingService({
 }) {
   return async (input, trustedSource) => {
     if (typeof trustedSource !== "string" || !SOURCE_KEY.test(trustedSource)) return unavailable();
-    const scope = pilotScopes(configuredPilot()).find(entry => sameScope(input, entry));
+    const mode = configuredPilot();
+    const scope = requestedTvScope(input, mode);
     if (!scope || typeof input.pin !== "string" || !/^[0-9]{10}$/.test(input.pin)) return unavailable();
     const secret = pairingSecret();
     if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret) ||
@@ -77,6 +78,8 @@ function createClassTvPairingService({
       const budget = pairingBudget(previous, time, trustedSource);
       if (!budget) return unavailable();
       const config = await currentDisplayConfig({db, tx, scope, scopeId, now: time});
+      // Public requests for arbitrary or disabled scopes must not create quota records.
+      if (mode === CANONICAL_SCOPE_MODE && !config) return unavailable();
       let device, leases;
       if (pinAccepted({scope, config, secret, pin: input.pin})) {
         const pool = (await tx.get(poolRef)).data();
@@ -123,8 +126,8 @@ function createClassTvReleaseService({
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
 }) {
   return async input => {
-    const allowedPilot = pilotScopes(configuredPilot());
-    const scope = allowedPilot.find(entry => sameScope(input, entry));
+    const scope = requestedTvScope(input, configuredPilot());
+    const allowedPilot = scope ? [scope] : [];
     if (!scope) return null;
     const scopeId = canonicalKey(scope.yearId, scope.sectionId);
     return db.runTransaction(async tx => {
