@@ -15,9 +15,8 @@ const key = join(tmp, "key");
 const cert = join(tmp, "cert");
 const upstream = "https://class-tv-fixture.run.app";
 const cookieName = "__Host-AdminervaTv";
-const locator = "fixture-school/fixture-section/fixture-year";
 const scope = {schoolId:"fixture-school", sectionId:"fixture-section", yearId:"fixture-year"};
-const pin = "0012345678";
+const pin = "001234567890";
 const token = Buffer.alloc(32, 4).toString("base64url");
 const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
@@ -60,10 +59,10 @@ try {
     const input = JSON.parse(init.body);
     const action = new URL(url).pathname.split("/").at(-1);
     if (action === "pair") {
-      if (JSON.stringify(input) !== JSON.stringify({...scope,pin})) return json({paired:false});
+      if (JSON.stringify(input) !== JSON.stringify({code:pin})) return json({paired:false});
       active = true;
       leaseExpiry = Date.now()+30*86400000;
-      return json({paired:true, deviceId:Buffer.alloc(16, 5).toString("base64url"), token, expiresAtMs:Date.now()+120_000});
+      return json({paired:true, ...scope, deviceId:Buffer.alloc(16, 5).toString("base64url"), token, expiresAtMs:Date.now()+120_000});
     }
     if (!active || input.token !== token) return json({},403);
     if (action === "release") {
@@ -94,18 +93,18 @@ try {
     page.setDefaultTimeout(10_000);
     const board = page.locator("#board");
     const pressStart = async value => {
-      await page.getByLabel("Class locator").fill(locator);
-      await page.getByLabel("TV PIN").fill(value);
+      await page.getByLabel("Classroom access code").fill(value);
       await page.getByRole("button",{name:"Start display"}).click();
     };
     const fits = async () => assert.ok(await page.evaluate(() =>
       document.documentElement.scrollWidth <= innerWidth + 1), "Horizontal overflow at " + width);
     await page.goto(origin + "/");
-    await page.getByLabel("Class locator").waitFor();
+    await page.getByLabel("Classroom access code").waitFor();
+    assert.equal(await page.locator("#locator").count(),0);
     await fits();
-    await pressStart("0000000000");
+    await pressStart("000000000000");
     await page.getByText("Could not pair this display.",{exact:false}).waitFor();
-    assert.equal(await page.getByLabel("TV PIN").inputValue(),"");
+    assert.equal(await page.getByLabel("Classroom access code").inputValue(),"");
     await pressStart(pin);
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
@@ -156,7 +155,7 @@ try {
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     active = false; // Test-only stand-in for an upstream adviser/admin revocation.
     await page.reload();
-    await page.getByLabel("Class locator").waitFor();
+    await page.getByLabel("Classroom access code").waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
 
