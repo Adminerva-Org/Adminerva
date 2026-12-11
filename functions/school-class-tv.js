@@ -4,7 +4,7 @@ const {createHash} = require("node:crypto");
 const {activeRoles, TenantAccessError, verifiedUid} = require("./tenant-access.js");
 const {changeClassTvContent, listClassTvContent} = require("./school-class-tv-content.js");
 const {manageDisplayConfig} = require("./school-class-tv-display-admin.js");
-const {pilotScopes, sameScope} = require("./school-class-tv-policy.js");
+const {pilotScopes, sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_disable",
@@ -197,6 +197,32 @@ async function setOfficer({db, tx, scope, uid, input, now, context, resolveRoste
   return {active: enabled, revision: revision + 1, changed: true};
 }
 
+// Discover only existing, server-owned TV grants or enabled display configs.
+// No public class directory and no school-wide roster enumeration.
+async function discoverCanonicalTvScopes({db, tx, schoolId, uid, role}) {
+  if (!matchesId(schoolId) || !requestedTvScope({schoolId, sectionId:"check", yearId:"check"}, CANONICAL_SCOPE_MODE)) return [];
+  const prefix = "schools/" + schoolId + "/";
+  const member = (await tx.get(db.doc(prefix + "memberships/" + uid))).data();
+  const requiredRole = role === "schoolAdmin" ? "school_admin" : "student";
+  if (member?.schoolId !== schoolId || !activeRoles(member).includes(requiredRole)) return [];
+  const admin = role === "schoolAdmin";
+  const query = admin ? db.collection(prefix + "class_tv_display_configs").where("enabled", "==", true) :
+    db.collection(prefix + "class_tv_officers").where("studentUid", "==", uid);
+  const results = await tx.get(query.limit(201));
+  if (results.size > 200) throw new TenantAccessError("resource-exhausted", "The Class TV section list requires review.");
+  const scopes = new Map();
+  for (const doc of results.docs) {
+    const row = doc.data();
+    const scope = requestedTvScope(row, CANONICAL_SCOPE_MODE);
+    if (!scope || scope.schoolId !== schoolId) continue;
+    const key = canonicalKey(scope.yearId, scope.sectionId);
+    if (admin ? row.enabled !== true || doc.id !== key || row.scopeId !== key :
+      !validOfficerGrant(row, scope, doc.id) || row.status !== "active" || row.studentUid !== uid) continue;
+    scopes.set(key, scope);
+  }
+  return [...scopes.values()];
+}
+
 function createSchoolClassTvService({
   db, resolveRoster, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
@@ -205,17 +231,20 @@ function createSchoolClassTvService({
     const input = request?.data;
     if (!input || !(["access", "officer_set", "officer_list", "officer_sections", "admin_sections"].includes(input.action) ||
         CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action) || ADMIN_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
-    const pilot = pilotScopes(configuredPilot());
+    const mode = configuredPilot();
+    const canonical = mode === CANONICAL_SCOPE_MODE;
+    const pilot = pilotScopes(mode);
     if (input.action === "officer_sections" || input.action === "admin_sections") {
       const role = input.action === "admin_sections" ? "schoolAdmin" : "officer";
       const uid = verifiedUid(request);
       if (!matchesId(uid)) throw disabled();
       const eligible = pilot.filter(entry => entry.schoolId === input.schoolId);
-      if (!eligible.length) return {sections: []};
+      if (!canonical && !eligible.length) return {sections: []};
       return db.runTransaction(async tx => {
         const time = now();
         const sections = [];
-        for (const scope of eligible) {
+        const scopes = canonical ? await discoverCanonicalTvScopes({db, tx, schoolId:input.schoolId, uid, role}) : eligible;
+        for (const scope of scopes) {
           try {
             const context = await loadClassTvContext({db, tx, scope, uid, now: time, resolveRoster});
             if (context.permissions[role] && typeof context.sectionName === "string" && context.sectionName.trim()) {
@@ -228,7 +257,7 @@ function createSchoolClassTvService({
         return {sections};
       });
     }
-    const scope = pilot.find(entry => sameScope(input, entry));
+    const scope = requestedTvScope(input, mode);
     if (!scope) throw disabled();
     const uid = verifiedUid(request);
     if (!matchesId(uid)) throw disabled();
