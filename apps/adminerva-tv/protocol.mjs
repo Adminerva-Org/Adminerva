@@ -52,16 +52,39 @@ export function receivedFeed(reply, elapsedMs) {
 
 // Mark only official rows already validated by receivedFeed. All rows tied
 // for the next start receive the marker; no assumption about periods between rows.
-export function scheduleMarkers(rows, timeMs, timeZone) {
+function schoolClock(timeMs, timeZone) {
   let minute;
   try {
     const parts = new Intl.DateTimeFormat("en-GB", {timeZone,hour:"2-digit",minute:"2-digit",
-      hourCycle:"h23",numberingSystem:"latn"}).formatToParts(timeMs);
+      second:"2-digit",hourCycle:"h23",numberingSystem:"latn"}).formatToParts(timeMs);
     minute = parts.find(p => p.type === "hour")?.value + ":" + parts.find(p => p.type === "minute")?.value;
-  } catch { return rows.map(() => null); }
-  if (!CLOCK.test(minute)) return rows.map(() => null);
+    const second = Number(parts.find(p => p.type === "second")?.value);
+    return CLOCK.test(minute) && Number.isInteger(second) ? {minute, second} : null;
+  } catch { return null; }
+}
+
+export function scheduleMarkers(rows, timeMs, timeZone) {
+  const clock = schoolClock(timeMs, timeZone);
+  if (!clock) return rows.map(() => null);
+  const {minute} = clock;
   let next = null;
   for (const row of rows) if (row.startTime > minute && (next === null || row.startTime < next)) next = row.startTime;
   return rows.map(row => row.startTime <= minute && minute < row.endTime ? "Now" :
     row.startTime === next ? "Next" : null);
+}
+
+// Use the verified school clock, never a device-local timetable or a guessed bell.
+export function scheduleCountdown(rows, timeMs, timeZone) {
+  const clock = schoolClock(timeMs, timeZone);
+  if (!clock) return null;
+  const markers = scheduleMarkers(rows, timeMs, timeZone);
+  const active = rows.filter((_, i) => markers[i] === "Now");
+  const upcoming = rows.filter((_, i) => markers[i] === "Next");
+  // Overlapping periods have no unambiguous current-period end.
+  if (active.length > 1) return null;
+  const target = active.length ? active[0].endTime : upcoming[0]?.startTime;
+  if (!target || !CLOCK.test(target)) return null;
+  const seconds = value => Number(value.slice(0,2))*3600 + Number(value.slice(3))*60;
+  const remainingSeconds = seconds(target) - seconds(clock.minute) - clock.second;
+  return remainingSeconds > 0 ? {kind: active.length ? "ends" : "starts", remainingSeconds} : null;
 }
