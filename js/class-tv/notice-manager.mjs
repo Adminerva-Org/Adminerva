@@ -89,7 +89,7 @@ export function createClassTvNoticeManager({host, call}) {
       save, action("Cancel", () => {editor.replaceChildren(); status.focus();}));
     form.addEventListener("submit", event => {
       event.preventDefault();
-      if (busy) return;
+      if (busy || !save.isConnected) return;
       // The display API requires plain single-line text.
       const text = body.value.replace(/[\r\n\t]+/g, " ").trim();
       if (!title.value.trim()) {
@@ -98,7 +98,7 @@ export function createClassTvNoticeManager({host, call}) {
         return;
       }
       void mutate("content_draft", {itemId, expectedRevision: record?.revision ?? 0,
-        kind: kind.value, title: title.value.trim(), body: text}, "Draft saved. It is not on the TV.");
+        kind: kind.value, title: title.value.trim(), body: text}, "Draft saved. It is not on the TV.", save);
     });
     editor.replaceChildren(form);
     title.focus();
@@ -173,7 +173,7 @@ export function createClassTvNoticeManager({host, call}) {
     } finally {if (turn === generation) setBusy(false);}
   }
 
-  async function mutate(actionName, data, message) {
+  async function mutate(actionName, data, message, draftSave = null) {
     if (!state || busy) return;
     const turn = generation, {scope} = state;
     setBusy(true);
@@ -189,9 +189,23 @@ export function createClassTvNoticeManager({host, call}) {
       if (turn === generation) status.focus();
     } catch (error) {
       if (turn !== generation) return;
-      status.textContent = error?.code === "functions/failed-precondition" ?
-        "This notice changed. Refresh and review the saved version before retrying." :
-        "The save could not be confirmed. Refresh to check before trying again.";
+      if (error?.code === "functions/failed-precondition") {
+        let conflict = "This notice changed. Choose the current version from the refreshed list.";
+        if (draftSave?.isConnected) {
+          const warning = node("p", "Your unsaved text is still here to copy. Open the current draft to edit it.", "text-sm font-bold text-slate-700");
+          warning.setAttribute("role", "note");
+          draftSave.replaceWith(warning);
+          conflict = "This draft changed while you were editing. Nothing was overwritten.";
+        } else if (actionName === "content_publish") {
+          editor.replaceChildren();
+          conflict = "This notice changed before publication. Review the current draft and confirm it again.";
+        }
+        setBusy(false);
+        await reload(turn, conflict);
+        if (turn === generation) status.focus();
+        return;
+      }
+      status.textContent = "The save could not be confirmed. Refresh to check before trying again.";
       status.focus();
     } finally {if (turn === generation) setBusy(false);}
   }

@@ -11,16 +11,20 @@ const harness = [
   'import {createClassTvNoticeManager} from "/notice-manager.mjs";',
   'const scope = {schoolId:"fixture-school",sectionId:"fixture-section",yearId:"fixture-year"};',
   'const audit = []; window.fixtureCalls = audit; let record;',
+  'window.updateFixtureDraft = title => {record = {...record,title,revision:record.revision+1};};',
   'for (const role of ["officer","adviser","school_admin"]) {',
   ' const host = document.createElement("section"); host.id = role; document.querySelector("main").append(host);',
   ' const manager = createClassTvNoticeManager({host,call:async (received,action,data) => {',
   '   audit.push({role,received,action,data});',
   '   if (action === "content_list") return {items:record && record.status !== "withdrawn" &&',
   '    (role !== "school_admin" || record.status === "published") ? [record] : []};',
+  '   if ((action === "content_publish" || action === "content_withdraw" || (action === "content_draft" && data.expectedRevision)) && data.expectedRevision !== record?.revision) {',
+  '     throw Object.assign(Error("Changed"),{code:"functions/failed-precondition"});',
+  '   }',
   '   if (action === "content_draft") {',
-  '     record = {...data, revision:1, status:"draft", canEdit:true, canPublish:true};',
+  '     record = {...data, revision:data.expectedRevision+1, status:"draft", canEdit:true, canPublish:true};',
   '   } else if (action === "content_publish") {',
-  '     record = {...record, revision:2, status:"published", live:true, canWithdraw:true};',
+  '     record = {...record, revision:data.expectedRevision+1, status:"published", live:true, canWithdraw:true};',
   '   } else if (action === "content_withdraw") { record = {...record, revision:3, status:"withdrawn"}; }',
   '   else throw Error("unexpected action");',
   '   return record;',
@@ -93,7 +97,30 @@ try {
     itemId:draft.data.itemId,expectedRevision:1,screenSafe:true,durationMs:86_400_000}});
   assert.deepEqual(withdraw,{role:"adviser",received:expectedScope,action:"content_withdraw",data:{
     itemId:draft.data.itemId,expectedRevision:2}});
-  console.log("Class TV management browser fixture passed: officer draft, adviser review and withdrawal, admin read-only");
+  await page.reload();
+  await officer.getByRole("button",{name:"New draft"}).click();
+  await officer.getByLabel("Title",{exact:true}).fill("Original draft");
+  await officer.getByRole("button",{name:"Save draft"}).click();
+  await officer.getByRole("button",{name:"Edit draft"}).click();
+  await officer.getByLabel("Title",{exact:true}).fill("Unsaved officer text");
+  await page.evaluate(() => window.updateFixtureDraft("Saved on another device"));
+  await officer.getByRole("button",{name:"Save draft"}).click();
+  await officer.getByText("This draft changed while you were editing. Nothing was overwritten.").waitFor();
+  assert.equal(await officer.getByLabel("Title",{exact:true}).inputValue(),"Unsaved officer text");
+  assert.equal(await officer.getByRole("button",{name:"Save draft"}).count(),0);
+  await officer.getByText("Saved on another device",{exact:true}).waitFor();
+
+  await adviser.getByRole("button",{name:"Refresh notices"}).click();
+  await adviser.getByRole("button",{name:"Review for TV"}).click();
+  await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).check();
+  await page.evaluate(() => window.updateFixtureDraft("Current reviewed title"));
+  await adviser.getByRole("button",{name:"Publish to classroom TV"}).click();
+  await adviser.getByText("This notice changed before publication.",{exact:false}).waitFor();
+  assert.equal(await adviser.getByRole("button",{name:"Publish to classroom TV"}).count(),0);
+  await adviser.getByRole("button",{name:"Review for TV"}).click();
+  await adviser.locator("form").getByText("Current reviewed title",{exact:true}).waitFor();
+  assert.equal(await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).evaluate(x=>x.checked),false);
+  console.log("Class TV management browser fixture passed: role workflow and changed-draft recovery");
 } finally {
   await browser?.close();
   if (server.listening) await new Promise(done => server.close(done));
