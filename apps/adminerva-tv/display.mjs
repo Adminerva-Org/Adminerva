@@ -1,4 +1,4 @@
-import {configureDisplayPwa, verifyDisplayOrigin} from "./pwa.mjs";
+import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
 import {pairingInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
@@ -8,6 +8,8 @@ let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
 let schoolTimeAnchor = null, scheduleRows = [];
 let ready = false;
+let verifiedSchedule = false, availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
+const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
 let announcements = [], announcementSignature = "", announcementSince = 0, announcementPaused = false, announcementIndex = 0;
 const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
@@ -33,6 +35,7 @@ function clearBoard(preserveRotation = false) {
   timeZone = "";
   schoolTimeAnchor = null;
   scheduleRows = [];
+  verifiedSchedule = false;
   announcements = [];
   byId("announcement-text").textContent = "";
   byId("announcement-strip").hidden = true;
@@ -92,6 +95,7 @@ function show(feed) {
   schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};
   const schedule = byId("schedule"), items = byId("items");
   scheduleRows = feed.schedule;
+  verifiedSchedule = feed.scheduleState === "ready";
   for (const row of scheduleRows) {
     listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
   }
@@ -285,6 +289,7 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   if (releasePending) void finishDisconnect();
   else void refresh();
+  if (ready) void checkForUpdate();
 });
 window.addEventListener("pagehide", () => reset("This classroom display is disconnected."));
 
@@ -312,9 +317,61 @@ byId("announcement-pause").addEventListener("click", () => {
   byId("announcement-pause").setAttribute("aria-pressed", String(announcementPaused));
   byId("announcement-pause").textContent = announcementPaused ? "Resume rotation" : "Pause rotation";
 });
+async function checkForUpdate() {
+  if (!ready || updateCheck || navigator.onLine === false || reloading) return;
+  updateCheck = true;
+  try {
+    const release = await checkDisplayRelease({location,fetch,current:currentRelease});
+    if (!release) return; // Network failures are not an update signal.
+    if (!release.available) {
+      availableUpdate = null;
+      byId("tv-update").hidden = true;
+      return;
+    }
+    if (availableUpdate?.version !== release.version) deferredUntil = 0;
+    availableUpdate = release;
+    byId("tv-update-message").textContent = release.critical ?
+      "Required TV security update. The screen will restart when the current device operation finishes." :
+      "Adminerva TV update available. It will reload during a verified break, or you can update now.";
+    byId("tv-update-later").hidden = release.critical;
+    byId("tv-update").hidden = false;
+    maybeApplyUpdate();
+  } finally { updateCheck = false; }
+}
+function maybeApplyUpdate(manual = false) {
+  if (!availableUpdate || reloading) return;
+  const schoolTime = schoolTimeAnchor ?
+    schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : null;
+  const countdown = schoolTime === null ? null : scheduleCountdown(scheduleRows,schoolTime,timeZone);
+  const verifiedGap = !board.hidden && verifiedSchedule && schoolTime !== null &&
+    !scheduleMarkers(scheduleRows,schoolTime,timeZone).includes("Now") &&
+    (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
+  const guard = currentReloadGuard();
+  const busy = !!pending || releasePending || (!form.hidden &&
+    (!!byId("locator").value || !!byId("pin").value));
+  byId("tv-update-now").disabled = busy;
+  if (!shouldApplyDisplayUpdate({critical:availableUpdate.critical,manual,busy,
+    offline:navigator.onLine === false,visible:!document.hidden,
+    idle:!connected && !form.hidden,verifiedGap,deferred:Date.now() < deferredUntil,
+    attempted:guard.attempted})) return;
+  if (!manual && !guard.record()) return;
+  if (manual) guard.record();
+  reloading = true;
+  clearTimeout(refreshTimer);
+  clearBoard();
+  status.textContent = "Updating Adminerva TV…";
+  location.reload();
+}
+byId("tv-update-now").addEventListener("click", () => maybeApplyUpdate(true));
+byId("tv-update-later").addEventListener("click", () => {
+  if (!availableUpdate || availableUpdate.critical) return;
+  deferredUntil = Date.now() + 30 * 60 * 1000;
+  byId("tv-update").hidden = true;
+});
 function clock() {
   expireIfNeeded();
   renderAnnouncement();
+  maybeApplyUpdate();
   const time = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
   if (schoolTimeAnchor && !board.hidden) {
@@ -360,6 +417,8 @@ if (await verifyDisplayOrigin({location, fetch})) {
   clock();
   setInterval(clock, 1000);
   void configureDisplayPwa({location, navigator, document, fetch});
+  void checkForUpdate();
+  setInterval(checkForUpdate, 30 * 60 * 1000);
 } else {
   reset("Open Adminerva TV on the school’s dedicated secure display site.");
 }
