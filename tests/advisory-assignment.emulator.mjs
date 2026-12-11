@@ -126,7 +126,8 @@ test("Class TV pairing caps simultaneous leases and revalidates display access a
  const {createClassTvFeedService}=await import("../functions/school-class-tv-feed.js").then(module=>module.default);
  const schoolId="class-tv-school",sectionId="section-a",yearId="year-a";
  const scope={schoolId,sectionId,yearId},root="schools/"+schoolId+"/";
- const time=Date.UTC(2026,11,10),scopeId=canonicalKey(yearId,sectionId);
+ let time=Date.UTC(2026,11,10);
+ const scopeId=canonicalKey(yearId,sectionId);
  const secret=Buffer.alloc(32,23).toString("base64url");
  const core={db,configuredPilot:()=>schoolId+"/"+sectionId+"/"+yearId,pairingSecret:()=>secret,now:()=>time};
  const manage=createSchoolClassTvService({...core,resolveRoster:()=>{throw Error("Unexpected roster read");}});
@@ -185,6 +186,17 @@ test("Class TV pairing caps simultaneous leases and revalidates display access a
  await termDoc.update({startDate:"2026-11-01"});
  const ts=(await db.doc(root+"class_tv_device_pools/"+scopeId).get()).data();
  assert.equal(ts.leases.length,3);
+ // A classroom can return after a long shutdown. Renewal must update both
+ // records without allocating another device or bypassing the device cap.
+ time+=24*86400000;
+ const renewed=await feed(request(first));
+ assert.equal(renewed.leaseExpiresAtMs,time+30*86400000);
+ const renewedPool=(await db.doc(root+"class_tv_device_pools/"+scopeId).get()).data();
+ assert.equal(renewedPool.leases.length,3);
+ assert.equal(renewedPool.leases.find(row=>row.deviceId===first.deviceId).expiresAtMs,renewed.leaseExpiresAtMs);
+ const renewedRecord=(await db.doc(root+"class_tv_devices/"+first.deviceId).get()).data();
+ assert.equal(renewedRecord.expiresAtMs,renewed.leaseExpiresAtMs);
+ assert.deepEqual(await pair({...scope,pin},"c".repeat(43)),{paired:false});
  assert.deepEqual(await release(request(first)),{released:true});
  assert.equal(await feed(request(first)),null);
  assert.ok(await feed(request(second)));
