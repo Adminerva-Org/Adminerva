@@ -37,7 +37,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
   const readPaths = [];
   const tx = {
     get: async path => {
-      if (typeof path === "string") { readPaths.push(path); return {data: () => rows[path]}; }
+      if (typeof path === "string") { readPaths.push(path); return {exists:Object.hasOwn(rows,path),data: () => rows[path]}; }
       const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
         key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
           op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "in" && value.includes(row[field])
