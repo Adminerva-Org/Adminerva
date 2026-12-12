@@ -1481,6 +1481,7 @@ function createSchoolAcademicsService({db}) {
      deny("failed-precondition","This school now uses official registration. Reopen Enrollment.");
     if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().kind!=="student"||person.data().status!=="active")
      deny("failed-precondition","The student must remain active.");
+    if(await isSchoolTestStudent({db,person:person.data(),read:ref=>tx.get(ref)}))deny("failed-precondition","Use controlled test placement after reviewing prior enrollment history.");
     if([sourceSection,targetSection,year,term].some(doc=>!doc.exists||doc.data().schoolId!==ctx.schoolId||doc.data().status!=="active"))
      deny("failed-precondition","The selected academic placement is no longer active.");
     const programId=sourceSection.data().programId;
@@ -1698,6 +1699,8 @@ function createSchoolAcademicsService({db}) {
     if(people.some(person=>!person.exists||person.data().schoolId!==ctx.schoolId||
        person.data().kind!=="student"||person.data().status!=="active"))
       deny("failed-precondition","Every selected person must be an active student in this school.");
+    if((await Promise.all(people.map(person=>isSchoolTestStudent({db,person:person.data(),read:ref=>tx.get(ref)})))).some(Boolean))
+      deny("failed-precondition","Remove controlled test students from bulk enrollment; use their dedicated placement action.");
     const now=FieldValue.serverTimestamp();let created=0,alreadyActive=0,historyExists=0;
     personIds.forEach((personId,index)=>{
       const prior=existing[index];
@@ -1855,6 +1858,7 @@ function createSchoolAcademicsService({db}) {
     if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().kind!=="student"||
        person.data().status!=="active")
       deny("failed-precondition","Select an active student person in this school.");
+    if(await isSchoolTestStudent({db,person:person.data(),read:ref=>tx.get(ref)}))deny("failed-precondition","Use the controlled test placement action.");
     if(!offering.exists||offering.data().schoolId!==ctx.schoolId||offering.data().status!=="active")
       deny("failed-precondition","Select an active school course offering.");
     if(offering.data().rosterMode==="section")
@@ -2119,6 +2123,7 @@ function createSchoolAcademicsService({db}) {
      offering=await tx.get(schoolRoot.doc("course_offerings/"+data.offeringId));
     if(currentRevision!==expectedRevision)
       deny("failed-precondition","The class enrollment changed after you opened this roster. Refresh before changing it.");
+    if(data.testEnrollment===true)deny("failed-precondition","Manage controlled test access from the student’s test placement card.");
     if(!offering.exists||offering.data().schoolId!==ctx.schoolId)
       deny("failed-precondition","The class offering no longer exists.");
     if(offering.data().rosterMode==="section")
@@ -2134,6 +2139,7 @@ function createSchoolAcademicsService({db}) {
          person.data().kind!=="student"||person.data().status!=="active"||
          offering.data().status!=="active")
         deny("failed-precondition","The student and course offering must both be active before restoring enrollment.");
+      if(await isSchoolTestStudent({db,person:person.data(),read:ref=>tx.get(ref)}))deny("failed-precondition","Review this student’s historical enrollment before restoring test access.");
     }
     const now=FieldValue.serverTimestamp(),revision=currentRevision+1;
     tx.update(ref,ending?

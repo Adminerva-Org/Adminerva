@@ -922,9 +922,10 @@ async function loadClassRoster(offeringId){
   for(const student of students){
     const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
     const info=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("p");
-    name.textContent=student.name;meta.className="pa-muted";meta.textContent="Enrollment · "+student.status;
+    name.textContent=student.name+(student.testEnrollment?" (TEST)":"");meta.className="pa-muted";meta.textContent=(student.testEnrollment?"Controlled test access":"Enrollment")+" · "+student.status;
     info.append(name,meta);row.append(info);
-    row.append(student.status==="active"?
+    if(student.testEnrollment){const manage=document.createElement("button");manage.type="button";manage.className="pa-action";manage.textContent="Manage test placement";manage.addEventListener("click",()=>void openPersonDetail({personId:student.personId,displayName:student.name}));row.append(manage);}
+    else row.append(student.status==="active"?
       lifecycleButton("End enrollment","end_enrollment",{
         enrollmentId:student.enrollmentId,expectedRevision:Number(student.revision)||1
       },student.name):
@@ -1804,7 +1805,7 @@ async function loadPeople(append) {
     for(const person of response.items||[]){
       const row=document.createElement("div");row.className="pa-row";row.setAttribute("role","listitem");
       const identity=document.createElement("div"),name=document.createElement("strong"),meta=document.createElement("div");
-      name.textContent=person.displayName;meta.className="pa-muted";
+      name.textContent=person.displayName+(person.testAccount?" (TEST)":"");meta.className="pa-muted";
       meta.textContent=person.kind+" · "+person.status+" · "+(person.accountLinked?"Account linked":"Account not linked");
       identity.append(name,meta);row.append(identity);
       const actions=document.createElement("div");actions.style.cssText="display:flex;gap:.4rem;flex-wrap:wrap";

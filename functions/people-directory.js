@@ -712,7 +712,7 @@ function createPeopleDirectoryService({db}) {
       return {items:matches.slice(0,50).map(person=>({
         personId:person.id,displayName:person.data().displayName,
         studentNumber:person.data().studentNumber||"",
-        kind:person.data().kind,status:person.data().status,
+        kind:person.data().kind,status:person.data().status,testAccount:person.data().testAccount===true,
         accountLinked:Boolean(person.data().authUid),
         activationReady:Boolean(person.data().activationEmailHash),schoolId:ctx.schoolId,
         revision:Number(person.data().revision)||1
