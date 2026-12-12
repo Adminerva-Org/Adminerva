@@ -68,8 +68,8 @@ form = PairForm()
 form.feed(open(sys.argv[3], encoding="utf-8").read())
 if form.forms != 1 or len(form.inputs) != 1 or any(
     form.inputs[0].get(k) != v for k, v in {
-        "id": "pin", "type": "password", "inputmode": "numeric",
-        "maxlength": "14", "autocomplete": "off"
+        "id": "pin", "type": "password", "inputmode": "text",
+        "maxlength": "14", "autocomplete": "off", "autocapitalize": "characters"
     }.items()
 ):
     raise SystemExit("FAIL: gateway does not serve the single classroom access code form; verify the deployed image")
