@@ -198,6 +198,10 @@ const initializeNavigation = () => {
       #adminerva-nav .av-preview-hint{font-size:.75rem;color:#cbd5e1;margin:.3rem 0}
       #adminerva-nav .av-navigation-preview-banner{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;padding:.2rem .75rem;color:#f1f5f9;background:#334155;font-size:.75rem}
       #adminerva-nav .av-preview-label{font-size:.68rem;color:#cbd5e1;font-weight:500;flex:none}
+      #adminerva-nav .av-command-trigger{display:block;margin:.5rem 0;width:100%;text-align:left}
+      #adminerva-nav .av-command-quick-group{margin:.5rem 0;font-size:.75rem;color:#cbd5e1}
+      #adminerva-nav .av-command-quick-links{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.25rem}
+      #adminerva-nav .av-command-quick-links a{display:inline-flex;align-items:center;min-height:44px;padding:.4rem .65rem;border:1px solid #64748b;border-radius:.45rem;color:#f8fafc;font-size:.8rem}
       #adminerva-nav .av-workspace-filter-label{display:block;font-size:.75rem;font-weight:700;margin-top:.45rem;color:#cbd5e1}
       #adminerva-nav .av-workspace-filter{display:block;width:min(100%,26rem);min-height:44px;margin-top:.25rem;padding:.45rem .65rem;border:1px solid #64748b;border-radius:.55rem;background:#0f172a;color:#f8fafc;font:inherit}
       #adminerva-nav .av-workspace-filter-status{font-size:.75rem;color:#cbd5e1;margin-top:.25rem}
@@ -273,6 +277,7 @@ const initializeNavigation = () => {
                     <p class="av-workspace-menu-eyebrow">Workspaces</p>
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
                     ${previewScope?`<button type="button" id="av-navigation-preview-toggle" class="av-navigation-preview-toggle" aria-pressed="${navigationPreview}">${navigationPreview?"Exit navigation preview":"Preview planned navigation"}</button><p class="av-preview-hint">${navigationPreview?"Planned pages are mockups. Existing pages remain operational.":"Explore planned pages for your current role without enabling any unfinished features."}</p>`:""}
+                    ${previewScope?`<button type="button" class="av-navigation-preview-toggle av-command-trigger" data-navigation-command aria-haspopup="dialog">Find a tool <span aria-hidden="true">· Ctrl / ⌘ K</span></button><div data-command-shortcuts class="av-command-shortcuts"></div>`:""}
                     <label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace</label>
                     <input id="av-workspace-filter" class="av-workspace-filter" type="search" placeholder="Search workspaces…" autocomplete="off">
                     <p class="av-workspace-filter-status" role="status" aria-live="polite"></p>
@@ -525,6 +530,7 @@ const initializeNavigation = () => {
       }
     }else{const p=document.createElement("p");p.textContent="Use the workspace launcher to select an available workspace or enable Navigation Preview.";previewHost.append(p);}
   }
+  if(previewScope)import("./navigation-command.mjs?v=20261212-command1").then(module=>{if(turn===navigationEpoch)module.updateNavigationFinder(root,ia);}).catch(error=>console.warn("Navigation finder unavailable:",error));
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
