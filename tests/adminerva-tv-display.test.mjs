@@ -436,7 +436,7 @@ test("lobby feed projection is typed, fresh and excludes private data",()=>{
  const item={title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000,actorUid:"private"};
  assert.deepEqual(receivedFeed({...lobby,itemState:"ready",items:[item]},0).items,[{title:item.title,body:item.body,visibleUntil:item.visibleUntil}]);
  assert.equal(receivedFeed({...lobby,itemState:"ready",items:[{...item,visibleUntil:start+1000}]},0),null);
- assert.equal(receivedFeed({...lobby,itemState:"ready",items:[item,item,item,item]},0),null);
+ assert.equal(receivedFeed({...lobby,itemState:"ready",items:Array(13).fill(item)},0),null);
  assert.equal(receivedFeed(lobby,20000),null);
 });
 
@@ -478,4 +478,13 @@ test("gateway preserves typed lobby cookies and rejects wrong feeds and mixed sc
   const released=await send("/api/class-tv/release",{},cookie);assert.equal(released.status,200);
   assert.match(released.headers["set-cookie"][0],/Max-Age=0/);
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("lobby appearance presets and rotation are validated and deterministic",async()=>{
+ const {lobbyPresentation,lobbyPage}=await import("../apps/adminerva-tv/protocol.mjs");
+ const settings=lobbyPresentation({welcome:"Welcome to school",theme:"forest",layout:"spotlight",rotationSeconds:10,privateField:"hidden"});
+ assert.deepEqual(settings,{welcome:"Welcome to school",theme:"forest",layout:"spotlight",rotationSeconds:10});
+ for(const bad of [{theme:"url(https://example.test)"},{layout:"custom"},{rotationSeconds:9},{welcome:""}])assert.equal(lobbyPresentation({...settings,...bad}),null);
+ const items=[1,2,3,4];assert.deepEqual(lobbyPage(items,settings,0),{items:[1],page:0,pages:4});assert.deepEqual(lobbyPage(items,settings,10000),{items:[2],page:1,pages:4});assert.deepEqual(lobbyPage(items,{...settings,layout:"board"},10000),{items:[4],page:1,pages:2});
 });
