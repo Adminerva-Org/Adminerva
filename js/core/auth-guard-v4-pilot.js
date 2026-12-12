@@ -1,7 +1,7 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-school-return";
+import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261212-home-resume";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -314,6 +314,7 @@ async function checkAccess(user){
     ? ` (Simulating: ${activeRole})` : "";
   const accountEmail = userEmail + mockNotice;
   const navigation = document.getElementById("adminerva-nav");
+  const workspaceStorageSchoolId=!accountAccess.platformAdmin&&accountAccess.legacyRole!=="admin"&&choices.length>1?schoolChoice?.schoolId||"":"";
   if(navigation){
     navigation.dataset.verifiedRole=activeRole;
     navigation.dataset.verifiedAccountUid=user.uid;
@@ -321,6 +322,7 @@ async function checkAccess(user){
     const advisorySchools=actualSchools.filter(s=>s.roles?.includes("teacher")&&["active","pilot"].includes(s.schoolState)).map(s=>s.schoolId);
     const selectedSchool=schoolChoice?.schoolId||"";
     navigation.dataset.verifiedSchoolId=platformSchoolView?platformViewSchool:selectedSchool;
+    navigation.dataset.workspaceStorageSchoolId=workspaceStorageSchoolId;
     navigation.dataset.verifiedAdvisorySchools=JSON.stringify(platformSchoolView||activeRole==="student"?[]:advisorySchools);
     navigation.dataset.verifiedAdvisorySchool=!platformSchoolView&&activeRole!=="student"&&advisorySchools.includes(selectedSchool)?selectedSchool:"";
     navigation.dataset.verifiedStudentSchools=JSON.stringify(actualSchools.filter(s=>s.roles?.includes("student")).map(s=>s.schoolId));
@@ -362,7 +364,7 @@ async function checkAccess(user){
   if(access.schoolStudent&&activeRole==="student")
     document.querySelectorAll("[data-school-student-only]").forEach(el=>el.classList.remove("hidden"));
   // 5. Security cleared: Display the UI
-  dismissAccessRecovery();if(!publicHomeShell)rememberWorkspace(user.uid,!accountAccess.platformAdmin&&accountAccess.legacyRole!=="admin"&&choices.length>1?schoolChoice?.schoolId||"":"");
+  dismissAccessRecovery();if(!publicHomeShell&&!platformSchoolView)rememberWorkspace(user.uid,workspaceStorageSchoolId);
   const pageBody = document.getElementById("pageBody");
   if (pageBody) pageBody.classList.remove("hidden");
   if(platformSchoolView){
