@@ -2,12 +2,39 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
+import {createClassTvOfficerPanel} from "./class-tv-officer.mjs?v=20261211-1";
+
 const functions=getFunctions(app,"asia-southeast1");
 const profileApi=httpsCallable(functions,"schoolStudentProfile");
 const assessmentsApi=httpsCallable(functions,"schoolAssessments");
 const el=id=>document.getElementById(id);
+const classTvApi=httpsCallable(functions,"schoolClassTv");
 const fallback={subjectId:"computer-programming",subject:"Computer Programming",classes:[],offeringIds:[],legacy:true};
 let picker=null,subjects=[fallback],selected=fallback,busy=false,epoch=0;
+
+async function callTv(schoolId,action,details={}){
+  const uid=auth.currentUser?.uid;
+  const lease=picker.scope.lease();
+  if(!uid||lease.schoolId!==schoolId)throw Error("Class TV school access changed.");
+  const result=(await classTvApi({...details,schoolId,action})).data;
+  picker.scope.assertLease(lease);
+  if(auth.currentUser?.uid!==uid)throw Error("Class TV account changed.");
+  return result;
+}
+const officerDialog=el("classTvOfficerDialog");
+const officerPanel=createClassTvOfficerPanel({
+  host:el("classTvOfficer"),launch:el("classTvOfficerOpen"),dialog:officerDialog,
+  select:el("classTvOfficerSection"),noticeHost:el("classTvOfficerNotices"),
+  lookup:schoolId=>callTv(schoolId,"officer_sections"),
+  call:({schoolId,sectionId,yearId},action,data={})=>callTv(schoolId,action,{...data,sectionId,yearId})
+});
+el("classTvOfficerClose").addEventListener("click",()=>{if(!officerPanel.isBusy())officerDialog.close();});
+window.addEventListener("pagehide",officerPanel.clear);
+let officerUid=auth.currentUser?.uid;
+auth.onAuthStateChanged(user=>{
+  if(officerUid&&user?.uid!==officerUid)officerPanel.clear();
+  officerUid=user?.uid;
+});
 
 function node(tag,className,text){
   const item=document.createElement(tag);if(className)item.className=className;
@@ -101,6 +128,7 @@ async function scoped(api,action){
 }
 async function refresh(){
   if(!picker?.scope.current||busy)return;
+  void officerPanel.discover(picker.scope.current.schoolId);
   const sequence=++epoch;busy=true;el("classroomRefresh").disabled=true;say("Loading your active subjects…");
   try{
     const [profile,tasks]=await Promise.all([
@@ -123,7 +151,10 @@ async function refresh(){
 renderSubjects();
 picker=createTenantSchoolPicker({
   host:el("classroomSchoolSwitcher"),status:null,
-  onBeforeChange:async()=>{if(busy)throw new Error("Finish loading before switching schools.");++epoch;subjects=[];renderSubjects();},
+  onBeforeChange:async()=>{
+    if(busy||officerPanel.isOpen()||officerPanel.isBusy())throw new Error("Finish the current Classroom operation before switching schools.");
+    officerPanel.clear();++epoch;subjects=[];renderSubjects();
+  },
   onReady:scope=>{if(scope.current)void refresh();}
 });
 el("classroomRefresh").addEventListener("click",()=>void refresh());

@@ -1,0 +1,396 @@
+import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/device-session.mjs";
+import {createServer,request as httpRequest} from "node:http";
+import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
+import vm from "node:vm";
+import {verifyDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {pairingInput, accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "../apps/adminerva-tv/protocol.mjs";
+
+const start = Date.UTC(2026, 11, 10, 1);
+const feed = {label: "Anselm", date: "2026-12-10", timeZone: "Asia/Manila",
+  serverNow: start, validUntil: start + 20_000, scheduleState: "ready", itemState: "ready",
+  schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming", privateName: "not shown"}],
+  items: [{kind: "event", title: "Supplies", body: "Bring paper", visibleUntil: start + 20_000, authorUid: "not shown"}]};
+
+test("pairing takes an exact locator and preserves leading PIN zeroes", () => {
+  assert.deepEqual(pairingInput("mcs/anselm/year-a", "0012345678"),
+    {schoolId: "mcs", sectionId: "anselm", yearId: "year-a", pin: "0012345678"});
+  for (const locator of ["anselm", "mcs/anselm/year-a/extra", "mcs/../year-a", "mcs/a?b/year-a"]) {
+    assert.equal(pairingInput(locator, "0012345678"), null);
+  }
+  assert.equal(pairingInput("mcs/anselm/year-a", 12345678), null);
+});
+
+test("display payload is allowlisted and its freshness includes network time", () => {
+  const mapped = receivedFeed(feed, 500);
+  assert.equal(mapped.ttlMs, 19500);
+  assert.deepEqual(mapped.schedule, [{startTime: "09:00", endTime: "10:00", subject: "Programming"}]);
+  assert.deepEqual(mapped.items, [{kind: "event", title: "Supplies", body: "Bring paper"}]);
+  assert.equal(receivedFeed(feed, 20000), null);
+  assert.equal(receivedFeed({...feed, timeZone: "fake/timezone"}, 0), null);
+  assert.equal(receivedFeed({...feed, validUntil: start + 100_000}, 0).ttlMs, 30000);
+  assert.deepEqual(receivedFeed({...feed, itemState: "unavailable"}, 0).items, []);
+});
+
+test("the official timetable marks the current and next slots in the school timezone", () => {
+  const rows = [{startTime:"10:00",endTime:"11:00"},{startTime:"08:00",endTime:"09:00"},
+    {startTime:"10:00",endTime:"10:30"},{startTime:"09:10",endTime:"09:50"}];
+  const at = (hour, minute) => Date.UTC(2026,11,10,hour,minute);
+  assert.deepEqual(scheduleMarkers(rows,at(0,55),"Asia/Manila"),[null,"Now",null,"Next"]);
+  assert.deepEqual(scheduleMarkers(rows,at(1,0),"Asia/Manila"),[null,null,null,"Next"]);
+  assert.deepEqual(scheduleMarkers(rows,at(2,0),"Asia/Manila"),["Now",null,"Now",null]);
+  assert.deepEqual(scheduleMarkers(rows,at(3,0),"Asia/Manila"),[null,null,null,null]);
+  assert.deepEqual(scheduleMarkers(rows,at(3,0),"Invalid/Zone"),[null,null,null,null]);
+  assert.equal(receivedFeed(feed,500).displayTimeMs,start);
+});
+
+test("dedicated app shell is independent of personal auth and does not store classroom data", async () => {
+  const html = await readFile(new URL("../apps/adminerva-tv/index.html", import.meta.url), "utf8");
+  const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
+  assert.match(html, /id="pin" type="password" inputmode="numeric"/);
+  assert.doesNotMatch(html,/id="locator"/);
+  assert.doesNotMatch(html, /firebase|service-worker|adminerva-nav/i);
+  assert.match(script, /credentials: "same-origin", redirect: "error", cache: "no-store"/);
+  assert.doesNotMatch(script, /innerHTML|sessionStorage/);
+});
+
+test("disconnect clears the local screen before the network release and does not retain the token", async () => {
+  const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
+  assert.match(script, /reset\("Disconnecting this classroom display…"[\s\S]*?await api\("release", \{\}, controller\)/);
+  assert.match(script, /localStorage.setItem\(DISCONNECT_PENDING, "1"\)/);
+  assert.doesNotMatch(script, /sessionStorage|sendBeacon/);
+});
+
+test("only the dedicated origin can start the display or claim a service worker", async () => {
+  const location = new URL("https://display.example.invalid/");
+  const response = origin => ({ok:true,headers:new Map([["X-Adminerva-TV-Origin",origin]])});
+  const fetch = async (_path, opts) => {assert.equal(opts.method,"HEAD");return response(location.origin);};
+  assert.equal(await verifyDisplayOrigin({location,fetch}),true);
+  assert.equal(await verifyDisplayOrigin({location,fetch:async()=>response("https://personal.example.invalid")}),false);
+  assert.equal(await verifyDisplayOrigin({location:new URL("https://display.example.invalid/path"),fetch}),false);
+  let registered = false;
+  const navigator={serviceWorker:{getRegistration:async()=>({active:{scriptURL:location.origin+"/app-sw.js"}}),
+    register:async()=>{registered=true;}}};
+  assert.equal(await configureDisplayPwa({location,fetch,navigator,document:{}}),false);
+  assert.equal(registered,false);
+  navigator.serviceWorker.getRegistration=async()=>undefined;
+  const document={querySelector:()=>null,createElement:()=>({}),head:{append:link=>assert.equal(link.href,"/tv.webmanifest")}};
+  assert.equal(await configureDisplayPwa({location,fetch,navigator,document}),true);
+  assert.equal(registered,true);
+});
+
+test("the TV worker caches only the neutral shell and never intercepts the display API", async () => {
+  const script=await readFile(new URL("../apps/adminerva-tv/tv-sw.js",import.meta.url),"utf8");
+  const events={}, stored=[], removed=[];
+  const origin="https://display.example.invalid";
+  const offline=new Response("<h1>Offline</h1>",{headers:{"Content-Type":"text/html"}});
+  const context={
+    self:{addEventListener:(name,handler)=>{events[name]=handler;},location:{origin}},
+    fetch:async (path,request)=>{
+      if(path==="/"&&request.method==="HEAD")return new Response(null,{headers:{"X-Adminerva-TV-Origin":origin}});
+      if(path==="/tv-offline.html")return offline;
+      throw Error("Connection down");
+    },
+    caches:{open:async()=>({put:async(key)=>stored.push(key),match:async()=>offline}),
+      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","personal-app"],delete:async key=>removed.push(key)},
+    URL, Response
+  };
+  vm.runInNewContext(script,context);
+  let task, response;
+  events.install({waitUntil:promise=>{task=promise;}});await task;
+  assert.deepEqual(stored,["/tv-offline.html"]);
+  events.activate({waitUntil:promise=>{task=promise;}});await task;
+  assert.deepEqual(removed,["adminerva-tv-offline-v0"]);
+  for(const [path,method,mode] of [["/api/class-tv/feed","POST","cors"],["/api/class-tv/pair","GET","navigate"],
+    ["/private.html","GET","navigate"],["/?secret=never","GET","navigate"]]){
+    events.fetch({request:{url:origin+path,method,mode},respondWith:()=>assert.fail("unexpected fetch interception")});
+  }
+  events.fetch({request:{url:origin+"/", method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
+  assert.equal(await (await response).text(),"<h1>Offline</h1>");
+});
+
+test("the independent manifest points at correctly sized classroom icon files", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../apps/adminerva-tv/tv.webmanifest", import.meta.url),"utf8"));
+  assert.equal(manifest.id,"/adminerva-classroom-tv");
+  for(const icon of manifest.icons) {
+    const png=await readFile(new URL("../apps/adminerva-tv"+icon.src,import.meta.url));
+    const size=Number(icon.sizes.split("x")[0]);
+    assert.equal(png.toString("ascii",12,16),"IHDR");
+    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[size,size]);
+  }
+});
+
+const gatewayEnv={
+ ADMINERVA_TV_GATEWAY_ENABLED:"true",ADMINERVA_TV_GATEWAY_ORIGIN:"https://display.example.invalid",
+ ADMINERVA_TV_DISPLAY_UPSTREAM:"https://class-tv-fixture.run.app",
+ ADMINERVA_CLASS_TV_PROXY_TOKEN:Buffer.alloc(32,11).toString("base64url"),
+ ADMINERVA_TV_SOURCE_HMAC_KEY:Buffer.alloc(32,12).toString("base64url"),
+ ADMINERVA_TV_SESSION_KEY:Buffer.alloc(32,13).toString("base64url")
+};
+
+test("the dedicated gateway is disabled by default and cannot forward to an arbitrary origin",()=>{
+ assert.equal(gatewayConfig({}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_GATEWAY_ENABLED:"false"}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_DISPLAY_UPSTREAM:"https://other.invalid"}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_SOURCE_HMAC_KEY:gatewayEnv.ADMINERVA_CLASS_TV_PROXY_TOKEN}),null);
+ assert.equal(gatewayConfig(gatewayEnv).host,"display.example.invalid");
+});
+
+test("gateway identity uses a fixed metadata service and is reused briefly across forwarding calls",async()=>{
+ let reads=0, now=1000;
+ const loader=getIdToken("https://class-tv-fixture.run.app",async(url,opts)=>{
+  reads++;
+  assert.equal(url.hostname,"metadata.google.internal");
+  assert.equal(url.searchParams.get("audience"),"https://class-tv-fixture.run.app");
+  assert.equal(opts.headers["Metadata-Flavor"],"Google");
+  return new Response("fixture.identity.token");
+ },()=>now);
+ assert.deepEqual(await Promise.all([loader(),loader()]),["fixture.identity.token","fixture.identity.token"]);
+ assert.equal(reads,1);
+ now+=120001;await loader();
+ assert.equal(reads,2);
+});
+
+test("gateway serves only dedicated TV assets and injects trusted headers while stripping personal cookies",async()=>{
+ const config=gatewayConfig(gatewayEnv);
+ let forwarded=[];
+ const server=createServer(createGateway({config,invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async (url,options)=>{
+   forwarded.push({url,options});
+   return new Response('{"paired":false}',{headers:{"Content-Type":"application/json","Set-Cookie":"ignored=1"}});
+  }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(path,method="GET",body="",headerOverrides={})=>new Promise((resolve,reject)=>{
+  const headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",...headerOverrides};
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method,headers},res=>{
+   let data="";res.on("data",chunk=>{data+=chunk;});res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,data}));
+  });req.on("error",reject);req.end(body);
+ });
+ try {
+  const head=await send("/","HEAD");
+  assert.equal(head.headers["x-adminerva-tv-origin"],config.origin);
+  assert.match(head.headers["x-adminerva-tv-release"],/^[a-f0-9]{64}$/);
+  assert.equal(head.headers["x-adminerva-tv-critical"],"false");
+  const shell=await send("/");
+  assert.equal(shell.headers["x-adminerva-tv-release"],head.headers["x-adminerva-tv-release"]);
+  assert.ok(shell.data.includes('name="adminerva-tv-release" content="'+head.headers["x-adminerva-tv-release"]+'"'));
+  assert.equal((await send("/gateway/server.mjs")).status,404);
+  assert.equal((await send("/","HEAD","",{"X-Adminerva-TV-Client-IP":"bad"})).status,404);
+  assert.equal((await send("/","HEAD","",{Host:"personal.example.invalid"})).status,404);
+  const body='{"schoolId":"fixture","sectionId":"anselm","yearId":"year-a","pin":"0000000000"}';
+  const headers={Origin:config.origin,"Content-Type":"application/json","Content-Length":String(body.length),
+    Cookie:"personal=ignore",Authorization:"Bearer browser","X-Adminerva-TV-Proxy":"browser proof",
+    "X-Adminerva-TV-Source":"browser-selected","Sec-Fetch-Site":"same-origin"};
+  assert.equal((await send("/api/class-tv/pair?pin=hidden","POST",body,headers)).status,404);
+  assert.equal((await send("/api/class-tv/pair","POST",body,{...headers,Origin:"https://wrong.invalid"})).status,400);
+  assert.equal((await send("/api/class-tv/pair","POST",body,{...headers,"X-Adminerva-TV-Client-IP":["192.0.2.8","192.0.2.1"]})).status,404);
+  assert.equal(forwarded.length,0);
+  const valid=await send("/api/class-tv/pair","POST",body,headers);
+  assert.equal(valid.status,200);
+  assert.equal(valid.headers["set-cookie"],undefined);
+  assert.equal(valid.headers["cache-control"],"no-store");
+  const forwardedHeaders=forwarded[0].options.headers;
+  assert.equal(forwarded[0].url,config.upstream+"/api/class-tv/pair");
+  assert.equal(forwardedHeaders.Authorization,"Bearer fixture.id.token");
+  assert.equal(forwardedHeaders.Cookie,undefined);
+  assert.equal(forwardedHeaders["X-Adminerva-TV-Proxy"],config.proxyToken);
+  assert.match(forwardedHeaders["X-Adminerva-TV-Source"],/^[\w-]{43}$/);
+  assert.notEqual(forwardedHeaders["X-Adminerva-TV-Source"],"browser-selected");
+ } finally {await new Promise(resolve=>server.close(resolve));}
+});
+
+const deviceFixture={deviceId:"a".repeat(22),token:"b".repeat(43),expiresAtMs:start+3600000};
+test("the encrypted device cookie is host-bound, authenticated, time-bound and not script-readable",()=>{
+ const config=gatewayConfig(gatewayEnv);
+ const value={...deviceFixture,schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
+ const cookie=issueDeviceCookie(value,config,start);
+ assert.match(cookie,/^__Host-AdminervaTv=.+; Max-Age=3600; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
+ assert.ok(!cookie.includes(deviceFixture.token));
+ assert.ok(!cookie.includes("anselm"));
+ const field=cookie.split(";")[0];
+ const {expiresAtMs,...expected}=value;
+ assert.deepEqual(readDeviceCookie(field,config,start),expected);
+ assert.equal(readDeviceCookie(field,{...config,origin:"https://another.invalid"},start),null);
+ assert.equal(readDeviceCookie(field,config,start+3600000),null);
+ assert.equal(readDeviceCookie(field+"; "+field,config,start),null);
+ const half=Math.floor(field.length/2);
+ assert.equal(readDeviceCookie(field.slice(0,half)+(field[half]==="A"?"B":"A")+field.slice(half+1),config,start),null);
+});
+
+test("gateway resumes a browser after reload and never returns a raw device credential to it",async()=>{
+ const config=gatewayConfig(gatewayEnv);
+ const forwarded=[];
+ let releaseReply = Response.json({released:true});
+ const renewedExpiry=start+30*86400000;
+ let feedReply={...feed,leaseExpiresAtMs:renewedExpiry};
+ const server=createServer(createGateway({config, now:()=>start, invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async(url, options)=>{
+   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   if (url.endsWith("/release")) return releaseReply.clone();
+   const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:feedReply;
+   return Response.json(body);
+  }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=async(path,value,cookie)=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(value);
+  const headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
+   "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})};
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",headers},res=>{
+   let data="";res.on("data",chunk=>{data+=chunk;});res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,data}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+  assert.equal((await send("/api/class-tv/feed",{})).status,403);
+  const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
+  const paired=await send("/api/class-tv/pair",{...scope,pin:"0000000001"});
+  assert.equal(paired.status,200);assert.deepEqual(JSON.parse(paired.data),{paired:true});
+  const cookie=paired.headers["set-cookie"][0].split(";")[0];
+  const resumed=await send("/api/class-tv/feed",{},cookie);
+  assert.equal(resumed.status,200);
+  assert.equal(JSON.parse(resumed.data).label,feed.label);
+  assert.equal(JSON.parse(resumed.data).leaseExpiresAtMs,undefined);
+  const renewedCookie=resumed.headers["set-cookie"][0].split(";")[0];
+  assert.equal(readDeviceCookie(renewedCookie,config,start,true).expiresAtMs,renewedExpiry);
+  const again=await send("/api/class-tv/feed",{},renewedCookie);
+  assert.equal(again.status,200);assert.equal(again.headers["set-cookie"],undefined);
+  feedReply={...feed,leaseExpiresAtMs:start+31*86400000};
+  assert.equal((await send("/api/class-tv/feed",{},renewedCookie)).status,503);
+  feedReply={...feed,leaseExpiresAtMs:renewedExpiry};
+  assert.equal((await send("/api/class-tv/feed",{...scope,token:deviceFixture.token},cookie)).status,400);
+  assert.equal((await send("/api/class-tv/pair",{...scope,pin:"0000000001"},cookie)).status,409);
+  for (const reply of [Response.json({}, {status:503}), Response.json({released:false})]) {
+   releaseReply=reply;
+   const unavailable=await send("/api/class-tv/release",{},cookie);
+   assert.equal(unavailable.status,503);
+   assert.equal(unavailable.headers["set-cookie"],undefined, "The retry credential survives a transient failure");
+  }
+  releaseReply=Response.json({released:true});
+  const released=await send("/api/class-tv/release",{},cookie);
+  assert.equal(released.status,200);
+  assert.match(released.headers["set-cookie"][0],/Max-Age=0/);
+  assert.deepEqual(forwarded[1],{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+  assert.equal(forwarded.length,7);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test("countdown transitions at the official bell and does not guess overlapping periods", () => {
+  const rows = [{startTime:"09:00",endTime:"10:00"},{startTime:"10:05",endTime:"11:00"}];
+  const at = (h,m,s=0) => Date.UTC(2026,11,10,h,m,s);
+  assert.deepEqual(scheduleCountdown(rows,at(0,59,59),"Asia/Manila"),{kind:"starts",remainingSeconds:1});
+  assert.deepEqual(scheduleCountdown(rows,at(1,0),"Asia/Manila"),{kind:"ends",remainingSeconds:3600});
+  assert.deepEqual(scheduleCountdown(rows,at(2,0),"Asia/Manila"),{kind:"starts",remainingSeconds:300});
+  assert.equal(scheduleCountdown(rows,at(3,0),"Asia/Manila"),null);
+  assert.equal(scheduleCountdown([...rows,rows[0]],at(1,0),"Asia/Manila"),null);
+  assert.equal(scheduleCountdown(rows,at(1,0),"Invalid/Zone"),null);
+});
+
+
+test("TV release checks reject foreign or malformed releases and omit credentials",async()=>{
+ const location=new URL("https://display.example.invalid/");
+ const current="a".repeat(64),version="b".repeat(64);
+ const reply=(origin,release=version,critical="false")=>({ok:true,headers:new Map([
+  ["X-Adminerva-TV-Origin",origin],["X-Adminerva-TV-Release",release],["X-Adminerva-TV-Critical",critical]])});
+ const check=fetch=>checkDisplayRelease({location,current,fetch});
+ assert.deepEqual(await check(async(path,options)=>{
+  assert.equal(path,"/");assert.equal(options.method,"HEAD");assert.equal(options.credentials,"omit");
+  assert.equal(options.cache,"no-store");assert.equal(options.redirect,"error");
+  return reply(location.origin,version,"true");
+ }),{version,available:true,critical:true});
+ assert.equal((await check(async()=>reply(location.origin,current))).available,false);
+ assert.equal(await check(async()=>reply("https://other.invalid")),null);
+ assert.equal(await check(async()=>reply(location.origin,"invalid")),null);
+ assert.equal(await check(async()=>{throw Error("offline");}),null);
+});
+test("TV routine updates wait for a safe break; critical updates never interrupt device operations",()=>{
+ const state={critical:false,manual:false,busy:false,offline:false,visible:true,idle:false,
+  verifiedGap:false,deferred:false,attempted:false};
+ const may=overrides=>shouldApplyDisplayUpdate({...state,...overrides});
+ assert.equal(may({}),false);
+ assert.equal(may({verifiedGap:true}),true);
+ assert.equal(may({idle:true}),true);
+ assert.equal(may({verifiedGap:true,deferred:true}),false);
+ assert.equal(may({critical:true,deferred:true}),true);
+ assert.equal(may({critical:true,busy:true}),false);
+ assert.equal(may({critical:true,offline:true}),false);
+ assert.equal(may({critical:true,visible:false}),false);
+ assert.equal(may({critical:true,attempted:true}),false);
+ assert.equal(may({manual:true,attempted:true}),true);
+ assert.equal(may({manual:true,busy:true}),false);
+});
+test("TV reload guard stores only a timestamp and fails safe when storage is blocked",()=>{
+ const values=new Map(),storage={getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+ const first=displayReloadGuard(storage,1000000);
+ assert.equal(first.attempted,false);assert.equal(first.record(),true);
+ assert.deepEqual([...values.values()],["1000000"]);
+ assert.equal(displayReloadGuard(storage,1001000).attempted,true);
+ assert.equal(displayReloadGuard(storage,1300000).attempted,false);
+ assert.equal(displayReloadGuard({getItem:()=>{throw Error("blocked");}}).attempted,true);
+});
+
+
+test("direct hosting requires an explicit Cloud Run origin and supports both service URL formats",()=>{
+ const env={...gatewayEnv,ADMINERVA_TV_TRANSPORT:"cloud-run-direct",
+  ADMINERVA_TV_GATEWAY_ORIGIN:"https://tv-123.asia-southeast1.run.app",
+  ADMINERVA_TV_DISPLAY_UPSTREAM:"https://fixture-display-abc-as.a.run.app"};
+ assert.equal(gatewayConfig(env).transport,"cloud-run-direct");
+ assert.equal(gatewayConfig({...env,ADMINERVA_TV_TRANSPORT:"load-balancer"}),null);
+ assert.equal(gatewayConfig({...env,ADMINERVA_TV_GATEWAY_ORIGIN:"https://display.example.invalid"}),null);
+ assert.equal(gatewayConfig({...env,ADMINERVA_TV_DISPLAY_UPSTREAM:"https://other.invalid"}),null);
+ assert.equal(gatewayConfig({...gatewayEnv,ADMINERVA_TV_TRANSPORT:"unknown"}),null);
+});
+
+
+test("direct Cloud Run serves the exact dedicated shell without a load balancer header",async()=>{
+ const config=gatewayConfig({...gatewayEnv,ADMINERVA_TV_TRANSPORT:"cloud-run-direct",
+  ADMINERVA_TV_GATEWAY_ORIGIN:"https://tv-123.asia-southeast1.run.app"});
+ const server=createServer(createGateway({config,invokeToken:async()=>{throw Error("No forwarding expected");}}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ try {
+  const result=await new Promise((resolve,reject)=>{
+   const req=httpRequest({host:"127.0.0.1",port:server.address().port,path:"/",method:"HEAD",
+    headers:{Host:config.host}},res=>{res.resume();res.on("end",()=>resolve({status:res.statusCode,headers:res.headers}));});
+   req.on("error",reject);req.end();
+  });
+  assert.equal(result.status,200);
+  assert.equal(result.headers["x-adminerva-tv-origin"],config.origin);
+  assert.equal(result.headers["cache-control"],"no-store");
+ } finally {await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("one classroom code preserves leading zeros and accepts formatted digits",()=>{
+  assert.deepEqual(accessCodeInput("0012-3456-7890"),{code:"001234567890"});
+  assert.deepEqual(accessCodeInput("001234567890"),{code:"001234567890"});
+  for(const value of ["1234567890","0012-3456-789","0012/3456/7890",123456789012])assert.equal(accessCodeInput(value),null);
+});
+
+test("gateway uses only the private upstream resolved scope for code-only pairing",async()=>{
+ const config=gatewayConfig(gatewayEnv);
+ const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
+ const forwarded=[];
+ const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async(url,options)=>{
+   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture}:feed);
+  }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(path,value,cookie)=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(value);
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",
+   headers:{Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
+    "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})}},res=>{
+   let data="";res.on("data",chunk=>data+=chunk);res.on("end",()=>resolve({status:res.statusCode,data,headers:res.headers}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+   const paired=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(paired.status,200);
+   assert.deepEqual(JSON.parse(paired.data),{paired:true});
+   const cookie=paired.headers["set-cookie"][0].split(";")[0];
+   assert.deepEqual(readDeviceCookie(cookie,config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+   assert.equal((await send("/api/class-tv/feed",{},cookie)).status,200);
+   assert.deepEqual(forwarded[0],{code:"001234567890"});
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});

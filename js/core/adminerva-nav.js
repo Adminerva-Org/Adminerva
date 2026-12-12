@@ -88,7 +88,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=ceb10af702f2");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=1ac0f47bf385");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -154,6 +154,9 @@ document.addEventListener("DOMContentLoaded", () => {
     </details>`;
   }).join("");
 
+  const publicResourceMarkup=ia.publicResources.map(item=>
+    `<a class="av-public-resource-link" href="${escapeHTML(item.route)}">${escapeHTML(item.label)}</a>`).join("");
+
   if(!document.getElementById("av-nav-hierarchy-style")){
     const style=document.createElement("style");style.id="av-nav-hierarchy-style";
     style.textContent=`
@@ -183,6 +186,11 @@ document.addEventListener("DOMContentLoaded", () => {
       #adminerva-nav .av-nav-task-link{overflow-wrap:anywhere}
       #adminerva-nav .av-module-label{min-height:44px}
       #adminerva-nav .av-workspace-menu{overscroll-behavior:contain}
+      #adminerva-nav .av-public-resources{border-block:1px solid #334155;padding:.65rem 0;margin:.25rem 0 .65rem}
+      #adminerva-nav .av-public-resource-list{display:flex;flex-wrap:wrap;gap:.4rem}
+      #adminerva-nav .av-public-resource-link{display:inline-flex;align-items:center;min-height:44px;padding:.4rem .7rem;border:1px solid #475569;border-radius:.55rem;color:#e2e8f0;font-size:.82rem;font-weight:650;text-decoration:none}
+      #adminerva-nav .av-public-resource-link:hover,#adminerva-nav .av-public-resource-link:focus-visible{background:#164e63;color:white;outline:2px solid #22d3ee;outline-offset:1px}
+      @media(max-width:767px){#adminerva-nav .av-public-resource-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#adminerva-nav .av-public-resource-link{white-space:normal;overflow-wrap:anywhere}}
       @media(max-width:767px){
         #adminerva-nav .av-workspace-card-main{min-height:48px;padding:.6rem .7rem}
         #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:2}
@@ -240,6 +248,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
                   </div>
                 </div>
+                <section class="av-public-resources" aria-label="Apps and public resources">
+                  <p class="av-workspace-menu-eyebrow">Apps &amp; public resources</p>
+                  <div class="av-public-resource-list">${publicResourceMarkup}</div>
+                </section>
                 <div class="av-workspace-grid-view">
                   ${workspaceGridMarkup}
                 </div>
@@ -268,6 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <a href="login.html?switch=1" data-native-account-switch class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
                 <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
+                <a href="downloads.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Apps &amp; Downloads</a>
                 <a href="issues.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
                 <a href="wiki.html#privacy" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Privacy</a>
                 <button type="button" id="signOutBtn" class="av-account-action w-full text-left rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800 border-t border-slate-700">Sign out</button>
@@ -410,7 +423,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261208-native-route1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=ceb10af702f2")
+  import("./account-context-switcher.mjs?v=1ac0f47bf385")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };

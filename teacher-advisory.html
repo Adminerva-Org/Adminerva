@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
   <script defer src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=ceb10af702f2">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=1ac0f47bf385">
   <style>
     #advisoryPrintReport{display:none}
     @media print {
@@ -49,6 +49,30 @@
   </section>
 
   <section id="advisoryWorkspace" hidden class="space-y-5">
+    <div id="class-tv" class="scroll-mt-24">
+      <p id="advisoryClassTvAvailability" class="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600" role="status">Checking Class TV availability…</p>
+    <section id="advisoryClassTv" hidden class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4 sm:p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div><h2 class="text-lg font-extrabold">Class TV</h2>
+          <p class="text-sm text-slate-600">Manage classroom displays and Class TV officers for this advisory section.</p>
+        </div>
+        <button id="advisoryClassTvOpen" type="button" class="min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm font-bold">Manage Class TV</button>
+      </div>
+      <dialog id="advisoryClassTvDialog" aria-labelledby="advisoryClassTvTitle" class="w-[min(94vw,680px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="advisoryClassTvTitle" class="font-extrabold">Manage Class TV</h2>
+          <div class="flex flex-wrap gap-2">
+            <button id="advisoryClassTvReload" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Refresh</button>
+            <button id="advisoryClassTvClose" type="button" class="min-h-[44px] rounded-lg border px-3 text-sm font-bold">Close</button>
+          </div>
+        </div>
+        <p id="advisoryClassTvStatus" class="text-sm text-slate-700" role="status"></p>
+        <output id="advisoryClassTvPin" hidden tabindex="-1" aria-label="Classroom access code" class="block w-fit rounded-lg bg-slate-100 px-3 py-2 font-mono text-xl font-bold tracking-wider"></output>
+        <div id="advisoryClassTvBody" class="space-y-4"></div>
+        <section id="advisoryClassTvNotices" class="space-y-3 border-t pt-4" hidden></section>
+      </dialog>
+    </section>
+    </div>
     <section id="attendance" class="rounded-2xl border border-slate-200 bg-white shadow-sm scroll-mt-24">
       <div class="p-3 sm:p-4 space-y-2 border-b border-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -202,10 +226,10 @@
   </section>
 </main>
 <section id="advisoryPrintReport" aria-hidden="true"></section>
-<script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
-<script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
-<script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
-<script type="module" src="js/teacher/advisory.mjs?v=20261207-ios-files1"></script>
+<script defer src="js/core/release-footer.js?v=1ac0f47bf385"></script>
+<script src="js/core/adminerva-loader.js?v=1ac0f47bf385"></script>
+<script defer src="js/core/adminerva-nav.js?v=1ac0f47bf385"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=1ac0f47bf385"></script>
+<script type="module" src="js/teacher/advisory.mjs?v=20261212-native-tv1"></script>
 </body>
 </html>

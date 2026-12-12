@@ -274,7 +274,7 @@ export function buildNavigationIA(ctx){
       ...(scope.hasAdvisory===true?[ws("advisory","Advisory / Homeroom","teacher-advisory.html","Official advisory section, attendance and classroom display",[
         group("Overview",[live("advisory-overview","Advisory Overview","teacher-advisory.html","Official advisory section roster and subject-teacher coverage, separate from instructional class authority.")]),
         group("Attendance",[live("advisory-attendance","Attendance","teacher-advisory.html#attendance","School-authoritative daily advisory attendance, revisioned and independent from Classroom activity.")]),
-        group("Class TV",[future("advisory-tv","Class TV","Planned Adminerva TV management for authorized advisers and appointed officers; no display or access grants yet.")])
+        group("Class TV",[live("advisory-tv","Class TV","teacher-advisory.html#class-tv","Open classroom display management. Controls require separate server-verified Class TV access.")])
       ])]:[]),
       ws("preparation","Teaching Resources","lesson-planner.html","Reusable teaching plans, learning materials and assessment design before deployment to a class",[
         group("Plan & Prepare",[
@@ -450,6 +450,12 @@ export function buildNavigationIA(ctx){
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
 
   return {
+    publicResources:[
+      {id:"downloads",label:"Apps & Downloads",route:"downloads.html"},
+      {id:"opportunities",label:"Opportunity Hunter",route:"opportunities.html"},
+      {id:"pulse",label:"Adminerva Pulse",route:"pulse.html"},
+      {id:"updates",label:"What's New",route:"patch-notes.html"}
+    ],
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
     currentPage:isHome?"Home":currentItem?.[1]||activeWorkspace?.label||"Adminerva",
     currentArea:isHome?"Home":activeWorkspace?.label||"Adminerva",

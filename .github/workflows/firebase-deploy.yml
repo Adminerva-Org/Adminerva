@@ -2,6 +2,11 @@ name: Firebase backend deployment
 
 on:
   workflow_dispatch:
+    inputs:
+      class_tv_only:
+        description: "Redeploy only the two Class TV functions from main"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -31,13 +36,38 @@ jobs:
         id: deploy_scope
         env:
           BEFORE: ${{ github.event.before }}
+          CLASS_TV_ONLY: ${{ inputs.class_tv_only }}
         shell: bash
         run: |
           set -euo pipefail
           scope=full
-          if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          class_tv_indexes=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${CLASS_TV_ONLY:-false}" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::A Class TV redeploy must use the reviewed main branch."
+              exit 1
+            fi
+            scope=school_class_tv
+          elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
-            if [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
+            # Only the two TV settings may use the narrow dotenv release.
+            # Check both revisions, including deletion of unrelated settings.
+            tv_env_only() {
+              local rev="$1" content
+              if ! git cat-file -e "$rev:functions/.env.reporeview-e7ca4" 2>/dev/null; then
+                return 0
+              fi
+              content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
+              ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
+            }
+            if [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
+               tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
+              scope=school_class_tv
+            elif grep -Eq '^functions/school-class-tv(-[a-z-]+)?\.js$' <<< "$changes" &&
+               [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then
+              scope=school_class_tv
+              if grep -qxF "firestore.indexes.json" <<< "$changes"; then class_tv_indexes=true; fi
+            elif [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
               scope=studio_browser_java
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-projects.js)" ]]; then
               scope=studio_assignment_discovery
@@ -84,6 +114,7 @@ jobs:
             fi
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "class_tv_indexes=$class_tv_indexes" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -177,6 +208,14 @@ jobs:
       - name: Deploy advisory and attendance only
         if: steps.deploy_scope.outputs.scope == 'advisory_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAcademics,functions:schoolAttendance --non-interactive
+      - name: Deploy indexes for the restricted Class TV release
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv' && steps.deploy_scope.outputs.class_tv_indexes == 'true'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:indexes --non-interactive
+      - name: Deploy verified Class TV handlers only
+        # Both Secret Manager bindings must exist before merge. Runtime pilot
+        # and display origin stay disabled unless separately configured.
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolClassTv,functions:schoolClassTvDisplay --non-interactive
       - name: Deploy school attendance only
         if: steps.deploy_scope.outputs.scope == 'school_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAttendance --non-interactive

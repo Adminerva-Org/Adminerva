@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Adminerva TV</title>
+  <link rel="stylesheet" href="./display.css">
+  <script type="module" src="./display.mjs"></script>
+</head>
+<body>
+  <header>
+    <div>
+      <p class="brand">ADMINERVA TV</p>
+      <h1 id="display-title">Classroom display</h1>
+    </div>
+    <div class="clock">
+      <time id="clock"></time>
+      <p id="school-date"></p>
+    </div>
+  </header>
+  <main>
+    <p id="status" role="status">Starting classroom display…</p>
+    <aside id="tv-update" role="region" aria-label="Application update" hidden>
+      <p id="tv-update-message" role="status"></p>
+      <button id="tv-update-now" type="button">Update now</button>
+      <button id="tv-update-later" type="button">Later</button>
+    </aside>
+    <noscript><p>JavaScript is required to start Adminerva TV.</p></noscript>
+    <form id="pair" method="post" autocomplete="off" hidden>
+      <h2>Start this display</h2>
+      <p>Enter the reusable classroom access code from your adviser. No school account is needed.</p>
+      <label for="pin">Classroom access code</label>
+      <input id="pin" type="password" inputmode="numeric" autocomplete="off" required maxlength="14" placeholder="0000-0000-0000">
+      <button type="submit">Start display</button>
+    </form>
+    <div id="board" hidden>
+      <aside id="announcement-strip" aria-label="Class announcements" hidden>
+        <strong>Announcements</strong>
+        <p id="announcement-text"></p>
+        <button id="announcement-pause" type="button" aria-pressed="false">Pause rotation</button>
+      </aside>
+      <section aria-labelledby="schedule-heading">
+        <h2 id="schedule-heading">Today’s timetable</h2>
+        <p id="schedule-countdown"></p>
+        <ul id="schedule"></ul>
+        <p id="schedule-empty"></p>
+      </section>
+      <section aria-labelledby="notices-heading">
+        <h2 id="notices-heading">Class notices</h2>
+        <ul id="items"></ul>
+        <p id="items-empty"></p>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <button id="fullscreen" type="button" hidden>Full screen</button>
+    <button id="disconnect" type="button" hidden>Disconnect this screen</button>
+  </footer>
+</body>
+</html>
