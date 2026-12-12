@@ -1,3 +1,4 @@
+import {schoolAssignmentState,schoolAssignmentToneClass} from "./school-assignment-state.mjs?v=1.0.0";
 import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {GithubAuthProvider,linkWithPopup,reauthenticateWithPopup} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
@@ -128,54 +129,11 @@ if(panel&&list&&status&&schoolHost){
     }
   }
   function assignmentState(task,submission,grade){
-    if(!submission||submission.error)return {label:"Status unavailable",className:"bg-slate-100 text-slate-700"};
-    if(submission.canSubmitClosedExam===true&&submission.closedExamCheckpoint)return {label:"Saved work ready to submit",className:"bg-indigo-100 text-indigo-800"};
-    if(submission.status==="reopened"){
-      const due=Number(submission.revisionDueAt);
-      return {label:!Number.isFinite(due)||due<=0?"Revision status unavailable":due>Date.now()?"Revision requested":"Revision window closed",
-        className:"bg-amber-100 text-amber-900"};
-    }
-    if(grade)return {label:"Graded",className:"bg-emerald-100 text-emerald-800"};
-    if(submission?.submitted)return {
-      label:task.submissionSource==="studio"&&submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":
-        submission.status==="approved"?"Evidence approved":"Submitted",
-      className:"bg-blue-100 text-blue-800"
-    };
-    if(task.lifecycle==="closed"||task.manualOpenRequired===true&&task.manualAccessState==="closed"&&task.submissionDeadlinePassed===true)return {label:"Closed · No submission",className:"bg-slate-100 text-slate-700"};
-    if(task.windowStatus==="waiting_for_teacher")return {
-      label:["closed","closing","held"].includes(task.manualAccessState)?"Closed by teacher":"Waiting for teacher",
-      className:"bg-amber-100 text-amber-900"
-    };
-    if(task.windowStatus==="upcoming")return {label:"Upcoming",className:"bg-slate-100 text-slate-700"};
-    if(task.manualOpenRequired===true&&task.manualAccessState==="open"&&task.submissionDeadlinePassed)
-      return {label:"Class open · Submission past due",className:"bg-amber-100 text-amber-900"};
-    if(task.windowStatus==="closed")return {label:"Past due",className:"bg-rose-100 text-rose-800"};
-    if(task.late===true)return {label:"Late submission allowed",className:"bg-amber-100 text-amber-900"};
-    return {label:"Ready to work",className:"bg-indigo-100 text-indigo-800"};
+    const state=schoolAssignmentState(task,submission,grade);
+    return {...state,className:schoolAssignmentToneClass(state.tone)};
   }
-  // Presentation only. Keep uncertainty and genuine recovery opportunities
-  // visible; never infer a permission or mutate a deployed assessment.
   function filterGroups(task,submission,grade,now=Date.now()){
-    if(!submission||submission.error)return "action unknown";
-    if(submission.canSubmitClosedExam===true&&submission.closedExamCheckpoint)return "action";
-    if(submission.status==="reopened"){
-      const due=Number(submission.revisionDueAt);
-      if(!Number.isFinite(due)||due<=0)return "action unknown";
-      return due>now?"action":"overdue";
-    }
-    if(grade||submission.submitted===true)return "completed";
-    if(task.lifecycle==="closed")return "history";
-    const manual=task.manualOpenRequired===true;
-    if(manual&&task.manualAccessState==="closed"){
-      // Even an unconfirmed checkpoint may be recoverable before the deadline.
-      return task.submissionDeadlinePassed===true?"history":"action";
-    }
-    if(task.submissionDeadlinePassed===true||task.windowStatus==="closed")return "overdue";
-    if(task.windowStatus==="upcoming"||task.windowStatus==="waiting_for_teacher")return "waiting";
-    if(manual&&task.manualAccessState!=="open")return "waiting";
-    if(task.late===true)return "action overdue";
-    if(task.windowStatus==="open")return "action";
-    return "action unknown";
+    return schoolAssignmentState(task,submission,grade,now).groups;
   }
   function appendDetails(article,title,body){
     if(!body)return;
@@ -234,14 +192,14 @@ if(panel&&list&&status&&schoolHost){
         const state=assignmentState(task,submission,grade);
         const article=node("article","rounded-xl border border-slate-200 bg-white p-4 shadow-sm");
         article.dataset.taskId=task.taskId;article.tabIndex=-1;
-        article.dataset.filterGroups=filterGroups(task,submission,grade);
+        article.dataset.filterGroups=state.groups;
         article.dataset.searchText=[task.title,classes.find(item=>item.offeringId===task.offeringId)?.subject,task.assessmentType].filter(Boolean).join(" ").toLowerCase();
         const top=node("div","flex flex-col sm:flex-row sm:justify-between gap-3");
         const identity=node("div","min-w-0");
         identity.append(
           node("h3","font-extrabold text-slate-900",task.title),
           node("p","text-xs text-slate-500 mt-1",
-            (task.assessmentType||"Assessment")+" · Due "+date(task.dueAt)+" · "+sourceLabel(task.submissionSource,task))
+            [classes.find(item=>item.offeringId===task.offeringId)?.subject,task.assessmentType||"Assessment","Due "+date(task.dueAt),sourceLabel(task.submissionSource,task)].filter(Boolean).join(" · "))
         );
         const badge=node("span","self-start rounded-full px-3 py-1 text-xs font-bold "+state.className,state.label);
         top.append(identity,badge);article.append(top);
