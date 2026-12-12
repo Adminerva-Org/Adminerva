@@ -4,6 +4,7 @@
 // budget, per-channel budget, device collection, pool and lease primitives.
 const {informationTarget,sameInformationScope}=require("./school-display-channel-types.js");
 const {informationProjection,presentation,currentServiceInfo}=require("./school-display-channels.js");
+const {eligible:queueEligible,refFor:queueRef,publicQueue}=require("./school-display-queue.js");
 const {brandingProjection}=require("./school-branding.js");
 const {issueDevice,deviceAccepted,renewedDeviceExpiry}=require("./school-class-tv-pairing.js");
 const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=require("./school-class-tv-device-store.js");
@@ -101,7 +102,7 @@ async function publicDisplayNotices({db,tx,scope,now}){
  }
  return items;
 }
-async function lobbyFeed({db,tx,input,secret,now}){
+async function lobbyFeed({db,tx,input,secret,now,queueEnabled=false}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
  if(!lease)return null;
  const {scope,config,school,ref,record,poolRef,leases}=lease;
@@ -120,6 +121,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
  }catch{return null;}
  const items=await publicDisplayNotices({db,tx,scope,now});
   const serviceInfo=currentServiceInfo(config.serviceInfo,now);
+  const queue=queueEnabled&&queueEligible(scope)?publicQueue((await tx.get(queueRef(db,scope))).data(),scope,now):null;
  const renewed=renewedDeviceExpiry(record,now),expiresAtMs=renewed??record.expiresAtMs;
  if(renewed){
    tx.set(ref,{...record,expiresAtMs,renewedAtMs:now});
@@ -127,7 +129,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
  return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,schoolShortName:safeText(profile?.shortName,60),timeZone,date,
-   schoolLogo:branding?.logo??null,presentation:presentation(config.presentation),serviceInfo,serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,serviceInfo?.statusUntil??Infinity,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
+   schoolLogo:branding?.logo??null,presentation:presentation(config.presentation),serviceInfo,queue,serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,serviceInfo?.statusUntil??Infinity,queue?.expiresAt??Infinity,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
 }
 async function releaseLobby({db,tx,input,secret,now}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
