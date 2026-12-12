@@ -15,6 +15,7 @@ const {ACTIONS:CREDENTIAL_ACTIONS,registrarCredentialAction,CREDENTIAL_TYPES}=re
 const {ACTIONS:EXTERNAL_ACADEMIC_ACTIONS,externalAcademicAction}=require("./school-external-academic-records.js");
 const {ACTIONS:TRANSFER_HANDOFF_ACTIONS,registrarTransferHandoff}=require("./school-transfer-handoff.js");
 const {ACTIONS:ALUMNI_DEPARTURE_ACTIONS,alumniDepartureAction}=require("./school-alumni-departure.js");
+const {ACTIONS:HISTORICAL_ALUMNI_ACTIONS,historicalAlumniAction}=require("./school-historical-alumni.js");
 const {
   normalizeGuardianEmail,guardianContactIdForEmail,guardianRelationshipId
 }=require("./school-guardian-identity.js");
@@ -210,6 +211,7 @@ function createSchoolStudentRecordsService({db}){
          (school.data().state==="draft"&&!member.data().roles.includes("school_admin")))
         deny("permission-denied","An active school Registrar or School Administrator membership is required.");
     }
+    if(HISTORICAL_ALUMNI_ACTIONS.has(input.action))return historicalAlumniAction({db,ctx,input,requireMembership:requireRegistrarMembership});
     if(ALUMNI_DEPARTURE_ACTIONS.has(input.action))return alumniDepartureAction({db,ctx,input,reviewGraduation:alumniGraduationReview});
     if(TRANSFER_HANDOFF_ACTIONS.has(input.action))return registrarTransferHandoff({db,ctx,input});
     if(CREDENTIAL_ACTIONS.has(input.action))return registrarCredentialAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});

@@ -454,3 +454,18 @@ test("alumni departure only retires reviewed school membership and preserves ide
  const {alumniGraduationReview}=require("../functions/school-student-records.js");
  await alumniDepartureTransactionChecks({alumniDepartureAction,alumniGraduationReview,assert});
 });
+
+test("historical alumni evidence is documented, level-bound, reviewed and distinct from canonical graduation",()=>{
+ const {historicalDetails,historicalKey,conflictsWithCanonical,reviewState,personAllowed}=require("../functions/school-historical-alumni.js");
+ const d={level:"senior_high",schoolYear:"2018-2019",outcome:"graduation",programName:"ICT",sourceType:"Graduation register",sourceReference:"Book 3 p. 15",recordedName:"Example Student"};
+ assert.equal(historicalDetails(d,2026).schoolYear,"2018-2019");
+ for(const change of [{schoolYear:"2018-2020"},{schoolYear:"2027-2028"},{level:"unknown"},{sourceReference:""},{outcome:"unknown"},{recordedName:""}])assert.throws(()=>historicalDetails({...d,...change},2026));
+ assert.notEqual(historicalKey("a","senior_high"),historicalKey("b","senior_high"));
+ assert.notEqual(historicalKey("a","senior_high"),historicalKey("a","junior_high"));
+ assert.equal(conflictsWithCanonical([{graduated:true,gradeLevel:"12"}],"senior_high"),true);
+ assert.equal(conflictsWithCanonical([{graduated:true,gradeLevel:"10"}],"senior_high"),false);
+ assert.equal(conflictsWithCanonical([{graduated:true,gradeLevel:null}],"senior_high"),true);
+ assert.equal(conflictsWithCanonical([{status:"active",gradeLevel:"12"}],"senior_high"),false);
+ assert.equal(reviewState("recorded","verified",true),"verified");assert.throws(()=>reviewState("recorded","verified",false));assert.throws(()=>reviewState("archived","verified",true));
+ const p={schoolId:"s",kind:"student",status:"archived"};assert.equal(personAllowed(p,"s",null),true);assert.equal(personAllowed(p,"other",null),false);assert.equal(personAllowed({...p,testAccount:true},"s",null),false);assert.equal(personAllowed(p,"s",{kind:"student"}),false);
+});
