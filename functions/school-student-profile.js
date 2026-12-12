@@ -115,6 +115,25 @@ function createSchoolStudentProfileService({db}){
    };
   }
 
+  if(input.action==="my_schedule"){
+   const a=await actor();
+   const ids=[...new Set(a.enrollments.map(row=>row.data().offeringId))];
+   const [configuration,...snapshots]=await Promise.all([
+    db.doc(prefix+"configuration/profile").get(),
+    ...ids.map(id=>db.doc(prefix+"class_schedules/"+id).get())
+   ]);
+   const requestedZone=configuration.data()?.timezone;
+   let timezone=null;
+   if(typeof requestedZone==="string"&&requestedZone.length<=100){
+    try{new Intl.DateTimeFormat("en",{timeZone:requestedZone});timezone=requestedZone;}catch{}
+   }
+   return {schoolId:ctx.schoolId,timezone,schedules:ids.map((offeringId,index)=>{
+    const row=snapshots[index].data();
+    const valid=row?.schoolId===ctx.schoolId&&row.offeringId===offeringId&&row.status!=="archived";
+    return {offeringId,meetings:valid&&Array.isArray(row.meetings)?row.meetings:[]};
+   })};
+  }
+
   if(input.action==="save_repository"||input.action==="clear_repository"){
    const a=await actor(),offeringId=checkId(input.offeringId,"Course offering ID",330),
     enrollment=a.enrollments.find(row=>row.data().offeringId===offeringId);
