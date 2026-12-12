@@ -149,6 +149,15 @@ function scoreAnswers(questions,key,answers,rubric){
    comment:option===undefined?"Unanswered":correct?"Correct":"Incorrect"};
  });
 }
+// Shared normalized score breakdown for manual and submission-triggered checks.
+function checkedChoiceScores(questions,key,answers,rubric){
+ const criteria=scoreAnswers(questions,key,answers,rubric).map((item,index)=>({
+  name:String(rubric[index].name),maximum:Number(rubric[index].points),...item
+ }));
+ assertChoiceGradeCapacity(criteria);
+ return {criteria,awarded:criteria.reduce((sum,item)=>sum+item.awardedPoints,0),
+  pending:0,total:criteria.reduce((sum,item)=>sum+item.maximum,0)};
+}
 // A teacher may check private drafts at any time, but releasing results must
 // not reveal item correctness to learners who can still submit in this class.
 function choiceReleaseAllowed(task,now=Date.now()){
@@ -162,4 +171,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
