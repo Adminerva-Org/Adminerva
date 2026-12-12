@@ -5,6 +5,7 @@ const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {externalView}=require("./school-external-academic-records.js");
+const {periodCoverage,formReadiness}=require("./school-academic-form-readiness.js");
 const ACTIONS=new Set(["academic_record_years","academic_record_packet","get_certificate_template","save_certificate_template","prepare_enrollment_certificate","get_enrollment_certificate","issue_enrollment_certificate","revoke_enrollment_certificate","verify_enrollment_certificate","record_good_moral_attestation","withdraw_good_moral_attestation"]);
 function canonicalValue(value){
   if(Array.isArray(value))return value.map(canonicalValue);
@@ -185,10 +186,25 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       if(own(profile,ctx.schoolId)&&profile.data().previousSchool&&!externalRecords.length)blockers.push("Previous school is recorded; no verified previous-school academic evidence is available.");
     }
     const years=[...new Set(registrations.map(doc=>doc.data().yearId).filter(Boolean))];
+    // Reuse canonical term catalog; no calendar inferred from quarter/semester labels.
+    const scopes=new Map();
+    for(const doc of registrations){
+      const row=doc.data();
+      if(row.yearId&&row.programId)scopes.set(JSON.stringify([row.yearId,row.programId]),[id(row.yearId),id(row.programId)]);
+    }
+    if(scopes.size>40)deny("resource-exhausted","Academic period coverage exceeds the safe scope. Select a single academic year.");
+    const terms=(await Promise.all([...scopes.values()].map(async ([year,program])=>{
+      const snap=await read(db.collection(root+"terms").where("yearId","==",year).where("programId","==",program).limit(51));
+      if(snap.size>50)deny("resource-exhausted","Academic period configuration requires reconciliation.");
+      if(snap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().yearId!==year||doc.data().programId!==program))deny("data-loss","Academic period ownership requires reconciliation.");
+      return snap.docs.map(doc=>({...doc.data(),termId:doc.id}));
+    }))).flat();
+    const periods=periodCoverage({schoolId:ctx.schoolId,registrations:registrations.map(doc=>({...doc.data(),registrationId:doc.id})),terms,rows});
+    const readiness=formReadiness({mode,yearId,periods,sourceComplete:blockers.length===0,lrnVerified,profile:profileData,person:a.data,externalRecords});
     return {mode,personId,yearId,studentName:a.data.displayName||"",studentNumber:a.data.studentNumber||"",
       lrnVerified,academicYears:years,
       rows:rows.sort((a,b)=>a.yearName.localeCompare(b.yearName)||a.termName.localeCompare(b.termName)||a.subjectName.localeCompare(b.subjectName)),
-      externalRecords,blockers,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
+      externalRecords,blockers,periods,readiness,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
   },{readOnly:true});
   if(input.action==="get_certificate_template"){const type=credentialType(input.type);return {type,...template(await templateRef(type).get())};}
   if(input.action==="save_certificate_template"){

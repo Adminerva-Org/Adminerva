@@ -88,3 +88,23 @@ test("academic packet reads the released immutable revision instead of a newer m
  store.set(root+"enrollments/enr",{...enrollment,schoolId:"other",registrationId:regId});
  await assert.rejects(packet(),/ownership requires reconciliation/);
 });
+
+
+test("period coverage groups by official year, program and level; future and missing periods are not invented",()=>{
+ const {periodCoverage,formReadiness,levelFamily}=require("../functions/school-academic-form-readiness.js");
+ const registration={schoolId:"school",yearId:"y",programId:"p",gradeLevel:"11",termId:"t1",registrationId:"r1",status:"active"};
+ const term={schoolId:"school",yearId:"y",programId:"p",termId:"t1",name:"Semester 1",periodType:"semester",sequence:1,status:"active"};
+ const args={schoolId:"school",registrations:[registration],terms:[term,{...term,termId:"t2",name:"Semester 2",sequence:2}],rows:[{registrationId:"r1",yearId:"y",termId:"t1",state:"released"}]};
+ const data=periodCoverage(args);
+ assert.equal(data.groups[0].formFamily,"senior_high");
+ assert.equal(data.groups[0].periods[0].state,"released_evidence");
+ assert.equal(data.groups[0].periods[1].state,"no_registration");
+ assert.equal(data.officialPeriodMappingVerified,false);
+ assert.equal(levelFamily("6"),"elementary");assert.equal(levelFamily("10"),"junior_high");assert.equal(levelFamily("kinder_1"),"review_required");
+ const duplicate=periodCoverage({...args,terms:[term,{...term,termId:"t2"}]});assert.ok(duplicate.issues.some(s=>s.includes("share sequence")));
+ const gap=periodCoverage({...args,terms:[{...term,sequence:3}]});assert.ok(gap.issues.some(s=>s.includes("gaps")));
+ const missing=periodCoverage({...args,terms:[]});assert.ok(missing.issues.some(s=>s.includes("missing")));
+ const mixed=periodCoverage({...args,terms:[term,{...term,termId:"t2",periodType:"quarter",sequence:2}]});assert.ok(mixed.issues.some(s=>s.includes("explicit form-period")));
+ const readiness=formReadiness({mode:"sf10",yearId:"y",periods:data,sourceComplete:true,lrnVerified:true,profile:{sex:"female"},person:{birthDate:"2010-01-01"},externalRecords:[]});
+ assert.equal(readiness.officialFormReady,false);assert.equal(readiness.sourceAndCoverageReady,false);assert.ok(readiness.blockers.some(s=>s.includes("partial")));
+});

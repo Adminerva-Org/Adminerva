@@ -425,7 +425,7 @@ get("sr-external-form").addEventListener("submit",event=>{
   const details=Object.fromEntries(["sourceSchool","schoolYear","gradeLevel","period","sourceReference"].map(key=>[key,String(data[key]||"").trim()]));details.results=edit.results.map(row=>({...row}));
   void (async()=>{setSaving(true,"Saving previous-school evidence…");try{await perform("save_external_academic_record",{personId,recordId:edit.recordId,expectedRevision:edit.revision,details,reason:String(data.reason||"").trim()});closeExternalEdit();await loadExternal({force:true});status.textContent="Source evidence saved. Verify before using it in academic preparation.";}catch(error){get("sr-external-status").textContent=error?.message||"Source record save failed.";}finally{setSaving(false);}})();
 });
-function resetAcademic(){++academicRun;academicData=null;get("sr-academic-results").replaceChildren();get("sr-academic-blockers").replaceChildren();get("sr-academic-export").disabled=true;get("sr-academic-status").textContent="";}
+function resetAcademic(){++academicRun;academicData=null;get("sr-academic-periods").replaceChildren();get("sr-academic-readiness").replaceChildren();get("sr-academic-results").replaceChildren();get("sr-academic-blockers").replaceChildren();get("sr-academic-export").disabled=true;get("sr-academic-status").textContent="";}
 async function academicOptions(){
   if(!current)return;const mode=get("sr-academic-mode").value,select=get("sr-academic-year"),prior=select.value,personId=current.person.personId;select.replaceChildren(new Option(mode==="sf9"?"Choose academic year":"All school years",""));select.required=mode==="sf9";resetAcademic();const run=academicRun;
   get("sr-academic-status").textContent="Loading academic years…";
@@ -444,6 +444,22 @@ get("sr-academic-form").addEventListener("submit",event=>{
     if(run!==academicRun||current?.person.personId!==personId)return;
     academicData=data;get("sr-academic-status").textContent=data.rows.length+" class results · "+(data.completeWithinScope?"No evidence blockers in selected scope":"Review missing evidence")+" · Working data only";
     for(const issue of data.blockers)get("sr-academic-blockers").append(textNode("p",issue,"sr-muted"));
+    const coverage=get("sr-academic-periods"),readiness=get("sr-academic-readiness");
+    for(const group of data.periods?.groups||[]){
+      const section=document.createElement("div");section.className="sr-card grid gap-2";
+      const sample=data.rows.find(row=>row.yearId===group.yearId&&group.periods.some(period=>period.termId===row.termId));
+      section.append(textNode("strong",[sample?.yearName||group.yearId,"Grade "+(group.gradeLevel||"not recorded"),group.formFamily.replaceAll("_"," ")].join(" · ")));
+      for(const period of group.periods){
+        const line=document.createElement("div");line.className="sr-row";
+        line.append(textNode("strong",period.label),textNode("p",period.periodType+" "+period.sequence+" · "+period.releasedCount+"/"+period.classResultCount+" released · "+period.state.replaceAll("_"," "),"sr-muted"));section.append(line);
+      }
+      coverage.append(section);
+    }
+    if(data.readiness){
+      readiness.append(textNode("strong",data.readiness.sourceAndCoverageReady?"Source and period coverage checks satisfied":"Review required before form preparation"));
+      for(const issue of data.readiness.blockers)readiness.append(textNode("p",issue,"sr-muted"));
+      readiness.append(textNode("p","Official form not ready. Remaining checks: "+data.readiness.remainingReview.join("; ")+".","sr-muted"));
+    }
     for(const row of data.rows){
       const line=document.createElement("div");line.className="sr-row";line.append(textNode("strong",row.subjectName||row.subjectId||"Unknown subject"),
         textNode("p",[row.yearName,row.termName,row.sectionName,row.state==="released"?"Grade "+row.finalGrade+" · r"+row.releasedRevision:row.state.replaceAll("_"," ")].filter(Boolean).join(" · "),"sr-muted"));
@@ -458,7 +474,7 @@ function csvCell(value){
 }
 get("sr-academic-export").addEventListener("click",()=>{
   if(!academicData||saving)return;
-  const data=academicData,rows=[["WORKING DATA ONLY — NOT AN OFFICIAL SCHOOL FORM"],["Record type",data.mode,"Student",data.studentName,"Student number",data.studentNumber],["Year","Period","Subject","Section","Final grade","Released revision","Evidence status","Offering ID","Grade record ID"],...data.rows.map(row=>[row.yearName,row.termName,row.subjectName,row.sectionName,row.finalGrade,row.releasedRevision,row.state,row.offeringId,row.gradeRecordId||""]),...data.blockers.map(issue=>["REVIEW",issue]),["PREVIOUS-SCHOOL VERIFIED SOURCE EVIDENCE"],["Source school","Source year","Grade level","Source period","Subject","Result as recorded","Source reference","Evidence revision"],...(data.externalRecords||[]).flatMap(item=>item.results.map(row=>[item.sourceSchool,item.schoolYear,item.gradeLevel,item.period,row.subject,row.result,item.sourceReference,item.revision]))];
+  const data=academicData,rows=[["WORKING DATA ONLY — NOT AN OFFICIAL SCHOOL FORM"],["Record type",data.mode,"Student",data.studentName,"Student number",data.studentNumber],["Year","Period","Subject","Section","Final grade","Released revision","Evidence status","Offering ID","Grade record ID"],...data.rows.map(row=>[row.yearName,row.termName,row.subjectName,row.sectionName,row.finalGrade,row.releasedRevision,row.state,row.offeringId,row.gradeRecordId||""]),...data.blockers.map(issue=>["REVIEW",issue]),["PERIOD COVERAGE — NOT AN OFFICIAL FORM MAPPING"],["Year ID","Program ID","Grade level","Form family","Period","Type","Sequence","Registrations","Released results","Class results","Status"],...(data.periods?.groups||[]).flatMap(group=>group.periods.map(period=>[group.yearId,group.programId,group.gradeLevel,group.formFamily,period.label,period.periodType,period.sequence,period.registrationCount,period.releasedCount,period.classResultCount,period.state])),...(data.readiness?.blockers||[]).map(issue=>["FORM READINESS REVIEW",issue]),...(data.readiness?.remainingReview||[]).map(issue=>["NOT YET VERIFIED",issue]),["PREVIOUS-SCHOOL VERIFIED SOURCE EVIDENCE"],["Source school","Source year","Grade level","Source period","Subject","Result as recorded","Source reference","Evidence revision"],...(data.externalRecords||[]).flatMap(item=>item.results.map(row=>[item.sourceSchool,item.schoolYear,item.gradeLevel,item.period,row.subject,row.result,item.sourceReference,item.revision]))];
   const url=URL.createObjectURL(new Blob([rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"})),link=document.createElement("a");
   link.href=url;link.download="academic-record-working-data.csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
