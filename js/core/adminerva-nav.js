@@ -552,7 +552,7 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=ebdef0ef6b10").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=3b173c7db206")
