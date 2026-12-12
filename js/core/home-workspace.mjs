@@ -7,6 +7,13 @@ function mount(){
   const role=navigation?.dataset.verifiedRole,user=auth.currentUser;
   if(!main||!role||!user||mounted)return;mounted=true;
   if(role==="superadmin"){const title=document.getElementById("staffTitle");if(title)title.textContent="Your school workspace, organized.";}
+  // Verified school students enter canonical Project Hub and Settings directly.
+  // Legacy-only accounts retain the existing compatibility destinations.
+  if(role==="student"&&navigation.dataset.schoolStudent==="true"){
+    for(const link of main.querySelectorAll('a[href="student-dashboard.html"],a[href="student-settings.html"]')){
+      link.setAttribute("href",link.getAttribute("href")==="student-dashboard.html"?"school-student-projects.html":"school-student-settings.html");
+    }
+  }
   const hero=main.querySelector(".av-home-hero"); // Auth first paint already transitions to the verified workspace.
   // Students have a filterable tool gallery; teachers use the shared Ctrl/Cmd+K
   // finder rather than a search form that has no matching cards.
@@ -53,7 +60,7 @@ function mount(){
       const text=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("p"),link=document.createElement("a");
       const page=destination.split(/[?#]/)[0];
       const names={
-        "student-playground.html":"Adminerva Studio","student-assessments.html":"Assignments","student-dashboard.html":"Project Hub",
+        "student-playground.html":"Adminerva Studio","student-assessments.html":"Assignments","student-dashboard.html":"Project Hub","school-student-projects.html":"Project Hub","school-student-settings.html":"Settings",
         "student-practice.html":"Practice Lab","student-xml-lab.html":"XML Layout Lab",
         "school-student-grades.html":"My Grades",
         "lesson-planner.html":"Lesson Planner","repofetch.html":"Review & Grade",
