@@ -89,7 +89,7 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=5e269280ddbf");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=f8de681b727a");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -191,9 +191,20 @@ const initializeNavigation = () => {
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
       #adminerva-nav .av-planned-label{font-size:.68rem;color:#cbd5e1;font-weight:500;flex:none}
-      #adminerva-nav .av-workspace-filter-label{display:block;font-size:.75rem;font-weight:700;margin-top:.45rem;color:#cbd5e1}
-      #adminerva-nav .av-workspace-filter{display:block;width:min(100%,26rem);min-height:44px;margin-top:.25rem;padding:.45rem .65rem;border:1px solid #64748b;border-radius:.55rem;background:#0f172a;color:#f8fafc;font:inherit}
+      #adminerva-nav .av-workspace-menu-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,22rem);align-items:center;gap:.6rem 1.25rem}
+      #adminerva-nav .av-workspace-menu-intro,#adminerva-nav .av-workspace-search{min-width:0}
+      #adminerva-nav .av-workspace-search{width:100%;justify-self:end}
+      #adminerva-nav .av-workspace-filter-label{display:block;font-size:.75rem;font-weight:700;margin-bottom:.25rem;color:#cbd5e1}
+      #adminerva-nav .av-workspace-search-field{position:relative;min-width:0}
+      #adminerva-nav .av-workspace-search-icon{position:absolute;left:.7rem;top:50%;transform:translateY(-50%);width:1.05rem;height:1.05rem;color:#94a3b8;pointer-events:none}
+      #adminerva-nav .av-workspace-filter{display:block;box-sizing:border-box;width:100%;min-height:44px;margin:0;padding:.45rem .65rem .45rem 2.25rem;border:1px solid #64748b;border-radius:.55rem;background:#0f172a;color:#f8fafc;font:inherit}
+      #adminerva-nav .av-workspace-filter:focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
       #adminerva-nav .av-workspace-filter-status{font-size:.75rem;color:#cbd5e1;margin-top:.25rem}
+      #adminerva-nav .av-workspace-filter-status:empty{margin:0}
+      @media(max-width:639px){
+        #adminerva-nav .av-workspace-menu-head{grid-template-columns:minmax(0,1fr);align-items:start;gap:.6rem}
+        #adminerva-nav .av-workspace-search{justify-self:stretch}
+      }
       #adminerva-nav [data-workspace-card][hidden],#adminerva-nav .av-workspace-section[hidden],#adminerva-nav .av-workspace-accordion-section[hidden]{display:none!important}
       #adminerva-nav .av-workspace-card{min-height:0;padding:.55rem .65rem}
       #adminerva-nav .av-workspace-card-main{display:flex;min-height:44px;justify-content:center}
@@ -262,12 +273,17 @@ const initializeNavigation = () => {
               </summary>
               <div class="av-nav-menu-panel av-workspace-menu absolute left-0 top-full mt-2 z-[110] rounded-xl bg-slate-900 border border-slate-600 shadow-2xl">
                 <div class="av-workspace-menu-head">
-                  <div>
+                  <div class="av-workspace-menu-intro">
                     <p class="av-workspace-menu-eyebrow">Workspaces</p>
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
                     <p class="av-workspace-menu-caption">Tools marked Planned are not yet operational.</p>
+                  </div>
+                  <div class="av-workspace-search">
                     <label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace</label>
-                    <input id="av-workspace-filter" class="av-workspace-filter" type="search" placeholder="Search workspaces…" autocomplete="off">
+                    <div class="av-workspace-search-field">
+                      <svg class="av-workspace-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg>
+                      <input id="av-workspace-filter" class="av-workspace-filter" type="search" placeholder="Search workspaces…" autocomplete="off">
+                    </div>
                     <p class="av-workspace-filter-status" role="status" aria-live="polite"></p>
                   </div>
                 </div>
@@ -539,7 +555,7 @@ const initializeNavigation = () => {
     import("./notifications.mjs?v=20261208-native-route1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=5e269280ddbf")
+  import("./account-context-switcher.mjs?v=f8de681b727a")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };

@@ -450,6 +450,17 @@ test('account menu remains discoverable independently of email and role visibili
 });
 
 
+test('workspace search shares the heading row and stacks on narrow screens',()=>{
+  const {root}=mount('educator','dashboard','teacher');
+  assert.match(root.innerHTML,/<div class="av-workspace-menu-head">\s*<div class="av-workspace-menu-intro">[\s\S]*?<\/div>\s*<div class="av-workspace-search">/);
+  assert.match(root.innerHTML,/<label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace<\/label>/);
+  assert.match(root.innerHTML,/<svg class="av-workspace-search-icon"[^>]*aria-hidden="true"/);
+  assert.equal((root.innerHTML.match(/id="av-workspace-filter"/g)||[]).length,1);
+  assert.match(source,/\.av-workspace-menu-head\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,22rem\);align-items:center/);
+  assert.match(source,/@media\(max-width:639px\)\{\s*#adminerva-nav \.av-workspace-menu-head\{grid-template-columns:minmax\(0,1fr\)/);
+});
+
+
 test('native account switch honors the Studio save guard and closes the current host before switching',async()=>{
   for(const kind of ['desktop','android','ios']){
     const calls=[];
