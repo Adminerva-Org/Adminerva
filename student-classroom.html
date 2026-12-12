@@ -56,6 +56,25 @@
     <div id="classroomSubjects" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4" aria-label="Available classrooms"></div>
   </section>
 
+  <section id="classroomAgenda" hidden class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm" aria-labelledby="classroomAgendaHeading">
+    <h2 id="classroomAgendaHeading" class="text-lg font-extrabold">My academic agenda</h2>
+    <p id="classroomAgendaStatus" class="text-sm text-slate-600 mt-1" role="status"></p>
+    <div class="grid md:grid-cols-2 gap-4 mt-3">
+      <div class="min-w-0">
+        <h3 class="text-sm font-bold">Weekly class schedule</h3>
+        <p id="classroomScheduleZone" class="text-xs text-slate-500 mt-1"></p>
+        <div id="classroomWeeklySchedule" class="space-y-2 mt-2"></div>
+      </div>
+      <div class="min-w-0">
+        <h3 class="text-sm font-bold">Upcoming scheduled deadlines</h3>
+        <p class="text-xs text-slate-500 mt-1">Includes scheduled work, even if already submitted. Check Assignments for your actual status and revision deadlines.</p>
+        <div id="classroomDeadlines" class="space-y-2 mt-2"></div>
+        <button id="classroomDeadlineMore" type="button" hidden class="min-h-[44px] rounded-lg border px-3 mt-2 text-sm font-bold">Show more deadlines</button>
+      </div>
+    </div>
+  </section>
+
+
 </main>
 <script defer src="js/core/release-footer.js?v=a56d7baa3fe2"></script>
 <script src="js/core/adminerva-loader.js?v=a56d7baa3fe2"></script>
