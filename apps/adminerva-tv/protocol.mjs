@@ -68,6 +68,15 @@ export function lobbyPage(items,settings,timeMs){
  const page=Math.floor(timeMs/(settings.rotationSeconds*1000))%pages;
  return {items:items.slice(page*size,(page+1)*size),page,pages};
 }
+export function publicSchoolLogo(value){
+ if(value==null)return null;
+ if(typeof value!=="object"||Array.isArray(value)||value.mime!=="image/jpeg"||typeof value.base64!=="string"||value.base64.length>21848||! /^[A-Za-z0-9+/]+={0,2}$/.test(value.base64))return null;
+ try{
+   const bytes=atob(value.base64);
+   if(bytes.length<16||bytes.length>16384||btoa(bytes)!==value.base64||bytes.charCodeAt(0)!==255||bytes.charCodeAt(1)!==216||bytes.charCodeAt(bytes.length-2)!==255||bytes.charCodeAt(bytes.length-1)!==217)return null;
+   return {mime:"image/jpeg",base64:value.base64};
+ }catch{return null;}
+}
 export function receivedLobbyFeed(reply,elapsedMs){
   if(!isLobbyChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
     !plain(reply.schoolName,160)||!reply.schoolName.trim()||
@@ -89,7 +98,7 @@ export function receivedLobbyFeed(reply,elapsedMs){
   }
   // Explicit projection; no private metadata or classroom fields.
   return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
-    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation};
+    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo)};
 }
 export function receivedFeed(reply, elapsedMs) {
   if(isLobbyChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
