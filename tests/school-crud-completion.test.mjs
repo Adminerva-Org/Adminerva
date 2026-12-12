@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-question-content/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-tool-tabs/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -135,4 +135,79 @@ test("objective editor surfaces per-question field errors and renders formatted 
  assert.match(library,/createAssessmentContentEditor/);
  for(const path of ["js/student/v4-assessments.mjs","js/repo-review/v4-gradebook.mjs"])assert.match(read(path),/renderAssessmentContent/);
  assert.doesNotMatch(read("js/assessment/question-content.mjs"),/\.innerHTML\s*=/);
+});
+
+test("objective question duplication uses current draft content and new answer IDs",()=>{
+ const start=library.indexOf("function copyChoiceDraft(row){"),end=library.indexOf("function moveChoiceQuestion",start);
+ assert.ok(start>=0&&end>start);
+ let n=0;
+ const copy=new Function("choiceId",library.slice(start,end)+";return copyChoiceDraft;")(()=> "copy"+(++n));
+ const image={mime:"image/jpeg",base64:"fixture",alt:"Diagram"};
+ const lines=[{dataset:{optionId:"old-a"},querySelector:()=>({value:"A"}),readOptionContent:()=>({contentFormat:"formatted_v1"})},{dataset:{optionId:"old-b"},querySelector:()=>({value:"B"}),readOptionContent:()=>({image})}];
+ let selected=true;
+ const row={querySelector:s=>s.includes("radio")?(selected?{closest:()=>lines[1]}:null):{value:s.includes("points")?"3":"Edited prompt"},querySelectorAll:()=>lines,readPromptContent:()=>({contentFormat:"formatted_v1"})};
+ const result=copy(row);
+ assert.equal(result.prompt,"Edited prompt");assert.equal(result.points,"3");
+ assert.equal(result.correctOptionId,result.options[1].id);
+ assert.equal(result.options[1].image,image);assert.equal(result.contentFormat,"formatted_v1");
+ assert.notEqual(result.options[1].id,"old-b");assert.notEqual(result.id,result.options[0].id);
+ selected=false;assert.equal(copy(row).correctOptionId,undefined);
+ assert.equal(lines[1].dataset.optionId,"old-b");
+ row.readPromptContent=()=>{throw Error("Incomplete image");};assert.throws(()=>copy(row),/Incomplete image/);
+});
+test("objective question ordering retains existing DOM rows and IDs",()=>{
+ const start=library.indexOf("function moveChoiceQuestion"),end=library.indexOf("function appendChoiceQuestion",start);
+ assert.ok(start>=0&&end>start);
+ const rows=["a","b","c"].map(id=>({id,querySelector:()=>({focus(){}}),scrollIntoView(){}}));
+ const host={insertBefore(item,target){rows.splice(rows.indexOf(item),1);rows.splice(rows.indexOf(target),0,item);}};
+ for(const row of rows)Object.defineProperties(row,{parentElement:{value:host},previousElementSibling:{get:()=>rows[rows.indexOf(row)-1]},nextElementSibling:{get:()=>rows[rows.indexOf(row)+1]}});
+ let updates=0;
+ const move=new Function("pendingWrite","updateChoiceTotal",library.slice(start,end)+";return moveChoiceQuestion;")(false,()=>updates++);
+ const first=rows[0];move(first,-1);assert.equal(updates,0);
+ move(first,1);assert.deepEqual(rows.map(r=>r.id),["b","a","c"]);
+ move(first,-1);assert.deepEqual(rows.map(r=>r.id),["a","b","c"]);assert.equal(updates,2);
+ assert.match(library,/up\.disabled=index===0;down\.disabled=index===rows\.length-1/);
+ assert.match(shell,/tl-choice-item-tools\{display:flex;flex-wrap:wrap/);
+});
+
+test("objective content tool panels are exclusive, collapsible and preserve content",()=>{
+ const source=readFileSync(new URL("../js/assessment/question-content.mjs",import.meta.url),"utf8");
+ // Minimal DOM double exercises the actual editor implementation, not a duplicate state machine.
+ class Node {
+  constructor(tag,doc){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.attrs={};this.events={};this.style={};this.value="";this.maxLength=2000;this.hidden=false;this.classes=new Set();this.classList={toggle:(key,on)=>on?this.classes.add(key):this.classes.delete(key)};}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(key,value){this.attrs[key]=String(value);}
+  removeAttribute(key){delete this.attrs[key];}
+  addEventListener(key,fn){(this.events[key]??=[]).push(fn);}
+  dispatchEvent(event){for(const fn of this.events[event.type]||[])fn(event);}
+  click(){this.dispatchEvent({type:"click"});}
+  focus(){this.focused=true;}
+  setRangeText(value,start,end){this.value=this.value.slice(0,start)+value+this.value.slice(end);this.selectionStart=this.selectionEnd=start+value.length;}
+ }
+ const doc={createElement:tag=>new Node(tag,doc),createElementNS:(_,tag)=>new Node(tag,doc),createTextNode:text=>({textContent:text})};
+ const implementation=source.replace(/export (async )?function /g,"$1function ");
+ let id=0;
+ const create=new Function("globalThis","Event",implementation+";return createAssessmentContentEditor;")({crypto:{randomUUID:()=>String(++id)}},class {constructor(type){this.type=type;}});
+ const input=doc.createElement("textarea");input.value="Example";input.selectionStart=0;input.selectionEnd=7;
+ const editor=create(input),[strip,format,equation,image,status,preview]=editor.element.children;
+ const [formatTab,equationTab,imageTab]=strip.children;
+ const state=()=>[format.hidden,equation.hidden,image.hidden];
+ assert.deepEqual(state(),[true,true,true]);
+ assert.equal(preview.hidden,true);
+ formatTab.click();assert.deepEqual(state(),[false,true,true]);assert.equal(formatTab.attrs["aria-expanded"],"true");
+ format.children[0].children[0].click();assert.equal(input.value,"[[b:Example]]");assert.equal(editor.read().contentFormat,"formatted_v1");
+ equationTab.click();assert.deepEqual(state(),[true,false,true]);assert.equal(formatTab.attrs["aria-expanded"],"false");
+ equation.children[1].children[0].click();assert.equal(equation.children[0].value,"\\frac{a}{b}");
+ equation.children[1].children.at(-1).click();assert.match(input.value,/\[\[math:/);
+ imageTab.click();assert.deepEqual(state(),[true,true,false]);assert.equal(imageTab.attrs["aria-controls"],image.id);
+ imageTab.click();assert.deepEqual(state(),[true,true,true]);assert.equal(preview.hidden,true);assert.equal(editor.read().contentFormat,"formatted_v1");
+ const another=create(doc.createElement("input"),{image:{mime:"image/jpeg",base64:"AAAA",alt:""}});
+ assert.notEqual(another.element.children[1].id,format.id);
+ assert.throws(()=>another.read(),/description/);assert.equal(another.element.children[3].hidden,false);
+ const alt=another.element.children[3].children.at(-1);alt.value="Diagram";assert.equal(another.read().image.alt,"Diagram");
+ another.element.children[3].children[0].children[1].click();assert.equal(another.read().image,undefined);
+ assert.match(shell,/input\[type=radio\]\{[^}]*min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important/);
+ assert.match(shell,/\.tl-choice-option\{[^}]*align-items:start/);
+ assert.match(shell,/\.tl-content-tools \[hidden\]\{display:none!important\}/);
 });

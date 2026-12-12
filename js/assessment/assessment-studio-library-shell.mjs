@@ -57,16 +57,19 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-prompt{min-height:104px;margin:.4rem 0 .65rem}
     #schoolAssessmentStudioHost .tl-choice-label{font-size:.8rem;font-weight:800;color:#334155}
     #schoolAssessmentStudioHost .tl-choice-question-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+    #schoolAssessmentStudioHost .tl-choice-item-tools{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;min-width:0}
+    #schoolAssessmentStudioHost .tl-choice-item-tools .tl-action{min-height:44px;padding:.4rem .65rem;font-size:.75rem}
+    #schoolAssessmentStudioHost .tl-choice-item-tools .tl-action:disabled{opacity:.4;cursor:not-allowed}
     #schoolAssessmentStudioHost .tl-choice-points{display:flex;align-items:center;gap:.5rem;font-size:.8rem;font-weight:700}
     #schoolAssessmentStudioHost .tl-choice-points .tl-input{width:82px;margin:0;padding:.5rem}
     #schoolAssessmentStudioHost .tl-choice-options{display:grid;gap:.4rem;margin-top:.35rem}
-    #schoolAssessmentStudioHost .tl-choice-option{display:grid;grid-template-columns:36px minmax(0,1fr) 44px;align-items:center;gap:.35rem;border-radius:9px}
+    #schoolAssessmentStudioHost .tl-choice-option{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:start;gap:.35rem;border-radius:9px}
     #schoolAssessmentStudioHost .tl-choice-option:has(input:checked){background:#ecfdf5;box-shadow:inset 0 0 0 1px #86efac}
     #schoolAssessmentStudioHost .tl-choice-option:has(input:checked) .tl-input{border-color:#16a34a}
     #schoolAssessmentStudioHost .tl-choice-remove-option{display:grid;place-items:center;min-height:44px;width:44px;border:1px solid transparent;border-radius:8px;background:transparent;color:#64748b;font-size:1.45rem;line-height:1;cursor:pointer}
     #schoolAssessmentStudioHost .tl-choice-remove-option:hover:not(:disabled){background:#fee2e2;color:#b91c1c;border-color:#fecaca}
     #schoolAssessmentStudioHost .tl-choice-remove-option:disabled{opacity:.3;cursor:not-allowed}
-    #schoolAssessmentStudioHost .tl-choice-add-option{margin:.5rem 0 0 calc(36px + .35rem);width:calc(100% - 80px - .7rem);min-height:44px;border:1px dashed #94a3b8;border-radius:9px;background:#fff;color:#475569;font:inherit;font-size:.85rem;font-weight:700;text-align:left;padding:.65rem .85rem;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-choice-add-option{margin:.5rem 0 0 calc(44px + .35rem);width:calc(100% - 88px - .7rem);min-height:44px;border:1px dashed #94a3b8;border-radius:9px;background:#fff;color:#475569;font:inherit;font-size:.85rem;font-weight:700;text-align:left;padding:.65rem .85rem;cursor:pointer}
     #schoolAssessmentStudioHost .tl-choice-add-option:hover:not(:disabled){border-color:#2563eb;color:#1d4ed8;background:#eff6ff}
     #schoolAssessmentStudioHost .tl-choice-add-option:disabled{opacity:.5;cursor:not-allowed}
     #schoolAssessmentStudioHost .tl-choice-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.5rem;margin:.6rem 0 1rem}
@@ -76,10 +79,14 @@ if(host){
     @media(min-width:900px){#schoolAssessmentStudioHost .tl-choice-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:1.25rem}}
     @media(max-width:700px){#schoolAssessmentStudioHost #tl-editor-dialog.tl-choice-mode{max-width:100vw}}
     #schoolAssessmentStudioHost .tl-choice-option .tl-input{margin:.15rem 0;min-width:0}
-    #schoolAssessmentStudioHost .tl-choice-option input[type=radio]{appearance:none;width:1.25rem;height:1.25rem;display:grid;place-content:center;border:1.5px solid #94a3b8;border-radius:5px;background:#fff;cursor:pointer;flex-shrink:0}
+    #schoolAssessmentStudioHost .tl-choice-option input[type=radio]{appearance:none!important;box-sizing:border-box!important;width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important;padding:0!important;margin:0!important;aspect-ratio:1;display:grid;place-content:center;border:1.5px solid #94a3b8;border-radius:5px;background:#fff;cursor:pointer;flex-shrink:0}
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked{background:#15803d;border-color:#15803d}
     #schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked::before{content:"";display:block;width:.35rem;height:.65rem;border:solid white;border-width:0 2px 2px 0;transform:rotate(45deg)}
-    #schoolAssessmentStudioHost .tl-choice-option label{display:flex;align-items:center;justify-content:center;min-height:44px;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-choice-option .tl-choice-key-target{display:flex;align-items:center;justify-content:center;width:100%;height:44px;min-height:44px;margin:.15rem 0 0;padding:0;cursor:pointer;border-radius:8px}
+    #schoolAssessmentStudioHost .tl-choice-key-target:hover{background:#e2e8f0}
+    #schoolAssessmentStudioHost .tl-choice-key-target:has(input:focus-visible){outline:2px solid #2563eb;outline-offset:1px}
+    #schoolAssessmentStudioHost .tl-choice-option .tl-choice-remove-option{margin-top:.15rem}
+    @media(forced-colors:active){#schoolAssessmentStudioHost .tl-choice-option input[type=radio]{appearance:auto!important}#schoolAssessmentStudioHost .tl-choice-option input[type=radio]:checked::before{display:none}}
     #schoolAssessmentStudioHost .tl-choice-row :is(button,input,textarea):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
     #schoolAssessmentStudioHost .tl-choice-option:focus-within{border-radius:8px;background:#eaf2ff}
     #schoolAssessmentStudioHost .tl-choice-row:focus-within{border-color:#93c5fd}
@@ -87,17 +94,27 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-row [aria-invalid=true]{outline:2px solid #dc2626;outline-offset:1px;border-radius:6px}
     #schoolAssessmentStudioHost .tl-choice-error{color:#991b1b;font-size:.82rem;font-weight:700;margin-top:.5rem;overflow-wrap:anywhere}
     #schoolAssessmentStudioHost .tl-content-tools{min-width:0;margin:.15rem 0 .5rem}
-    #schoolAssessmentStudioHost .tl-content-tools summary{cursor:pointer;color:#475569;font-size:.75rem;font-weight:700;padding:.3rem 0}
+    #schoolAssessmentStudioHost .tl-content-tools [hidden]{display:none!important}
+    #schoolAssessmentStudioHost .tl-content-tabs{display:flex;align-items:center;gap:.125rem;flex-wrap:wrap}
+    #schoolAssessmentStudioHost .tl-content-tab,#schoolAssessmentStudioHost .tl-content-button{display:inline-flex;align-items:center;justify-content:center;position:relative;box-sizing:border-box;min-width:40px;min-height:36px;padding:.3rem .5rem;border:1px solid transparent;border-radius:7px;background:transparent;color:#475569;font:inherit;font-size:.85rem;font-weight:700;line-height:1;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-content-tab svg,#schoolAssessmentStudioHost .tl-content-button svg{width:19px;height:19px;flex:none;pointer-events:none}
+    #schoolAssessmentStudioHost .tl-content-tab:hover,#schoolAssessmentStudioHost .tl-content-button:hover{background:#e2e8f0}
+    #schoolAssessmentStudioHost .tl-content-tab[aria-expanded=true]{color:#1d4ed8;background:#dbeafe;border-color:#93c5fd}
+    #schoolAssessmentStudioHost .tl-content-tab.tl-content-used::after{content:"";position:absolute;right:5px;top:5px;width:5px;height:5px;border-radius:50%;background:currentColor}
+    #schoolAssessmentStudioHost .tl-content-panel{border:1px solid #cbd5e1;border-radius:8px;padding:.4rem;background:#fff;margin:.2rem 0;min-width:0}
+    #schoolAssessmentStudioHost .tl-content-message:empty{display:none}
+    @media(pointer:coarse){#schoolAssessmentStudioHost .tl-content-tab,#schoolAssessmentStudioHost .tl-content-button{min-width:44px;min-height:44px}}
     #schoolAssessmentStudioHost .tl-content-toolbar{display:flex;flex-wrap:wrap;gap:.25rem;margin:.35rem 0}
-    #schoolAssessmentStudioHost .tl-content-button{background:white;border:1px solid #cbd5e1;border-radius:6px;padding:.3rem .5rem;min-height:34px;color:#334155;font-weight:700;font-size:.72rem;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-content-button{border-color:#e2e8f0;background:#fff}
+    #schoolAssessmentStudioHost .tl-content-button:disabled{opacity:.45;cursor:not-allowed}
     #schoolAssessmentStudioHost .tl-content-tools .tl-input{margin:.25rem 0;font-size:.82rem}
     #schoolAssessmentStudioHost .tl-content-preview{padding:.6rem;border:1px solid #cbd5e1;border-radius:8px;background:white;font-size:.9rem}
     #schoolAssessmentStudioHost .tl-content-message{font-size:.72rem;color:#475569;overflow-wrap:anywhere}
     #schoolAssessmentStudioHost .tl-deploy-class:focus{outline:2px solid #2563eb;outline-offset:-2px;background:#eff6ff}
     #schoolAssessmentStudioHost .tl-dialog-footer{z-index:5}
-    @media(max-width:400px){#schoolAssessmentStudioHost .tl-choice-option{grid-template-columns:28px minmax(0,1fr) 36px;gap:.2rem}
+    @media(max-width:400px){#schoolAssessmentStudioHost .tl-choice-option{grid-template-columns:36px minmax(0,1fr) 36px;gap:.2rem}
       #schoolAssessmentStudioHost .tl-choice-remove-option{width:36px;font-size:1.35rem}
-      #schoolAssessmentStudioHost .tl-choice-add-option{margin-left:calc(28px + .2rem);width:calc(100% - 64px - .4rem)}
+      #schoolAssessmentStudioHost .tl-choice-add-option{margin-left:calc(36px + .2rem);width:calc(100% - 72px - .4rem)}
       #schoolAssessmentStudioHost .tl-choice-question-actions{align-items:flex-start}
       #schoolAssessmentStudioHost .tl-choice-row{padding:.55rem}
       #schoolAssessmentStudioHost #tl-editor-dialog .tl-section{padding:.65rem}
@@ -448,5 +465,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-question-content");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-tool-tabs");
 }
