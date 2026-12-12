@@ -260,9 +260,9 @@ export function buildNavigationIA(ctx){
         planned("transport-routes","Routes & Passenger Assignments","Plan routes and authorized passenger assignments.",["View routes","Review assignments"])
       ])
     ]),
-    ws("communications","Communications","future-workspace.html?workspace=communications","School announcements, messaging, forms and community communications",[
+    ws("communications","Communications","school-announcements.html","School announcements, messaging, forms and community communications",[
       group("School Communications",[
-        future("school-announcements","School Announcements"),future("class-bulletins","Class Bulletin Management"),
+        needs("school-announcements","School Announcements","school-announcements.html","Publish and read authorized school notices."),future("class-bulletins","Class Bulletin Management"),
         future("messaging","Messaging"),future("email-sms","Email / SMS Broadcast"),
         future("emergency-broadcast","Emergency Broadcast"),
         planned("communications-scheduled","Scheduled Publications","Review scheduled announcements and publication windows.",["View schedule","Review publication"]),
@@ -386,6 +386,9 @@ export function buildNavigationIA(ctx){
         planned("integration-health","Integration Health","Review provider connectivity, failures and integration configuration.",["View connections","Review failures"])
       ])
     ]),
+    ws("platform-communications","Communications","platform-announcements.html","Platform broadcasts and reviewed public editorial publishing",[
+      group("Broadcasts",[needs("platform-announcements","Platform Announcements","platform-announcements.html","Manage platform notices and access the reviewed public website channel.")])
+    ]),
     ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
       group("Support",[
         live("reports","Reports & Support","issues.html"),live("wiki","Help / Wiki","wiki.html"),
@@ -412,6 +415,15 @@ export function buildNavigationIA(ctx){
   const workspaces=systemDefault?system():studentView?student(modelCtx):
     registrarOnly?[registrarWorkspace()]:teacher(modelCtx).filter(w=>
       !schoolAdminView||ctx.hasSchoolTeacher||viewRole==="teacher"||!["department","classroom","advisory","preparation"].includes(w.id));
+  if(!platformAdmin&&!schoolAdminView&&(modelCtx.hasSchoolStudent||ctx.hasSchoolTeacher||registrarView)){
+    workspaces.push(ws("communications","Communications","school-announcements.html","Official school notices",[
+      group("School Communications",[needs("school-announcements","School Announcements","school-announcements.html","Read official notices for your school roles.")])
+    ]));
+  }
+  if(!systemDefault&&!platformAdmin){
+    const communications=workspaces.find(w=>w.id==="communications");
+    if(communications)communications.groups.push(group("Platform",[live("platform-announcements","Platform Announcements","platform-announcements.html","Read official platform-wide notices.")]));
+  }
   // Show the full planned catalog in ordinary verified navigation. This
   // exposes informational destinations only; the admitted role set is unchanged.
   const plannedCatalog=Boolean(ctx.verifiedRole);
@@ -506,14 +518,14 @@ export function buildNavigationIA(ctx){
   };
   const workspaceSections=systemDefault?sectionize([
       {id:"administration",label:"Platform Administration",ids:["platform-admin"]},
-      {id:"governance",label:"Governance & Ecosystem",ids:["platform-governance","platform-integrations"]},
+      {id:"governance",label:"Governance & Ecosystem",ids:["platform-governance","platform-integrations","platform-communications"]},
       {id:"support",label:"Support",ids:["platform-support"]}
     ]):studentView?sectionize([
       {id:"learning",label:"Learning",ids:["classroom","student-progress","games","laboratory"]},
-      {id:"services",label:"Student Services",ids:["student-services"]},
+      {id:"services",label:"Student Services",ids:["student-services","communications"]},
       {id:"support",label:"Support & Information",ids:["student-other"]}
     ]):registrarOnly?sectionize([
-      {id:"registrar",label:"Registrar & SIS",ids:["registrar"]}
+      {id:"registrar",label:"Registrar & SIS",ids:["registrar","communications"]}
     ]):sectionize([
       {id:"teaching",label:"Academics & Teaching",ids:["department","classroom","advisory","preparation"]},
       {id:"technology",label:"Technology",ids:["repository"]},

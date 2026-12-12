@@ -211,6 +211,11 @@ const {createSchoolStudentProfileService}=require("./school-student-profile.js")
 exports.schoolStudentProfile=onCall(callOptions,safeCallable(createSchoolStudentProfileService({db})));
 const {createSchoolStudentRecordsService}=require("./school-student-records.js");
 exports.schoolStudentRecords=onCall(callOptions,safeCallable(createSchoolStudentRecordsService({db})));
+const {createSchoolAnnouncementsService,createPlatformAnnouncementsService}=require("./school-announcements.js");
+exports.schoolAnnouncements=onCall(callOptions,safeCallable(createSchoolAnnouncementsService({db})));
+exports.platformAnnouncements=onCall(callOptions,safeCallable(createPlatformAnnouncementsService({db})));
+const {runScheduledAnnouncements}=require("./scheduled-announcements.js");
+exports.scheduledAnnouncements=onSchedule({region:"asia-southeast1",schedule:"every 5 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"scheduledAnnouncements",run:()=>runScheduledAnnouncements({db})}));
 const {createSchoolClassroomStreamService}=require("./school-classroom-stream.js");
 exports.schoolClassroomStream=onCall(callOptions,safeCallable(createSchoolClassroomStreamService({db}),{diagnosticsService:"schoolClassroomStream"}));
 const {createSchoolStudioProjectService}=require("./school-studio-projects.js");

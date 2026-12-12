@@ -111,6 +111,8 @@ jobs:
               scope=student_account_readiness
             elif [[ "$changes" == "$(printf '%s\n' functions/school-academics.js functions/school-attendance.js)" ]]; then
               scope=advisory_attendance
+            elif [[ "$changes" == "$(printf '%s\n' firestore.indexes.json firestore.rules functions/index.js functions/people-directory.js functions/platform-operations-insights.js functions/scheduled-announcements.js functions/school-announcements.js functions/staff-appointments.js)" ]]; then
+              scope=school_announcements
             elif [[ "$changes" == "functions/school-attendance.js" ]]; then
               scope=school_attendance
             elif [[ "$changes" == "$(printf '%s\n' functions/pilot-studio-research.js functions/platform-operations.js functions/school-academics.js functions/school-schedules.js functions/teacher-blueprints.js)" ]]; then
@@ -209,6 +211,9 @@ jobs:
       - name: Deploy canonical enrollment only
         if: steps.deploy_scope.outputs.scope == 'school_enrollment'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolEnrollment --non-interactive
+      - name: Deploy school announcements callable and index
+        if: steps.deploy_scope.outputs.scope == 'school_announcements'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions:peopleDirectory,functions:schoolAnnouncements,functions:platformAnnouncements,functions:scheduledAnnouncements,functions:platformOperations,functions:platformOperationsMonitoring --non-interactive
       - name: Deploy advisory and attendance only
         if: steps.deploy_scope.outputs.scope == 'advisory_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAcademics,functions:schoolAttendance --non-interactive
