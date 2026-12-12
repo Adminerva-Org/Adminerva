@@ -61,7 +61,7 @@ const initializeNavigation = () => {
 
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
-  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0;
+  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null;
   let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
   // Task/student IDs may change as teachers grade; those do not change the menu.
   const navigationLocation=()=>{
@@ -70,6 +70,7 @@ const initializeNavigation = () => {
   };
   const renderNavigation = async userRole => {
   const turn=++navigationEpoch;
+  desktopOverflowObserver?.disconnect();desktopOverflowObserver=null;
   lastRenderRole=userRole;renderedLocation=navigationLocation();
   // Retain mounted account utilities and their listeners during a verified-role
   // refresh. Only links and menus are rebuilt; notifications subscribe once.
@@ -168,6 +169,9 @@ const initializeNavigation = () => {
         #adminerva-nav .av-center-context{justify-self:stretch;min-width:0;max-width:none}
         #adminerva-nav .av-nav-tools{justify-self:end}
         #adminerva-nav #av-desktop-nav{width:100%;max-width:none;flex-wrap:wrap;overflow:visible!important}
+        #adminerva-nav #av-desktop-nav.av-overflow-ready{flex-wrap:nowrap!important}
+        #adminerva-nav #av-desktop-nav [hidden]{display:none!important}
+        #adminerva-nav .av-overflow-panel{position:absolute;right:0;top:100%;margin-top:.5rem;width:min(20rem,calc(100vw - 2rem));max-height:65dvh;overflow-y:auto;overscroll-behavior:contain;z-index:115;padding:.5rem;background:#0f172a;border:1px solid #64748b;border-radius:.75rem;box-shadow:0 12px 32px #0006}
         #adminerva-nav .av-center-group{flex:none}
         #adminerva-nav .av-center-group>summary{display:flex;align-items:center;gap:.35rem;white-space:nowrap;overflow-wrap:normal;word-break:normal}
       }
@@ -377,6 +381,38 @@ const initializeNavigation = () => {
   };
   const desktop=root.querySelector("#av-desktop-nav"),mobile=root.querySelector("#av-mobile-nav");
   if(desktop)desktop.replaceChildren(...groups.map(group=>makeGroup(group,false)));
+  // Measure the actual available center width instead of guessing from the
+  // viewport. Keep mobile navigation unchanged and never clip group menus.
+  if(desktop&&groups.length>1&&typeof ResizeObserver!=="undefined"){
+    const originals=[...desktop.children];
+    const more=document.createElement("details");more.className="relative av-center-group av-overflow-menu";more.hidden=true;
+    const summary=document.createElement("summary");summary.className="list-none cursor-pointer font-bold rounded-lg text-sm px-3 py-1.5 min-h-8 text-slate-200 hover:text-cyan-300 hover:bg-slate-800";summary.textContent="More ▾";summary.setAttribute("aria-label","More workspace pages");
+    const panel=document.createElement("div");panel.className="av-overflow-panel";
+    const extras=groups.map(group=>{const entry=makeGroup(group,true);entry.open=false;entry.hidden=true;panel.append(entry);return entry;});
+    more.append(summary,panel);desktop.append(more);desktop.classList.add("av-overflow-ready");
+    let cutoff=groups.length;
+    const fit=()=>{
+      const available=desktop.clientWidth;if(!available)return;
+      for(const original of originals)original.hidden=false;
+      more.hidden=false;
+      const gap=parseFloat(window.getComputedStyle(desktop).columnGap)||4;
+      const widths=originals.map(original=>original.getBoundingClientRect().width),total=widths.reduce((sum,w)=>sum+w,0)+gap*(widths.length-1);
+      let next=widths.length;
+      if(total>available){let used=more.getBoundingClientRect().width;next=0;for(const width of widths){if(used+gap+width>available)break;used+=gap+width;next++;}}
+      for(let index=0;index<originals.length;index++){
+        const overflow=index>=next;
+        if(overflow&&originals[index].contains(document.activeElement))summary.focus();
+        originals[index].hidden=overflow;extras[index].hidden=!overflow;
+        if(overflow)originals[index].open=false;else extras[index].open=false;
+      }
+      more.hidden=next===widths.length;
+      if(more.hidden){if(more.contains(document.activeElement))originals[Math.min(cutoff,widths.length-1)]?.querySelector("summary")?.focus();more.open=false;}
+      const activeOverflow=groups.slice(next).some(isActiveGroup);
+      summary.classList.toggle("text-cyan-300",activeOverflow);summary.setAttribute("aria-label",activeOverflow?"More workspace pages, contains current page":"More workspace pages");
+      cutoff=next;
+    };
+    desktopOverflowObserver=new ResizeObserver(fit);desktopOverflowObserver.observe(desktop);fit();
+  }
   if(mobile){
     mobile.replaceChildren();mobile.hidden=!groups.length;
     if(groups.length){
@@ -410,7 +446,7 @@ const initializeNavigation = () => {
   // nested mobile groups keep the parent menu open.
   disclosures = [...root.querySelectorAll("details")];
   for (const details of disclosures) details.addEventListener("toggle", () => {
-    if (!details.open) return;
+    if (!details.open || details.hidden || details.closest?.("[hidden]")) return;
     for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) {
       if(workspaceFilter?.value?.trim()&&details.classList?.contains("av-workspace-accordion-section")&&other.classList?.contains("av-workspace-accordion-section"))continue;
       other.open = false;
@@ -493,6 +529,20 @@ const initializeNavigation = () => {
     renderNavigation(role);
     void refreshAdvisory();
   });
+  // Carry Home context from existing dashboard/editorial links too. Never
+  // rewrite external links or attach school identifiers to public URLs.
+  const markHomeResource=event=>{
+    if(!root.dataset.verifiedRole)return;
+    const link=event.target.closest?.("a[href]");if(!link)return;
+    try{
+      const base=new URL(".",location.href),target=new URL(link.href,base);
+      const page=target.pathname.slice(base.pathname.length);
+      if(target.origin!==base.origin||!target.pathname.startsWith(base.pathname)||!["downloads.html","opportunities.html","pulse.html","patch-notes.html"].includes(page))return;
+      target.searchParams.set("workspace","home");link.href=target.href;
+    }catch{}
+  };
+  document.addEventListener("pointerdown",markHomeResource,true);
+  document.addEventListener("click",markHomeResource,true);
   document.addEventListener("click", event => {
     for (const details of disclosures) if (details.open && !details.contains(event.target)) details.open = false;
   });
