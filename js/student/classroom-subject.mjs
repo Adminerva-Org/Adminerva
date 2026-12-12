@@ -179,8 +179,11 @@ function setStatus(message,error=false){
 }
 async function scoped(api,action,details={}){
   const lease=picker.scope.lease();
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Sign in again before continuing.");
   const result=(await api({schoolId:lease.schoolId,action,...details})).data;
-  picker.scope.assertLease(lease);return result;
+  picker.scope.assertLease(lease);
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");
+  return result;
 }
 function resolveClass(classes){
   const rows=(classes||[]).filter(item=>legacyMode?Boolean(item.subjectId):Boolean(item.offeringId));
