@@ -216,6 +216,7 @@ jobs:
         if: (steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance') && steps.deploy_scope.outputs.class_tv_indexes == 'true'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:indexes --non-interactive
       - name: Deploy verified Class TV handlers only
+        id: class_tv_deploy
         # Both Secret Manager bindings must exist before merge. Runtime pilot
         # and display origin stay disabled unless separately configured.
         if: steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance'
@@ -233,6 +234,7 @@ jobs:
         if: steps.deploy_scope.outputs.scope == 'multiple_choice_lifecycle'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:teacherBlueprints,functions:schoolAssessments,functions:schoolAssessmentSubmissions,functions:schoolGradebook --non-interactive
       - name: Deploy Functions and Firestore indexes
+        id: full_backend_deploy
         if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive
  <<< "$changes" &&
@@ -403,3 +405,15 @@ jobs:
       - name: Deploy Functions and Firestore indexes
         if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive
+      - name: Verify and restore private TV gateway invocation
+        if: ${{ !cancelled() && (steps.class_tv_deploy.outcome == 'success' || steps.class_tv_deploy.outcome == 'failure' || steps.full_backend_deploy.outcome == 'success' || steps.full_backend_deploy.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -qxF 'ADMINERVA_CLASS_TV_ENABLED=true' functions/.env.reporeview-e7ca4; then
+            echo "TV is not enabled in reviewed production configuration; no IAM change."
+            exit 0
+          fi
+          command -v gcloud >/dev/null || { echo "::error::Google Cloud CLI unavailable; reconcile private TV invoker manually."; exit 1; }
+          gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS" --quiet >/dev/null
+          bash apps/adminerva-tv/ops/ensure-private-invoker.sh reporeview-e7ca4 asia-southeast1
