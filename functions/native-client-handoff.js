@@ -36,7 +36,7 @@ function checkInput(data,action){
   refuse("invalid-argument","Invalid device sign-in request.");
  return validateFlowId(data.flowId);
 }
-function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,clientKindEnabled=kind=>kind==="desktop"}){
+function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop"}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
  return async request=>{
   // Validation is a status-only continuation of the same native authorization.
@@ -47,7 +47,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
       token?.adminerva_native_handoff!==1||!["desktop","android","ios"].includes(token.adminerva_native_kind)||
       data.clientKind!==token.adminerva_native_kind)
     refuse("unauthenticated","Verified native session required.");
-   if(!enabled()||clientKindEnabled(data.clientKind)!==true||await pilotAccountAllowed(uid)!==true)
+   if(!enabled()||clientKindEnabled(data.clientKind)!==true||await nativeAccountAllowed(uid,data.clientKind)!==true)
     return {state:"revoked"};
    if(typeof limiter!=="function")refuse("unavailable","Native session verification unavailable.");
    const clock=now(),signedInAt=token.auth_time*1000;
@@ -117,9 +117,12 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     refuse("failed-precondition","Sign in again to approve this device.");
    if(!CODE_RE.test(data.confirmationCode))
     refuse("invalid-argument","Enter the eight-digit code shown in your Adminerva application.");
-   // The pilot gate is separate from normal school membership and applies
-   // both before approval and immediately before credential issuance.
-   if(await pilotAccountAllowed(uid)!==true)refuse("permission-denied","This account is not enabled for the native application pilot.");
+   // The stored flow, not the browser, determines the platform for admission.
+   const pending=await ref.get();
+   if(!pending.exists)refuse("not-found","Device sign-in request was not found.");
+   const pendingKind=pending.data().clientKind;
+   if(clientKindEnabled(pendingKind)!==true||await nativeAccountAllowed(uid,pendingKind)!==true)
+    refuse("permission-denied","This account is not enabled for native application sign-in.");
    const person=await auth.getUser(uid);
    if(person.disabled||person.emailVerified!==true||
       !person.email||person.email.toLowerCase()!==String(token.email).toLowerCase())
@@ -131,7 +134,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     const snapshot=await tx.get(ref);
     if(!snapshot.exists)return "not-found";
     const row=snapshot.data();
-    if(clientKindEnabled(row.clientKind)!==true)return "platform-disabled";
+    if(row.clientKind!==pendingKind||clientKindEnabled(row.clientKind)!==true)return "platform-disabled";
     if(row.expiresAtMs<=clock)return "expired";
     if(row.status==="locked"||row.attempts>=MAX_CODE_ATTEMPTS)return "locked";
     if(row.status!=="waiting")return "not-pending";
@@ -188,7 +191,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    refuse("permission-denied","This device sign-in belongs to another request.");
   if(row.status==="waiting")return {state:"waiting"};
   if(row.status!=="approved")return {state:"unavailable"};
-  if(await pilotAccountAllowed(row.authorizedUid)!==true)refuse("permission-denied","This account is no longer enabled for the native application pilot.");
+  if(await nativeAccountAllowed(row.authorizedUid,row.clientKind)!==true)refuse("permission-denied","This account is no longer enabled for native application sign-in.");
   const person=await auth.getUser(row.authorizedUid);
   if(person.disabled||person.emailVerified!==true||!person.email)
    refuse("permission-denied","The approving account is no longer eligible.");

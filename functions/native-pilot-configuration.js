@@ -1,7 +1,8 @@
 "use strict";
+const {activeRoles}=require("./tenant-access.js");
 // A reviewed rollout is independent of Store registration or a successful build.
 // Environment values are server-only. Never export them to a renderer or logs.
-function nativePilotConfiguration(env=process.env){
+function nativePilotConfiguration(env=process.env,{db}={}){
  const secret=typeof env.ADMINERVA_NATIVE_HANDOFF_RATE_SECRET==="string"?env.ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"";
  const entries=typeof env.ADMINERVA_NATIVE_PILOT_UIDS==="string"?env.ADMINERVA_NATIVE_PILOT_UIDS.split(",").map(v=>v.trim()).filter(Boolean):[];
  const validUids=entries.length>0&&entries.every(uid=>uid.length<=128&&!/[\x00-\x1f\x7f]/.test(uid));
@@ -11,11 +12,31 @@ function nativePilotConfiguration(env=process.env){
   ...(env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true"?["android"]:[]),
   ...(env.ADMINERVA_NATIVE_IOS_PILOT_ENABLED==="true"?["ios"]:[])
  ]);
+ // A school-scoped production rollout is Android-only and independent of
+ // the legacy per-UID pilot. No client-supplied school or role is trusted.
+ const schoolEntries=typeof env.ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS==="string"?env.ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS.split(",").map(v=>v.trim()).filter(Boolean):[];
+ const releaseSchools=schoolEntries.length>0&&schoolEntries.length<=20&&schoolEntries.every(id=>/^[a-z][a-z0-9-]{1,63}$/.test(id))?[...new Set(schoolEntries)]:[];
+ const releaseAndroid=env.ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED==="true"&&releaseSchools.length>0&&typeof db?.doc==="function";
  const enabled=env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
-  env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&accounts.size>0&&platforms.size>0;
+  env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.size>0)||releaseAndroid);
+ async function nativeAccountAllowed(uid,kind){
+  if(!enabled||typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid))return false;
+  if(kind==="android"&&releaseAndroid){
+   // Existing canonical school and membership records only; no platform-admin
+   // synthetic override and no email-domain inference. A login grants no role.
+   const grants=await Promise.all(releaseSchools.map(async schoolId=>{
+    const [school,member]=await Promise.all([db.doc("platform_schools/"+schoolId).get(),db.doc("schools/"+schoolId+"/memberships/"+uid).get()]);
+    const s=school.exists?school.data():null,m=member.exists?member.data():null;
+    return ["active","pilot"].includes(s?.state)&&s.productionAuthorized===true&&m?.schoolId===schoolId&&activeRoles(m).length>0;
+   }));
+   return grants.some(Boolean);
+  }
+  return platforms.has(kind)&&accounts.has(uid);
+ }
  return Object.freeze({
   enabled:()=>enabled,
-  clientKindEnabled:kind=>enabled&&platforms.has(kind),
+  clientKindEnabled:kind=>enabled&&((accounts.size>0&&platforms.has(kind))||(kind==="android"&&releaseAndroid)),
+  nativeAccountAllowed,
   pilotAccountAllowed:uid=>enabled&&typeof uid==="string"&&accounts.has(uid),
   rateSecret:secret
  });

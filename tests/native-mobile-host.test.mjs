@@ -144,6 +144,8 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(cfg.appName,"Adminerva");
+  assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
   const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
   assert.match(entry,/mountMobileSignIn/);

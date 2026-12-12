@@ -33,7 +33,7 @@ async function main(){
    return ()=>listener.remove();
   }
  });
- notice.textContent="Restricted school pilot. Only approved test accounts may sign in.";
+ notice.textContent=kind==="android"?"Sign in with your Adminerva account. Access is subject to your school's availability.":"Restricted school pilot. Only approved test accounts may sign in.";
  if(info.nativeBadgeSupported===true){
   const badge=document.querySelector("#pilot-badge"),status=document.querySelector("#pilot-badge-status");
   badge.hidden=false;
