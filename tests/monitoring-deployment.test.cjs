@@ -86,11 +86,11 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     // Simulate only the checked change list. Never invoke the deploy steps.
     fs.writeFileSync(path.join(dir,"git"), '#!/bin/sh\ncase "$1" in cat-file) exit 0;; diff) printf "%s\\n" "$FIXTURE_CHANGED";; show) case "$2" in before:*) printf "%s\\n" "$FIXTURE_BEFORE_ENV";; after:*) printf "%s\\n" "$FIXTURE_AFTER_ENV";; *) exit 99;; esac;; *) exit 99;; esac\n', {mode:0o755});
     const output = path.join(dir,"outputs");
-    const select = ({event,ref="refs/heads/main",manual="",paths=[],beforeEnv="",afterEnv=""}) => {
+    const select = ({event,ref="refs/heads/main",manual="",native="",paths=[],beforeEnv="",afterEnv=""}) => {
       fs.writeFileSync(output,"");
       const r = spawnSync("bash",["-c",script],{encoding:"utf8",env:{...process.env,
         PATH:dir+path.delimiter+process.env.PATH, GITHUB_OUTPUT:output,GITHUB_EVENT_NAME:event,
-        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
+        GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,NATIVE_HANDOFF_ONLY:native,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
       return {status:r.status,stdout:r.stdout, output:fs.readFileSync(output,"utf8")};
     };
     const narrow = "scope=school_class_tv\nclass_tv_indexes=false\nclass_tv_profile=false\n";
@@ -101,6 +101,13 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.match(wrongBranch.stdout,/must use the reviewed main branch/);
     assert.equal(wrongBranch.output,"");
     assert.equal(select({event:"workflow_dispatch",manual:"false"}).output,broad);
+    const nativeOnly = "scope=native_handoff\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    assert.deepEqual(select({event:"workflow_dispatch",native:"true"}),{status:0,stdout:"",output:nativeOnly});
+    for(const input of [{event:"workflow_dispatch",native:"true",manual:"true"},{event:"workflow_dispatch",native:"true",ref:"refs/heads/feature"}]){
+      const refused=select(input);assert.equal(refused.status,1);assert.equal(refused.output,"");
+    }
+    assert.equal(select({event:"push",native:"true",paths:["functions/native-pilot-configuration.js"]}).output,broad);
+    assert.match(workflow,/Deploy native sign-in callable only\n[^\n]+scope == 'native_handoff'\n[^\n]+--only functions:nativeClientHandoff --non-interactive/);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-display-channel-types.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-queue.js"]}).output,narrow);

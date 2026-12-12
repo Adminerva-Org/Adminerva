@@ -3,6 +3,10 @@ name: Firebase backend deployment
 on:
   workflow_dispatch:
     inputs:
+      native_handoff_only:
+        description: "Redeploy only the native sign-in callable from main; does not activate it"
+        type: boolean
+        default: false
       class_tv_only:
         description: "Redeploy only the two Class TV functions from main"
         type: boolean
@@ -37,13 +41,20 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           CLASS_TV_ONLY: ${{ inputs.class_tv_only }}
+          NATIVE_HANDOFF_ONLY: ${{ inputs.native_handoff_only }}
         shell: bash
         run: |
           set -euo pipefail
           scope=full
           class_tv_indexes=false
           class_tv_profile=false
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${CLASS_TV_ONLY:-false}" == true ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${NATIVE_HANDOFF_ONLY:-false}" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main || "${CLASS_TV_ONLY:-false}" == true ]]; then
+              echo "::error::Native handoff redeploy requires main and no other narrow scope."
+              exit 1
+            fi
+            scope=native_handoff
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "${CLASS_TV_ONLY:-false}" == true ]]; then
             if [[ "$GITHUB_REF" != refs/heads/main ]]; then
               echo "::error::A Class TV redeploy must use the reviewed main branch."
               exit 1
@@ -157,6 +168,9 @@ jobs:
           else
             echo "Retryable exam fanout already installed; normal deployment can proceed."
           fi
+      - name: Deploy native sign-in callable only
+        if: steps.deploy_scope.outputs.scope == 'native_handoff'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:nativeClientHandoff --non-interactive
       - name: Deploy classroom Java hotfix only
         if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
