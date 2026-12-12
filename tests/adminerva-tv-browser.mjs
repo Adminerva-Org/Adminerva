@@ -207,7 +207,8 @@ try {
     await pressStart("r8t3-w6n5");
     await page.getByRole("heading",{name:"Fixture lobby"}).waitFor();
     await page.getByText("Fixture institution",{exact:true}).waitFor();
-    await page.locator("#lobby-school-short-name").getByText("FI",{exact:true}).waitFor();
+    await page.locator("#lobby-school-short-name").waitFor({state:"visible"});
+    assert.equal(await page.locator("#lobby-school-short-name").textContent(),"FI");
     assert.equal(await board.isHidden(),true);
     assert.equal(await page.locator("#class-actions").isHidden(),true);
     assert.equal(await page.locator("#lobby-board").isVisible(),true);
