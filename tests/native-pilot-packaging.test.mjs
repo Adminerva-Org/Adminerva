@@ -41,6 +41,9 @@ test("pilot distribution cannot run from pull requests or bypass missing signatu
  assert.match(workflow,/codesign --verify --deep --strict/);
  assert.match(workflow,/xcrun stapler validate/);
  assert.equal((workflow.match(/--publish never/g)||[]).length,2);
+ assert.equal((workflow.match(/^  windows:$/gm)||[]).length,1);
+ assert.equal((workflow.match(/^  macos:$/gm)||[]).length,1);
+ assert.ok(workflow.includes("if ($expected -notmatch '^[a-f0-9]{64}$')"));
  assert.match(workflow,/Signing certificate required/);
  assert.match(workflow,/Windows signing credentials are required/);
 });
