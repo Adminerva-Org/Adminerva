@@ -64,14 +64,15 @@ function renderFiltered(){
  for(const [index,item] of classes.entries()){
    const key=String(item.offeringId||index);
    const all=item.scores||[];total+=all.length;
-   const matches=all.filter(row=>(!term||[item.subjectName,item.sectionName,item.termName,row.label,row.category].some(value=>String(value||"").toLowerCase().includes(term)))&&(mode==="all"||(mode==="graded"&&row.score!=null&&row.status==="normal")||(mode==="pending"&&row.score==null&&row.status==="normal")||(mode==="special"&&row.status!=="normal")));
+   const subjectMatches=Boolean(term&&[item.subjectName,item.sectionName,item.termName,item.yearName].some(value=>String(value||"").toLowerCase().includes(term)));
+   const matches=all.filter(row=>(!term||subjectMatches||[row.label,row.category].some(value=>String(value||"").toLowerCase().includes(term)))&&(mode==="all"||(mode==="graded"&&row.score!=null&&row.status==="normal")||(mode==="pending"&&row.score==null&&row.status==="normal")||(mode==="special"&&row.status!=="normal")));
    shown+=matches.length;
-   if(matches.length||!activeFilter){
-     const open=activeFilter|| (expanded.has(key)?expanded.get(key):index===firstWithScores);
+   if(matches.length||!activeFilter||(mode==="all"&&subjectMatches)){
+     const open=activeFilter||(expanded.has(key)?expanded.get(key):index===firstWithScores);
      list.append(classCard({...item,scores:matches},{key,open,filtered:activeFilter,total:all.length}));
    }
  }
- if(filterStatus)filterStatus.textContent=shown+" of "+total+" released activities · Blank results are not yet graded.";
+ if(filterStatus)filterStatus.textContent=shown+" of "+total+" released activities · Only released activities are shown.";
  if(disclosureControls)disclosureControls.hidden=!list.querySelector("details");
  if(!list.children.length&&classes.length)list.append(node("p","rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600","No released activities match these filters. Clear the search or choose All activities."));
 }
