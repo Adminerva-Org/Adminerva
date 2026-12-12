@@ -3,7 +3,7 @@
 // Lobby is the first non-classroom read-only channel. Reuse the global code
 // budget, per-channel budget, device collection, pool and lease primitives.
 const {lobbyTarget,sameLobbyScope}=require("./school-display-channel-types.js");
-const {lobbyProjection}=require("./school-display-channels.js");
+const {lobbyProjection,presentation}=require("./school-display-channels.js");
 const {issueDevice,deviceAccepted,renewedDeviceExpiry}=require("./school-class-tv-pairing.js");
 const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=require("./school-class-tv-device-store.js");
 
@@ -66,7 +66,7 @@ const safeText=(value,max)=>typeof value==="string"?value.replace(/[\u0000-\u001
 async function publicDisplayNotices({db,tx,scope,now}){
  const page=await tx.get(db.collection(prefix(scope)+"school_announcements")
    .where("status","==","published").where("audiences","array-contains-any",["public_display"])
-   .where("expiresAt",">",now).orderBy("expiresAt","asc").limit(3));
+   .where("expiresAt",">",now).orderBy("expiresAt","asc").limit(12));
  const items=[];
  for(const doc of page.docs){
    const row=doc.data(),publishedAt=row?.publishedAt?.toMillis?.();
@@ -106,7 +106,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
  return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,schoolShortName:safeText(profile?.shortName,60),timeZone,date,
-   serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
+   presentation:presentation(config.presentation),serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
 }
 async function releaseLobby({db,tx,input,secret,now}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
