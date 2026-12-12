@@ -1,5 +1,5 @@
 /** Shared navigation, account access, reporting and release infrastructure: notification history. */
-import {notificationTarget} from "./notification-routing.mjs?v=57d3a74951f5";
+import {notificationTarget} from "./notification-routing.mjs?v=dabf957293fd";
 export const NOTIFICATION_HISTORY_LIMIT=200;
 export const historyDocId=key=>"n_"+encodeURIComponent(String(key||"")).slice(0,900);
 export function historyRecord(item,ownerUid,savedForLater=false){

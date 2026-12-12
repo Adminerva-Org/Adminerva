@@ -22,6 +22,8 @@ jobs:
         run: npm ci --prefix functions --no-audit --no-fund
       - name: Check Agency task authorization and revision lifecycle
         run: node --test functions/tests/platform-agency.test.js tests/agency-worker.test.mjs tests/agency-chatgpt.test.mjs
+      - name: Test school announcement authorization and lifecycle
+        run: node --test tests/school-announcements.test.mjs tests/staff-appointments.test.mjs tests/announcement-notification-feed.test.mjs
       - name: Audit sitewide interactive controls
         continue-on-error: true
         run: node scripts/audit-interactive-controls.mjs
@@ -29,6 +31,10 @@ jobs:
         run: node --test js/core/public-content.test.mjs tests/editorial-cinematic.test.mjs tests/experience-mode-responsive.test.mjs
       - name: Validate native-client preview security and shared compatibility
         run: node --test tests/cross-platform-client.test.mjs tests/native-app-updates.test.mjs
+      - name: Validate disabled native sign-in, credential replay and device quotas
+        run: node --test tests/native-client-handoff.test.mjs tests/native-handoff-rate-limit.test.mjs tests/native-desktop-ipc.test.mjs tests/native-session-admission.test.mjs tests/native-session-partition.test.mjs tests/native-pilot-packaging.test.mjs tests/native-release-index.test.mjs tests/native-mobile-pairing.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-host.test.mjs tests/native-mobile-session-admission.test.mjs tests/native-mobile-bridge-runtime.test.mjs tests/native-release-assets.test.mjs tests/native-windows-pilot-update.test.mjs tests/native-macos-pilot-update.test.mjs tests/native-notification-badge.test.mjs tests/download-page.test.mjs
+      - name: Validate inactive Exam Integrity and cross-platform readiness contracts
+        run: node --test tests/exam-monitoring-model.test.mjs tests/exam-activity-monitor.test.mjs tests/exam-client-readiness.test.mjs tests/school-exam-integrity.test.mjs tests/exam-policy-draft.test.mjs tests/exam-policy-draft-editor.test.mjs tests/exam-notice-view.test.mjs
 
       - name: Test grading evidence and feedback regressions
         run: |
