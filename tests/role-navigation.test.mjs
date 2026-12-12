@@ -46,7 +46,7 @@ test("students get their own task and progress workspaces without staff tools",(
 test("administrative roles remain distinct from teaching",()=>{
  assert.ok(!nav("school-admin.html","","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="classroom"));
  assert.ok(nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true}).workspaces.some(w=>w.id==="classroom"));
- assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.length,1);
+ assert.deepEqual(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.map(w=>w.id),["home","registrar"]);
  assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).currentArea,"Platform Administration");
 });
 const load=(path,requireFn)=>{const module={exports:{}};new Function("require","module","exports",readFileSync(path,"utf8"))(requireFn,module,module.exports);return module.exports;};
@@ -235,11 +235,15 @@ test("school admins use a hidden Class TV panel with separate read-only notice a
 });
 
 
-test("public downloads and information are reachable from every role without granting school workspaces",()=>{
+test("Home contains public resources for every role without granting school workspaces",()=>{
  const expected=["downloads.html","opportunities.html","pulse.html","patch-notes.html"];
  for(const ctx of [teacher,adviser,student,{isStudent:true},{isSchoolAdmin:true},{isRegistrar:true},{isPlatformOwner:true},{isSchoolAdmin:true,hasSchoolTeacher:true}]){
   const ia=nav("school-admin.html","","",ctx);
-  assert.deepEqual(ia.publicResources.map(item=>item.route),expected);
+  const home=ia.workspaces[0];
+  assert.equal(home.id,"home");
+  assert.equal(ia.workspaceSections[0].items[0].id,"home");
+  assert.deepEqual(home.groups.flatMap(g=>g.items).slice(1).map(item=>item[2]).sort(),expected.slice().sort());
+  assert.equal(ia.publicResources,undefined);
   for(const route of expected) assert.ok(readFileSync(route,"utf8").length>0);
  }
  const admin=nav("school-admin.html","","",{isSchoolAdmin:true});
@@ -247,11 +251,27 @@ test("public downloads and information are reachable from every role without gra
  const dual=nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true,hasAdvisory:true});
  assert.ok(dual.workspaces.some(w=>w.id==="advisory"));
  const markup=readFileSync("js/core/adminerva-nav.js","utf8");
- assert.match(markup,/aria-label="Apps and public resources"/);
+ assert.doesNotMatch(markup,/aria-label="Apps and public resources"|publicResourceMarkup/);
  assert.match(markup,/href="downloads.html" class="av-account-action/);
  const downloads=readFileSync("downloads.html","utf8");
  assert.match(downloads,/id="windows-title">Adminerva for Windows/);
  assert.match(downloads,/id="tv-windows-title">Adminerva TV for Windows/);
  assert.match(downloads,/Official Windows installer: <strong>Not available yet/);
  assert.match(downloads,/href="https:\/\/adminerva-tv-gateway-902176956124\.asia-southeast1\.run\.app\/"[^>]*>Launch Adminerva TV/);
+});
+
+
+test("Home reuses role landing pages without stealing ordinary operational routes",()=>{
+ for(const [ctx,path,query] of [[teacher,"teacher-home.html",""],[student,"student-home.html",""],[{isSchoolAdmin:true},"school-admin.html","?workspace=home"],[{isRegistrar:true},"school-enrollment.html","?workspace=home"],[{isPlatformOwner:true},"owner-schools.html","?workspace=home"]]){
+  const ia=nav(path,query,"",ctx);
+  assert.equal(ia.homeRoute,path+query);
+  assert.equal(ia.activeWorkspaceId,"home");
+  assert.equal(ia.currentArea,"Home");
+  assert.equal(ia.currentPage,"Overview");
+  assert.deepEqual(ia.groups.map(g=>g.name),["Dashboard","Discover","Apps & Updates"]);
+ }
+ assert.equal(nav("school-admin.html","","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
+ assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).activeWorkspaceId,"registrar");
+ assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ assert.equal(nav("school-student-records.html","?workspace=home","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
 });
