@@ -40,7 +40,8 @@ function resolveAccessCodeTarget(row,code){
  return {...department,pinEpoch:row.pinEpoch,codeFormat:format};
 }
 
-const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device","update_display_channel_presentation","update_display_channel_service_info"]);
+const {QUEUE_ACTIONS,eligible:queueEligible,manageQueue}=require("./school-display-queue.js");
+const ACTIONS=new Set([...QUEUE_ACTIONS,"display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device","update_display_channel_presentation","update_display_channel_service_info"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const clean=(value,max,required=false)=>{
  if(typeof value!=="string"||/[\u0000-\u001f\u007f]/.test(value)||value.trim().length>max||(required&&!value.trim()))deny("invalid-argument","Enter valid channel details.");
@@ -197,7 +198,7 @@ async function manageChannelDevices({db,tx,schoolId,uid,input,now}){
     deviceId:input.deviceId,pinEpoch:row.pinEpoch,createdAtMs:now});
  return {...result,devices:result.devices.filter(device=>device.deviceId!==input.deviceId)};
 }
-async function manageDisplayChannels({db,request,now,secret,activationEnabled=false,departmentActivationEnabled=false}){
+async function manageDisplayChannels({db,request,now,secret,activationEnabled=false,departmentActivationEnabled=false,queueEnabled=false}){
  const input=request.data,schoolId=checkedSchoolId(input.schoolId),uid=verifiedUid(request);
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(uid))deny("permission-denied","School administrator access required.");
  const prefix="schools/"+schoolId+"/";
@@ -214,7 +215,13 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    if(result.size>200)deny("resource-exhausted","The display directory needs review.");
    const channels=result.docs.map(doc=>channelProjection(doc.data(),schoolId,doc.id));
    if(channels.some(row=>!row))deny("failed-precondition","A channel record needs review.");
-   return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled,departmentActivationAvailable:departmentActivationEnabled};
+   return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled,departmentActivationAvailable:departmentActivationEnabled,queueAvailable:queueEnabled};
+  }
+  if(QUEUE_ACTIONS.has(input.action)){
+   if(typeof input.channelId!=="string"||!/^[a-f0-9]{32}$/.test(input.channelId))deny("invalid-argument","Choose a valid display channel.");
+   const row=(await tx.get(db.doc(collection+"/"+input.channelId))).data(),scope=informationTarget(row),channel=channelProjection(row,schoolId,input.channelId);
+   if(!scope||!channel||!queueEligible(scope)||!channel.enabled||channel.status!=="active")deny("failed-precondition","Activate an eligible information channel first.");
+   return manageQueue({db,tx,scope,uid,input,now,enabled:queueEnabled});
   }
   if(input.action==="update_display_channel_presentation"){
    const allowed=new Set(["action","schoolId","platformMode","channelId","expectedRevision","presentation"]);
