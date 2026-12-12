@@ -15,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url")} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2"} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -63,7 +63,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, now: () => time});
   const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
   return {
     channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
@@ -994,4 +994,13 @@ test("universal target classifier identifies a typed departmental code but class
  assert.deepEqual(await current.pairCode(code),{paired:false});
  assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
  assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
+});
+
+
+test("numeric issuance remains compatible during staged release",async()=>{
+ const current=setup({pilot:"canonical-advisories",issuanceFormat:"numeric12_v1"});
+ const {code}=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+ assert.match(code,/^[0-9]{12}$/);
+ assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
+ assert.equal((await current.pairCode(code)).paired,true);
 });
