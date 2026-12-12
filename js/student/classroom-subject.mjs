@@ -52,7 +52,8 @@ function discussionControls(){
   el("subjectPostForm").hidden=!discussionPermitted("canPost");
   el("subjectPostBody").disabled=!allowed;
   el("subjectPostForm").querySelector('button[type="submit"]').disabled=!allowed;
-  el("subjectOfferingSelect").disabled=discussionBusy;
+  el("subjectSwitchButton").disabled=busy||discussionBusy;
+  for(const button of el("subjectSwitchChoices").querySelectorAll("button"))button.disabled=busy||discussionBusy;
   for(const control of document.querySelectorAll("[data-discussion-control]"))control.disabled=!discussionAllowed("canComment");
   for(const control of document.querySelectorAll("[data-discussion-owner-action]"))control.disabled=!ownedDiscussionAllowed(control.dataset.discussionOwnerAction,control.dataset.postId,control.dataset.commentId);
   for(const control of document.querySelectorAll("[data-classroom-history]"))control.disabled=busy||discussionBusy;
@@ -215,19 +216,43 @@ function updateLinks(){
   const studio=el("subjectQuickStudio");
   studio.href=current?.offeringId&&!legacyMode?"student-playground.html"+subjectQuery():"student-playground.html";
 }
+// Display names are not routing identifiers. Disambiguate only duplicate
+// subject labels; the action always uses the verified offering ID.
+function classroomChoiceLabels(rows){
+  const names=rows.map(row=>String(row.subject||"Subject").trim()||"Subject");
+  const count=new Map();for(const name of names){const key=name.toLocaleLowerCase();count.set(key,(count.get(key)||0)+1);}
+  return rows.map((row,index)=>({row,label:count.get(names[index].toLocaleLowerCase())>1?
+    [names[index],courseLabel(row)].filter(Boolean).join(" — "):names[index]}));
+}
+function closeSubjectSwitch(){
+  const dialog=el("subjectSwitchDialog");if(dialog.open)dialog.close();
+}
+function chooseClassroom(offeringId){
+  if(busy||discussionBusy||!auth.currentUser)return;
+  const selected=(profile?.classes||[]).find(item=>item.offeringId===offeringId);
+  if(!selected||!selected.offeringId||!legacyMode&&!picker?.scope.current?.schoolId)return;
+  if(selected.offeringId===current?.offeringId){closeSubjectSwitch();return;}
+  const q=new URLSearchParams({subjectId:selected.subjectId||"",subject:selected.subject||"Subject",offeringId:selected.offeringId});
+  if(legacyMode)q.set("legacy","1");
+  else q.set("schoolId",picker.scope.current.schoolId);
+  closeSubjectSwitch();location.href="student-subject.html?"+q.toString();
+}
 function renderHeader(){
   el("subjectClassroomTitle").textContent=current?.subject||requestedSubjectName||"Subject";
   el("subjectClassroomMeta").textContent=current?(courseLabel(current)||"Active school classroom"):"No accessible class selected";
-  el("subjectClassroomEyebrow").textContent=(current?.section||"Classroom")+" · Student stream";
+  el("subjectClassroomEyebrow").textContent="Classroom";
   el("subjectLegacyNote").classList.toggle("hidden",!legacyMode||!current);
   if(legacyMode)el("subjectLegacyNote").innerHTML="<strong>Existing Adminerva programming classroom</strong><p class='mt-1'>This stream is using your current legacy class records, assignments, submissions and published feedback. Teacher announcements will appear here automatically after your verified school enrollment is linked.</p>";
+  closeSubjectSwitch();
   const same=(profile?.classes||[]).filter(item=>legacyMode?item.subjectId===current?.subjectId:Boolean(item.offeringId));
-  const wrap=el("subjectOfferingWrap"),select=el("subjectOfferingSelect");
-  select.replaceChildren();
-  for(const item of same)select.add(new Option([item.subject,courseLabel(item)].filter(Boolean).join(" — "),item.offeringId));
-  if(!current&&same.length){const placeholder=new Option("Choose an available classroom","");placeholder.disabled=true;select.add(placeholder,0);select.value="";}
-  wrap.classList.toggle("hidden",!same.length||(Boolean(current)&&same.length<2));
-  if(current?.offeringId)select.value=current.offeringId;
+  const wrap=el("subjectOfferingWrap"),choices=el("subjectSwitchChoices");
+  choices.replaceChildren();
+  for(const {row,label} of classroomChoiceLabels(same)){
+    const button=make("button","av-subject-choice",label);button.type="button";
+    if(row.offeringId===current?.offeringId){button.setAttribute("aria-current","true");button.append(make("span","av-subject-current","Current"));}
+    button.addEventListener("click",()=>chooseClassroom(row.offeringId));choices.append(button);
+  }
+  wrap.hidden=!same.length||(Boolean(current)&&same.length<2);
   el("subjectStreamLink").disabled=!current;
   el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
@@ -544,14 +569,13 @@ async function refresh(){
   }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
 }
 el("subjectPostForm").addEventListener("submit",event=>{event.preventDefault();void publishDiscussion("create",el("subjectPostBody").value);});
-el("subjectOfferingSelect").addEventListener("change",event=>{
-  if(discussionBusy){event.target.value=current?.offeringId||"";return;}
-  const selected=(profile?.classes||[]).find(item=>item.offeringId===event.target.value);
-  if(!selected)return;const q=new URLSearchParams();q.set("subjectId",selected.subjectId);q.set("subject",selected.subject);q.set("offeringId",selected.offeringId);
-  if(legacyMode)q.set("legacy","1");
-  else if(picker?.scope.current?.schoolId)q.set("schoolId",picker.scope.current.schoolId);
-  location.href="student-subject.html?"+q.toString();
+el("subjectSwitchButton").addEventListener("click",()=>{
+  const dialog=el("subjectSwitchDialog");
+  if(busy||discussionBusy||el("subjectOfferingWrap").hidden||dialog.open)return;
+  dialog.showModal();
+  (el("subjectSwitchChoices").querySelector('[aria-current="true"]')||el("subjectSwitchChoices").querySelector("button"))?.focus();
 });
+el("subjectSwitchClose").addEventListener("click",closeSubjectSwitch);
 el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy():refresh()));
 
 picker=createTenantSchoolPicker({
