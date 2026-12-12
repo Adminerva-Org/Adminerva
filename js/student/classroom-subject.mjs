@@ -131,7 +131,7 @@ function ownedPostControls(post){
     const initial=postEditDrafts.get(post.postId)||{revision:post.revision,body:post.body||""};
     const stale=initial.revision!==post.revision;
     const label=make("label","text-xs font-bold text-slate-700","Post text");
-    const field=make("textarea","block w-full rounded-lg border border-slate-300 p-2 text-sm");
+    const field=ownershipControl(make("textarea","block w-full rounded-lg border border-slate-300 p-2 text-sm"),"update",post.postId);
     field.rows=3;field.maxLength=6000;field.value=initial.body;
     field.addEventListener("input",()=>postEditDrafts.set(post.postId,{revision:initial.revision,body:field.value}));
     label.append(field);form.append(label);
