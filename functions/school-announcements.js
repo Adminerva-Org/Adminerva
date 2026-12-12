@@ -24,6 +24,15 @@ function normalizeAudiences(input){
   if(values.includes("public_display")&&values.length!==1)fail("invalid-argument","Public Displays must be selected separately from internal audiences.");
   return values.includes("all")?["all"]:values;
 }
+const PUBLIC_DISPLAY_TYPES=new Set(["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
+function publicDisplayTargets(value,display){
+  if(value==null)return null; // Legacy public notice: all public information displays.
+  if(!display||!Array.isArray(value)||value.length<1||value.length>PUBLIC_DISPLAY_TYPES.size||
+     value.some(type=>type!=="all"&&!PUBLIC_DISPLAY_TYPES.has(type))||
+     (value.includes("all")&&value.length!==1)||new Set(value).size!==value.length)
+    fail("invalid-argument","Choose all public displays or one or more supported public information departments.");
+  return [...value].sort();
+}
 function publicEvent(value,display,expiresAt,scheduledAt){
   if(value==null)return null;
   if(!display||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="endsAt,startsAt")
@@ -41,7 +50,7 @@ function content(input){
   if(expiresAt!==null&&tickerUntil!==null&&tickerUntil>expiresAt)fail("invalid-argument","Ticker end cannot be after the announcement deadline.");
   const display=audiences[0]==="public_display";
   if(display&&(expiresAt===null||notify||tickerUntil!==null||pinned))fail("invalid-argument","Public Displays require an announcement deadline and cannot use internal notification, ticker or pin settings.");
-  return {title:text(input.title,display?100:160,"Title"),body:text(input.body,display?300:6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt,publicEvent:publicEvent(input.publicEvent,display,expiresAt,scheduledAt)};
+  return {title:text(input.title,display?100:160,"Title"),body:text(input.body,display?300:6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt,publicEvent:publicEvent(input.publicEvent,display,expiresAt,scheduledAt),publicDisplayTargets:publicDisplayTargets(input.publicDisplayTargets,display)};
 }
 function rowAudiences(row){return Array.isArray(row?.audiences)?row.audiences:[row?.audience].filter(value=>AUDIENCES.has(value));}
 function audienceMatches(row,roles){return row?.status==="published"&&rowAudiences(row).some(value=>value!=="public_display"&&(value==="all"||roles.includes(value)));}
@@ -55,7 +64,7 @@ function project(doc,manage=false){
   const row=doc.data();
   return {announcementId:doc.id,title:row.title,body:row.body,audiences:rowAudiences(row),status:row.status,priority:row.priority||"normal",pinned:row.pinned===true,notify:row.notify===true,
     publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null,tickerUntil:row.tickerUntil??null,
-    ...(manage?{publicEvent:row.publicEvent??null,scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
+    ...(manage?{publicEvent:row.publicEvent??null,publicDisplayTargets:row.publicDisplayTargets??null,scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
 }
 function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school"}){
   return async request=>{
@@ -150,7 +159,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           // A timed-out creation can be retried without making another bulletin.
           const original=await tx.get(ref.collection("revisions").doc("1"));
           const first=original.data();
-          if(first?.actorUid===ctx.uid&&first?.status===status&&Object.keys(fields).every(key=>key==="audiences"?JSON.stringify(rowAudiences(first))===JSON.stringify(fields[key]):key==="publicEvent"?JSON.stringify(first[key]??null)===JSON.stringify(fields[key]):first[key]===fields[key]))
+          if(first?.actorUid===ctx.uid&&first?.status===status&&Object.keys(fields).every(key=>key==="audiences"?JSON.stringify(rowAudiences(first))===JSON.stringify(fields[key]):["publicEvent","publicDisplayTargets"].includes(key)?JSON.stringify(first[key]??null)===JSON.stringify(fields[key]):first[key]===fields[key]))
             return {announcementId:ref.id,revision:row.revision,status:row.status,replayed:true};
           fail("already-exists","This announcement identifier is already in use.");
         }
@@ -182,11 +191,11 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
       }
       const revision={scope,schoolId:ctx.schoolId,title:next.title,body:next.body,audiences:rowAudiences(next),status:next.status,
-        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,publicEvent:next.publicEvent??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
+        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,publicEvent:next.publicEvent??null,publicDisplayTargets:next.publicDisplayTargets??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
       tx.create(ref.collection("revisions").doc(String(next.revision)),revision);
       if(snap.exists)tx.set(ref,next);else tx.create(ref,next);
       return {announcementId:ref.id,revision:next.revision,status:next.status};
     });
   };
 }
-module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content,normalizeAudiences,publicEvent};
+module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content,normalizeAudiences,publicEvent,publicDisplayTargets};
