@@ -86,13 +86,14 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    [p+"enrollments/"+academics.rowKey(personId,offeringId),{schoolId,personId,offeringId,status:"active"}]
   ];
   await Promise.all(rows.map(([path,data])=>db.doc(path).set(data)));
-  const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:true,shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
+  const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",assessmentType:"Quiz",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:true,shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
   const task=await assign(req(teacher,"deploy",{blueprintId:resource.id,offeringId,requestKey:"objective-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
   const taskId=task.taskId,taskRef=db.doc(p+"assessments/"+taskId);
   assert.equal((await assign(req(student,"student_task",{taskId}))).assignment,null);
   const published=await assign(req(teacher,"publish",{taskId,expectedRevision:1}));
   const visible=(await assign(req(student,"student_task",{taskId}))).assignment;
   assert.equal(visible.multipleChoiceQuestions.length,100);
+  assert.deepEqual(visible.submissionPolicy,{version:1,mode:"single",integrity:"none"});
   assert.deepEqual(visible.multipleChoiceQuestions.find(q=>q.id==="q1").image,image);
   assert.equal(visible.multipleChoiceQuestions.find(q=>q.id==="q1").contentFormat,"formatted_v1");
   const frozenTask=(await taskRef.get()).data();
@@ -127,6 +128,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const receipt=await respond(req(student,"submit",{taskId,answers,expectedDraftRevision:1}));
   assert.equal(receipt.version,1);
   assert.equal((await respond(req(student,"my_status",{taskId}))).submitted,true);
+  await assert.rejects(respond(req(student,"submit",{taskId,answers:[],expectedDraftRevision:0,expectedSubmissionVersion:1})),{code:"failed-precondition"});
   await assert.rejects(grade(req(student,"auto_check",{taskId,studentUid:student,submissionVersion:1})),{code:"permission-denied"});
   await grade(req(teacher,"auto_check",{taskId,studentUid:student,submissionVersion:1,expectedGradeRevision:0}));
   const checked=(await grade(req(teacher,"get_draft",{taskId,studentUid:student}))).grade;
@@ -149,5 +151,28 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal(ledger.docs[0].data().personId,personId);
   assert.equal(ledger.docs[0].data().offeringId,offeringId);
   await assert.rejects(assign(req(teacher,"reopen",{taskId,expectedRevision:closed.revision,reason:"Try reopening after release"})),{code:"failed-precondition"});
+  // New coursework uses the same canonical response head and immutable versions.
+  const coursework=await create(req(teacher,"create",{blueprint:{title:"Practice quiz format",assessmentType:"Formative",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[second]}}));
+  const practice=await assign(req(teacher,"deploy",{blueprintId:coursework.id,offeringId,requestKey:"practice-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
+  const practiceId=practice.taskId;
+  await assign(req(teacher,"publish",{taskId:practiceId,expectedRevision:1}));
+  const submitPractice=(answers,expectedSubmissionVersion,expectedDraftRevision=0)=>respond(req(student,"submit",{taskId:practiceId,answers,expectedSubmissionVersion,expectedDraftRevision}));
+  const first=await submitPractice([{questionId:"q2",optionId:"a"}],0);
+  assert.equal(first.version,1);
+  assert.equal((await respond(req(student,"my_status",{taskId:practiceId}))).canResubmit,true);
+  const nextDraft=await respond(req(student,"get_draft",{taskId:practiceId}));
+  assert.equal(nextDraft.submissionVersion,1);
+  assert.equal(nextDraft.submitted,false);
+  await assert.rejects(submitPractice([{questionId:"q2",optionId:"b"}],0),{code:"failed-precondition"});
+  const improved=await submitPractice([{questionId:"q2",optionId:"b"}],1);
+  assert.equal(improved.submissionId,first.submissionId);
+  assert.equal(improved.version,2);
+  assert.equal((await submitPractice([{questionId:"q2",optionId:"b"}],1)).alreadyExisted,true);
+  assert.equal((await db.collection(p+"assessment_submissions/"+first.submissionId+"/versions").get()).size,2);
+  await assert.rejects(grade(req(teacher,"auto_check",{taskId:practiceId,studentUid:student,submissionVersion:1,expectedGradeRevision:0})),{code:"failed-precondition"});
+  await grade(req(teacher,"auto_check",{taskId:practiceId,studentUid:student,submissionVersion:2,expectedGradeRevision:0}));
+  assert.equal((await grade(req(teacher,"get_draft",{taskId:practiceId,studentUid:student}))).grade.awarded,2);
+  assert.equal((await respond(req(student,"my_status",{taskId:practiceId}))).canResubmit,false);
+  await assert.rejects(submitPractice([{questionId:"q2",optionId:"a"}],2),{code:"failed-precondition"});
  }finally{await deleteApp(app);}
 });

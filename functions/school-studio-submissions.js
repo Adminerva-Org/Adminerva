@@ -1,4 +1,5 @@
 "use strict";
+const {singleSubmission}=require("./assessment-submission-policy.js");
 /**
  * Student Studio assessment handoff with immutable server-frozen versions.
  * Independent of live 3.0 Studio/Gradebook until the tenant cutover.
@@ -87,7 +88,7 @@ function createSchoolStudioSubmissionService({db}){
    }
    function ungradedResubmissionAllowed(assessment,submission,hasGrade){
     return submission?.status==="submitted"&&!hasGrade&&
-      assessment.manualOpenRequired!==true;
+      assessment.manualOpenRequired!==true&&!singleSubmission(assessment);
    }
    // The only permitted closed-session handoff source is an immutable final receipt.
    function closedExamEpoch(data){
@@ -332,6 +333,7 @@ function createSchoolStudioSubmissionService({db}){
      }
      if(expectedVersion!==undefined&&prior.currentVersion!==expectedVersion)
       deny("failed-precondition","Another submission version was recorded. Check status before submitting again.");
+     if(singleSubmission(assessment))deny("failed-precondition","Quizzes and exams accept only one final submission.");
      if(prior.status!=="reopened"&&!ungradedResubmissionAllowed(assessment,prior,
        await hasSavedGrade(person.data(),ref=>tx.get(ref))))
       deny("failed-precondition","This submission is locked. Your teacher must reopen it before a new submission.");
@@ -510,6 +512,7 @@ function createSchoolStudioSubmissionService({db}){
    let revisionStudentUid=null,revisionNotificationUid=null;
    await db.runTransaction(async tx=>{
     const currentTask=await isAuthorized(tx),lifecycle=currentTask.lifecycle||"active";
+    if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
     if(["archived","cancelled"].includes(lifecycle))
      deny("failed-precondition","Archived or cancelled assessments cannot request new student revisions.");
     const submission=await tx.get(submissionRef);

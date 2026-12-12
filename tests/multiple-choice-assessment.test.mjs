@@ -151,3 +151,27 @@ test("small reference images stay private in the frozen question content and fol
  const bytes=Buffer.from(image.base64,"base64");const frame=bytes.indexOf(Buffer.from([255,192]));bytes.writeUInt16BE(1300,frame+7);
  assert.throws(()=>normalizeChoiceContent({image:{...image,base64:bytes.toString("base64")}},"Question"),/dimensions/);
 });
+
+test("purpose policy separates final quizzes from future exam integrity and repeatable coursework",()=>{
+ const {deriveSubmissionPolicy,singleSubmission,courseworkResubmission}=require("../functions/assessment-submission-policy.js");
+ for(const type of ["Quiz","Long Quiz","Exam","Practical Exam","Examination","Quarterly Examination"]){
+  const policy=deriveSubmissionPolicy(type);
+  assert.equal(policy.mode,"single");
+  assert.equal(policy.integrity,type.toLowerCase().includes("quiz")?"none":"exam");
+ }
+ for(const type of ["Assignment","Formative","Performance Task","Written Work","Mini PETA","Assessment"]){
+  assert.deepEqual(deriveSubmissionPolicy(type),{version:1,mode:"coursework",integrity:"none"});
+ }
+ const task={submissionPolicy:deriveSubmissionPolicy("Formative"),published:true,lifecycle:"active",opensAt:{toMillis:()=>100},dueAt:{toMillis:()=>200}},head={status:"submitted",currentVersion:1};
+ assert.equal(courseworkResubmission(task,head,false,150),true);
+ assert.equal(courseworkResubmission(task,head,true,150),false);
+ assert.equal(courseworkResubmission(task,head,false,201),false);
+ assert.equal(courseworkResubmission({...task,allowLateSubmissions:true},head,false,201),true);
+ assert.equal(courseworkResubmission({...task,lifecycle:"closed"},head,false,150),false);
+ assert.equal(courseworkResubmission({...task,choiceResultsReleasedAt:200},head,false,150),false);
+ assert.equal(courseworkResubmission({...task,submissionPolicy:undefined},head,false,150),false);
+ assert.equal(courseworkResubmission(task,{...head,currentVersion:30},false,150),false);
+ assert.equal(courseworkResubmission({...task,manualOpenRequired:true},head,false,150),false);
+ assert.equal(singleSubmission({submissionPolicy:deriveSubmissionPolicy("Quiz")}),true);
+ assert.equal(singleSubmission({assessmentType:"Quiz"}),false);
+});

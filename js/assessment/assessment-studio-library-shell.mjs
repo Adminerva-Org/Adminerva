@@ -197,6 +197,8 @@ if(host){
               <label class="text-sm font-bold text-slate-700">Assessment type *
                 <select name="assessmentType" class="tl-input">
                   <option value="Assessment">Assessment</option>
+                  <option value="Assignment">Assignment</option>
+                  <option value="Exam">Exam</option>
                   <option value="Written Work">Written Work</option>
                   <option value="Performance Task">Performance Task</option>
                   <option value="Mini PETA">Mini PETA</option>
@@ -204,6 +206,7 @@ if(host){
                   <option value="Formative">Formative</option>
                   <option value="Quiz">Quiz</option>
                 </select>
+                <span class="block text-xs font-medium text-slate-600">Quiz / Exam: one final submission. Coursework: revisions before grading, according to response format. Exam integrity monitoring is not enabled by this setting.</span>
               </label>
               <label class="text-sm font-bold text-slate-700">Response format *
                 <select name="defaultSubmissionSource" class="tl-input">
