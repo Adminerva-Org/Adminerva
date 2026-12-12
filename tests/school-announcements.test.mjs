@@ -282,3 +282,18 @@ test("public event dates use the canonical notice lifecycle and immutable revisi
  await api(req("admin","archive",{announcementId:id,expectedRevision:2}));
  assert.deepEqual(rows.get(path+"/revisions/3").publicEvent,{startsAt,endsAt});
 });
+
+
+test("department-targeted public notices retain canonical audience and revision restrictions",async()=>{
+ const {api,rows,db}=fixture(),at=Date.now()+60000;
+ const payload={...fields,audiences:["public_display"],publish:true,scheduledAt:at,expiresAt:at+60000,publicDisplayTargets:["registrar","finance"]};
+ for(const bad of [{audiences:["all"]},{publicDisplayTargets:[]},{publicDisplayTargets:["clinic"]},{publicDisplayTargets:["all","finance"]},{publicDisplayTargets:["finance","finance"]}])assert.throws(()=>content({...payload,...bad}));
+ await assert.rejects(api(req("teacher","create",payload)),/Only a School Administrator/);
+ await api(req("admin","create",payload));
+ assert.deepEqual(rows.get(path).publicDisplayTargets,["finance","registrar"]);
+ assert.deepEqual(rows.get(path+"/revisions/1").publicDisplayTargets,["finance","registrar"]);
+ assert.equal((await api(req("admin","create",payload))).replayed,true);
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at,stamp:()=>({toMillis:()=>at})}),"published");
+ assert.deepEqual(rows.get(path+"/revisions/2").publicDisplayTargets,["finance","registrar"]);
+ assert.equal((await api(req("student","list"))).items.length,0);
+});
