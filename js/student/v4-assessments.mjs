@@ -128,13 +128,14 @@ if(panel&&list&&status&&schoolHost){
     }
   }
   function assignmentState(task,submission,grade){
-    if(grade)return {label:"Graded",className:"bg-emerald-100 text-emerald-800"};
-    if(submission?.error)return {label:"Status unavailable",className:"bg-slate-100 text-slate-700"};
-    if(submission?.status==="reopened"){
-      const due=Number(submission.revisionDueAt||task.dueAt||0);
-      return {label:due>Date.now()||task.allowLateSubmissions===true?"Revision requested":"Revision window closed",
+    if(!submission||submission.error)return {label:"Status unavailable",className:"bg-slate-100 text-slate-700"};
+    if(submission.canSubmitClosedExam===true&&submission.closedExamCheckpoint)return {label:"Saved work ready to submit",className:"bg-indigo-100 text-indigo-800"};
+    if(submission.status==="reopened"){
+      const due=Number(submission.revisionDueAt);
+      return {label:!Number.isFinite(due)||due<=0?"Revision status unavailable":due>Date.now()?"Revision requested":"Revision window closed",
         className:"bg-amber-100 text-amber-900"};
     }
+    if(grade)return {label:"Graded",className:"bg-emerald-100 text-emerald-800"};
     if(submission?.submitted)return {
       label:task.submissionSource==="studio"&&submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":
         submission.status==="approved"?"Evidence approved":"Submitted",
@@ -300,7 +301,7 @@ if(panel&&list&&status&&schoolHost){
         if(task.submissionSource==="studio"&&task.manualOpenRequired===true&&task.manualAccessState!=="open"){
           article.append(node("p","mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-950",
             ["closed","closing","held"].includes(task.manualAccessState)
-              ?(task.submissionDeadlinePassed===true&&submission?.canSubmitClosedExam!==true?"This exam’s submission window has ended. Your teacher can assist with any recovery or review.":"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open.")
+              ?((task.lifecycle==="closed"||task.submissionDeadlinePassed===true)&&submission?.canSubmitClosedExam!==true?"This exam’s submission window has ended. Your teacher can assist with any recovery or review.":"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open.")
               :"Your teacher has not opened this section's Studio examination. Review the general instructions above; the personalized scenario remains locked until opening."));
           const checkpoint=submission?.closedExamCheckpoint;
           if(submission?.canSubmitClosedExam===true&&checkpoint){
