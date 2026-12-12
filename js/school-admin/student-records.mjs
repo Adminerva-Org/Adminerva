@@ -18,6 +18,8 @@ let profileData=null,profileRun=0,profileDirty=false;
 let transferHandoff=null,transferRun=0;
 let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0;
+let alumniRows=[],alumniCursor=null,alumniRun=0,alumniBusy=false,alumniReview=0,alumniExcluded=0;
+let requestedAlumni=new URLSearchParams(location.search).get("view")==="alumni";
 
 function assistMode(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?"assist":"";}catch{return "";}
@@ -897,13 +899,43 @@ async function loadRequestQueue({more=false,force=false}={}){
   }catch(error){if(run===queueRun)get("sr-queue-status").textContent=error?.message||"Request queue unavailable.";}
   finally{if(run===queueRun){queueBusy=false;renderQueueControls();}}
 }
+function renderAlumni(){
+  const host=get("sr-alumni-list"),query=get("sr-alumni-search").value.trim().toLowerCase();host.replaceChildren();
+  const rows=alumniRows.filter(row=>[row.displayName,row.studentNumber,row.yearName,row.programName,row.sectionName,row.gradeLevel].join(" ").toLowerCase().includes(query));
+  for(const item of rows){
+    const row=document.createElement("article");row.className="sr-row";const info=document.createElement("div");
+    info.append(textNode("strong",item.displayName),textNode("p",[item.studentNumber,item.yearName,item.programName,item.sectionName,item.gradeLevel?"Grade "+item.gradeLevel:"",fmt(item.graduatedAt)].filter(Boolean).join(" · "),"sr-muted"),
+      textNode("p",(item.currentEnrollment==="active_registration"?"Has active registration":"No active registration recorded")+" · "+(item.accountLinked?"Account linked (not access verification)":"No linked account"),"sr-muted"));
+    row.append(info,button("Open student file",{tone:"secondary",onClick:()=>{showRecordsMode("students");void openStudent(item.personId);}}));host.append(row);
+  }
+  if(!rows.length)empty(host,alumniBusy?"Loading graduation records…":"No matching graduation records in the loaded pages.");
+  get("sr-alumni-more").hidden=!alumniCursor;get("sr-alumni-more").disabled=alumniBusy;
+  get("sr-alumni-status").textContent=alumniBusy?"Loading…":alumniRows.length+" graduation record(s) loaded; "+alumniReview+" require review; "+alumniExcluded+" controlled test record(s) excluded."+(alumniCursor?" More records available.":"");
+}
+async function loadAlumni(more=false){
+  if(saving||alumniBusy||(more&&!alumniCursor))return;
+  const run=++alumniRun;alumniBusy=true;if(!more){alumniRows=[];alumniCursor=null;alumniReview=0;alumniExcluded=0;}renderAlumni();
+  try{
+    const result=await perform("list_alumni_graduations",more?{cursor:alumniCursor}:{});
+    if(run!==alumniRun||result.schoolId!==picker.scope.current?.schoolId)return;
+    const map=new Map(alumniRows.map(row=>[row.registrationId,row]));for(const row of result.items||[])map.set(row.registrationId,row);
+    alumniRows=[...map.values()];alumniCursor=result.nextCursor||null;alumniReview+=result.reviewCount||0;alumniExcluded+=result.excludedCount||0;
+    alumniBusy=false;renderAlumni();
+  }catch(error){if(run===alumniRun){alumniBusy=false;renderAlumni();get("sr-alumni-status").textContent=error?.message||"Graduation records unavailable. Refresh to retry.";}}
+}
+get("sr-mode-alumni").addEventListener("click",()=>showRecordsMode("alumni"));
+get("sr-alumni-refresh").addEventListener("click",()=>void loadAlumni());
+get("sr-alumni-more").addEventListener("click",()=>void loadAlumni(true));
+get("sr-alumni-search").addEventListener("input",renderAlumni);
 function showRecordsMode(mode){
-  if(saving||!["students","requests"].includes(mode))return;
+  if(saving||!["students","requests","alumni"].includes(mode))return;
   if(mode!=="students"&&profileDirty&&!confirm("Discard unsaved profile changes?"))return;
   if(mode!=="students"&&profileDirty)clearProfile();
-  recordsMode=mode;workspace.hidden=mode!=="students";get("sr-requests-workspace").hidden=mode!=="requests";
+  recordsMode=mode;workspace.hidden=mode!=="students";get("sr-requests-workspace").hidden=mode!=="requests";get("sr-alumni-workspace").hidden=mode!=="alumni";
+  get("sr-mode-alumni").setAttribute("aria-pressed",String(mode==="alumni"));
   get("sr-mode-students").setAttribute("aria-pressed",String(mode==="students"));get("sr-mode-requests").setAttribute("aria-pressed",String(mode==="requests"));
   if(mode==="requests")void loadRequestQueue();
+  if(mode==="alumni")void loadAlumni();
 }
 get("sr-mode-students").addEventListener("click",()=>showRecordsMode("students"));
 get("sr-mode-requests").addEventListener("click",()=>showRecordsMode("requests"));
@@ -927,6 +959,7 @@ picker=createTenantSchoolPicker({
     closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
+    ++alumniRun;alumniRows=[];alumniCursor=null;alumniBusy=false;alumniReview=0;alumniExcluded=0;requestedAlumni=false;get("sr-alumni-workspace").hidden=true;get("sr-alumni-list").replaceChildren();get("sr-alumni-search").value="";get("sr-alumni-status").textContent="";
     ++queueRun;queueRows=[];queueCursor=null;queueBusy=false;queueSkipped=0;recordsMode="students";get("sr-requests-workspace").hidden=true;get("sr-workspace-nav").hidden=true;get("sr-queue-list").replaceChildren();get("sr-queue-search").value="";get("sr-queue-filter").value="open";get("sr-queue-status").textContent="";
     setUrlPerson("");get("sr-search").value="";get("sr-student-list").replaceChildren();fileHost.hidden=true;get("sr-empty-file").hidden=false;get("sr-open-people").hidden=true;workspace.hidden=true;
     for(const dialog of document.querySelectorAll("dialog"))if(dialog.open)dialog.close();
@@ -936,9 +969,11 @@ picker=createTenantSchoolPicker({
     if(!currentScope?.roles.some(role=>["school_admin","registrar"].includes(role))){
       workspace.hidden=true;get("sr-workspace-nav").hidden=true;get("sr-requests-workspace").hidden=true;status.textContent="School Administrator or Registrar access is required for Student Records.";return;
     }
-    get("sr-workspace-nav").hidden=false;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students");status.textContent="Select a student.";
+    get("sr-workspace-nav").hidden=false;get("sr-mode-alumni").hidden=currentScope.platformOverride===true;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students");status.textContent="Select a student.";
     const personId=requestedPersonId,queue=requestedQueueStatus;requestedPersonId="";requestedQueueStatus="";
-    if(queue&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)){get("sr-queue-filter").value=queue;showRecordsMode("requests");}else void searchStudents();
+    const alumni=requestedAlumni;requestedAlumni=false;
+    if(alumni&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)&&!currentScope.platformOverride)showRecordsMode("alumni");
+    else if(queue&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)){get("sr-queue-filter").value=queue;showRecordsMode("requests");}else void searchStudents();
     if(personId&&requestedSchoolId&&requestedSchoolId!==currentScope.schoolId){
       setUrlPerson("");status.textContent="The linked student belongs to a different school. Select the intended school.";
     }else if(personId&&!current)void openStudent(personId);

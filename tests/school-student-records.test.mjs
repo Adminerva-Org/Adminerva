@@ -370,3 +370,16 @@ test("inter-school handoff transaction preserves school boundaries, single use, 
  const {registrarTransferHandoff}=require("../functions/school-transfer-handoff.js");
  await transferTransactionChecks({registrarTransferHandoff,assert});
 });
+
+test("alumni graduation view derives only reviewed official decisions and distinguishes continuing enrollment",()=>{
+ const {alumniGraduationReview}=require("../functions/school-student-records.js");
+ const schoolId="school",registrationId="r",row={schoolId,personId:"p",status:"ended",endReasonType:"progression",progressionType:"graduation",graduated:true,yearId:"y",programId:"pr",termId:"t",sectionId:"s"};
+ const person={schoolId,kind:"student",status:"archived",authUid:"u"};
+ const event={schoolId,personId:"p",registrationId,action:"student_registration_progressed",progressionType:"graduation",fromYearId:"y",fromProgramId:"pr",fromTermId:"t",fromSectionId:"s"};
+ const input={schoolId,registrationId,row,person,registrations:[row],audits:[event]};
+ assert.equal(alumniGraduationReview(input).currentEnrollment,"no_active_registration");
+ assert.equal(alumniGraduationReview({...input,registrations:[row,{...row,status:"active"}]}).currentEnrollment,"active_registration");
+ for(const change of [{row:{...row,status:"active"}},{row:{...row,progressionType:"promotion"}},{row:{...row,progressedToRegistrationId:"next"}},{person:{...person,schoolId:"other"}},{audits:[]},{audits:[event,event]},{audits:[{...event,fromSectionId:"wrong"}]},{registrations:[{...row,schoolId:"other"}]}])assert.equal(alumniGraduationReview({...input,...change}).state,"review");
+ assert.equal(alumniGraduationReview({...input,person:{...person,testAccount:true}}).state,"excluded");
+ assert.equal(alumniGraduationReview({...input,testDesignation:{kind:"student",status:"retired"}}).state,"excluded");
+});

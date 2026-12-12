@@ -155,6 +155,25 @@ function transferRequestReview(rows,{schoolId,personId,registrationId}){
   }
   return {state:"available"};
 }
+// Graduation history is not itself proof of permanent departure or a grant
+// of alumni authority. Derive the view from official registration and audit.
+function alumniGraduationReview({schoolId,registrationId,row,person,registrations,audits,testDesignation}){
+  if(row?.schoolId!==schoolId||row.status!=="ended"||row.endReasonType!=="progression"||
+    row.progressionType!=="graduation"||row.graduated!==true||row.progressedToRegistrationId)
+    return {state:"review"};
+  if(!person||person.schoolId!==schoolId||person.kind!=="student"||!["active","archived"].includes(person.status))
+    return {state:"review"};
+  if(person.testAccount===true||person.source==="platform_test_student"||testDesignation?.kind==="student")return {state:"excluded"};
+  if(!Array.isArray(registrations)||!Array.isArray(audits)||registrations.some(r=>r.schoolId!==schoolId||r.personId!==row.personId))
+    return {state:"review"};
+  const matching=audits.filter(a=>a.action==="student_registration_progressed"&&a.registrationId===registrationId);
+  const a=matching[0];
+  if(matching.length!==1||a.schoolId!==schoolId||a.personId!==row.personId||a.progressionType!=="graduation"||
+    a.targetRegistrationId||a.fromYearId!==row.yearId||a.fromProgramId!==row.programId||
+    a.fromTermId!==row.termId||a.fromSectionId!==row.sectionId)return {state:"review"};
+  return {state:"recorded",currentEnrollment:registrations.some(r=>r.status==="active")?"active_registration":"no_active_registration",
+    accountLinked:Boolean(person.authUid)};
+}
 function createSchoolStudentRecordsService({db}){
   return async request=>{
     const input=request.data||{};
@@ -193,6 +212,42 @@ function createSchoolStudentRecordsService({db}){
     if(TRANSFER_HANDOFF_ACTIONS.has(input.action))return registrarTransferHandoff({db,ctx,input});
     if(CREDENTIAL_ACTIONS.has(input.action))return registrarCredentialAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});
     if(EXTERNAL_ACADEMIC_ACTIONS.has(input.action))return externalAcademicAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});
+    if(input.action==="list_alumni_graduations"){
+      await requireRegistrarMembership(ref=>ref.get());
+      const pageSize=30,cursor=input.cursor?id(input.cursor,"Graduation cursor"):null;
+      let query=db.collection(root+"student_registrations").where("graduated","==",true).orderBy(FieldPath.documentId()).limit(pageSize+1);
+      if(cursor)query=query.startAfter(cursor);
+      const snap=await query.get(),page=snap.docs.slice(0,pageSize),items=[];
+      let reviewCount=0,excludedCount=0;
+      const valid=value=>typeof value==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
+      const reviewed=await Promise.all(page.map(async doc=>{
+        const row=doc.data();
+        if(row.schoolId!==ctx.schoolId||!valid(row.personId)||!valid(row.yearId)||!valid(row.programId)||!valid(row.termId)||!valid(row.sectionId))return {state:"review"};
+        const [person,registrations,audits]=await Promise.all([
+          db.doc(root+"people/"+row.personId).get(),
+          db.collection(root+"student_registrations").where("personId","==",row.personId).limit(101).get(),
+          db.collection(root+"directory_audit").where("registrationId","==",doc.id).limit(101).get()
+        ]);
+        if(registrations.size===101||audits.size===101||!person.exists)return {state:"review"};
+        const p=person.data();
+        let designation=null;
+        if(p.authUid){
+          if(!valid(p.authUid))return {state:"review"};
+          const d=await db.doc("platform_test_accounts/"+p.authUid).get();designation=d.exists?d.data():null;
+        }
+        const result=alumniGraduationReview({schoolId:ctx.schoolId,registrationId:doc.id,row,person:p,registrations:registrations.docs.map(d=>d.data()),audits:audits.docs.map(d=>d.data()),testDesignation:designation});
+        if(result.state!=="recorded")return result;
+        const [year,program,section]=await Promise.all([
+          db.doc(root+"academic_years/"+row.yearId).get(),db.doc(root+"academic_programs/"+row.programId).get(),db.doc(root+"sections/"+row.sectionId).get()
+        ]);
+        const label=(d,fallback)=>d.exists&&d.data().schoolId===ctx.schoolId?String(d.data().name||d.data().displayName||fallback):fallback;
+        return {...result,item:{registrationId:doc.id,personId:row.personId,displayName:p.displayName||"Student",studentNumber:p.studentNumber||"",
+          yearName:label(year,row.yearId),programName:label(program,row.programId),sectionName:label(section,row.sectionId),gradeLevel:row.gradeLevel||"",
+          graduatedAt:millis(row.progressedAt||row.endedAt),currentEnrollment:result.currentEnrollment,accountLinked:result.accountLinked}};
+      }));
+      for(const result of reviewed){if(result.state==="recorded")items.push(result.item);else if(result.state==="excluded")excludedCount++;else reviewCount++;}
+      return {schoolId:ctx.schoolId,items,nextCursor:snap.size>pageSize?page.at(-1).id:null,reviewCount,excludedCount};
+    }
     if(input.action==="student_record_readiness"){
       await requireRegistrarMembership(ref=>ref.get());
       const personId=id(input.personId,"Person ID"),a=await student(personId),person=a.data;
@@ -776,5 +831,5 @@ function createSchoolStudentRecordsService({db}){
   };
 }
 module.exports={
-  createSchoolStudentRecordsService,REQUEST_TYPES,REQUEST_TRANSITIONS,requestTypeLabel,transferRequestReview,normalizeLrn,normalizeRegistrarProfile,studentReadinessIssues,normalizeLegalNameReview,legalNameReviewCurrent,legalNameIdentityBasis
+  createSchoolStudentRecordsService,REQUEST_TYPES,REQUEST_TRANSITIONS,requestTypeLabel,transferRequestReview,alumniGraduationReview,normalizeLrn,normalizeRegistrarProfile,studentReadinessIssues,normalizeLegalNameReview,legalNameReviewCurrent,legalNameIdentityBasis
 };
