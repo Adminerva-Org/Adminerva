@@ -7,22 +7,9 @@ const {verifiedUid,checkedSchoolId,activeRoles,TenantAccessError}=require("./ten
 const {accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const CHANNEL_ID=/^[a-f0-9]{32}$|^[a-f0-9]{64}$/;
-const modes=Object.freeze(["information_tv","operational_tv","interactive_kiosk"]);
-const definitions=Object.freeze({
- classroom:["operational_tv"],finance:modes,registrar:modes,clinic:modes,guidance:modes,canteen:modes,
- library:modes,school_store:modes,faculty:["information_tv","operational_tv"],
- lobby:["information_tv","interactive_kiosk"],school_admin:["information_tv","operational_tv"],custom:["information_tv"]
-});
-const names=Object.freeze({classroom:"Classroom",finance:"Finance",registrar:"Registrar",clinic:"Clinic",
- guidance:"Guidance",canteen:"Canteen",library:"Library",school_store:"School Store",faculty:"Faculty Room",
- lobby:"School Lobby",school_admin:"School Administration",custom:"Custom"});
+const {validMode,channelCatalog,departmentalScope}=require("./school-display-channel-types.js");
 const key=(yearId,sectionId)=>createHash("sha256").update(JSON.stringify([yearId,sectionId])).digest("hex");
 const positive=value=>Number.isSafeInteger(value)&&value>0;
-const validMode=(type,mode)=>typeof type==="string"&&Object.hasOwn(definitions,type)&&definitions[type].includes(mode);
-function channelCatalog(){
- return Object.keys(definitions).map(type=>({channelType:type,label:names[type],modes:[...definitions[type]],
-  available:type==="classroom",draftOnly:type!=="classroom"}));
-}
 
 // A pure classifier for server-loaded private index records. It does NOT
 // authorize a channel or a device. Handler dispatch must independently check
@@ -46,8 +33,9 @@ function resolveAccessCodeTarget(row,code){
  }
  // Future non-classroom codes may only use the dedicated stable channel ID;
  // classroom-shaped fields never imply or grant access.
- if(untyped||channelId.length!==32||row.yearId!==undefined||row.sectionId!==undefined)return null;
- return {schoolId:row.schoolId,channelId,channelType,displayMode,pinEpoch:row.pinEpoch,codeFormat:format};
+ const department=departmentalScope(row);
+ if(untyped||!department||format!==FORMATS.alphanumeric)return null;
+ return {...department,pinEpoch:row.pinEpoch,codeFormat:format};
 }
 
 const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft"]);
