@@ -361,6 +361,9 @@ function createSchoolStudentRecordsService({db}){
 
       const registrations=registrationSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId)
         .map(doc=>({registrationId:doc.id,...doc.data()}));
+      const incomingIds=[...new Set(registrations.filter(row=>row.status==="active"&&typeof row.applicationId==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(row.applicationId)).map(row=>row.applicationId))];
+      const incomingApps=await Promise.all(incomingIds.map(applicationId=>db.doc(root+"enrollment_applications/"+applicationId).get()));
+      const incomingById=new Map(incomingApps.filter(doc=>doc.exists&&doc.data().schoolId===ctx.schoolId&&doc.data().personId===personId&&doc.data().applicationType==="transferee"&&doc.data().status==="enrolled").map(doc=>[doc.id,doc.data().registrationId]));
       const relationships=relationshipSnap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId);
       const contactIds=[...new Set(relationships.map(doc=>doc.data().guardianContactId).filter(Boolean))];
       const contacts=await Promise.all(contactIds.map(contactId=>
@@ -453,7 +456,7 @@ function createSchoolStudentRecordsService({db}){
           termName:labels["terms/"+row.termId]||row.termId,
           sectionName:labels["sections/"+row.sectionId]||row.sectionId,
           progressionType:row.progressionType||null,endReasonType:row.endReasonType||null,
-          applicationId:row.applicationId||null,transferHandoffVerified:Boolean(row.transferHandoffId),
+          incomingTransferEligible:incomingById.get(row.applicationId)===row.registrationId,transferHandoffVerified:Boolean(row.transferHandoffId),
           previousRegistrationId:row.previousRegistrationId||null,
           progressedToRegistrationId:row.progressedToRegistrationId||null,
           revision:Number(row.revision)||1,createdAt:millis(row.createdAt),endedAt:millis(row.endedAt)

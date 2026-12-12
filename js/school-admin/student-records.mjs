@@ -162,7 +162,7 @@ function renderRegistrations(data){
     if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Request transfer certificate / view status",{tone:"secondary",onClick:()=>void reviewTransferCertificate(record)}));
     if(picker.scope.current.enrollmentMode==="canonical"&&!picker.scope.current.platformOverride){
       if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Receiving-school handoff",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"outgoing")}));
-      if(record.status==="active"&&record.applicationId&&!record.transferHandoffVerified)row.append(button("Verify incoming transfer",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"incoming")}));
+      if(record.status==="active"&&record.incomingTransferEligible&&!record.transferHandoffVerified)row.append(button("Verify incoming transfer",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"incoming")}));
       if(record.transferHandoffVerified)row.append(textNode("span","Institutional transfer handoff recorded","sr-muted"));
     }
     host.append(row);
@@ -710,10 +710,12 @@ get("sr-guardian-lifecycle-form").addEventListener("submit",event=>{
 
 function closeTransferHandoff(force=false){
   if(saving&&!force)return;
+  const refreshPerson=!force&&transferHandoff?.mode==="incoming"&&transferHandoff?.linked===true?transferHandoff.personId:null;
   ++transferRun;transferHandoff=null;
   get("sr-transfer-code-result").value="";
   get("sr-transfer-form").reset();
   get("sr-transfer-dialog").close();
+  if(refreshPerson&&current?.person.personId===refreshPerson)void openStudent(refreshPerson,{force:true});
 }
 function renderTransferHandoff(){
   const state=transferHandoff;if(!state)return;
@@ -768,7 +770,7 @@ async function saveTransferHandoff(revoke=false){
       if(result.code){get("sr-transfer-code-result").value=result.code;get("sr-transfer-result").hidden=false;}
       get("sr-transfer-status").textContent=revoke?"Reference revoked.":"Reference issued. Share it only through the school's authorized secure channel. It cannot be retrieved later.";
     }else{
-      form.elements.code.value="";state.completed=true;get("sr-transfer-status").textContent="Institutional handoff recorded. School registration and account access remain unchanged.";
+      form.elements.code.value="";state.completed=true;state.linked=true;get("sr-transfer-status").textContent="Institutional handoff recorded. School registration and account access remain unchanged.";
     }
   }catch(error){
     get("sr-transfer-status").textContent=(error?.message||"Handoff could not be confirmed.")+" Reopen the record before retrying.";

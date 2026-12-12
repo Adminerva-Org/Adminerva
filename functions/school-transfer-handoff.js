@@ -109,7 +109,7 @@ async function registrarTransferHandoff({db,ctx,input,clock=Date.now,random=()=>
    const [person,reg,stored]=await Promise.all([read(personRef),read(regRef),read(ref)]);
    checkPerson(person,schoolId,personId);await rejectTest(read,person);
    const target=reg.data(),row=stored.data(),now=clock();
-   if(!own(reg,schoolId)||target.personId!==personId||target.status!=="active"||(Number(target.revision)||1)!==expected||target.transferHandoffId||!target.applicationId)
+   if(person.data().status!=="active"||!own(reg,schoolId)||target.personId!==personId||target.status!=="active"||(Number(target.revision)||1)!==expected||target.transferHandoffId||!target.applicationId)
      deny("failed-precondition","Choose the current official receiving registration and refresh its revision.");
    if(!stored.exists||row.destinationSchoolId!==schoolId||row.sourceSchoolId===schoolId||!tokenMatches(row,secret,now))
      deny("permission-denied","The transfer reference is unavailable, expired, already used, or not addressed to this school.");

@@ -298,3 +298,75 @@ test("transfer handoff matches exact recorded student identity without granting 
  assert.equal(tokenMatches({...row,state:"revoked"},secret,100),false);
  assert.notEqual(recordId("source","reg"),recordId("other","reg"));
 });
+
+
+async function transferTransactionChecks({registrarTransferHandoff,assert}){
+ const source="source-school",target="target-school",other="other-school",sourceRoot="schools/"+source+"/",targetRoot="schools/"+target+"/",otherRoot="schools/"+other+"/";
+ const school={state:"active",compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const identity={kind:"student",status:"active",displayName:"Example Student",birthDate:"2010-04-01",accountResponsibility:"student",activationEmailHash:"a".repeat(64),revision:1};
+ const makeMember=schoolId=>({schoolId,status:"active",roles:["registrar"]});
+ function fixture(){
+   const rows=new Map(Object.entries({
+     ["platform_schools/"+source]:school,["platform_schools/"+target]:school,["platform_schools/"+other]:school,
+     [sourceRoot+"memberships/admin"]:makeMember(source),[targetRoot+"memberships/admin"]:makeMember(target),[otherRoot+"memberships/admin"]:makeMember(other),
+     [sourceRoot+"people/p1"]:{...identity,schoolId:source},[targetRoot+"people/p2"]:{...identity,schoolId:target},[otherRoot+"people/p2"]:{...identity,schoolId:other},
+     [sourceRoot+"student_registrations/r1"]:{schoolId:source,personId:"p1",status:"ended",endReasonType:"transfer_out",revision:2},
+     [targetRoot+"student_registrations/r2"]:{schoolId:target,personId:"p2",status:"active",applicationId:"a2",revision:1},
+     [otherRoot+"student_registrations/r2"]:{schoolId:other,personId:"p2",status:"active",applicationId:"a2",revision:1},
+     [targetRoot+"enrollment_applications/a2"]:{schoolId:target,personId:"p2",registrationId:"r2",status:"enrolled",applicationType:"transferee"},
+     [otherRoot+"enrollment_applications/a2"]:{schoolId:other,personId:"p2",registrationId:"r2",status:"enrolled",applicationType:"transferee"}
+   }));
+   let serial=0,writes=0,now=1000,sequence=0;
+   const ref=path=>({path,id:path.split("/").at(-1)});
+   const snap=r=>({id:r.id,ref:r,exists:rows.has(r.path),data:()=>rows.get(r.path)});
+   const db={doc:ref,collection:path=>({doc:()=>ref(path+"/audit"+(++serial))}),runTransaction:async fn=>{
+     const staged=[];let writeStarted=false;
+     const tx={get:async r=>{if(writeStarted)throw Error("read after write");return snap(r);},
+       set(r,v){writeStarted=true;staged.push([r.path,v]);},
+       create(r,v){writeStarted=true;if(rows.has(r.path))throw Error("duplicate");staged.push([r.path,v]);},
+       update(r,v){writeStarted=true;if(!rows.has(r.path))throw Error("missing");staged.push([r.path,{...rows.get(r.path),...v}]);}};
+     const result=await fn(tx);for(const [k,v] of staged){rows.set(k,v);writes++;}return result;
+   }};
+   const call=(schoolId,input,extra={})=>registrarTransferHandoff({db,ctx:{schoolId,uid:"admin",roles:["registrar"],...extra},input,clock:()=>now,random:()=>String(++sequence).padStart(64,"0")});
+   const issue=(extra={})=>call(source,{action:"issue_transfer_handoff",personId:"p1",registrationId:"r1",expectedRevision:0,destinationSchoolId:target,consentReference:"authorization 123",reason:"Reviewed institutional transfer",...extra});
+   const link=(code,schoolId=target,extra={})=>call(schoolId,{action:"link_transfer_handoff",personId:"p2",registrationId:"r2",expectedRegistrationRevision:1,reason:"Reviewed receiving transfer",code,...extra});
+   return {rows,call,issue,link,setNow:v=>now=v,writes:()=>writes};
+ }
+ const fx=fixture(),issued=await fx.issue();
+ assert.equal(issued.state,"issued");assert.equal(issued.code.length,105);
+ const stored=[...fx.rows].find(([k])=>k.startsWith("system_private/"))[1];
+ assert.equal(JSON.stringify(stored).includes(issued.code.split(".")[1]),false);
+ const read=await fx.call(source,{action:"get_transfer_handoff",personId:"p1",registrationId:"r1"});
+ assert.equal(read.code,undefined);assert.equal(read.state,"issued");
+ const before=fx.writes();
+ await assert.rejects(fx.link(issued.code,other),e=>e.code==="permission-denied");assert.equal(fx.writes(),before);
+ const linked=await fx.link(issued.code);
+ assert.equal(linked.state,"linked");assert.equal(fx.rows.get(targetRoot+"student_registrations/r2").revision,2);
+ assert.equal(fx.rows.get(sourceRoot+"student_registrations/r1").status,"ended");
+ assert.equal(fx.rows.get(targetRoot+"people/p2").authUid,undefined);
+ assert.equal([...fx.rows].filter(([k])=>k.startsWith("system_private/"))[0][1].secretHash,null);
+ const linkedWrites=fx.writes();await assert.rejects(fx.link(issued.code,target,{expectedRegistrationRevision:2}));assert.equal(fx.writes(),linkedWrites);
+ const rotated=fixture(),first=await rotated.issue(),second=await rotated.issue({expectedRevision:1});
+ await assert.rejects(rotated.link(first.code),e=>e.code==="permission-denied");
+ await rotated.call(source,{action:"revoke_transfer_handoff",personId:"p1",registrationId:"r1",expectedRevision:2,reason:"Withdraw institutional request"});
+ await assert.rejects(rotated.link(second.code),e=>e.code==="permission-denied");
+ for(const [label,change,code] of [
+   ["expired",x=>x.setNow(8*24*60*60*1000),"permission-denied"],
+   ["source restored",x=>x.rows.set(sourceRoot+"student_registrations/r1",{schoolId:source,personId:"p1",status:"active",revision:3}),"failed-precondition"],
+   ["source changed",x=>x.rows.set(sourceRoot+"people/p1",{...identity,schoolId:source,revision:2}),"failed-precondition"],
+   ["wrong identity",x=>x.rows.set(targetRoot+"people/p2",{...identity,schoolId:target,birthDate:"2010-04-02"}),"failed-precondition"],
+   ["not transferee",x=>x.rows.set(targetRoot+"enrollment_applications/a2",{schoolId:target,personId:"p2",registrationId:"r2",status:"enrolled",applicationType:"new"}),"failed-precondition"],
+   ["suspended registrar",x=>x.rows.set(targetRoot+"memberships/admin",{schoolId:target,status:"suspended",roles:["registrar"]}),"permission-denied"],
+   ["archived target",x=>x.rows.set(targetRoot+"people/p2",{...identity,schoolId:target,status:"archived"}),"failed-precondition"],
+   ["test target",x=>x.rows.set(targetRoot+"people/p2",{...identity,schoolId:target,testAccount:true}),"failed-precondition"]
+ ]){
+   const x=fixture(),receipt=await x.issue();change(x);const count=x.writes();
+   await assert.rejects(x.link(receipt.code),e=>e.code===code,label);assert.equal(x.writes(),count,label);
+ }
+ const noOverride=fixture();await assert.rejects(noOverride.call(source,{action:"get_transfer_handoff",personId:"p1",registrationId:"r1"},{platformOverride:true}),e=>e.code==="permission-denied");
+}
+
+test("inter-school handoff transaction preserves school boundaries, single use, and source history",async()=>{
+ const {registrarTransferHandoff}=require("../functions/school-transfer-handoff.js");
+ await transferTransactionChecks({registrarTransferHandoff,assert});
+});
