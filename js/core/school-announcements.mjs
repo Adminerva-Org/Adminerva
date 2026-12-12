@@ -6,13 +6,20 @@ const el=id=>document.getElementById("sa-"+id);
 const platform=location.pathname.endsWith("/platform-announcements.html");
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),platform?"platformAnnouncements":"schoolAnnouncements");
 const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
-const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teacher access (earlier notices)",faculty:"Faculty",non_teaching:"Non-Teaching Personnel",middle_management:"Middle Management",registrar:"Registrar personnel",school_admin:"School administrators"};
+const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teacher access (earlier notices)",faculty:"Faculty",non_teaching:"Non-Teaching Personnel",middle_management:"Middle Management",registrar:"Registrar personnel",school_admin:"School administrators",public_display:"Public Displays (TV)"};
 const requestedNotice=new URLSearchParams(location.search).get("notice");
 let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
 function say(message){status.textContent=message;}
 function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
 function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
-function clearForm(){form.reset();form.hidden=true;editing=null;dirty=false;createId=null;}
+function syncPublicDisplay(){
+  if(platform)return;
+  const display=selectedAudiences().includes("public_display");
+  form.elements.title.maxLength=display?100:160;form.elements.body.maxLength=display?300:6000;
+  form.elements.expiresAt.required=display;
+  for(const name of ["pinned","notify","tickerUntil"]){const field=form.elements[name];field.disabled=display;if(display){if(field.type==="checkbox")field.checked=false;else field.value="";}}
+}
+function clearForm(){form.reset();syncPublicDisplay();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
 function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
 function controls(){
@@ -50,7 +57,7 @@ function render(){
       const actions=document.createElement("div");actions.className="sa-actions";
       if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
       if(["scheduled","blocked"].includes(row.status))actions.append(button("Return to draft",()=>{if(!busy&&guardDiscard())void mutate("return_to_draft",{announcementId:row.announcementId,expectedRevision:row.revision},"Returned to draft. Review and publish when ready.");}));
-      if(row.status==="published"&&(row.expiresAt==null||row.expiresAt>now))actions.append(button(row.pinned?"Unpin":"Pin",()=>{if(!busy&&guardDiscard())void mutate("set_pin",{announcementId:row.announcementId,expectedRevision:row.revision,pinned:!row.pinned},row.pinned?"Announcement unpinned.":"Announcement pinned.");}));
+      if(row.status==="published"&&!row.audiences?.includes("public_display")&&(row.expiresAt==null||row.expiresAt>now))actions.append(button(row.pinned?"Unpin":"Pin",()=>{if(!busy&&guardDiscard())void mutate("set_pin",{announcementId:row.announcementId,expectedRevision:row.revision,pinned:!row.pinned},row.pinned?"Announcement unpinned.":"Announcement pinned.");}));
       actions.append(button(row.status==="draft"?"Archive draft":"Archive",()=>void archive(row)));card.append(actions);
     }
     list.append(card);
@@ -95,7 +102,7 @@ function openForm(row=null){
   form.elements.priority.value=row?.priority||"normal";form.elements.pinned.checked=row?.pinned===true;form.elements.notify.checked=row?.notify===true;
   form.elements.scheduledAt.value=localDate(row?.scheduledAt);
   form.elements.expiresAt.value=localDate(row?.expiresAt);
-  form.elements.tickerUntil.value=localDate(row?.tickerUntil);
+  form.elements.tickerUntil.value=localDate(row?.tickerUntil);syncPublicDisplay();
   el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
 }
 async function mutate(action,payload,success){
@@ -117,14 +124,18 @@ async function archive(row){
 }
 form.addEventListener("input",event=>{
   dirty=true;
-  if(event.target.name!=="audiences"||!event.target.checked)return;
-  if(event.target.value==="all")setAudiences(["all"]);
-  else form.querySelector('input[name="audiences"][value="all"]').checked=false;
+  if(event.target.name!=="audiences")return;
+  if(event.target.checked){
+    if(["all","public_display"].includes(event.target.value))setAudiences([event.target.value]);
+    else for(const value of ["all","public_display"]){const input=form.querySelector('input[name="audiences"][value="'+value+'"]');if(input)input.checked=false;}
+  }
+  syncPublicDisplay();
 });
 form.addEventListener("submit",event=>{
   event.preventDefault();if(busy||!form.reportValidity())return;
   const publish=event.submitter?.value==="publish";
   const audiences=selectedAudiences();if(!audiences.length){say("Select at least one audience.");form.querySelector('input[name="audiences"]')?.focus();return;}
+  if(publish&&audiences.includes("public_display")&&!window.confirm("Publish this notice to public-facing school displays? Visitors may see it. Confirm that it contains no confidential or personal information."))return;
   const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audiences,priority:form.elements.priority.value,pinned:form.elements.pinned.checked,notify:form.elements.notify.checked};
   for(const key of ["expiresAt","tickerUntil","scheduledAt"])payload[key]=form.elements[key].value?new Date(form.elements[key].value).getTime():null;
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
