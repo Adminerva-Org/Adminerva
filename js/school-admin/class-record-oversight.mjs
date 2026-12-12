@@ -3,7 +3,9 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
+import {createGradeApprovalPanel,pickerApprovalScope} from "./grade-approval-panel.mjs?v=20261213-3";
 const el=id=>document.getElementById(id);
+const approvalPanel=createGradeApprovalPanel(el("cro-grade-approval"),{allowPolicy:true});
 const api=observedAcademicCallable("schoolClassRecordAdmin",httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassRecordAdmin"));
 const list=el("cro-list"),status=el("cro-status"),search=el("cro-search"),filter=el("cro-filter");
 const auditDialog=el("cro-audit-dialog"),auditList=el("cro-audit-list");
@@ -555,6 +557,8 @@ picker=createTenantSchoolPicker({
   host:el("cro-school-switcher"),
   status,
   onBeforeChange:async()=>{
+    if(approvalPanel.isBusy())throw Error("Finish the grade approval operation before switching schools.");
+    approvalPanel.clear();
     ++overviewRequest;++auditRequest;
     setBusy(true);
     records=null;deepLinkHandled=false;search.value="";filter.value="all";renderRecords();auditList.replaceChildren();
@@ -569,6 +573,7 @@ picker=createTenantSchoolPicker({
       status.textContent="School administrator access is required for Class Record oversight.";
       return;
     }
+    approvalPanel.setScope(pickerApprovalScope(scope));
     void load();
   }
 });

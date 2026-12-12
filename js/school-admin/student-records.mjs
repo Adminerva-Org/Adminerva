@@ -3,7 +3,9 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 
+import {createGradeApprovalPanel,pickerApprovalScope} from "./grade-approval-panel.mjs?v=20261213-3";
 const get=id=>document.getElementById(id);
+const approvalPanel=createGradeApprovalPanel(get("sr-grade-approval"));
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentRecords");
 const status=get("sr-status"),workspace=get("sr-workspace"),fileHost=get("sr-file");
 const requestedSchoolId=(()=>{try{return new URL(location.href).searchParams.get("schoolId")||"";}catch{return "";}})();
@@ -836,9 +838,10 @@ get("sr-search").addEventListener("keydown",event=>{if(event.key==="Enter"){even
 picker=createTenantSchoolPicker({
   host:get("sr-school-picker"),status,
   onBeforeChange:async()=>{
-    if(saving)throw new Error("Finish the current Student Records change before switching schools.");
+    if(saving||approvalPanel.isBusy())throw new Error("Finish the current Student Records or grade approval change before switching schools.");
     if(profileDirty&&!confirm("Discard unsaved profile changes?"))throw new Error("Finish the profile edit before switching schools.");
     if(externalDirty&&!confirm("Discard unsaved source record changes?"))throw new Error("Finish the source record edit before switching schools.");
+    approvalPanel.clear();
     clearExternal();
     clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
@@ -852,6 +855,7 @@ picker=createTenantSchoolPicker({
     if(!currentScope?.roles.some(role=>["school_admin","registrar"].includes(role))){
       workspace.hidden=true;get("sr-workspace-nav").hidden=true;get("sr-requests-workspace").hidden=true;status.textContent="School Administrator or Registrar access is required for Student Records.";return;
     }
+    approvalPanel.setScope(pickerApprovalScope(scope));
     get("sr-workspace-nav").hidden=false;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students");status.textContent="Select a student.";
     const personId=requestedPersonId,queue=requestedQueueStatus;requestedPersonId="";requestedQueueStatus="";
     if(queue&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)){get("sr-queue-filter").value=queue;showRecordsMode("requests");}else void searchStudents();

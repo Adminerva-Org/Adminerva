@@ -666,3 +666,142 @@ test("private original grade presence suppresses the fallback without disclosing
  assert.equal(diagnosticRows[0].status,"private_draft");
  assert.equal(diagnosticRows[0].awarded,undefined);
 });
+
+
+test("grade lifecycle audit adds academic scope and release transition without grade payloads or correction claims",()=>{
+ const {gradeLifecycleAuditContext}=require("../functions/school-class-record.js");
+ const value=gradeLifecycleAuditContext({yearId:"year",termId:"q3",programId:"shs",sectionId:"section",subjectId:"ict",studentName:"private",finalGrade:74},{previousReleasedRevision:2,releasedRevision:3});
+ assert.deepEqual(value,{auditSchemaVersion:1,workflow:"class_record_grade_lifecycle",yearId:"year",termId:"q3",programId:"shs",sectionId:"section",subjectId:"ict",actorAuthority:"primary_teacher",previousReleasedRevision:2,releasedRevision:3});
+ const withdrawal=gradeLifecycleAuditContext({yearId:"year",termId:"bad/path"},{previousReleasedRevision:3,releasedRevision:0,actorIsPlatform:true});
+ assert.equal(withdrawal.releasedRevision,0);assert.equal(withdrawal.actorAuthority,"platform_assist");assert.equal(Object.hasOwn(withdrawal,"termId"),false);
+ assert.equal(gradeLifecycleAuditContext({}, {previousReleasedRevision:-1,releasedRevision:NaN}).previousReleasedRevision,null);
+});
+
+
+test("grade submission requires complete matching immutable grade evidence",()=>{
+ const {gradeSubmissionEvidenceMatches}=require("../functions/school-class-record.js");
+ const scope={yearId:"y",termId:"t",subjectId:"sub",sectionId:"s"};
+ const common={...scope,schoolId:"school",offeringId:"class",status:"finalized",sheetRevision:4,sourceDigest:"digest"};
+ const header={...common,revision:2,personIds:["a","b"],studentCount:2},grades=["a","b"].map(personId=>({...common,personId,finalizationRevision:2,finalGrade:90}));
+ const args={schoolId:"school",offeringId:"class",offering:scope,revision:2,sheetRevision:4,sourceDigest:"digest",head:header,header,grades};
+ assert.equal(gradeSubmissionEvidenceMatches(args),true);
+ for(const change of [{grades:grades.slice(0,1)},{grades:[grades[1],grades[0]]},{head:{...header,revision:3}},{header:{...header,personIds:["a","a"]}},{grades:[{...grades[0],finalGrade:null},grades[1]]},{grades:[{...grades[0],schoolId:"other"},grades[1]]},{grades:[{...grades[0],sourceDigest:"wrong"},grades[1]]}])assert.equal(gradeSubmissionEvidenceMatches({...args,...change}),false);
+});
+
+const {gradeApprovalStages,nextGradeApproval,validApprovalPolicy}=require("../functions/school-class-record.js");
+test("configured approval stages are explicit and preserve independent reviewers",()=>{
+  assert.deepEqual(gradeApprovalStages(false),["sac","principal","registrar"]);
+  assert.deepEqual(gradeApprovalStages(true),["sac","shs_coordinator","principal","registrar"]);
+  assert.throws(()=>gradeApprovalStages("true"));
+  const base={teacherPersonId:"teacher",state:"submitted_for_review",revision:1,approval:{requiresShsCoordinator:true,stageIndex:0,reviewers:[]}};
+  assert.throws(()=>nextGradeApproval(base,"teacher","approve",""));
+  let row={...base,...nextGradeApproval(base,"sac","approve","")};
+  assert.equal(row.approval.stageIndex,1);
+  assert.throws(()=>nextGradeApproval(row,"sac","approve",""));
+  assert.throws(()=>nextGradeApproval(row,"coordinator","return","short"));
+  const returned=nextGradeApproval(row,"coordinator","return","Correct the evidence.");
+  assert.equal(returned.state,"returned_for_correction");
+  assert.throws(()=>nextGradeApproval({...row,...returned},"principal","approve",""));
+  for(const actor of ["coordinator","principal","registrar"])row={...row,...nextGradeApproval(row,actor,"approve","")};
+  assert.equal(row.state,"approval_chain_complete");
+  assert.equal(row.revision,5);
+  assert.throws(()=>nextGradeApproval(row,"other","approve",""));
+});
+test("approval policies cannot cross school, program or academic period",()=>{
+  const policy={schoolId:"a",programId:"p",termId:"t",revision:1,requiresShsCoordinator:false,opensAt:1,dueAt:2};
+  assert.equal(validApprovalPolicy(policy,"a","p","t"),true);
+  for(const scope of [["b","p","t"],["a","q","t"],["a","p","u"]])assert.equal(validApprovalPolicy(policy,...scope),false);
+  assert.equal(validApprovalPolicy({...policy,requiresShsCoordinator:"false"},"a","p","t"),false);
+  assert.equal(validApprovalPolicy({...policy,dueAt:1},"a","p","t"),false);
+});
+
+const {queueStage,gradeApprovalProjection}=require("../functions/school-class-record.js");
+test("grade queue stage is fail-closed and excludes submitting and previous reviewers",()=>{
+  const row={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject",teacherPersonId:"teacher",finalizationRevision:2,revision:2,state:"submitted_for_review",approval:{requiresShsCoordinator:true,stageIndex:1,reviewers:["sac"],dueAt:123,late:true}};
+  assert.equal(queueStage(row,"school","coordinator"),"shs_coordinator");
+  assert.equal(queueStage(row,"other","coordinator"),null);
+  assert.equal(queueStage(row,"school","teacher"),null);
+  assert.equal(queueStage(row,"school","sac"),null);
+  assert.equal(queueStage({...row,approval:{...row.approval,stageIndex:2}},"school","principal"),null);
+  assert.equal(queueStage({...row,state:"returned_for_correction"},"school","coordinator"),null);
+  const projection=gradeApprovalProjection(row);
+  assert.equal(projection.currentStage,"shs_coordinator");
+  assert.equal(projection.completedStages,1);
+  assert.equal(projection.late,true);
+  assert.equal("reviewers" in projection,false);
+  assert.equal(gradeApprovalProjection({...row,approval:null}).currentStage,null);
+});
+
+const {officialApprovalHistoryMatches}=require("../functions/school-class-record.js");
+test("official recording readiness requires exact independent approval history",()=>{
+  const scope={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject",finalizationRevision:2,sourceDigest:"digest"};
+  const row={...scope,teacherPersonId:"teacher",revision:4,state:"approval_chain_complete",approval:{requiresShsCoordinator:false,policyRevision:1,stageIndex:3,reviewers:["sac","principal","registrar"]}};
+  const stages=["sac","principal","registrar"],decisions=stages.map((stage,i)=>({...scope,submissionId:"submission",policyRevision:1,revision:i+2,stage,decision:"approve",actorAuthority:stage,actorPersonId:stage,previousState:"submitted_for_review",state:i===2?"approval_chain_complete":"submitted_for_review"}));
+  assert.equal(officialApprovalHistoryMatches(row,decisions,"school","submission"),true);
+  assert.equal(officialApprovalHistoryMatches(row,decisions.slice(1),"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches(row,[{...decisions[0],sourceDigest:"different"},...decisions.slice(1)],"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches(row,[{...decisions[0],schoolId:"foreign"},...decisions.slice(1)],"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches(row,[{...decisions[0],decision:"return"},...decisions.slice(1)],"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches({...row,approval:{...row.approval,reviewers:["sac","sac","registrar"]}},decisions,"school","submission"),false);
+  assert.equal(queueStage(row,"school","registrar"),"recording");
+  assert.equal(queueStage(row,"school","principal"),null);
+});
+
+async function recordingEvidenceFixture({verify,compute}){
+  const scope={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject"};
+  const offering={...scope,status:"active"},prefix="schools/school/",base={schoolId:"school",status:"active"};
+  const columns=[{columnId:"c",label:"Quiz",category:"Written",kind:"assessment",taskId:"quiz",assessmentSource:"school",maxPoints:10,archived:false}];
+  const settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}]};
+  const roster=[{personId:"student",name:"Student"}],publishedGrades=[{sourceType:"school",taskId:"quiz",personId:"student",awarded:8,total:10,revision:1,publishedAt:100}];
+  const snapshot=compute({columns,settings,roster,manualScores:[],publishedGrades,cellStates:[]});
+  if(!snapshot.ready)throw Error("Fixture finalization is not ready");
+  const records=new Map([
+    ["terms/term",{...base,yearId:"year",programId:"program",periodType:"quarter"}],["sections/section",{...base,programId:"program"}],
+    ["academic_programs/program",base],["subjects/subject",base],["academic_years/year",base],["people/student",{...base,kind:"student",displayName:"Student"}],
+    ["assessments/quiz",{...scope,status:"deployed"}]
+  ]);
+  const grade={...scope,status:"published",...publishedGrades[0]};
+  const queries=new Map([["enrollments",[{id:"enrollment",data:{...scope,status:"active",personId:"student"}}]],["student_grades",[{id:"grade",data:grade}]],["class_record_scores",[]],["class_record_cell_states",[]],
+    ["grading_schemes",[{id:"scheme",data:{...base,name:"Scheme",revision:1,settings,applicability:{}}}]]]);
+  const doc=(id,value)=>({id,exists:value!==undefined,data:()=>value});
+  const db={doc:path=>({path}),collection:path=>({where:()=>({limit:()=>({query:path})}),limit:()=>({query:path})})};
+  let reads=0;
+  const tx={get:async target=>{reads++;if(target.path){const key=target.path.slice(prefix.length);return doc(key,records.get(key));}
+    const rows=queries.get(target.query.slice(prefix.length))||[];return {size:rows.length,docs:rows.map(x=>doc(x.id,x.data))};}};
+  const args={db,tx,schoolId:"school",prefix,offeringId:"class",offering,sheet:{columns},header:{sourceDigest:snapshot.sourceDigest,appliedSchemeId:"scheme",appliedSchemeRevision:1},grades:snapshot.grades};
+  const run=()=>verify(args);
+  let checks=0;
+  const ok=value=>{if(!value)throw Error("Recording evidence check failed");checks++;};
+  const rejects=async fn=>{let rejected=false;try{await fn();}catch{rejected=true;}ok(rejected);};
+  ok(await run()===snapshot.sourceDigest);
+  ok(reads>0);
+  grade.awarded=7;await rejects(run);grade.awarded=8;
+  grade.revision=2;await rejects(run);grade.revision=1;
+  grade.schoolId="foreign";await rejects(run);grade.schoolId="school";
+  queries.get("student_grades").push({id:"duplicate",data:{...grade}});await rejects(run);queries.get("student_grades").pop();
+  records.set("people/student",{...base,kind:"staff"});await rejects(run);records.set("people/student",{...base,kind:"student",displayName:"Student"});
+  queries.get("enrollments")[0].data.status="withdrawn";await rejects(run);queries.get("enrollments")[0].data.status="active";
+  queries.get("grading_schemes")[0].data.revision=2;await rejects(run);queries.get("grading_schemes")[0].data.revision=1;
+  columns[0].assessmentSource="historical";await rejects(run);columns[0].assessmentSource="school";
+  ok(await run()===snapshot.sourceDigest);
+  return checks;
+}
+
+test("canonical recording readiness revalidates live source evidence and rejects drift",async()=>{
+  const {verifyCanonicalOfficialSources:verify,computePeriodSnapshot:compute}=require("../functions/school-class-record.js");
+  assert.equal(await recordingEvidenceFixture({verify,compute}),11);
+});
+
+const {officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches}=require("../functions/school-class-record.js");
+test("official recording activation is deployment and policy gated; recorded head cannot be ordinarily mutated",()=>{
+  const on={ADMINERVA_ENABLE_OFFICIAL_GRADE_RECORDING:"true"},enabled={officialRecordingEnabled:true};
+  assert.equal(officialRecordingEnabled(enabled,enabled,{}),false);
+  assert.equal(officialRecordingEnabled(enabled,{},on),false);
+  assert.equal(officialRecordingEnabled({},enabled,on),false);
+  assert.equal(officialRecordingEnabled(enabled,enabled,on),true);
+  assert.doesNotThrow(()=>assertGradeUnlocked(null));
+  assert.doesNotThrow(()=>assertGradeUnlocked({schoolId:"school",revision:2}));
+  assert.throws(()=>assertGradeUnlocked({officialRecording:null}));
+  assert.throws(()=>assertGradeUnlocked({officialRecording:{}}));
+  assert.equal(officialRecordingMatches({schoolId:"school",offeringId:"class",revision:2,sourceDigest:"digest",officialRecording:{schoolId:"school",offeringId:"class",finalizationRevision:2,sourceDigest:"digest",submissionId:"wrong",policyRevision:1,recordedByPersonId:"registrar"}},"school","class"),false);
+});
