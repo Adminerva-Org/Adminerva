@@ -3,7 +3,7 @@
 const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
-const {codeKey,codeRef}=require("./school-class-tv-access-code.js");
+const {codeKey,codeRef,accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
 const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
 
@@ -63,7 +63,8 @@ function createClassTvPairingService({
   return async (input, trustedSource) => {
     if (typeof trustedSource !== "string" || !SOURCE_KEY.test(trustedSource)) return unavailable();
     const mode = configuredPilot();
-    const codeOnly=typeof input?.code==="string" && /^[0-9]{12}$/.test(input.code) && Object.keys(input).length===1;
+    const format=accessCodeFormat(input?.code);
+    const codeOnly=Boolean(format && Object.keys(input).length===1);
     const legacyScope = requestedTvScope(input, mode);
     if (!codeOnly && (!legacyScope || typeof input.pin !== "string" || !/^[0-9]{10}$/.test(input.pin))) return unavailable();
     if(codeOnly && mode!==CANONICAL_SCOPE_MODE)return unavailable();
@@ -83,6 +84,10 @@ function createClassTvPairingService({
         if(!globalBudget)return unavailable();
         index=(await tx.get(codeRef(db,lookup))).data();
         scope=isClassroomChannel(index)?requestedTvScope(index,mode):null;
+        // Legacy numeric entries have no format/version; new codes require explicit metadata.
+        if(scope && (index.schemaVersion===undefined ? format!==FORMATS.numeric || index.codeFormat!==undefined || index.channelId!==undefined :
+          index.schemaVersion!==2 || index.codeFormat!==format || index.channelId!==canonicalKey(scope.yearId,scope.sectionId) ||
+          index.channelType!=="classroom" || index.displayMode!=="operational_tv"))scope=null;
       }
       function finish(result){
         if(globalBudget)tx.set(globalRef,globalBudget);
@@ -101,7 +106,7 @@ function createClassTvPairingService({
       // Public requests for arbitrary or disabled scopes must not create quota records.
       if (mode === CANONICAL_SCOPE_MODE && !config) return finish(unavailable());
       let device, leases;
-      if (codeOnly ? config?.accessCodeKey===lookup && config.pinEpoch===index?.pinEpoch : pinAccepted({scope, config, secret, pin: input.pin})) {
+      if (codeOnly ? config?.accessCodeKey===lookup && config.pinEpoch===index?.pinEpoch && (config.accessCodeFormat??FORMATS.numeric)===format && (config.channelId===undefined ? format===FORMATS.numeric : config.channelId===scopeId) : pinAccepted({scope, config, secret, pin: input.pin})) {
         const pool = (await tx.get(poolRef)).data();
         leases = activeLeases(pool, scope, scopeId, config.pinEpoch, time);
         if (leases && leases.length < MAX_ACTIVE_DEVICES) device = issueDevice({scope, config, secret, now: time});
