@@ -537,7 +537,7 @@ const initializeNavigation = () => {
   }
   if(previewScope)import("./navigation-command.mjs?v=20261212-command1").then(module=>{if(turn===navigationEpoch)module.updateNavigationFinder(root,ia);}).catch(error=>console.warn("Navigation finder unavailable:",error));
   if(root.dataset.verifiedAccountUid&&root.dataset.verifiedRole&&(ia.activeWorkspaceId==="home"||document.getElementById("action-center"))&&location.pathname.split("/").pop()===homeRoute.split(/[?#]/)[0]){
-    import("./home-action-center.mjs?v=20261212-action1").then(module=>{
+    import("./home-action-center.mjs?v=20261212-action-queues").then(module=>{
       if(turn!==navigationEpoch)return;
       module.updateHomeActionCenter(root,ia,scope=>{
         const input=homeNoticeInput?.(scope);return input?.status==="ready"?{status:"ready",counts:module.summarizeSchoolActionNotices(input.items,{...scope,readKeys:input.readKeys,muted:input.muted})}:input;
