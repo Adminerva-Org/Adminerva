@@ -34,3 +34,57 @@ test("multiple released offerings for the same period and subject remain unresol
  assert.equal(duplicateReleasedSubjects([row,{...row,offeringId:"class2"}]).length,1);
  assert.equal(duplicateReleasedSubjects([row,{...row,termId:"t2"},{...row,state:"missing_released_grade"}]).length,0);
 });
+
+
+test("academic packet reads the released immutable revision instead of a newer mutable head",async()=>{
+ const {createHash}=require("node:crypto");
+ const {registrarCredentialAction}=require("../functions/school-record-credentials.js");
+ const hash=(...parts)=>createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+ const root="schools/school/",regId="reg",gradeId=hash("class","learner");
+ const headPath=root+"class_record_period_grades/"+gradeId,finalPath=root+"class_record_finalizations/class";
+ const grade={...placement,schoolId:"school",personId:"learner",offeringId:"class",status:"finalized",finalizationRevision:2,finalGrade:91,sourceDigest:"digest",sheetRevision:4};
+ const header={...placement,schoolId:"school",offeringId:"class",status:"finalized",revision:2,personIds:["learner"],sourceDigest:"digest",sheetRevision:4};
+ const store=new Map([
+  [root+"people/learner",{schoolId:"school",kind:"student",displayName:"Learner"}],
+  [root+"student_registrar_profiles/learner",{schoolId:"school",personId:"learner",lrn:"001234567890",lrnState:"verified"}],
+  [root+"student_lrn_claims/"+hash("lrn","001234567890"),{schoolId:"school",personId:"learner",status:"active"}],
+  [root+"student_registrations/"+regId,{...registration,courseCount:1}],
+  [root+"enrollments/enr",{...enrollment,registrationId:regId}],
+  [root+"course_offerings/class",{...placement,schoolId:"school"}],
+  [root+"academic_years/y",{schoolId:"school",name:"2026–2027"}],
+  [root+"terms/t",{schoolId:"school",name:"Period 1"}],
+  [root+"sections/s",{schoolId:"school",name:"Section"}],
+  [root+"subjects/sub",{schoolId:"school",name:"Subject"}],
+  [headPath,{...grade,finalizationRevision:3,finalGrade:99}],
+  [headPath+"/revisions/2",grade],
+  [finalPath,{...header,revision:3,releasedRevision:2}],
+  [finalPath+"/revisions/2",header]
+ ]);
+ function doc(path){return {path,id:path.split("/").at(-1),collection:name=>({doc:key=>doc(path+"/"+name+"/"+key)})};}
+ function snapshot(path){return {id:path.split("/").at(-1),exists:store.has(path),data:()=>store.get(path),ref:doc(path)};}
+ function query(path,filters=[],max=1000){return {path,filters,max,where:(field,operator,value)=>{assert.equal(operator,"==");return query(path,[...filters,[field,value]],max);},limit:n=>query(path,filters,n)};}
+ let memberChecks=0;
+ const db={doc,collection:query,async runTransaction(fn,options){
+  assert.equal(options.readOnly,true);
+  return fn({get:async ref=>{
+   if(!ref.filters)return snapshot(ref.path);
+   const docs=[...store.keys()].filter(path=>path.startsWith(ref.path+"/")&&path.slice(ref.path.length+1).split("/").length===1&&ref.filters.every(([field,value])=>store.get(path)[field]===value)).slice(0,ref.max).map(snapshot);
+   return {docs,size:docs.length};
+  }});
+ }};
+ const requireMembership=async()=>{memberChecks++;};
+ const student=async(personId,read)=>{const snap=await read(doc(root+"people/"+personId));return {data:snap.data()};};
+ const packet=()=>registrarCredentialAction({db,ctx:{schoolId:"school",uid:"registrar"},input:{action:"academic_record_packet",personId:"learner",mode:"sf9",yearId:"y"},requireMembership,student});
+ const good=await packet();assert.equal(good.rows[0].finalGrade,91);assert.equal(good.rows[0].releasedRevision,2);assert.equal(good.completeWithinScope,true);assert.equal(good.officialForm,false);
+ assert.equal(memberChecks,2);
+ store.delete(headPath+"/revisions/2");
+ const missing=await packet();assert.equal(missing.rows[0].state,"unresolved_released_revision");assert.equal(missing.rows[0].finalGrade,null);assert.equal(missing.completeWithinScope,false);
+ store.set(headPath+"/revisions/2",grade);
+ store.set(root+"student_registrations/"+regId,{...registration,courseCount:1,sectionId:"other"});
+ const misplaced=await packet();assert.equal(misplaced.rows[0].state,"unresolved_registration");assert.equal(misplaced.completeWithinScope,false);
+ store.set(root+"student_registrations/"+regId,{...registration,courseCount:1});
+ store.set(root+"student_lrn_claims/"+hash("lrn","001234567890"),{schoolId:"school",personId:"other",status:"active"});
+ const lrn=await packet();assert.equal(lrn.lrnVerified,false);assert.equal(lrn.completeWithinScope,false);
+ store.set(root+"enrollments/enr",{...enrollment,schoolId:"other",registrationId:regId});
+ await assert.rejects(packet(),/ownership requires reconciliation/);
+});
