@@ -855,7 +855,8 @@ service cloud.firestore {
         evidenceId == request.resource.data.studentId + "_" + request.resource.data.assessmentId &&
         request.resource.data.submittedAt == request.time &&
         request.resource.data.updatedAt == request.time;
-      allow update: if ownExistingV2Evidence(request.resource.data,resource.data) &&
+      allow update: if request.resource.data.status in ["submitted","withdrawn"] &&
+        ownExistingV2Evidence(request.resource.data,resource.data) &&
         (resource.data.status == "reopened" ||
           (resource.data.status in ["submitted","withdrawn"] &&
             (resource.data.get("source","") != "teacher_discovered" || resource.data.get("reopenedBy",null) is string))) &&
@@ -867,10 +868,12 @@ service cloud.firestore {
         request.resource.data.updatedAt == request.time &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["selectedCommits","checkpointSha","status","submittedAt","updatedAt","revision"]);
-      allow update: if instructorEvidenceChange(evidenceId);
-      allow create: if mayTeachEvidence(request.resource.data.studentId,request.resource.data.assessmentId) && request.resource.data.keys().hasOnly([
+      allow update: if request.resource.data.status in ["approved","reopened"] && instructorEvidenceChange(evidenceId);
+      allow create: if request.resource.data.status == "needs_review" && request.resource.data.source == "teacher_discovered" &&
+        request.resource.data.keys().hasOnly([
         "studentId","assessmentId","section","repository","selectedCommits","checkpointSha",
         "status","source","discoveredBy","recordedAt","updatedAt","discoveryCutoff","discoveryNote"]) &&
+        mayTeachEvidence(request.resource.data.studentId,request.resource.data.assessmentId) &&
         evidenceId == request.resource.data.studentId + "_" + request.resource.data.assessmentId &&
         request.resource.data.status == "needs_review" && request.resource.data.source == "teacher_discovered" &&
         request.resource.data.discoveredBy == request.auth.uid && request.resource.data.recordedAt == request.time &&

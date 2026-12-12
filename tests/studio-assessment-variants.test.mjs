@@ -136,7 +136,7 @@ function resubmitHarness({graded=false,exam=false,closed=false,foreign=false,loc
   const module={exports:{}};
   vm.runInNewContext(readFileSync(new URL("../functions/studio-assessment-variants.js",import.meta.url),"utf8"),{
     module,Buffer,Date,require:name=>name==="node:crypto"?{createHash,randomBytes:()=>Buffer.alloc(4)}:
-      {legacyStudentRecordsForAccount:async()=>({records:[{id:studentId,data:student}]})}
+      {legacyStudentRecordsForAccount:async()=>({records:[{id:studentId,data:student}]}),legacyStudentAccountAllowed:async()=>true}
   });
   const service=module.exports.createStudioAssessmentVariantService({db,Timestamp:{now:()=>stamp(now)}});
   const snapshotJson=JSON.stringify({schemaVersion:1,lang:"java",files:{"Main.java":"class Main { int x=2; }"},fileOrder:["Main.java"]});
