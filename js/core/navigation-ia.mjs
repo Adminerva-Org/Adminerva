@@ -5,6 +5,7 @@ export function buildNavigationIA(ctx){
   const old=(id,label,route,tip="Older Adminerva workflow retained because it is still in use.")=>
     [id,label,route,{future:false,tip,status:"needs_work",old:true}];
   const future=(id,label,tip="Future development")=>[id,label,null,{future:true,tip,status:"future"}];
+  const planned=(id,label,tip,actions=[])=>[id,label,null,{future:true,previewOnly:true,tip,status:"future",actions}];
   const group=(name,items)=>({name,items});
   const ws=(id,label,route,description,groups)=>({id,label,route,description,groups});
 
@@ -31,15 +32,17 @@ export function buildNavigationIA(ctx){
         group("My Classes",[
           live("all-classes","My Classes","student-classroom.html","Choose from your enrolled subjects."),
           ...(hasSubjectContext||currentParams.get("legacy")==="1"?[needs("subject-stream","Class Stream",streamRoute,"Subject announcements, newly deployed work, feedback and classroom activity.")]:[]),
-          future("calendar","Calendar","Subject and school deadlines · Future development")
+          future("calendar","Calendar","Subject and school deadlines · Future development"),
+          planned("student-timetable","My Timetable","View your official class schedule.",["View today","View week"])
         ]),
         group("Classwork",[
           needs("assignments","Assignments",assignments,"Unified student assignment workspace for current school tasks and existing programming assignments."),
-          future("materials","Materials","Class materials, presentations and e-books · Future development")
+          future("materials","Materials","Class materials, presentations and e-books · Future development"),
+          planned("student-feedback","Feedback & Revisions","Find teacher feedback and work requiring revision.",["View feedback","Open assignment"])
         ])
       ]),
       ...(grades?[ws("student-progress","My Progress",grades,"Review released assessment results and final grades",[
-        group("Academic Results",[live("my-grades","My Grades",grades,"Teacher-released school grades and final grades.")])
+        group("Academic Results",[live("my-grades","My Grades",grades,"Teacher-released school grades and final grades."),planned("student-progress-summary","Learning Progress","Review your own academic progress without exposing other learners.",["Choose period","View progress"])] )
       ])]:[]),
       ws("games","Practice & Games","student-practice.html","Practice challenges and subject learning games",[
         group("Practice",[
@@ -67,7 +70,15 @@ export function buildNavigationIA(ctx){
         group("Requests & Services",[
           future("document-requests","Document Requests","Certificates, records and registrar requests · Future development"),
           future("student-forms","Forms & Requests","School forms and student service requests · Future development"),
-          future("guidance","Guidance & Counseling","Guidance appointments and records · Future development")
+          future("guidance","Guidance & Counseling","Guidance appointments and records · Future development"),
+          planned("student-appointments","Appointments & Referrals","Request authorized services and view your own appointment status.",["Request appointment","View status"])
+        ]),
+        group("Accounts & Campus Services",[
+          planned("student-fees","My Fees & Balance","View your own school charges and outstanding balances.",["View statement","Review charges"]),
+          planned("student-payments","Payments & Receipts","View verified payments and initiate school-approved payment workflows.",["View receipts","Choose payment method"]),
+          planned("student-library","My Library Loans","View loans, due dates and renewals.",["Browse catalog","View loans"]),
+          planned("student-store","School Store","Browse approved school supplies and uniforms.",["Browse items","View orders"]),
+          planned("student-transport","My Transportation","View your authorized route and pickup information.",["View route","Request change"])
         ])
       ]),
       ws("student-other","Help & Support","student-support.html","Support, documentation and policies",[
@@ -102,7 +113,8 @@ export function buildNavigationIA(ctx){
       live("staff-profile","Profile & Account","settings.html"),
       future("employment-record","Employment Record"),future("personnel-documents","My Documents"),
       future("staff-clearance","Clearance"),future("dtr","Attendance / DTR"),
-      future("leave","Leave & Requests"),future("workload","Faculty Workload")
+      future("leave","Leave & Requests"),future("workload","Faculty Workload"),
+      planned("my-requests","My Requests","Track personnel service requests and their status.",["New request","Track requests"])
     ]),
     group("Compensation & Development",[
       future("payslips","Payslips / Payroll"),future("benefits","Benefits"),
@@ -116,7 +128,9 @@ export function buildNavigationIA(ctx){
       live("student-records","Student Records / 201 Files","school-student-records.html","Canonical student-file aggregation across identity, placement, guardian relationships, released academic results and registrar requests."),
       needs("guardians","Parents / Guardians","school-student-records.html","Canonical guardian contacts and student relationships are active; guardian account/portal authority and consent workflows remain future development."),
       needs("admissions","Admissions","school-enrollment.html","Reviewed application queue and enrollment handoff are active; broader admissions workflow and applicant services remain incomplete."),
-      future("student-tags","Student Tags / Statuses","Enrollment status, learner classifications and registrar-managed student tags · Future development")
+      future("student-tags","Student Tags / Statuses","Enrollment status, learner classifications and registrar-managed student tags · Future development"),
+      planned("registrar-transfers","Transfers & Withdrawals","Review registration changes without duplicating student files.",["Find registration","Review transfer"]),
+      planned("registrar-intake","Application Requirements","Manage admission requirements and checklist templates.",["Review requirements","Manage templates"])
     ]),
     group("Academic Records",[
       needs("promotion","Promotion / Retention / Graduation","school-enrollment.html","Individual and bounded cohort progression uses released Final Grades, final-period gating and audited registration transitions."),
@@ -128,7 +142,8 @@ export function buildNavigationIA(ctx){
     group("Requests",[
       needs("registrar-requests","Document Requests","school-student-records.html","Audited request, review, ready, release and cancellation lifecycle is active; generated document production/delivery remains future work."),
       needs("records-release","Records Release","school-student-records.html","Registrar release status and release/reference number are recorded; controlled file generation and delivery remain future work."),
-      future("verification","Student Verification / Enrollment Certification")
+      future("verification","Student Verification / Enrollment Certification"),
+      planned("registrar-reports","Registrar Reports","Prepare enrollment, progression and records-service summaries.",["Choose period","Preview report"])
     ])
   ]);
 
@@ -163,14 +178,18 @@ export function buildNavigationIA(ctx){
         live("school-profile","School Profile & Campuses","school-profile.html"),
         needs("school-calendar-admin","Academic Calendar","school-academic-structure.html#academic-calendar"),
         live("directory-reconciliation","Directory Reconciliation","people-access.html?view=overview#overview","Advanced identity and relationship reconciliation."),
-        future("departments","Departments / Faculties"),future("school-policies","Policies & Handbooks"),future("school-integrations","Integrations")
+        future("departments","Departments / Faculties"),future("school-policies","Policies & Handbooks"),future("school-integrations","Integrations"),
+        planned("school-approvals","School Approvals","Review school-wide requests delegated to your authority.",["View pending","Review request"]),
+        planned("school-operational-reports","School Reports","Review authorized institutional indicators and report summaries.",["Choose report","Preview summary"])
       ])
     ]),
     ws("finance","Finance & Commerce","future-workspace.html?workspace=finance","Student accounts, cashiering, accounting and school commerce (planned)",[
       group("Student Finance",[
         future("fee-setup","Fee Setup"),future("billing-ledger","Billing & Student Ledgers"),
         future("cashier","Cashier / Payments"),future("receipts","Official Receipts"),
-        future("refunds","Refunds / Adjustments"),future("scholarships-admin","Scholarships / Discounts")
+        future("refunds","Refunds / Adjustments"),future("scholarships-admin","Scholarships / Discounts"),
+        planned("payment-reconciliation","Payment Reconciliation","Review verified bank and payment-provider settlements against receivables.",["Review unmatched","Reconcile payment"]),
+        planned("cashier-sessions","Cashier Sessions","Open, review and close authorized cashier shifts.",["Open session","Review cash count"])
       ]),
       group("Accounting & Budget",[
         future("budget","Budgeting"),future("expenses","Expenses / Disbursements"),
@@ -181,17 +200,21 @@ export function buildNavigationIA(ctx){
         future("payroll","Payroll Disbursement")
       ]),
       group("School Commerce",[
-        future("cafeteria","Cafeteria / Canteen"),future("school-store","Uniforms / School Store")
+        future("cafeteria","Cafeteria / Canteen"),future("school-store","Uniforms / School Store"),
+        planned("commerce-pos","Point of Sale","Process school-service sales within the assigned outlet.",["Select items","Review checkout"]),
+        planned("commerce-catalog","Products & Price Lists","Manage authorized outlet catalog and prices.",["View products","Review price list"]),
+        planned("commerce-stock","Outlet Stock & Orders","Review stock movements and orders for the assigned outlet.",["View stock","Review orders"])
       ])
     ]),
     ws("hr","HR & Personnel","future-workspace.html?workspace=hr","Employment records, documents and staff services",[
       group("Personnel",[
-        future("personnel-appointments","Employment & Appointments"),
+        planned("staff-directory-hr","Staff Directory","Find authorized personnel records and appointments.",["Find employee","Open personnel file"]),future("personnel-appointments","Employment & Appointments"),
         future("employment-files","Personnel 201 Files"),future("contracts","Contracts & Appointments"),
         future("hr-documents","Personnel Documents"),future("staff-clearance-admin","Staff Clearance")
       ]),
       group("Time & Performance",[
         future("staff-dtr","Attendance / DTR"),future("leave-admin","Leave Management"),
+        planned("hr-requests","Personnel Requests","Review employee service requests and approvals.",["View queue","Review request"]),
         future("performance-admin","Performance Appraisal"),
         future("training-admin","Training & Development")
       ]),
@@ -207,11 +230,15 @@ export function buildNavigationIA(ctx){
       group("Clinic",[
         future("clinic-dashboard","Clinic Dashboard"),future("health-records","Health Records"),
         future("consultations","Consultations / Visits"),future("medications","Medication Log"),
-        future("incidents","Accidents / Incidents"),future("medical-clearance","Medical Clearance")
+        future("incidents","Accidents / Incidents"),future("medical-clearance","Medical Clearance"),
+        planned("clinic-appointments","Clinic Appointments","Manage authorized clinic visits and follow-up appointments.",["View queue","Schedule visit"]),
+        planned("clinic-supplies","Medication & Supplies","Track clinic-owned supply and medication stock.",["View stock","Review movements"])
       ]),
       group("Student Welfare",[
         future("guidance-admin","Guidance & Counseling"),future("discipline","Discipline / Case Records"),
-        future("special-needs","Learning Support / Special Needs"),future("emergency","Emergency Contacts")
+        future("special-needs","Learning Support / Special Needs"),future("emergency","Emergency Contacts"),
+        planned("guidance-referrals","Guidance Referrals","Review referrals within separately authorized guidance scopes.",["Review referrals","Schedule follow-up"]),
+        planned("conduct-interventions","Conduct Interventions","Track authorized conduct cases and interventions.",["View assigned cases","Review follow-up"])
       ])
     ]),
     ws("operations","Campus Operations","future-workspace.html?workspace=operations","Facilities, procurement, assets, inventory and campus services",[
@@ -221,19 +248,25 @@ export function buildNavigationIA(ctx){
       ]),
       group("Assets & Inventory",[
         future("inventory","Inventory"),future("assets","Asset Management"),
-        future("procurement","Procurement / Purchasing"),future("suppliers","Suppliers")
+        future("procurement","Procurement / Purchasing"),future("suppliers","Suppliers"),
+        planned("purchase-requests","Purchase Requests","Review procurement requests and approval status.",["New request","View approvals"]),
+        planned("stock-movements","Stock Movements","Track item receipts, issues and transfers.",["View movements","Review stock"])
       ]),
       group("Campus Services",[
         future("library-system","Library System"),
         future("transport-admin","Transportation"),future("security","Security / Visitor Management"),
-        future("lost-found","Lost & Found")
+        future("lost-found","Lost & Found"),
+        planned("library-catalog","Library Catalog & Circulation","Manage books, borrowers, loans and returns within library authority.",["Find title","Review circulation"]),
+        planned("transport-routes","Routes & Passenger Assignments","Plan routes and authorized passenger assignments.",["View routes","Review assignments"])
       ])
     ]),
     ws("communications","Communications","future-workspace.html?workspace=communications","School announcements, messaging, forms and community communications",[
       group("School Communications",[
         future("school-announcements","School Announcements"),future("class-bulletins","Class Bulletin Management"),
         future("messaging","Messaging"),future("email-sms","Email / SMS Broadcast"),
-        future("emergency-broadcast","Emergency Broadcast")
+        future("emergency-broadcast","Emergency Broadcast"),
+        planned("communications-scheduled","Scheduled Publications","Review scheduled announcements and publication windows.",["View schedule","Review publication"]),
+        planned("communications-audiences","Audience & Delivery Review","Preview authorized recipient groups and delivery status.",["Review audience","View delivery"])
       ]),
       group("Engagement",[
         future("forms-surveys","Forms & Surveys"),future("events","Events"),
@@ -244,12 +277,14 @@ export function buildNavigationIA(ctx){
       group("Documents",[
         future("school-documents","School Document Repository"),future("department-documents","Department Files"),
         future("templates","Document Templates"),future("letters-admin","Letters / Memoranda"),
-        future("approvals","Document Approval / Routing")
+        future("approvals","Document Approval / Routing"),
+        planned("document-requests-admin","Institutional Requests","Review institutional document workflows without copying registrar files.",["Review queue","Open request"])
       ]),
       group("Compliance",[
         future("permits","Permits / Accreditation"),future("government-reports","Government / Regulatory Reports"),
         future("privacy","Data Privacy"),future("audit","Audit Trail / Compliance Review"),
-        future("retention","Records Retention")
+        future("retention","Records Retention"),
+        planned("compliance-calendar","Compliance Calendar","Review institutional reporting deadlines and assigned obligations.",["View deadlines","Review obligation"])
       ])
     ])
   ];
@@ -259,12 +294,14 @@ export function buildNavigationIA(ctx){
       ws("department","Academic Department","future-workspace.html?workspace=department","Faculty coordination, curriculum review and delegated academic tasks (planned)",[
         group("Communication",[future("department-announcements","Announcements")]),
         group("Compliance & Checklist",[future("department-curriculum","Curriculum Map Submission"),future("department-lesson","Lesson Plan Submission"),future("department-attendance","Advisory Attendance Submission"),future("department-class-record","Class Record Monitoring")]),
-        group("Task Delegation",[future("department-my-tasks","My Tasks")])
+        group("Task Delegation",[future("department-my-tasks","My Tasks"),planned("department-review-queue","Review Queue","Review curriculum and teacher submissions only when assigned coordinator authority.",["View assigned reviews","Open submission"]),planned("department-progress","Department Progress","Review authorized department checklist completion.",["Choose period","View summary"])])
       ]),
       ws("classroom","Classes","teacher-classroom.html","Shared class spaces for communication, classwork, learners, grading and records",[
         group("My Classes",[
           needs("classroom-stream","Classrooms","teacher-classroom.html","Open an assigned class and manage its shared stream, classwork and roster."),
-          needs("schedule","Teaching Schedule","schedule.html","Weekly schedule derived from verified teaching assignments.")
+          needs("schedule","Teaching Schedule","schedule.html","Weekly schedule derived from verified teaching assignments."),
+          planned("class-subject-attendance","Subject Attendance","Record attendance for an assigned class when the subject-attendance workflow is implemented.",["Choose meeting","Review attendance"]),
+          planned("class-materials","Class Materials","Publish or reuse learning materials for the selected class.",["Browse resources","Preview publication"])
         ]),
         group("Assessment & Grading",[
           needs("assessment-submissions","Submissions","school-gradebook.html?view=submissions","Submission inbox for the classes you teach."),
@@ -274,20 +311,24 @@ export function buildNavigationIA(ctx){
         group("Class Insights",[
           needs("assessment-results","Assessment Results","school-gradebook.html?view=results","Per-assessment outcomes and published results."),
           needs("class-analytics","Class Progress","teacher-analytics.html","Published class results and assessment outcomes."),
-          needs("practice-progress","Practice Progress","teacher-analytics.html#practice","Practice results are separate from assessment grades.")
+          needs("practice-progress","Practice Progress","teacher-analytics.html#practice","Practice results are separate from assessment grades."),
+          planned("class-learning-support","Learning Follow-up","Review learners requiring academic follow-up in assigned classes.",["View class indicators","Review follow-up"])
         ])
       ]),
       ...(scope.hasAdvisory===true?[ws("advisory","Advisory / Homeroom","teacher-advisory.html","Official advisory section, attendance and classroom display",[
         group("Overview",[live("advisory-overview","Advisory Overview","teacher-advisory.html","Official advisory section roster and subject-teacher coverage, separate from instructional class authority.")]),
         group("Attendance",[live("advisory-attendance","Attendance","teacher-advisory.html#attendance","School-authoritative daily advisory attendance, revisioned and independent from Classroom activity.")]),
-        group("Class TV",[live("advisory-tv","Class TV","teacher-advisory.html#class-tv","Open classroom display management. Controls require separate server-verified Class TV access.")])
+        group("Class TV",[live("advisory-tv","Class TV","teacher-advisory.html#class-tv","Open classroom display management. Controls require separate server-verified Class TV access.")]),
+        group("Advisory Services",[planned("advisory-officers","Class Officers","Review delegated classroom responsibilities and appointments.",["View officers","Review delegation"]),planned("advisory-family","Family Coordination","Review authorized family contacts and advisory communication.",["View contacts","Review communication"])])
       ])]:[]),
       ws("preparation","Teaching Resources","lesson-planner.html","Reusable teaching plans, learning materials and assessment design before deployment to a class",[
         group("Plan & Prepare",[
           needs("learning-plan","Curriculum / Lesson Planner","lesson-planner.html","Plan curriculum and lessons before attaching or using them in a class."),
           needs("slides","Slides Editor","presentation.html","Prepare reusable presentation materials."),
           needs("library","Reference Library","library.html","Store reusable teaching references and materials."),
-          future("scope-sequence","Scope and Sequence")
+          future("scope-sequence","Scope and Sequence"),
+          planned("curriculum-mapping","Curriculum Maps","Prepare and review curriculum maps and competencies.",["Open map","Review alignment"]),
+          planned("lesson-review","Lesson Plan Review","Track authorized lesson submissions and review feedback.",["View submissions","Review feedback"])
         ]),
         group("Assessment Design",[
           needs("assessment-library","Assessment Studio","assessment-studio.html","Create and reuse assessment blueprints, then deploy them into an assigned class."),
@@ -329,7 +370,8 @@ export function buildNavigationIA(ctx){
       group("Access & Security",[
         live("platform-admin-access","Platform Administrator Access","system-users.html?workspace=platform-governance","Grant, retire and restore Platform Administrator authority without deleting login identity."),
         live("governance-roles","School Governance Roles","owner-schools.html?workspace=platform-governance#owner-audit-section","Create, edit, archive, restore and assign platform-defined school governance roles."),
-        future("security-events","Security Events"),future("sessions","Sessions / Access Review"),future("audit-log","Platform Audit Log")
+        future("security-events","Security Events"),future("sessions","Sessions / Access Review"),future("audit-log","Platform Audit Log"),
+        planned("platform-access-review","Access Review","Review platform-level privileged access and lifecycle evidence.",["View privileged access","Review changes"])
       ]),
       group("Governance",[
         future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
@@ -340,7 +382,8 @@ export function buildNavigationIA(ctx){
       group("Core Integrations",[
         future("identity","Identity / SSO"),future("github","GitHub"),future("ai","AI Providers"),
         future("email-sms-platform","Email / SMS"),future("payments","Payment Gateways"),
-        future("storage","Storage / Backup"),future("api","API / Webhooks")
+        future("storage","Storage / Backup"),future("api","API / Webhooks"),
+        planned("integration-health","Integration Health","Review provider connectivity, failures and integration configuration.",["View connections","Review failures"])
       ])
     ]),
     ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
@@ -369,10 +412,12 @@ export function buildNavigationIA(ctx){
   const workspaces=systemDefault?system():studentView?student(modelCtx):
     registrarOnly?[registrarWorkspace()]:teacher(modelCtx).filter(w=>
       !schoolAdminView||ctx.hasSchoolTeacher||viewRole==="teacher"||!["department","classroom","advisory","preparation"].includes(w.id));
-  // Keep planned tools in the master plan, not routine teaching/learning menus.
+  // Preview is a presentation mode only; the workspace/role set is unchanged.
+  const navigationPreview=ctx.navigationPreview===true&&Boolean(ctx.verifiedRole);
   for(const workspace of workspaces){
-    if(studentView||["classroom","preparation","personnel-self-service","staff-other"].includes(workspace.id)){
-      workspace.groups=workspace.groups.map(g=>({...g,items:g.items.filter(item=>!item[3]?.future)})).filter(g=>g.items.length);
+    if(!navigationPreview){
+      const quiet=studentView||["classroom","preparation","personnel-self-service","staff-other"].includes(workspace.id);
+      workspace.groups=workspace.groups.map(g=>({...g,items:g.items.filter(item=>!item[3]?.previewOnly&&(!quiet||!item[3]?.future))})).filter(g=>g.items.length);
     }
   }
   const route=(location.pathname.split("/").pop()||"").toLowerCase();
@@ -414,12 +459,22 @@ export function buildNavigationIA(ctx){
       live("home-updates","What's New","patch-notes.html?workspace=home")
     ])
   ]);
+  if(navigationPreview){
+    home.groups.push(group("My Day",[planned("home-action-center","Action Center","Bring assigned tasks, deadlines and approvals into one place.",["Review tasks","Open next action"]),planned("home-calendar","School Calendar","Review relevant events, deadlines and scheduled activities.",["View today","View calendar"])]));
+    for(const workspace of [home,...workspaces])for(const g of workspace.groups)for(const item of g.items)if(item[3]?.future){
+      item[2]="future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]);
+      item[3]={...item[3],preview:true};
+    }
+  }
   workspaces.unshift(home);
   const isHome=routePath(landingRoute)===route&&
     (requestedWorkspace==="home"||(!sharedLanding&&!requestedWorkspace));
   const adminRoutes=new Set(["people-access.html","school-enrollment.html","school-student-records.html","school-classes.html","school-academic-structure.html","school-academic-configuration.html","school-profile.html","school-grading-schemes.html","school-attendance.html","school-class-records.html","school-admin.html"]);
   const adminWorkspace=schoolAdminView&&adminRoutes.has(route)?workspaces.find(w=>w.id==="school-admin"):null;
-  const activeWorkspace=isHome?home:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
+  const requestedFeature=new URLSearchParams(location.search).get("feature")||"";
+  const reservedWorkspace=route==="future-workspace.html"?workspaces.find(w=>w.id===requestedWorkspace):null;
+  const reservedFeature=navigationPreview&&reservedWorkspace&&requestedFeature?reservedWorkspace.groups.flatMap(g=>g.items).find(i=>i[0]===requestedFeature&&i[3]?.future):null;
+  const activeWorkspace=route==="future-workspace.html"?(reservedWorkspace&&(!requestedFeature||reservedFeature)?reservedWorkspace:null):isHome?home:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
     workspaces.find(w=>w.id!=="home"&&workspaceMatches(w))||
     (route!==routePath(landingRoute)&&workspaceMatches(home)?home:null));
   const groups=activeWorkspace?.groups||[];
@@ -471,7 +526,7 @@ export function buildNavigationIA(ctx){
   const allItems=workspaces.flatMap(w=>w.groups.flatMap(g=>g.items));
   const matchingItems=groups.flatMap(g=>g.items).filter(itemMatches);
   const hash=location.hash||"";
-  const currentItem=matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
+  const currentItem=route==="future-workspace.html"?(reservedFeature||null):matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
   // Decorate only after route ownership is resolved. An explicit verified school
   // is a navigation hint, never a grant; private pages still validate access.
@@ -492,7 +547,9 @@ export function buildNavigationIA(ctx){
 
   return {
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
-    currentPage,currentArea,breadcrumbs,
+    currentPage,currentArea,breadcrumbs,navigationPreview,
+    previewWorkspace:route==="future-workspace.html"&&activeWorkspace?activeWorkspace:null,
+    previewFeature:reservedFeature||null,
     currentRoute:isHome?homeRoute:(currentItem?.[2]||activeWorkspace?.route||null),
     workspaceRoute:activeWorkspace?.route||null,
     homeRoute,
