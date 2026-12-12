@@ -154,7 +154,7 @@ if(panel&&list&&status&&schoolHost){
       case "Status unavailable":return "unknown";
       case "Revision requested":return "action revision";
       case "Revision window closed":return "overdue";
-      case "Submitted · Revision allowed":return "submitted action";
+      case "Submitted · Revision allowed":return "submitted";
       case "Reviewed":
       case "Evidence approved":
       case "Submitted":return "submitted";
@@ -319,6 +319,8 @@ if(panel&&list&&status&&schoolHost){
               }
             });
             actions.append(handoff);
+            // The existing verified hand-in action remains discoverable under Needs my action.
+            if(!article.dataset.filterGroups.split(" ").includes("action"))article.dataset.filterGroups+=" action";
           }else if(task.manualAccessState==="closed"&&!submission?.submitted&&!submission?.error){
             article.append(node("p","mt-2 text-sm text-slate-700",checkpoint?
               "Your checkpoint is saved, but hand-in is not currently eligible (deadline, submission lock, or assigned task verification). Contact your teacher if needed.":
