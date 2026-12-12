@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-ai-enhance/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-ai-tools/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -221,4 +221,33 @@ test("AI question proposals require a bounded, complete, distinct option set and
  for(const invalid of [{...proposal,correctIndex:9},{...proposal,options:["a","a","c","d"]},{...proposal,prompt:""},{...proposal,options:["a","b"]}])assert.throws(()=>validateQuestionEnhancement(invalid,4));
  assert.match(library,/Apply selected changes/);
  assert.match(library,/JSON\.stringify\(aiSnapshot\(\)\)!==fingerprint/);
+});
+
+test("targeted authoring tools preserve unrelated fields and quality findings reference only supplied questions",async()=>{
+ const {constrainQuestionProposal,questionEnhancementPayload,validateDetailsProposal,parseDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection}=await import("../js/assessment/question-ai-enhancement.mjs");
+ const original={prompt:"Meaning HTML?",options:["HTML","blabla","Other"],correctIndex:0};
+ const p={prompt:"What does HTML stand for?",options:["HyperText Markup Language","High Text Machine Language","Hyperlink Transfer Markup Language"],correctIndex:1};
+ assert.deepEqual(constrainQuestionProposal(original,p,"wording"),{...original,prompt:p.prompt});
+ assert.deepEqual(constrainQuestionProposal(original,p,"key"),{...original,correctIndex:1});
+ assert.deepEqual(constrainQuestionProposal(original,p,"distractors"),{...original,options:["HTML",...p.options.slice(1)]});
+ assert.deepEqual(constrainQuestionProposal(original,p,"all"),p);
+ assert.throws(()=>questionEnhancementPayload({...original,correctIndex:-1},"distractors"));
+ assert.throws(()=>questionEnhancementPayload(original,"unknown"));
+ assert.equal(questionEnhancementPayload(original,"key").generationConfig.responseMimeType,"application/json");
+ const details={title:"HTML quiz",description:"",instructions:"Choose one answer."};
+ assert.deepEqual(validateDetailsProposal({...details,points:10}),details);
+ assert.throws(()=>validateDetailsProposal({...details,title:""}));
+ assert.throws(()=>validateDetailsProposal({...details,title:"a".repeat(141)}));
+ const response=value=>({candidates:[{content:{parts:[{text:JSON.stringify(value)}]}}]});
+ assert.deepEqual(parseDetailsProposal(response(details)),details);
+ const rows=[{id:"q1",...original},{id:"q2",prompt:" meaning HTML? ",options:["","A","a"],correctIndex:-1}];
+ assert.equal(inspectQuestionDrafts(rows).length,5);
+ assert.deepEqual(parseQualityInspection(response({findings:[{id:"q1",message:"Ambiguous stem"}]}),rows),[{id:"q1",message:"Ambiguous stem"}]);
+ assert.throws(()=>parseQualityInspection(response({findings:[{id:"foreign",message:"bad"}]}),rows));
+ assert.throws(()=>qualityInspectionPayload(Array(21).fill(rows[0])));
+ assert.match(library,/epoch!==aiEditorEpoch/);
+ assert.match(library,/JSON\.stringify\(detailsSnapshot\(\)\)!==fingerprint/);
+ assert.match(library,/fields\[index\+1\]\.accept\.checked/);
+ assert.match(shell,/id="tl-ai-details"/);
+ assert.match(shell,/id="tl-ai-quality"/);
 });
