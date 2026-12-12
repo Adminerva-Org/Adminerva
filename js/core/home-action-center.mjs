@@ -58,10 +58,54 @@ export function summarizeSchoolActionNotices(items,{schoolId,readKeys=new Set(),
 }
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;};
 let active=null;
+const adopted=new Map();
+// Keep the existing controllers, live nodes, event handlers, loading/error
+// states and refresh controls. Home changes layout only; no queue cloning.
+export function actionSourceMatches(source,scope){
+  return Boolean(scope?.uid&&source?.homeActionSourceUid===scope.uid&&
+    (source.homeActionSourceSchool||"")===(scope.schoolId||"")&&
+    source.homeActionSourceRole===scope.role);
+}
+function restoreSources(){
+  for(const [node,marker] of adopted){
+    if(marker.parentNode)marker.replaceWith(node);
+    adopted.delete(node);
+  }
+}
+function hideActionCenter(){
+  restoreSources();
+  if(active?.host)active.host.hidden=true;
+  active=null;
+}
+function contextCurrent(){
+  if(!active)return false;
+  const {root,host,scope}=active;
+  return host.isConnected&&!root.hidden&&root.dataset.verifiedAccountUid===scope.uid&&
+    (root.dataset.verifiedSchoolId||"")===(scope.schoolId||"")&&root.dataset.verifiedRole===scope.role;
+}
+function refreshSources(){
+  if(!active)return;
+  if(!contextCurrent()){hideActionCenter();return;}
+  const {root,scope,host}=active,slot=host.querySelector("[data-action-sources]");
+  if(!slot)return;
+  const eligible=node=>!root.dataset.platformViewSchool&&actionSourceMatches(node.dataset,scope);
+  for(const [node,marker] of adopted){
+    if(!eligible(node)){
+      if(marker.parentNode)marker.replaceWith(node);
+      adopted.delete(node);
+    }
+  }
+  for(const source of document.querySelectorAll("main [data-home-action-source]")){
+    if(!eligible(source)||adopted.has(source))continue;
+    const marker=document.createComment("Adminerva Action Center source location");
+    source.before(marker);adopted.set(source,marker);slot.append(source);
+  }
+  slot.hidden=!slot.children.length;
+}
 function renderNotices(){
   if(!active)return;
   const {root,host,snapshot,scope}=active;
-  if(!host.isConnected||root.hidden||root.dataset.verifiedAccountUid!==scope.uid||root.dataset.verifiedSchoolId!==scope.schoolId||root.dataset.verifiedRole!==scope.role){host.hidden=true;active=null;return;}
+  if(!contextCurrent()){hideActionCenter();return;}
   const notice=host.querySelector("[data-action-notices]");
   notice.replaceChildren();
   if(root.dataset.platformViewSchool||!scope.schoolId){notice.append(el("p","","School-specific notice summaries require an admitted school context. Use the authorized work queues above."));return;}
@@ -80,22 +124,35 @@ export function updateHomeActionCenter(root,ia,snapshot){
   const main=document.querySelector("main"),path=location.pathname.split("/").pop(),landing=ia.homeRoute?.split(/[?#]/)[0];
   const admitted=main&&root.dataset.verifiedAccountUid&&root.dataset.verifiedRole&&ia.activeWorkspaceId==="home"&&path===landing;
   let host=document.getElementById("action-center");
-  if(!admitted){if(host)host.hidden=true;active=null;return;}
+  if(!admitted){hideActionCenter();if(host)host.hidden=true;return;}
   const scope={uid:root.dataset.verifiedAccountUid,schoolId:root.dataset.verifiedSchoolId,role:root.dataset.verifiedRole};
   if(!host){
-    const style=el("style");style.textContent=".av-home-action-center{margin:1rem 0;padding:clamp(.85rem,2vw,1.25rem);border:1px solid #cbd5e1;border-radius:1rem;background:#fff;color:#172b43;scroll-margin-top:8rem;min-width:0}.av-home-action-center[hidden]{display:none!important}.av-home-action-center h2{font-size:1.15rem;font-weight:800;margin:0 0 .35rem}.av-home-action-center h3{font-size:.85rem;font-weight:750;margin:.85rem 0 .35rem}.av-home-action-center p{font-size:.82rem;color:#475569;line-height:1.5}.av-action-link-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.6rem;margin:.75rem 0}.av-action-link-card{display:grid;gap:.2rem;min-height:64px;padding:.75rem;border:1px solid #cbd5e1;border-radius:.65rem;color:#172b43;text-decoration:none;overflow-wrap:anywhere}.av-action-link-card strong{font-size:.9rem;font-weight:750}.av-action-link-card small{font-size:.75rem;color:#475569}.av-action-link-card:hover,.av-home-action-center :is(a,button):focus-visible{outline:2px solid #0369a1;outline-offset:2px}.av-action-notice-list{display:flex;flex-wrap:wrap;gap:.4rem}.av-action-notice-list span{font-size:.8rem;padding:.4rem .6rem;background:#f1f5f9;border-radius:.4rem}.av-action-notice-button{display:block;min-height:44px;margin-top:.5rem;padding:.5rem .75rem;color:#075985;text-decoration:underline;background:transparent;border:0;font-weight:700;font-size:.8rem}";
+    const style=el("style");style.textContent=".av-home-action-center{margin:1rem 0;padding:clamp(.85rem,2vw,1.25rem);border:1px solid #cbd5e1;border-radius:1rem;background:#fff;color:#172b43;scroll-margin-top:8rem;min-width:0}.av-home-action-center[hidden]{display:none!important}.av-home-action-center h2{font-size:1.15rem;font-weight:800;margin:0 0 .35rem}.av-home-action-center h3{font-size:.85rem;font-weight:750;margin:.85rem 0 .35rem}.av-home-action-center p{font-size:.82rem;color:#475569;line-height:1.5}.av-action-source-stack{display:grid;gap:.75rem;margin:.85rem 0;min-width:0}.av-action-source-stack[hidden]{display:none!important}.av-action-source-stack>.av-home-pulse{margin:0}.av-action-link-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.6rem;margin:.75rem 0}.av-action-link-card{display:grid;gap:.2rem;min-height:64px;padding:.75rem;border:1px solid #cbd5e1;border-radius:.65rem;color:#172b43;text-decoration:none;overflow-wrap:anywhere}.av-action-link-card strong{font-size:.9rem;font-weight:750}.av-action-link-card small{font-size:.75rem;color:#475569}.av-action-link-card:hover,.av-home-action-center :is(a,button):focus-visible{outline:2px solid #0369a1;outline-offset:2px}.av-action-notice-list{display:flex;flex-wrap:wrap;gap:.4rem}.av-action-notice-list span{font-size:.8rem;padding:.4rem .6rem;background:#f1f5f9;border-radius:.4rem}.av-action-notice-button{display:block;min-height:44px;margin-top:.5rem;padding:.5rem .75rem;color:#075985;text-decoration:underline;background:transparent;border:0;font-weight:700;font-size:.8rem}";
     document.head.append(style);host=el("section","av-home-action-center");host.id="action-center";host.setAttribute("aria-labelledby","av-action-center-heading");
     const slot=main.querySelector('[data-home-slot="resume"],[data-student-home-slot="resume"]');
     const registrarOverview=path==="school-enrollment.html"?document.getElementById("en-overview"):null;
     if(registrarOverview)registrarOverview.prepend(host);else if(slot)slot.after(host);else main.prepend(host);
   }
-  host.hidden=false;host.replaceChildren();const heading=el("h2","","Action Center");heading.id="av-action-center-heading";
-  host.append(heading,el("p","","Open the queues relevant to your role. The source workspace confirms which tasks are outstanding."));
-  const grid=el("div","av-action-link-grid");
-  for(const item of homeActionLinks(ia)){const link=el("a","av-action-link-card");link.href=item.route;link.append(el("strong","",item.title),el("small","",item.description));grid.append(link);}
-  host.append(grid,el("h3","","Recent school action notices"),el("p","","Unread notices are not outstanding-task counts. Only the latest loaded notification window is summarized."));
-  const notice=el("div");notice.dataset.actionNotices="";notice.setAttribute("role","status");host.append(notice);
-  active={root,host,snapshot,scope};renderNotices();
+  host.hidden=false;
+  if(!host.querySelector("[data-action-sources]")){
+    const heading=el("h2","","Action Center");heading.id="av-action-center-heading";
+    const intro=el("p","","Open the queues relevant to your role. The source workspace confirms which tasks are outstanding.");
+    const grid=el("div","av-action-link-grid");grid.dataset.actionLinks="";
+    const sources=el("div","av-action-source-stack");sources.dataset.actionSources="";sources.hidden=true;
+    const notice=el("div");notice.dataset.actionNotices="";notice.setAttribute("role","status");
+    host.append(heading,intro,sources,grid,el("h3","","Recent school action notices"),
+      el("p","","Unread notices are not outstanding-task counts. Only the latest loaded notification window is summarized."),notice);
+  }
+  const grid=host.querySelector("[data-action-links]");
+  const links=homeActionLinks(ia),signature=JSON.stringify(links);
+  if(grid.dataset.signature!==signature){
+    grid.replaceChildren();grid.dataset.signature=signature;
+    for(const item of links){const link=el("a","av-action-link-card");link.href=item.route;link.append(el("strong","",item.title),el("small","",item.description));grid.append(link);}
+  }
+  active={root,host,snapshot,scope};refreshSources();renderNotices();
   if(location.hash==="#action-center"&&!host.closest("[hidden]"))host.scrollIntoView({block:"start"});
 }
-if(typeof document!=="undefined")document.addEventListener("adminerva:action-notices-changed",renderNotices);
+if(typeof document!=="undefined"){
+  document.addEventListener("adminerva:action-notices-changed",renderNotices);
+  document.addEventListener("adminerva:action-source-changed",refreshSources);
+}
