@@ -791,3 +791,17 @@ test("canonical recording readiness revalidates live source evidence and rejects
   const {verifyCanonicalOfficialSources:verify,computePeriodSnapshot:compute}=require("../functions/school-class-record.js");
   assert.equal(await recordingEvidenceFixture({verify,compute}),11);
 });
+
+const {officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches}=require("../functions/school-class-record.js");
+test("official recording activation is deployment and policy gated; recorded head cannot be ordinarily mutated",()=>{
+  const on={ADMINERVA_ENABLE_OFFICIAL_GRADE_RECORDING:"true"},enabled={officialRecordingEnabled:true};
+  assert.equal(officialRecordingEnabled(enabled,enabled,{}),false);
+  assert.equal(officialRecordingEnabled(enabled,{},on),false);
+  assert.equal(officialRecordingEnabled({},enabled,on),false);
+  assert.equal(officialRecordingEnabled(enabled,enabled,on),true);
+  assert.doesNotThrow(()=>assertGradeUnlocked(null));
+  assert.doesNotThrow(()=>assertGradeUnlocked({schoolId:"school",revision:2}));
+  assert.throws(()=>assertGradeUnlocked({officialRecording:null}));
+  assert.throws(()=>assertGradeUnlocked({officialRecording:{}}));
+  assert.equal(officialRecordingMatches({schoolId:"school",offeringId:"class",revision:2,sourceDigest:"digest",officialRecording:{schoolId:"school",offeringId:"class",finalizationRevision:2,sourceDigest:"digest",submissionId:"wrong",policyRevision:1,recordedByPersonId:"registrar"}},"school","class"),false);
+});

@@ -76,18 +76,18 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
       if(!current(c,g)||turn!==reviewRun)return;
       if(data.offeringId!==row.offeringId||data.finalizationRevision!==row.finalizationRevision||data.stage!==row.stage)throw Error("Review stage changed. Refresh the queue.");
       review=data;
-      detail.replaceChildren(node("h3",row.subjectName+" · "+row.sectionName,"font-extrabold break-words"),node("p",labels[data.stage]+" · Frozen revision "+data.finalizationRevision+" · "+data.studentCount+" students. "+(data.stage==="recording"?"Canonical live evidence and approval history verified in a read-only transaction. Official recording is not enabled; this check does not lock or release grades.":"Approval does not officially record or release grades."),"text-sm text-slate-600 mt-2"));
+      detail.replaceChildren(node("h3",row.subjectName+" · "+row.sectionName,"font-extrabold break-words"),node("p",labels[data.stage]+" · Frozen revision "+data.finalizationRevision+" · "+data.studentCount+" students. "+(data.stage==="recording"?"Canonical live evidence and approval history verified in a read-only transaction. "+(data.recordingEnabled?"Recording locks this revision and does not release grades.":"Official recording is not enabled; this check does not lock or release grades."):"Approval does not officially record or release grades."),"text-sm text-slate-600 mt-2"));
       const list=node("div","","grid gap-1 max-h-80 overflow-auto my-3");
       for(const grade of data.grades||[]){const line=node("div","","flex justify-between gap-3 border-b py-2 text-sm");line.append(node("span",grade.name,"break-words min-w-0"),node("strong",String(grade.finalGrade),"shrink-0"));list.append(line);}
       detail.append(list);
-      if(data.stage==="recording"){
+      if(data.stage==="recording"&&!data.recordingEnabled){
         detail.append(button("Close readiness review",()=>{++reviewRun;review=null;detail.hidden=true;detail.replaceChildren();}));return;
       }
       const rationale=field(detail,"Reason (required for return or rejection)",node("textarea"));rationale.maxLength=500;rationale.rows=3;
       const check=node("input");check.type="checkbox";
       const checkLabel=node("label"," I reviewed the entire frozen grade revision.","flex gap-2 items-start text-sm my-3");checkLabel.prepend(check);detail.append(checkLabel);
       const decisions=node("div","","flex flex-wrap gap-2");
-      for(const [decision,label] of [["approve","Approve stage"],["return","Return for correction"],["reject","Reject"]]){
+      for(const [decision,label] of data.stage==="recording"?[["record","Record official grades"]]:[["approve","Approve stage"],["return","Return for correction"],["reject","Reject"]]){
         const b=button(label,()=>void decide(decision,rationale.value,check.checked));decisions.append(b);
       }
       decisions.append(button("Close review",()=>{++reviewRun;review=null;detail.hidden=true;detail.replaceChildren();}));detail.append(decisions);
@@ -96,14 +96,14 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   }
   async function decide(decision,reason,confirmed){
     if(busy||!review||!current())return;
-    if(!confirmed||(decision!=="approve"&&reason.trim().length<8)){status.textContent="Confirm the review and provide at least eight characters for a return or rejection.";return;}
+    if(!confirmed||(!["approve","record"].includes(decision)&&reason.trim().length<8)){status.textContent="Confirm the review and provide at least eight characters for a return or rejection.";return;}
     const c=context,g=generation,receipt=review;busy=true;const controls=[...detail.querySelectorAll("button,input,textarea")];controls.forEach(x=>x.disabled=true);
     try{
-      const result=await call("decide_grade_approval",{offeringId:receipt.offeringId,finalizationRevision:receipt.finalizationRevision,expectedRevision:receipt.revision,expectedStage:receipt.stage,expectedSourceDigest:receipt.sourceDigest,decision,reason,confirmReviewed:true},c,g);
+      const result=await call(decision==="record"?"record_official_grade":"decide_grade_approval",{offeringId:receipt.offeringId,finalizationRevision:receipt.finalizationRevision,expectedRevision:receipt.revision,expectedStage:receipt.stage,expectedSourceDigest:receipt.sourceDigest,decision,reason,confirmReviewed:true},c,g);
       if(!current(c,g)||review!==receipt)return;
       if(result.submissionId!==receipt.submissionId||result.revision!==receipt.revision+1)throw Error("Decision receipt could not be verified.");
       review=null;detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;more.hidden=true;
-      status.textContent=result.nextStage?"Decision recorded. Next: "+labels[result.nextStage]+". Refresh the queue.":result.state==="approval_chain_complete"?"Approval chain complete. Refresh the queue to check recording readiness.":result.state==="returned_for_correction"?"Returned for correction. Refresh the queue.":"Rejection recorded. Refresh the queue.";
+      status.textContent=result.nextStage?"Decision recorded. Next: "+labels[result.nextStage]+". Refresh the queue.":result.state==="officially_recorded"?"Official grades recorded and locked. Student release is separate.":result.state==="approval_chain_complete"?"Approval chain complete. Refresh the queue to check recording readiness.":result.state==="returned_for_correction"?"Returned for correction. Refresh the queue.":"Rejection recorded. Refresh the queue.";
     }catch(e){if(current(c,g)){review=null;detail.replaceChildren(node("p",(e?.message||"Decision could not be confirmed.")+" Refresh the queue and reopen the revision before retrying.","text-sm break-words"));}}
     finally{if(current(c,g)){busy=false;load.disabled=false;more.disabled=false;}}
   }
