@@ -67,11 +67,12 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const assign=assessments.createSchoolAssessmentService({db});
   const respond=submissions.createSchoolAssessmentSubmissionService({db});
   const grade=gradebook.createSchoolGradebookService({db});
-  const question={id:"q1",prompt:"Which number is even?",points:3,
+  const image={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAADAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AL+AD//Z",alt:"Test reference"};
+  const question={id:"q1",prompt:"Which number is [[b:even]]?",contentFormat:"formatted_v1",image,points:3,
    options:[{id:"a",text:"2"},{id:"b",text:"3"}],correctOptionId:"a"};
   const second={id:"q2",prompt:"Which number is odd?",points:2,
    options:[{id:"a",text:"2"},{id:"b",text:"3"}],correctOptionId:"b"};
-  const extra=Array.from({length:98},(_,i)=>({...question,id:"extra"+i,prompt:"Extra question "+(i+1),points:1}));
+  const extra=Array.from({length:98},(_,i)=>({id:"extra"+i,prompt:"Extra question "+(i+1),points:1,options:question.options,correctOptionId:"a"}));
   const rows=[
    ["platform_schools/"+schoolId,{state:"active",compatibilityMode:"v4_only"}],
    ["platform_schools/"+other,{state:"active",compatibilityMode:"v4_only"}],
@@ -92,6 +93,8 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const published=await assign(req(teacher,"publish",{taskId,expectedRevision:1}));
   const visible=(await assign(req(student,"student_task",{taskId}))).assignment;
   assert.equal(visible.multipleChoiceQuestions.length,100);
+  assert.deepEqual(visible.multipleChoiceQuestions.find(q=>q.id==="q1").image,image);
+  assert.equal(visible.multipleChoiceQuestions.find(q=>q.id==="q1").contentFormat,"formatted_v1");
   const frozenTask=(await taskRef.get()).data();
   assert.deepEqual(frozenTask.choiceSettings,{version:1,shuffleQuestions:true,shuffleChoices:true});
   assert.deepEqual(visible,(await assign(req(student,"student_task",{taskId}))).assignment);
@@ -107,13 +110,15 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await assert.rejects(respond(req(student,"my_status",{taskId},other)),{code:"permission-denied"});
   await assert.rejects(respond(req(outsider,"submit",{taskId,answers:[],expectedDraftRevision:0})),{code:"permission-denied"});
   // Editing the original blueprint cannot silently change an issued answer key.
-  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{title:"Objective quiz edited",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:false,shuffleChoices:false},multipleChoiceQuestions:[{...question,correctOptionId:"b"},second,...extra]}}));
+  await assert.rejects(create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{title:"Old editor",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[second]}})),{code:"failed-precondition"});
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{choiceContentVersion:1,title:"Objective quiz edited",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:false,shuffleChoices:false},multipleChoiceQuestions:[{...question,correctOptionId:"b"},second,...extra]}}));
   assert.deepEqual((await assign(req(student,"student_task",{taskId}))).assignment.multipleChoiceQuestions,visible.multipleChoiceQuestions);
   assert.deepEqual(card.choiceDisplayOrder,visible.choiceDisplayOrder);
+  assert.equal(JSON.stringify(card).includes(image.base64),false);
   const answers=visible.multipleChoiceQuestions.filter(q=>q.id!=="q2").map(q=>({questionId:q.id,optionId:"a"}));
   // A stale editor omitting the new setting must not silently reset it.
-  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:2,blueprint:{title:"Enable choice shuffle",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
-  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:3,blueprint:{title:"Older client edit",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second,...extra]}}));
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:2,blueprint:{choiceContentVersion:1,title:"Enable choice shuffle",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:3,blueprint:{choiceContentVersion:1,title:"Preserve shuffle settings on edit",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second,...extra]}}));
   assert.deepEqual((await db.doc(p+"assessment_blueprints/"+resource.id).get()).data().choiceSettings,{version:1,shuffleQuestions:false,shuffleChoices:true});
   const draft=await respond(req(student,"save_draft",{taskId,answers,expectedRevision:0,submissionVersion:0}));
   assert.equal(draft.revision,1);

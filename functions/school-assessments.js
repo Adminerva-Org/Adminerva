@@ -797,7 +797,7 @@ function createSchoolAssessmentService({db}){
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {assessments:docs.map(doc=>({
+   return {choiceContentVersion:1,assessments:docs.map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
