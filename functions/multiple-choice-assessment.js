@@ -160,6 +160,7 @@ function checkedChoiceScores(questions,key,answers,rubric){
 }
 // Read-only analysis of latest verified responses, in original question order.
 function summarizeChoiceResponses(questions,key,rubric,responses){
+ if(!responses.length)checkedChoiceScores(questions,key,[],rubric);
  const items=questions.map((q,i)=>({questionId:q.id,number:i+1,points:q.points,
   options:q.options.map(o=>({optionId:o.id,count:0,correct:o.id===key[i]?.correctOptionId})),unanswered:0,correct:0}));
  let total=0,min=null,max=null;const distribution=new Map();
