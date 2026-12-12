@@ -4,7 +4,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
-const {SOURCE:CHOICE_SOURCE,normalizeQuestions,normalizeChoiceSettings,hasChoiceContent,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,normalizeQuestions,normalizeChoiceSettings,hasChoiceContent,hasLearningSupport,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
 function documentId(value) {
   if(typeof value!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(value))deny("invalid-argument","Invalid assessment identifier.");
   return value;
@@ -296,7 +296,7 @@ function createTeacherBlueprintService({db}) {
     if(action==="list") {
       if(ctx.platformOverride){
         const all=await collection.limit(151).get();
-        return {choiceContentVersion:1,items:all.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status!=="archived")
+        return {choiceContentVersion:1,choiceLearningSupportVersion:1,items:all.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().status!=="archived")
           .slice(0,150).map(doc=>serialize(doc,ctx)),truncated:all.size===151};
       }
       const [owned,schoolShared,individual]=await Promise.all([
@@ -310,7 +310,7 @@ function createTeacherBlueprintService({db}) {
         if(value.schoolId===ctx.schoolId && canReadBlueprint(value,ctx.uid) && value.status!=="archived")
           records.set(doc.id,serialize(doc,ctx));
       }
-      return {choiceContentVersion:1,items:[...records.values()].slice(0,150),truncated:owned.size===50||schoolShared.size===50||individual.size===50};
+      return {choiceContentVersion:1,choiceLearningSupportVersion:1,items:[...records.values()].slice(0,150),truncated:owned.size===50||schoolShared.size===50||individual.size===50};
     }
     if(action==="update" || action==="archive") {
       const id=documentId(input.resourceId),ref=collection.doc(id);
@@ -340,6 +340,8 @@ function createTeacherBlueprintService({db}) {
           deny("failed-precondition","Create a separate blueprint to change between multiple-choice and other response formats.");
         if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&hasChoiceContent(original.data().multipleChoiceQuestions)&&input.blueprint.choiceContentVersion!==1)
           deny("failed-precondition","This assessment contains formatting or images. Reload Assessment Studio before editing it.");
+        if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&hasLearningSupport(original.data().multipleChoiceQuestions)&&input.blueprint.choiceLearningSupportVersion!==1)
+          deny("failed-precondition","This assessment contains hints or answer feedback. Reload Assessment Studio before editing it.");
         // Older cached clients omit shuffle settings; retain the existing policy.
         if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&input.blueprint.choiceSettings===undefined)
           fields.choiceSettings=normalizeChoiceSettings(original.data().choiceSettings);
