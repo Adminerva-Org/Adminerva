@@ -501,7 +501,7 @@ function createPeopleDirectoryService({db}) {
       return {
         items:docs.map(person=>({
           personId:person.id,displayName:person.data().displayName,
-          kind:person.data().kind,status:person.data().status,
+          kind:person.data().kind,status:person.data().status,testAccount:person.data().testAccount===true,
           accountLinked:Boolean(person.data().authUid),
           activationReady:Boolean(person.data().activationEmailHash),schoolId:ctx.schoolId,
           revision:Number(person.data().revision)||1
@@ -650,7 +650,7 @@ function createPeopleDirectoryService({db}) {
         }));
       return {
         schoolId:ctx.schoolId,person:{
-          personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,
+          personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,testAccount:data.testAccount===true,
           studentNumber:data.studentNumber||"",birthDate:data.birthDate||"",
           primaryGuardianName:data.primaryGuardianName||"",
           primaryGuardianEmail:data.primaryGuardianEmail||"",
@@ -674,7 +674,7 @@ function createPeopleDirectoryService({db}) {
         relationships:relationships.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>
           data.kind==="student"?{
             kind:"enrollment",id:doc.id,offeringId:doc.data().offeringId,
-            status:doc.data().status,revision:doc.data().revision||1
+            status:doc.data().status,revision:doc.data().revision||1,testEnrollment:doc.data().testEnrollment===true
           }:{
             kind:"teaching_assignment",id:doc.id,offeringId:doc.data().offeringId,
             status:doc.data().status,revision:doc.data().revision||1
@@ -862,7 +862,7 @@ function createPeopleDirectoryService({db}) {
         tx.set(memberRef,{schoolId:ctx.schoolId,personId,status:"active",roles,revision,
           displayName:String(person.data().displayName||"").slice(0,140),
           updatedAt:now,updatedByUid:ctx.uid},{merge:true});
-        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,...(current.data().testStudentAccess===true?{testStudentAccess:true}:{}),revision,updatedAt:now});
+        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           personId,action:"linked_staff_access_activated",role,reason,createdAt:now});
       });
@@ -948,7 +948,7 @@ function createPeopleDirectoryService({db}) {
         const now=FieldValue.serverTimestamp(),revision=currentRevision+1;
         tx.update(targetRef,{status:"active",revision,restoredAt:now,
           restoredByUid:ctx.uid,restoreReason:reason,updatedAt:now,updatedByUid:ctx.uid});
-        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,revision,updatedAt:now});
+        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,...(current.data().testStudentAccess===true?{testStudentAccess:true}:{}),revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           action:"school_membership_restored",reason,createdAt:now});
       });

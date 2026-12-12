@@ -24,4 +24,10 @@ async function legacyStudentAccountAllowed({db,uid,schools=null}){
   if(index.size>=51)return false;
   return !index.docs.some(d=>d.data()?.status==="active");
 }
-module.exports={isTestDesignation,isSchoolTestStudent,legacyStudentAccountAllowed};
+function controlledTestPlacement({schoolId,personId,person,member,designation}){
+  return person?.schoolId===schoolId&&person.kind==="student"&&person.status==="active"&&person.testAccount===true&&validUid(person.authUid)&&
+    member?.schoolId===schoolId&&member.personId===personId&&member.status==="active"&&member.testStudentAccess===true&&
+    Array.isArray(member.roles)&&member.roles.length===1&&member.roles[0]==="student"&&designation?.kind==="student"&&designation.status==="active";
+}
+function testEnrollmentRow(row){return row?.testEnrollment===true&&row?.registrationId==null;}
+module.exports={isTestDesignation,isSchoolTestStudent,legacyStudentAccountAllowed,controlledTestPlacement,testEnrollmentRow};
