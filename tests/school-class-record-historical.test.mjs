@@ -714,3 +714,20 @@ test("approval policies cannot cross school, program or academic period",()=>{
   assert.equal(validApprovalPolicy({...policy,requiresShsCoordinator:"false"},"a","p","t"),false);
   assert.equal(validApprovalPolicy({...policy,dueAt:1},"a","p","t"),false);
 });
+
+const {queueStage,gradeApprovalProjection}=require("../functions/school-class-record.js");
+test("grade queue stage is fail-closed and excludes submitting and previous reviewers",()=>{
+  const row={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject",teacherPersonId:"teacher",finalizationRevision:2,revision:2,state:"submitted_for_review",approval:{requiresShsCoordinator:true,stageIndex:1,reviewers:["sac"],dueAt:123,late:true}};
+  assert.equal(queueStage(row,"school","coordinator"),"shs_coordinator");
+  assert.equal(queueStage(row,"other","coordinator"),null);
+  assert.equal(queueStage(row,"school","teacher"),null);
+  assert.equal(queueStage(row,"school","sac"),null);
+  assert.equal(queueStage({...row,approval:{...row.approval,stageIndex:2}},"school","principal"),null);
+  assert.equal(queueStage({...row,state:"returned_for_correction"},"school","coordinator"),null);
+  const projection=gradeApprovalProjection(row);
+  assert.equal(projection.currentStage,"shs_coordinator");
+  assert.equal(projection.completedStages,1);
+  assert.equal(projection.late,true);
+  assert.equal("reviewers" in projection,false);
+  assert.equal(gradeApprovalProjection({...row,approval:null}).currentStage,null);
+});

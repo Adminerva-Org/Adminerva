@@ -1650,12 +1650,27 @@ function syncFinalGradeReleaseControls(preview){
     withdrawFinalButton.disabled=false;
   }
 }
+function gradeApprovalStatus(preview){
+  const receipt=preview.gradeSubmission,policy=preview.approvalPolicy,revision=preview.finalization;
+  const stageLabel={sac:"Subject Area Coordinator",shs_coordinator:"SHS Coordinator",principal:"Principal",registrar:"Registrar"};
+  const date=value=>Number.isFinite(value)?new Date(value).toLocaleString():"Unavailable";
+  if(receipt){
+    const base="Revision "+receipt.revision+" · ";
+    if(receipt.state==="returned_for_correction"||receipt.state==="rejected")return base+(receipt.state==="rejected"?"Rejected":"Returned for correction")+(receipt.reason?" — "+receipt.reason:"")+". Review the Class Record and finalize a new revision.";
+    if(receipt.state==="approval_chain_complete")return base+"Approval chain complete. Official recording and release authorization are not yet enforced.";
+    if(receipt.currentStage)return base+"Awaiting "+stageLabel[receipt.currentStage]+" · "+receipt.completedStages+"/"+receipt.stages.length+" approved"+(receipt.late?" · submitted late":"")+". Submission does not release grades.";
+    return base+"Submitted for review without a configured approval chain.";
+  }
+  if(revision?.releasedRevision)return "An existing released grade requires a separate correction review.";
+  if(policy)return "Review chain: "+policy.stages.map(s=>stageLabel[s]).join(" → ")+". "+(!policy.open?"Opens "+date(policy.opensAt):"Due "+date(policy.dueAt)+(policy.late?" (late submission will be recorded)":""))+". Submission does not release grades.";
+  return "Submit a complete frozen revision for review. No configured approval chain; submission does not release or officially approve grades.";
+}
 function renderFinalizationPreview(preview){
   finalizationPreview=preview;
   syncFinalGradeReleaseControls(preview);
   const submit=el("cr-submit-final-grades"),status=el("cr-submit-final-status"),revision=preview.finalization;
-  submit.disabled=!preview.canSubmitGrades||!preview.ready||!revision||revision.stale||Boolean(revision.releasedRevision)||Boolean(preview.gradeSubmission);
-  status.textContent=preview.gradeSubmission?"Revision "+preview.gradeSubmission.revision+" submitted for review. Approval routing is not yet enabled.":revision?.releasedRevision?"An existing released grade requires a separate correction review.":"Submit a complete frozen revision for review. Submission does not release or officially approve grades.";
+  submit.disabled=!preview.canSubmitGrades||!preview.ready||!revision||revision.stale||Boolean(revision.releasedRevision)||Boolean(preview.gradeSubmission)||preview.approvalPolicy?.open===false;
+  status.textContent=gradeApprovalStatus(preview);
   finalizeState.className="cr-readiness mt-4";
   finalizeBlockers.replaceChildren();
   finalizePreview.replaceChildren();
@@ -2206,7 +2221,7 @@ el("cr-submit-final-grades").addEventListener("click",()=>void(async()=>{
   const result=await scoped(classRecordApi,"submit_final_grades",{offeringId,expectedFinalizationRevision:revision,confirmReviewed:true});
   if(currentOfferingId!==offeringId||!finalizeDialog.open||finalizationPreview?.finalization?.revision!==revision)return;
   if(result.offeringId!==offeringId||result.revision!==revision)throw Error("Submission scope could not be verified.");
-  preview.gradeSubmission={state:result.state,revision};el("cr-submit-final-status").textContent="Revision "+revision+" submitted for review. Approval routing is not yet enabled.";
+  preview.gradeSubmission=result.gradeSubmission||{state:result.state,revision};el("cr-submit-final-status").textContent=gradeApprovalStatus(preview);
  }catch(error){if(currentOfferingId===offeringId&&finalizeDialog.open){el("cr-submit-final-status").textContent=(error?.message||"Submission could not be confirmed.")+" Close and reload the review before retrying.";}}
 })());
 releaseFinalButton.addEventListener("click",()=>void releaseFinalGrade());

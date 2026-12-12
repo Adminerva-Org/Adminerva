@@ -46,6 +46,7 @@
 
   <p id="sr-status" class="sr-notice" role="status" aria-live="polite">Checking Student Records access…</p>
 
+  <section id="sr-grade-approval" class="sr-card" hidden></section>
   <nav id="sr-workspace-nav" class="sr-file-tabs" aria-label="Registrar records workspace" hidden><button id="sr-mode-students" type="button" class="sr-btn secondary" aria-pressed="true">Student files</button><button id="sr-mode-requests" type="button" class="sr-btn secondary" aria-pressed="false">Document requests</button></nav>
   <section id="sr-requests-workspace" class="sr-card" hidden>
     <div class="flex flex-wrap gap-2 items-start justify-between"><h2 class="text-lg font-extrabold">Document request queue</h2><div class="flex flex-wrap gap-2"><button id="sr-certificate-settings" type="button" class="sr-btn secondary" hidden>Certificate settings</button><button id="sr-certificate-verify" type="button" class="sr-btn secondary">Verify reference</button><button id="sr-queue-refresh" type="button" class="sr-btn secondary">Refresh</button></div></div>
@@ -299,7 +300,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261207-ios-files1"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261213-grade-approval1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=3e369f68b2b5"></script>
 </body>
 </html>
