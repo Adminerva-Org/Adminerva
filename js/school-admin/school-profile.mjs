@@ -11,6 +11,8 @@ const campusDialog=el("sp-campus-dialog"),campusForm=el("sp-campus-form"),
   lifecycleDialog=el("sp-campus-lifecycle-dialog"),lifecycleForm=el("sp-campus-lifecycle-form");
 let picker=null,model={profile:null,campuses:[]},busy=false,profileDirty=false,campusDirty=false,
   editingCampus=null,lifecycleChange=null,loadRun=0;
+let branding=null;
+const logoFile=el("sp-logo-file"),logoPreview=el("sp-logo-preview"),logoStatus=el("sp-logo-status");
 
 function platformModePayload(){
   try{return sessionStorage.getItem("Adminerva_platform_school_mode")==="assist"?{platformMode:"assist"}:{};}catch{return {};}
@@ -35,8 +37,69 @@ function setBusy(value,message=""){
   for(const control of profileForm.elements)control.disabled=value;
   el("sp-add-campus").disabled=value;
   for(const dialog of [campusDialog,lifecycleDialog])for(const control of dialog.querySelectorAll("button,input,select,textarea"))control.disabled=value;
+  syncBrandingControls();
   if(message)say(message);
 }
+function syncBrandingControls(){
+  logoFile.disabled=busy||!branding;
+  el("sp-logo-save").disabled=busy||!branding||!logoFile.files?.length;
+  el("sp-logo-remove").disabled=busy||!branding?.logo;
+  el("sp-logo-refresh").disabled=busy;
+}
+function renderBranding(value,message){
+  branding=value;logoFile.value="";logoPreview.hidden=true;logoPreview.removeAttribute("src");
+  if(value?.logo?.mime==="image/jpeg"&&typeof value.logo.base64==="string"&&value.logo.base64.length<=21848&&/^[A-Za-z0-9+/]+={0,2}$/.test(value.logo.base64)){
+    logoPreview.src="data:image/jpeg;base64,"+value.logo.base64;logoPreview.hidden=false;
+  }
+  logoStatus.textContent=message||(value?.logo?"Published school logo":"No logo published");
+  syncBrandingControls();
+}
+async function loadBranding(){
+  const run=loadRun;
+  el("sp-branding").hidden=false;renderBranding(null,"Loading branding…");
+  try{
+    const result=await scoped("get_branding");
+    if(run!==loadRun)return;
+    if(!Number.isSafeInteger(result?.revision)||result.revision<0)throw Error("Unsupported branding response");
+    renderBranding(result);
+  }catch{if(run===loadRun)renderBranding(null,"Branding is unavailable in this context. Refresh to retry.");}
+}
+async function compressLogo(file){
+  if(!file||!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>5*1024*1024)throw Error("Choose a PNG, JPEG or WebP file no larger than 5 MB.");
+  const image=await createImageBitmap(file);
+  try{
+    if(!image.width||!image.height||image.width>8192||image.height>8192)throw Error("Choose a smaller source image.");
+    for(const size of [256,192,128]){
+      const canvas=document.createElement("canvas"),scale=Math.min(1,size/Math.max(image.width,image.height));
+      canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+      const ctx=canvas.getContext("2d");if(!ctx)throw Error("Image processing unavailable.");
+      ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      for(const quality of [.88,.75,.6]){
+        const data=canvas.toDataURL("image/jpeg",quality);
+        if(data.startsWith("data:image/jpeg;base64,")&&data.length-23<=21844)return {mime:"image/jpeg",base64:data.slice(23)};
+      }
+    }
+    throw Error("Logo could not be compressed. Choose a simpler image.");
+  }finally{image.close();}
+}
+async function saveLogo(remove){
+  if(busy||!branding)return;
+  if(!confirm(remove?"Remove the school logo from public displays?":"Publish this school-approved logo on public-facing displays?"))return;
+  const lease=picker.scope.lease(),revision=branding.revision,run=loadRun,file=logoFile.files?.[0];
+  setBusy(true);logoStatus.textContent=remove?"Removing logo…":"Preparing school logo…";
+  try{
+    const logo=remove?null:await compressLogo(file);
+    picker.scope.assertLease(lease);
+    const result=await scoped("save_branding",{expectedRevision:revision,logo});
+    if(run!==loadRun)return;
+    renderBranding(result,remove?"School logo removed.":"School logo published.");
+  }catch(error){if(run===loadRun){renderBranding(null,error?.message||"Logo save could not be confirmed. Refresh before retrying.");}}
+  finally{if(run===loadRun)setBusy(false);}
+}
+logoFile.addEventListener("change",syncBrandingControls);
+el("sp-logo-save").onclick=()=>void saveLogo(false);
+el("sp-logo-remove").onclick=()=>void saveLogo(true);
+el("sp-logo-refresh").onclick=()=>{if(!busy){setBusy(true);void loadBranding().finally(()=>setBusy(false));}};
 function profileData(){
   const data=new FormData(profileForm),out={};
   for(const key of ["officialName","shortName","institutionType","primaryEmail","phone","website","timezone","locale",
@@ -89,7 +152,7 @@ async function load(){
   const run=++loadRun;setBusy(true,"Loading school profile and campuses…");
   try{
     const result=await scoped("get");if(run!==loadRun)return false;
-    model={profile:result.profile,campuses:result.campuses||[]};populateProfile();renderCampuses();
+    model={profile:result.profile,campuses:result.campuses||[]};populateProfile();renderCampuses();await loadBranding();if(run!==loadRun)return false;
     say("School profile loaded · "+model.campuses.filter(c=>c.status==="active").length+" active campus"+(model.campuses.filter(c=>c.status==="active").length===1?"":"es")+".");
     return true;
   }catch(error){
@@ -190,11 +253,11 @@ picker=createTenantSchoolPicker({
     examEditor.reset();
     ++loadRun;profileDirty=false;campusDirty=false;editingCampus=null;lifecycleChange=null;
     if(campusDialog.open)campusDialog.close();if(lifecycleDialog.open)lifecycleDialog.close();
-    model={profile:null,campuses:[]};profileForm.reset();el("sp-campus-list").replaceChildren();workspace.hidden=true;
+    model={profile:null,campuses:[]};renderBranding(null,"");el("sp-branding").hidden=true;profileForm.reset();el("sp-campus-list").replaceChildren();workspace.hidden=true;
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){
-      examEditor.reset();workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
+      examEditor.reset();renderBranding(null,"");el("sp-branding").hidden=true;workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
     }
     workspace.hidden=false;examEditor.show(scope.current.schoolId);void load();
   }

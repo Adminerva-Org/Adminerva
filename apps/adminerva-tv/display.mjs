@@ -1,12 +1,14 @@
 import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
-const form = byId("pair"), board = byId("board"), status = byId("status");
+const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
+const hasVisibleFeed=()=>!board.hidden||!lobbyBoard.hidden;
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
 let schoolTimeAnchor = null, scheduleRows = [];
+let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1;
 let ready = false;
 let verifiedSchedule = false, availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
 const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
@@ -112,11 +114,25 @@ function clearBoard(preserveRotation = false) {
     clearAction(); attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
+  lobbyBoard.hidden=true;
+  lobbyNotices=[];lobbySettings=null;lobbyPageIndex=-1;
+  delete lobbyBoard.dataset.theme;delete lobbyBoard.dataset.layout;
+  byId("lobby-kind").textContent="";byId("lobby-heading").textContent="Welcome";byId("lobby-page").textContent="";
+  const logo=byId("lobby-school-logo");logo.hidden=true;logo.removeAttribute("src");
+  byId("lobby-school-name").textContent="";
+  byId("lobby-school-short-name").textContent="";
+  byId("lobby-school-short-name").hidden=true;
+  byId("lobby-items-state").textContent="";
+  byId("lobby-items").replaceChildren();
+  byId("lobby-queue").hidden=true;
+  byId("lobby-queue-current").textContent="";byId("lobby-queue-waiting").textContent="";
+  byId("lobby-service").hidden=true;
+  for(const id of ["lobby-service-status","lobby-service-hours","lobby-service-instructions"])byId(id).textContent="";
   byId("class-actions").hidden=true;
   byId("school-feature").hidden=true;
   byId("current-event").hidden=true;
   byId("current-event").textContent="";
-  byId("display-title").textContent = "Classroom display";
+  byId("display-title").textContent = "Adminerva display";
   byId("school-date").textContent = "";
   byId("schedule").replaceChildren();
   byId("items").replaceChildren();
@@ -157,8 +173,58 @@ function listRow(list, label, title, body, marker = null) {
   list.append(row);
 }
 
+function renderLobbyPage(time){
+  if(lobbyBoard.hidden||!lobbySettings)return;
+  const page=lobbyPage(lobbyNotices,lobbySettings,time);
+  if(page.page===lobbyPageIndex)return;
+  lobbyPageIndex=page.page;
+  const list=byId("lobby-items");list.replaceChildren();
+  const dateFormat=new Intl.DateTimeFormat(undefined,{timeZone,dateStyle:"medium",timeStyle:"short"});
+  for(const item of page.items){
+    const eventTime=item.event?"Event · "+dateFormat.format(item.event.startsAt)+" – "+dateFormat.format(item.event.endsAt):"";
+    listRow(list,item.title,eventTime,item.body);
+  }
+  byId("lobby-page").textContent=page.pages>1?(page.page+1)+" / "+page.pages:"";
+}
+byId("lobby-school-logo").addEventListener("error",event=>{event.currentTarget.hidden=true;event.currentTarget.removeAttribute("src");});
+function showLobby(feed){
+  clearBoard();
+  byId("display-title").textContent=feed.label;
+  byId("school-date").textContent=feed.date;
+  byId("lobby-school-name").textContent=feed.schoolName;
+  const logo=byId("lobby-school-logo");
+  if(feed.schoolLogo){logo.src="data:image/jpeg;base64,"+feed.schoolLogo.base64;logo.hidden=false;}
+  const shortName=byId("lobby-school-short-name");
+  shortName.textContent=feed.schoolShortName;
+  shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
+  lobbySettings=feed.presentation;lobbyNotices=feed.items;
+  if(feed.queue){
+    byId("lobby-queue-current").textContent=feed.queue.current??"—";
+    byId("lobby-queue-waiting").textContent=feed.queue.waitingCount+" waiting";
+    byId("lobby-queue").hidden=false;
+  }
+  if(feed.serviceInfo){
+    const info=feed.serviceInfo,labels={information_only:"",open:"Reported open",limited:"Reported limited service",closed:"Reported closed"};
+    byId("lobby-service-status").textContent=labels[info.status];
+    byId("lobby-service-hours").textContent=info.hours?"Hours: "+info.hours:"";
+    byId("lobby-service-instructions").textContent=info.instructions;
+    byId("lobby-service").hidden=false;
+  }
+  lobbyBoard.dataset.theme=lobbySettings.theme;lobbyBoard.dataset.layout=lobbySettings.layout;
+  byId("lobby-kind").textContent=INFORMATION_CHANNEL_LABELS[feed.channelType];
+  byId("lobby-heading").textContent=lobbySettings.welcome;
+  byId("lobby-items-state").textContent=feed.itemState!=="ready"?"School announcements are temporarily unavailable.":feed.items.length?"":"No public announcements right now.";
+  timeZone=feed.timeZone;
+  schoolTimeAnchor={server:feed.displayTimeMs,monotonic:performance.now()};
+  expiresAt={wall:Date.now()+feed.ttlMs,monotonic:performance.now()+feed.ttlMs};
+  lobbyBoard.hidden=false;
+  clock();
+  status.textContent="Display connected";
+  expiryTimer=setTimeout(expireIfNeeded,feed.ttlMs);
+}
 function show(feed) {
-  clearBoard(true);
+  if(isInformationChannel(feed))return showLobby(feed);
+  clearBoard(!board.hidden);
   byId("display-title").textContent = feed.label;
   byId("school-date").textContent = feed.date;
   timeZone = feed.timeZone;
@@ -206,7 +272,7 @@ function expireIfNeeded() {
     return;
   }
   clearBoard();
-  if (connected) status.textContent = "Waiting for an updated classroom feed.";
+  if (connected) status.textContent = "Waiting for an updated display feed.";
 }
 
 async function api(action, data, controller) {
@@ -240,11 +306,11 @@ async function refresh() {
   try {
     const result = await api("feed", {}, controller);
     if (version !== requestVersion || document.hidden || navigator.onLine === false) return;
-    if (result === null) return reset("Enter your classroom access code.");
+    if (result === null) return reset("Enter your display access code.");
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
       clearBoard();
-      status.textContent = "Waiting for a verified classroom feed.";
+      status.textContent = "Waiting for a verified display feed.";
       return;
     }
     show(feed);
@@ -252,7 +318,7 @@ async function refresh() {
   } catch {
     if (version !== requestVersion) return;
     expireIfNeeded();
-    status.textContent = board.hidden ? "Reconnecting. Classroom content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
+    status.textContent = !hasVisibleFeed() ? "Reconnecting. Display content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
   } finally {
     if (version === requestVersion) {
       pending = null;
@@ -273,13 +339,13 @@ form.addEventListener("submit", async event => {
   const controller = new AbortController();
   pending = controller;
   start.disabled = true;
-  status.textContent = "Connecting to your classroom…";
+  status.textContent = "Connecting to your display…";
   try {
     const reply = await api("pair", input, controller);
     if (version !== requestVersion) return;
     if (reply?.paired !== true) {
       byId("pin").value = "";
-      status.textContent = "Could not pair this display. Check the access code or ask your adviser.";
+      status.textContent = "Could not pair this display. Check the access code or ask your display manager.";
       return;
     }
     byId("pin").value = "";
@@ -287,7 +353,7 @@ form.addEventListener("submit", async event => {
     form.hidden = true;
     disconnect.textContent = "Switch channel";
     disconnect.hidden = false;
-    status.textContent = "Loading classroom timetable and notices…";
+    status.textContent = "Loading your display…";
     disconnect.focus();
   } catch (error) {
     if(version===requestVersion && error.message==="already-paired"){connected=true;form.hidden=true;disconnect.hidden=false;}
@@ -304,7 +370,7 @@ form.addEventListener("submit", async event => {
 async function finishDisconnect() {
   if (!ready || (pending && releasePending)) return;
   rememberRelease(true);
-  reset("Disconnecting this classroom display…");
+  reset("Disconnecting this display…");
   const version = requestVersion;
   const controller = new AbortController();
   pending = controller;
@@ -314,11 +380,11 @@ async function finishDisconnect() {
     if (version !== requestVersion) return;
     if (result !== null && result?.released !== true) throw new Error("Disconnect not confirmed");
     rememberRelease(false);
-    reset("Disconnected from this classroom.");
+    reset("Disconnected from this channel.");
     if (!document.hidden) byId("pin").focus();
   } catch {
     if (version !== requestVersion) return;
-    status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your adviser to revoke this device.";
+    status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your display manager to revoke this device.";
   } finally {
     if (version === requestVersion) {
       pending = null;
@@ -341,7 +407,7 @@ window.addEventListener("storage", event => {
     disconnect.hidden = false;
   } else if (releasePending && !pending) {
     releasePending = false;
-    reset("Disconnected from this classroom.");
+    reset("Disconnected from this channel.");
   }
 });
 fullscreen.addEventListener("click", async () => {
@@ -366,14 +432,14 @@ window.addEventListener("offline", () => {
   pending = null;
   clearTimeout(refreshTimer);
   clearBoard();
-  status.textContent = "Offline. Classroom content is hidden.";
+  status.textContent = "Offline. Display content is hidden.";
 });
 window.addEventListener("online", () => {
   if (releasePending) void finishDisconnect();
   else void refresh();
   if (ready) void checkForUpdate();
 });
-window.addEventListener("pagehide", () => reset("This classroom display is disconnected."));
+window.addEventListener("pagehide", () => reset("This display is disconnected."));
 
 function renderAnnouncement() {
   const strip = byId("announcement-strip"), pause = byId("announcement-pause");
@@ -457,6 +523,7 @@ function clock() {
   maybeApplyUpdate();
   const time = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
+  if(schoolTimeAnchor&&!lobbyBoard.hidden)renderLobbyPage(time);
   if (schoolTimeAnchor && !board.hidden) {
     const markers = scheduleMarkers(scheduleRows,time,timeZone);
     const active=scheduleRows.filter((_,i)=>markers[i]==="Now"), next=scheduleRows.filter((_,i)=>markers[i]==="Next");
@@ -485,7 +552,7 @@ function clock() {
 function resume() {
   disconnect.textContent = "Switch channel";
   if (awaitingRelease()) return void finishDisconnect();
-  reset("Checking for a paired classroom display…");
+  reset("Checking for a paired display…");
   connected = true;
   form.hidden = true;
   disconnect.hidden = false;

@@ -29,7 +29,7 @@
   <section id="displays-kiosks" hidden class="av-panel p-4 sm:p-5 space-y-2">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div><h2 class="font-extrabold">Displays &amp; Kiosks</h2>
-        <p class="text-sm text-slate-600">Plan departmental channels. Drafts remain inactive and do not issue access codes.</p></div>
+        <p class="text-sm text-slate-600">Manage school information displays and prepare departmental channel drafts.</p></div>
       <button id="displayChannelsOpen" type="button" class="av-btn">Manage display channels</button>
     </div>
     <dialog id="displayChannelsDialog" aria-labelledby="displayChannelsTitle" class="w-[min(94vw,760px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
@@ -47,7 +47,7 @@
         <div class="flex flex-wrap gap-2 sm:col-span-2"><button id="displayChannelSave" type="submit" class="av-btn">Create draft</button><button id="displayChannelCancel" type="button" class="av-btn" hidden>Cancel editing</button></div>
       </form>
       <div id="displayChannelsList" class="space-y-3"></div>
-      <p class="text-xs text-slate-600">Classroom displays retain their adviser-managed codes. Departmental activation and permissions require a later release.</p>
+      <p class="text-xs text-slate-600">Classroom displays retain their adviser-managed codes. Activation is available only for supported, enabled channel types.</p>
     </dialog>
   </section>
 
@@ -273,7 +273,7 @@
 <script defer src="js/core/adminerva-nav.js?v=3e369f68b2b5"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=3e369f68b2b5"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-displays1"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-displays3"></script>
 
 
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=3e369f68b2b5"></script>
