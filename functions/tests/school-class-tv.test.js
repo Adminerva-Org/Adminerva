@@ -15,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false,lobbyDeviceEnabled=false} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false,lobbyDeviceEnabled=false,departmentEnabled=false,departmentDeviceEnabled=false} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -64,15 +64,15 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, lobbyEnabled:()=>lobbyEnabled, now: () => time});
-  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, lobbyEnabled:()=>lobbyDeviceEnabled, now: () => time});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, lobbyEnabled:()=>lobbyEnabled,departmentEnabled:()=>departmentEnabled, now: () => time});
+  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled, now: () => time});
   return {
     channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
-    lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,now:()=>time})(input),
-    lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,now:()=>time})(input),
+    lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
+    lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
@@ -1209,7 +1209,7 @@ test("lobby runtime gate is explicit, shared and independent of new code issuanc
  assert.equal(lobbyRuntimeEnabled(enabled),true);
  assert.equal(lobbyRuntimeEnabled({...enabled,ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED:"false"}),true);
  const source=require("node:fs").readFileSync(require("node:path").join(__dirname,"../index.js"),"utf8");
- assert.match(source,/const classTvCore=\{[^\n]*lobbyEnabled:\(\)=>lobbyRuntimeEnabled\(\)\}/);
+ assert.match(source,/const classTvCore=\{[^\n]*lobbyEnabled:\(\)=>lobbyRuntimeEnabled\(\),departmentEnabled:\(\)=>departmentRuntimeEnabled\(\)\}/);
  assert.match(source,/createSchoolClassTvService\(\{\.\.\.classTvCore,resolveRoster:resolveAdvisoryRoster\}\)/);
  for(const factory of ["createClassTvPairingService","createClassTvFeedService","createClassTvReleaseService"])assert.ok(source.includes(factory+"(classTvCore)"));
 });
@@ -1255,4 +1255,45 @@ test("institution logo validation rejects arbitrary URLs, metadata and foreign s
  assert.equal(schoolLogo({...logo,base64:exif.toString("base64")}),null);
  assert.equal(brandingProjection({schoolId:"other",revision:1,logo},"fixture"),null);
  assert.deepEqual(brandingProjection({schoolId:"fixture",revision:1,logo,updatedByUid:"private"},"fixture"),{revision:1,logo});
+});
+
+
+test("public departmental information channels use separate rollout and exact school/type/device scope",async()=>{
+ const base={pilot:"canonical-advisories",overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}};
+ const blocked=setup({...base,lobbyEnabled:true,lobbyDeviceEnabled:true});
+ const draft=(channelType,displayMode="information_tv")=>({action:"create_display_channel_draft",expectedRevision:0,channelType,displayMode,name:channelType+" display"});
+ const activate=channel=>({action:"activate_display_channel",channelId:channel.channelId,expectedRevision:channel.revision});
+ const {channel:finance}=await blocked.channel("admin",draft("finance"));
+ await assert.rejects(blocked.channel("admin",activate(finance)),{code:"failed-precondition"});
+ const current=setup({...base,departmentEnabled:true,departmentDeviceEnabled:true});
+ assert.equal((await current.channel("admin",{action:"display_channel_catalog"})).departmentActivationAvailable,true);
+ for(const type of ["lobby","clinic","guidance","custom"]){
+   const {channel}=await current.channel("admin",draft(type));
+   await assert.rejects(current.channel("admin",activate(channel)),{code:"failed-precondition"});
+ }
+ for(const mode of ["operational_tv","interactive_kiosk"]){
+   const {channel}=await current.channel("admin",draft("finance",mode));
+   await assert.rejects(current.channel("admin",activate(channel)),{code:"failed-precondition"});
+ }
+ for(const type of ["faculty","registrar","finance","canteen","library","school_store","school_admin"]){
+   const {channel}=await current.channel("admin",draft(type));
+   await assert.rejects(current.channel("teacher",activate(channel)),{code:"permission-denied"});
+   const enabled=await current.channel("admin",activate(channel));
+   const device=await current.pairCode(enabled.code);assert.equal(device.paired,true);assert.equal(device.channelType,type);
+   const input={schoolId:device.schoolId,channelId:channel.channelId,channelType:type,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+   const feed=await current.lobbyFeed(input);assert.equal(feed.channelType,type);assert.equal(feed.schoolName,"Fixture school");assert.deepEqual(feed.items,[]);
+   assert.equal(await current.lobbyFeed({...input,channelType:type==="finance"?"registrar":"finance"}),null);
+   assert.equal(await current.lobbyFeed({...input,schoolId:"other"}),null);
+   assert.equal(await current.lobbyFeed({...input,displayMode:"interactive_kiosk"}),null);
+   assert.equal(await current.lobbyFeed({...input,sectionId:"section-a"}),null);
+   assert.deepEqual(await current.lobbyRelease(input),{released:true});
+ }
+ assert.equal(current.reads().rosterReads,0);
+});
+
+test("department information runtime gate is independently default-off",()=>{
+ const {departmentRuntimeEnabled,lobbyRuntimeEnabled}=require("../school-class-tv-policy.js");
+ const env={ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"};
+ assert.equal(departmentRuntimeEnabled(env),true);assert.equal(lobbyRuntimeEnabled(env),false);
+ for(const bad of [{},{ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"},{ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"true"},{...env,ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"TRUE"}])assert.equal(departmentRuntimeEnabled(bad),false);
 });
