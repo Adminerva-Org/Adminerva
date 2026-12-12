@@ -65,13 +65,18 @@ export function receivedLobbyFeed(reply,elapsedMs){
     !Number.isSafeInteger(reply.validUntil)||reply.validUntil<=reply.serverNow||
     !Number.isFinite(elapsedMs)||elapsedMs<0||!plain(reply.timeZone,80)||
     typeof reply.date!=="string"||! /^\d{4}-\d{2}-\d{2}$/.test(reply.date)||
-    reply.itemState!=="unavailable"||!Array.isArray(reply.items)||reply.items.length!==0)return null;
+    !STATUS.has(reply.itemState)||!Array.isArray(reply.items)||reply.items.length>3||(reply.itemState==="unavailable"&&reply.items.length!==0))return null;
   try{new Intl.DateTimeFormat("en",{timeZone:reply.timeZone}).format(reply.serverNow);}catch{return null;}
   const ttlMs=Math.min(30000,reply.validUntil-reply.serverNow)-elapsedMs;
   if(!(ttlMs>0))return null;
+  const items=[];
+  for(const row of reply.items){
+    if(!plain(row?.title,100)||!row.title.trim()||!plain(row.body,300)||!row.body.trim()||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<reply.validUntil)return null;
+    items.push({title:row.title,body:row.body,visibleUntil:row.visibleUntil});
+  }
   // Explicit projection; no private metadata or classroom fields.
   return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
-    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:"unavailable",items:[]};
+    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items};
 }
 export function receivedFeed(reply, elapsedMs) {
   if(isLobbyChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
