@@ -16,7 +16,7 @@ const cert = join(tmp, "cert");
 const upstream = "https://class-tv-fixture.run.app";
 const cookieName = "__Host-AdminervaTv";
 const scope = {schoolId:"fixture-school", sectionId:"fixture-section", yearId:"fixture-year"};
-const pin = "001234567890";
+const pin = "K7M4X9P2";
 const token = Buffer.alloc(32, 4).toString("base64url");
 const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
@@ -107,7 +107,7 @@ try {
     await pressStart("000000000000");
     await page.getByText("Could not pair this display.",{exact:false}).waitFor();
     assert.equal(await page.getByLabel("Classroom access code").inputValue(),"");
-    await pressStart(pin);
+    await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
     await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
@@ -177,7 +177,7 @@ try {
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
 
-    await pressStart(pin);
+    await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     const before = releaseCalls;
     failRelease = true;
