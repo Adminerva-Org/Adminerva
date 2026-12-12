@@ -676,3 +676,14 @@ test("grade lifecycle audit adds academic scope and release transition without g
  assert.equal(withdrawal.releasedRevision,0);assert.equal(withdrawal.actorAuthority,"platform_assist");assert.equal(Object.hasOwn(withdrawal,"termId"),false);
  assert.equal(gradeLifecycleAuditContext({}, {previousReleasedRevision:-1,releasedRevision:NaN}).previousReleasedRevision,null);
 });
+
+
+test("grade submission requires complete matching immutable grade evidence",()=>{
+ const {gradeSubmissionEvidenceMatches}=require("../functions/school-class-record.js");
+ const scope={yearId:"y",termId:"t",subjectId:"sub",sectionId:"s"};
+ const common={...scope,schoolId:"school",offeringId:"class",status:"finalized",sheetRevision:4,sourceDigest:"digest"};
+ const header={...common,revision:2,personIds:["a","b"],studentCount:2},grades=["a","b"].map(personId=>({...common,personId,finalizationRevision:2,finalGrade:90}));
+ const args={schoolId:"school",offeringId:"class",offering:scope,revision:2,sheetRevision:4,sourceDigest:"digest",head:header,header,grades};
+ assert.equal(gradeSubmissionEvidenceMatches(args),true);
+ for(const change of [{grades:grades.slice(0,1)},{grades:[grades[1],grades[0]]},{head:{...header,revision:3}},{header:{...header,personIds:["a","a"]}},{grades:[{...grades[0],finalGrade:null},grades[1]]},{grades:[{...grades[0],schoolId:"other"},grades[1]]},{grades:[{...grades[0],sourceDigest:"wrong"},grades[1]]}])assert.equal(gradeSubmissionEvidenceMatches({...args,...change}),false);
+});

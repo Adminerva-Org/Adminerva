@@ -559,6 +559,11 @@
     <div id="cr-finalize-state" class="cr-readiness mt-4">Loading finalization readiness…</div>
     <div id="cr-finalize-blockers" class="mt-3 grid gap-2"></div>
     <div id="cr-finalize-preview" class="mt-4 overflow-auto max-h-[45dvh]"></div>
+    <section class="mt-4 rounded-xl border border-slate-200 p-3" aria-labelledby="cr-submit-final-heading">
+      <h3 id="cr-submit-final-heading" class="font-extrabold text-slate-900">Submit final grades for review</h3>
+      <p id="cr-submit-final-status" class="cr-muted mt-1" role="status">Finalize a current period revision before submitting.</p>
+      <button id="cr-submit-final-grades" type="button" class="cr-button mt-2" disabled>Submit final grades</button>
+    </section>
     <section class="mt-4 rounded-xl border border-cyan-200 bg-cyan-50 p-3" aria-labelledby="cr-final-release-heading">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
@@ -591,6 +596,6 @@
 <script src="js/core/adminerva-loader.js?v=7897006681cd"></script>
 <script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
-<script type="module" src="js/class-record/class-record.mjs?v=20261207-ios-files1"></script>
+<script type="module" src="js/class-record/class-record.mjs?v=20261213-grade-submission1"></script>
 </body>
 </html>

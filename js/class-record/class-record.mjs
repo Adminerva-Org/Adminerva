@@ -1653,6 +1653,9 @@ function syncFinalGradeReleaseControls(preview){
 function renderFinalizationPreview(preview){
   finalizationPreview=preview;
   syncFinalGradeReleaseControls(preview);
+  const submit=el("cr-submit-final-grades"),status=el("cr-submit-final-status"),revision=preview.finalization;
+  submit.disabled=!preview.canSubmitGrades||!preview.ready||!revision||revision.stale||Boolean(revision.releasedRevision)||Boolean(preview.gradeSubmission);
+  status.textContent=preview.gradeSubmission?"Revision "+preview.gradeSubmission.revision+" submitted for review. Approval routing is not yet enabled.":revision?.releasedRevision?"An existing released grade requires a separate correction review.":"Submit a complete frozen revision for review. Submission does not release or officially approve grades.";
   finalizeState.className="cr-readiness mt-4";
   finalizeBlockers.replaceChildren();
   finalizePreview.replaceChildren();
@@ -1719,7 +1722,7 @@ async function openFinalize(){
   finalizeState.className="cr-readiness mt-4";
   finalizeState.textContent="Recalculating period grades from saved and published sources…";
   finalizeBlockers.replaceChildren();finalizePreview.replaceChildren();finalizeHistory.replaceChildren();
-  finalizeConfirm.disabled=true;finalizeConfirm.textContent="Finalize period";
+  finalizeConfirm.disabled=true;finalizeConfirm.textContent="Finalize period";el("cr-submit-final-grades").disabled=true;el("cr-submit-final-status").textContent="Checking submission status…";
   el("cr-finalize-status").textContent="";
   finalizeDialog.showModal();
   try{
@@ -2194,6 +2197,18 @@ el("cr-score-status-close").addEventListener("click",closeScoreStatus);
 el("cr-score-status-cancel").addEventListener("click",closeScoreStatus);
 scoreStatusForm.addEventListener("submit",event=>{event.preventDefault();void saveScoreStatus();});
 finalizeConfirm.addEventListener("click",()=>void finalizePeriod());
+el("cr-submit-final-grades").addEventListener("click",()=>void(async()=>{
+ const button=el("cr-submit-final-grades"),preview=finalizationPreview,revision=preview?.finalization?.revision,offeringId=currentOfferingId;
+ if(button.disabled||!revision||!preview?.canSubmitGrades)return;
+ if(!confirm("Submit frozen revision "+revision+" for administrative review? This will not release or approve grades."))return;
+ button.disabled=true;el("cr-submit-final-status").textContent="Submitting verified frozen grade revision…";
+ try{
+  const result=await scoped(classRecordApi,"submit_final_grades",{offeringId,expectedFinalizationRevision:revision,confirmReviewed:true});
+  if(currentOfferingId!==offeringId||!finalizeDialog.open||finalizationPreview?.finalization?.revision!==revision)return;
+  if(result.offeringId!==offeringId||result.revision!==revision)throw Error("Submission scope could not be verified.");
+  preview.gradeSubmission={state:result.state,revision};el("cr-submit-final-status").textContent="Revision "+revision+" submitted for review. Approval routing is not yet enabled.";
+ }catch(error){if(currentOfferingId===offeringId&&finalizeDialog.open){el("cr-submit-final-status").textContent=(error?.message||"Submission could not be confirmed.")+" Close and reload the review before retrying.";}}
+})());
 releaseFinalButton.addEventListener("click",()=>void releaseFinalGrade());
 withdrawFinalButton.addEventListener("click",()=>void withdrawFinalGrade());
 importForm.addEventListener("submit",event=>{event.preventDefault();stageImportedScores();});

@@ -49,6 +49,7 @@ async function requireAcademicAuthority({db,tx,ctx,kind,scopeId,now=Date.now()})
  const [personDoc,appointmentDoc,authorityDoc]=await Promise.all([read(db.doc(root+"people/"+member.personId)),read(refFor(db,ctx.schoolId,member.personId)),read(ref(db,ctx.schoolId,member.personId))]);
  const result=activeAssignment({schoolId:ctx.schoolId,uid:ctx.uid,member,person:personDoc.data(),appointment:appointmentDoc.data(),authority:authorityDoc.data(),kind,scopeId,now});
  if(!result)deny("permission-denied","No current appointment grants this exact academic approval scope.");
+ if(kind!=="principal"){const catalog=(await read(db.doc(root+(kind==="sac"?"subjects/":"academic_programs/")+scopeId))).data();if(!own(catalog,ctx.schoolId)||catalog.status!=="active")deny("permission-denied","Approval scope is no longer active in this school.");}
  return result;
 }
 async function readAcademicAuthority({db,schoolId,personId}){
