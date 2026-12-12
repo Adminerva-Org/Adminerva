@@ -15,7 +15,10 @@ let picker=null,students=[],current=null,saving=false,searchRun=0,fileRun=0,
 let directoryCursor=null,directoryQuery="",directoryBusy=false;
 let fileView="registrations",historyBusy=false,readinessRun=0,readinessData=null,requestPlacement=null;
 let profileData=null,profileRun=0,profileDirty=false;
-let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
+const queueStatuses=["requested","in_review","ready","released","cancelled","open","all"];
+const fileViews=["readiness","registrations","profile","releasedGrades","guardians","documents","audit"];
+let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"?(queueStatuses.includes(value)?value:"open"):"";}catch{return "";}})();
+let requestedFileView=(()=>{try{const view=new URL(location.href).searchParams.get("fileView");return fileViews.includes(view)?view:"registrations";}catch{return "registrations";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0;
 
 function assistMode(){
@@ -55,12 +58,19 @@ function button(label,{tone="",onClick}={}){
   const node=document.createElement("button");node.type="button";node.className="sr-btn "+tone;node.textContent=label;
   if(onClick)node.addEventListener("click",onClick);return node;
 }
+function syncRecordsURL(update){
+  try{const url=new URL(location.href);update(url.searchParams);if(url.href!==location.href){history.replaceState(history.state,"",url);document.dispatchEvent(new Event("adminerva:navigation-context-changed"));}}catch{}
+}
 function setUrlPerson(personId){
-  try{
-    const url=new URL(location.href);
-    if(personId)url.searchParams.set("personId",personId);else url.searchParams.delete("personId");
-    history.replaceState({},"",url);
-  }catch{}
+  syncRecordsURL(params=>{if(personId){params.set("personId",personId);params.set("fileView",fileView);}else{params.delete("personId");params.delete("fileView");}});
+}
+function publishStudentContext(person=null){
+  document.dispatchEvent(new CustomEvent("adminerva:record-context-changed",{detail:person&&picker?.scope.current?.schoolId?{uid:auth.currentUser?.uid||"",schoolId:picker.scope.current.schoolId,personId:person.personId,label:person.displayName}:null}));
+}
+function syncRecordsMode(){
+  if(!picker?.scope.current?.schoolId)return;
+  syncRecordsURL(params=>{if(recordsMode==="requests"){params.set("view","requests");const value=get("sr-queue-filter").value;params.set("status",queueStatuses.includes(value)?value:"open");params.delete("personId");params.delete("fileView");}else{params.delete("view");params.delete("status");if(current?.person){params.set("personId",current.person.personId);params.set("fileView",fileView);}else{params.delete("personId");params.delete("fileView");}}});
+  publishStudentContext(recordsMode==="students"?current?.person:null);
 }
 function recordLabel(row){
   return [row.yearName,row.programName,row.termName,row.sectionName].filter(Boolean).join(" · ");
@@ -246,10 +256,11 @@ get("sr-load-admission-docs").addEventListener("click",()=>void loadAdmissionDoc
 const historyKeys={registrations:"registrationId",guardians:"relationshipId",documentRequests:"requestId",releasedGrades:"offeringId",audit:"auditId"};
 const historyRenderers={registrations:renderRegistrations,guardians:renderGuardians,documentRequests:renderRequests,releasedGrades:renderGrades,audit:renderAudit};
 function showFileView(view){
-  if(!["readiness","registrations","profile","releasedGrades","guardians","documents","audit"].includes(view))return;
+  if(!fileViews.includes(view))return;
   if(fileView==="profile"&&view!=="profile"&&profileDirty&&!confirm("Discard unsaved profile changes?"))return;
   if(fileView==="profile"&&view!=="profile"&&profileDirty)clearProfile();
   fileView=view;
+  if(current?.person&&recordsMode==="students"&&new URL(location.href).searchParams.get("personId")===current.person.personId)setUrlPerson(current.person.personId);
   for(const panel of document.querySelectorAll("[data-sr-panel]"))panel.hidden=panel.dataset.srPanel!==view;
   for(const control of document.querySelectorAll("[data-sr-view]"))control.setAttribute("aria-pressed",String(control.dataset.srView===view));
   if(view==="profile"&&current&&!profileData)void loadProfile();
@@ -589,19 +600,21 @@ function renderFile(data){
   renderGuardians(data);renderRegistrations(data);renderGrades(data);renderRequests(data);renderAudit(data);
   renderHistoryControls();showFileView(fileView);renderStudents();
 }
-async function openStudent(personId,{force=false}={}){
+async function openStudent(personId,{force=false,initialView=""}={}){
   if(saving&&!force)return;
   if(profileDirty&&!force&&!confirm("Discard unsaved profile changes?"))return;
   clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
-  if(current?.person.personId!==personId){fileView="registrations";fileHost.hidden=true;}
+  if(current?.person.personId!==personId){fileView=fileViews.includes(initialView)?initialView:"registrations";fileHost.hidden=true;}
+  publishStudentContext();
   historyBusy=false;const run=++fileRun;status.textContent="Loading student record…";
   try{
     const data=await perform("student_file",{personId});
     if(run!==fileRun)return;
-    renderFile(data);setUrlPerson(personId);
+    if(data.person?.personId!==personId)throw new Error("Student record identity could not be verified.");
+    renderFile(data);if(recordsMode==="students"){setUrlPerson(personId);publishStudentContext(data.person);}
     status.textContent=data.person.displayName+" · Record loaded.";
   }catch(error){
-    if(run===fileRun){fileHost.hidden=true;get("sr-empty-file").hidden=false;current=null;status.textContent=error?.message||"Student record could not be loaded.";}
+    if(run===fileRun){fileHost.hidden=true;get("sr-empty-file").hidden=false;current=null;if(recordsMode==="students")setUrlPerson("");publishStudentContext();status.textContent=error?.message||"Student record could not be loaded.";}
   }
 }
 
@@ -797,19 +810,20 @@ async function loadRequestQueue({more=false,force=false}={}){
   }catch(error){if(run===queueRun)get("sr-queue-status").textContent=error?.message||"Request queue unavailable.";}
   finally{if(run===queueRun){queueBusy=false;renderQueueControls();}}
 }
-function showRecordsMode(mode){
+function showRecordsMode(mode,{sync=true}={}){
   if(saving||!["students","requests"].includes(mode))return;
   if(mode!=="students"&&profileDirty&&!confirm("Discard unsaved profile changes?"))return;
   if(mode!=="students"&&profileDirty)clearProfile();
   recordsMode=mode;workspace.hidden=mode!=="students";get("sr-requests-workspace").hidden=mode!=="requests";
   get("sr-mode-students").setAttribute("aria-pressed",String(mode==="students"));get("sr-mode-requests").setAttribute("aria-pressed",String(mode==="requests"));
+  if(sync)syncRecordsMode();
   if(mode==="requests")void loadRequestQueue();
 }
 get("sr-mode-students").addEventListener("click",()=>showRecordsMode("students"));
 get("sr-mode-requests").addEventListener("click",()=>showRecordsMode("requests"));
 get("sr-queue-refresh").addEventListener("click",()=>void loadRequestQueue());
 get("sr-queue-more").addEventListener("click",()=>void loadRequestQueue({more:true}));
-get("sr-queue-filter").addEventListener("change",()=>{queueRows=[];queueCursor=null;renderRequestQueue();void loadRequestQueue();});
+get("sr-queue-filter").addEventListener("change",()=>{syncRecordsMode();queueRows=[];queueCursor=null;renderRequestQueue();void loadRequestQueue();});
 get("sr-queue-search").addEventListener("input",renderRequestQueue);
 
 get("sr-search-button").addEventListener("click",()=>void searchStudents());
@@ -825,7 +839,7 @@ picker=createTenantSchoolPicker({
     if(externalDirty&&!confirm("Discard unsaved source record changes?"))throw new Error("Finish the source record edit before switching schools.");
     clearExternal();
     clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
-    ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
+    ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";requestedFileView="registrations";students=[];current=null;publishStudentContext();historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
     ++queueRun;queueRows=[];queueCursor=null;queueBusy=false;queueSkipped=0;recordsMode="students";get("sr-requests-workspace").hidden=true;get("sr-workspace-nav").hidden=true;get("sr-queue-list").replaceChildren();get("sr-queue-search").value="";get("sr-queue-filter").value="open";get("sr-queue-status").textContent="";
     setUrlPerson("");get("sr-search").value="";get("sr-student-list").replaceChildren();fileHost.hidden=true;get("sr-empty-file").hidden=false;get("sr-open-people").hidden=true;workspace.hidden=true;
@@ -836,12 +850,13 @@ picker=createTenantSchoolPicker({
     if(!currentScope?.roles.some(role=>["school_admin","registrar"].includes(role))){
       workspace.hidden=true;get("sr-workspace-nav").hidden=true;get("sr-requests-workspace").hidden=true;status.textContent="School Administrator or Registrar access is required for Student Records.";return;
     }
-    get("sr-workspace-nav").hidden=false;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students");status.textContent="Select a student.";
-    const personId=requestedPersonId,queue=requestedQueueStatus;requestedPersonId="";requestedQueueStatus="";
-    if(queue&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)){get("sr-queue-filter").value=queue;showRecordsMode("requests");}else void searchStudents();
+    get("sr-workspace-nav").hidden=false;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students",{sync:false});status.textContent="Select a student.";
+    const personId=requestedPersonId,queue=requestedQueueStatus,initialView=requestedFileView;requestedPersonId="";requestedQueueStatus="";requestedFileView="registrations";
+    if(queue&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)){get("sr-queue-filter").value=queue;showRecordsMode("requests");return;}
+    syncRecordsMode();void searchStudents();
     if(personId&&requestedSchoolId&&requestedSchoolId!==currentScope.schoolId){
       setUrlPerson("");status.textContent="The linked student belongs to a different school. Select the intended school.";
-    }else if(personId&&!current)void openStudent(personId);
+    }else if(personId&&!current)void openStudent(personId,{initialView});
   }
 });
 try{

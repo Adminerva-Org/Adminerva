@@ -128,10 +128,13 @@ if (home) {
     }
   }
 
-  // Shared quick-jump search is populated only with visible links from this page.
-  // This avoids leaking unavailable administrator routes into student/guest lists.
+  // Protected pages delegate the existing Home button to the shared verified
+  // navigation command finder. Public/guest pages retain visible-link search only.
   const createLauncher = () => {
     if (typeof HTMLDialogElement === 'undefined') return;
+    const protectedShell=document.getElementById('adminerva-nav');
+    if(protectedShell&&protectedShell.dataset.publicHomeShell!=='true')return;
+    const sharedFinderActive=()=>Boolean(document.getElementById('adminerva-nav')?.dataset.verifiedRole);
     const target = home.querySelector('.av-experience-copy, .av-public-hero > div:first-child, .av-motion-hero-copy');
     if (!target) return;
     const existing = target.querySelector('[data-home-jump]');
@@ -235,7 +238,7 @@ if (home) {
       restoreFocus();
     };
     const open = () => {
-      if (document.body.classList.contains('hidden') || dialog.open) return;
+      if (sharedFinderActive() || document.body.classList.contains('hidden') || dialog.open) return;
       returnFocus = document.activeElement;
       search.value = '';
       dialog.showModal();
@@ -277,7 +280,7 @@ if (home) {
     });
     document.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.altKey) {
-        if (document.body.classList.contains('hidden')) return;
+        if (sharedFinderActive() || document.body.classList.contains('hidden')) return;
         event.preventDefault();
         if (dialog.open) dismiss(); else open();
       }

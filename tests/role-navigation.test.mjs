@@ -242,7 +242,7 @@ test("Home contains public resources for every role without granting school work
   const home=ia.workspaces[0];
   assert.equal(home.id,"home");
   assert.equal(ia.workspaceSections[0].items[0].id,"home");
-  assert.deepEqual(home.groups.flatMap(g=>g.items).slice(1).map(item=>item[2]).sort(),expected.map(route=>route+"?workspace=home").sort());
+  assert.deepEqual(home.groups.filter(g=>["Discover","Apps & Updates"].includes(g.name)).flatMap(g=>g.items).map(item=>item[2]).sort(),expected.map(route=>route+"?workspace=home").sort());
   assert.equal(ia.publicResources,undefined);
   for(const route of expected) assert.ok(readFileSync(route,"utf8").length>0);
  }
@@ -268,7 +268,7 @@ test("Home reuses role landing pages without stealing ordinary operational route
   assert.equal(ia.activeWorkspaceId,"home");
   assert.equal(ia.currentArea,"Home");
   assert.equal(ia.currentPage,"Overview");
-  assert.deepEqual(ia.groups.map(g=>g.name),["Dashboard","Discover","Apps & Updates"]);
+  assert.deepEqual(ia.groups.map(g=>g.name),["Dashboard","Discover","Apps & Updates","My Day"]);
  }
  assert.equal(nav("school-admin.html","","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
  assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).activeWorkspaceId,"registrar");
@@ -417,4 +417,167 @@ test("normal verified navigation includes planned destinations without a preview
  assert.doesNotMatch(shell,/Preview planned navigation|Exit navigation preview|Adminerva_navigation_preview/);
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/const isReservedNavigationPage=currentPath\.endsWith\("\/future-workspace\.html"\)/);
+});
+
+
+test("shared command finder indexes only current role destinations and labels preview entries",async()=>{
+ const {commandCatalog,searchCommands,shortcutWorkspaces}=await import("../js/core/navigation-command.mjs");
+ const studentContext={...student,verifiedRole:"student"};
+ const ordinary=nav("student-home.html","","",studentContext);
+ const entries=commandCatalog(ordinary);
+ assert.ok(entries.length);
+ assert.ok(!entries.some(i=>/workspace=finance|school-admin|owner-schools/.test(i.route)));
+ assert.equal(new Set(entries.map(i=>i.route)).size,entries.length);
+ assert.ok(searchCommands(entries,"assignments").some(i=>i.route.startsWith("student-assessments.html")));
+ const expanded=ordinary;
+ const preview=commandCatalog(expanded);
+ assert.ok(preview.some(i=>i.planned&&i.title==="My Fees & Balance"));
+ assert.ok(!preview.some(i=>i.route.includes("workspace=finance")));
+ assert.ok(searchCommands(preview,"fees balance").some(i=>i.planned&&i.title==="My Fees & Balance"));
+ const admin=nav("school-admin.html","","",{isSchoolAdmin:true,verifiedRole:"schooladmin",});
+ assert.ok(commandCatalog(admin).some(i=>i.planned&&i.title==="Payment Reconciliation"));
+ assert.ok(!shortcutWorkspaces(admin).some(w=>w.id==="finance"||w.route.startsWith("future-workspace.html")));
+ const shell=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(shell,/data-navigation-command/);assert.match(shell,/updateNavigationFinder\(root,ia\)/);
+ const home=readFileSync("js/core/home-experience.mjs","utf8");
+ assert.match(home,/protectedShell&&protectedShell\.dataset\.publicHomeShell/);
+});
+
+test("workspace shortcuts use account school role and platform context keys, never saved record routes",async()=>{
+ const {navigationPreferenceKey,normalizeShortcuts,recordWorkspace,shortcutWorkspaces}=await import("../js/core/navigation-command.mjs");
+ const identity={verifiedAccountUid:"account",verifiedSchoolId:"school-a",verifiedRole:"teacher"};
+ assert.ok(navigationPreferenceKey(identity));
+ for(const delta of [{verifiedAccountUid:"other"},{verifiedSchoolId:"school-b"},{verifiedRole:"student"},{platformTestMode:"true"},{platformAssistMode:"true"}])assert.notEqual(navigationPreferenceKey(identity),navigationPreferenceKey({...identity,...delta}));
+ assert.equal(navigationPreferenceKey({verifiedRole:"teacher"}),"");
+ const workspaces=shortcutWorkspaces(nav("teacher-home.html","","",{...teacher,verifiedRole:"teacher"}));
+ const first=normalizeShortcuts({favorites:["classroom","finance","classroom","teacher-classroom.html?personId=private"],recent:["preparation","advisory","home"]},workspaces);
+ assert.deepEqual(first,{favorites:["classroom"],recent:["preparation"]});
+ assert.deepEqual(recordWorkspace(first,workspaces,"classroom").recent,["classroom","preparation"]);
+ assert.deepEqual(recordWorkspace(first,workspaces,"finance"),first);
+ const result=recordWorkspace(first,workspaces,"preparation");assert.deepEqual(result.recent,["preparation"]);
+});
+
+
+test("Registrar deep links select existing views, with the most specific request filter winning",()=>{
+ for(const ctx of [{isRegistrar:true},{isSchoolAdmin:true}]){
+  for(const [path,query,id] of [
+   ["school-enrollment.html","?view=applications","admissions"],
+   ["school-enrollment.html","?view=registrations","registrations"],
+   ["school-enrollment.html","?view=progression","promotion"],
+   ["school-enrollment.html","?view=reports","registrar-reports"],
+   ["school-student-records.html","?view=requests","registrar-requests"],
+   ["school-student-records.html","?view=requests&status=ready","records-release"],
+   ["school-student-records.html","?view=requests&status=released","registrar-requests"],
+   ["school-student-records.html","?personId=unverified-name&fileView=guardians","student-records"]
+  ]){
+   const model=nav(path,query,"",{...ctx,verifiedSchoolId:"school-a"});
+   assert.equal(model.currentItem[0],id);
+   assert.equal(model.activeWorkspaceId,ctx.isRegistrar?"registrar":"school-admin");
+   assert.ok(model.currentRoute.includes("schoolId=school-a"));
+   assert.ok(!JSON.stringify(model.breadcrumbs).includes("unverified-name"));
+   assert.ok(!model.currentRoute.includes("personId"));
+  }
+ }
+ for(const [view,id] of [["register","new-enrollment"],["activation","roster-activation"]]){
+  assert.equal(nav("school-enrollment.html","?view="+view,"",{isRegistrar:true}).currentItem[0],id);
+ }
+ assert.equal(nav("school-enrollment.html","?view=not-a-view","",{isRegistrar:true}).currentItem[0],"enrollment");
+ assert.equal(nav("school-student-records.html","?view=requests&status=ready","",student).activeWorkspaceId,null);
+ const enrollment=readFileSync("js/school-admin/enrollment.mjs","utf8");
+ assert.match(enrollment,/Object\.hasOwn\(enrollmentViews,view\)/);
+ assert.match(enrollment,/requestedSchoolId===current\.schoolId/);
+ assert.match(enrollment,/showEnrollmentView\(activeEnrollmentView\)/);
+ const records=readFileSync("js/school-admin/student-records.mjs","utf8");
+ assert.match(records,/queueStatuses\.includes\(value\)\?value:"open"/);
+ assert.match(records,/data\.person\?\.personId!==personId/);
+ assert.match(records,/openStudent\(personId,\{initialView\}\)/);
+ const shell=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(shell,/recordContext\.uid===root\.dataset\.verifiedAccountUid/);
+ assert.match(shell,/recordContext\.schoolId===root\.dataset\.verifiedSchoolId/);
+ assert.match(shell,/recordContext\.personId===recordQuery\.get\("personId"\)/);
+ assert.match(shell,/recordQuery\.get\("view"\)!=="requests"/);
+});
+
+
+test("Home Action Center opens role-specific operational queues, not planned or unauthorized destinations",async()=>{
+ const {homeActionLinks}=await import("../js/core/home-action-center.mjs");
+ const cases=[
+ [student,"student-home.html","","Assignments"],
+ [teacher,"teacher-home.html","","Review & Grade"],
+ [adviser,"teacher-home.html","","Advisory Attendance"],
+ [{isRegistrar:true},"school-enrollment.html","?workspace=home","Ready for Release"],
+ [{isSchoolAdmin:true},"school-admin.html","?workspace=home","School Operations"],
+ [{isPlatformOwner:true},"owner-schools.html","?workspace=home","Operations Center"]
+ ];
+ for(const [context,path,query,expected] of cases){
+  const model=nav(path,query,"#action-center",{...context,verifiedSchoolId:"school-a"});
+  assert.equal(model.activeWorkspaceId,"home");assert.equal(model.currentPage,"Action Center");
+  assert.ok(model.currentRoute.endsWith("#action-center"));
+  const links=homeActionLinks(model);
+  assert.ok(links.some(i=>i.title===expected));
+  assert.ok(links.every(i=>!i.route.includes("future-workspace.html")));
+  assert.ok(links.every(i=>model.workspaces.flatMap(w=>w.groups).flatMap(g=>g.items).some(item=>item[2]===i.route&&!item[3].future)));
+  if(context.isStudent)assert.ok(!links.some(i=>/school-admin|school-enrollment|school-gradebook/.test(i.route)));
+ }
+ assert.ok(!homeActionLinks(nav("teacher-home.html","","",teacher)).some(i=>i.title==="Advisory Attendance"));
+ assert.ok(!homeActionLinks(nav("school-admin.html","?workspace=home","",{isSchoolAdmin:true})).some(i=>i.title==="Review & Grade"));
+});
+
+test("Home notice summary excludes other schools, unscoped, read, muted and non-action notices",async()=>{
+ const {summarizeSchoolActionNotices}=await import("../js/core/home-action-center.mjs");
+ const items=[
+ {id:"one",schoolId:"school-a",type:"assessment"},
+ {id:"other",schoolId:"school-b",type:"assessment"},
+ {id:"read",schoolId:"school-a",type:"submission",readAt:true},
+ {id:"local",schoolId:"school-a",type:"grade"},
+ {id:"muted",schoolId:"school-a",type:"grading"},
+ {id:"release",schoolId:"school-a",type:"release"},
+ {id:"legacy",type:"assessment"},
+ {id:"history",schoolId:"school-a",type:"assessment",history:true}
+ ];
+ assert.deepEqual(summarizeSchoolActionNotices(items,{schoolId:"school-a",readKeys:new Set(["saved:local"]),muted:new Set(["grading"])}),{assessment:1,submission:0,grade:0,grading:0});
+ assert.deepEqual(summarizeSchoolActionNotices(items,{}),{assessment:0,submission:0,grade:0,grading:0});
+ const bell=readFileSync("js/core/notifications.mjs","utf8");
+ assert.match(bell,/nav\.dataset\.verifiedSchoolId!==schoolId/);
+ assert.match(bell,/auth\.currentUser\?\.uid!==uid/);
+ assert.match(bell,/actionFeedCached/);
+ assert.match(bell,/state\.notifications\.filter\(n=>n\.schoolId===schoolId/);
+ const home=readFileSync("js/core/home-action-center.mjs","utf8");
+ assert.doesNotMatch(home,/onSnapshot|httpsCallable|fetch\(/);
+ assert.match(home,/Unread notices are not outstanding-task counts/);
+});
+
+
+test("Action Center reuses existing queue panels only in their verified account, school and role",async()=>{
+ const {actionSourceMatches}=await import("../js/core/home-action-center.mjs");
+ const scope={uid:"staff-a",schoolId:"school-a",role:"registrar"};
+ const source={homeActionSourceUid:"staff-a",homeActionSourceSchool:"school-a",homeActionSourceRole:"registrar"};
+ assert.equal(actionSourceMatches(source,scope),true);
+ for(const altered of [
+  {...scope,uid:"staff-b"},{...scope,schoolId:"school-b"},{...scope,role:"teacher"},
+  {...scope,schoolId:""},{...scope,uid:""},null
+ ])assert.equal(actionSourceMatches(source,altered),false);
+ assert.equal(actionSourceMatches({},scope),false);
+ assert.equal(actionSourceMatches({...source,homeActionSourceSchool:""},{...scope,schoolId:""}),true);
+ const home=readFileSync("js/core/home-action-center.mjs","utf8");
+ assert.match(home,/source\.before\(marker\);adopted\.set\(source,marker\);slot\.append\(source\)/);
+ assert.match(home,/marker\.replaceWith\(node\)/);
+ assert.doesNotMatch(home,/cloneNode|onSnapshot|httpsCallable|fetch\(/);
+ for(const [html,controller,ids] of [
+  ["school-enrollment.html","js/school-admin/enrollment.mjs",["en-action-queues"]],
+  ["school-admin.html","js/school-admin/dashboard.mjs",["adminSourceFailures","adminNextAction","admin-action-queues"]]
+ ]){
+  const markup=readFileSync(html,"utf8"),code=readFileSync(controller,"utf8");
+  for(const id of ids)assert.match(markup,new RegExp('id="'+id+'" data-home-action-source'));
+  assert.match(code,/panel\.dataset\.homeActionSourceUid=context\.uid/);
+  assert.match(code,/panel\.dataset\.homeActionSourceSchool=context\.schoolId/);
+  assert.match(code,/delete panel\.dataset\.homeActionSourceSchool/);
+ }
+ const pulse=readFileSync("js/core/home-pulse.mjs","utf8");
+ assert.match(pulse,/nav\.dataset\.verifiedAccountUid!==uid/);
+ assert.match(pulse,/verifiedContext\(\)\?\.key===context\.key/);
+ assert.match(pulse,/const preferred=context\.schoolId\|\|null/);
+ assert.match(pulse,/includeChoiceQuestions:false/);
+ assert.match(pulse,/Currently open, including any already submitted/);
+ assert.match(pulse,/if\(readyContext&&verifiedContext\(\)\?\.key!==readyContext\)invalidate\(\)/);
 });

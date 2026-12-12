@@ -222,7 +222,7 @@ test('student and teacher home links are stable, including support pages',()=>{
   ]){
     const {root,desktop,mobile}=mount(module,page,role);
     assert.match(root.innerHTML,new RegExp('href="'+home+'"'));
-    if(page==='home'){assert.deepEqual(groupNames(desktop),['Dashboard ▾','Discover ▾','Apps & Updates ▾']);assert.equal(mobile.hidden,false);}
+    if(page==='home'){assert.deepEqual(groupNames(desktop),['Dashboard ▾','Discover ▾','Apps & Updates ▾','My Day ▾']);assert.equal(mobile.hidden,false);}
   }
 });
 
@@ -438,7 +438,6 @@ test('account menu remains discoverable independently of email and role visibili
   assert.match(source,/\.av-account-panel \.av-nav-role\{display:block!important/);
   assert.match(source,/mountAccountContextSwitcher\(root\)/);
 });
-
 
 test('workspace search shares the heading row and stacks on narrow screens',()=>{
   const {root}=mount('educator','dashboard','teacher');

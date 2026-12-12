@@ -6,6 +6,21 @@ import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261211-1";
 import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261212-1";
 
 const get=id=>document.getElementById(id);
+function bindHomeQueuePanels(context=null){
+  for(const id of ["adminSourceFailures","adminNextAction","admin-action-queues"]){
+    const panel=get(id);if(!panel)continue;
+    if(context?.uid&&context?.schoolId&&!context.platformOverride){
+      panel.dataset.homeActionSourceUid=context.uid;
+      panel.dataset.homeActionSourceSchool=context.schoolId;
+      panel.dataset.homeActionSourceRole="schooladmin";
+    }else{
+      delete panel.dataset.homeActionSourceUid;
+      delete panel.dataset.homeActionSourceSchool;
+      delete panel.dataset.homeActionSourceRole;
+    }
+  }
+  document.dispatchEvent(new Event("adminerva:action-source-changed"));
+}
 const functions=getFunctions(app,"asia-southeast1");
 const peopleApi=httpsCallable(functions,"peopleDirectory");
 const profileApi=httpsCallable(functions,"schoolProfile");
@@ -457,10 +472,11 @@ recordSearch.addEventListener("input",()=>{recordLimit=20;renderRecords();});
 get("adminAttentionMore").addEventListener("click",()=>{attentionLimit+=20;renderAttention();});
 get("adminRecordMore").addEventListener("click",()=>{recordLimit+=20;renderRecords();});
 picker=createTenantSchoolPicker({host:get("sa-school-picker"),status,
-  onBeforeChange:async()=>{if(classTv.isBusy()||classTv.isOpen()||displayChannels.isBusy()||displayChannels.isOpen())throw Error("Close display management before switching schools.");classTv.clear();displayChannels.clear();++loadGeneration;loading=false;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
+  onBeforeChange:async()=>{if(classTv.isBusy()||classTv.isOpen()||displayChannels.isBusy()||displayChannels.isOpen())throw Error("Close display management before switching schools.");classTv.clear();displayChannels.clear();++loadGeneration;loading=false;reset();bindHomeQueuePanels();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
   onReady:scope=>{
-    if(!scope.current?.roles.includes("school_admin")){classTv.clear();displayChannels.clear();reset();refresh.disabled=false;status.textContent="School administrator access required.";return;}
+    if(!scope.current?.roles.includes("school_admin")){classTv.clear();displayChannels.clear();reset();bindHomeQueuePanels();refresh.disabled=false;status.textContent="School administrator access required.";return;}
     set("adminSchoolName",scope.current.name||scope.current.schoolId);applyEnrollmentRoute(scope);
+    bindHomeQueuePanels(scope.current);
     void loadDashboard().catch(()=>{loading=false;refresh.disabled=false;status.textContent="School operations could not be loaded.";});
   }
 });

@@ -45,12 +45,13 @@ function harness(){
   for(const id of ["en-clearance-form","en-clearance-policy-form"]){const dialogForm=get(id);dialogForm.reset=()=>{for(const control of dialogForm.children){control.value="";control.checked=false;}};}
   const actionButton=new Element(),requests=[];
   let allowDiscard=true,pickerOptions;
-  const scope={current:{schoolId:"manila-cathedral-school",roles:["school_admin"],enrollmentMode:"canonical"},lease:()=>({schoolId:"manila-cathedral-school",uid:"admin"}),assertLease(){}};
+  const scope={current:{uid:"admin",schoolId:"manila-cathedral-school",roles:["school_admin"],enrollmentMode:"canonical"},lease:()=>({schoolId:"manila-cathedral-school",uid:"admin"}),assertLease(){}};
   const context=vm.createContext({
     app:{},auth:{currentUser:{uid:"admin"}},getFunctions:()=>({}),
     httpsCallable:()=>payload=>new Promise((resolve,reject)=>requests.push({payload,resolve:data=>resolve({data}),reject})),
     createTenantSchoolPicker:options=>{pickerOptions=options;return {scope};},
-    document:{getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[actionButton]},
+    document:{getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[actionButton],dispatchEvent(){}},
+    Event:class{constructor(type){this.type=type;}},
     location:{href:"https://example.test/school-enrollment.html"},URL,
     Option:class extends Element{constructor(label,value){super();this.textContent=label;this.value=value;}},
     sessionStorage:{getItem:()=>null},navigator:{},prompt:()=>"Verified review reason",confirm:()=>allowDiscard,
@@ -125,11 +126,13 @@ test("starting an enrollment save invalidates in-flight catalog reloads",async()
 });
 
 test("school switching veto preserves the draft, then accepted switching clears private data",async()=>{
-  const h=harness();h.context.loadApplicationIntoForm(h.applicant);
+  const h=harness();h.context.bindHomeQueuePanels({uid:"admin",schoolId:"manila-cathedral-school",roles:["school_admin"]});h.context.loadApplicationIntoForm(h.applicant);
   h.form.elements.studentNumber.value="DRAFT-7";h.form.dispatch("input");h.setDiscard(false);
   await assert.rejects(h.pickerOptions.onBeforeChange(),/unsaved enrollment/);
   assert.equal(h.form.elements.applicationId.value,"app-new");
+  assert.equal(h.get("en-action-queues").dataset.homeActionSourceUid,"admin");
   h.setDiscard(true);await h.pickerOptions.onBeforeChange();
+  assert.equal(h.get("en-action-queues").dataset.homeActionSourceUid,undefined);
   assert.equal(h.form.elements.applicationId.value,"");
   assert.equal(h.form.elements.studentNumber.value,"");
   assert.equal(h.get("en-workspace").hidden,true);

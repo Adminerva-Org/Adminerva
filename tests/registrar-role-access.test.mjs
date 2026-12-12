@@ -107,7 +107,7 @@ test("school-admin-only and dual-role admins can enter the three administrative 
     }
   }finally{globalThis.location=previous;}
 });
-test("school-admin routes share the five canonical groups and directories use explicit filters",()=>{
+test("school-admin routes share canonical groups including registrar requests and directories use explicit filters",()=>{
   const previousLocation=globalThis.location,previousStorage=globalThis.sessionStorage;
   globalThis.sessionStorage={getItem:()=>""};
   const ctx={isSchoolAdmin:true,hasSchoolTeacher:false};
@@ -118,7 +118,7 @@ test("school-admin routes share the five canonical groups and directories use ex
       assert.equal(ia.activeWorkspaceId,"school-admin");
       assert.equal(ia.currentPage,label);
       assert.equal(ia.roleLabel,"School administrator");
-      assert.deepEqual(ia.groups.map(g=>g.name),["Students","Teachers & Access","Classes & Curriculum","Academic Oversight","School Settings"]);
+      assert.deepEqual(ia.groups.map(g=>g.name),["Students","Registrar Requests & Reports","Teachers & Access","Classes & Curriculum","Academic Oversight","School Settings"]);
       assert.ok(!ia.workspaces.some(w=>w.id==="registrar"));
     }
     assert.match(peopleUi,/get\("pa-person-search"\)\.elements\.kind\.value=requestedKind/);

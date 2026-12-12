@@ -61,11 +61,12 @@ const initializeNavigation = () => {
 
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
-  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null;
-  let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
+  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null,homeNoticeInput=null;
+  let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="",recordContext=null;
   // Task/student IDs may change as teachers grade; those do not change the menu.
   const navigationLocation=()=>{
     const query=new URLSearchParams(location.search),keys=["schoolId","workspace","feature","view","kind","offering","offeringId","subjectId","subject","legacy"];
+    if(location.pathname.endsWith("/school-student-records.html"))keys.push("status","personId");
     return JSON.stringify([location.pathname,location.hash||"",...keys.map(key=>query.get(key)||"")]);
   };
   const renderNavigation = async userRole => {
@@ -89,7 +90,8 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=f8de681b727a");
+  const verifiedScope=Boolean(root.dataset.verifiedRole&&root.dataset.verifiedAccountUid);
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-consolidated1");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -103,7 +105,11 @@ const initializeNavigation = () => {
     ia.registrarView?"registrar":"teacher";
   const escapeHTML = value => String(value??"").replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-  const breadcrumbMarkup=(breadcrumbs?.length?breadcrumbs:[{label:currentArea,route:workspaceRoute||homeRoute}]).map((crumb,index,all)=>{
+  const recordQuery=new URLSearchParams(location.search);
+  const admittedRecord=recordContext&&location.pathname.endsWith("/school-student-records.html")&&recordQuery.get("view")!=="requests"&&["registrar","schooladmin"].includes(root.dataset.verifiedRole)&&recordContext.uid===root.dataset.verifiedAccountUid&&recordContext.schoolId===root.dataset.verifiedSchoolId&&recordContext.personId===recordQuery.get("personId");
+  const contextTrail=breadcrumbs?.length?[...breadcrumbs]:[{label:currentArea,route:workspaceRoute||homeRoute}];
+  if(admittedRecord)contextTrail.push({label:recordContext.label,route:null});
+  const breadcrumbMarkup=contextTrail.map((crumb,index,all)=>{
     const last=index===all.length-1;
     const label=escapeHTML(crumb.label);
     const separator=index?'<span aria-hidden="true" class="av-breadcrumb-separator">›</span>':"";
@@ -191,6 +197,10 @@ const initializeNavigation = () => {
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
       #adminerva-nav .av-planned-label{font-size:.68rem;color:#cbd5e1;font-weight:500;flex:none}
+      #adminerva-nav .av-command-trigger{min-height:44px;padding:.4rem .7rem;border:1px solid #64748b;border-radius:.5rem;color:#f8fafc;background:#1e293b;font-size:.8rem;font-weight:700;display:block;margin:.5rem 0;width:100%;text-align:left}
+      #adminerva-nav .av-command-quick-group{margin:.5rem 0;font-size:.75rem;color:#cbd5e1}
+      #adminerva-nav .av-command-quick-links{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.25rem}
+      #adminerva-nav .av-command-quick-links a{display:inline-flex;align-items:center;min-height:44px;padding:.4rem .65rem;border:1px solid #64748b;border-radius:.45rem;color:#f8fafc;font-size:.8rem}
       #adminerva-nav .av-workspace-menu-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,22rem);align-items:center;gap:.6rem 1.25rem}
       #adminerva-nav .av-workspace-menu-intro,#adminerva-nav .av-workspace-search{min-width:0}
       #adminerva-nav .av-workspace-search{width:100%;justify-self:end}
@@ -287,6 +297,7 @@ const initializeNavigation = () => {
                     <p class="av-workspace-filter-status" role="status" aria-live="polite"></p>
                   </div>
                 </div>
+                    ${verifiedScope?`<button type="button" class="av-command-trigger" data-navigation-command aria-haspopup="dialog">Find a tool <span aria-hidden="true">· Ctrl / ⌘ K</span></button><div data-command-shortcuts class="av-command-shortcuts"></div>`:""}
                 <div class="av-workspace-grid-view">
                   ${workspaceGridMarkup}
                 </div>
@@ -531,6 +542,15 @@ const initializeNavigation = () => {
       }
     }else{const p=document.createElement("p");p.textContent="Use the workspace launcher to select an available workspace.";plannedHost.append(p);}
   }
+  if(verifiedScope)import("./navigation-command.mjs?v=20261212-command1").then(module=>{if(turn===navigationEpoch)module.updateNavigationFinder(root,ia);}).catch(error=>console.warn("Navigation finder unavailable:",error));
+  if(root.dataset.verifiedAccountUid&&root.dataset.verifiedRole&&(ia.activeWorkspaceId==="home"||document.getElementById("action-center"))&&location.pathname.split("/").pop()===homeRoute.split(/[?#]/)[0]){
+    import("./home-action-center.mjs?v=20261212-action-queues").then(module=>{
+      if(turn!==navigationEpoch)return;
+      module.updateHomeActionCenter(root,ia,scope=>{
+        const input=homeNoticeInput?.(scope);return input?.status==="ready"?{status:"ready",counts:module.summarizeSchoolActionNotices(input.items,{...scope,readKeys:input.readKeys,muted:input.muted})}:input;
+      });
+    }).catch(error=>console.warn("Home Action Center unavailable:",error));
+  }
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
@@ -552,7 +572,7 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261212-action1").then(module => {homeNoticeInput=module.homeActionNoticeInput;module.mountNotificationCenter();document.dispatchEvent(new Event("adminerva:action-notices-changed"));})
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=f8de681b727a")
@@ -585,6 +605,13 @@ const initializeNavigation = () => {
   // without intercepting History or modifying the active review controller.
   window.navigation?.addEventListener("currententrychange",syncRoute);
   document.addEventListener("adminerva:navigation-context-changed",syncRoute);
+  document.addEventListener("adminerva:record-context-changed",event=>{
+    if(!location.pathname.endsWith("/school-student-records.html"))return;
+    const detail=event.detail;
+    const next=detail&&[detail.uid,detail.schoolId,detail.personId,detail.label].every(value=>typeof value==="string"&&value.length)?{uid:detail.uid,schoolId:detail.schoolId,personId:detail.personId,label:detail.label.slice(0,160)}:null;
+    if(JSON.stringify(next)===JSON.stringify(recordContext))return;
+    recordContext=next;void renderNavigation(lastRenderRole);
+  });
   window.addEventListener("focus",syncRoute);
   window.addEventListener("online",()=>void refreshAdvisory());
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncRoute();});

@@ -14,6 +14,7 @@ const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const {SOURCE:CHOICE_SOURCE,freezeQuestions,normalizeChoiceSettings,choicePresentation}=require("./multiple-choice-assessment.js");
+const {studentWorkload,teacherWorkload}=require("./school-assessment-workload.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
  if(typeof value!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)||
@@ -65,6 +66,8 @@ function createSchoolAssessmentService({db}){
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
   const tasks=db.collection(prefix+"assessments");
+  if(["home_student_workload","home_teacher_workload"].includes(input.action)&&ctx.platformOverride)
+   deny("permission-denied","Workload summaries require actual school membership.");
   if(input.action==="deploy"){
    if(!ctx.roles.includes("teacher"))deny("permission-denied","An authorized teacher must deploy the assessment.");
    const blueprintId=checkId(input.blueprintId,"Blueprint ID",128);
@@ -772,7 +775,7 @@ function createSchoolAssessmentService({db}){
    }).sort((a,b)=>(a.dueAt||0)-(b.dueAt||0))};
   }
 
-  if(input.action==="list_teacher"){
+  if(input.action==="list_teacher"||input.action==="home_teacher_workload"){
    if(!ctx.roles.includes("teacher"))deny("permission-denied","Teacher access is required.");
    let docs;
    if(ctx.platformOverride){
@@ -792,6 +795,7 @@ function createSchoolAssessmentService({db}){
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
+   if(input.action==="home_teacher_workload")return teacherWorkload({db,ctx,prefix,assignmentKey:rowKey,tasks:docs.map(doc=>({...doc.data(),taskId:doc.id}))});
    return {assessments:docs.map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
@@ -822,7 +826,7 @@ function createSchoolAssessmentService({db}){
       lifecycle:doc.data().lifecycle||"active",revision:doc.data().revision||1
     })).sort((a,b)=>(b.dueAt||0)-(a.dueAt||0))};
   }
-  if(input.action==="list_student"||input.action==="student_task"){
+  if(input.action==="list_student"||input.action==="student_task"||input.action==="home_student_workload"){
    if(!ctx.roles.includes("student"))deny("permission-denied","Student access is required.");
    const member=await membershipRef.get();
    const personId=member.data()?.personId;
@@ -884,15 +888,20 @@ function createSchoolAssessmentService({db}){
     }
    }
    const results=[];
+   const now=Date.now();
    for(const snap of pages){
     for(const doc of snap.docs){
      const task=doc.data();
      const lifecycle=task.lifecycle||"active";
      if(task.schoolId!==ctx.schoolId||task.status!=="deployed"||task.published!==true||
         ["archived","cancelled"].includes(lifecycle)||!offered.includes(task.offeringId))continue;
-     const now=Date.now(),open=task.opensAt.toMillis(),due=task.dueAt.toMillis();
+     const open=task.opensAt.toMillis(),due=task.dueAt.toMillis();
      const manualExam=task.submissionSource==="studio"&&task.manualOpenRequired===true;
      const waiting=manualExam&&task.manualAccessState!=="open";
+     const windowStatus=lifecycle==="closed"?"closed":waiting?"waiting_for_teacher":(!manualExam&&now<open)?"upcoming":(!manualExam&&now>due&&task.allowLateSubmissions!==true)?"closed":"open";
+     if(input.action==="home_student_workload"){
+      results.push({taskId:doc.id,offeringId:task.offeringId,submissionSource:task.submissionSource,dueAt:due,windowStatus});continue;
+     }
      const choiceSettings=task.submissionSource===CHOICE_SOURCE?normalizeChoiceSettings(task.choiceSettings):null;
      const includeQuestions=choiceSettings&&(input.action==="student_task"||input.includeChoiceQuestions!==false)&&lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true);
      const presentation=choiceSettings&&(includeQuestions||choiceSettings.shuffleQuestions)?
@@ -918,11 +927,10 @@ function createSchoolAssessmentService({db}){
       allowLateSubmissions:task.allowLateSubmissions===true,
       late:task.allowLateSubmissions===true&&now>due,
       lifecycle,submissionDeadlinePassed:now>due&&task.allowLateSubmissions!==true,
-      windowStatus:lifecycle==="closed"?"closed":
-       waiting?"waiting_for_teacher":(!manualExam&&now<open)?"upcoming":
-       (!manualExam&&now>due&&task.allowLateSubmissions!==true)?"closed":"open"});
+      windowStatus});
     }
    }
+   if(input.action==="home_student_workload")return studentWorkload({db,ctx,prefix,personId,person:person.data(),tasks:results,now});
    if(input.action==="student_task")return {taskId:input.taskId,assignment:results[0]||null};
    return {assignments:results.sort((a,b)=>a.dueAt-b.dueAt)};
   }

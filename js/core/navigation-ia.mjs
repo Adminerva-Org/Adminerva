@@ -125,25 +125,27 @@ export function buildNavigationIA(ctx){
   const registrarWorkspace=()=>ws("registrar","Registrar & SIS","school-enrollment.html","Student information, enrollment, records and credentials",[
     group("Student Information",[
       live("enrollment","Enrollment & Registration","school-enrollment.html","Admissions review, official registration, section placement, withdrawal/transfer handling and verified account preparation."),
-      live("student-records","Student Records / 201 Files","school-student-records.html","Canonical student-file aggregation across identity, placement, guardian relationships, released academic results and registrar requests."),
-      needs("guardians","Parents / Guardians","school-student-records.html","Canonical guardian contacts and student relationships are active; guardian account/portal authority and consent workflows remain future development."),
-      needs("admissions","Admissions","school-enrollment.html","Reviewed application queue and enrollment handoff are active; broader admissions workflow and applicant services remain incomplete."),
+      live("student-records","Student Records / 201 Files","school-student-records.html","Student files contain verified identity, placement, guardians, released academic results and individual requests. Select a student once to work across those sections."),
+      needs("admissions","Admissions","school-enrollment.html?view=applications","Review applications, requirements and enrollment handoff; school-authorized template configuration remains in the existing queue."),
+      live("registrations","Current Registrations","school-enrollment.html?view=registrations","Review official placement, transfers and withdrawals within the existing registration lifecycle."),
+      live("new-enrollment","New Enrollment","school-enrollment.html?view=register","Begin the existing onsite application and enrollment workflow."),
+      live("roster-activation","Student Activation","school-enrollment.html?view=activation","Open the school-scoped account activation workflow."),
+      planned("guardian-access","Guardian Access & Consent","Future guardian account and consent lifecycle. Existing guardian relationships are maintained inside Student Records.",["Review relationship","Review consent"]),
       future("student-tags","Student Tags / Statuses","Enrollment status, learner classifications and registrar-managed student tags · Future development"),
       planned("registrar-transfers","Transfers & Withdrawals","Review registration changes without duplicating student files.",["Find registration","Review transfer"]),
       planned("registrar-intake","Application Requirements","Manage admission requirements and checklist templates.",["Review requirements","Manage templates"])
     ]),
     group("Academic Records",[
-      needs("promotion","Promotion / Retention / Graduation","school-enrollment.html","Individual and bounded cohort progression uses released Final Grades, final-period gating and audited registration transitions."),
-      needs("released-results","Released Academic Results","school-student-records.html","Student Records shows formally released Class Record revisions without creating a duplicate grade store."),
+      needs("promotion","Promotion / Retention / Graduation","school-enrollment.html?view=progression","Individual and bounded cohort progression uses released Final Grades, final-period gating and audited registration transitions."),
       future("curriculum","Curriculum Assignment"),future("transcripts","Report Cards / Transcripts"),
       future("credentials","Certificates & Credentials"),future("registrar-clearance","Student Clearance"),
       future("alumni","Alumni Records")
     ]),
     group("Requests",[
-      needs("registrar-requests","Document Requests","school-student-records.html","Audited request, review, ready, release and cancellation lifecycle is active; generated document production/delivery remains future work."),
-      needs("records-release","Records Release","school-student-records.html","Registrar release status and release/reference number are recorded; controlled file generation and delivery remain future work."),
+      needs("registrar-requests","Document Requests","school-student-records.html?view=requests","Open the existing school-wide request queue; select a record only when needed."),
+      needs("records-release","Ready for Release","school-student-records.html?view=requests&status=ready","Open the same request queue filtered to ready records; release and audit remain in the canonical service."),
       future("verification","Student Verification / Enrollment Certification"),
-      planned("registrar-reports","Registrar Reports","Prepare enrollment, progression and records-service summaries.",["Choose period","Preview report"])
+      needs("registrar-reports","Registrar Reports","school-enrollment.html?view=reports","Open the existing enrollment and registrar report workspace.")
     ])
   ]);
 
@@ -152,7 +154,15 @@ export function buildNavigationIA(ctx){
       group("Students",[
         live("students","Student Directory","people-access.html?kind=student#people","Find student identities, access and records."),
         live("enrollment","Admissions & Enrollment","school-enrollment.html","Registration, official placement and progression."),
-        live("student-records","Student Records / 201 Files","school-student-records.html","Guardians, registration history, released grades and registrar requests.")
+        live("student-records","Student Records / 201 Files","school-student-records.html","Guardians, registration history, released grades and registrar requests."),
+        live("admissions","Admissions Queue","school-enrollment.html?view=applications","Review admissions in the existing enrollment workspace."),
+        live("registrations","Current Registrations","school-enrollment.html?view=registrations","Official placement, transfers and withdrawals."),
+        needs("promotion","Progression","school-enrollment.html?view=progression","Review promotion, retention and graduation.")
+      ]),
+      group("Registrar Requests & Reports",[
+        needs("registrar-requests","Document Requests","school-student-records.html?view=requests","School-wide request queue."),
+        needs("records-release","Ready for Release","school-student-records.html?view=requests&status=ready","Existing queue filtered to ready documents."),
+        needs("registrar-reports","Registrar Reports","school-enrollment.html?view=reports","Enrollment and registrar summaries.")
       ]),
       group("Teachers & Access",[
         live("staff-directory","Teachers & Staff","people-access.html?kind=staff#people","Staff identities and profile management."),
@@ -460,8 +470,11 @@ export function buildNavigationIA(ctx){
       live("home-updates","What's New","patch-notes.html?workspace=home")
     ])
   ]);
+  home.groups.push(group("My Day",[
+    live("home-action-center","Action Center",homeRoute+"#action-center","Open your authorized work queues and recent school action notices."),
+    ...(plannedCatalog?[planned("home-task-queue","Unified Task & Deadline Queue","Future verified cross-domain outstanding tasks, deadlines and approvals.",["Review tasks","Open next action"]),planned("home-calendar","School Calendar","Review relevant events, deadlines and scheduled activities.",["View today","View calendar"])]:[])
+  ]));
   if(plannedCatalog){
-    home.groups.push(group("My Day",[planned("home-action-center","Action Center","Bring assigned tasks, deadlines and approvals into one place.",["Review tasks","Open next action"]),planned("home-calendar","School Calendar","Review relevant events, deadlines and scheduled activities.",["View today","View calendar"])]));
     for(const workspace of [home,...workspaces])for(const g of workspace.groups)for(const item of g.items)if(item[3]?.future){
       item[2]="future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]);
       item[3]={...item[3],plannedPage:true};
@@ -527,7 +540,12 @@ export function buildNavigationIA(ctx){
   const allItems=workspaces.flatMap(w=>w.groups.flatMap(g=>g.items));
   const matchingItems=groups.flatMap(g=>g.items).filter(itemMatches);
   const hash=location.hash||"";
-  const currentItem=route==="future-workspace.html"?(reservedFeature||null):matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
+  // The existing registrar pages serve several distinct views. Prefer the most
+  // specific admitted query route over the generic page when both match.
+  const registrarPage=["school-enrollment.html","school-student-records.html"].includes(route);
+  const querySpecificity=item=>String(item[2]||"").includes("?")?[...new URLSearchParams(String(item[2]).split("?")[1].split("#")[0])].length:0;
+  const specificRegistrarItem=registrarPage?[...matchingItems].sort((a,b)=>querySpecificity(b)-querySpecificity(a))[0]:null;
+  const currentItem=route==="future-workspace.html"?(reservedFeature||null):specificRegistrarItem||matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
   // Decorate only after route ownership is resolved. An explicit verified school
   // is a navigation hint, never a grant; private pages still validate access.
@@ -539,7 +557,8 @@ export function buildNavigationIA(ctx){
       for(const group of workspace.groups)for(const item of group.items){if(item[2])item[2]=schoolScopedRoute(item[2],schoolId);}
     }
   }
-  const currentPage=isHome?"Overview":currentItem?.[1]||activeWorkspace?.label||"Adminerva";
+  const onActionCenter=isHome&&hash==="#action-center";
+  const currentPage=isHome?(onActionCenter?"Action Center":"Overview"):currentItem?.[1]||activeWorkspace?.label||"Adminerva";
   const currentArea=isHome?"Home":activeWorkspace?.label||"Adminerva";
   const currentGroup=groups.find(group=>group.items.includes(currentItem));
   const breadcrumbs=activeWorkspace?[{label:currentArea,route:activeWorkspace.route},
@@ -551,7 +570,7 @@ export function buildNavigationIA(ctx){
     currentPage,currentArea,breadcrumbs,plannedCatalog,
     plannedWorkspace:route==="future-workspace.html"&&activeWorkspace?activeWorkspace:null,
     plannedFeature:reservedFeature||null,
-    currentRoute:isHome?homeRoute:(currentItem?.[2]||activeWorkspace?.route||null),
+    currentRoute:isHome?(onActionCenter?homeRoute+"#action-center":homeRoute):(currentItem?.[2]||activeWorkspace?.route||null),
     workspaceRoute:activeWorkspace?.route||null,
     homeRoute,
     homeLabel:"Home",

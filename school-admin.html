@@ -75,7 +75,7 @@
     </dialog>
   </section>
 
-  <section id="adminSourceFailures" hidden class="av-panel p-4 border-l-4 border-l-amber-500" aria-labelledby="adminSourceFailureHeading"><h2 id="adminSourceFailureHeading" class="font-extrabold">Checks needing attention</h2><ul id="adminSourceFailureList" class="mt-2 space-y-2 text-sm text-slate-700"></ul><button id="adminRetryUnavailable" type="button" hidden class="av-btn mt-3">Retry unavailable checks</button></section>
+  <section id="adminSourceFailures" data-home-action-source hidden class="av-panel p-4 border-l-4 border-l-amber-500" aria-labelledby="adminSourceFailureHeading"><h2 id="adminSourceFailureHeading" class="font-extrabold">Checks needing attention</h2><ul id="adminSourceFailureList" class="mt-2 space-y-2 text-sm text-slate-700"></ul><button id="adminRetryUnavailable" type="button" hidden class="av-btn mt-3">Retry unavailable checks</button></section>
   <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 avx-operations-summary" aria-label="School operations summary">
     <article class="av-panel p-4">
       <p class="text-xs font-bold uppercase text-slate-500">People</p>
@@ -99,7 +99,7 @@
     </article>
   </section>
 
-  <section id="adminNextAction" class="av-panel p-4 sm:p-5 border-l-4 border-l-blue-600" aria-labelledby="adminNextActionTitle">
+  <section id="adminNextAction" data-home-action-source class="av-panel p-4 sm:p-5 border-l-4 border-l-blue-600" aria-labelledby="adminNextActionTitle">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div class="min-w-0">
         <p class="text-xs font-extrabold uppercase tracking-wider text-blue-700">Next action</p>
@@ -110,7 +110,7 @@
     </div>
   </section>
 
-  <section class="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,.65fr)] gap-4">
+  <section id="admin-action-queues" data-home-action-source class="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,.65fr)] gap-4">
     <article class="av-panel overflow-hidden">
       <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
         <div>
@@ -273,7 +273,7 @@
 <script defer src="js/core/adminerva-nav.js?v=f8de681b727a"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=f8de681b727a"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-displays1"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-nav-workload-reconciled"></script>
 
 
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=f8de681b727a"></script>
