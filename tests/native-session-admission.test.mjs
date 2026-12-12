@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {eligibleNativeWorkspace,admitAccountBoundWorkspace,installDesktopAccountGuard} from "../js/core/native-session-admission.mjs";
+import {eligibleNativeWorkspace,admitAccountBoundWorkspace,installDesktopAccountGuard,switchDesktopAccount} from "../js/core/native-session-admission.mjs";
 const verified={uid:"student-uid",email:"student@school.example",emailVerified:true};
 test("native workspace admission reuses verified school and accepted legacy identity",()=>{
  for(const access of [
@@ -36,10 +36,10 @@ test("shared admission never resolves school access for a mismatched Firebase UI
  assert.deepEqual(calls,["clear","clear","close"]);assert.equal(auth.currentUser,null);
 });
 function guardFixture({initial=null,uid="expected",bootstrap=false}={}){
- const calls=[],auth={currentUser:initial,authStateReady:async()=>{}};
+ const calls=[],intents=[],auth={currentUser:initial,authStateReady:async()=>{}};
  let before,observe;
- return {calls,auth,before:user=>before(user),observe:user=>observe(user),install:()=>installDesktopAccountGuard({auth,bootstrap,
-  bridge:{getSessionAccount:async()=>uid,reportSignedOut:async()=>calls.push("close")},
+ return {calls,intents,auth,before:user=>before(user),observe:user=>observe(user),install:()=>installDesktopAccountGuard({auth,bootstrap,
+  bridge:{getSessionAccount:async()=>uid,reportSignedOut:async intent=>{intents.push(intent);calls.push("close");return true;}},
   beforeAuthStateChanged:(_a,fn)=>{before=fn;},onAuthStateChanged:(_a,fn)=>{observe=fn;},
   signOut:async a=>{calls.push("clear");a.currentUser=null;}})};
 }
@@ -64,4 +64,25 @@ test("native logout avoids external login and clears rendered account state",()=
  assert.match(code,/desktopBridge\.reportSignedOut\(\)/);
  assert.match(code,/window\.location\.replace\("guest-home\.html"\)/);
  assert.match(code,/adminerva:before-signout/);
+});
+
+
+test("explicit desktop switch waits for Firebase sign-out and deduplicates observer cleanup",async()=>{
+ const f=guardFixture({initial:{uid:"expected"}});await f.install();
+ await switchDesktopAccount(f.auth,async auth=>{
+  assert.deepEqual(f.calls,[]);auth.currentUser=null;f.observe(null);
+ });
+ assert.deepEqual(f.calls,["close"]);assert.deepEqual(f.intents,["switch-account"]);
+ await assert.rejects(switchDesktopAccount(f.auth,async()=>{}),/unavailable/);
+});
+test("failed switch clears its intent; later revocation does not initiate another account",async()=>{
+ const f=guardFixture({initial:{uid:"expected"}});await f.install();
+ await assert.rejects(switchDesktopAccount(f.auth,async()=>{throw Error("offline");}),/offline/);
+ assert.deepEqual(f.calls,[]);f.auth.currentUser=null;f.observe(null);
+ assert.deepEqual(f.intents,[undefined]);
+});
+test("foreign account is blocked even if an explicit switch is in progress",async()=>{
+ const f=guardFixture({initial:{uid:"expected"}});await f.install();
+ await assert.rejects(switchDesktopAccount(f.auth,async()=>f.before({uid:"wrong"})),/identity changed/);
+ assert.deepEqual(f.intents,[undefined]);
 });

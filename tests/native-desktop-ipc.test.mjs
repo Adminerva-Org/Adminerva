@@ -160,7 +160,7 @@ test("native desktop auth stays window-session scoped while browser login remain
  assert.match(firebase,/\[indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence\]/);
  assert.match(firebase,/await installDesktopAccountGuard/);
  assert.match(preload,/getSessionAccount:\(\)=>ipcRenderer\.invoke\("adminerva:session-account"\)/);
- assert.match(preload,/reportSignedOut:\(\)=>ipcRenderer\.invoke\("adminerva:session-ended"\)/);
+ assert.match(preload,/reportSignedOut:intent=>ipcRenderer\.invoke\("adminerva:session-ended",intent==="switch-account"\?"switch-account":undefined\)/);
  assert.match(source,/ipcMain\.handle\("adminerva:session-ended"/);
  assert.match(source,/createWindow\(\);/);
 });
@@ -518,4 +518,36 @@ test("desktop owner returns only the current private window's pinned identity",a
  win.webContents.url="https://evil.example/Adminerva/student-home.html";assert.equal(get(frame),null);
  win.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";await h.ipc.get("adminerva:session-ended")(frame);
  assert.equal(get(frame),null);const guest=h.windows.at(-1);assert.equal(get({sender:guest.webContents,senderFrame:guest.webContents.mainFrame}),null);
+});
+
+
+test("direct desktop switch waits for old view closure and opens one fresh pairing from the clean guest",async()=>{
+ const h=await bootDesktop({successfulUid:"first-user"});
+ await h.read("startDesktopSignIn()");
+ const old=h.windows.at(-1),event={sender:old.webContents,senderFrame:old.webContents.mainFrame};
+ assert.ok(h.ipc.get("adminerva:consume-signin-token")(event));
+ assert.equal(h.ipc.get("adminerva:confirm-signin")(event,"first-user"),true);
+ old.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";
+ const end=h.ipc.get("adminerva:session-ended");
+ assert.equal(end(event,"switch-account"),true);
+ assert.equal(old.isDestroyed(),true);assert.equal(h.browserUrls.length,1);
+ const guest=h.windows.at(-1);assert.equal(guest.options.webPreferences.partition,"persist:adminerva-public-preview");
+ assert.equal(end(event,"switch-account"),false);
+ guest.webContents.handlers.get("did-finish-load")();
+ guest.webContents.handlers.get("did-finish-load")();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.browserUrls.length,2);assert.notEqual(h.browserUrls[0],h.browserUrls[1]);
+ assert.deepEqual(h.handoffActions,["begin","redeem","begin","redeem"]);
+});
+test("direct switch cannot start pairing while an old view is retained by a save guard",async()=>{
+ const h=await bootDesktop({successfulUid:"first-user"});await h.read("startDesktopSignIn()");
+ const old=h.windows.at(-1),event={sender:old.webContents,senderFrame:old.webContents.mainFrame};
+ h.ipc.get("adminerva:consume-signin-token")(event);h.ipc.get("adminerva:confirm-signin")(event,"first-user");
+ old.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";
+ old.close=()=>{}; // simulate a beforeunload veto
+ assert.equal(h.ipc.get("adminerva:session-ended")(event,"switch-account"),true);
+ const guest=h.windows.at(-1);guest.webContents.handlers.get("did-finish-load")();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(old._hidden,true);assert.equal(old.isDestroyed(),false);assert.equal(h.browserUrls.length,1);
+ assert.match(h.dialogs.at(-1).message,/Finish recovering/);
 });

@@ -111,9 +111,11 @@ test("desktop sign-in is one-shot and cannot switch accounts during unfinished S
  assert.match(source,/Finish saving your Studio work/);
  assert.match(source,/did-start-navigation/);
  const bootstrap=readFileSync(new URL("../js/core/desktop-session.mjs",import.meta.url),"utf8");
- assert.match(bootstrap,/eligibleNativeWorkspace\(credential\.user,access\)/);
- assert.match(bootstrap,/if\(!eligibleNativeWorkspace\(credential\.user,access\)\)/);
- assert.match(bootstrap,/resolveAccountAccess\(credential\.user\)/);
+ const admission=readFileSync(new URL("../js/core/native-session-admission.mjs",import.meta.url),"utf8");
+ assert.match(bootstrap,/admitAccountBoundWorkspace\(\{/);
+ assert.match(admission,/if\(!eligibleNativeWorkspace\(credential\.user,access\)\|\|auth\.currentUser\?\.uid!==expectedUid\)/);
+ assert.match(admission,/resolveAccountAccess\(credential\.user\)/);
+ assert.match(admission,/credential\.user\?\.uid!==expectedUid/);
 });
 
 test("desktop navigation hardening reads current Electron navigation details",()=>{

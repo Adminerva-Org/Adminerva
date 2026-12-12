@@ -148,10 +148,10 @@ function officialRenderer(event){
 function isSchoolLogin(raw){
  try{const url=new URL(raw);return url.origin===APP_ORIGIN&&url.pathname===APP_PREFIX+"login.html"&&!url.username&&!url.password;}catch{return false;}
 }
-function returnToGuest(){
+function returnToGuest({switchAccount=false}={}){
  if(!activeWindow||activeWindow.isDestroyed())return;
  const old=activeWindow;
- createWindow();
+ createWindow({switchOnReady:switchAccount});
  old.hide();
  old.close();
 }
@@ -195,13 +195,15 @@ ipcMain.handle("adminerva:notification-badge",(event,uid,count)=>{
  if(!badge||!allowPrivate||!pendingUid||uid!==pendingUid||!officialRenderer(event)||currentBootstrap(event.sender))return false;
  return badge.set(activeWindow,count);
 });
-ipcMain.handle("adminerva:session-ended",event=>{
- // This is a revoke-only message. The renderer cannot request native login,
- // credentials, role elevation, capture, or access to another school.
+ipcMain.handle("adminerva:session-ended",(event,intent)=>{
+ // A deliberate switch may start a fresh browser authorization only after
+ // the old workspace is closed. No renderer can grant or select a native UID.
  if(!officialRenderer(event))return false;
  badge?.clear();
  const hadSession=allowPrivate;
  const hadUnfinishedBootstrap=currentBootstrap(event.sender);
+ const switchAccount=intent==="switch-account"&&hadSession&&!hadUnfinishedBootstrap&&
+  Boolean(pendingUid)&&privateWindowAccounts.get(activeWindow)===pendingUid;
  allowPrivate=false;
  tokenConsumedForBootstrap=false;
  pendingToken=null;pendingUid=null;
@@ -213,7 +215,7 @@ ipcMain.handle("adminerva:session-ended",event=>{
  if((hadSession||hadUnfinishedBootstrap)&&activeWindow&&!activeWindow.isDestroyed()){
   // Public home opens in an entirely different partition. Keep UID-keyed
   // recovery drafts in the student's own partition for their next sign-in.
-  returnToGuest(); // conceal old UI and honor its beforeunload guard
+  returnToGuest({switchAccount}); // conceal old UI and honor its beforeunload guard
  }
  return hadSession;
 });
@@ -337,7 +339,7 @@ function setupMenu(){
   {label:"View",submenu:DEV_SIGNIN?[{role:"reload"},{role:"toggleDevTools"}]:[{role:"reload"}]}
  ]));
 }
-function createWindow({accountUid=null,initialUrl=START_URL}={}){
+function createWindow({accountUid=null,initialUrl=START_URL,switchOnReady=false}={}){
  const partition=AUTH_SIGNIN&&accountUid?
   schoolUserPartition(accountUid):PUBLIC_PARTITION;
  const win=new BrowserWindow({
@@ -443,6 +445,12 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
    workspaceLoaded=true;stopBootstrapDeadline();
   }
   if(!shown){shown=true;win.show();}
+  if(switchOnReady&&!accountUid){
+   switchOnReady=false; // one shot; never on reload or after a canceled switch
+   // An old view retained by beforeunload must block the new authorization.
+   // startDesktopSignIn also checks updates, recovery windows and pending work.
+   void startDesktopSignIn();
+  }
  });
  win.on("closed",()=>{
   stopBootstrapDeadline();

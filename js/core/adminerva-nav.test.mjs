@@ -77,7 +77,8 @@ function mount(module = 'educator', page = 'dashboard', role = 'teacher', storag
   const fixtureImport=()=>Promise.resolve({
     mountInformationMenu(){},mountNotificationCenter(){},mountAccountContextSwitcher(){},
     mountSiteUpdates(){},startPushSync(){},clearConnectionPreferences(){},
-    departPushAccount:async()=>{},getAuth:()=>({}),signOut:async()=>{}
+    departPushAccount:async()=>{},getAuth:()=>({}),signOut:async()=>{},
+    switchDesktopAccount:integrations.switchDesktopAccount||(()=>{throw Error("Unexpected direct switch");})
   });
   vm.runInNewContext(forFixture(integrations.source || source), {
     document,window,location:window.location,localStorage,fixtureImport,
@@ -470,4 +471,17 @@ test('native account switch honors the Studio save guard and closes the current 
   browser.root.append(link);let prevented=false;
   await Promise.all(browser.root.dispatch('click',{target:link,preventDefault(){prevented=true;},stopPropagation(){}}));
   assert.equal(prevented,false,'browser account switching keeps the canonical route');
+});
+
+
+test('current desktop uses one direct switch after save guard without guest navigation',async()=>{
+ const calls=[];
+ const view=mount('student','ide','student',false,{switchDesktopAccount:async(_auth,signOut)=>{assert.equal(typeof signOut,'function');calls.push('direct-switch');}});
+ const button=new Element('button');button.id='signOutBtn';view.root.append(button);
+ const link=new Element('a');link.dataset.nativeAccountSwitch='';view.root.append(link);
+ view.window.adminervaClient={kind:'desktop',protocol:1,getSessionAccount:async()=>'uid',reportSignedOut:async()=>{calls.push('duplicate-close');return true;}};
+ view.window.location.replace=url=>calls.push(url);
+ view.window.dispatchEvent=()=>true;
+ await Promise.all(view.root.dispatch('click',{target:link,preventDefault(){},stopPropagation(){}}));
+ assert.deepEqual(calls,['direct-switch']);
 });

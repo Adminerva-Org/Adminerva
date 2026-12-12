@@ -15,6 +15,6 @@ const descriptor=Object.freeze({
  getSessionAccount:()=>ipcRenderer.invoke("adminerva:session-account"),
  consumeSignInToken:()=>ipcRenderer.invoke("adminerva:consume-signin-token"),
  confirmSignIn:uid=>ipcRenderer.invoke("adminerva:confirm-signin",uid),
- reportSignedOut:()=>ipcRenderer.invoke("adminerva:session-ended")
+ reportSignedOut:intent=>ipcRenderer.invoke("adminerva:session-ended",intent==="switch-account"?"switch-account":undefined)
 });
 contextBridge.exposeInMainWorld("adminervaClient",descriptor);

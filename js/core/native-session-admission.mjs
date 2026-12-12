@@ -34,14 +34,24 @@ export async function admitAccountBoundWorkspace({expectedUid,consumeGrant,confi
  }
 }
 
+/** A switch is explicit, page-local and bound to the existing Firebase Auth object. */
+const desktopSwitchers=new WeakMap();
+export async function switchDesktopAccount(auth,signOut){
+ const run=desktopSwitchers.get(auth);
+ if(!run)throw Error("Native account switch unavailable");
+ return run(signOut);
+}
+
 /** Install before other desktop page consumers can observe Firebase Auth. The native owner remains authoritative. */
 export async function installDesktopAccountGuard({auth,bridge,beforeAuthStateChanged,onAuthStateChanged,signOut,bootstrap=false}){
- let expectedUid=null,revoked=false;
+ let expectedUid=null,revoked=false,switchRequested=false,closePromise=null;
  try{const uid=await bridge.getSessionAccount();if(typeof uid==="string"&&uid&&uid.length<=128)expectedUid=uid;}catch{}
- const revoke=()=>{
-  if(revoked)return;
+ const revoke=intent=>{
+  if(revoked)return closePromise;
   revoked=true;
-  try{void Promise.resolve(bridge.reportSignedOut()).catch(()=>{});}catch{}
+  try{closePromise=Promise.resolve(bridge.reportSignedOut(intent)).catch(()=>false);}
+  catch{closePromise=Promise.resolve(false);}
+  return closePromise;
  };
  const matches=user=>Boolean(expectedUid&&user?.uid===expectedUid);
  beforeAuthStateChanged(auth,user=>{
@@ -56,7 +66,19 @@ export async function installDesktopAccountGuard({auth,bridge,beforeAuthStateCha
  if(expectedUid&&!bootstrap&&!auth.currentUser)revoke();
  onAuthStateChanged(auth,user=>{
   if(user&&!matches(user)){revoke();void signOut(auth).catch(()=>{});}
-  else if(!user&&expectedUid&&!bootstrap)revoke();
+  else if(!user&&expectedUid&&!bootstrap)revoke(switchRequested?"switch-account":undefined);
+ });
+ if(expectedUid&&!bootstrap)desktopSwitchers.set(auth,async finishSignOut=>{
+  if(revoked||switchRequested||!matches(auth.currentUser)||typeof finishSignOut!=="function")
+   throw Error("Native account switch unavailable");
+  switchRequested=true;
+  try{
+   await finishSignOut(auth);
+   if(auth.currentUser)throw Error("Previous session not cleared");
+   // The auth observer may already have closed the window. Reuse its single
+   // close result; never issue a second switch from a retired renderer.
+   if(await revoke("switch-account")!==true)throw Error("Native session not closed");
+  }finally{switchRequested=false;}
  });
  return expectedUid;
 }

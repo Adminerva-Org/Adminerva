@@ -540,15 +540,20 @@ document.addEventListener("DOMContentLoaded", () => {
       button.disabled=false;
       return;
     }
-    button.textContent = "Signing out…"; button.disabled = true;
+    button.textContent = nativeSwitch?"Switching account…":"Signing out…"; button.disabled = true;
     try {
       const [{ getAuth, signOut }] = await Promise.all([
         import("https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js"),
         import("./connection-cache.mjs?v=1.3.0").then(module => module.clearConnectionPreferences())
       ]);
       try{const push=await import("./push-notifications.mjs?v=20261201-native-push-guard");await push.departPushAccount();}catch{}
-      await signOut(getAuth());
+      const directDesktopSwitch=nativeSwitch&&bridge?.kind==="desktop"&&typeof bridge.getSessionAccount==="function";
+      if(directDesktopSwitch){
+        const {switchDesktopAccount}=await import("./native-session-admission.mjs");
+        await switchDesktopAccount(getAuth(),signOut);
+      }else await signOut(getAuth());
       try { for (const key of ["Adminerva_Role", "Adminerva_Mock_Role", "Adminerva_Impersonate"]) localStorage.removeItem(key); } catch { /* Account is already signed out. */ }
+      if(directDesktopSwitch)return; // native owner opens the next authorization after teardown
       const desktopBridge=window.adminervaClient;
       if(desktopBridge?.kind==="desktop"&&typeof desktopBridge.reportSignedOut==="function"){
         try{await desktopBridge.reportSignedOut();}catch{}
