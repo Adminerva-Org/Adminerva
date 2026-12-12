@@ -49,7 +49,7 @@ test("the official timetable marks the current and next slots in the school time
 test("dedicated app shell is independent of personal auth and does not store classroom data", async () => {
   const html = await readFile(new URL("../apps/adminerva-tv/index.html", import.meta.url), "utf8");
   const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
-  assert.match(html, /id="pin" type="password" inputmode="numeric"/);
+  assert.match(html, /id="pin" type="password" inputmode="text"/);
   assert.doesNotMatch(html,/id="locator"/);
   assert.doesNotMatch(html, /firebase|service-worker|adminerva-nav/i);
   assert.match(script, /credentials: "same-origin", redirect: "error", cache: "no-store"/);
