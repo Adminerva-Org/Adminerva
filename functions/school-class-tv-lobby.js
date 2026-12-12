@@ -61,15 +61,34 @@ async function authorizedLobby({db,tx,input,secret,now}){
  return {scope,config,school,ref,record,poolRef,leases};
 }
 const safeText=(value,max)=>typeof value==="string"?value.replace(/[\u0000-\u001f\u007f-\u009f]/g," ").trim().slice(0,max):"";
+// Read only explicitly approved public-display notices from the canonical
+// Communications collection. No internal audience or legacy scalar fallback.
+async function publicDisplayNotices({db,tx,scope,now}){
+ const page=await tx.get(db.collection(prefix(scope)+"school_announcements")
+   .where("status","==","published").where("audiences","array-contains-any",["public_display"])
+   .where("expiresAt",">",now).orderBy("expiresAt","asc").limit(3));
+ const items=[];
+ for(const doc of page.docs){
+   const row=doc.data(),publishedAt=row?.publishedAt?.toMillis?.();
+   if(row?.scope!=="school"||row.schoolId!==scope.schoolId||row.status!=="published"||
+      !Array.isArray(row.audiences)||row.audiences.length!==1||row.audiences[0]!=="public_display"||
+      !Number.isSafeInteger(publishedAt)||publishedAt<=0||publishedAt>now||
+      !Number.isSafeInteger(row.expiresAt)||row.expiresAt<=now||
+      (row.scheduledAt!=null&&(!Number.isSafeInteger(row.scheduledAt)||row.scheduledAt>now))||
+      row.notify!==false||row.pinned!==false||row.tickerUntil!==null||
+      typeof row.title!=="string"||row.title.length>100||typeof row.body!=="string"||row.body.length>300)continue;
+   const title=safeText(row.title,100),body=safeText(row.body,300);
+   if(title&&body)items.push({title,body,visibleUntil:row.expiresAt});
+ }
+ return items;
+}
 async function lobbyFeed({db,tx,input,secret,now}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
  if(!lease)return null;
  const {scope,config,school,ref,record,poolRef,leases}=lease;
  const profile=(await tx.get(db.doc(prefix(scope)+"configuration/profile"))).data();
  if(profile&&profile.schoolId!==scope.schoolId)return null;
- // Only established institution display identity, channel label and time.
- // Announcements are intentionally unavailable until the canonical public
- // audience contract is integrated; never infer public visibility.
+ // Institution identity and explicit public-display publications only.
  const schoolName=safeText(profile?.officialName,160)||safeText(school.displayName,160);
  if(!schoolName)return null;
  const timeZone=profile?.timezone||"Asia/Manila";
@@ -79,6 +98,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    const parts=Object.fromEntries(new Intl.DateTimeFormat("en",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now).map(({type,value})=>[type,value]));
    date=parts.year+"-"+parts.month+"-"+parts.day;
  }catch{return null;}
+ const items=await publicDisplayNotices({db,tx,scope,now});
  const renewed=renewedDeviceExpiry(record,now),expiresAtMs=renewed??record.expiresAtMs;
  if(renewed){
    tx.set(ref,{...record,expiresAtMs,renewedAtMs:now});
@@ -86,7 +106,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
  return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,schoolShortName:safeText(profile?.shortName,60),timeZone,date,
-   serverNow:now,validUntil:Math.min(now+30000,expiresAtMs),leaseExpiresAtMs:expiresAtMs,itemState:"unavailable",items:[]};
+   serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
 }
 async function releaseLobby({db,tx,input,secret,now}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
@@ -97,4 +117,4 @@ async function releaseLobby({db,tx,input,secret,now}){
  audit(db,tx,scope,"display_device_released",input.deviceId,config.pinEpoch,now);
  return {released:true};
 }
-module.exports={pairLobby,lobbyFeed,releaseLobby};
+module.exports={pairLobby,lobbyFeed,releaseLobby,publicDisplayNotices};
