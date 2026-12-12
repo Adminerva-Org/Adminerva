@@ -102,9 +102,13 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(wrongBranch.output,"");
     assert.equal(select({event:"workflow_dispatch",manual:"false"}).output,broad);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
+    assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-display-channel-types.js"]}).output,narrow);
+    assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js"]}).output,"scope=school_class_tv_attendance\nclass_tv_indexes=false\n");
+    assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js","functions/school-enrollment.js"]}).output,broad);
     const envPath = "functions/.env.reporeview-e7ca4";
     const enabled = "ADMINERVA_CLASS_TV_ENABLED=true\nADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://tv.example.invalid";
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled}).output,narrow);
+    assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\nADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=true"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:"ADMINERVA_CLASS_TV_ENABLED=false"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\nOTHER_SETTING=yes"}).output,broad);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:"OTHER_SETTING=yes",afterEnv:enabled}).output,broad);
