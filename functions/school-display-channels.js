@@ -16,7 +16,7 @@ const positive=value=>Number.isSafeInteger(value)&&value>0;
 // the canonical target, scope, generation, active status and ownership.
 function resolveAccessCodeTarget(row,code){
  const format=accessCodeFormat(code);
- if(!format||!row||typeof row.schoolId!=="string"||!ID.test(row.schoolId)||!positive(row.pinEpoch))return null;
+ if(!format||!row||(row.state!==undefined&&row.state!=="active")||typeof row.schoolId!=="string"||!ID.test(row.schoolId)||!positive(row.pinEpoch))return null;
  const untyped=row.schemaVersion===undefined;
  let channelType=row.channelType,displayMode=row.displayMode,channelId=row.channelId;
  if(untyped){
