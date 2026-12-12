@@ -72,6 +72,7 @@ const manager=createDisplayChannelManager({
      return {schoolId,channel:row,maxDevices:3,devices};
    }
    if(action==="reveal_display_channel_code")return {schoolId,channel:row,code:"K7M4X9P2"};
+   if(action==="update_display_channel_presentation"){Object.assign(row,{presentation:data.presentation,revision:row.revision+1});return {schoolId,channel:row};}
    const nextStatus=action==="archive_display_channel_draft"?"archived":action==="activate_display_channel"||action==="rotate_display_channel_code"?"active":action==="disable_display_channel"?"disabled":"draft";
    Object.assign(row,data,{revision:row.revision+1,status:nextStatus,enabled:nextStatus==="active"});
  }
@@ -241,6 +242,18 @@ try {
   page.once("dialog",dialog=>dialog.accept());
   await page.getByRole("button",{name:"Activate lobby TV"}).click();
   await page.getByText("Active — access code assigned").waitFor();
+  await page.getByRole("button",{name:"Display appearance"}).click();
+  await page.getByLabel("Public welcome message").fill("Welcome visitors");
+  await page.getByLabel("Color theme").selectOption("forest");
+  await page.getByLabel("Announcement layout").selectOption("spotlight");
+  await page.getByLabel("Seconds per notice page").fill("20");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Save display appearance"}).click();
+  await page.getByText("Display appearance saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Display appearance"}).click();
+  assert.equal(await page.getByLabel("Public welcome message").inputValue(),"Welcome visitors");
+  assert.equal(await page.getByLabel("Color theme").inputValue(),"forest");
+  await page.getByRole("button",{name:"Display appearance"}).click();
   assert.equal(await page.getByText("K7M4-X9P2",{exact:true}).count(),0);
   await page.getByRole("button",{name:"Show / hide access code"}).click();
   await page.getByText("K7M4-X9P2",{exact:true}).waitFor();
