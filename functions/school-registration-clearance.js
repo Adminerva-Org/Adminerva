@@ -5,6 +5,7 @@ const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError,schoolEnrollmentMode}=require("./tenant-access.js");
 const ACTIONS=new Set(["get_registration_clearance","record_registration_clearance","save_registration_clearance_policy","confirm_registration_clearance_review"]);
+const STUDENT_ACTIONS=new Set(["list_my_clearance_registrations","get_my_registration_clearance","request_my_registration_clearance"]);
 const OFFICES=["registrar","finance","library","property"];
 const STATES=["documented_clear","documented_hold","pending"];
 const valid=value=>typeof value==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value);
@@ -43,20 +44,59 @@ function reviewProjection({schoolId,personId,registrationId,basis,policy,items,d
  const revision=decision?.revision||0;
  return {ready,token,revision,state:decision?(ready&&decision.reviewToken===token?"confirmed":"outdated"):(ready?"ready":"pending")};
 }
-async function registrationClearanceAction({db,ctx,input,requireMembership}){
- if(ctx.platformOverride||!ctx.roles.some(role=>["registrar","school_admin"].includes(role)))deny("permission-denied","Actual school Registrar or School Administrator access is required.");
- const {schoolId}=ctx,{personId,registrationId}=input;
- if(!valid(personId)||!valid(registrationId))deny("invalid-argument","Choose the exact official registration.");
+async function studentClearanceActor({db,ctx,read}){
+ if(ctx.platformOverride||!ctx.roles.includes("student"))deny("permission-denied","Actual student school membership is required.");
+ const root="schools/"+ctx.schoolId+"/";
+ const [school,member,designation,platform]=await Promise.all([read(db.doc("platform_schools/"+ctx.schoolId)),read(db.doc(root+"memberships/"+ctx.uid)),read(db.doc("platform_test_accounts/"+ctx.uid)),read(db.doc("platform_admins/"+ctx.uid))]);
+ const grant=member.data();
+ if(!school.exists||!["active","pilot"].includes(school.data().state)||schoolEnrollmentMode(school.data())!=="canonical"||
+    !member.exists||grant.schoolId!==ctx.schoolId||grant.status!=="active"||!grant.roles?.includes("student")||!valid(grant.personId)||
+    grant.testStudentAccess===true||designation.data()?.kind==="student"||platform.data()?.status==="active")deny("permission-denied","Your verified student clearance access is unavailable.");
+ const person=await read(db.doc(root+"people/"+grant.personId)),row=person.data();
+ if(!person.exists||row.schoolId!==ctx.schoolId||row.kind!=="student"||row.status!=="active"||row.authUid!==ctx.uid||
+    row.testAccount===true||row.source==="platform_test_student")deny("permission-denied","Your linked student identity is unavailable.");
+ return grant.personId;
+}
+async function listMyClearanceRegistrations({db,ctx}){
+ return db.runTransaction(async tx=>{
+  const read=ref=>tx.get(ref),personId=await studentClearanceActor({db,ctx,read}),root="schools/"+ctx.schoolId+"/";
+  const snap=await read(db.collection(root+"student_registrations").where("personId","==",personId).limit(101));
+  if(snap.size>=101)deny("resource-exhausted","Ask the Registrar to review your registration history.");
+  const rows=snap.docs.map(doc=>({id:doc.id,row:doc.data()}));
+  if(rows.some(({id,row})=>!valid(id)||row.schoolId!==ctx.schoolId||row.personId!==personId))deny("data-loss","Registration history requires review.");
+  const items=await Promise.all(rows.filter(({row})=>["active","ended"].includes(row.status)).map(async ({id,row})=>{
+   if(![row.yearId,row.termId,row.programId,row.sectionId].every(valid))deny("data-loss","Registration history requires review.");
+   const labels=await Promise.all([["academic_years",row.yearId],["terms",row.termId],["sections",row.sectionId]].map(async ([collection,key])=>{
+    const doc=await read(db.doc(root+collection+"/"+key));return doc.exists&&doc.data().schoolId===ctx.schoolId?String(doc.data().name||doc.data().displayName||"").slice(0,120):"";
+   }));
+   return {registrationId:id,status:row.status,label:labels.filter(Boolean).join(" · ")||"Official registration"};
+  }));
+  return {schoolId:ctx.schoolId,items:items.sort((a,b)=>Number(b.status==="active")-Number(a.status==="active")||a.label.localeCompare(b.label)||a.registrationId.localeCompare(b.registrationId))};
+ });
+}
+function studentProjection({schoolId,registrationId,items,policy,review,request}){
+ return {schoolId,registrationId,enabled:policy.requiredOffices.length>0,reviewState:review.state,
+  items:items.filter(item=>policy.requiredOffices.includes(item.office)).map(item=>({office:item.office,state:item.state})),
+  requestState:request,canRequest:policy.requiredOffices.length>0&&review.state!=="confirmed"&&request!=="pending"};
+}
+async function registrationClearanceAction({db,ctx,input,requireMembership,studentMode=false}){
+ if(studentMode?!STUDENT_ACTIONS.has(input.action):!ACTIONS.has(input.action))deny("invalid-argument","Unknown clearance operation.");
+ if(studentMode&&input.action==="list_my_clearance_registrations")return listMyClearanceRegistrations({db,ctx});
+ if(!studentMode&&(ctx.platformOverride||!ctx.roles.some(role=>["registrar","school_admin"].includes(role))))deny("permission-denied","Actual school Registrar or School Administrator access is required.");
+ const {schoolId}=ctx,{registrationId}=input;
+ if(!valid(registrationId)||(!studentMode&&!valid(input.personId)))deny("invalid-argument","Choose the exact official registration.");
  const root="schools/"+schoolId+"/",apply=input.action==="record_registration_clearance",change=apply?clearanceInput(input):null;
  const refs=OFFICES.map(office=>db.doc(root+"registration_clearance_evidence/"+digest([registrationId,office])));
  const policyRef=db.doc(root+"configuration/registration_clearance"),decisionRef=db.doc(root+"registration_clearance_reviews/"+registrationId);
  const policySave=input.action==="save_registration_clearance_policy",confirm=input.action==="confirm_registration_clearance_review";
  return db.runTransaction(async tx=>{
   const read=ref=>tx.get(ref);
-  await requireMembership(read);
-  const [school,person,registration,policyDoc,decisionDoc,...documents]=await Promise.all([
+  const personId=studentMode?await studentClearanceActor({db,ctx,read}):input.personId;
+  if(!studentMode)await requireMembership(read);
+  const requestRef=db.doc(root+"registration_clearance_requests/"+registrationId);
+  const [school,person,registration,policyDoc,decisionDoc,requestDoc,...documents]=await Promise.all([
    read(db.doc("platform_schools/"+schoolId)),read(db.doc(root+"people/"+personId)),
-   read(db.doc(root+"student_registrations/"+registrationId)),read(policyRef),read(decisionRef),...refs.map(read)]);
+   read(db.doc(root+"student_registrations/"+registrationId)),read(policyRef),read(decisionRef),read(requestRef),...refs.map(read)]);
   if(!school.exists||!["active","pilot"].includes(school.data().state)||schoolEnrollmentMode(school.data())!=="canonical")deny("failed-precondition","Clearance review requires an active canonical school.");
   const p=person.data(),r=registration.data();
   if(!person.exists||p.schoolId!==schoolId||p.kind!=="student"||!["active","archived"].includes(p.status)||
@@ -77,7 +117,8 @@ async function registrationClearanceAction({db,ctx,input,requireMembership}){
       typeof row.registrationBasis!=="string")deny("data-loss","Existing clearance evidence requires reconciliation.");
    return row;
   });
-  let policy=readPolicy(policyDoc,schoolId),decision=decisionDoc.exists?decisionDoc.data():null;
+  let policy=readPolicy(policyDoc,schoolId),decision=decisionDoc.exists?decisionDoc.data():null,request=requestDoc.exists?requestDoc.data():null;
+  if(request&&(request.schoolId!==schoolId||request.personId!==personId||request.registrationId!==registrationId||!["pending","resolved"].includes(request.status)||!Number.isSafeInteger(request.revision)||request.revision<1))deny("data-loss","Clearance request requires reconciliation.");
   if(decision&&(decision.schoolId!==schoolId||decision.personId!==personId||decision.registrationId!==registrationId||
       !Number.isSafeInteger(decision.revision)||decision.revision<1||typeof decision.reviewToken!=="string"))deny("data-loss","Clearance review history requires reconciliation.");
   if(policySave){
@@ -106,6 +147,20 @@ async function registrationClearanceAction({db,ctx,input,requireMembership}){
   }
   const items=OFFICES.map((office,index)=>clearanceView(rows[index],basis,office));
   let review=reviewProjection({schoolId,personId,registrationId,basis,policy,items,decision});
+  const requestCurrent=()=>request?.registrationBasis===basis&&request?.policyRevision===policy.revision;
+  if(studentMode){
+   if(input.action==="request_my_registration_clearance"){
+    if(!policy.requiredOffices.length||review.state==="confirmed")deny("failed-precondition","A new review request is not needed.");
+    if(!(request?.status==="pending"&&requestCurrent())){
+     const revision=(request?.revision||0)+1,now=FieldValue.serverTimestamp(),payload={schoolId,personId,registrationId,registrationBasis:basis,policyRevision:policy.revision,status:"pending",revision,requestedAt:now};
+     if(request)tx.update(requestRef,payload);else tx.create(requestRef,payload);
+     tx.create(requestRef.collection("revisions").doc(String(revision)),payload);
+     tx.create(db.collection(root+"student_records_audit").doc(),{schoolId,personId,registrationId,action:"student_clearance_review_requested",revision,actorUid:ctx.uid,createdAt:now});
+     request=payload;
+    }
+   }
+   return studentProjection({schoolId,registrationId,items,policy,review,request:request?(requestCurrent()?request.status:"outdated"):"none"});
+  }
   if(confirm){
    if(input.confirmReview!==true||input.expectedReviewToken!==review.token||input.expectedReviewRevision!==review.revision||!review.ready)deny("failed-precondition","Current required office evidence and policy must be reviewed before confirmation.");
    if(review.state!=="confirmed"){
@@ -119,7 +174,11 @@ async function registrationClearanceAction({db,ctx,input,requireMembership}){
     review=reviewProjection({schoolId,personId,registrationId,basis,policy,items,decision});
    }
   }
-  return {schoolId,personId,registrationId,basis,items,policy,review};
+  if(confirm&&review.state==="confirmed"&&request?.status==="pending"&&requestCurrent()){
+   const revision=request.revision+1,now=FieldValue.serverTimestamp(),payload={...request,status:"resolved",revision,resolvedAt:now,confirmedReviewRevision:review.revision};
+   tx.update(requestRef,payload);tx.create(requestRef.collection("revisions").doc(String(revision)),payload);request=payload;
+  }
+  return {schoolId,personId,registrationId,basis,items,policy,review,requestState:request?(requestCurrent()?request.status:"outdated"):"none"};
  });
 }
-module.exports={ACTIONS,OFFICES,registrationBasis,clearanceInput,clearanceView,normalizeRequiredOffices,reviewProjection,registrationClearanceAction};
+module.exports={ACTIONS,STUDENT_ACTIONS,OFFICES,registrationBasis,clearanceInput,clearanceView,normalizeRequiredOffices,reviewProjection,studentProjection,studentClearanceActor,registrationClearanceAction};

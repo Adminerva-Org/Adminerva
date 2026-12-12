@@ -631,3 +631,12 @@ test("registration clearance transaction isolates school, preserves history and 
  const hold=await save("finance",2,stale.basis,{state:"documented_hold"});
  assert.equal(hold.review.state,"outdated");assert.equal(hold.review.ready,false);
 });
+
+
+test("student clearance projection excludes internal references, token and optional offices",()=>{
+ const {studentProjection}=require("../functions/school-registration-clearance.js");
+ const args={schoolId:"s",registrationId:"r",policy:{requiredOffices:["finance"]},review:{state:"pending",token:"secret"},items:[{office:"finance",state:"documented_hold",reference:"private",revision:3},{office:"library",state:"documented_clear"}],request:"none"};
+ assert.deepEqual(studentProjection(args),{schoolId:"s",registrationId:"r",enabled:true,reviewState:"pending",items:[{office:"finance",state:"documented_hold"}],requestState:"none",canRequest:true});
+ assert.equal(studentProjection({...args,request:"pending"}).canRequest,false);
+ assert.equal(studentProjection({...args,review:{state:"confirmed"}}).canRequest,false);
+});
