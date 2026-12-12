@@ -8,13 +8,14 @@ on:
       - "tests/native-mobile-host.test.mjs"
       - ".github/workflows/native-mobile-engineering-host.yml"
       - "scripts/generate-native-icons.py"
+      - "scripts/verify-android-pilot-apk.sh"
       - "assets/adminerva-brand-badge-192.png"
 permissions:
   contents: read
 jobs:
   android-host:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,6 +69,27 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew :app:compileReleaseJavaWithJavac --no-daemon
+      - name: Assemble and inspect first-install release APK (no publication)
+        run: |
+          set -euo pipefail
+          unset ANDROID_PILOT_UPDATE_PUBLIC_KEY ANDROID_PILOT_CERT_SHA256
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-initial" school-android
+          cd "$RUNNER_TEMP/adminerva-school-initial"
+          npm install --no-audit --no-fund
+          npx cap add android
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-initial" android
+          python scripts/generate-native-icons.py android "$RUNNER_TEMP/adminerva-school-initial"
+          cd "$RUNNER_TEMP/adminerva-school-initial"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          version="$(node -p "require('../package.json').version")"
+          bash "$GITHUB_WORKSPACE/scripts/verify-android-pilot-apk.sh" "$aapt" app/build/outputs/apk/release/app-release-unsigned.apk "$version" false
+      - name: Check direct signing setup shell syntax
+        run: bash -n apps/mobile/pilot/setup-android-direct-signing.sh
   ios-host:
     runs-on: macos-latest
     timeout-minutes: 40
