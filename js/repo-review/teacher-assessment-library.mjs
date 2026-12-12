@@ -232,7 +232,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
  duplicate.dataset.choiceCopy="";
  const aiPanel=choiceControl("section",{className:"rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2",hidden:true});
  const aiButton=actionButton("Enhance with AI",()=>void suggestQuestion(aiMode.value),true);
- const aiMode=choiceControl("select",{className:"tl-input",title:"Choose an AI tool"});aiMode.setAttribute("aria-label","Question AI tool");
+ const aiMode=choiceControl("select",{className:"tl-input tl-choice-ai-mode",title:"Choose an AI tool"});aiMode.setAttribute("aria-label","Question AI tool");
  for(const [value,label] of [["all","Enhance question"],["wording","Improve wording"],["distractors","Improve distractors"],["key","Verify answer key"]])aiMode.add(new Option(label,value));
  aiButton.title="Send only plain question and option text to the configured school AI for teacher-reviewed suggestions";
  function aiSnapshot(){
@@ -290,10 +290,14 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
      const valid=mode==="wording"?{...original,prompt:values[0].trim()}:
       validateQuestionEnhancement({prompt:values[0],options:values.slice(1),correctIndex:proposedKey},original.options.length);
      if(!valid.prompt||valid.prompt.length>2000)throw Error("Enter a valid question prompt.");
-     prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));
+     if(fields[0].accept.checked){prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));}
      [...options.children].forEach((line,index)=>{
-      const input=line.querySelector('input[type="text"]');input.value=valid.options[index];input.dispatchEvent(new Event("input",{bubbles:true}));
-      const radio=line.querySelector('input[type="radio"]');radio.checked=index===valid.correctIndex;radio.dispatchEvent(new Event("input",{bubbles:true}));
+      if(fields[index+1].accept.checked){
+       const input=line.querySelector('input[type="text"]');input.value=valid.options[index];input.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+      if(mode==="all"||mode==="key"){
+       const radio=line.querySelector('input[type="radio"]');radio.checked=index===valid.correctIndex;radio.dispatchEvent(new Event("input",{bubbles:true}));
+      }
      });
      aiPanel.replaceChildren(choiceControl("p",{className:"text-sm text-emerald-800",textContent:"Selected changes applied to the editable draft. Save the assessment when you are satisfied."}));
     }catch(error){message.textContent=error?.message||"The proposal could not be applied.";}
