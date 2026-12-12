@@ -2,7 +2,7 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,activeRoles,TenantAccessError,verifiedUid,platformAuthority}=require("./tenant-access.js");
 const {audienceRoles}=require("./staff-appointments.js");
-const AUDIENCES=new Set(["all","student","teacher","faculty","non_teaching","middle_management","registrar","school_admin"]);
+const AUDIENCES=new Set(["all","student","teacher","faculty","non_teaching","middle_management","registrar","school_admin","public_display"]);
 const PAGE_SIZE=25;
 const PRIORITIES=["urgent","important","normal"];
 function fail(code,message){throw new TenantAccessError(code,message);}
@@ -21,6 +21,7 @@ function normalizeAudiences(input){
   if(!Array.isArray(selection)||!selection.length||selection.length>AUDIENCES.size||selection.some(value=>!AUDIENCES.has(value)))
     fail("invalid-argument","Choose a supported audience.");
   const values=[...new Set(selection)].sort();
+  if(values.includes("public_display")&&values.length!==1)fail("invalid-argument","Public Displays must be selected separately from internal audiences.");
   return values.includes("all")?["all"]:values;
 }
 function content(input){
@@ -29,10 +30,12 @@ function content(input){
   const expiresAt=deadline(input.expiresAt,"announcement deadline"),tickerUntil=deadline(input.tickerUntil,"ticker end"),scheduledAt=deadline(input.scheduledAt,"publication time");
   if(scheduledAt!==null&&((expiresAt!==null&&expiresAt<=scheduledAt)||(tickerUntil!==null&&tickerUntil<=scheduledAt)))fail("invalid-argument","Deadline and ticker end must follow scheduled publication.");
   if(expiresAt!==null&&tickerUntil!==null&&tickerUntil>expiresAt)fail("invalid-argument","Ticker end cannot be after the announcement deadline.");
-  return {title:text(input.title,160,"Title"),body:text(input.body,6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt};
+  const display=audiences[0]==="public_display";
+  if(display&&(expiresAt===null||notify||tickerUntil!==null||pinned))fail("invalid-argument","Public Displays require an announcement deadline and cannot use internal notification, ticker or pin settings.");
+  return {title:text(input.title,display?100:160,"Title"),body:text(input.body,display?300:6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt};
 }
 function rowAudiences(row){return Array.isArray(row?.audiences)?row.audiences:[row?.audience].filter(value=>AUDIENCES.has(value));}
-function audienceMatches(row,roles){return row?.status==="published"&&rowAudiences(row).some(value=>value==="all"||roles.includes(value));}
+function audienceMatches(row,roles){return row?.status==="published"&&rowAudiences(row).some(value=>value!=="public_display"&&(value==="all"||roles.includes(value)));}
 function canRead(row,roles,now=Date.now()){return audienceMatches(row,roles)&&(row.expiresAt==null||row.expiresAt>now);}
 function validatePublication(fields,now){
   if(fields.scheduledAt!==null&&fields.scheduledAt<=now)fail("invalid-argument","Choose a future publication time or publish now.");
@@ -155,6 +158,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           next={...row,status:"draft",scheduledAt:null,scheduledBy:null,blockedReason:null};
         }else if(action==="set_pin"){
           if(row.status!=="published"||(row.expiresAt!=null&&row.expiresAt<=currentTime))fail("failed-precondition","Only active published notices can be pinned or unpinned.");
+          if(rowAudiences(row).includes("public_display"))fail("failed-precondition","Public display notices cannot be pinned to the internal bulletin board.");
           if(typeof input.pinned!=="boolean")fail("invalid-argument","Choose a valid pin setting.");
           if(row.pinned===input.pinned)return {announcementId:ref.id,revision:row.revision,status:row.status};
           next={...row,pinned:input.pinned};
