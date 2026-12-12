@@ -1,7 +1,9 @@
 "use strict";
 
 const {createHmac, randomBytes, randomInt, timingSafeEqual} = require("node:crypto");
-const {pilotScope, sameScope} = require("./school-class-tv-policy.js");
+const {pilotScope, sameScope, sameDisplayScope, isClassroomChannel} = require("./school-class-tv-policy.js");
+
+const {lobbyTarget}=require("./school-display-channel-types.js");
 
 const PIN = /^[0-9]{10}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -34,9 +36,10 @@ function validEpoch(epoch) {
 }
 
 function signature(key, kind, scope, ...fields) {
-  return createHmac("sha256", key).update(JSON.stringify([
-    "adminerva-class-tv-v1", kind, scope.schoolId, scope.sectionId, scope.yearId, ...fields
-  ])).digest("base64url");
+  const lobby=lobbyTarget(scope);
+  const binding=lobby?["adminerva-display-device-v1",kind,lobby.schoolId,lobby.channelId,lobby.channelType,lobby.displayMode,...fields]:
+    ["adminerva-class-tv-v1",kind,scope.schoolId,scope.sectionId,scope.yearId,...fields];
+  return createHmac("sha256", key).update(JSON.stringify(binding)).digest("base64url");
 }
 
 function matches(expected, stored) {
@@ -45,7 +48,8 @@ function matches(expected, stored) {
 }
 
 function validConfiguration(config, scope) {
-  return validScope(scope) && sameScope(config, scope) &&
+  if(lobbyTarget(scope))return sameDisplayScope(config,scope)&&config.enabled===true&&config.status==="active"&&validEpoch(config.pinEpoch);
+  return isClassroomChannel(scope)&&isClassroomChannel(config)&&validScope(scope) && sameScope(config, scope) &&
     config.enabled === true && validEpoch(config.pinEpoch) &&
     typeof config.pinSalt === "string" && SALT.test(config.pinSalt) &&
     typeof config.pinVerifier === "string" && TOKEN.test(config.pinVerifier);
@@ -53,7 +57,7 @@ function validConfiguration(config, scope) {
 
 function preparePin({scope, secret, previousEpoch = 0, now}) {
   const key = pepper(secret);
-  if (!key || !validScope(scope) || !validTime(now) ||
+  if (!key || !isClassroomChannel(scope) || !validScope(scope) || !validTime(now) ||
       !Number.isSafeInteger(previousEpoch) || previousEpoch < 0 || previousEpoch >= Number.MAX_SAFE_INTEGER) {
     return null;
   }
@@ -73,7 +77,7 @@ function preparePin({scope, secret, previousEpoch = 0, now}) {
 
 function pinAccepted({scope, config, secret, pin}) {
   const key = pepper(secret);
-  return Boolean(key && validConfiguration(config, scope) && typeof pin === "string" && PIN.test(pin) &&
+  return Boolean(key && isClassroomChannel(scope) && validConfiguration(config, scope) && typeof pin === "string" && PIN.test(pin) &&
     matches(signature(key, "pin", scope, config.pinEpoch, config.pinSalt, pin), config.pinVerifier));
 }
 
@@ -88,7 +92,7 @@ function issueDevice({scope, config, secret, now}) {
   return {
     credential: {deviceId, token, expiresAtMs},
     record: {
-      schoolId: scope.schoolId, sectionId: scope.sectionId, yearId: scope.yearId,
+      ...(lobbyTarget(scope)||{schoolId:scope.schoolId,sectionId:scope.sectionId,yearId:scope.yearId}),
       deviceId, pinEpoch: config.pinEpoch, state: "active", createdAtMs: now, expiresAtMs, leaseVersion: 2, renewedAtMs: now,
       verifier: signature(key, "device", scope, config.pinEpoch, deviceId, token)
     }
@@ -100,7 +104,7 @@ function deviceAccepted({scope, config, record, secret, deviceId, token, now}) {
   return Boolean(key && validTime(now) && validConfiguration(config, scope) &&
     typeof deviceId === "string" && DEVICE_ID.test(deviceId) &&
     typeof token === "string" && TOKEN.test(token) &&
-    sameScope(record, scope) && record.state === "active" && record.deviceId === deviceId &&
+    sameDisplayScope(record, scope) && record.state === "active" && record.deviceId === deviceId &&
     record.pinEpoch === config.pinEpoch && Number.isSafeInteger(record.createdAtMs) &&
     Number.isSafeInteger(record.expiresAtMs) && record.createdAtMs <= now &&
     record.expiresAtMs > now && validLeaseWindow(record, now) &&
