@@ -4,7 +4,7 @@
  * copies are isolated by login UID, school, assessment and response type.
  */
 export function assessmentDraftKey({uid,schoolId,taskId,source}){
-  if(!uid||!schoolId||!taskId||!["text","link"].includes(source))
+  if(!uid||!schoolId||!taskId||!["text","link","multiple_choice"].includes(source))
     throw Error("A verified school, learner and supported task are required.");
   return "Adminerva_School_Assessment_Draft_v1_"+[uid,schoolId,taskId,source]
     .map(value=>encodeURIComponent(String(value))).join("_");
@@ -14,6 +14,16 @@ export function draftPayload(source,payload={}){
   if(source==="link")return {
     url:String(payload.url??""),note:String(payload.note??"")
   };
+  if(source==="multiple_choice"){
+    const answers=payload.answers??[];
+    if(!Array.isArray(answers)||answers.length>20||
+       answers.some(row=>!row||typeof row.questionId!=="string"||typeof row.optionId!=="string"||
+       !/^[A-Za-z0-9_-]{1,64}$/.test(row.questionId)||!/^[A-Za-z0-9_-]{1,64}$/.test(row.optionId))||
+       new Set(answers.map(row=>row.questionId)).size!==answers.length)
+      throw Error("Invalid multiple-choice draft.");
+    return {answers:answers.map(({questionId,optionId})=>({questionId,optionId}))
+      .sort((a,b)=>a.questionId.localeCompare(b.questionId))};
+  }
   throw Error("Unsupported response draft type.");
 }
 export function sameDraftPayload(source,first,second){
