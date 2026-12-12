@@ -60,6 +60,7 @@ export function prayerProjection(value) {
 export function receivedLobbyFeed(reply,elapsedMs){
   if(!isLobbyChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
     !plain(reply.schoolName,160)||!reply.schoolName.trim()||
+    (reply.schoolShortName!==undefined&&!plain(reply.schoolShortName,60))||
     !Number.isSafeInteger(reply.serverNow)||reply.serverNow<0||
     !Number.isSafeInteger(reply.validUntil)||reply.validUntil<=reply.serverNow||
     !Number.isFinite(elapsedMs)||elapsedMs<0||!plain(reply.timeZone,80)||
@@ -69,7 +70,7 @@ export function receivedLobbyFeed(reply,elapsedMs){
   const ttlMs=Math.min(30000,reply.validUntil-reply.serverNow)-elapsedMs;
   if(!(ttlMs>0))return null;
   // Explicit projection; no private metadata or classroom fields.
-  return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,
+  return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
     timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:"unavailable",items:[]};
 }
 export function receivedFeed(reply, elapsedMs) {
