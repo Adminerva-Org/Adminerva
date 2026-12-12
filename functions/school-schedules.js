@@ -163,8 +163,8 @@ function createSchoolScheduleService({db}){
    admin=ctx.roles.includes("school_admin"),teacher=ctx.roles.includes("teacher");
 
   if(action==="my_student_schedule"){
-   const member=await memberRef.get(),m=member.data();
-   if(!member.exists||m.schoolId!==ctx.schoolId||m.status!=="active"||!m.roles?.includes("student")||
+   const [school,member]=await Promise.all([schoolRef.get(),memberRef.get()]),m=member.data();
+   if(!school.exists||!["active","pilot"].includes(school.data().state)||!member.exists||m.schoolId!==ctx.schoolId||m.status!=="active"||!Array.isArray(m.roles)||!m.roles.includes("student")||
       typeof m.personId!=="string"||! /^[A-Za-z0-9_-]{1,128}$/.test(m.personId))
     deny("permission-denied","Verified student enrollment is required.");
    const [person,enrollments,config]=await Promise.all([
@@ -184,7 +184,7 @@ function createSchoolScheduleService({db}){
     const o=offering.data(),s=schedule.data();
     if(o?.schoolId!==ctx.schoolId||o.status!=="active")return null;
     return {offeringId:id,meetings:s?.schoolId===ctx.schoolId&&s.offeringId===id&&s.status!=="archived"&&Array.isArray(s.meetings)?
-      s.meetings.map(({day,startTime,endTime,room})=>({day,startTime,endTime,room})):[]};
+      s.meetings.filter(slot=>slot&&CLASS_DAYS.has(slot.day)&&typeof slot.startTime==="string"&&typeof slot.endTime==="string").map(slot=>({day:slot.day,startTime:slot.startTime,endTime:slot.endTime,room:typeof slot.room==="string"?slot.room:""})):[]};
    }));
    const zone=config.data()?.timezone;
    let timezone=null;
