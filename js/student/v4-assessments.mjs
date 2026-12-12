@@ -64,16 +64,20 @@ if(panel&&list&&status&&schoolHost){
   const githubEvidenceApi=observedAcademicCallable("schoolGithubEvidence",httpsCallable(functions,"schoolGithubEvidence"));
   const reclaimsApi=httpsCallable(functions,"schoolReclaims");
   let renderGeneration=0,picker=null,githubTask=null,githubTaskStatus=null;
-  const filters=document.getElementById("v4AssignmentFilters"),taskSearch=document.getElementById("v4AssignmentSearch"),taskStateFilter=document.getElementById("v4AssignmentStateFilter"),filterCount=document.getElementById("v4AssignmentFilterCount"),noMatches=document.getElementById("v4AssignmentNoMatches");
+  const filters=document.getElementById("v4AssignmentFilters"),taskSearch=document.getElementById("v4AssignmentSearch"),taskViews=[...document.querySelectorAll("#v4AssignmentFilters [data-task-view]")],filterCount=document.getElementById("v4AssignmentFilterCount"),noMatches=document.getElementById("v4AssignmentNoMatches");
+  let taskView="action";
   function resetTaskFilters(clear=false){
     if(filters)filters.hidden=true;
     if(noMatches)noMatches.hidden=true;
     if(filterCount)filterCount.textContent="";
-    if(clear){if(taskSearch)taskSearch.value="";if(taskStateFilter)taskStateFilter.value="all";}
+    if(clear){if(taskSearch)taskSearch.value="";taskView="action";}
   }
   function applyTaskFilters(){
     const rows=[...list.querySelectorAll("[data-task-id]")];
-    const term=String(taskSearch?.value||"").trim().toLowerCase(),mode=taskStateFilter?.value||"all";
+    const term=String(taskSearch?.value||"").trim().toLowerCase(),mode=taskView;
+    const counts=new Map();
+    for(const row of rows){for(const group of String(row.dataset.filterGroups||"").split(" "))counts.set(group,(counts.get(group)||0)+1);}
+    for(const button of taskViews){const key=button.dataset.taskView;button.setAttribute("aria-pressed",String(key===mode));button.textContent=button.dataset.label+" ("+(key==="all"?rows.length:counts.get(key)||0)+")";}
     let shown=0;
     for(const row of rows){
       const groups=String(row.dataset.filterGroups||"").split(" ");
@@ -81,10 +85,10 @@ if(panel&&list&&status&&schoolHost){
       if(!row.hidden)shown++;
     }
     if(filterCount)filterCount.textContent=shown+" of "+rows.length+" tasks";
-    if(noMatches)noMatches.hidden=shown!==0||rows.length===0;
+    if(noMatches){noMatches.hidden=shown!==0||rows.length===0;noMatches.textContent=!term&&mode==="action"?"You’re all caught up. Check Upcoming, Completed, Past due or History for other assignments.":"No tasks match this view. Try another tab or search."; }
   }
   taskSearch?.addEventListener("input",applyTaskFilters);
-  taskStateFilter?.addEventListener("change",applyTaskFilters);
+  for(const button of taskViews)button.addEventListener("click",()=>{taskView=button.dataset.taskView;applyTaskFilters();});
   let githubCommits=[],githubSelected=new Set(),githubCheckpoint="",githubBusy=false,reclaimTarget=null,githubSessionToken="";
   let githubClaims=new Map(),historyRepository="",githubTokenOwner="";
   async function scoped(scope,api,action,details={}){
@@ -136,6 +140,7 @@ if(panel&&list&&status&&schoolHost){
         submission.status==="approved"?"Evidence approved":"Submitted",
       className:"bg-blue-100 text-blue-800"
     };
+    if(task.lifecycle==="closed"||task.manualOpenRequired===true&&task.manualAccessState==="closed"&&task.submissionDeadlinePassed===true)return {label:"Closed · No submission",className:"bg-slate-100 text-slate-700"};
     if(task.windowStatus==="waiting_for_teacher")return {
       label:["closed","closing","held"].includes(task.manualAccessState)?"Closed by teacher":"Waiting for teacher",
       className:"bg-amber-100 text-amber-900"
@@ -147,26 +152,29 @@ if(panel&&list&&status&&schoolHost){
     if(task.late===true)return {label:"Late submission allowed",className:"bg-amber-100 text-amber-900"};
     return {label:"Ready to work",className:"bg-indigo-100 text-indigo-800"};
   }
-  // Filter existing presentation state; never grant submission authority.
-  function filterGroups(state){
-    switch(state.label){
-      case "Graded":return "graded";
-      case "Status unavailable":return "unknown";
-      case "Revision requested":return "action revision";
-      case "Revision window closed":return "overdue";
-      case "Submitted · Revision allowed":return "submitted";
-      case "Reviewed":
-      case "Evidence approved":
-      case "Submitted":return "submitted";
-      case "Closed by teacher":return "overdue";
-      case "Waiting for teacher":
-      case "Upcoming":return "waiting";
-      case "Class open · Submission past due":
-      case "Past due":return "overdue";
-      case "Late submission allowed":return "action overdue";
-      case "Ready to work":return "action";
-      default:return "unknown";
+  // Presentation only. Keep uncertainty and genuine recovery opportunities
+  // visible; never infer a permission or mutate a deployed assessment.
+  function filterGroups(task,submission,grade,now=Date.now()){
+    if(!submission||submission.error)return "action unknown";
+    if(submission.canSubmitClosedExam===true&&submission.closedExamCheckpoint)return "action";
+    if(submission.status==="reopened"){
+      const due=Number(submission.revisionDueAt);
+      if(!Number.isFinite(due)||due<=0)return "action unknown";
+      return due>now?"action":"overdue";
     }
+    if(grade||submission.submitted===true)return "completed";
+    if(task.lifecycle==="closed")return "history";
+    const manual=task.manualOpenRequired===true;
+    if(manual&&task.manualAccessState==="closed"){
+      // Even an unconfirmed checkpoint may be recoverable before the deadline.
+      return task.submissionDeadlinePassed===true?"history":"action";
+    }
+    if(task.submissionDeadlinePassed===true||task.windowStatus==="closed")return "overdue";
+    if(task.windowStatus==="upcoming"||task.windowStatus==="waiting_for_teacher")return "waiting";
+    if(manual&&task.manualAccessState!=="open")return "waiting";
+    if(task.late===true)return "action overdue";
+    if(task.windowStatus==="open")return "action";
+    return "action unknown";
   }
   function appendDetails(article,title,body){
     if(!body)return;
@@ -225,7 +233,7 @@ if(panel&&list&&status&&schoolHost){
         const state=assignmentState(task,submission,grade);
         const article=node("article","rounded-xl border border-slate-200 bg-white p-4 shadow-sm");
         article.dataset.taskId=task.taskId;article.tabIndex=-1;
-        article.dataset.filterGroups=filterGroups(state);
+        article.dataset.filterGroups=filterGroups(task,submission,grade);
         article.dataset.searchText=[task.title,classes.find(item=>item.offeringId===task.offeringId)?.subject,task.assessmentType].filter(Boolean).join(" ").toLowerCase();
         const top=node("div","flex flex-col sm:flex-row sm:justify-between gap-3");
         const identity=node("div","min-w-0");
@@ -292,7 +300,7 @@ if(panel&&list&&status&&schoolHost){
         if(task.submissionSource==="studio"&&task.manualOpenRequired===true&&task.manualAccessState!=="open"){
           article.append(node("p","mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-950",
             ["closed","closing","held"].includes(task.manualAccessState)
-              ?"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open."
+              ?(task.submissionDeadlinePassed===true&&submission?.canSubmitClosedExam!==true?"This exam’s submission window has ended. Your teacher can assist with any recovery or review.":"Your teacher has closed this class session. Editing and personalized tasks are locked. You may submit your confirmed final cloud checkpoint while the submission window is open.")
               :"Your teacher has not opened this section's Studio examination. Review the general instructions above; the personalized scenario remains locked until opening."));
           const checkpoint=submission?.closedExamCheckpoint;
           if(submission?.canSubmitClosedExam===true&&checkpoint){
@@ -319,8 +327,7 @@ if(panel&&list&&status&&schoolHost){
               }
             });
             actions.append(handoff);
-            // The existing verified hand-in action remains discoverable under Needs my action.
-            if(!article.dataset.filterGroups.split(" ").includes("action"))article.dataset.filterGroups+=" action";
+            // The existing verified hand-in action is classified before any closed state.
           }else if(task.manualAccessState==="closed"&&!submission?.submitted&&!submission?.error){
             article.append(node("p","mt-2 text-sm text-slate-700",checkpoint?
               "Your checkpoint is saved, but hand-in is not currently eligible (deadline, submission lock, or assigned task verification). Contact your teacher if needed.":
@@ -386,7 +393,7 @@ if(panel&&list&&status&&schoolHost){
       if(targetId){
         const target=[...list.querySelectorAll("[data-task-id]")].find(item=>item.dataset.taskId===targetId);
         if(target){
-          if(target.hidden){if(taskSearch)taskSearch.value="";if(taskStateFilter)taskStateFilter.value="all";applyTaskFilters();}
+          if(target.hidden){if(taskSearch)taskSearch.value="";taskView=String(target.dataset.filterGroups||"").split(" ")[0]||"all";applyTaskFilters();}
           target.classList.add("ring-2","ring-indigo-400");
           requestAnimationFrame(()=>{target.scrollIntoView({behavior:"smooth",block:"center"});target.focus({preventScroll:true});});
         }
