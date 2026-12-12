@@ -1,6 +1,6 @@
 "use strict";
 // Derived observations, not a second event store or automated incident mutation.
-const JOBS=Object.freeze({platformOperationsMonitoring:60,platformDiagnosticRetention:1440,pilotResearchRetention:60,monitoringMaintenance:60,schoolFileRetentionCleanup:360});
+const JOBS=Object.freeze({platformOperationsMonitoring:60,platformDiagnosticRetention:1440,pilotResearchRetention:60,monitoringMaintenance:60,schoolFileRetentionCleanup:360,scheduledAnnouncements:5});
 function deriveInsights(impact,trends,now){
  const patterns=(impact.clusters||[]).filter(x=>x.observedEvents>=3&&x.observedAccounts>=2).map(x=>({
   fingerprint:x.key,module:x.module,action:x.action,events:x.observedEvents,accounts:x.observedAccounts,serverFailures:x.serverFailures||0,

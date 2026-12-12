@@ -89,7 +89,7 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20da90ff946a");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-comms-native1");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -324,6 +324,7 @@ const initializeNavigation = () => {
           </div>
         </div>
         <div id="av-mobile-nav" class="xl:hidden border-t border-slate-700"></div>
+        <div id="av-announcement-ticker" hidden></div>
       </div>
     </nav>`;
   if(root.dataset.publicHomeShell==="true"&&root.dataset.verifiedRole){
@@ -531,6 +532,7 @@ const initializeNavigation = () => {
       }
     }else{const p=document.createElement("p");p.textContent="Use the workspace launcher to select an available workspace.";plannedHost.append(p);}
   }
+  import("./announcement-ticker.mjs?v=20261208-comms7").then(module=>module.mountAnnouncementTicker(root)).catch(()=>{});
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
@@ -552,7 +554,7 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261208-native-route1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261212-comms-native1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=20da90ff946a")
