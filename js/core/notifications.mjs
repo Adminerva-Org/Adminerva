@@ -9,7 +9,7 @@ import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, setDoc, serverTimestamp } from "./teaching-firestore.mjs?v=1.3.2";
 
-let listenEpoch=0,pushEpoch=0;
+let listenEpoch=0,pushEpoch=0,actionFeedReady=false,actionFeedCached=false;
 const state = { user:null, notifications:[], issues:[], submissions:[], gradingAlerts:[], history:[], unsubscribe:[], read:new Set(), filter:"all", search:"", muted:new Set(), errors:new Set(), open:false, pushState:null };
 const isAdmin = () => staffRole(state.user)==="admin";
 const isTeacher = () => staffRole(state.user)==="teacher";
@@ -41,6 +41,15 @@ function rememberLocal(record){try{const items=localHistory().filter(x=>x.source
 function restorePreferences(){try{return new Set(JSON.parse(localStorage.getItem(settingsKey())||"[]"))}catch{return new Set()}}
 function storePreferences(){try{localStorage.setItem(settingsKey(),JSON.stringify([...state.muted]))}catch{}}
 const targetUrl = notificationTarget;
+// Provide only a school-scoped summary input to Home; never history, legacy
+// broad feeds, notification bodies or unscoped school records.
+export function homeActionNoticeInput({uid,schoolId,role}){
+  const nav=el("adminerva-nav");
+  if(!uid||!schoolId||!nav||nav.dataset.platformViewSchool||nav.dataset.verifiedAccountUid!==uid||nav.dataset.verifiedSchoolId!==schoolId||nav.dataset.verifiedRole!==role||auth.currentUser?.uid!==uid||state.user?.uid!==uid)return {status:"unavailable"};
+  if(state.errors.has("Notifications")||actionFeedCached)return {status:"unavailable"};
+  if(!actionFeedReady)return {status:"loading"};
+  return {status:"ready",items:state.notifications.filter(n=>n.schoolId===schoolId&&visibleForRole(n)).map(n=>({id:n.id,schoolId:n.schoolId,type:n.type,readAt:n.readAt})),readKeys:new Set(state.read),muted:new Set(state.muted)};
+}
 function restoreRead(){try{return new Set(JSON.parse(localStorage.getItem(keyName())||"[]"))}catch{return new Set()}}
 function storeRead(){try{localStorage.setItem(keyName(),JSON.stringify([...state.read].slice(-400)))}catch{}}
 function unread(item){return !item.history && !item.readAt && !state.read.has(item.key)}
@@ -76,6 +85,7 @@ function collectionItems(){
 }
 function render(){
   const list=el("av-alert-list"),badge=el("av-alert-count");if(!list||!badge)return;
+  document.dispatchEvent(new Event("adminerva:action-notices-changed"));
   const items=collectionItems(),count=unreadNotificationCount(items,state.muted,state.read);
   badge.textContent=count>99?"99+":String(count);
   badge.classList.toggle("hidden",count===0);
@@ -166,7 +176,7 @@ async function markAllRead(){
     updateDoc(doc(db,"notifications",uid,"items",n.id),{readAt:serverTimestamp()})));
 }
 async function listen(user){
-  const current=++listenEpoch;
+  const current=++listenEpoch;actionFeedReady=false;actionFeedCached=false;
   state.unsubscribe.forEach(stop=>stop());state.unsubscribe=[];
   state.user=user;state.notifications=[];state.issues=[];state.submissions=[];state.gradingAlerts=[];state.releases=[];state.pushState=null;state.history=user?localHistory():[];
   const active=()=>current===listenEpoch&&state.user?.uid===user?.uid;
@@ -202,8 +212,8 @@ async function listen(user){
   };
   const success=name=>{state.errors.delete(name);render()};
   state.unsubscribe.push(onSnapshot(
-    query(collection(db,"notifications",user.uid,"items"),orderBy("createdAt","desc"),limit(60)),
-    snap=>{if(!active())return;state.notifications=snap.docs.map(d=>({id:d.id,...d.data()}));success("Notifications")},error("Notifications")));
+    query(collection(db,"notifications",user.uid,"items"),orderBy("createdAt","desc"),limit(60)),{includeMetadataChanges:true},
+    snap=>{if(!active())return;state.notifications=snap.docs.map(d=>({id:d.id,...d.data()}));actionFeedReady=true;actionFeedCached=snap.metadata?.fromCache===true;success("Notifications")},error("Notifications")));
   const staff=!!staffRole(user);
   // Teachers use their authoritative per-user notification feed. Broad source
   // collection listeners can violate section-scoped Firestore query rules.
