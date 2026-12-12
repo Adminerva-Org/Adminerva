@@ -1144,7 +1144,7 @@ test("lobby lifecycle issues and retires globally reserved codes without authori
 test("typed lobby devices reuse the global pairing budget and bounded persistent leases without classroom data",async()=>{
  const current=setup({pilot:"canonical-advisories",lobbyEnabled:true,lobbyDeviceEnabled:true,
    overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"},
-     [prefix+"configuration/profile"]:{officialName:"Fixture institution",timezone:"Asia/Manila",privateContact:"never-project"}}});
+     [prefix+"configuration/profile"]:{schoolId:scope.schoolId,officialName:"Fixture institution",timezone:"Asia/Manila",privateContact:"never-project"}}});
  const create=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Main entrance"});
  const id=create.channel.channelId;
  const activated=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
@@ -1156,6 +1156,9 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"unavailable");assert.deepEqual(feed.items,[]);
  assert.ok(!JSON.stringify(feed).includes("never-project"));assert.ok(!JSON.stringify(feed).includes(device.token));
  assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"));
+ current.rows[prefix+"configuration/profile"].schoolId="foreign";
+ assert.equal(await current.lobbyFeed(input),null);
+ current.rows[prefix+"configuration/profile"].schoolId=scope.schoolId;
  assert.equal(current.reads().rosterReads,0);
  for(const bad of [{...input,schoolId:"other"},{...input,channelId:"a".repeat(32)},{...input,channelType:"finance"},{...input,displayMode:"interactive_kiosk"},{...input,token:"b".repeat(43)},{...input,sectionId:"section-a",yearId:"year-a"}]){
    assert.equal(await current.lobbyFeed(bad),null);
