@@ -58,3 +58,72 @@ jobs:
             },null,2));
           })().catch(error=>{console.error("Unable to inspect deployed configuration; HTTP status:",error.response?.status||"unavailable");process.exitCode=1;});
           NODE
+
+      - name: Provision stable server-only rate secret if absent
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          const {randomBytes}=require("node:crypto");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient();
+            const root="https://secretmanager.googleapis.com/v1/projects/reporeview-e7ca4";
+            const id="ADMINERVA_NATIVE_HANDOFF_RATE_SECRET";
+            const url=root+"/secrets/"+id;
+            let existed=true;
+            try{await client.request({url});}catch(e){
+              if(e.response?.status!==404)throw e;
+              existed=false;
+            }
+            if(!existed){
+              await client.request({url:root+"/secrets?secretId="+id,method:"POST",data:{replication:{automatic:{}}}});
+              const bytes=randomBytes(48).toString("hex");
+              await client.request({url:url+":addVersion",method:"POST",data:{payload:{data:Buffer.from(bytes,"utf8").toString("base64")}}});
+              console.log("Native rate secret created in Secret Manager; no value displayed.");
+            }else{
+              const {data}=await client.request({url:url+"/versions",params:{filter:"state:ENABLED",pageSize:1}});
+              if(!(data.versions||[]).some(v=>v.state==="ENABLED"))throw Error("Existing rate secret has no enabled version; operator recovery required");
+              console.log("Existing native rate secret preserved; no rotation performed.");
+            }
+          })().catch(e=>{console.error("Rate secret provisioning failed; HTTP status:",e.response?.status||"unavailable");process.exitCode=1;});
+          NODE
+      - name: Inspect existing network and retention prerequisites
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(), project="reporeview-e7ca4";
+            const queries=[
+              ["globalBackendServices","https://compute.googleapis.com/compute/v1/projects/"+project+"/global/backendServices"],
+              ["globalSecurityPolicies","https://compute.googleapis.com/compute/v1/projects/"+project+"/global/securityPolicies"],
+              ["regionalBackendServices","https://compute.googleapis.com/compute/v1/projects/"+project+"/regions/asia-southeast1/backendServices"],
+              ["regionalSecurityPolicies","https://compute.googleapis.com/compute/v1/projects/"+project+"/regions/asia-southeast1/securityPolicies"]
+            ];
+            for(const [name,url] of queries){
+              try{
+                const {data}=await client.request({url});
+                const items=data.items||[];
+                console.log(name+": "+items.length+" visible on first page; more="+Boolean(data.nextPageToken));
+                if(name.endsWith("BackendServices"))console.log(name+" with a policy: "+items.filter(v=>Boolean(v.securityPolicy||v.edgeSecurityPolicy)).length);
+              }catch(e){console.log(name+": inspection unavailable (HTTP "+(e.response?.status||"unknown")+")");}
+            }
+            for(const group of ["native_client_handoffs","native_client_handoff_rate_limits"]){
+              try{
+                const {data}=await client.request({url:"https://firestore.googleapis.com/v1/projects/"+project+"/databases/(default)/collectionGroups/"+group+"/fields/expiresAt"});
+                console.log(group+" TTL state: "+(data.ttlConfig?.state||"not configured"));
+              }catch(e){console.log(group+" TTL inspection unavailable (HTTP "+(e.response?.status||"unknown")+")");}
+            }
+            console.log("Inventory is not proof of edge coverage. No admission flags or ingress changed.");
+          })().catch(e=>{console.error("Infrastructure inspection failed; HTTP status:",e.response?.status||"unavailable");process.exitCode=1;});
+          NODE
