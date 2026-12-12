@@ -16,7 +16,7 @@ const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=MAX_TICKET;
 function checkedQueue(row,scope){
  if(!row||!eligible(scope)||!sameInformationScope(row,scope)||row.schemaVersion!==1||
    typeof row.sessionId!=="string"||!/^[a-f0-9]{32}$/.test(row.sessionId)||
-   !Number.isSafeInteger(row.revision)||row.revision<1||
+   !Number.isSafeInteger(row.revision)||row.revision<1||row.revision===Number.MAX_SAFE_INTEGER||
    !["open","closed"].includes(row.state)||!Number.isSafeInteger(row.openedAtMs)||row.openedAtMs<0||
    !Number.isSafeInteger(row.expiresAtMs)||row.expiresAtMs<=row.openedAtMs||row.expiresAtMs>row.openedAtMs+MAX_SESSION_MS||
    !Number.isSafeInteger(row.updatedAtMs)||row.updatedAtMs<row.openedAtMs||
