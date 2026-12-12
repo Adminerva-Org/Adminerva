@@ -28,10 +28,11 @@ function make(tag,className,text){
   return element;
 }
 function sourceLabel(source){
-  return ({multiple_choice:"Multiple choice",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
+  return ({multiple_choice:"Multiple choice",identification:"Identification",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
 }
+const objectiveSource=source=>["multiple_choice","identification"].includes(source);
 function choiceReleaseReady(task){
-  if(task?.submissionSource!=="multiple_choice")return true;
+  if(!objectiveSource(task?.submissionSource))return true;
   return task.lifecycle==="closed"||(!["archived","cancelled"].includes(task.lifecycle)&&
     Number(task.dueAt)>0&&Date.now()>Number(task.dueAt)&&task.allowLateSubmissions!==true);
 }
@@ -69,7 +70,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   }
   function updateChoiceGuide(task){
     const guide=document.getElementById("gbV4ChoiceGuide");if(!guide)return;
-    guide.hidden=task?.submissionSource!=="multiple_choice"||task?.legacyCompatibility===true;
+    guide.hidden=!objectiveSource(task?.submissionSource)||task?.legacyCompatibility===true;
     if(guide.hidden)return;
     document.getElementById("gbV4ChoiceGuideText").textContent=choiceReleaseReady(task)?
       "Publish ready scores in bulk. Check ungraded responses if needed; individual review is optional. No AI evaluation is needed.":
@@ -110,17 +111,87 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let choiceCandidates=[];
   const choiceSummary=make("section","rounded-xl border border-slate-200 bg-white p-4 space-y-3 mb-4");
   choiceSummary.hidden=true;inbox.before(choiceSummary);
-  function clearChoiceSummary(){choiceSummary.hidden=true;choiceSummary.replaceChildren();}
+  const otherAnswersDialog=make("dialog","w-[min(94vw,760px)] max-h-[88vh] overflow-y-auto rounded-xl p-4 border border-slate-300 bg-white");
+  otherAnswersDialog.setAttribute("aria-label","Review other identification answers");
+  document.body.append(otherAnswersDialog);
+  let otherAnswersEpoch=0;
+  function clearChoiceSummary(){
+    otherAnswersEpoch++;if(otherAnswersDialog.open)otherAnswersDialog.close();
+    choiceSummary.hidden=true;choiceSummary.replaceChildren();
+  }
+  async function openOtherAnswers(task,token,summary){
+    if(token!==generation||currentTask?.taskId!==task.taskId)return;
+    const lease=picker.scope.lease(),epoch=++otherAnswersEpoch;
+    const active=()=>epoch===otherAnswersEpoch&&token===generation&&currentTask?.taskId===task.taskId&&otherAnswersDialog.open;
+    const header=make("div","flex flex-wrap items-center justify-between gap-2");
+    const close=make("button","rounded-lg border px-3 py-2 text-sm font-semibold","Close");close.type="button";
+    close.addEventListener("click",()=>otherAnswersDialog.close());
+    header.append(make("h2","font-bold text-lg","Review other answers"),close);
+    const select=make("select","w-full rounded-lg border border-slate-300 p-2 text-sm");select.setAttribute("aria-label","Question to review");
+    const entries=summary.items.filter(item=>item.unmatched.length);
+    for(const item of entries)select.add(new Option("Question "+item.number+" · "+item.unmatched.length+" unmatched groups",item.questionId));
+    const content=make("div","space-y-3 mt-3"),message=make("p","text-sm mt-2 text-slate-700");
+    message.setAttribute("role","status");
+    const previewButton=make("button","rounded-lg bg-indigo-700 px-3 py-2 text-sm font-bold text-white","Preview selected answers");
+    previewButton.type="button";previewButton.disabled=true;
+    const selected=new Map(),questions=new Map((task.identificationQuestions||[]).map(q=>[q.id,q]));
+    function resetPreview(){message.textContent="";previewButton.disabled=!selected.size;}
+    function render(){
+      content.replaceChildren();const item=entries.find(row=>row.questionId===select.value);
+      if(!item){content.append(make("p","text-sm","No unmatched nonblank answers to review."));return;}
+      const question=questions.get(item.questionId);
+      if(question){const prompt=make("div","font-semibold text-sm break-words");renderAssessmentContent(prompt,question.prompt,question);content.append(prompt);}
+      content.append(make("p","text-xs text-slate-600",item.correct+" correct · "+item.unanswered+" unanswered · "+summary.responses+" verified responses"));
+      const accepted=make("div","rounded-lg bg-slate-50 p-3 space-y-1");
+      accepted.append(make("p","font-bold text-sm","Accepted answers"));
+      for(const answer of item.acceptedAnswers)accepted.append(make("p","text-sm whitespace-pre-wrap break-words",answer));
+      content.append(accepted);
+      for(const group of item.unmatched){
+        const key=JSON.stringify([item.questionId,group.value]),label=make("label","flex items-start gap-3 rounded-lg border p-3 cursor-pointer");
+        const checkbox=make("input","mt-1 shrink-0");checkbox.type="checkbox";checkbox.checked=selected.has(key);
+        checkbox.setAttribute("aria-label","Accept answer group "+group.variants[0].text);
+        const text=make("div","min-w-0 flex-1");
+        text.append(make("p","font-semibold text-sm whitespace-pre-wrap break-words",group.variants[0].text),make("p","text-xs text-slate-600",group.count+" response(s)"));
+        if(group.variants.length>1){const variants=make("details","mt-1 text-xs");variants.append(make("summary","cursor-pointer","Original variations ("+group.variants.length+")"));for(const variant of group.variants)variants.append(make("p","whitespace-pre-wrap break-words",variant.text+" · "+variant.count));text.append(variants);}
+        checkbox.addEventListener("change",()=>{if(checkbox.checked)selected.set(key,{questionId:item.questionId,value:group.value});else selected.delete(key);resetPreview();});
+        label.append(checkbox,text);content.append(label);
+      }
+      resetPreview();
+    }
+    select.addEventListener("change",render);
+    previewButton.addEventListener("click",()=>void (async()=>{
+      if(!active()||!selected.size)return;
+      const snapshot=JSON.stringify([...selected.values()]);previewButton.disabled=true;message.textContent="Checking current frozen responses…";
+      try{
+        const data=await scoped(gradeApi,"identification_preview",{taskId:task.taskId,selections:JSON.parse(snapshot)});
+        picker.scope.assertLease(lease);
+        if(!active()||snapshot!==JSON.stringify([...selected.values()]))return;
+        message.textContent=data.affectedResponses+" response(s) affected · "+data.pointsAdded+" additional raw points. Preview only; no grades or answer keys changed.";
+      }catch(error){if(active())message.textContent=error?.message||"Preview unavailable. Refresh responses.";}
+      finally{if(active())previewButton.disabled=!selected.size;}
+    })());
+    otherAnswersDialog.replaceChildren(header,make("p","text-sm text-slate-600 my-2","Select acceptable variations by question. This preview does not change scores. Approval and audited recalculation are not enabled yet."),select,content,previewButton,message);
+    select.hidden=!entries.length;render();if(!otherAnswersDialog.open)otherAnswersDialog.showModal();
+  }
+  otherAnswersDialog.addEventListener("close",()=>{otherAnswersEpoch++;otherAnswersDialog.replaceChildren();});
   async function loadChoiceSummary(task,token){
-    if(view!=="results"||task.submissionSource!=="multiple_choice"||task.legacyCompatibility)return;
+    if(view!=="results"||!objectiveSource(task.submissionSource)||task.legacyCompatibility)return;
     const lease=picker.scope.lease();
     choiceSummary.hidden=false;choiceSummary.replaceChildren(make("p","text-sm text-slate-600","Loading verified response analysis…"));
     try{
-      const data=await scoped(gradeApi,"choice_summary",{taskId:task.taskId});
+      const identification=task.submissionSource==="identification";
+      const data=await scoped(gradeApi,identification?"identification_review":"choice_summary",{taskId:task.taskId});
       picker.scope.assertLease(lease);
       if(token!==generation||currentTask?.taskId!==task.taskId)return;
       choiceSummary.replaceChildren(make("h2","text-base font-bold","Response summary"),
         make("p","text-xs text-slate-600","Latest frozen responses, scored against the deployed key. These raw scores are not published grades or teacher adjustments."));
+      if(identification){
+        const count=(data.items||[]).reduce((n,item)=>n+item.unmatched.length,0);
+        const review=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Review other answers ("+count+")");
+        review.type="button";review.disabled=count===0;review.addEventListener("click",()=>void openOtherAnswers(task,token,data));
+        choiceSummary.append(make("p","text-sm",data.responses+" verified responses · "+count+" unmatched answer groups"),review);
+        return;
+      }
       const metrics=make("div","grid grid-cols-2 sm:grid-cols-4 gap-2");
       const fmt=n=>n===null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:2});
       for(const [name,value] of [["Responses",data.responses],["Average",fmt(data.mean)+" / "+data.maximum],["Lowest",fmt(data.min)],["Highest",fmt(data.max)]]){
@@ -166,7 +237,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   choiceBulk.type="button";choiceBulk.hidden=true;
   bulkPublish?.before(choiceBulk);
   choiceCheck.addEventListener("click",()=>void (async()=>{
-    if(busy||currentTask?.submissionSource!=="multiple_choice"||!currentSnapshot||!currentRow||currentGrade||isGradeDirty())return;
+    if(busy||!objectiveSource(currentTask?.submissionSource)||!currentSnapshot||!currentRow||currentGrade||isGradeDirty())return;
     let saved=false;
     try{
       setBusy(true,"Checking the frozen answers against the private key…");
@@ -183,7 +254,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }finally{setBusy(false);if(saved)await loadInbox();}
   })());
   choiceBulk.addEventListener("click",()=>void (async()=>{
-    if(busy||currentTask?.submissionSource!=="multiple_choice"||!choiceCandidates.length||dialog.open)return;
+    if(busy||!objectiveSource(currentTask?.submissionSource)||!choiceCandidates.length||dialog.open)return;
     const taskId=currentTask.taskId,lease=picker.scope.lease(),candidates=choiceCandidates.slice();
     let checked=0,failed=0,stopped=false;
     try{
@@ -420,7 +491,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const legacyScalar=currentGrade?.gradeSchema==="legacy_scalar_v1"&&!readThrough;
     for(const id of ["gbV4SystemCheck","gbV4ExternalCopy","gbV4ExternalApply"])
       document.getElementById(id).disabled=busy||!loaded||activityOnly||gradeHistoryOnly||manualCheckpoint||currentTask?.historicalRubricMode==="scalar_manual";
-    const choice=currentTask?.submissionSource==="multiple_choice";
+    const choice=objectiveSource(currentTask?.submissionSource);
     choiceCheck.hidden=!choice||gradeHistoryOnly;
     updateChoiceGuide(currentTask);
     choiceCheck.disabled=busy||!loaded||Boolean(currentGrade)||dirty||reopened;
@@ -511,7 +582,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     ]);
     if(token!==generation)return;
     const v4Items=(result.assessments||[]).filter(item=>
-      ["studio","github","text","link","multiple_choice"].includes(item.submissionSource)&&item.status==="deployed");
+      ["studio","github","text","link","multiple_choice","identification"].includes(item.submissionSource)&&item.status==="deployed");
     const legacyItems=(legacyResult.items||[]).map(item=>({
       taskId:"legacy:"+item.legacyAssessmentId+
         (item.legacyOfferingId?"@"+item.legacyOfferingId:""),
@@ -708,10 +779,10 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         return rank(gradeMap.get(a.studentUid)?.status)-rank(gradeMap.get(b.studentUid)?.status)||
           String(a.studentName||"").localeCompare(String(b.studentName||""));
       });
-      choiceCandidates=currentTask.submissionSource==="multiple_choice"&&!historical?
+      choiceCandidates=objectiveSource(currentTask.submissionSource)&&!historical?
         rows.filter(row=>["submitted","reviewed"].includes(row.status)&&Number.isInteger(row.version)&&!gradeMap.has(row.studentUid))
           .map(row=>({studentUid:row.studentUid,submissionVersion:row.version})):[];
-      choiceBulk.hidden=currentTask.submissionSource!=="multiple_choice";
+      choiceBulk.hidden=!objectiveSource(currentTask.submissionSource);
       choiceBulk.disabled=busy||!choiceCandidates.length;
       choiceBulk.textContent="Check ungraded ("+choiceCandidates.length+")";
       const published=[...gradeMap.values()].filter(item=>item.status==="published").length;
@@ -727,7 +798,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         bulkPublish.textContent="Publish all drafts ("+publishableDrafts+")";
         bulkPublish.title=!releaseReady?"Close this assessment or wait until its submission window ends before publishing results.":zeroDrafts?zeroDrafts+" zero-score draft(s) — review suggested; complete valid zeros may be published.":"Publish every complete valid draft.";
       }
-      if(currentTask.submissionSource==="multiple_choice"){
+      if(objectiveSource(currentTask.submissionSource)){
         void loadChoiceSummary(currentTask,token);
         bulkEvaluator?.reset();document.getElementById("gbV4BulkPanel").hidden=true;
       }else bulkEvaluator?.onInbox({
@@ -956,9 +1027,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     githubVerification=null;
   }
   function renderGeneralEvidence(snapshot){
-    const isLink=currentTask?.submissionSource==="link",isChoice=currentTask?.submissionSource==="multiple_choice";
+    const isLink=currentTask?.submissionSource==="link",isChoice=objectiveSource(currentTask?.submissionSource);
     const payload=snapshot?.payload||{};
-    document.getElementById("gbV4GeneralHeading").textContent=isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
+    document.getElementById("gbV4GeneralHeading").textContent=currentTask?.submissionSource==="identification"?"Frozen identification answers":isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
     document.getElementById("gbV4GeneralMeta").textContent=
       "Version "+(snapshot?.version||"—")+" · "+(snapshot?.status||"submitted");
     const link=document.getElementById("gbV4GeneralLink");
@@ -966,7 +1037,12 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(isLink)link.href=payload.url||"#";
     const body=document.getElementById("gbV4GeneralBody");
     body.textContent=isLink?(payload.url||"No submitted URL."):(payload.response||"No written response.");
-    if(isChoice){
+    if(currentTask?.submissionSource==="identification"){
+      body.replaceChildren();const selected=new Map((payload.answers||[]).map(answer=>[answer.questionId,answer.text]));
+      for(const [index,question] of (currentTask.identificationQuestions||[]).entries()){
+        const section=make("div","rounded-lg border border-slate-200 p-3 mb-2");const prompt=make("div","font-bold break-words",(index+1)+". ");renderAssessmentContent(prompt,question.prompt,question);const text=selected.get(question.id);section.append(prompt,make("p","mt-1 text-sm whitespace-pre-wrap break-words",text===undefined||!text.trim()?"Unanswered":text));body.append(section);
+      }
+    }else if(isChoice){
       body.replaceChildren();
       const selected=new Map((payload.answers||[]).map(answer=>[answer.questionId,answer.optionId]));
       for(const [index,question] of (currentTask.multipleChoiceQuestions||[]).entries()){
@@ -1046,7 +1122,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         "Original "+(grade.status==="published"?"published grade":"draft")+": "+grade.awarded+" / "+grade.total+
         ". Its rubric breakdown was not recorded. Enter and review a fresh breakdown before saving any replacement draft."));
     }
-    if(currentTask?.submissionSource==="multiple_choice"){
+    if(objectiveSource(currentTask?.submissionSource)){
       const details=make("details","rounded-lg border border-slate-200 p-3");
       details.append(make("summary","cursor-pointer text-sm font-bold text-slate-800","Item scores ("+reviewRubric().length+") · optional manual review"));
       const rows=make("div","grid gap-2 mt-2");details.append(rows);host.append(details);host=rows;
@@ -1201,7 +1277,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   }
   gradeHistory.addEventListener("toggle",()=>{if(gradeHistory.open&&!historyLoaded)void loadGradeHistory();});
   historyRefresh.addEventListener("click",()=>void loadGradeHistory());
-  dialog.addEventListener("close",()=>{resetGradeHistory();if(currentTask?.submissionSource==="multiple_choice")refreshReviewControls();});
+  dialog.addEventListener("close",()=>{resetGradeHistory();if(objectiveSource(currentTask?.submissionSource))refreshReviewControls();});
   function formFingerprint(){return gradeFormFingerprint([...document.querySelectorAll("#gbV4Rubric input,#gbV4Rubric textarea,#gbV4Feedback")].map(el=>el.value));}
   function isGradeDirty(){return savedForm!==null&&savedForm!==formFingerprint();}
   function rememberForm(){savedForm=formFingerprint();}
@@ -1266,7 +1342,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     document.getElementById("gbV4PersonalizedPrompt").textContent="";
     document.getElementById("gbV4PersonalizedNotes").textContent="";
     document.getElementById("gbV4GithubEvidence").classList.toggle("hidden",currentTask.submissionSource!=="github");
-    document.getElementById("gbV4GeneralEvidence").classList.toggle("hidden",!["text","link","multiple_choice"].includes(currentTask.submissionSource));
+    document.getElementById("gbV4GeneralEvidence").classList.toggle("hidden",!["text","link","multiple_choice","identification"].includes(currentTask.submissionSource));
     document.getElementById("gbV4EvidenceType").textContent="Verified "+sourceLabel(currentTask.submissionSource);
     githubVerification=null;if(!dialog.open)dialog.showModal();
     document.getElementById("gbV4ReviewBody").scrollTop=0;
@@ -1394,8 +1470,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       }
       const published=currentGrade?.status==="published";
       const reopened=row.status==="reopened";
-      document.getElementById("gbV4ExternalEvaluationPanel").classList.toggle("hidden",currentTask.submissionSource==="multiple_choice"||currentSnapshot.activityOnly===true||currentSnapshot.gradeHistoryOnly===true||currentSnapshot.manualCheckpointGradeable===true||currentTask.historicalRubricMode==="scalar_manual");
-      document.getElementById("gbV4RevisionPanel").hidden=Boolean(currentTask.legacyCompatibility)||published||currentTask.submissionSource==="multiple_choice"||currentTask.submissionPolicy?.mode==="single";
+      document.getElementById("gbV4ExternalEvaluationPanel").classList.toggle("hidden",objectiveSource(currentTask.submissionSource)||currentSnapshot.activityOnly===true||currentSnapshot.gradeHistoryOnly===true||currentSnapshot.manualCheckpointGradeable===true||currentTask.historicalRubricMode==="scalar_manual");
+      document.getElementById("gbV4RevisionPanel").hidden=Boolean(currentTask.legacyCompatibility)||published||objectiveSource(currentTask.submissionSource)||currentTask.submissionPolicy?.mode==="single";
       document.getElementById("gbV4ConversationPanel").hidden=Boolean(currentTask.legacyCompatibility);
       refreshReviewControls();
       if(currentSnapshot.gradeHistoryOnly)gradeHistory.open=true;
