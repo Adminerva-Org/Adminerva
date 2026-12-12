@@ -11,14 +11,21 @@ const CONNECTION_ACTIONS=new Set(["exam_companion_connect","exam_companion_conne
 const CONNECTION_MS=60000;
 const STOP_ACTION="exam_companion_stop_session";
 const listed=(value,id)=>String(value||"").split(",").map(item=>item.trim()).filter(Boolean).includes(id);
-function schoolConnectionPilotEnabled(schoolId){
- return process.env.ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED==="true"&&process.env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&listed(process.env.ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS,schoolId);
+// Match the native sign-in rollout switches without importing its rate-limit
+// secret into the schoolAssessments service. Login claims and account revocation
+// are checked independently before any connection grant can be created.
+function schoolConnectionPilotEnabled(schoolId,env=process.env){
+ return env.ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED==="true"&&
+  env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
+  env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&
+  listed(env.ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS,schoolId);
 }
-function pilotConnectionAllowed({schoolId,uid,kind}){
- return schoolConnectionPilotEnabled(schoolId)&&
-  listed(process.env.ADMINERVA_NATIVE_PILOT_UIDS,uid)&&
-  (kind==="desktop"||kind==="android"&&process.env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true"||
-   kind==="ios"&&process.env.ADMINERVA_NATIVE_IOS_PILOT_ENABLED==="true");
+function pilotConnectionAllowed({schoolId,uid,kind},env=process.env){
+ return schoolConnectionPilotEnabled(schoolId,env)&&
+  listed(env.ADMINERVA_NATIVE_PILOT_UIDS,uid)&&
+  (kind==="desktop"&&env.ADMINERVA_NATIVE_DESKTOP_PILOT_ENABLED==="true"||
+   kind==="android"&&env.ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED==="true"||
+   kind==="ios"&&env.ADMINERVA_NATIVE_IOS_PILOT_ENABLED==="true");
 }
 function nativeLogin(request,uid){
  const auth=request?.auth,token=auth?.token;
@@ -300,4 +307,4 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
  };
 }
 
-module.exports={createExamIntegrityStatusService,createExamPolicyDraftService,validateExamPolicyDraft};
+module.exports={createExamIntegrityStatusService,createExamPolicyDraftService,validateExamPolicyDraft,pilotConnectionAllowed,schoolConnectionPilotEnabled};
