@@ -473,6 +473,7 @@ test("gateway preserves typed lobby cookies and rejects wrong feeds and mixed sc
   assert.deepEqual(forwarded[1],expected);
   reply={...lobby,itemState:"ready",items:[{title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000,actorUid:"must not leak"}]};
   const publicFeed=await send("/api/class-tv/feed",{},cookie);assert.equal(publicFeed.status,200);assert.ok(!publicFeed.data.includes("must not leak"));assert.deepEqual(JSON.parse(publicFeed.data).items,[{title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000}]);
+  reply={...lobby,channelType:"finance"};assert.equal((await send("/api/class-tv/feed",{},cookie)).status,503);
   reply=feed;assert.equal((await send("/api/class-tv/feed",{},cookie)).status,503);
   assert.equal((await send("/api/class-tv/feed",{schoolId:"foreign"},cookie)).status,400);
   const released=await send("/api/class-tv/release",{},cookie);assert.equal(released.status,200);
@@ -497,4 +498,16 @@ test("public school logo protocol allows bounded JPEG only and strips private me
  assert.equal(publicSchoolLogo({...logo,mime:"image/svg+xml"}),null);
  assert.equal(publicSchoolLogo({url:"https://example.invalid"}),null);
  assert.equal(publicSchoolLogo({...logo,base64:"A".repeat(22000)}),null);
+});
+
+
+test("department information sessions retain exact type and reject private operational modes",async()=>{
+ const {informationScope,receivedLobbyFeed}=await import("../apps/adminerva-tv/protocol.mjs");
+ const config=gatewayConfig(gatewayEnv),scope={schoolId:"fixture",channelId:"a".repeat(32),channelType:"finance",displayMode:"information_tv"};
+ const credential={...scope,...deviceFixture};const cookie=issueDeviceCookie(credential,config,start);
+ assert.ok(cookie);assert.deepEqual(readDeviceCookie(cookie.split(";")[0],config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+ assert.deepEqual(informationScope(scope),scope);
+ for(const bad of [{...scope,channelType:"clinic"},{...scope,channelType:"guidance"},{...scope,channelType:"custom"},{...scope,displayMode:"operational_tv"},{...scope,sectionId:"fixture"}])assert.equal(informationScope(bad),null);
+ const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[],balance:12345,studentName:"private"};
+ const projected=receivedLobbyFeed(reply,0);assert.equal(projected.channelType,"finance");assert.equal(projected.balance,undefined);assert.equal(projected.studentName,undefined);
 });
