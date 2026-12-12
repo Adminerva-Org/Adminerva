@@ -102,6 +102,7 @@ test("independent deterministic shuffle uses stable school person identity and n
  assert.deepEqual(both,choicePresentation(questions,{shuffleQuestions:true,shuffleChoices:true},{...identity,uid:"replacement-login"}));
  assert.notDeepEqual(both.order,choicePresentation(questions,{shuffleQuestions:true},{...identity,personId:"another-student"}).order);
  assert.equal(JSON.stringify(both).includes("correctOptionId"),false);
+ assert.deepEqual(choicePresentation(questions,{shuffleQuestions:true,shuffleChoices:true},identity,{includeQuestions:false}),{questions:[],order:both.order});
  assert.equal(JSON.stringify(questions),original);
  const answers=both.questions.map(q=>({questionId:q.id,optionId:"a2"}));
  assert.equal(scoreAnswers(questions,key,answers,rubric).reduce((s,x)=>s+x.awardedPoints,0),48);

@@ -111,6 +111,10 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.deepEqual((await assign(req(student,"student_task",{taskId}))).assignment.multipleChoiceQuestions,visible.multipleChoiceQuestions);
   assert.deepEqual(card.choiceDisplayOrder,visible.choiceDisplayOrder);
   const answers=visible.multipleChoiceQuestions.filter(q=>q.id!=="q2").map(q=>({questionId:q.id,optionId:"a"}));
+  // A stale editor omitting the new setting must not silently reset it.
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:2,blueprint:{title:"Enable choice shuffle",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:3,blueprint:{title:"Older client edit",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second,...extra]}}));
+  assert.deepEqual((await db.doc(p+"assessment_blueprints/"+resource.id).get()).data().choiceSettings,{version:1,shuffleQuestions:false,shuffleChoices:true});
   const draft=await respond(req(student,"save_draft",{taskId,answers,expectedRevision:0,submissionVersion:0}));
   assert.equal(draft.revision,1);
   await assert.rejects(respond(req(student,"submit",{taskId,answers:[],expectedDraftRevision:0})),{code:"failed-precondition"});

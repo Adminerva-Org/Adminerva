@@ -66,7 +66,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-remove-option{display:grid;place-items:center;min-height:44px;width:44px;border:1px solid transparent;border-radius:8px;background:transparent;color:#64748b;font-size:1.45rem;line-height:1;cursor:pointer}
     #schoolAssessmentStudioHost .tl-choice-remove-option:hover:not(:disabled){background:#fee2e2;color:#b91c1c;border-color:#fecaca}
     #schoolAssessmentStudioHost .tl-choice-remove-option:disabled{opacity:.3;cursor:not-allowed}
-    #schoolAssessmentStudioHost .tl-choice-add-option{margin:.5rem 44px 0 36px;width:calc(100% - 80px);min-height:44px;border:1px dashed #94a3b8;border-radius:9px;background:#fff;color:#475569;font:inherit;font-size:.85rem;font-weight:700;text-align:left;padding:.65rem .85rem;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-choice-add-option{margin:.5rem 0 0 calc(36px + .35rem);width:calc(100% - 80px - .7rem);min-height:44px;border:1px dashed #94a3b8;border-radius:9px;background:#fff;color:#475569;font:inherit;font-size:.85rem;font-weight:700;text-align:left;padding:.65rem .85rem;cursor:pointer}
     #schoolAssessmentStudioHost .tl-choice-add-option:hover:not(:disabled){border-color:#2563eb;color:#1d4ed8;background:#eff6ff}
     #schoolAssessmentStudioHost .tl-choice-add-option:disabled{opacity:.5;cursor:not-allowed}
     #schoolAssessmentStudioHost .tl-choice-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:.5rem;margin:.6rem 0 1rem}
@@ -87,7 +87,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-dialog-footer{z-index:5}
     @media(max-width:400px){#schoolAssessmentStudioHost .tl-choice-option{grid-template-columns:28px minmax(0,1fr) 36px;gap:.2rem}
       #schoolAssessmentStudioHost .tl-choice-remove-option{width:36px;font-size:1.35rem}
-      #schoolAssessmentStudioHost .tl-choice-add-option{margin-left:28px;margin-right:36px;width:calc(100% - 64px)}
+      #schoolAssessmentStudioHost .tl-choice-add-option{margin-left:calc(28px + .2rem);width:calc(100% - 64px - .4rem)}
       #schoolAssessmentStudioHost .tl-choice-question-actions{align-items:flex-start}
       #schoolAssessmentStudioHost .tl-choice-row{padding:.55rem}
       #schoolAssessmentStudioHost #tl-editor-dialog .tl-section{padding:.65rem}

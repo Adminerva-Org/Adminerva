@@ -896,7 +896,7 @@ function createSchoolAssessmentService({db}){
      const choiceSettings=task.submissionSource===CHOICE_SOURCE?normalizeChoiceSettings(task.choiceSettings):null;
      const includeQuestions=choiceSettings&&(input.action==="student_task"||input.includeChoiceQuestions!==false)&&lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true);
      const presentation=choiceSettings&&(includeQuestions||choiceSettings.shuffleQuestions)?
-       choicePresentation(task.multipleChoiceQuestions||[],choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId}):null;
+       choicePresentation(task.multipleChoiceQuestions||[],choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions}):null;
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],

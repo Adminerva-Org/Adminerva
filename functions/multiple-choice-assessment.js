@@ -28,14 +28,14 @@ function ranked(items,seed,kind){
   .sort((a,b)=>a.rank<b.rank?-1:a.rank>b.rank?1:a.item.id<b.item.id?-1:a.item.id>b.item.id?1:0)
   .map(row=>row.item);
 }
-function choicePresentation(questions,settings,identity){
+function choicePresentation(questions,settings,identity,{includeQuestions=true}={}){
  const config=normalizeChoiceSettings(settings);
  const seed=[ "adminerva-choice-order-v1",identity.schoolId,identity.taskId,identity.personId ];
  const canonicalIndex=new Map(questions.map((q,index)=>[q.id,index]));
  const ordered=config.shuffleQuestions?ranked(questions,seed,"questions"):questions;
- return {questions:ordered.map(q=>({id:q.id,prompt:q.prompt,points:q.points,
+ return {questions:includeQuestions?ordered.map(q=>({id:q.id,prompt:q.prompt,points:q.points,
   options:(config.shuffleChoices?ranked(q.options,seed,["options",q.id]):q.options).map(o=>({id:o.id,text:o.text}))
- })),order:ordered.map(q=>canonicalIndex.get(q.id))};
+ })):[],order:ordered.map(q=>canonicalIndex.get(q.id))};
 }
 function normalizeQuestions(input){
  if(!Array.isArray(input)||input.length<1)fail("Add at least one multiple-choice question.");
