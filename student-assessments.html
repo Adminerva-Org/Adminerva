@@ -12,9 +12,9 @@
     <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="css/adminerva-ui.css?v=f8de681b727a" />
-    <link rel="stylesheet" href="css/student-assessment-ux.css?v=4.0.0" />
+    <link rel="stylesheet" href="css/student-assessment-ux.css?v=20261212-student-compact" />
 <style>#legacySubmitPanel[hidden] {display:none !important;}</style>
-<link rel="stylesheet" href="css/student-workspace-experience.css?v=f8de681b727a">
+<link rel="stylesheet" href="css/student-workspace-experience.css?v=20261212-student-compact">
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 </head>
   <body
@@ -55,6 +55,12 @@
       <div id="v4AssignmentsSchoolSwitcher" hidden class="min-w-[220px]"></div>
     </div>
     <p id="v4AssignmentsStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school assignments…</p>
+    <div id="v4AssignmentFilters" hidden aria-label="Filter current school tasks">
+      <label>Search tasks<input id="v4AssignmentSearch" type="search" placeholder="Title or subject" autocomplete="off"></label>
+      <label>Status<select id="v4AssignmentStateFilter"><option value="all">All tasks</option><option value="action">Needs my action</option><option value="overdue">Past due / closed</option><option value="revision">Revision requested</option><option value="submitted">Submitted / reviewed</option><option value="graded">Graded</option><option value="waiting">Upcoming / waiting</option><option value="unknown">Status unavailable</option></select></label>
+      <p id="v4AssignmentFilterCount" role="status" aria-live="polite"></p>
+    </div>
+    <p id="v4AssignmentNoMatches" hidden class="text-sm text-slate-600 mt-2">No tasks match these filters. Try another search or choose All tasks.</p>
     <div id="v4AssignmentsList" class="grid gap-3 mt-4"></div>
   </section>
       <section id="legacyAssignmentsSection" class="mt-6">
@@ -377,7 +383,7 @@
     <script defer src="js/core/release-footer.js?v=f8de681b727a"></script>
 <script src="js/core/adminerva-loader.js?v=f8de681b727a"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=f8de681b727a"></script>
-    <script type="module" src="js/student/v4-assessments.mjs?v=20261212-question-content"></script>
+    <script type="module" src="js/student/v4-assessments.mjs?v=20261212-student-compact"></script>
     <script type="module" src="js/student/assessments.js?v=f8de681b727a"></script>
     <script type="module" src="js/student/submission-receipts.mjs?v=f8de681b727a"></script>
     <script type="module" src="js/student/assessment-evidence.mjs?v=f8de681b727a"></script>
