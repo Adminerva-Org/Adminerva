@@ -13,7 +13,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
-const {SOURCE:CHOICE_SOURCE,freezeQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
@@ -562,7 +562,7 @@ function createSchoolAssessmentService({db}){
       deny("failed-precondition","This assessment changed. Reload it before saving deployment settings.");
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Restore this assessment before editing its deployment settings.");
-    if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt&&
+    if(isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt&&
        (start.toMillis()!==data.opensAt.toMillis()||end.toMillis()!==data.dueAt.toMillis()||allowLateSubmissions!==(data.allowLateSubmissions===true)))
       deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
     if(manualOpenRequired&&data.submissionSource!=="studio")
@@ -633,7 +633,7 @@ function createSchoolAssessmentService({db}){
       if(lifecycle!=="active")deny("failed-precondition","Only an active assessment can be closed.");
       next="closed";
     }else if(input.action==="reopen"){
-      if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt)
+      if(isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt)
        deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
       if(lifecycle!=="closed")deny("failed-precondition","Only a closed assessment can be reopened.");
       if(data.dueAt.toMillis()<=Date.now()&&!newDueAt)
@@ -646,7 +646,7 @@ function createSchoolAssessmentService({db}){
     }else if(input.action==="restore_archive"){
       if(lifecycle!=="archived")
        deny("failed-precondition","Only an archived assessment can be restored.");
-      next=data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt?"closed":
+      next=isObjectiveSource(data.submissionSource)&&data.choiceResultsReleasedAt?"closed":
        ["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
       extra.preArchiveLifecycle=FieldValue.delete();
     }else if(input.action==="cancel"){
@@ -806,6 +806,7 @@ function createSchoolAssessmentService({db}){
       assessmentType:doc.data().assessmentType||"Assessment",submissionPolicy:doc.data().submissionPolicy||null,
       rubric:doc.data().rubric||[],
       ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceSettings:normalizeChoiceSettings(doc.data().choiceSettings),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
+      ...(doc.data().submissionSource===IDENTIFICATION_SOURCE?{identificationQuestions:projectIdentificationQuestions(doc.data().identificationQuestions),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
       subjectId:doc.data().subjectId,sectionId:doc.data().sectionId,
@@ -911,6 +912,15 @@ function createSchoolAssessmentService({db}){
       if(key&&key.schoolId===ctx.schoolId&&key.taskId===doc.id&&key.blueprintId===task.blueprintId&&key.blueprintRevision===task.blueprintRevision)
        presentation.questions=projectChoiceHints(presentation.questions,key.multipleChoiceKey,task);
      }
+     // Identification keys are never projected; only an exact open task returns prompts.
+     const identification=task.submissionSource===IDENTIFICATION_SOURCE;
+     const idOpen=identification&&input.action==="student_task"&&lifecycle==="active"&&!task.choiceResultsReleasedAt&&now>=open&&(now<=due||task.allowLateSubmissions===true);
+     let idQuestions=idOpen?projectIdentificationQuestions(task.identificationQuestions):[];
+     if(idOpen&&hintsAllowed(task)){
+      const privateSnapshot=await db.doc(prefix+"assessment_private/"+doc.id).get(),key=privateSnapshot.data();
+      if(key&&key.schoolId===ctx.schoolId&&key.taskId===doc.id&&key.blueprintId===task.blueprintId&&key.blueprintRevision===task.blueprintRevision)
+       idQuestions=projectChoiceHints(idQuestions,key.identificationKey,task);
+     }
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",submissionPolicy:task.submissionPolicy||null,rubric:waiting?[]:task.rubric||[],
@@ -920,6 +930,7 @@ function createSchoolAssessmentService({db}){
         multipleChoiceQuestions:includeQuestions?presentation.questions:[],
         ...(choiceSettings.shuffleQuestions?{choiceDisplayOrder:presentation.order}:{})
       }:{}),
+      ...(identification?{identificationQuestionCount:(task.identificationQuestions||[]).length,identificationQuestions:idQuestions}:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",
       personalizedTask:task.personalizedTask?.enabled===true?{
