@@ -62,13 +62,14 @@ const initializeNavigation = () => {
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
   let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null;
-  let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
+  let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="",recordContext=null;
   const previewMemory=new Map();
   const previewKey=()=>root.dataset.verifiedRole&&root.dataset.verifiedAccountUid?["Adminerva_navigation_preview",root.dataset.verifiedAccountUid,root.dataset.verifiedSchoolId||"",root.dataset.verifiedRole,root.dataset.platformTestMode||"",root.dataset.platformAssistMode||""].map(encodeURIComponent).join(":"):"";
   const previewEnabled=key=>{if(!key)return false;try{return sessionStorage.getItem(key)==="1";}catch{return previewMemory.get(key)===true;}};
   // Task/student IDs may change as teachers grade; those do not change the menu.
   const navigationLocation=()=>{
     const query=new URLSearchParams(location.search),keys=["schoolId","workspace","feature","view","kind","offering","offeringId","subjectId","subject","legacy"];
+    if(location.pathname.endsWith("/school-student-records.html"))keys.push("status","personId");
     return JSON.stringify([location.pathname,location.hash||"",...keys.map(key=>query.get(key)||"")]);
   };
   const renderNavigation = async userRole => {
@@ -93,7 +94,7 @@ const initializeNavigation = () => {
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
   const previewScope=previewKey();
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=e3606bb33b0d");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-registrar-direct");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -107,7 +108,11 @@ const initializeNavigation = () => {
     ia.registrarView?"registrar":"teacher";
   const escapeHTML = value => String(value??"").replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-  const breadcrumbMarkup=(breadcrumbs?.length?breadcrumbs:[{label:currentArea,route:workspaceRoute||homeRoute}]).map((crumb,index,all)=>{
+  const recordQuery=new URLSearchParams(location.search);
+  const admittedRecord=recordContext&&location.pathname.endsWith("/school-student-records.html")&&recordQuery.get("view")!=="requests"&&["registrar","schooladmin"].includes(root.dataset.verifiedRole)&&recordContext.uid===root.dataset.verifiedAccountUid&&recordContext.schoolId===root.dataset.verifiedSchoolId&&recordContext.personId===recordQuery.get("personId");
+  const contextTrail=breadcrumbs?.length?[...breadcrumbs]:[{label:currentArea,route:workspaceRoute||homeRoute}];
+  if(admittedRecord)contextTrail.push({label:recordContext.label,route:null});
+  const breadcrumbMarkup=contextTrail.map((crumb,index,all)=>{
     const last=index===all.length-1;
     const label=escapeHTML(crumb.label);
     const separator=index?'<span aria-hidden="true" class="av-breadcrumb-separator">›</span>':"";
@@ -585,6 +590,13 @@ const initializeNavigation = () => {
   // without intercepting History or modifying the active review controller.
   window.navigation?.addEventListener("currententrychange",syncRoute);
   document.addEventListener("adminerva:navigation-context-changed",syncRoute);
+  document.addEventListener("adminerva:record-context-changed",event=>{
+    if(!location.pathname.endsWith("/school-student-records.html"))return;
+    const detail=event.detail;
+    const next=detail&&[detail.uid,detail.schoolId,detail.personId,detail.label].every(value=>typeof value==="string"&&value.length)?{uid:detail.uid,schoolId:detail.schoolId,personId:detail.personId,label:detail.label.slice(0,160)}:null;
+    if(JSON.stringify(next)===JSON.stringify(recordContext))return;
+    recordContext=next;void renderNavigation(lastRenderRole);
+  });
   window.addEventListener("focus",syncRoute);
   window.addEventListener("online",()=>void refreshAdvisory());
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncRoute();});
