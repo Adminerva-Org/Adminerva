@@ -1202,3 +1202,47 @@ test("school examination notice drafts and native Companion connection records a
   await assertFails(setDoc(ref,{revision:2}));await assertFails(updateDoc(ref,{revision:3}));await assertFails(deleteDoc(ref));
  }
 });
+
+
+test("school announcement records and immutable revisions are callable-only for every browser role",async()=>{
+ const parts=["schools","test-school","school_announcements","notice-1"];
+ await env.withSecurityRulesDisabled(async context=>{
+   await setDoc(doc(context.firestore(),...parts),{schoolId:"test-school",status:"published",audience:"all"});
+   await setDoc(doc(context.firestore(),...parts,"revisions","1"),{revision:1});
+ });
+ for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)]){
+   await assertFails(getDoc(doc(db,...parts)));
+   await assertFails(getDoc(doc(db,...parts,"revisions","1")));
+   await assertFails(updateDoc(doc(db,...parts),{status:"archived"}));
+   await assertFails(setDoc(doc(db,...parts,"revisions","2"),{revision:2}));
+ }
+});
+
+test("platform announcement root, notices and revisions cannot be accessed through browser Firestore",async()=>{
+ const parts=["platform_announcements","broadcasts","school_announcements","notice-1"];
+ await env.withSecurityRulesDisabled(async context=>{
+   await setDoc(doc(context.firestore(),"platform_announcements","broadcasts"),{scope:"platform"});
+   await setDoc(doc(context.firestore(),...parts),{scope:"platform",status:"published"});
+   await setDoc(doc(context.firestore(),...parts,"revisions","1"),{revision:1});
+ });
+ for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)]){
+   await assertFails(getDoc(doc(db,"platform_announcements","broadcasts")));
+   await assertFails(setDoc(doc(db,"platform_announcements","broadcasts"),{scope:"forged"}));
+   await assertFails(getDoc(doc(db,...parts)));
+   await assertFails(updateDoc(doc(db,...parts),{status:"archived"}));
+   await assertFails(getDoc(doc(db,...parts,"revisions","1")));
+ }
+});
+
+test("staff appointments and their revisions are callable-only",async()=>{
+ const parts=["schools","test-school","staff_appointments","staff-person"];
+ await env.withSecurityRulesDisabled(async context=>{
+   await setDoc(doc(context.firestore(),...parts),{schoolId:"test-school",personId:"staff-person",status:"active",managementLevel:"middle"});
+   await setDoc(doc(context.firestore(),...parts,"revisions","1"),{revision:1});
+ });
+ for(const db of [client("alice",EMAIL_A),client("staff",TEACHER),client("admin",ADMIN)]){
+   await assertFails(getDoc(doc(db,...parts)));
+   await assertFails(updateDoc(doc(db,...parts),{managementLevel:"executive"}));
+   await assertFails(getDoc(doc(db,...parts,"revisions","1")));
+ }
+});

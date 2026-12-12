@@ -27,3 +27,13 @@ test('preserves canonical school notification deep links rather than sending eve
   assert.equal(notificationTarget(target),target);
  }
 });
+
+
+test("institutional notice links are same-origin and use an allowed bulletin page",()=>{
+  const id="a1234567-1234-4123-8123-123456789abc";
+  const school="school-announcements.html?schoolId=test-school&notice="+id;
+  const platform="platform-announcements.html?notice="+id;
+  assert.equal(notificationTarget(school),school);
+  assert.equal(notificationTarget(platform),platform);
+  assert.equal(notificationTarget("https://evil.example/"+school),"issues.html");
+});

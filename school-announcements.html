@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>School Announcements · Adminerva</title>
+<link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=7897006681cd">
+<script defer src="https://cdn.tailwindcss.com"></script>
+<style>
+[hidden]{display:none!important}
+.sa-main{max-width:960px;margin:auto;padding:clamp(.75rem,3vw,1.5rem);display:grid;gap:1rem}
+.sa-head,.sa-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+.sa-head{justify-content:space-between}
+.sa-card{background:#fff;border:1px solid #dbe3ef;border-radius:1rem;padding:clamp(.75rem,3vw,1.2rem);min-width:0;overflow-wrap:anywhere}
+.sa-main h1{font-size:1.65rem;font-weight:800;line-height:1.2}
+.sa-main h2{font-size:1.12rem;font-weight:750}
+.sa-main p{margin:.35rem 0}
+.sa-muted{color:#52647a;font-size:.9rem}
+.sa-btn{min-height:44px;padding:.55rem .85rem;background:white;border:1px solid #bac8d9;border-radius:.6rem;color:#17324d;font-weight:700}
+.sa-btn.primary,.sa-btn[aria-pressed="true"]{background:#1d4ed8;color:white;border-color:#1d4ed8}
+.sa-btn:disabled{opacity:.5;cursor:not-allowed}
+.sa-btn:focus-visible,.sa-main input:focus-visible,.sa-main textarea:focus-visible,.sa-main select:focus-visible{outline:3px solid #60a5fa;outline-offset:2px}
+.sa-main label{font-size:.9rem;font-weight:700;display:grid;gap:.35rem}
+.sa-main input,.sa-main textarea,.sa-main select{font:inherit;width:100%;min-height:44px;padding:.65rem;border:1px solid #bac8d9;border-radius:.6rem;background:white;color:#172b45}
+.sa-main textarea{min-height:140px;resize:vertical}
+.sa-main .sa-pin{display:flex;align-items:center;gap:.55rem;min-height:36px}
+.sa-main .sa-pin input{width:1.15rem;height:1.15rem;min-height:0;flex:none;accent-color:#1d4ed8}
+.sa-card[data-priority="important"]{border-left:4px solid #b45309}
+.sa-card[data-priority="urgent"]{border-left:4px solid #b91c1c}
+.sa-main .sa-audience{border:1px solid #bac8d9;border-radius:.6rem;padding:.65rem;gap:.25rem}
+.sa-audience legend{font-weight:750;padding:0 .25rem}
+.sa-main .sa-audience label{display:flex;align-items:center;gap:.55rem;min-height:36px}
+.sa-main .sa-audience input{width:1.15rem;height:1.15rem;min-height:0;padding:0;flex:none;accent-color:#1d4ed8}
+.sa-main fieldset,.sa-list{display:grid;gap:.8rem;min-width:0;border:0;padding:0}
+.sa-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1rem;line-height:1.55}
+@media(max-width:400px){.sa-actions .sa-btn{flex:1 1 auto}.sa-head h1{font-size:1.4rem}}
+</style>
+</head>
+<body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
+<div id="adminerva-nav" data-page="school-announcements"></div>
+<main class="sa-main">
+  <header class="sa-head"><div><p class="sa-muted">Communications</p><h1>School Announcements</h1><p id="sa-school" class="sa-muted"></p></div><div id="sa-picker" hidden></div></header>
+  <p id="sa-status" role="status" aria-live="polite" class="sa-muted">Verifying school access…</p>
+  <div class="sa-actions"><button id="sa-refresh" type="button" class="sa-btn">Refresh</button></div>
+  <section id="sa-workspace" hidden>
+    <div class="sa-actions" id="sa-management" hidden style="margin-bottom:.8rem">
+      <button id="sa-read" class="sa-btn" type="button" aria-pressed="true">Received</button>
+      <button id="sa-manage" class="sa-btn" type="button" aria-pressed="false">Manage announcements</button>
+      <button id="sa-new" class="sa-btn primary" type="button" hidden>New announcement</button>
+    </div>
+    <label id="sa-lifecycle-wrap" hidden>Announcement status<select id="sa-lifecycle"><option value="all">All statuses</option><option value="draft">Drafts</option><option value="scheduled">Scheduled</option><option value="blocked">Needs review</option><option value="published">Published (including expired)</option><option value="archived">Archived</option></select></label>
+    <form id="sa-form" class="sa-card" hidden style="margin-bottom:1rem">
+      <fieldset id="sa-fields">
+        <h2 id="sa-form-title">New announcement</h2>
+        <fieldset id="sa-audience" class="sa-audience">
+          <legend>Audience</legend>
+          <label><input type="checkbox" name="audiences" value="all" checked> All school users</label>
+          <label><input type="checkbox" name="audiences" value="student"> Students</label>
+          <label><input type="checkbox" name="audiences" value="faculty"> Faculty</label>
+          <label><input type="checkbox" name="audiences" value="non_teaching"> Non-Teaching Personnel</label>
+          <label><input type="checkbox" name="audiences" value="middle_management"> Middle Management</label>
+          <label><input type="checkbox" name="audiences" value="registrar"> Registrar personnel</label>
+          <label><input type="checkbox" name="audiences" value="school_admin"> School administrators</label>
+          <label><input type="checkbox" name="audiences" value="public_display"> Public Displays (TV)</label>
+          <p class="sa-muted">Public Displays is a separate audience visible to visitors. Use public-safe information only, a short message and a required deadline. Internal notification, ticker and pin settings are not available for this audience.</p>
+          <p class="sa-muted">Select one or more groups. Users in several selected groups see the notice once. All school users includes every currently authorized school member.</p>
+          <p class="sa-muted">Staff classifications and middle-management appointments are maintained in People &amp; Access. Unclassified linked teachers are provisionally included in Faculty; other personnel require an explicit active appointment.</p>
+        </fieldset>
+        <label>Title<input name="title" required maxlength="160"></label>
+        <label>Message<textarea name="body" required maxlength="6000"></textarea></label>
+        <label>Priority<select name="priority"><option value="normal">Normal</option><option value="important">Important</option><option value="urgent">Urgent</option></select></label>
+        <label class="sa-pin"><input type="checkbox" name="pinned"> Pin to bulletin board</label>
+        <label class="sa-pin"><input type="checkbox" name="notify"> Show in Notification Center</label>
+        <p class="sa-muted">The bell shows a live announcement link while you are eligible to read it. This does not send a device push, email or SMS.</p>
+        <p class="sa-muted">Priority controls ticker order and appearance. Pinning keeps this notice above ordinary notices until it is unpinned, archived or expires.</p>
+        <fieldset id="sa-display-targets" hidden>
+          <legend>Public display destinations</legend>
+          <div class="sa-audiences">
+            <label><input type="checkbox" name="displayTargets" value="all" checked> All public information displays</label>
+            <label><input type="checkbox" name="displayTargets" value="lobby"> Lobby</label>
+            <label><input type="checkbox" name="displayTargets" value="faculty"> Faculty Room</label>
+            <label><input type="checkbox" name="displayTargets" value="registrar"> Registrar</label>
+            <label><input type="checkbox" name="displayTargets" value="finance"> Finance</label>
+            <label><input type="checkbox" name="displayTargets" value="canteen"> Canteen</label>
+            <label><input type="checkbox" name="displayTargets" value="library"> Library</label>
+            <label><input type="checkbox" name="displayTargets" value="school_store"> School Store</label>
+            <label><input type="checkbox" name="displayTargets" value="school_admin"> School Administration</label>
+          </div>
+          <p class="sa-muted">Every information display in the selected department can show this notice. These are public destinations, not staff-only audiences.</p>
+        </fieldset>
+        <div id="sa-public-event" hidden>
+          <label><input type="checkbox" name="eventEnabled"> Include in public event calendar</label>
+          <p class="sa-muted">Enter the event's actual start and end in your device time. The display uses the school's time zone. Publication and removal remain controlled by the announcement deadline.</p>
+          <div id="sa-event-dates" hidden>
+            <label>Event starts <input type="datetime-local" name="eventStartsAt" disabled></label>
+            <label>Event ends <input type="datetime-local" name="eventEndsAt" disabled></label>
+          </div>
+        </div>
+        <label>Publish at (optional, your device time)<input name="scheduledAt" type="datetime-local"></label>
+        <p class="sa-muted">Leave blank to publish now. Scheduled notices are checked every five minutes and require the publisher to retain authority.</p>
+        <label>Announcement deadline (optional, your device time)
+          <input name="expiresAt" type="datetime-local">
+        </label>
+        <label>Ticker end (optional, your device time)
+          <input name="tickerUntil" type="datetime-local">
+        </label>
+        <p class="sa-muted">Leave the deadline blank to keep the notice on the bulletin board. Set a ticker end only when you want the title featured in the navigation. The ticker cannot outlast the announcement.</p>
+        <p class="sa-muted">Use school-appropriate information only. Do not include personal student records or confidential details. Publication makes this available to the selected audience; no external messages are sent.</p>
+        <div class="sa-actions"><button name="intent" value="draft" class="sa-btn" type="submit">Save draft</button><button name="intent" value="publish" class="sa-btn primary" type="submit">Publish</button><button id="sa-cancel" class="sa-btn" type="button">Cancel</button></div>
+      </fieldset>
+    </form>
+    <div id="sa-list" class="sa-list"></div>
+    <button id="sa-more" class="sa-btn" type="button" hidden style="margin-top:1rem">Load more</button>
+  </section>
+</main>
+<script defer src="js/core/release-footer.js?v=7897006681cd"></script>
+<script src="js/core/adminerva-loader.js?v=7897006681cd"></script>
+<script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261212-public-targets1"></script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
+import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {createTenantSchoolPicker} from "./tenant-school-picker.mjs?v=20261120";
+const el=id=>document.getElementById("sa-"+id);
+const platform=location.pathname.endsWith("/platform-announcements.html");
+const api=httpsCallable(getFunctions(app,"asia-southeast1"),platform?"platformAnnouncements":"schoolAnnouncements");
+const form=el("form"),list=el("list"),status=el("status"),workspace=el("workspace");
+const labels={all:platform?"All verified signed-in users":"All school members",student:"Students",teacher:"Teacher access (earlier notices)",faculty:"Faculty",non_teaching:"Non-Teaching Personnel",middle_management:"Middle Management",registrar:"Registrar personnel",school_admin:"School administrators",public_display:"Public Displays (TV)"};
+const requestedNotice=new URLSearchParams(location.search).get("notice");
+let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,rows=[],cursor=null,busy=false,epoch=0,owner=null,editing=null,dirty=false,createId=null,clockOffset=0;
+function say(message){status.textContent=message;}
+function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
+function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
+const displayLabels={all:"All public displays",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
+function displayTargets(){return [...form.querySelectorAll('input[name="displayTargets"]:checked')].map(input=>input.value);}
+function syncPublicDisplay(){
+  if(platform)return;
+  const display=selectedAudiences().includes("public_display");
+  form.elements.title.maxLength=display?100:160;form.elements.body.maxLength=display?300:6000;
+  form.elements.expiresAt.required=display;
+  el("display-targets").hidden=!display;el("display-targets").disabled=!display;
+  el("public-event").hidden=!display;
+  form.elements.eventEnabled.disabled=!display;
+  if(!display)form.elements.eventEnabled.checked=false;
+  const enabled=display&&form.elements.eventEnabled.checked;
+  el("event-dates").hidden=!enabled;
+  for(const name of ["eventStartsAt","eventEndsAt"]){form.elements[name].disabled=!enabled;form.elements[name].required=enabled;}
+  for(const name of ["pinned","notify","tickerUntil"]){const field=form.elements[name];field.disabled=display;if(display){if(field.type==="checkbox")field.checked=false;else field.value="";}}
+}
+if(!platform)el("display-targets").addEventListener("change",event=>{if(event.target.name!=="displayTargets")return;const selected=event.target;if(selected.checked)for(const input of el("display-targets").querySelectorAll("input"))if(input!==selected&&(selected.value==="all"||input.value==="all"))input.checked=false;dirty=true;});
+if(!platform)form.elements.eventEnabled.addEventListener("change",()=>{syncPublicDisplay();dirty=true;});
+function clearForm(){form.reset();syncPublicDisplay();form.hidden=true;editing=null;dirty=false;createId=null;}
+function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
+function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
+function controls(){
+  if(el("public-editorial"))el("public-editorial").hidden=!canManage;
+  el("fields").disabled=busy;
+  for(const key of ["refresh","read","manage","new","more"])el(key).disabled=busy;
+  for(const button of list.querySelectorAll("button"))button.disabled=busy;
+  el("management").hidden=!canManage;el("new").hidden=!canManage||mode!=="manage";
+  el("read").setAttribute("aria-pressed",String(mode==="list"));el("manage").setAttribute("aria-pressed",String(mode==="manage"));
+  el("more").hidden=!cursor;el("lifecycle-wrap").hidden=mode!=="manage"||!canManage;el("lifecycle").disabled=busy;
+}
+function guardDiscard(){return !dirty||window.confirm("Discard the unsaved announcement?");}
+async function scoped(action,details={}){
+  if(platform){if(!["list","get"].includes(action)&&!platformManagementContext())throw Error("Switch to System Administration to manage platform announcements.");const uid=auth.currentUser?.uid;if(!uid||uid!==owner)throw Error("Account changed.");const result=await api({action,...details});if(auth.currentUser?.uid!==uid||owner!==uid)throw Error("Account changed.");return result.data;}
+  const lease=picker.scope.lease();
+  const result=await api({action,schoolId:lease.schoolId,...details});
+  picker.scope.assertLease(lease);
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");
+  return result.data;
+}
+function make(tag,content,className){const node=document.createElement(tag);node.textContent=content;if(className)node.className=className;return node;}
+function button(label,handler){const b=make("button",label,"sa-btn");b.type="button";b.onclick=handler;return b;}
+function render(){
+  const now=Date.now()+clockOffset;
+  const visible=rows.filter(row=>mode==="manage"||row.expiresAt==null||row.expiresAt>now);
+  list.replaceChildren();
+  if(!visible.length){list.append(make("p",mode==="manage"?"No announcements match this status.":cursor?"No active notices on this page. Load more to check earlier notices.":"No announcements for your role yet.","sa-muted"));return;}
+  for(const row of visible){
+    const card=document.createElement("article");card.className="sa-card";card.id="notice-"+row.announcementId;card.dataset.priority=row.priority||"normal";
+    const heading=make("h2",row.title);
+    const time=row.publishedAt||row.updatedAt;
+    const date=time?new Date(time).toLocaleString():"";
+    card.append(heading,make("p",[row.pinned?"Pinned":"",mode==="manage"&&row.notify?"Notification Center":"",row.priority==="urgent"?"Urgent":row.priority==="important"?"Important":"",(row.audiences||[row.audience]).map(value=>labels[value]).filter(Boolean).join(", ")||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.scheduledAt&&mode==="manage"?"Scheduled for "+new Date(row.scheduledAt).toLocaleString():"",row.blockedReason||"",row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
+    if(mode==="manage"&&row.audiences?.includes("public_display"))card.append(make("p","Displays: "+(row.publicDisplayTargets??["all"]).map(value=>displayLabels[value]||"Unrecognized destination").join(", "),"sa-muted"));
+    if(row.publicEvent)card.append(make("p","Public event · "+new Date(row.publicEvent.startsAt).toLocaleString()+" – "+new Date(row.publicEvent.endsAt).toLocaleString(),"sa-muted"));
+   if(mode==="manage"&&row.status!=="archived"){
+      const actions=document.createElement("div");actions.className="sa-actions";
+      if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
+      if(["scheduled","blocked"].includes(row.status))actions.append(button("Return to draft",()=>{if(!busy&&guardDiscard())void mutate("return_to_draft",{announcementId:row.announcementId,expectedRevision:row.revision},"Returned to draft. Review and publish when ready.");}));
+      if(row.status==="published"&&!row.audiences?.includes("public_display")&&(row.expiresAt==null||row.expiresAt>now))actions.append(button(row.pinned?"Unpin":"Pin",()=>{if(!busy&&guardDiscard())void mutate("set_pin",{announcementId:row.announcementId,expectedRevision:row.revision,pinned:!row.pinned},row.pinned?"Announcement unpinned.":"Announcement pinned.");}));
+      actions.append(button(row.status==="draft"?"Archive draft":"Archive",()=>void archive(row)));card.append(actions);
+    }
+    list.append(card);
+  }
+}
+async function load({more=false}={}){
+  if(busy||!(platform?auth.currentUser?.uid:picker?.scope.current))return;
+  const run=++epoch;busy=true;controls();say(more?"Loading more…":"Loading school announcements…");
+  if(!more){rows=[];cursor=null;list.replaceChildren();}
+  try{
+    const deepLink=noticePending&&mode==="list"&&!more;
+    noticePending=false;
+    const result=await scoped(mode,{...(more?{cursor}:{}),...(mode==="manage"?{statusFilter:el("lifecycle").value}:{})});
+    if(deepLink&&/^[a-f0-9-]{36}$/i.test(requestedNotice)){
+      try{
+        const detail=await scoped("get",{announcementId:requestedNotice});
+        if(detail.item)result.items=[detail.item,...(result.items||[]).filter(item=>item.announcementId!==detail.item.announcementId)];
+      }catch(error){if(error?.code!=="functions/not-found")throw error;}
+    }
+    if(run!==epoch)return;
+    clockOffset=Number.isFinite(result.serverNow)?result.serverNow-Date.now():0;
+    canManage=result.canManage===true&&(!platform||platformManagementContext());
+    const next=Array.isArray(result.items)?result.items:[];
+    rows=more?[...rows,...next.filter(item=>!rows.some(row=>row.announcementId===item.announcementId))]:next;
+    cursor=result.nextCursor||null;workspace.hidden=false;render();if(deepLink)document.getElementById("notice-"+requestedNotice)?.scrollIntoView({block:"nearest"});say(rows.length?"Announcements loaded.":"You're up to date.");return true;
+  }catch(error){
+    if(run!==epoch)return;
+    if(error?.code==="functions/permission-denied"||error?.code==="functions/unauthenticated"){clear();}
+    else if(!more){list.replaceChildren();cursor=null;}
+    say(error?.message||"Announcements could not be loaded. Refresh to retry.");
+  }finally{if(run===epoch){busy=false;controls();}}
+}
+function localDate(value){
+  if(!value)return "";
+  const d=new Date(value),local=new Date(d.getTime()-d.getTimezoneOffset()*60000);
+  return local.toISOString().slice(0,16);
+}
+function openForm(row=null){
+  if(!canManage||busy||!guardDiscard())return;
+  clearForm();editing=row;createId=row?null:crypto.randomUUID();
+  form.elements.title.value=row?.title||"";form.elements.body.value=row?.body||"";setAudiences(row?.audiences||[row?.audience||"all"]);
+  form.elements.priority.value=row?.priority||"normal";form.elements.pinned.checked=row?.pinned===true;form.elements.notify.checked=row?.notify===true;
+  form.elements.scheduledAt.value=localDate(row?.scheduledAt);
+  form.elements.expiresAt.value=localDate(row?.expiresAt);
+  form.elements.tickerUntil.value=localDate(row?.tickerUntil);
+  if(!platform){for(const input of form.querySelectorAll('input[name="displayTargets"]'))input.checked=(row?.publicDisplayTargets??["all"]).includes(input.value);form.elements.eventEnabled.checked=Boolean(row?.publicEvent);form.elements.eventStartsAt.value=localDate(row?.publicEvent?.startsAt);form.elements.eventEndsAt.value=localDate(row?.publicEvent?.endsAt);}
+  syncPublicDisplay();
+  el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
+}
+async function mutate(action,payload,success){
+  if(busy)return;
+  const run=++epoch;busy=true;controls();say("Saving…");
+  try{
+    await scoped(action,payload);if(run!==epoch)return;
+    clearForm();busy=false;const refreshed=await load();
+    if(refreshed&&run+1===epoch)say(success);
+  }catch(error){
+    if(run!==epoch)return;
+    if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){clear();}
+    say(error?.message||"Save could not be confirmed. Refresh to check before retrying.");
+  }finally{if(run===epoch){busy=false;controls();}}
+}
+async function archive(row){
+  if(busy||!guardDiscard()||!window.confirm("Archive this announcement? It will no longer appear to recipients."))return;
+  clearForm();await mutate("archive",{announcementId:row.announcementId,expectedRevision:row.revision},"Announcement archived.");
+}
+form.addEventListener("input",event=>{
+  dirty=true;
+  if(event.target.name!=="audiences")return;
+  if(event.target.checked){
+    if(["all","public_display"].includes(event.target.value))setAudiences([event.target.value]);
+    else for(const value of ["all","public_display"]){const input=form.querySelector('input[name="audiences"][value="'+value+'"]');if(input)input.checked=false;}
+  }
+  syncPublicDisplay();
+});
+form.addEventListener("submit",event=>{
+  event.preventDefault();if(busy||!form.reportValidity())return;
+  const publish=event.submitter?.value==="publish";
+  const audiences=selectedAudiences();if(!audiences.length){say("Select at least one audience.");form.querySelector('input[name="audiences"]')?.focus();return;}
+  if(publish&&audiences.includes("public_display")&&!window.confirm("Publish this notice to public-facing school displays? Visitors may see it. Confirm that it contains no confidential or personal information."))return;
+  const payload={announcementId:editing?.announcementId||createId,title:form.elements.title.value,body:form.elements.body.value,audiences,priority:form.elements.priority.value,pinned:form.elements.pinned.checked,notify:form.elements.notify.checked};
+  for(const key of ["expiresAt","tickerUntil","scheduledAt"])payload[key]=form.elements[key].value?new Date(form.elements[key].value).getTime():null;
+  if(!platform&&audiences.includes("public_display")&&form.elements.eventEnabled.checked){
+    const startsAt=new Date(form.elements.eventStartsAt.value).getTime(),endsAt=new Date(form.elements.eventEndsAt.value).getTime();
+    if(!Number.isSafeInteger(startsAt)||!Number.isSafeInteger(endsAt)||startsAt>=endsAt||!payload.expiresAt||payload.expiresAt>endsAt){say("Choose valid event dates and a display deadline no later than the event end.");return;}
+    payload.publicEvent={startsAt,endsAt};
+  }else payload.publicEvent=null;
+  payload.publicDisplayTargets=!platform&&audiences.includes("public_display")?displayTargets():null;
+  if(payload.publicDisplayTargets?.length===0){say("Select at least one public display destination.");return;}
+  if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
+  void mutate(editing?(publish?"publish":"update"):"create",payload,publish?(payload.scheduledAt?"Announcement scheduled.":platform?"Platform announcement published.":"Announcement published in the school workspace."):"Draft saved.");
+});
+el("cancel").onclick=()=>{if(guardDiscard())clearForm();};
+el("new").onclick=()=>openForm();
+el("read").onclick=()=>{if(mode!=="list"&&guardDiscard()){clearForm();mode="list";void load();}};
+el("manage").onclick=()=>{if(canManage&&mode!=="manage"&&guardDiscard()){clearForm();mode="manage";void load();}};
+el("lifecycle").onchange=()=>{if(!busy)void load();};
+el("more").onclick=()=>void load({more:true});
+el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(platform||picker.scope.current)void load();else void picker.load().catch(error=>say(error.message));};
+if(!platform)picker=createTenantSchoolPicker({host:el("picker"),status,
+  onBeforeChange:async()=>{if(busy||!guardDiscard())throw Error("Finish the current announcement before switching schools.");clear();},
+  onReady:scope=>{
+    const current=scope.current;if(!current)return;
+    if(current.platformOverride){clear();say("School communications require an actual school membership.");return;}
+    el("school").textContent=current.name;workspace.hidden=false;void load();
+  }
+});
+if(platform)document.addEventListener("adminerva:role-ready",()=>{if(owner&&auth.currentUser?.uid===owner&&!busy&&mode==="list")void load();});
+onAuthStateChanged(auth,user=>{
+  if(owner===user?.uid)return;owner=user?.uid||null;clear();picker?.signOut();
+  if(platform){if(user?.emailVerified){el("school").textContent="Across Adminerva institutions";void load();}else say("Sign in with a verified account to view platform announcements.");}
+  else if(user)void picker.load().catch(error=>say(error.message));else say("Sign in to view school announcements.");
+});
+setInterval(()=>{if(mode==="list"&&rows.some(row=>row.expiresAt!=null&&row.expiresAt<=Date.now()+clockOffset)){rows=rows.filter(row=>row.expiresAt==null||row.expiresAt>Date.now()+clockOffset);render();}},1000);
+window.addEventListener("pageshow",event=>{if(event.persisted){clear();picker?.signOut();if(auth.currentUser){if(platform){el("school").textContent="Across Adminerva institutions";void load();}else void picker.load().catch(error=>say(error.message));}}});
