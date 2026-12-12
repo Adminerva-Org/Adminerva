@@ -89,11 +89,12 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261212-home-workspace");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-home-workspace-2");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
-    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted
+    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted,
+    verifiedRole:root.dataset.verifiedRole,platformViewSchool:root.dataset.platformViewSchool,platformAssistMode:root.dataset.platformAssistMode==="true"
   });
   const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
     workspaceSections,activeWorkspaceId}=ia;
@@ -396,9 +397,8 @@ const initializeNavigation = () => {
       for(const original of originals)original.hidden=false;
       more.hidden=false;
       const gap=parseFloat(window.getComputedStyle(desktop).columnGap)||4;
-      const widths=originals.map(original=>original.getBoundingClientRect().width),total=widths.reduce((sum,w)=>sum+w,0)+gap*(widths.length-1);
-      let next=widths.length;
-      if(total>available){let used=more.getBoundingClientRect().width;next=0;for(const width of widths){if(used+gap+width>available)break;used+=gap+width;next++;}}
+      const widths=originals.map(original=>original.getBoundingClientRect().width);
+      const next=contextualGroupLimit(widths,available,more.getBoundingClientRect().width,gap);
       for(let index=0;index<originals.length;index++){
         const overflow=index>=next;
         if(overflow&&originals[index].contains(document.activeElement))summary.focus();
