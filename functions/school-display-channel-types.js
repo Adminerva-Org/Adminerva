@@ -22,6 +22,19 @@ function departmentalScope(row){
     row.sectionId!==undefined||row.yearId!==undefined)return null;
  return {schoolId:row.schoolId,channelId:row.channelId,channelType:row.channelType,displayMode:row.displayMode};
 }
+const PUBLIC_INFORMATION_TYPES=new Set(["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
+function informationTarget(row){
+ const target=departmentalScope(row);
+ return target?.displayMode==="information_tv"&&PUBLIC_INFORMATION_TYPES.has(target.channelType)?target:null;
+}
+function sameInformationScope(row,scope){
+ const left=informationTarget(row),right=informationTarget(scope);
+ return Boolean(left&&right&&Object.keys(right).every(key=>left[key]===right[key]));
+}
+function informationRuntimeAllowed(row,lobbyEnabled,departmentEnabled){
+ const target=informationTarget(row);
+ return Boolean(target&&(target.channelType==="lobby"?lobbyEnabled===true:departmentEnabled===true));
+}
 function lobbyTarget(row){
  const target=departmentalScope(row);
  return target?.channelType==="lobby"&&target.displayMode==="information_tv"?target:null;
@@ -30,4 +43,4 @@ function sameLobbyScope(row,scope){
  const left=lobbyTarget(row),right=lobbyTarget(scope);
  return Boolean(left&&right&&Object.keys(right).every(key=>left[key]===right[key]));
 }
-module.exports={validMode,channelCatalog,departmentalScope,lobbyTarget,sameLobbyScope};
+module.exports={validMode,channelCatalog,departmentalScope,lobbyTarget,sameLobbyScope,informationTarget,sameInformationScope,informationRuntimeAllowed};
