@@ -72,8 +72,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     guide.hidden=task?.submissionSource!=="multiple_choice"||task?.legacyCompatibility===true;
     if(guide.hidden)return;
     document.getElementById("gbV4ChoiceGuideText").textContent=choiceReleaseReady(task)?
-      "Check ungraded submissions, review saved draft scores, then publish results. No AI evaluation is needed.":
-      "Check ungraded submissions now. Scores remain private until the response window ends or you close this class deployment. Return here and refresh before publishing.";
+      "Publish ready scores in bulk. Check ungraded responses if needed; individual review is optional. No AI evaluation is needed.":
+      "New single-attempt objective submissions can be checked automatically. Coursework can be checked when ready to grade; scores remain private until closure or the deadline.";
     document.getElementById("gbV4ChoiceDeployment").href="assessment-studio.html?"+new URLSearchParams({view:"deployed",task:task.taskId}).toString();
   }
   const requestedStudentUid=String(pageParams.get("studentUid")||"");
@@ -108,6 +108,57 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let bulkEvaluator=null;
   let queueRows=[],reviewRows=[],savedForm=null,checkpointPackageDigest=null,allOffset=0,allTasks=[];
   let choiceCandidates=[];
+  const choiceSummary=make("section","rounded-xl border border-slate-200 bg-white p-4 space-y-3 mb-4");
+  choiceSummary.hidden=true;inbox.before(choiceSummary);
+  function clearChoiceSummary(){choiceSummary.hidden=true;choiceSummary.replaceChildren();}
+  async function loadChoiceSummary(task,token){
+    if(view!=="results"||task.submissionSource!=="multiple_choice"||task.legacyCompatibility)return;
+    const lease=picker.scope.lease();
+    choiceSummary.hidden=false;choiceSummary.replaceChildren(make("p","text-sm text-slate-600","Loading verified response analysis…"));
+    try{
+      const data=await scoped(gradeApi,"choice_summary",{taskId:task.taskId});
+      picker.scope.assertLease(lease);
+      if(token!==generation||currentTask?.taskId!==task.taskId)return;
+      choiceSummary.replaceChildren(make("h2","text-base font-bold","Response summary"),
+        make("p","text-xs text-slate-600","Latest frozen responses, scored against the deployed key. These raw scores are not published grades or teacher adjustments."));
+      const metrics=make("div","grid grid-cols-2 sm:grid-cols-4 gap-2");
+      const fmt=n=>n===null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:2});
+      for(const [name,value] of [["Responses",data.responses],["Average",fmt(data.mean)+" / "+data.maximum],["Lowest",fmt(data.min)],["Highest",fmt(data.max)]]){
+        const box=make("div","rounded-lg bg-slate-50 p-3");
+        box.append(make("p","text-xs text-slate-600",name),make("p","text-lg font-bold",value));metrics.append(box);
+      }
+      choiceSummary.append(metrics);
+      if(data.excluded)choiceSummary.append(make("p","text-xs text-slate-600",data.excluded+" reopened or non-final records excluded."));
+      if(!data.responses){choiceSummary.append(make("p","text-sm text-slate-600","No verified final responses yet."));return;}
+      function bar(label,count,denominator,correct=false){
+        const row=make("div","space-y-1"),heading=make("div","flex items-start justify-between gap-2 text-xs");
+        heading.append(make("span","min-w-0 break-words",label),make("span","shrink-0 font-semibold",count+" · "+Math.round(100*count/denominator)+"%"));
+        const track=make("div","h-2 rounded-full bg-slate-100 overflow-hidden"),fill=make("div",correct?"h-full bg-emerald-600":"h-full bg-indigo-500");
+        fill.style.width=Math.max(0,Math.min(100,100*count/denominator))+"%";track.append(fill);row.append(heading,track);return row;
+      }
+      const distribution=make("details","rounded-lg border p-3");
+      distribution.append(make("summary","cursor-pointer font-bold text-sm","Score distribution"));
+      const hist=make("div","mt-3 space-y-2");
+      for(const entry of data.distribution||[])hist.append(bar(entry.score+" / "+data.maximum,entry.count,data.responses));
+      distribution.append(hist);choiceSummary.append(distribution);
+      const questions=new Map((task.multipleChoiceQuestions||[]).map(q=>[q.id,q]));
+      const items=make("details","rounded-lg border p-3");items.append(make("summary","cursor-pointer font-bold text-sm","Question analysis ("+(data.items||[]).length+")"));
+      const content=make("div","mt-3 space-y-3");
+      for(const item of data.items||[]){
+        const q=questions.get(item.questionId),card=make("div","border rounded-lg p-3 space-y-2");
+        card.append(make("h3","font-bold text-sm","Question "+item.number+" · "+item.correct+"/"+data.responses+" correct"));
+        if(q){const prompt=make("div","text-sm");renderAssessmentContent(prompt,q.prompt,{contentFormat:q.contentFormat});card.append(prompt);}
+        for(const [index,option] of item.options.entries()){
+          const label=q?.options?.find(o=>o.id===option.optionId)?.text||"";
+          card.append(bar(String.fromCharCode(65+index)+". "+label+(option.correct?" · Correct answer":""),option.count,data.responses,option.correct));
+        }
+        card.append(bar("Unanswered",item.unanswered,data.responses));content.append(card);
+      }
+      items.append(content);choiceSummary.append(items);
+    }catch(error){
+      if(token===generation&&currentTask?.taskId===task.taskId)choiceSummary.replaceChildren(make("p","text-sm text-amber-900","Response analysis unavailable: "+(error?.message||"refresh results")));
+    }
+  }
   const choiceCheck=make("button","rounded-lg bg-indigo-700 text-white px-3 py-2 text-sm font-bold","Check answers");
   choiceCheck.type="button";choiceCheck.hidden=true;
   document.getElementById("gbV4SaveDraft").before(choiceCheck);
@@ -271,7 +322,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
   function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
   queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
-  function clearTaskContext(){updateChoiceGuide(null);choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
+  function clearTaskContext(){clearChoiceSummary();updateChoiceGuide(null);choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
 
   async function scoped(api,action,details={}){
     if(!picker?.scope.current)throw Error("Choose a verified school first.");
@@ -603,6 +654,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(allOffset<allTasks.length){const button=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Load more assessments");button.id="gbV4MoreAssessments";button.type="button";button.addEventListener("click",()=>{button.disabled=true;void loadAllAssessmentQueue(true);});inbox.append(button);}
   }
   async function loadInbox({openBulk=false}={}){
+    clearChoiceSummary();
     if(taskSelect.value===ALL_TASKS){choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;await loadAllAssessmentQueue();return;}
     queueSearch.placeholder="Search learner or section";
     const token=++generation;
@@ -676,6 +728,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         bulkPublish.title=!releaseReady?"Close this assessment or wait until its submission window ends before publishing results.":zeroDrafts?zeroDrafts+" zero-score draft(s) — review suggested; complete valid zeros may be published.":"Publish every complete valid draft.";
       }
       if(currentTask.submissionSource==="multiple_choice"){
+        void loadChoiceSummary(currentTask,token);
         bulkEvaluator?.reset();document.getElementById("gbV4BulkPanel").hidden=true;
       }else bulkEvaluator?.onInbox({
         task:currentTask,rows,gradeMap,
