@@ -40,8 +40,8 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
       if (typeof path === "string") { readPaths.push(path); return {exists:Object.hasOwn(rows,path),data: () => rows[path]}; }
       const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
         key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
-          op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "in" && value.includes(row[field])
-        )).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
+          op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "array-contains-any" ? Array.isArray(row[field])&&row[field].some(item=>value.includes(item)) : op === "in" && value.includes(row[field])
+        )).sort((a,b)=>path.orderField?(a[1][path.orderField]-b[1][path.orderField]):0).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
       return {docs, size: docs.length};
     },
     set(path, row) {writes.push({path, row}); rows[path] = row;},
@@ -53,9 +53,10 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     doc: () => path + "/audit-" + writes.length,
     where(...filter) {return query(path, [filter]);}
   });
-  const query = (path, filters) => ({
-    where(...filter) {return query(path, [...filters, filter]);},
-    limit(max) {return {path, filters, max};}
+  const query = (path, filters, orderField=null) => ({
+    where(...filter) {return query(path, [...filters, filter],orderField);},
+    orderBy(field,direction) {assert.equal(direction,"asc");return query(path,filters,field);},
+    limit(max) {return {path, filters, max,orderField};}
   });
   const db = {doc: path => path, collection, runTransaction: fn => {transactions++; return fn(tx);}};
   const service = createSchoolClassTvService({db, resolveRoster: async input => {
@@ -1153,7 +1154,7 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  assert.equal(device.sectionId,undefined);assert.equal(device.yearId,undefined);
  const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
  const before=current.readPaths.length,feed=await current.lobbyFeed(input);
- assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.schoolShortName,"FI");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"unavailable");assert.deepEqual(feed.items,[]);
+ assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.schoolShortName,"FI");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"ready");assert.deepEqual(feed.items,[]);
  assert.ok(!JSON.stringify(feed).includes("never-project"));assert.ok(!JSON.stringify(feed).includes(device.token));
  assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"));
  current.rows[prefix+"configuration/profile"].schoolId="foreign";
@@ -1204,4 +1205,17 @@ test("lobby runtime gate is explicit, shared and independent of new code issuanc
  assert.match(source,/const classTvCore=\{[^\n]*lobbyEnabled:\(\)=>lobbyRuntimeEnabled\(\)\}/);
  assert.match(source,/createSchoolClassTvService\(\{\.\.\.classTvCore,resolveRoster:resolveAdvisoryRoster\}\)/);
  for(const factory of ["createClassTvPairingService","createClassTvFeedService","createClassTvReleaseService"])assert.ok(source.includes(factory+"(classTvCore)"));
+});
+
+
+test("lobby announcement projection reads only bounded, live, explicitly public notices from the authorized school",async()=>{
+ const {publicDisplayNotices}=require("../school-class-tv-lobby.js");
+ const now=Date.UTC(2026,11,10),base={scope:"school",schoolId:"fixture",status:"published",audiences:["public_display"],title:"Open house",body:"Welcome visitors.",publishedAt:{toMillis:()=>now-1},expiresAt:now+5000,scheduledAt:null,notify:false,pinned:false,tickerUntil:null,actorUid:"private"};
+ const rows=[base,{...base,schoolId:"other"},{...base,audiences:["all"]},{...base,audiences:["public_display","teacher"]},{...base,status:"archived"},{...base,status:"scheduled"},{...base,expiresAt:now},{...base,publishedAt:{toMillis:()=>now+1}},{...base,scheduledAt:now+1},{...base,scope:"platform"},{...base,notify:true},{...base,body:"x".repeat(301)}];
+ const filters=[];let path,limit;
+ const query={where(...f){filters.push(f);return this;},orderBy(...f){assert.deepEqual(f,["expiresAt","asc"]);return this;},limit(n){limit=n;return this;}};
+ const items=await publicDisplayNotices({db:{collection(p){path=p;return query;}},tx:{get:async()=>({docs:rows.map(row=>({data:()=>row}))})},scope,now});
+ assert.equal(path,"schools/fixture/school_announcements");assert.equal(limit,3);
+ assert.deepEqual(filters,[["status","==","published"],["audiences","array-contains-any",["public_display"]],["expiresAt",">",now]]);
+ assert.deepEqual(items,[{title:"Open house",body:"Welcome visitors.",visibleUntil:now+5000}]);
 });
