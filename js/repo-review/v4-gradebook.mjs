@@ -384,8 +384,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     document.getElementById("gbV4Publish").disabled=
       activityOnly||gradeHistoryOnly||busy||!loaded||dirty||published||reopened||!choiceReleaseReady(currentTask)||currentGrade?.status!=="draft"||legacyScalar||historicalScalar||Number(currentGrade?.pending||0)>0;
     document.getElementById("gbV4RequestRevision").disabled=
-      busy||!loaded||published||reopened||readThrough||choice;
-    document.getElementById("gbV4RevisionPanel").hidden=published||readThrough||choice;
+      busy||!loaded||published||reopened||readThrough||choice||currentTask?.submissionPolicy?.mode==="single";
+    document.getElementById("gbV4RevisionPanel").hidden=published||readThrough||choice||currentTask?.submissionPolicy?.mode==="single";
     document.getElementById("gbV4Correct").disabled=busy||!loaded||!published||legacyScalar||(historicalStudio&&currentGrade?.gradeSchema==="legacy_scalar_v1")||(readThrough&&!historicalGithub&&!historicalStudio)||!evidenceReady;
     const convert=document.getElementById("gbV4ConvertLegacy");
     convert.disabled=busy||!loaded||!legacyScalar||readThrough;
@@ -1342,7 +1342,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const published=currentGrade?.status==="published";
       const reopened=row.status==="reopened";
       document.getElementById("gbV4ExternalEvaluationPanel").classList.toggle("hidden",currentTask.submissionSource==="multiple_choice"||currentSnapshot.activityOnly===true||currentSnapshot.gradeHistoryOnly===true||currentSnapshot.manualCheckpointGradeable===true||currentTask.historicalRubricMode==="scalar_manual");
-      document.getElementById("gbV4RevisionPanel").hidden=Boolean(currentTask.legacyCompatibility)||published||currentTask.submissionSource==="multiple_choice";
+      document.getElementById("gbV4RevisionPanel").hidden=Boolean(currentTask.legacyCompatibility)||published||currentTask.submissionSource==="multiple_choice"||currentTask.submissionPolicy?.mode==="single";
       document.getElementById("gbV4ConversationPanel").hidden=Boolean(currentTask.legacyCompatibility);
       refreshReviewControls();
       if(currentSnapshot.gradeHistoryOnly)gradeHistory.open=true;
@@ -1701,6 +1701,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   })());
   document.getElementById("gbV4RequestRevision").addEventListener("click",()=>void (async()=>{
     if(busy||reviewNeedsRefresh||!currentTask||!currentRow)return;
+    if(currentTask.submissionPolicy?.mode==="single")return;
     if(currentTask.legacyCompatibility){
       document.getElementById("gbV4ReviewStatus").textContent=
         "Historical revisions remain managed by the original Studio submission workflow. Existing source and grades are unchanged.";
