@@ -63,9 +63,12 @@ const initializeNavigation = () => {
   if (!root) return;
   let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null;
   let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
+  const previewMemory=new Map();
+  const previewKey=()=>root.dataset.verifiedRole&&root.dataset.verifiedAccountUid?["Adminerva_navigation_preview",root.dataset.verifiedAccountUid,root.dataset.verifiedSchoolId||"",root.dataset.verifiedRole,root.dataset.platformTestMode||"",root.dataset.platformAssistMode||""].map(encodeURIComponent).join(":"):"";
+  const previewEnabled=key=>{if(!key)return false;try{return sessionStorage.getItem(key)==="1";}catch{return previewMemory.get(key)===true;}};
   // Task/student IDs may change as teachers grade; those do not change the menu.
   const navigationLocation=()=>{
-    const query=new URLSearchParams(location.search),keys=["schoolId","workspace","view","kind","offering","offeringId","subjectId","subject","legacy"];
+    const query=new URLSearchParams(location.search),keys=["schoolId","workspace","feature","view","kind","offering","offeringId","subjectId","subject","legacy"];
     return JSON.stringify([location.pathname,location.hash||"",...keys.map(key=>query.get(key)||"")]);
   };
   const renderNavigation = async userRole => {
@@ -89,16 +92,17 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-home-workspace-3");
+  const previewScope=previewKey();
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-navigation-preview");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
     hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted,
     verifiedRole:root.dataset.verifiedRole,platformViewSchool:root.dataset.platformViewSchool,platformAssistMode:root.dataset.platformAssistMode==="true",
-    verifiedSchoolId:root.dataset.verifiedRole?root.dataset.verifiedSchoolId:""
+    verifiedSchoolId:root.dataset.verifiedRole?root.dataset.verifiedSchoolId:"",navigationPreview:previewEnabled(previewScope)
   });
   const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
-    workspaceSections,activeWorkspaceId,breadcrumbs}=ia;
+    workspaceSections,activeWorkspaceId,breadcrumbs,navigationPreview}=ia;
   currentRole=ia.systemDefault?"platformowner":ia.studentView?"student":ia.schoolAdminView?"schooladmin":
     ia.registrarView?"registrar":"teacher";
   const escapeHTML = value => String(value??"").replace(/[&<>"']/g, char =>
@@ -190,6 +194,10 @@ const initializeNavigation = () => {
         max-height:calc(100dvh - 5.5rem);
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
+      #adminerva-nav .av-navigation-preview-toggle,#adminerva-nav [data-exit-navigation-preview]{min-height:44px;padding:.4rem .7rem;border:1px solid #64748b;border-radius:.5rem;color:#f8fafc;background:#1e293b;font-size:.8rem;font-weight:700}
+      #adminerva-nav .av-preview-hint{font-size:.75rem;color:#cbd5e1;margin:.3rem 0}
+      #adminerva-nav .av-navigation-preview-banner{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;padding:.2rem .75rem;color:#f1f5f9;background:#334155;font-size:.75rem}
+      #adminerva-nav .av-preview-label{font-size:.68rem;color:#cbd5e1;font-weight:500;flex:none}
       #adminerva-nav .av-workspace-filter-label{display:block;font-size:.75rem;font-weight:700;margin-top:.45rem;color:#cbd5e1}
       #adminerva-nav .av-workspace-filter{display:block;width:min(100%,26rem);min-height:44px;margin-top:.25rem;padding:.45rem .65rem;border:1px solid #64748b;border-radius:.55rem;background:#0f172a;color:#f8fafc;font:inherit}
       #adminerva-nav .av-workspace-filter-status{font-size:.75rem;color:#cbd5e1;margin-top:.25rem}
@@ -264,6 +272,7 @@ const initializeNavigation = () => {
                   <div>
                     <p class="av-workspace-menu-eyebrow">Workspaces</p>
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
+                    ${previewScope?`<button type="button" id="av-navigation-preview-toggle" class="av-navigation-preview-toggle" aria-pressed="${navigationPreview}">${navigationPreview?"Exit navigation preview":"Preview planned navigation"}</button><p class="av-preview-hint">${navigationPreview?"Planned pages are mockups. Existing pages remain operational.":"Explore planned pages for your current role without enabling any unfinished features."}</p>`:""}
                     <label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace</label>
                     <input id="av-workspace-filter" class="av-workspace-filter" type="search" placeholder="Search workspaces…" autocomplete="off">
                     <p class="av-workspace-filter-status" role="status" aria-live="polite"></p>
@@ -306,6 +315,7 @@ const initializeNavigation = () => {
           </div>
         </div>
         <div id="av-mobile-nav" class="xl:hidden border-t border-slate-700"></div>
+        ${navigationPreview?`<div class="av-navigation-preview-banner" role="status"><span>Navigation preview · Planned pages are nonfunctional mockups</span><button type="button" data-exit-navigation-preview>Exit preview</button></div>`:""}
       </div>
     </nav>`;
   if(root.dataset.publicHomeShell==="true"&&root.dataset.verifiedRole){
@@ -347,7 +357,7 @@ const initializeNavigation = () => {
   };
   const makeLink = (item, mobile) => {
     const meta=item[3]||{};
-    if(!item[2]||meta.future){
+    if(!item[2]||(meta.future&&!meta.preview)){
       const disabled=document.createElement("span");
       disabled.className="av-nav-future block rounded-lg px-3 py-2.5 text-sm text-slate-500 cursor-not-allowed"+
         (mobile?" min-h-11 flex items-center":"");
@@ -364,7 +374,9 @@ const initializeNavigation = () => {
       (item[2]===currentRoute?"bg-cyan-900/50 text-cyan-100 border-l-2 border-cyan-400":"text-slate-200 hover:bg-slate-700 hover:text-white")+
       (mobile?" min-h-11":"");
     const row=document.createElement("span");row.className="flex items-center justify-between gap-2 w-full";
-    const label=document.createElement("span");label.textContent=item[1];row.append(label);appendStatus(row,meta);link.append(row);
+    const label=document.createElement("span");label.textContent=item[1];row.append(label);
+    if(meta.preview){const badge=document.createElement("span");badge.className="av-preview-label";badge.textContent="Preview";row.append(badge);}else appendStatus(row,meta);
+    link.append(row);
     if(item[2]===currentRoute)link.setAttribute("aria-current","page");
     return link;
   };
@@ -469,6 +481,50 @@ const initializeNavigation = () => {
       other.open = false;
     }
   });
+  const setPreview=enabled=>{
+    if(!previewScope||previewScope!==previewKey())return;
+    previewMemory.set(previewScope,enabled);
+    try{if(enabled)sessionStorage.setItem(previewScope,"1");else sessionStorage.removeItem(previewScope);}catch{}
+    void renderNavigation(lastRenderRole).then(()=>{const menu=root.querySelector(".av-module-switcher");if(menu)menu.open=true;root.querySelector("#av-navigation-preview-toggle")?.focus();});
+  };
+  root.querySelector("#av-navigation-preview-toggle")?.addEventListener("click",()=>setPreview(!navigationPreview));
+  root.querySelector("[data-exit-navigation-preview]")?.addEventListener("click",()=>setPreview(false));
+  // Reserved pages use the exact same admitted navigation model. Never render
+  // arbitrary URL labels or call operational services from the mockup.
+  const previewHost=document.getElementById("fw-content");
+  if(previewHost&&root.dataset.verifiedRole&&root.dataset.verifiedAccountUid){
+    const title=document.getElementById("fw-title"),description=document.getElementById("fw-description");
+    const workspace=ia.previewWorkspace,feature=ia.previewFeature;
+    if(title)title.textContent=feature?.[1]||workspace?.label||"Preview unavailable";
+    if(description)description.textContent=feature?.[3]?.tip&&feature[3].tip!=="Future development"?feature[3].tip:workspace?.description||"This destination is not available in your current role or preview is turned off.";
+    document.title=(feature?.[1]||workspace?.label||"Navigation preview")+" · Adminerva";
+    previewHost.replaceChildren();
+    if(workspace){
+      if(feature){
+        const section=document.createElement("section");section.className="fw-panel";
+        const h=document.createElement("h2");h.textContent="Anticipated workflow";section.append(h);
+        const p=document.createElement("p");p.textContent="Illustrative controls only. No records are loaded or saved.";section.append(p);
+        const actions=document.createElement("div");actions.className="fw-actions";
+        for(const label of (feature[3].actions?.length?feature[3].actions:["Open overview","Review details"])){const button=document.createElement("button");button.type="button";button.disabled=true;button.textContent=label;actions.append(button);}
+        section.append(actions);previewHost.append(section);
+      }
+      for(const group of workspace.groups){
+        const section=document.createElement("section");section.className="fw-panel";
+        const heading=document.createElement("h2");heading.textContent=group.name;section.append(heading);
+        const grid=document.createElement("div");grid.className="fw-grid";
+        for(const item of group.items){
+          const meta=item[3]||{},available=Boolean(item[2])&&(!meta.future||meta.preview);
+          const card=document.createElement(available?"a":"div");card.className="fw-card";
+          if(available)card.href=item[2];else card.setAttribute("aria-disabled","true");
+          if(item===feature)card.setAttribute("aria-current","page");
+          const name=document.createElement("strong");name.textContent=item[1];
+          const state=document.createElement("small");state.textContent=meta.future?(meta.preview?"Planned · preview":"Planned · unavailable"):"Existing page";
+          card.append(name,state);grid.append(card);
+        }
+        section.append(grid);previewHost.append(section);
+      }
+    }else{const p=document.createElement("p");p.textContent="Use the workspace launcher to select an available workspace or enable Navigation Preview.";previewHost.append(p);}
+  }
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
