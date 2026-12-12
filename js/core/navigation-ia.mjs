@@ -97,7 +97,7 @@ export function buildNavigationIA(ctx){
     ])
   ]);
 
-  const personnelWorkspace=scope=>ws("personnel-self-service","Personnel","settings.html","Employment profile, personnel documents and staff self-service",[
+  const personnelWorkspace=scope=>ws("personnel-self-service","My Personnel","settings.html","Personal employment information, documents and staff self-service",[
     group("My Personnel Record",[
       live("staff-profile","Profile & Account","settings.html"),
       future("employment-record","Employment Record"),future("personnel-documents","My Documents"),
@@ -166,7 +166,7 @@ export function buildNavigationIA(ctx){
         future("departments","Departments / Faculties"),future("school-policies","Policies & Handbooks"),future("school-integrations","Integrations")
       ])
     ]),
-    ws("finance","Finance","future-workspace.html?workspace=finance","Billing, cashiering, budgets, accounting and school financial operations",[
+    ws("finance","Finance & Commerce","future-workspace.html?workspace=finance","Student accounts, cashiering, accounting and school commerce (planned)",[
       group("Student Finance",[
         future("fee-setup","Fee Setup"),future("billing-ledger","Billing & Student Ledgers"),
         future("cashier","Cashier / Payments"),future("receipts","Official Receipts"),
@@ -177,8 +177,11 @@ export function buildNavigationIA(ctx){
         future("accounting","Accounting / General Ledger"),future("collections","Collections"),
         future("finance-reports","Financial Reports")
       ]),
-      group("Payroll",[
-        future("payroll","Payroll"),future("compensation","Compensation & Benefits")
+      group("Payroll Settlement",[
+        future("payroll","Payroll Disbursement")
+      ]),
+      group("School Commerce",[
+        future("cafeteria","Cafeteria / Canteen"),future("school-store","Uniforms / School Store")
       ])
     ]),
     ws("hr","HR & Personnel","future-workspace.html?workspace=hr","Employment records, documents and staff services",[
@@ -191,6 +194,9 @@ export function buildNavigationIA(ctx){
         future("staff-dtr","Attendance / DTR"),future("leave-admin","Leave Management"),
         future("performance-admin","Performance Appraisal"),
         future("training-admin","Training & Development")
+      ]),
+      group("Compensation & Benefits",[
+        future("compensation","Compensation & Benefits"),future("payroll-preparation","Payroll Preparation")
       ]),
       group("Recruitment",[
         future("recruitment","Recruitment / Applicants"),future("onboarding","Staff Onboarding"),
@@ -208,7 +214,7 @@ export function buildNavigationIA(ctx){
         future("special-needs","Learning Support / Special Needs"),future("emergency","Emergency Contacts")
       ])
     ]),
-    ws("operations","Facilities & Services","future-workspace.html?workspace=operations","Facilities, assets, inventory and campus services",[
+    ws("operations","Campus Operations","future-workspace.html?workspace=operations","Facilities, procurement, assets, inventory and campus services",[
       group("Facilities",[
         future("rooms","Rooms & Facilities"),future("reservations","Facility Reservations"),
         future("maintenance","Maintenance Requests"),future("utilities","Utilities")
@@ -218,7 +224,7 @@ export function buildNavigationIA(ctx){
         future("procurement","Procurement / Purchasing"),future("suppliers","Suppliers")
       ]),
       group("Campus Services",[
-        future("library-system","Library System"),future("cafeteria","Cafeteria / Canteen"),
+        future("library-system","Library System"),
         future("transport-admin","Transportation"),future("security","Security / Visitor Management"),
         future("lost-found","Lost & Found")
       ])
@@ -231,7 +237,7 @@ export function buildNavigationIA(ctx){
       ]),
       group("Engagement",[
         future("forms-surveys","Forms & Surveys"),future("events","Events"),
-        future("parent-portal","Parent / Guardian Portal"),future("website-content","School Website Content")
+        future("family-communications","Family Communications"),future("website-content","School Website Content")
       ])
     ]),
     ws("documents-compliance","Documents & Compliance","future-workspace.html?workspace=documents-compliance","Institutional documents, governance, compliance and audit",[
@@ -250,7 +256,7 @@ export function buildNavigationIA(ctx){
 
   const teacher=scope=>{
     const out=[
-      ws("department","Department","future-workspace.html?workspace=department","Planned faculty coordination, compliance and delegated tasks",[
+      ws("department","Academic Department","future-workspace.html?workspace=department","Faculty coordination, curriculum review and delegated academic tasks (planned)",[
         group("Communication",[future("department-announcements","Announcements")]),
         group("Compliance & Checklist",[future("department-curriculum","Curriculum Map Submission"),future("department-lesson","Lesson Plan Submission"),future("department-attendance","Advisory Attendance Submission"),future("department-class-record","Class Record Monitoring")]),
         group("Task Delegation",[future("department-my-tasks","My Tasks")])
@@ -453,12 +459,14 @@ export function buildNavigationIA(ctx){
     ]):registrarOnly?sectionize([
       {id:"registrar",label:"Registrar & SIS",ids:["registrar"]}
     ]):sectionize([
-      {id:"teaching",label:"Teaching",ids:["department","classroom","advisory","preparation"]},
+      {id:"teaching",label:"Academics & Teaching",ids:["department","classroom","advisory","preparation"]},
       {id:"technology",label:"Technology",ids:["repository"]},
-      {id:"personnel",label:"My Personnel",ids:["personnel-self-service"]},
+      {id:"personnel",label:"Personal & Employment",ids:["personnel-self-service"]},
       {id:"support",label:"Support",ids:["staff-other"]},
-      {id:"school-core",label:"School Operations",ids:["school-admin","registrar","finance","hr"]},
-      {id:"school-services",label:"Campus & Student Services",ids:["health-services","operations","communications","documents-compliance"]}
+      {id:"school-core",label:"School Administration & SIS",ids:["school-admin","registrar"]},
+      {id:"business",label:"Finance & Personnel Operations",ids:["finance","hr"]},
+      {id:"school-services",label:"Student Welfare & Campus Operations",ids:["health-services","operations"]},
+      {id:"institutional",label:"Institutional Services",ids:["communications","documents-compliance"]}
     ]);
   const allItems=workspaces.flatMap(w=>w.groups.flatMap(g=>g.items));
   const matchingItems=groups.flatMap(g=>g.items).filter(itemMatches);
