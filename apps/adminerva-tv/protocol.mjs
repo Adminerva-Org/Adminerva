@@ -57,6 +57,17 @@ export function prayerProjection(value) {
   }
   return result;
 }
+export function lobbyPresentation(value){
+ if(value===undefined)return {welcome:"Welcome",theme:"midnight",layout:"board",rotationSeconds:15};
+ if(!value||typeof value!=="object"||!plain(value.welcome,100)||!value.welcome.trim()||!["midnight","ocean","forest","burgundy","light"].includes(value.theme)||!["board","spotlight"].includes(value.layout)||!Number.isInteger(value.rotationSeconds)||value.rotationSeconds<10||value.rotationSeconds>60)return null;
+ return {welcome:value.welcome,theme:value.theme,layout:value.layout,rotationSeconds:value.rotationSeconds};
+}
+export function lobbyPage(items,settings,timeMs){
+ const size=settings.layout==="spotlight"?1:3;
+ const pages=Math.max(1,Math.ceil(items.length/size));
+ const page=Math.floor(timeMs/(settings.rotationSeconds*1000))%pages;
+ return {items:items.slice(page*size,(page+1)*size),page,pages};
+}
 export function receivedLobbyFeed(reply,elapsedMs){
   if(!isLobbyChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
     !plain(reply.schoolName,160)||!reply.schoolName.trim()||
@@ -65,10 +76,12 @@ export function receivedLobbyFeed(reply,elapsedMs){
     !Number.isSafeInteger(reply.validUntil)||reply.validUntil<=reply.serverNow||
     !Number.isFinite(elapsedMs)||elapsedMs<0||!plain(reply.timeZone,80)||
     typeof reply.date!=="string"||! /^\d{4}-\d{2}-\d{2}$/.test(reply.date)||
-    !STATUS.has(reply.itemState)||!Array.isArray(reply.items)||reply.items.length>3||(reply.itemState==="unavailable"&&reply.items.length!==0))return null;
+    !STATUS.has(reply.itemState)||!Array.isArray(reply.items)||reply.items.length>12||(reply.itemState==="unavailable"&&reply.items.length!==0))return null;
   try{new Intl.DateTimeFormat("en",{timeZone:reply.timeZone}).format(reply.serverNow);}catch{return null;}
   const ttlMs=Math.min(30000,reply.validUntil-reply.serverNow)-elapsedMs;
   if(!(ttlMs>0))return null;
+  const presentation=lobbyPresentation(reply.presentation);
+  if(!presentation)return null;
   const items=[];
   for(const row of reply.items){
     if(!plain(row?.title,100)||!row.title.trim()||!plain(row.body,300)||!row.body.trim()||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<reply.validUntil)return null;
@@ -76,7 +89,7 @@ export function receivedLobbyFeed(reply,elapsedMs){
   }
   // Explicit projection; no private metadata or classroom fields.
   return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
-    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items};
+    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation};
 }
 export function receivedFeed(reply, elapsedMs) {
   if(isLobbyChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
