@@ -3,7 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
 import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261211-1";
-import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261212-7";
+import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261213-operator1";
 
 const get=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");

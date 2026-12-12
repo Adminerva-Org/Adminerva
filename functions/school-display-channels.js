@@ -7,6 +7,7 @@ const {verifiedUid,checkedSchoolId,activeRoles,TenantAccessError}=require("./ten
 const {accessCodeFormat,FORMATS,allocateCode,recoverCode,codeRef,codeKey,codeIndexRecord,retiredCodeIndexRecord}=require("./school-class-tv-access-code.js");
 const {activeLeases,devicePoolRef,deviceRef,validDeviceId,MAX_ACTIVE_DEVICES}=require("./school-class-tv-device-store.js");
 const {sameInformationScope}=require("./school-display-channel-types.js");
+const {authorizedDisplayDepartments}=require("./staff-appointments.js");
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const CHANNEL_ID=/^[a-f0-9]{32}$|^[a-f0-9]{64}$/;
 const {validMode,channelCatalog,departmentalScope,informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
@@ -199,7 +200,7 @@ async function manageChannelDevices({db,tx,schoolId,uid,input,now}){
     deviceId:input.deviceId,pinEpoch:row.pinEpoch,createdAtMs:now});
  return {...result,devices:result.devices.filter(device=>device.deviceId!==input.deviceId)};
 }
-async function manageDisplayChannels({db,request,now,secret,activationEnabled=false,departmentActivationEnabled=false,queueEnabled=false}){
+async function manageDisplayChannels({db,request,now,secret,activationEnabled=false,departmentActivationEnabled=false,departmentRuntimeAvailable=departmentActivationEnabled,queueEnabled=false}){
  const input=request.data,schoolId=checkedSchoolId(input.schoolId),uid=verifiedUid(request);
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(uid))deny("permission-denied","School administrator access required.");
  const prefix="schools/"+schoolId+"/";
@@ -207,16 +208,32 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
  return db.runTransaction(async tx=>{
   const school=(await tx.get(db.doc("platform_schools/"+schoolId))).data();
   const member=(await tx.get(db.doc(prefix+"memberships/"+uid))).data();
-  // Actual active school appointment only, not platform preview or a
-  // caller-selected role. Future department delegation is a separate gate.
-  if(!["active","pilot"].includes(school?.state)||member?.schoolId!==schoolId||!activeRoles(member).includes("school_admin"))
-    deny("permission-denied","School administrator access required.");
+  if(!["active","pilot"].includes(school?.state)||member?.schoolId!==schoolId||member.status!=="active"||input.platformMode==="assist")
+    deny("permission-denied","Active school access required.");
+  const admin=activeRoles(member).includes("school_admin");
+  const departments=admin?[]:await authorizedDisplayDepartments({db,tx,schoolId,uid,membership:member});
+  if(!admin){
+    if(!departments.length)deny("permission-denied","School administrator or delegated display operator access required.");
+    // Operators may edit public appearance/service information and operate anonymous queues,
+    // never manage credentials, devices, channel lifecycle or school-wide content.
+    if(input.action!=="display_channel_catalog"){
+      if(!QUEUE_ACTIONS.has(input.action)&&!["update_display_channel_presentation","update_display_channel_service_info"].includes(input.action))
+        deny("permission-denied","This action requires a School Administrator.");
+      if(typeof input.channelId!=="string"||!/^[a-f0-9]{32}$/.test(input.channelId))deny("invalid-argument","Choose a valid display channel.");
+      const row=(await tx.get(db.doc(collection+"/"+input.channelId))).data(),target=informationTarget(row);
+      if(!target||target.schoolId!==schoolId||target.channelId!==input.channelId||!departments.includes(target.channelType)||!channelProjection(row,schoolId,input.channelId)||row.status!=="active")
+        deny("permission-denied","This display is outside your active department assignment.");
+      // Do not grant operations while the departmental runtime is suspended.
+      if(!departmentRuntimeAvailable)deny("failed-precondition","Department display operations are not available.");
+    }
+  }
   if(input.action==="display_channel_catalog"){
    const result=await tx.get(db.collection(collection).where("status","in",["draft","active","disabled"]).limit(201));
    if(result.size>200)deny("resource-exhausted","The display directory needs review.");
-   const channels=result.docs.map(doc=>channelProjection(doc.data(),schoolId,doc.id));
+   const visible=admin?result.docs:result.docs.filter(doc=>{const row=doc.data();return row.status==="active"&&departments.includes(row.channelType)&&Boolean(informationTarget(row));});
+   const channels=visible.map(doc=>channelProjection(doc.data(),schoolId,doc.id));
    if(channels.some(row=>!row))deny("failed-precondition","A channel record needs review.");
-   return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled,departmentActivationAvailable:departmentActivationEnabled,queueAvailable:queueEnabled};
+   return {schoolId,access:admin?"school_admin":"department_operator",types:admin?channelCatalog():channelCatalog().filter(type=>departments.includes(type.channelType)),channels:admin?channels:departmentRuntimeAvailable?channels:[],activationAvailable:admin&&activationEnabled,departmentActivationAvailable:admin&&departmentActivationEnabled,queueAvailable:queueEnabled,departmentOperationsAvailable:departmentRuntimeAvailable};
   }
   if(QUEUE_ACTIONS.has(input.action)){
    if(typeof input.channelId!=="string"||!/^[a-f0-9]{32}$/.test(input.channelId))deny("invalid-argument","Choose a valid display channel.");
