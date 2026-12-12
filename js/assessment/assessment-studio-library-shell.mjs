@@ -202,7 +202,7 @@ if(host){
         </header>
         <div class="tl-dialog-body">
           <section class="tl-section">
-            <h3 class="font-extrabold text-slate-900">1. Task details</h3>
+            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">1. Task details</h3><button type="button" class="tl-action alt" id="tl-ai-details">Enhance details with AI</button></div>
             <p class="mt-1 mb-3 text-xs text-slate-500">These are the learner-facing assessment details.</p>
             <label class="text-sm font-bold text-slate-700">Assessment title *
               <input name="title" class="tl-input" maxlength="140" required placeholder="e.g. Encapsulation mini performance task">
@@ -252,10 +252,12 @@ if(host){
             <label class="text-sm font-bold text-slate-700">Student instructions
               <textarea name="instructions" class="tl-input" maxlength="20000" rows="6" placeholder="What learners must do, produce, submit, and observe."></textarea>
             </label>
+            <section id="tl-ai-details-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Review AI detail suggestions"></section>
           </section>
 
           <section class="tl-section" id="tl-choice-editor" hidden>
-            <h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3>
+            <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3><button type="button" class="tl-action alt" id="tl-ai-quality">Quality inspection</button></div>
+            <section id="tl-ai-quality-panel" class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2" hidden aria-label="Question quality findings"></section>
             <p class="mt-1 mb-3 text-xs text-slate-600">Select one correct answer for each question using the check control. Points are calculated automatically. The answer key stays private.</p>
             <fieldset class="mb-3"><legend class="text-sm font-extrabold text-slate-800">General settings</legend>
               <div class="tl-choice-settings">
@@ -465,5 +467,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-ai-enhance");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-ai-tools");
 }
