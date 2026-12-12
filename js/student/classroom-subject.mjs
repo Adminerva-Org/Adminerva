@@ -84,7 +84,7 @@ function renderHeader(){
   for(const item of same)select.add(new Option([item.subject,courseLabel(item)].filter(Boolean).join(" — "),item.offeringId));
   wrap.classList.toggle("hidden",same.length<2);
   if(current?.offeringId)select.value=current.offeringId;
-  el("subjectMaterialsLink").disabled=!current;
+  el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
   el("subjectPostForm").hidden=true;
   el("subjectParticipationNote").textContent=current?(legacyMode?"Class discussion is not available in this existing classroom.":"Checking discussion availability…"):"Choose an accessible class.";
@@ -97,6 +97,7 @@ function stateFor(task,submission,grade){
     {label:"Revision requested",tone:"amber",action:true}:{label:"Revision expired",tone:"rose",action:false};
   if(submission?.submitted)return {label:submission.status==="approved"?"Approved":"Submitted",tone:"blue",action:false};
   if(submission?.canSubmitClosedExam===true&&submission.closedExamCheckpoint)return {label:"Saved exam work ready to submit",tone:"indigo",action:true};
+  if(task.manualOpenRequired===true&&task.manualAccessState!=="open")return {label:["closed","closing","held"].includes(task.manualAccessState)?"Closed by teacher":"Waiting for teacher",tone:"amber",action:false};
   if(task.windowStatus==="waiting_for_teacher")return {label:["closed","closing","held"].includes(task.manualAccessState)?"Closed by teacher":"Waiting for teacher",tone:"amber",action:false};
   if(task.windowStatus==="upcoming")return {label:"Upcoming",tone:"slate",action:false};
   if(task.submissionDeadlinePassed)return {label:"Past due",tone:"rose",action:false};
@@ -188,7 +189,9 @@ function renderUpcoming(tasks,statuses,grades,availability={}){
   }
 }
 function renderStream(posts,tasks,statuses,grades,availability={}){
-  streamData={posts,tasks,statuses,grades,availability};streamLimit=20;paintStream();
+  streamData={posts,tasks,statuses,grades,availability};streamLimit=20;
+  el("subjectMaterialsLink").disabled=!current||availability.posts===false;
+  paintStream();
 }
 function paintStream(){
   const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;
