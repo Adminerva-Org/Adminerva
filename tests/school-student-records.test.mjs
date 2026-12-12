@@ -559,3 +559,53 @@ test("registration clearance evidence is independently revisioned and stale afte
  assert.match(recordsHtml,/id="sr-clearance-dialog"/);
  assert.match(recordsUi,/expectedBasis:state.data.basis/);
 });
+
+
+test("registration clearance transaction isolates school, preserves history and changes no official records",async()=>{
+ const {registrationClearanceAction}=require("../functions/school-registration-clearance.js");
+ const root="schools/s/",personPath=root+"people/p",regPath=root+"student_registrations/r",adminPath=root+"memberships/admin";
+ const store=new Map([
+  ["platform_schools/s",{state:"active",compatibilityMode:"v4_only"}],
+  [adminPath,{schoolId:"s",status:"active",roles:["registrar"]}],
+  [personPath,{schoolId:"s",kind:"student",status:"active"}],
+  [regPath,{schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"sec",status:"active",revision:1}]
+ ]);
+ let seq=0;
+ const ref=path=>({path,collection:name=>({doc:id=>ref(path+"/"+name+"/"+id)})});
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/audit"+(++seq))}),async runTransaction(fn){
+  const writes=[];
+  const tx={get:async ({path})=>({exists:store.has(path),data:()=>store.get(path)}),
+   create:(ref,data)=>writes.push({ref,data,create:true}),update:(ref,data)=>writes.push({ref,data,create:false})};
+  const result=await fn(tx);
+  for(const w of writes){if(w.create&&store.has(w.ref.path))throw Error("duplicate write");if(!w.create&&!store.has(w.ref.path))throw Error("missing write");}
+  for(const w of writes)store.set(w.ref.path,w.data);
+  return result;
+ }};
+ const ctx={schoolId:"s",uid:"admin",roles:["registrar"],platformOverride:false};
+ const requireMembership=async read=>{const member=await read(ref(adminPath));if(member.data()?.status!=="active")throw Error("membership revoked");};
+ const invoke=(input,context=ctx)=>registrationClearanceAction({db,ctx:context,requireMembership,input:{personId:"p",registrationId:"r",...input}});
+ const get=()=>invoke({action:"get_registration_clearance"});
+ const first=await get();assert.equal(first.items.length,4);assert.equal(store.size,4);
+ const save=(office,revision,basis=first.basis,extra={})=>invoke({action:"record_registration_clearance",office,state:"documented_clear",reference:"OFFICE-123",confirmOfficeEvidence:true,expectedRevision:revision,expectedBasis:basis,...extra});
+ const saved=await save("finance",0);assert.equal(saved.items.find(x=>x.office==="finance").revision,1);
+ assert.equal(saved.items.find(x=>x.office==="library").state,"pending");
+ const afterFirst=store.size;
+ await assert.rejects(save("finance",0),/changed/);assert.equal(store.size,afterFirst);
+ await save("library",0);
+ await assert.rejects(invoke({action:"get_registration_clearance"},{...ctx,platformOverride:true}),/Actual school/);
+ await assert.rejects(invoke({action:"get_registration_clearance",personId:"other"}),/not found/);
+ store.set(regPath,{...store.get(regPath),schoolId:"other"});
+ await assert.rejects(get(),/not found/);
+ store.set(regPath,{...store.get(regPath),schoolId:"s",revision:2});
+ const stale=await get();assert.equal(stale.items.find(x=>x.office==="finance").stale,true);
+ await assert.rejects(save("finance",1),/changed/);
+ await save("finance",1,stale.basis);
+ const revisions=[...store.keys()].filter(path=>path.includes("/registration_clearance_evidence/")&&path.includes("/revisions/"));
+ assert.equal(revisions.length,3);
+ const financeHistory=revisions.map(path=>store.get(path)).filter(row=>row.office==="finance").sort((a,b)=>a.revision-b.revision);
+ assert.equal(financeHistory[0].registrationBasis,first.basis);assert.equal(financeHistory[1].registrationBasis,stale.basis);
+ assert.equal(store.get(regPath).revision,2);assert.equal(store.get(personPath).kind,"student");
+ store.set(adminPath,{...store.get(adminPath),status:"suspended"});
+ const size=store.size;await assert.rejects(get(),/membership revoked/);assert.equal(store.size,size);
+ assert.ok([...store.keys()].filter(key=>![personPath,regPath,adminPath,"platform_schools/s"].includes(key)).every(key=>key.startsWith(root+"registration_clearance_evidence/")||key.startsWith(root+"student_records_audit/")));
+});
