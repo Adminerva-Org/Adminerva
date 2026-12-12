@@ -233,3 +233,34 @@ test("management lifecycle filter is server-side and remains restricted to publi
  await assert.rejects(api(req("student","manage",{statusFilter:"scheduled"})),/Only a School Administrator/);
  await assert.rejects(api(req("admin","manage",{statusFilter:"secret"})),/supported lifecycle/);
 });
+
+
+test("public-display notices are explicit, school-admin-only, bounded and never internal announcements",async()=>{
+ const {api,rows,platform}=fixture(),expiresAt=Date.now()+3600000;
+ const payload={...fields,audiences:["public_display"],expiresAt,publish:true};
+ await assert.rejects(api(req("teacher","create",payload)),/Only a School Administrator/);
+ for(const bad of [{audiences:["all","public_display"]},{expiresAt:null},{notify:true},{pinned:true},{tickerUntil:expiresAt},{body:"x".repeat(301)},{title:"x".repeat(101)}])await assert.rejects(api(req("admin","create",{...payload,...bad})));
+ await assert.rejects(platform({auth:{uid:"system",token:{email_verified:true}},data:{action:"create",...payload}}));
+ await api(req("admin","create",payload));
+ assert.deepEqual(rows.get(path).audiences,["public_display"]);
+ assert.deepEqual(rows.get(path+"/revisions/1").audiences,["public_display"]);
+ for(const uid of ["admin","student","teacher"]){
+   await assert.rejects(api(req(uid,"get",{announcementId:id})),/not found/);
+   assert.equal((await api(req(uid,"list"))).items.length,0);
+   assert.equal((await api(req(uid,"notifications"))).items.length,0);
+   assert.equal((await api(req(uid,"ticker"))).items.length,0);
+ }
+ assert.equal(canRead(rows.get(path),["public_display"]),false);
+ await assert.rejects(api(req("admin","set_pin",{announcementId:id,expectedRevision:1,pinned:true})),/cannot be pinned/);
+ await api(req("admin","archive",{announcementId:id,expectedRevision:1}));
+ assert.equal(rows.get(path).status,"archived");
+});
+
+test("scheduled public display notices retain audience, expiry and publisher revalidation",async()=>{
+ const {api,rows,db}=fixture(),at=Date.now()+60000;
+ await api(req("admin","create",{...fields,audiences:["public_display"],publish:true,scheduledAt:at,expiresAt:at+60000}));
+ assert.equal(rows.get(path).status,"scheduled");
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:at,stamp:()=>({toMillis:()=>at})}),"published");
+ assert.deepEqual(rows.get(path+"/revisions/2").audiences,["public_display"]);
+ assert.equal((await api(req("student","list"))).items.length,0);
+});
