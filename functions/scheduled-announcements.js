@@ -19,12 +19,17 @@ async function activateScheduledNotice({db,ref,now=Date.now(),stamp=()=>FieldVal
         allowed=g?.status==="active"&&g?.role==="platform_admin";
       }
     }
-    const reason=!allowed?"Publisher authority or school access changed":row.expiresAt!=null&&row.expiresAt<=now?"Announcement deadline elapsed before publication":null;
+    let eventInvalid=false;
+    if(row.publicEvent!=null){
+      try{require("./school-announcements.js").publicEvent(row.publicEvent,school&&Array.isArray(row.audiences)&&row.audiences.length===1&&row.audiences[0]==="public_display",row.expiresAt,row.scheduledAt);}
+      catch{eventInvalid=true;}
+    }
+    const reason=!allowed?"Publisher authority or school access changed":eventInvalid?"Public event dates require review":row.expiresAt!=null&&row.expiresAt<=now?"Announcement deadline elapsed before publication":null;
     const status=reason?"blocked":"published",revision=row.revision+1;
     const next={...row,status,revision,updatedAt:stamp(),updatedBy:row.scheduledBy,blockedReason:reason};
     if(!reason){next.publishedAt=stamp();next.publishedBy=row.scheduledBy;}
     tx.create(ref.collection("revisions").doc(String(revision)),{schoolId:row.schoolId,scope:row.scope,title:row.title,body:row.body,audiences:row.audiences,status,revision,
-      priority:row.priority,pinned:row.pinned,notify:row.notify,expiresAt:row.expiresAt,tickerUntil:row.tickerUntil,scheduledAt:row.scheduledAt,
+      priority:row.priority,pinned:row.pinned,notify:row.notify,expiresAt:row.expiresAt,tickerUntil:row.tickerUntil,scheduledAt:row.scheduledAt,publicEvent:row.publicEvent??null,
       actorUid:row.scheduledBy,action:reason?"scheduled_publication_blocked":"scheduled_publication",blockedReason:reason,recordedAt:stamp()});
     tx.set(ref,next);return status;
   });
