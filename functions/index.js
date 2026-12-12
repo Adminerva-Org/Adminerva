@@ -163,9 +163,9 @@ const {resolveAdvisoryRoster}=require("./school-academics.js");
 const classTvPepper=defineSecret("ADMINERVA_CLASS_TV_PIN_PEPPER");
 const classTvProxy=defineSecret("ADMINERVA_CLASS_TV_PROXY_TOKEN");
 const classTvEnabled=()=>process.env.ADMINERVA_CLASS_TV_ENABLED==="true";
-const {CANONICAL_SCOPE_MODE,lobbyRuntimeEnabled}=require("./school-class-tv-policy.js");
+const {CANONICAL_SCOPE_MODE,lobbyRuntimeEnabled,departmentRuntimeEnabled}=require("./school-class-tv-policy.js");
 const classTvPilot=()=>classTvEnabled()?CANONICAL_SCOPE_MODE:"";
-const classTvCore={db,configuredPilot:classTvPilot,pairingSecret:()=>classTvPepper.value(),lobbyEnabled:()=>lobbyRuntimeEnabled()};
+const classTvCore={db,configuredPilot:classTvPilot,pairingSecret:()=>classTvPepper.value(),lobbyEnabled:()=>lobbyRuntimeEnabled(),departmentEnabled:()=>departmentRuntimeEnabled()};
 exports.schoolClassTv=onCall({...callOptions,secrets:[classTvPepper]},safeCallable(
   createSchoolClassTvService({...classTvCore,resolveRoster:resolveAdvisoryRoster}),{diagnosticsService:"schoolClassTv"}
 ));
