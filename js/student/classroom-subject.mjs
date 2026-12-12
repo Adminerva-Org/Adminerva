@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
+import {appendClassroomPosts,prependClassroomComments,classroomPageCursor,classroomReadRevoked} from "../core/classroom-pagination.mjs?v=1.0.0";
 import {loadLegacyProgrammingClassroom} from "./legacy-classroom-stream.mjs?v=1.0.0";
 
 const functions=getFunctions(app,"asia-southeast1");
@@ -19,7 +20,7 @@ const requestedSubjectName=params.get("subject")||"";
 const forceLegacy=params.get("legacy")==="1";
 const requestedSchoolId=params.get("schoolId")||"";
 let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,legacyAllowed=false,streamData=null,streamLimit=20;
-let discussion=null,discussionBusy=false,draftContext="";
+let discussion=null,discussionBusy=false,draftContext="",nextPostCursor=null;
 const commentDrafts=new Map(),openDiscussions=new Set(),postEditDrafts=new Map();
 function discussionPermitted(kind){
   return Boolean(!legacyMode&&current?.offeringId&&discussion?.offeringId===current.offeringId&&
@@ -53,6 +54,7 @@ function discussionControls(){
   el("subjectOfferingSelect").disabled=discussionBusy;
   for(const control of document.querySelectorAll("[data-discussion-control]"))control.disabled=!discussionAllowed("canComment");
   for(const control of document.querySelectorAll("[data-discussion-owner-action]"))control.disabled=!ownedDiscussionAllowed(control.dataset.discussionOwnerAction,control.dataset.postId,control.dataset.commentId);
+  for(const control of document.querySelectorAll("[data-classroom-history]"))control.disabled=busy||discussionBusy;
 }
 function clearDiscussion(){
   discussion=null;draftContext="";commentDrafts.clear();openDiscussions.clear();postEditDrafts.clear();
@@ -177,8 +179,11 @@ function setStatus(message,error=false){
 }
 async function scoped(api,action,details={}){
   const lease=picker.scope.lease();
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Sign in again before continuing.");
   const result=(await api({schoolId:lease.schoolId,action,...details})).data;
-  picker.scope.assertLease(lease);return result;
+  picker.scope.assertLease(lease);
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");
+  return result;
 }
 function resolveClass(classes){
   const rows=(classes||[]).filter(item=>legacyMode?Boolean(item.subjectId):Boolean(item.offeringId));
@@ -268,7 +273,7 @@ function renderSummary(tasks,statuses,grades,posts,availability={}){
     summaryCard(!current||unknown||availability.assignments===false?"—":todo,"Needs my action",unknown?"Some statuses unavailable":!current||availability.assignments===false?"Not loaded":todo?"Check due dates":"You’re caught up"),
     summaryCard(!current||unknown||availability.assignments===false?"—":submitted,"Submitted","Waiting for review"),
     summaryCard(!current||availability.assignments===false||availability.grades===false?"—":grades.size,"Released results",availability.assignments===false?"Assignment list unavailable":"Teacher-published"),
-    summaryCard(!current||availability.posts===false?"—":announcements,"Announcements","Teacher posts")
+    summaryCard(!current||availability.posts===false?"—":announcements,"Announcements","Loaded posts")
   );
 }
 function taskHref(task){
@@ -307,12 +312,17 @@ function postCard(post,pinned=false){
   if(!legacyMode&&post.postId){
     const owned=ownedPostControls(post);if(owned)card.append(owned);
     const comments=Array.isArray(post.comments)?post.comments:[];
-    if(comments.length||discussion?.canComment===true){
+    if(comments.length||post.nextCommentCursor||discussion?.canComment===true){
       const details=make("details","mt-2 border-t border-slate-200 pt-1");
       details.open=openDiscussions.has(post.postId);
-      details.append(make("summary","cursor-pointer text-sm font-bold text-cyan-800 py-2 min-h-[44px]",comments.length+" comment"+(comments.length===1?"":"s")));
+      details.append(make("summary","cursor-pointer text-sm font-bold text-cyan-800 py-2 min-h-[44px]",comments.length+" comment"+(comments.length===1?"":"s")+(post.nextCommentCursor?" loaded · older available":"")));
       details.addEventListener("toggle",()=>{if(!details.isConnected)return;if(details.open)openDiscussions.add(post.postId);else openDiscussions.delete(post.postId);});
       const rows=make("div","grid gap-2");
+      if(post.nextCommentCursor){
+        const older=make("button","min-h-[44px] rounded-lg border border-slate-300 px-3 text-sm font-bold text-cyan-800","Load older comments");
+        older.type="button";older.dataset.classroomHistory="";older.disabled=busy||discussionBusy;
+        older.addEventListener("click",()=>void loadHistory(post.postId));rows.append(older);
+      }
       for(const comment of comments){
         const row=make("div","rounded-lg bg-slate-50 px-3 py-2 text-sm");
         row.append(make("p","text-xs font-bold text-slate-700",[comment.authorName||"Class member",date(comment.createdAt)].filter(Boolean).join(" · ")),make("p","mt-1 whitespace-pre-wrap break-words text-slate-800",comment.body||""));
@@ -359,16 +369,19 @@ function renderUpcoming(tasks,statuses,grades,availability={}){
     host.append(row);
   }
 }
-function renderStream(posts,tasks,statuses,grades,availability={}){
+function renderStream(posts,tasks,statuses,grades,availability={},cursor=null){
+  nextPostCursor=cursor;
   streamData={posts,tasks,statuses,grades,availability};streamLimit=20;
   el("subjectMaterialsLink").disabled=!current||availability.posts===false;
   paintStream();
 }
 function paintStream(){
-  const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;
+  const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore"),older=el("subjectStreamOlder");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;older.hidden=true;
   if(!streamData)return;
   const {posts,tasks,statuses,grades,availability}=streamData,filter=el("subjectStreamFilter").value,term=el("subjectStreamSearch").value.trim().toLowerCase();
   const matches=values=>!term||values.some(value=>String(value||"").toLowerCase().includes(term));
+  const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade"].includes(filter));
+  older.hidden=!historyAvailable;older.disabled=busy||discussionBusy;
   const visiblePosts=posts.filter(post=>(filter==="all"||filter===post.kind)&&matches([post.title,post.body,post.authorName]));
   for(const post of visiblePosts.filter(item=>item.pinned))pinnedHost.append(postCard(post,true));
   const items=[];
@@ -376,9 +389,9 @@ function paintStream(){
   if(filter==="all"||filter==="task")for(const task of tasks)if(matches([task.title,task.description,task.instructions]))items.push({time:task.postedAt||task.opensAt||0,type:"task",task});
   if(filter==="all"||filter==="grade")for(const grade of grades.values()){const task=tasks.find(task=>task.taskId===grade.taskId);if(matches([task?.title,grade.feedback]))items.push({time:grade.publishedAt||0,type:"grade",grade,task});}
   items.sort((a,b)=>b.time-a.time);
-  el("subjectStreamCount").textContent=current?(Math.min(items.length,streamLimit)+pinnedHost.children.length)+" of "+(items.length+pinnedHost.children.length)+" matching items shown.":"";
+  el("subjectStreamCount").textContent=current?(Math.min(items.length,streamLimit)+pinnedHost.children.length)+" of "+(items.length+pinnedHost.children.length)+" matching loaded items shown."+(historyAvailable?" Older classroom posts are available; search covers loaded activity.":""):"";
   if(!items.length&&!pinnedHost.children.length){
-    host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center",!current?"Classroom activity is not available.":filter!=="all"||term?"No activity matches these filters.":Object.values(availability).some(value=>value===false)?"Some classroom activity is unavailable. Refresh to try again.":"Nothing has been posted in this classroom yet. New announcements, assignments and results will appear here."));
+    host.append(make("div","rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center",!current?"Classroom activity is not available.":filter!=="all"||term?historyAvailable?"No loaded activity matches. Load older posts to continue searching.":"No activity matches these filters.":Object.values(availability).some(value=>value===false)?"Some classroom activity is unavailable. Refresh to try again.":"Nothing has been posted in this classroom yet. New announcements, assignments and results will appear here."));
     return;
   }
   for(const item of items.slice(0,streamLimit)){
@@ -388,6 +401,38 @@ function paintStream(){
   }
   more.hidden=items.length<=streamLimit;
 }
+async function loadHistory(postId=""){
+  if(busy||discussionBusy||legacyMode||!current||!streamData||streamData.availability.posts===false)return;
+  const post=postId?streamData.posts.find(item=>item.postId===postId):null;
+  const cursor=postId?post?.nextCommentCursor:nextPostCursor;
+  if(!cursor)return;
+  const turn=epoch,offeringId=current.offeringId,lease=picker.scope.lease();
+  if(auth.currentUser?.uid!==lease.uid)return;
+  busy=true;el("subjectRefresh").disabled=true;discussionControls();
+  setStatus(postId?"Loading older comments…":"Loading older classroom posts…");
+  let revoked=false;
+  try{
+    const result=await scoped(streamApi,postId?"list_comments":"list",postId?{offeringId,postId,commentCursor:cursor}:{offeringId,pageVersion:1,postCursor:cursor});
+    picker.scope.assertLease(lease);
+    if(turn!==epoch||current?.offeringId!==offeringId||auth.currentUser?.uid!==lease.uid)return;
+    const next=classroomPageCursor(result,offeringId,cursor,postId);
+    if(postId){post.comments=prependClassroomComments(post.comments||[],result.comments||[]);post.nextCommentCursor=next;openDiscussions.add(postId);}
+    else{streamData.posts=appendClassroomPosts(streamData.posts,result.posts||[]);nextPostCursor=next;streamLimit+=20;renderSummary(streamData.tasks,streamData.statuses,streamData.grades,streamData.posts,streamData.availability);}
+    setStatus(postId?"Older comments loaded.":"Older classroom posts loaded.");
+  }catch(error){
+    if(turn!==epoch||auth.currentUser?.uid!==lease.uid)return;
+    revoked=classroomReadRevoked(error);
+    setStatus(revoked?"Classroom access changed. Refresh to verify access.":(error?.message||"Older activity could not load. Try again."),true);
+  }finally{
+    if(turn===epoch&&auth.currentUser?.uid===lease.uid){
+      busy=false;el("subjectRefresh").disabled=false;
+      if(revoked){clearDiscussion();current=null;profile=null;renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());}
+      else paintStream();
+      discussionControls();
+    }
+  }
+}
+el("subjectStreamOlder").addEventListener("click",()=>void loadHistory());
 el("subjectStreamSearch").addEventListener("input",()=>{streamLimit=20;paintStream();});
 el("subjectStreamFilter").addEventListener("change",()=>{streamLimit=20;paintStream();});
 el("subjectStreamMore").addEventListener("click",()=>{streamLimit+=20;paintStream();});
@@ -461,18 +506,19 @@ async function refresh(){
     const [assignmentResult,gradeResult,streamResult]=await Promise.all([
       scoped(assessmentApi,"list_student",{includeChoiceQuestions:false}).catch(error=>({assignments:[],error:error?.message||"Classwork unavailable"})),
       scoped(gradeApi,"my_published").catch(error=>({grades:[],error:error?.message||"Grades unavailable"})),
-      scoped(streamApi,"list",{offeringId:current.offeringId}).catch(error=>({posts:[],error:error?.message||"Announcements unavailable"}))
+      scoped(streamApi,"list",{offeringId:current.offeringId,pageVersion:1}).catch(error=>({posts:[],error:error?.message||"Announcements unavailable"}))
     ]);
     if(turn!==epoch)return;
     const tasks=(assignmentResult.assignments||[]).filter(task=>task.offeringId===current.offeringId);
     const grades=new Map((gradeResult.grades||[]).filter(grade=>tasks.some(task=>task.taskId===grade.taskId)).map(grade=>[grade.taskId,grade]));
     const statuses=await loadStatuses(tasks,grades);if(turn!==epoch)return;
+    const cursor=streamResult.error?null:classroomPageCursor(streamResult,current.offeringId);
     const posts=streamResult.posts||[];
     renderClassContext(streamResult);
     const teacherNames=(streamResult.teachers||[]).map(item=>item.name).filter(Boolean);
     el("subjectClassroomMeta").textContent=[courseLabel(current),teacherNames.length?"Teacher: "+teacherNames.join(", "):""].filter(Boolean).join(" · ")||"Active school classroom";
     const availability={assignments:!assignmentResult.error,grades:!gradeResult.error,posts:!streamResult.error};
-    renderSummary(tasks,statuses,grades,posts,availability);renderUpcoming(tasks,statuses,grades,availability);renderStream(posts,tasks,statuses,grades,availability);
+    renderSummary(tasks,statuses,grades,posts,availability);renderUpcoming(tasks,statuses,grades,availability);renderStream(posts,tasks,statuses,grades,availability,cursor);
     const missing=[assignmentResult.error?"classwork":"",gradeResult.error?"grades":"",streamResult.error?"announcements":"",[...statuses.values()].some(row=>row.error)?"some submission statuses":""].filter(Boolean);
     setStatus(missing.length?"Partially loaded. Unavailable: "+missing.join(", ")+". Refresh to retry.":tasks.length||posts.length||grades.size?"Classroom is up to date.":"This classroom has no activity yet.",Boolean(missing.length));
   }catch(error){
