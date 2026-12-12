@@ -11,7 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,checkedObjectiveScores,summarizeChoiceResponses,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -87,11 +87,12 @@ function createSchoolGradebookService({db}){
   const task=await taskRef.get();
   if(!task.exists||task.data().schoolId!==ctx.schoolId||
      (!ctx.platformOverride&&(task.data().reviewerUid||task.data().ownerUid)!==ctx.uid)||
-     !["studio","github","text","link",CHOICE_SOURCE].includes(task.data().submissionSource))
+     !["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE].includes(task.data().submissionSource))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
-  if(input.action==="choice_summary"){
-   if(source!==CHOICE_SOURCE)deny("invalid-argument","Choose a multiple-choice assessment.");
+  if(["choice_summary","identification_review","identification_preview"].includes(input.action)){
+   if(input.action==="choice_summary"?source!==CHOICE_SOURCE:source!==IDENTIFICATION_SOURCE)
+    deny("invalid-argument","Choose the corresponding objective assessment format.");
    const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
    // Consistent, read-only snapshot. Same teacher authority as Gradebook.
    return db.runTransaction(async tx=>{
@@ -135,6 +136,16 @@ function createSchoolGradebookService({db}){
         row.submissionDigest!==digestSubmission(source,row.payload))
       deny("failed-precondition","An immutable response could not be verified.");
      answers.push(row.payload.answers);
+    }
+    if(source===IDENTIFICATION_SOURCE){
+     const questions=objectiveQuestions(task),accepted=objectiveKey(source,key);
+     const summary=identificationResponseSummary(questions,accepted,task.rubric,answers);
+     if(input.action==="identification_preview"){
+      const preview=previewIdentificationAcceptance(questions,accepted,task.rubric,answers,input.selections);
+      return {taskId,affectedResponses:preview.affectedResponses,pointsAdded:preview.pointsAdded,
+       responses:answers.length,excluded:submissions.size-rows.length,previewOnly:true};
+     }
+     return {taskId,...summary,excluded:submissions.size-rows.length};
     }
     return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
      excluded:submissions.size-rows.length};
@@ -209,7 +220,7 @@ function createSchoolGradebookService({db}){
       // Recheck current teacher authority and submission-window state inside
       // the objective publication transaction, not only before the loop.
       let objectiveTask=null;
-      if(source===CHOICE_SOURCE){
+      if(isObjectiveSource(source)){
        const [school,member,grant,latest]=await Promise.all([tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef)]);
        if(!school.exists||!["active","pilot"].includes(school.data().state)||
           !latest.exists||latest.data().schoolId!==ctx.schoolId||latest.data().offeringId!==offeringId||
@@ -376,7 +387,7 @@ function createSchoolGradebookService({db}){
   }
   if(["save_draft","auto_check"].includes(input.action)){
    const autoCheck=input.action==="auto_check";
-   if(autoCheck&&source!==CHOICE_SOURCE)deny("invalid-argument","Automatic objective checking is only available for multiple-choice assessments.");
+   if(autoCheck&&!isObjectiveSource(source))deny("invalid-argument","Automatic checking is only available for objective assessments.");
    const submissionVersion=input.submissionVersion;
    if(!Number.isInteger(submissionVersion)||submissionVersion<1)
     deny("invalid-argument","Choose the current frozen submission version.");
@@ -417,9 +428,9 @@ function createSchoolGradebookService({db}){
      if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
         key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
       deny("failed-precondition","The frozen teacher answer key is unavailable.");
-     scores=checkedObjectiveScores(source,task.multipleChoiceQuestions,key.multipleChoiceKey,snapshot.data().payload.answers,task.rubric);
+     scores=checkedObjectiveScores(source,objectiveQuestions(task),objectiveKey(source,key),snapshot.data().payload.answers,task.rubric);
     }else scores=validateScores(input.criteria,task.rubric);
-    if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
+    if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
     if(grade.exists&&grade.data().status!=="draft")
      deny("failed-precondition","Only an unpublished draft may be revised.");
@@ -535,7 +546,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade correction.");
     notificationUid=studentPerson.data().authUid;
     const scores=validateScores(input.criteria,task.rubric);
-    if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
+    if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
     if(scores.pending>0)
      deny("failed-precondition","Published-grade corrections cannot leave pending rubric points.");
     const now=FieldValue.serverTimestamp(),revision=previous.revision+1;
@@ -589,7 +600,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade publication.");
     notificationUid=studentPerson.data().authUid;
     const now=FieldValue.serverTimestamp(),revision=data.revision+1;
-    if(source===CHOICE_SOURCE&&!task.choiceResultsReleasedAt)
+    if(isObjectiveSource(source)&&!task.choiceResultsReleasedAt)
      tx.update(taskRef,{choiceResultsReleasedAt:now,choiceResultsReleasedByUid:ctx.uid});
     tx.update(gradeRef,{status:"published",publishedAt:now,publishedByUid:ctx.uid,
       revision,updatedAt:now});
