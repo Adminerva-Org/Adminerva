@@ -2,7 +2,9 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {GithubAuthProvider,linkWithPopup,reauthenticateWithPopup} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope1";
+import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope1";
+import {setLegacyAssignmentScope} from "./assessments.js?v=20261212-student-scope1";
 import {createGithubEvidenceClient,parseGithubRepository} from "../repo-review/services/github-evidence-client.mjs?v=1.3.0";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
 import {
@@ -935,20 +937,31 @@ if(panel&&list&&status&&schoolHost){
   if(auth.currentUser){
     picker=createTenantSchoolPicker({
       host:schoolHost,status:null,
-      onReady:scope=>void render(scope),
+      onReady:scope=>{
+        setLegacyAssignmentScope(legacyClassroomAllowed({state:"ready",context:scope.current}));
+        void render(scope);
+      },
       onBeforeChange:async()=>{
         if(githubBusy||generalBusy||ghDialog.open||generalDialog.open)throw Error("Close the open assessment editor before switching schools.");
+        setLegacyAssignmentScope(false);
         renderGeneration++;list.replaceChildren();
         status.textContent="Switching verified school…";
       }
     });
     try{
       const state=await picker.load();
+      if(state?.state==="no_school"){
+        const allow=legacyClassroomAllowed(state,{explicitSchool:assignmentParams.get("schoolId")||""});
+        setLegacyAssignmentScope(allow);
+        if(!allow){panel.classList.remove("hidden");status.textContent="No verified school enrollment. Ask your school administrator to check your access.";}
+      }
       if(state?.state==="choose_school"){
         panel.classList.remove("hidden");
         status.textContent="Choose your active school to load verified assignments.";
       }
     }catch(error){
+      setLegacyAssignmentScope(false);panel.classList.remove("hidden");
+      status.textContent="School access could not be verified. Reload to retry.";
       console.warn("Verified school assignment panel unavailable:",error?.message||error);
     }
   }

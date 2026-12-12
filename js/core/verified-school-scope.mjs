@@ -45,7 +45,7 @@ export function createVerifiedSchoolScope({loadSchools,beforeChange=async()=>{},
         platformOverride:selected.platformOverride===true
       }:null;
       options=nextOptions;
-      const resolved={...state,options:[...options],context:active,generation};
+      const resolved={...state,options:[...options],context:active,generation,legacyCompatibilityAllowed:payload?.legacyCompatibilityAllowed===true};
       onChange(resolved);
       return resolved;
     }catch(error) {

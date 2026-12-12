@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {legacyClassroomAllowed} from "../js/student/legacy-classroom-scope.mjs";
 import {assessmentStatus,assessmentTargetDetails,asDate} from "../js/student/assessment-state.mjs";
 
 test("Playground installs the global ZIP constructor before the editor's AMD loader",()=>{
@@ -23,7 +24,7 @@ function fixture(filename){
     getDocs:async query=>{reads.push(query);if(response instanceof Error)throw response;return response;},setDoc:async(...values)=>writes.push(values),
     localStorage:{getItem:()=>null},location:{search:""},assessmentStatus,assessmentTargetDetails,asDate,console,URL,URLSearchParams,cleanGradeFeedback:value=>value});
   const source=readFileSync(filename,"utf8").replace(/^import[\s\S]*?from\s+["'][^"']+["'];?\r?$/gm,"");
-  vm.runInContext(source,context);
+  vm.runInContext(source.replace(/^export \{setLegacyAssignmentScope\};$/m,""),context);
   return {field,context,reads,writes,respond(value){response=value;}};
 }
 
@@ -54,7 +55,7 @@ test("Pending includes overdue and revision work, excluding submitted, reviewed 
 });
 
 test("assignment class failures and missing membership end loading and expose a retry",async()=>{
-  const state=fixture("js/student/assessments.js");state.respond(new Error("offline"));await vm.runInContext("loadStudentAssignments()",state.context);
+  const state=fixture("js/student/assessments.js");vm.runInContext('legacyAssignmentUid="alice"',state.context);state.respond(new Error("offline"));await vm.runInContext("loadStudentAssignments()",state.context);
   assert.match(state.field("assignmentsNoticeText").textContent,/connection and retry/);
   assert.match(state.field("assignmentsFeed").innerHTML,/Unable to load your class/);
   assert.equal(state.field("assignmentsRetry").disabled,false);assert.equal(state.field("assignmentsRetry").classList.contains("hidden"),false);
@@ -74,4 +75,26 @@ test("student settings cannot save a missing profile and recover from a failed r
   assert.match(state.field("studentIdentitySummary").textContent,/Alice.*A/);
   state.context.auth.currentUser={uid:"bob",email:"bob@example.edu"};
   assert.equal(vm.runInContext("readyProfile(userProfiles[0])",state.context),false);assert.equal(state.writes.length,0);
+});
+
+test("V4-only and unresolved school contexts cannot open the legacy classroom",()=>{
+  const ctx={schoolId:"mcs-manila",roles:["student"],compatibilityMode:"legacy_allowed"};
+  assert.equal(legacyClassroomAllowed({state:"ready",context:ctx}),true);
+  for(const context of [{...ctx,compatibilityMode:"v4_only"},{...ctx,schoolId:"pilot-school"},{...ctx,roles:["teacher"]},{...ctx,platformOverride:true}])
+    assert.equal(legacyClassroomAllowed({state:"ready",context}),false);
+  for(const state of ["checking","unavailable","choose_school"])
+    assert.equal(legacyClassroomAllowed({state,legacyCompatibilityAllowed:true}),false);
+  assert.equal(legacyClassroomAllowed({state:"no_school",legacyCompatibilityAllowed:true}),true);
+  assert.equal(legacyClassroomAllowed({state:"no_school",legacyCompatibilityAllowed:true},{explicitSchool:"pilot-school"}),false);
+  assert.equal(legacyClassroomAllowed({state:"no_school"}),false);
+});
+test("legacy assignment entry does not query or show old sections before scope approval",async()=>{
+  const state=fixture("js/student/assessments.js");
+  await vm.runInContext("loadStudentAssignments()",state.context);
+  await vm.runInContext("fetchAssessments()",state.context);
+  assert.equal(state.reads.length,0);
+  assert.equal(state.field("legacyAssignmentsSection").hidden,true);
+  assert.equal(state.field("sectionSelectorAssessments").classList.contains("hidden"),false);
+  vm.runInContext("setLegacyAssignmentScope(false)",state.context);
+  assert.equal(state.field("sectionSelectorAssessments").classList.contains("hidden"),true);
 });

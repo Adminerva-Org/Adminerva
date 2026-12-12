@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope1";
+import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope1";
 import {loadLegacyProgrammingClassroom} from "./legacy-classroom-stream.mjs?v=1.0.0";
 
 const functions=getFunctions(app,"asia-southeast1");
@@ -17,7 +18,7 @@ const requestedOfferingId=params.get("offeringId")||"";
 const requestedSubjectId=params.get("subjectId")||"";
 const requestedSubjectName=params.get("subject")||"";
 const forceLegacy=params.get("legacy")==="1";
-let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,streamData=null,streamLimit=20;
+let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,legacyAllowed=false,streamData=null,streamLimit=20;
 
 function make(tag,cls,text){
   const node=document.createElement(tag);if(cls)node.className=cls;
@@ -223,7 +224,7 @@ async function loadStatuses(tasks,grades=new Map()){
   return map;
 }
 async function refreshLegacy(){
-  if(busy)return;
+  if(busy||!legacyAllowed)return;
   const turn=++epoch;busy=true;legacyMode=true;el("subjectRefresh").disabled=true;setStatus("Loading your existing Computer Programming classroom…");
   try{
     const result=await loadLegacyProgrammingClassroom();if(turn!==epoch)return;
@@ -286,21 +287,27 @@ el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy
 
 picker=createTenantSchoolPicker({
   host:el("subjectSchoolSwitcher"),status:null,
-  onBeforeChange:async()=>{if(busy)throw new Error("Finish loading before switching schools.");++epoch;},
-  onReady:scope=>{if(scope.current)void refresh();}
+  onBeforeChange:async()=>{
+    if(busy)throw new Error("Finish loading before switching schools.");
+    ++epoch;legacyAllowed=false;legacyMode=false;profile=null;current=null;
+    renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());
+  },
+  onReady:scope=>{
+    legacyAllowed=legacyClassroomAllowed({state:"ready",context:scope.current});
+    if(forceLegacy&&legacyAllowed)void refreshLegacy();
+    else if(scope.current)void refresh();
+  }
 });
 await auth.authStateReady();
 try{
-  if(forceLegacy){
-    if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
-    else await refreshLegacy();
-  }else{
-    const state=await picker.load();
-    if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
-    else if(state?.state==="no_school")await refreshLegacy();
-    else if(state?.state==="choose_school")setStatus("Choose your active school to load this subject. Your existing programming classroom remains available from All subjects.");
-  }
+  const state=await picker.load();
+  if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
+  else if(state?.state==="no_school"){
+    legacyAllowed=legacyClassroomAllowed(state,{explicitSchool:params.get("schoolId")||""});
+    if(legacyAllowed)await refreshLegacy();
+    else setStatus("No verified school enrollment. Ask your school administrator to check access.",true);
+  }else if(state?.state==="choose_school")setStatus("Choose your active school to load this subject.");
 }catch(error){
-  if(auth.currentUser&&isProgramming({subject:requestedSubjectName||"Computer Programming"}))await refreshLegacy();
-  else setStatus(error?.message||"Verified school classroom access is unavailable.",true);
+  legacyAllowed=false;legacyMode=false;
+  setStatus(error?.message||"Verified school classroom access is unavailable.",true);
 }

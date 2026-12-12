@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope1";
+import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope1";
 
 import {createClassTvOfficerPanel} from "./class-tv-officer.mjs?v=20261211-1";
 
@@ -10,7 +11,7 @@ const assessmentsApi=httpsCallable(functions,"schoolAssessments");
 const el=id=>document.getElementById(id);
 const classTvApi=httpsCallable(functions,"schoolClassTv");
 const fallback={subjectId:"computer-programming",subject:"Computer Programming",classes:[],offeringIds:[],legacy:true};
-let picker=null,subjects=[fallback],selected=fallback,busy=false,epoch=0;
+let picker=null,subjects=[],selected=null,busy=false,epoch=0;
 
 async function callTv(schoolId,action,details={}){
   const uid=auth.currentUser?.uid;
@@ -51,6 +52,7 @@ function subjectPageFor(item){
   if(item?.subject)params.set("subject",item.subject);
   if(item?.offeringIds?.length===1)params.set("offeringId",item.offeringIds[0]);
   if(item?.legacy)params.set("legacy","1");
+  else if(picker?.scope.current?.schoolId)params.set("schoolId",picker.scope.current.schoolId);
   params.set("v","20261115-stream3");
   return "student-subject.html?"+params.toString();
 }
@@ -161,10 +163,12 @@ el("classroomRefresh").addEventListener("click",()=>void refresh());
 try{
   const state=await picker.load();
   if(!auth.currentUser)say("Sign in with your student account to load school subjects.",true);
-  else if(state?.state==="no_school")
-    say("Computer Programming is ready from your existing Adminerva class. School-scoped announcements will join automatically after verified school access is linked.");
-  else if(state?.state==="choose_school")
-    say("Choose your active school to load its subjects. Computer Programming remains available from your existing Adminerva class.");
+  else if(state?.state==="no_school"){
+    const allow=legacyClassroomAllowed(state,{explicitSchool:new URLSearchParams(location.search).get("schoolId")||""});
+    subjects=allow?[fallback]:[];renderSubjects();
+    say(allow?"Computer Programming is available from your existing Adminerva class.":"No verified school enrollment. Ask your school administrator to check access.",!allow);
+  }else if(state?.state==="choose_school")
+    say("Choose your active school to load its subjects.");
 }catch(error){
-  say("Computer Programming is ready from your existing Adminerva class. Verified school subjects are temporarily unavailable.");
+  subjects=[];renderSubjects();say("Verified school subjects are temporarily unavailable. Reload to retry.",true);
 }
