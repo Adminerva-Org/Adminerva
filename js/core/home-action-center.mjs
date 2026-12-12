@@ -131,7 +131,7 @@ export function updateHomeActionCenter(root,ia,snapshot){
     document.head.append(style);host=el("section","av-home-action-center");host.id="action-center";host.setAttribute("aria-labelledby","av-action-center-heading");
     const slot=main.querySelector('[data-home-slot="resume"],[data-student-home-slot="resume"]');
     const registrarOverview=path==="school-enrollment.html"?document.getElementById("en-overview"):null;
-    if(registrarOverview)registrarOverview.prepend(host);else if(slot)slot.after(host);else main.prepend(host);
+    if(registrarOverview)registrarOverview.prepend(host);else if(slot)slot.after(host);else{const header=main.querySelector(":scope > header");if(header)header.after(host);else main.prepend(host);}
   }
   host.hidden=false;
   if(!host.querySelector("[data-action-sources]")){
