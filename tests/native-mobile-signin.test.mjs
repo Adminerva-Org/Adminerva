@@ -153,3 +153,16 @@ test("cold start has recovery guidance but no persisted account or pairing",()=>
  const f=fixture(),c=f.controller;assert.deepEqual(c.getStatus(),{state:"idle"});
  const ui=mobileSignInPresentation(c.getStatus());assert.match(ui.message,/same account and school/);assert.match(ui.message,/saved device drafts/);assert.equal(ui.code,null);
 });
+
+
+test("a late pending authorization or network failure cannot redisplay an expired mobile code",async()=>{
+ for(const mode of ["waiting","network-error","browser"]){
+  const pending=deferred();let time=1000;
+  const f=fixture({now:()=>time,openBrowser:()=>pending.promise,redeemInHost:async()=>{await pending.promise;if(mode==="network-error")throw Error("offline");return {state:"waiting"};}}),c=f.controller;
+  await c.start();const work=mode==="browser"?c.openAuthorization():c.check();await Promise.resolve();
+  time=301000;pending.resolve();await work;
+  assert.deepEqual(c.getStatus(),{state:"expired"});
+  assert.equal(mobileSignInPresentation(c.getStatus()).code,null);
+  assert.deepEqual(f.calls,["begin","cancel"]);
+ }
+});

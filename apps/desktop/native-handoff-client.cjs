@@ -15,7 +15,7 @@ async function sendHandoff(action,pairing,{fetchImpl=fetch,signal=AbortSignal.ti
  else data.verifier=pairing.verifier;
  const response=await fetchImpl(FUNCTION_URL,{
   method:"POST",headers:{"Content-Type":"application/json"},
-  body:JSON.stringify({data}),redirect:"error",signal
+  body:JSON.stringify({data}),redirect:"error",credentials:"omit",signal
  });
  if(!response.ok){
   // Do not log response payloads: a future server may include sensitive context.
@@ -31,7 +31,7 @@ async function sendHandoff(action,pairing,{fetchImpl=fetch,signal=AbortSignal.ti
  if(!result||typeof result!=="object"||!["waiting","authorized","expired","unavailable","canceled"].includes(result.state))
   throw Error("Invalid native handoff response.");
  if(result.state==="authorized"&&
-  (typeof result.customToken!=="string"||result.customToken.length<32||
+  (action!=="redeem"||typeof result.customToken!=="string"||result.customToken.length<32||
    typeof result.uid!=="string"||!result.uid||result.uid.length>128))
   throw Error("Invalid native sign-in credential.");
  return result;

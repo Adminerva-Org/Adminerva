@@ -245,23 +245,27 @@ async function startDesktopSignIn(){
  pendingToken=null;pendingUid=null;
  tokenConsumedForBootstrap=false;
  const pairing=generatePairing();
+ const localDeadline=Date.now()+5*60*1000;
  try{
-  await sendHandoff("begin",pairing);
+  const begin=await sendHandoff("begin",pairing);
   if(sequence!==pairingSequence){void sendHandoff("cancel",pairing).catch(()=>{});return;}
   pendingPairing=pairing;
+  if(begin.state!=="waiting"||!Number.isSafeInteger(begin.expiresAtMs))throw Error("Invalid authorization deadline");
+  const deadline=Math.min(localDeadline,begin.expiresAtMs);
+  if(Date.now()>=deadline)throw Error("Device authorization expired");
   await shell.openExternal(pairing.browserUrl);
   if(sequence!==pairingSequence||!activeWindow||activeWindow.isDestroyed())return;
+  if(Date.now()>=deadline)throw Error("Device authorization expired");
   void dialog.showMessageBox(activeWindow,{
    type:"info",title:"Adminerva Desktop sign-in",
    message:"Enter this code in the system browser: "+pairing.confirmationCode,
-   detail:"Only authorize this desktop if you initiated this sign-in. The code expires after five minutes. Never share it with another person.",
+   detail:"Only authorize this desktop if you initiated this sign-in. The code is valid for up to five minutes from creation. Never share it with another person.",
    buttons:["Close"],noLink:true
   }).catch(()=>{});
-  const deadline=Date.now()+5*60*1000;
   while(sequence===pairingSequence&&Date.now()<deadline&&
     activeWindow&&!activeWindow.isDestroyed()){
    await new Promise(resolve=>setTimeout(resolve,3500));
-   if(sequence!==pairingSequence)break;
+   if(sequence!==pairingSequence||Date.now()>=deadline)break;
    let response;
    try{response=await sendHandoff("redeem",pairing);}
    catch{continue;} // transient offline/server errors do not destroy the pairing
@@ -269,6 +273,7 @@ async function startDesktopSignIn(){
     // Only native main process ever holds this token until the one-shot IPC
     // handoff into a single trusted desktop-session.html main frame.
     if(sequence!==pairingSequence)return;
+    if(Date.now()>=deadline)break; // discard late credentials; never open an expired flow
     pendingToken=response.customToken;
     pendingUid=response.uid;
     pendingPairing=null;

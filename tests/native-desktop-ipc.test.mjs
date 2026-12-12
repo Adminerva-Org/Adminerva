@@ -9,7 +9,7 @@ const source=readFileSync(path,"utf8");
 const require=createRequire(path);
 const BOOT="https://adminerva-org.github.io/Adminerva/desktop-session.html";
 const LOGIN="https://adminerva-org.github.io/Adminerva/login.html?switch=1";
-async function bootDesktop({successfulUid=null,packaged=false,channel=null,browserFails=false,redeemGate=null,storeManaged=false}={}){
+async function bootDesktop({successfulUid=null,packaged=false,channel=null,browserFails=false,redeemGate=null,storeManaged=false,beginReply=null}={}){
  const ipc=new Map(),events=new Map(),dialogs=[],browserUrls=[],windows=[],handoffActions=[];
  let openCount=0,menu=null;
  const admissionTimers=new Set();
@@ -54,7 +54,7 @@ async function bootDesktop({successfulUid=null,packaged=false,channel=null,brows
   id==="./native-handoff-client.cjs"?{sendHandoff:async(action)=>{
    openCount++;handoffActions.push(action);
    if(!successfulUid)throw Error("not enabled");
-   if(action==="begin")return {state:"waiting"};
+   if(action==="begin")return beginReply??{state:"waiting",expiresAtMs:Date.now()+300000};
    if(action==="redeem"){if(redeemGate)await redeemGate;return {state:"authorized",uid:successfulUid,customToken:"valid-fake-token-for-"+successfulUid+"-only"};}
    return {state:"canceled"};
   }}:require(id);
@@ -484,4 +484,24 @@ test("Store managed updates never launch the direct pilot installer or update fe
  await h.read("showUpdateStatus()");
  assert.match(h.dialogs.at(-1).detail,/Finish saving schoolwork and sign out/);
  assert.equal(h.browserUrls.length,0);
+});
+
+
+test("desktop rejects expired or invalid begin deadlines before launching a browser",async()=>{
+ for(const beginReply of [{state:"waiting",expiresAtMs:0},{state:"waiting"},{state:"unavailable",expiresAtMs:Date.now()+300000}]){
+  const h=await bootDesktop({successfulUid:"fixture",beginReply});
+  await h.read("startDesktopSignIn()");
+  assert.deepEqual(h.handoffActions,["begin","cancel"]);
+  assert.equal(h.browserUrls.length,0);assert.equal(h.windows.length,1);
+  assert.equal(h.read("pendingPairing"),null);assert.equal(h.read("pendingToken"),null);
+ }
+});
+test("desktop discards credentials arriving after the original authorization deadline",async()=>{
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ const h=await bootDesktop({successfulUid:"fixture",redeemGate:gate});
+ const signing=h.read("startDesktopSignIn()");await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(h.handoffActions,["begin","redeem"]);
+ h.read("Date.now=()=>Number.MAX_SAFE_INTEGER");release();await signing;
+ assert.deepEqual(h.handoffActions,["begin","redeem","cancel"]);
+ assert.equal(h.windows.length,1);assert.equal(h.read("pendingToken"),null);assert.equal(h.read("allowPrivate"),false);
 });

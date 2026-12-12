@@ -76,8 +76,8 @@ export function createMobileSignInController({
     const expected="https://adminerva-org.github.io/Adminerva/native-connect.html?flow="+f.pairing.flowId;
     if(!/^[A-Za-z0-9_-]{43}$/.test(f.pairing.flowId)||f.pairing.browserUrl!==expected)throw Error("Invalid browser URL");
     await openBrowser(expected);
-    if(live(f))return waiting(f);
-   }catch{if(live(f))return waiting(f,{reason:"browser-unavailable"});}
+    if(live(f)){if(expired(f)){await revoke(f);return terminal(f,"expired");}return waiting(f);}
+   }catch{if(live(f)){if(expired(f)){await revoke(f);return terminal(f,"expired");}return waiting(f,{reason:"browser-unavailable"});}}
    return status;
   });
  }
@@ -94,10 +94,10 @@ export function createMobileSignInController({
     if(live(f)&&redeemInHost){
      try{await rollbackSession();}catch{flow=null;return publish("locked",{reason:"cleanup-failed"});}
     }
-    if(live(f))return waiting(f,{reason:"connection-unavailable"});return status;
+    if(live(f)){if(expired(f)){await revoke(f);return terminal(f,"expired");}return waiting(f,{reason:"connection-unavailable"});}return status;
    }
    if(!live(f))return status; // cancellation wins over late network replies
-   if(reply.state==="waiting")return waiting(f);
+   if(reply.state==="waiting"){if(expired(f)){await revoke(f);return terminal(f,"expired");}return waiting(f);}
    if(reply.state==="expired"||reply.state==="unavailable")return terminal(f,reply.state);
    if(redeemInHost){
     if(reply.state==="authorized"&&reply.admitted===true&&!Object.hasOwn(reply,"customToken"))return terminal(f,"connected");
