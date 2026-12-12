@@ -788,6 +788,7 @@ function createPeopleDirectoryService({db}) {
         if(prior?.personId&&prior.personId!==personRef.id)
           throw new TenantAccessError("failed-precondition","The target school membership is linked to another person record.");
 
+        if(person.exists&&person.data().testAccount!==true)tx.update(personRef,{testAccount:true,revision:(Number(person.data().revision)||1)+1,updatedByUid:ctx.uid,updatedAt:now});
         const revision=(Number(prior?.revision)||0)+1;
         tx.set(memberRef,{
           schoolId:ctx.schoolId,personId:personRef.id,status:"active",roles:["student"],
@@ -861,7 +862,7 @@ function createPeopleDirectoryService({db}) {
         tx.set(memberRef,{schoolId:ctx.schoolId,personId,status:"active",roles,revision,
           displayName:String(person.data().displayName||"").slice(0,140),
           updatedAt:now,updatedByUid:ctx.uid},{merge:true});
-        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,revision,updatedAt:now});
+        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,...(current.data().testStudentAccess===true?{testStudentAccess:true}:{}),revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           personId,action:"linked_staff_access_activated",role,reason,createdAt:now});
       });
@@ -904,7 +905,7 @@ function createPeopleDirectoryService({db}) {
         tx.update(targetRef,{status:"suspended",revision,updatedAt:now,updatedByUid:ctx.uid});
         tx.set(indexRef,{schoolId:ctx.schoolId,status:"suspended",
           roles:Array.isArray(current.data().roles)?current.data().roles:[],
-          revision,updatedAt:now});
+          ...(current.data().testStudentAccess===true?{testStudentAccess:true}:{}),revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           action:"school_membership_suspended",reason,createdAt:now});
       });
@@ -935,6 +936,11 @@ function createPeopleDirectoryService({db}) {
           if(!person.exists||person.data().schoolId!==ctx.schoolId||person.data().status!=="active"||
              person.data().authUid!==targetUid)
             throw new TenantAccessError("failed-precondition","The linked person record must be active and bound to this account before access is restored.");
+        }
+        if(current.data().testStudentAccess===true){
+          const designation=await tx.get(db.doc("platform_test_accounts/"+targetUid));
+          if(!designation.exists||designation.data().kind!=="student"||designation.data().status!=="active")
+            throw new TenantAccessError("failed-precondition","Restore the controlled test designation through System Admin before restoring school access.");
         }
         const roles=Array.isArray(current.data().roles)?current.data().roles:[];
         if(!roles.some(role=>["student","teacher","registrar"].includes(role)))

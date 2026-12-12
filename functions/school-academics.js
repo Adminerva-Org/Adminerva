@@ -8,6 +8,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
+const {isSchoolTestStudent}=require("./student-test-scope.js");
 const CATALOG=new Set(["academic_years","academic_programs","terms","subjects","sections"]);
 const PERIOD_TYPES=new Set(["term","semester","quarter","trimester","custom"]);
 const ROSTER_MODES=new Set(["section","selective"]);
@@ -234,12 +235,14 @@ async function resolveAdvisoryRoster({db,schoolId,sectionId,yearId,enrollmentMod
  }
  if(byPerson.size>200)deny("resource-exhausted","This advisory roster exceeds 200 students.");
  const ids=[...byPerson.keys()],people=await Promise.all(ids.map(id=>read(db.doc(prefix+"people/"+checkId(id,"Person ID",128)))));
- return people.map((person,index)=>{
+ const reviewed=await Promise.all(people.map(async(person,index)=>{
   const row=byPerson.get(ids[index]),data=person.exists?person.data():null;
   if(!data||data.schoolId!==schoolId||data.kind!=="student"||data.status!=="active")
    deny("failed-precondition","An advisory placement references a missing or inactive student. Review the directory before recording attendance.");
+  if(await isSchoolTestStudent({db,person:data,read}))return null;
   return {personId:ids[index],name:String(data.displayName||row.displayName||"Student"),studentNumber:String(row.studentNumber||data.studentNumber||""),accountLinked:Boolean(data.authUid),registrationSource:canonical?"registration":"class_enrollment"};
- }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
+ }));
+ return reviewed.filter(Boolean).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
 }
 function createSchoolAcademicsService({db}) {
  const root=id=>({doc:path=>db.doc("schools/"+id+"/"+path)});

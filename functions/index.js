@@ -17,6 +17,7 @@ const {createPracticeService,PracticeError}=require("./practice-service.js");
 const {createTeachingAccessService}=require("./teaching-access-service.js");
 const {createMonitoringService}=require("./monitoring-service.js");
 const {legacyStudentRecordsForAccount}=require("./legacy-student-identity.js");
+const {legacyStudentAccountAllowed}=require("./student-test-scope.js");
 initializeApp();
 const db=getFirestore();
 const {createPlatformAccountDiagnostics,studioDiagnosticReason,clientCorrelation,isCorrelatedService}=require("./platform-account-diagnostics.js");
@@ -129,8 +130,9 @@ exports.tenantSchools=onCall(callOptions,safeCallable(async request=>{
       }
     }
   }
+  const legacyStudentCompatibilityAllowed=legacyCompatibilityAllowed&&await legacyStudentAccountAllowed({db,uid:authority.uid,schools});
   return {schools,selection:selectVerifiedSchool(schools,request.data?.preferredSchoolId),
-    platformAdmin:authority.platformAdmin,legacyCompatibilityAllowed,practicePilot};
+    platformAdmin:authority.platformAdmin,legacyCompatibilityAllowed,legacyStudentCompatibilityAllowed,practicePilot};
 }));
 exports.teacherBlueprints=onCall(callOptions,safeCallable(teacherBlueprints));
 const {createPeopleDirectoryService,createInvitationAcceptanceService}=require("./people-directory.js");
@@ -363,10 +365,11 @@ async function rebuildStudentAccess(email,expectedUid=null){
   catch(error){if(error.code==="auth/user-not-found")return;throw error;}
   if(String(user.email||"").toLowerCase().trim()!==normalized)
     throw Error("Student access refresh account email changed.");
-  const resolved=await legacyStudentRecordsForAccount({
+  const permitted=!user.disabled&&user.emailVerified===true&&await legacyMcsCompatibilityAllowed()&&await legacyStudentAccountAllowed({db,uid:user.uid});
+  const resolved=permitted?await legacyStudentRecordsForAccount({
     db,uid:user.uid,email:normalized,schoolId:"mcs-manila",maxRecords:50,
     resolveUser:uid=>getAuth().getUser(uid)
-  });
+  }):{source:"legacy_access_ineligible",records:[]};
   const active=resolved.records;
   const profiles=active.map(record=>({
     id:record.id,
@@ -450,6 +453,26 @@ exports.studentAccessChanged=onDocumentWritten({document:"students/{studentId}",
   const emails=[event.data?.before.data()?.email,event.data?.after.data()?.email]
     .map(value=>String(value||"").toLowerCase().trim()).filter(Boolean);
   await Promise.all([...new Set(emails)].map(email=>rebuildStudentAccess(email)));
+});
+// Membership/designation changes invalidate existing flat access projections.
+async function refreshExistingStudentProjection(uid){
+  const access=await db.doc("student_access/"+uid).get();
+  if(!access.exists)return;
+  let account;
+  try{account=await getAuth().getUser(uid);}
+  catch(error){if(error.code==="auth/user-not-found"){await access.ref.delete();return;}throw error;}
+  if(account.email)await rebuildStudentAccess(account.email,uid);
+  else await access.ref.delete();
+}
+exports.studentMembershipAccessChanged=onDocumentWritten({document:"schools/{schoolId}/memberships/{uid}",region:"asia-southeast1",maxInstances:2,concurrency:10},async event=>{
+  const before=event.data?.before.data()||{},after=event.data?.after.data()||{};
+  if(event.params.schoolId!=="mcs-manila"&&![before,after].some(m=>Array.isArray(m.roles)&&m.roles.includes("student")))return;
+  const basis=m=>JSON.stringify([m.status,m.personId,m.testStudentAccess,m.roles]);
+  if(basis(before)!==basis(after))await refreshExistingStudentProjection(event.params.uid);
+});
+exports.testStudentAccessChanged=onDocumentWritten({document:"platform_test_accounts/{uid}",region:"asia-southeast1",maxInstances:2,concurrency:10},async event=>{
+  if(event.data?.before.data()?.status!==event.data?.after.data()?.status)
+    await refreshExistingStudentProjection(event.params.uid);
 });
 exports.teachingRosterChanged=onDocumentWritten({document:"students/{studentId}",region:"asia-southeast1",maxInstances:2,concurrency:10},async event=>{
   if(!(await legacyMcsCompatibilityAllowed()))return;

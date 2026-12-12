@@ -230,10 +230,20 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/issues/$(issueId)) &&
         mayReadIssue(get(/databases/$(database)/documents/issues/$(issueId)).data);
     }
+    function legacyStudentAccountAllowed() {
+      let test=/databases/$(database)/documents/platform_test_accounts/$(request.auth.uid);
+      let member=/databases/$(database)/documents/schools/mcs-manila/memberships/$(request.auth.uid);
+      return signedIn() &&
+        (!exists(test) || get(test).data.get("kind","") != "student") &&
+        (!exists(member) || (get(member).data.get("schoolId","") == "mcs-manila" &&
+          get(member).data.get("status","") == "active" &&
+          get(member).data.get("roles",[]).hasAny(["student"]) &&
+          get(member).data.get("testStudentAccess",false) == false));
+    }
     function ownsStudentProfile(studentId) {
       let student=get(/databases/$(database)/documents/students/$(studentId)).data;
       let access=/databases/$(database)/documents/student_access/$(request.auth.uid);
-      return legacyMcsAllowed() && hasVerifiedEmail() &&
+      return legacyMcsAllowed() && hasVerifiedEmail() && legacyStudentAccountAllowed() &&
         student.get("status","active") == "active" &&
         (
           verifiedEmailMatches(student.get("email","")) ||
@@ -243,7 +253,7 @@ service cloud.firestore {
     function mayReadStudentAssessment(data) {
       let path=/databases/$(database)/documents/student_access/$(request.auth.uid);
       let sections=exists(path)?get(path).data.get("sections",[]):[];
-      return legacyMcsAllowed() && signedIn() && !isInstructor() && exists(path) &&
+      return legacyMcsAllowed() && signedIn() && legacyStudentAccountAllowed() && !isInstructor() && exists(path) &&
         (data.get("sectionIds",[]).hasAny(sections) || data.get("targetSections",[]).hasAny(sections));
     }
 
@@ -472,12 +482,12 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(["section", "updatedAt", "sectionUpdatedByUid"]) &&
         request.resource.data.get("sectionUpdatedByUid","") == request.auth.uid;
-      allow read: if legacyMcsAllowed() && hasVerifiedEmail() && resource.data.email is string &&
+      allow read: if legacyMcsAllowed() && hasVerifiedEmail() && legacyStudentAccountAllowed() && resource.data.email is string &&
         verifiedEmailMatches(resource.data.email);
       // Do not permit students to change identity, section, or role information.
       // githubToken remains writable for compatibility with the existing OAuth flow;
       // migrate that token to a secure backend in a later release.
-      allow update: if legacyMcsAllowed() && hasVerifiedEmail() && resource.data.email is string &&
+      allow update: if legacyMcsAllowed() && hasVerifiedEmail() && legacyStudentAccountAllowed() && resource.data.email is string &&
         verifiedEmailMatches(resource.data.email) &&
         resource.data.get("status","active") == "active" &&
         request.resource.data.email == resource.data.email &&
