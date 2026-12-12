@@ -321,6 +321,7 @@ test("native continuation does not convert infrastructure failure into revocatio
 
 
 test("Android school rollout uses active canonical membership, not individual UID or platform override",async()=>{
+ now=1700000000000;signed.auth.token.auth_time=Math.floor(now/1000);
  const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
  const db=fakeDb(),env={ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS:"school-a"};
  db.data.set("platform_schools/school-a",{state:"active",productionAuthorized:true});
@@ -337,8 +338,11 @@ test("Android school rollout uses active canonical membership, not individual UI
  const pairing=generatePairing();
  await service(request(pairing,"begin",{clientKind:"android",challenge:pairing.challenge,confirmationCode:pairing.confirmationCode}));
  await service(request(pairing,"authorize",{confirmationCode:pairing.confirmationCode,clientKind:"desktop"},true));
+ const validation={auth:{uid:"student-uid",token:{...signed.auth.token,adminerva_native_handoff:1,adminerva_native_kind:"android"}},data:{action:"validate",expectedUid:"student-uid",clientKind:"android"}};
+ assert.deepEqual(await service(validation),{state:"valid"});
  db.data.set("schools/school-a/memberships/student-uid",{schoolId:"school-a",status:"withdrawn",roles:["student"]});
  await assert.rejects(service(request(pairing,"redeem",{verifier:pairing.verifier})),{code:"permission-denied"});
+ assert.deepEqual(await service(validation),{state:"revoked"});
  assert.equal(await cfg.nativeAccountAllowed("student-uid","android"),false);
  db.data.set("schools/school-a/memberships/student-uid",{schoolId:"school-a",status:"active",roles:["student"]});
  db.data.set("platform_schools/school-a",{state:"active",productionAuthorized:false});

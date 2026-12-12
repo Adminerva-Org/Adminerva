@@ -60,7 +60,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keydir/publisher.p12"
           keytool -exportcert -storetype PKCS12 -keystore "$keydir/publisher.p12" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" -file "$keydir/certificate.der" >/dev/null
           openssl dgst -sha256 -r "$keydir/certificate.der" | awk '{print $1}' > "$keydir/digest.txt"
-          bash scripts/verify-android-publisher.sh digest "$keydir/digest.txt" "$EXPECTED_CERT_SHA256"
+          bash scripts/verify-android-publisher.sh digest "$keydir/digest.txt" "$EXPECTED_CERT_SHA256" >/dev/null
       - name: Prepare and compile canonical Android application
         env:
           ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
@@ -101,7 +101,7 @@ jobs:
           for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD EXPECTED_CERT_SHA256; do
             if [[ -z "${!name}" ]]; then echo "Android pilot signing material required: $name"; exit 1; fi
           done
-          expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
           [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || { echo "Invalid expected certificate digest"; exit 1; }
           keydir="$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")"
           trap 'rm -rf "$keydir"' EXIT

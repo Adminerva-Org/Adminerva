@@ -47,7 +47,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
       token?.adminerva_native_handoff!==1||!["desktop","android","ios"].includes(token.adminerva_native_kind)||
       data.clientKind!==token.adminerva_native_kind)
     refuse("unauthenticated","Verified native session required.");
-   if(!enabled()||clientKindEnabled(data.clientKind)!==true||await nativeAccountAllowed(uid,data.clientKind)!==true)
+   if(!enabled()||clientKindEnabled(data.clientKind)!==true)
     return {state:"revoked"};
    if(typeof limiter!=="function")refuse("unavailable","Native session verification unavailable.");
    const clock=now(),signedInAt=token.auth_time*1000;
@@ -66,6 +66,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     return {state:"revoked"};
    const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
    if(revokedAfter>0&&revokedAfter>=signedInAt)return {state:"revoked"};
+   if(await nativeAccountAllowed(uid,data.clientKind)!==true)return {state:"revoked"};
    return {state:"valid"};
   }
   // Keep the callable present but inert until an explicitly reviewed roll-out.
@@ -121,7 +122,8 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    const pending=await ref.get();
    if(!pending.exists)refuse("not-found","Device sign-in request was not found.");
    const pendingKind=pending.data().clientKind;
-   if(clientKindEnabled(pendingKind)!==true||await nativeAccountAllowed(uid,pendingKind)!==true)
+   if(clientKindEnabled(pendingKind)!==true)refuse("failed-precondition","This application platform is not enabled.");
+   if(await nativeAccountAllowed(uid,pendingKind)!==true)
     refuse("permission-denied","This account is not enabled for native application sign-in.");
    const person=await auth.getUser(uid);
    if(person.disabled||person.emailVerified!==true||
