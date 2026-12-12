@@ -313,7 +313,14 @@ el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy
 
 picker=createTenantSchoolPicker({
   host:el("subjectSchoolSwitcher"),status:null,
-  onBeforeChange:async()=>{if(busy)throw new Error("Finish loading before switching schools.");++epoch;},
+  onBeforeChange:async()=>{
+    if(busy)throw new Error("Finish loading before switching schools.");
+    ++epoch;profile=null;current=null;streamData=null;legacyMode=false;
+    el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";
+    renderHeader();renderSummary([],new Map(),new Map(),[]);
+    renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());
+    setStatus("Switching verified school…");
+  },
   onReady:scope=>{if(scope.current)void refresh();}
 });
 await auth.authStateReady();
