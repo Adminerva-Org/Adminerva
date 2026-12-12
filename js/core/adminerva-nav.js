@@ -24,7 +24,7 @@ if(!document.getElementById("adminerva-loading-polish")){
   loaderPolish.defer=true;
   document.head.append(loaderPolish);
 }
-document.addEventListener("DOMContentLoaded", () => {
+const initializeNavigation = () => {
   try{
     document.documentElement.dataset.adminervaDensity=localStorage.getItem("Adminerva_interface_density")||"comfortable";
     document.documentElement.dataset.adminervaReduceMotion=String(localStorage.getItem("Adminerva_reduce_motion")==="1");
@@ -61,15 +61,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
-  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0;
+  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null;
   let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="";
+  const previewMemory=new Map();
+  const previewKey=()=>root.dataset.verifiedRole&&root.dataset.verifiedAccountUid?["Adminerva_navigation_preview",root.dataset.verifiedAccountUid,root.dataset.verifiedSchoolId||"",root.dataset.verifiedRole,root.dataset.platformTestMode||"",root.dataset.platformAssistMode||""].map(encodeURIComponent).join(":"):"";
+  const previewEnabled=key=>{if(!key)return false;try{return sessionStorage.getItem(key)==="1";}catch{return previewMemory.get(key)===true;}};
   // Task/student IDs may change as teachers grade; those do not change the menu.
   const navigationLocation=()=>{
-    const query=new URLSearchParams(location.search),keys=["schoolId","workspace","view","kind","offering","offeringId","subjectId","subject","legacy"];
+    const query=new URLSearchParams(location.search),keys=["schoolId","workspace","feature","view","kind","offering","offeringId","subjectId","subject","legacy"];
     return JSON.stringify([location.pathname,location.hash||"",...keys.map(key=>query.get(key)||"")]);
   };
   const renderNavigation = async userRole => {
   const turn=++navigationEpoch;
+  desktopOverflowObserver?.disconnect();desktopOverflowObserver=null;
   lastRenderRole=userRole;renderedLocation=navigationLocation();
   // Retain mounted account utilities and their listeners during a verified-role
   // refresh. Only links and menus are rebuilt; notifications subscribe once.
@@ -88,18 +92,29 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=1ac0f47bf385");
+  const previewScope=previewKey();
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=e3606bb33b0d");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
-    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted
+    hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted,
+    verifiedRole:root.dataset.verifiedRole,platformViewSchool:root.dataset.platformViewSchool,platformAssistMode:root.dataset.platformAssistMode==="true",
+    verifiedSchoolId:root.dataset.verifiedRole?root.dataset.verifiedSchoolId:"",navigationPreview:previewEnabled(previewScope)
   });
   const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
-    workspaceSections,activeWorkspaceId}=ia;
+    workspaceSections,activeWorkspaceId,breadcrumbs,navigationPreview}=ia;
   currentRole=ia.systemDefault?"platformowner":ia.studentView?"student":ia.schoolAdminView?"schooladmin":
     ia.registrarView?"registrar":"teacher";
   const escapeHTML = value => String(value??"").replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  const breadcrumbMarkup=(breadcrumbs?.length?breadcrumbs:[{label:currentArea,route:workspaceRoute||homeRoute}]).map((crumb,index,all)=>{
+    const last=index===all.length-1;
+    const label=escapeHTML(crumb.label);
+    const separator=index?'<span aria-hidden="true" class="av-breadcrumb-separator">›</span>':"";
+    return separator+(crumb.route&&!last
+      ?'<a class="av-breadcrumb-link" href="'+escapeHTML(crumb.route)+'">'+label+'</a>'
+      :'<span class="av-breadcrumb-label"'+(last?' aria-current="page"':'')+'>'+label+'</span>');
+  }).join("");
   const workspaceHealth=item=>{
     const metas=item.groups.flatMap(group=>group.items).map(entry=>entry[3]||{});
     const allFuture=metas.length>0&&metas.every(meta=>meta.future||meta.status==="future");
@@ -124,7 +139,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const oldBadgeMarkup=tip=>`<span class="av-old-badge" title="${escapeHTML(tip||"Older workflow retained for current users.")}">OLD</span>`;
   const workspaceLinkMarkup = item => {
     const active=item.id===activeWorkspaceId,health=workspaceHealth(item);
-    return `<article class="av-workspace-card${active?" is-active":""}">
+    return `<article class="av-workspace-card${active?" is-active":""}" data-workspace-card="${escapeHTML(item.id)}">
       <a href="${item.route}" class="av-workspace-card-main"${active?' aria-current="location"':""}>
         <span class="av-workspace-card-heading">
           <span class="av-workspace-card-title">${escapeHTML(item.label)}</span>
@@ -154,9 +169,6 @@ document.addEventListener("DOMContentLoaded", () => {
     </details>`;
   }).join("");
 
-  const publicResourceMarkup=ia.publicResources.map(item=>
-    `<a class="av-public-resource-link" href="${escapeHTML(item.route)}">${escapeHTML(item.label)}</a>`).join("");
-
   if(!document.getElementById("av-nav-hierarchy-style")){
     const style=document.createElement("style");style.id="av-nav-hierarchy-style";
     style.textContent=`
@@ -171,6 +183,9 @@ document.addEventListener("DOMContentLoaded", () => {
         #adminerva-nav .av-center-context{justify-self:stretch;min-width:0;max-width:none}
         #adminerva-nav .av-nav-tools{justify-self:end}
         #adminerva-nav #av-desktop-nav{width:100%;max-width:none;flex-wrap:wrap;overflow:visible!important}
+        #adminerva-nav #av-desktop-nav.av-overflow-ready{flex-wrap:nowrap!important}
+        #adminerva-nav #av-desktop-nav [hidden]{display:none!important}
+        #adminerva-nav .av-overflow-panel{position:absolute;right:0;top:100%;margin-top:.5rem;width:min(20rem,calc(100vw - 2rem));max-height:65dvh;overflow-y:auto;overscroll-behavior:contain;z-index:115;padding:.5rem;background:#0f172a;border:1px solid #64748b;border-radius:.75rem;box-shadow:0 12px 32px #0006}
         #adminerva-nav .av-center-group{flex:none}
         #adminerva-nav .av-center-group>summary{display:flex;align-items:center;gap:.35rem;white-space:nowrap;overflow-wrap:normal;word-break:normal}
       }
@@ -179,6 +194,14 @@ document.addEventListener("DOMContentLoaded", () => {
         max-height:calc(100dvh - 5.5rem);
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
+      #adminerva-nav .av-navigation-preview-toggle,#adminerva-nav [data-exit-navigation-preview]{min-height:44px;padding:.4rem .7rem;border:1px solid #64748b;border-radius:.5rem;color:#f8fafc;background:#1e293b;font-size:.8rem;font-weight:700}
+      #adminerva-nav .av-preview-hint{font-size:.75rem;color:#cbd5e1;margin:.3rem 0}
+      #adminerva-nav .av-navigation-preview-banner{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;padding:.2rem .75rem;color:#f1f5f9;background:#334155;font-size:.75rem}
+      #adminerva-nav .av-preview-label{font-size:.68rem;color:#cbd5e1;font-weight:500;flex:none}
+      #adminerva-nav .av-workspace-filter-label{display:block;font-size:.75rem;font-weight:700;margin-top:.45rem;color:#cbd5e1}
+      #adminerva-nav .av-workspace-filter{display:block;width:min(100%,26rem);min-height:44px;margin-top:.25rem;padding:.45rem .65rem;border:1px solid #64748b;border-radius:.55rem;background:#0f172a;color:#f8fafc;font:inherit}
+      #adminerva-nav .av-workspace-filter-status{font-size:.75rem;color:#cbd5e1;margin-top:.25rem}
+      #adminerva-nav [data-workspace-card][hidden],#adminerva-nav .av-workspace-section[hidden],#adminerva-nav .av-workspace-accordion-section[hidden]{display:none!important}
       #adminerva-nav .av-workspace-card{min-height:0;padding:.55rem .65rem}
       #adminerva-nav .av-workspace-card-main{display:flex;min-height:44px;justify-content:center}
       #adminerva-nav .av-workspace-card{padding:0}
@@ -186,11 +209,6 @@ document.addEventListener("DOMContentLoaded", () => {
       #adminerva-nav .av-nav-task-link{overflow-wrap:anywhere}
       #adminerva-nav .av-module-label{min-height:44px}
       #adminerva-nav .av-workspace-menu{overscroll-behavior:contain}
-      #adminerva-nav .av-public-resources{border-block:1px solid #334155;padding:.65rem 0;margin:.25rem 0 .65rem}
-      #adminerva-nav .av-public-resource-list{display:flex;flex-wrap:wrap;gap:.4rem}
-      #adminerva-nav .av-public-resource-link{display:inline-flex;align-items:center;min-height:44px;padding:.4rem .7rem;border:1px solid #475569;border-radius:.55rem;color:#e2e8f0;font-size:.82rem;font-weight:650;text-decoration:none}
-      #adminerva-nav .av-public-resource-link:hover,#adminerva-nav .av-public-resource-link:focus-visible{background:#164e63;color:white;outline:2px solid #22d3ee;outline-offset:1px}
-      @media(max-width:767px){#adminerva-nav .av-public-resource-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#adminerva-nav .av-public-resource-link{white-space:normal;overflow-wrap:anywhere}}
       @media(max-width:767px){
         #adminerva-nav .av-workspace-card-main{min-height:48px;padding:.6rem .7rem}
         #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:2}
@@ -200,6 +218,14 @@ document.addEventListener("DOMContentLoaded", () => {
       #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:1}
       #adminerva-nav .av-workspace-quicklinks{display:none!important}
       #adminerva-nav .av-active-workspace{text-decoration:none}
+      #adminerva-nav .av-breadcrumbs{display:flex;align-items:center;justify-content:center;gap:.35rem;max-width:100%;min-width:0;font-size:.72rem;line-height:1.35;padding:.2rem .45rem;color:#cbd5e1}
+      #adminerva-nav .av-breadcrumbs>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #adminerva-nav .av-breadcrumb-link{color:#67e8f9;font-weight:800}
+      #adminerva-nav .av-breadcrumb-link:focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
+      #adminerva-nav .av-breadcrumb-separator{flex:none;color:#94a3b8}
+      #adminerva-nav .av-breadcrumb-label[aria-current="page"]{color:#f1f5f9;font-weight:700}
+      #adminerva-nav .av-mobile-breadcrumbs{justify-content:flex-start;min-height:44px;padding:.45rem .65rem;flex-wrap:wrap}
+      #adminerva-nav .av-mobile-breadcrumbs>a{display:inline-flex;align-items:center;min-height:44px}
       #adminerva-nav .av-account-trigger{display:flex;align-items:center;justify-content:center;gap:.25rem;min-height:44px;padding:.35rem .55rem;font-size:.8rem;white-space:nowrap}
       #adminerva-nav .av-account-menu{flex:none;min-width:0}
       #adminerva-nav .av-account-panel{width:min(18rem,calc(100vw - 1rem));max-height:calc(100dvh - 5rem);overflow-y:auto;overscroll-behavior:contain}
@@ -232,10 +258,10 @@ document.addEventListener("DOMContentLoaded", () => {
       <div class="max-w-screen-2xl mx-auto">
         <div class="av-nav-top flex justify-between items-center min-h-14 px-4 sm:px-6 lg:px-8">
           <div class="av-nav-brand flex items-center gap-3 min-w-0">
-            <a href="${homeRoute}" class="av-nav-home flex items-center gap-2 min-h-10 rounded-lg" aria-label="Adminerva · ${homeLabel}"${activePage === "home" ? ' aria-current="page"' : ""}>
+            <a href="${homeRoute}" class="av-nav-home flex items-center gap-2 min-h-10 rounded-lg" aria-label="Adminerva · ${homeLabel}"${activeWorkspaceId === "home" && currentPage === "Overview" ? ' aria-current="page"' : ""}>
               <span class="av-brand-mark"><img src="assets/adminerva-brand-badge-192.png" alt="" width="32" height="32" class="h-8 w-8 object-contain"></span>
               <span class="av-nav-wordmark hidden sm:inline font-extrabold tracking-wide">ADMINERVA</span>
-              <span class="av-nav-home-label text-sm font-semibold text-cyan-100">${escapeHTML(homeLabel)}</span>
+              <span class="sr-only">${escapeHTML(homeLabel)}</span>
             </a>
             <details class="av-module-switcher relative group">
               <summary class="av-module-label flex items-center gap-2 list-none cursor-pointer rounded-lg px-3 py-2 min-h-10 text-sm font-bold text-cyan-100 border border-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label="Switch workspace">
@@ -246,12 +272,12 @@ document.addEventListener("DOMContentLoaded", () => {
                   <div>
                     <p class="av-workspace-menu-eyebrow">Workspaces</p>
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
+                    ${previewScope?`<button type="button" id="av-navigation-preview-toggle" class="av-navigation-preview-toggle" aria-pressed="${navigationPreview}">${navigationPreview?"Exit navigation preview":"Preview planned navigation"}</button><p class="av-preview-hint">${navigationPreview?"Planned pages are mockups. Existing pages remain operational.":"Explore planned pages for your current role without enabling any unfinished features."}</p>`:""}
+                    <label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace</label>
+                    <input id="av-workspace-filter" class="av-workspace-filter" type="search" placeholder="Search workspaces…" autocomplete="off">
+                    <p class="av-workspace-filter-status" role="status" aria-live="polite"></p>
                   </div>
                 </div>
-                <section class="av-public-resources" aria-label="Apps and public resources">
-                  <p class="av-workspace-menu-eyebrow">Apps &amp; public resources</p>
-                  <div class="av-public-resource-list">${publicResourceMarkup}</div>
-                </section>
                 <div class="av-workspace-grid-view">
                   ${workspaceGridMarkup}
                 </div>
@@ -262,7 +288,7 @@ document.addEventListener("DOMContentLoaded", () => {
             </details>
           </div>
           <div class="av-center-context hidden xl:flex flex-col items-center justify-center min-w-0 self-stretch py-1">
-            <a href="${workspaceRoute||homeRoute}" class="av-active-workspace block max-w-full truncate px-3 pt-1 text-[11px] uppercase tracking-[.16em] font-extrabold text-cyan-300 hover:text-cyan-200" aria-label="${escapeHTML(currentArea)} workspace">${escapeHTML(currentArea)}</a>
+            <div role="navigation" aria-label="Current workspace location" class="av-breadcrumbs av-active-workspace">${breadcrumbMarkup}</div>
             <div id="av-desktop-nav" class="flex gap-1 items-center justify-center min-w-0"></div>
           </div>
           <div id="av-account-controls" class="av-nav-tools flex items-center gap-2">
@@ -280,7 +306,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <a href="login.html?switch=1" data-native-account-switch class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
                 <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
-                <a href="downloads.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Apps &amp; Downloads</a>
+                <a href="downloads.html?workspace=home" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Apps &amp; Downloads</a>
                 <a href="issues.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
                 <a href="wiki.html#privacy" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Privacy</a>
                 <button type="button" id="signOutBtn" class="av-account-action w-full text-left rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800 border-t border-slate-700">Sign out</button>
@@ -289,8 +315,13 @@ document.addEventListener("DOMContentLoaded", () => {
           </div>
         </div>
         <div id="av-mobile-nav" class="xl:hidden border-t border-slate-700"></div>
+        ${navigationPreview?`<div class="av-navigation-preview-banner" role="status"><span>Navigation preview · Planned pages are nonfunctional mockups</span><button type="button" data-exit-navigation-preview>Exit preview</button></div>`:""}
       </div>
     </nav>`;
+  if(root.dataset.publicHomeShell==="true"&&root.dataset.verifiedRole){
+    root.hidden=false;
+    document.getElementById("adminerva-public-nav")?.setAttribute("hidden","");
+  }
   if (accountControls) {
     root.querySelector("#av-account-controls").replaceWith(accountControls);
     const roleDisplay = accountControls.querySelector(".av-nav-role");
@@ -326,7 +357,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   const makeLink = (item, mobile) => {
     const meta=item[3]||{};
-    if(!item[2]||meta.future){
+    if(!item[2]||(meta.future&&!meta.preview)){
       const disabled=document.createElement("span");
       disabled.className="av-nav-future block rounded-lg px-3 py-2.5 text-sm text-slate-500 cursor-not-allowed"+
         (mobile?" min-h-11 flex items-center":"");
@@ -343,7 +374,9 @@ document.addEventListener("DOMContentLoaded", () => {
       (item[2]===currentRoute?"bg-cyan-900/50 text-cyan-100 border-l-2 border-cyan-400":"text-slate-200 hover:bg-slate-700 hover:text-white")+
       (mobile?" min-h-11":"");
     const row=document.createElement("span");row.className="flex items-center justify-between gap-2 w-full";
-    const label=document.createElement("span");label.textContent=item[1];row.append(label);appendStatus(row,meta);link.append(row);
+    const label=document.createElement("span");label.textContent=item[1];row.append(label);
+    if(meta.preview){const badge=document.createElement("span");badge.className="av-preview-label";badge.textContent="Preview";row.append(badge);}else appendStatus(row,meta);
+    link.append(row);
     if(item[2]===currentRoute)link.setAttribute("aria-current","page");
     return link;
   };
@@ -378,6 +411,37 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   const desktop=root.querySelector("#av-desktop-nav"),mobile=root.querySelector("#av-mobile-nav");
   if(desktop)desktop.replaceChildren(...groups.map(group=>makeGroup(group,false)));
+  // Measure the actual available center width instead of guessing from the
+  // viewport. Keep mobile navigation unchanged and never clip group menus.
+  if(desktop&&groups.length>1&&typeof ResizeObserver!=="undefined"){
+    const originals=[...desktop.children];
+    const more=document.createElement("details");more.className="relative av-center-group av-overflow-menu";more.hidden=true;
+    const summary=document.createElement("summary");summary.className="list-none cursor-pointer font-bold rounded-lg text-sm px-3 py-1.5 min-h-8 text-slate-200 hover:text-cyan-300 hover:bg-slate-800";summary.textContent="More ▾";summary.setAttribute("aria-label","More workspace pages");
+    const panel=document.createElement("div");panel.className="av-overflow-panel";
+    const extras=groups.map(group=>{const entry=makeGroup(group,true);entry.open=false;entry.hidden=true;panel.append(entry);return entry;});
+    more.append(summary,panel);desktop.append(more);desktop.classList.add("av-overflow-ready");
+    let cutoff=groups.length;
+    const fit=()=>{
+      const available=desktop.clientWidth;if(!available)return;
+      for(const original of originals)original.hidden=false;
+      more.hidden=false;
+      const gap=parseFloat(window.getComputedStyle(desktop).columnGap)||4;
+      const widths=originals.map(original=>original.getBoundingClientRect().width);
+      const next=contextualGroupLimit(widths,available,more.getBoundingClientRect().width,gap);
+      for(let index=0;index<originals.length;index++){
+        const overflow=index>=next;
+        if(overflow&&originals[index].contains(document.activeElement))summary.focus();
+        originals[index].hidden=overflow;extras[index].hidden=!overflow;
+        if(overflow)originals[index].open=false;else extras[index].open=false;
+      }
+      more.hidden=next===widths.length;
+      if(more.hidden){if(more.contains(document.activeElement))originals[Math.min(cutoff,widths.length-1)]?.querySelector("summary")?.focus();more.open=false;}
+      const activeOverflow=groups.slice(next).some(isActiveGroup);
+      summary.classList.toggle("text-cyan-300",activeOverflow);summary.setAttribute("aria-label",activeOverflow?"More workspace pages, contains current page":"More workspace pages");
+      cutoff=next;
+    };
+    desktopOverflowObserver=new ResizeObserver(fit);desktopOverflowObserver.observe(desktop);fit();
+  }
   if(mobile){
     mobile.replaceChildren();mobile.hidden=!groups.length;
     if(groups.length){
@@ -387,18 +451,80 @@ document.addEventListener("DOMContentLoaded", () => {
       summary.innerHTML="<span class=\"truncate\">"+escapeHTML(currentArea)+"</span><span class=\"text-slate-400 font-semibold truncate\">"+escapeHTML(currentPage)+" ▾</span>";details.append(summary);
       const panel=document.createElement("div");
       panel.className="av-nav-mobile-panel bg-slate-900 border-t border-slate-700 px-3 py-3 max-h-[65dvh] overflow-y-auto overscroll-contain space-y-2";
-      panel.append(...groups.map(group=>makeGroup(group,true)));
+      const trail=document.createElement("div");trail.className="av-breadcrumbs av-mobile-breadcrumbs";trail.setAttribute("role","navigation");trail.setAttribute("aria-label","Current workspace location");trail.innerHTML=breadcrumbMarkup;panel.append(trail,...groups.map(group=>makeGroup(group,true)));
       details.append(panel);mobile.append(details);
     }else mobile.hidden=true;
+  }
+
+  const workspaceFilter=root.querySelector("#av-workspace-filter");
+  if(workspaceFilter){
+    const status=root.querySelector(".av-workspace-filter-status");
+    const cards=[...root.querySelectorAll("[data-workspace-card]")];
+    const sections=[...root.querySelectorAll(".av-workspace-section,.av-workspace-accordion-section")];
+    const originallyOpen=new Map(sections.filter(s=>s.tagName==="DETAILS").map(s=>[s,s.open]));
+    workspaceFilter.addEventListener("input",()=>{
+      const terms=workspaceFilter.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const matches=new Set();
+      for(const card of cards){card.hidden=!terms.every(term=>card.textContent.toLowerCase().includes(term));if(!card.hidden)matches.add(card.dataset.workspaceCard);}
+      for(const section of sections){section.hidden=![...section.querySelectorAll("[data-workspace-card]")].some(card=>!card.hidden);if(originallyOpen.has(section))section.open=terms.length?!section.hidden:originallyOpen.get(section);}
+      if(status)status.textContent=terms.length?(matches.size?`${matches.size} matching workspaces`:"No matching workspaces. Clear search to see all."):"";
+    });
   }
 
   // Native disclosures support touch and keyboard. Peer menus close each other;
   // nested mobile groups keep the parent menu open.
   disclosures = [...root.querySelectorAll("details")];
   for (const details of disclosures) details.addEventListener("toggle", () => {
-    if (!details.open) return;
-    for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) other.open = false;
+    if (!details.open || details.hidden || details.closest?.("[hidden]")) return;
+    for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) {
+      if(workspaceFilter?.value?.trim()&&details.classList?.contains("av-workspace-accordion-section")&&other.classList?.contains("av-workspace-accordion-section"))continue;
+      other.open = false;
+    }
   });
+  const setPreview=enabled=>{
+    if(!previewScope||previewScope!==previewKey())return;
+    previewMemory.set(previewScope,enabled);
+    try{if(enabled)sessionStorage.setItem(previewScope,"1");else sessionStorage.removeItem(previewScope);}catch{}
+    void renderNavigation(lastRenderRole).then(()=>{const menu=root.querySelector(".av-module-switcher");if(menu)menu.open=true;root.querySelector("#av-navigation-preview-toggle")?.focus();});
+  };
+  root.querySelector("#av-navigation-preview-toggle")?.addEventListener("click",()=>setPreview(!navigationPreview));
+  root.querySelector("[data-exit-navigation-preview]")?.addEventListener("click",()=>setPreview(false));
+  // Reserved pages use the exact same admitted navigation model. Never render
+  // arbitrary URL labels or call operational services from the mockup.
+  const previewHost=document.getElementById("fw-content");
+  if(previewHost&&root.dataset.verifiedRole&&root.dataset.verifiedAccountUid){
+    const title=document.getElementById("fw-title"),description=document.getElementById("fw-description");
+    const workspace=ia.previewWorkspace,feature=ia.previewFeature;
+    if(title)title.textContent=feature?.[1]||workspace?.label||"Preview unavailable";
+    if(description)description.textContent=feature?.[3]?.tip&&feature[3].tip!=="Future development"?feature[3].tip:workspace?.description||"This destination is not available in your current role or preview is turned off.";
+    document.title=(feature?.[1]||workspace?.label||"Navigation preview")+" · Adminerva";
+    previewHost.replaceChildren();
+    if(workspace){
+      if(feature){
+        const section=document.createElement("section");section.className="fw-panel";
+        const h=document.createElement("h2");h.textContent="Anticipated workflow";section.append(h);
+        const p=document.createElement("p");p.textContent="Illustrative controls only. No records are loaded or saved.";section.append(p);
+        const actions=document.createElement("div");actions.className="fw-actions";
+        for(const label of (feature[3].actions?.length?feature[3].actions:["Open overview","Review details"])){const button=document.createElement("button");button.type="button";button.disabled=true;button.textContent=label;actions.append(button);}
+        section.append(actions);previewHost.append(section);
+      }
+      for(const group of workspace.groups){
+        const section=document.createElement("section");section.className="fw-panel";
+        const heading=document.createElement("h2");heading.textContent=group.name;section.append(heading);
+        const grid=document.createElement("div");grid.className="fw-grid";
+        for(const item of group.items){
+          const meta=item[3]||{},available=Boolean(item[2])&&(!meta.future||meta.preview);
+          const card=document.createElement(available?"a":"div");card.className="fw-card";
+          if(available)card.href=item[2];else card.setAttribute("aria-disabled","true");
+          if(item===feature)card.setAttribute("aria-current","page");
+          const name=document.createElement("strong");name.textContent=item[1];
+          const state=document.createElement("small");state.textContent=meta.future?(meta.preview?"Planned · preview":"Planned · unavailable"):"Existing page";
+          card.append(name,state);grid.append(card);
+        }
+        section.append(grid);previewHost.append(section);
+      }
+    }else{const p=document.createElement("p");p.textContent="Use the workspace launcher to select an available workspace or enable Navigation Preview.";previewHost.append(p);}
+  }
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
@@ -423,7 +549,7 @@ document.addEventListener("DOMContentLoaded", () => {
     import("./notifications.mjs?v=20261208-native-route1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=1ac0f47bf385")
+  import("./account-context-switcher.mjs?v=e3606bb33b0d")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
@@ -476,6 +602,20 @@ document.addEventListener("DOMContentLoaded", () => {
     renderNavigation(role);
     void refreshAdvisory();
   });
+  // Carry Home context from existing dashboard/editorial links too. Never
+  // rewrite external links or attach school identifiers to public URLs.
+  const markHomeResource=event=>{
+    if(!root.dataset.verifiedRole)return;
+    const link=event.target.closest?.("a[href]");if(!link)return;
+    try{
+      const base=new URL(".",location.href),target=new URL(link.href,base);
+      const page=target.pathname.slice(base.pathname.length);
+      if(target.origin!==base.origin||!target.pathname.startsWith(base.pathname)||!["downloads.html","opportunities.html","pulse.html","patch-notes.html"].includes(page))return;
+      target.searchParams.set("workspace","home");link.href=target.href;
+    }catch{}
+  };
+  document.addEventListener("pointerdown",markHomeResource,true);
+  document.addEventListener("click",markHomeResource,true);
   document.addEventListener("click", event => {
     for (const details of disclosures) if (details.open && !details.contains(event.target)) details.open = false;
   });
@@ -572,4 +712,6 @@ document.addEventListener("DOMContentLoaded", () => {
       button.disabled=false;
     }
   });
-});
+};
+if(document.readyState==="complete"||document.readyState==="interactive")initializeNavigation();
+else document.addEventListener("DOMContentLoaded",initializeNavigation);

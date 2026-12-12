@@ -1,6 +1,6 @@
 import {auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
-import {sessionDestination} from "./session-destination-v4-pilot.mjs?v=20261121-registrar1";
+import {sessionDestination,homeResumeCandidate} from "./session-destination-v4-pilot.mjs?v=20261212-home-resume";
 const main=document.querySelector("main"),navigation=document.getElementById("adminerva-nav");
 let mounted=false;
 function mount(){
@@ -35,7 +35,7 @@ function mount(){
       status.textContent=terms.length?shown+" matching tools. Clear search to see all tools.":"";
     });
   }
-  let candidate;try{candidate=sessionStorage.getItem("Adminerva_last_workspace_"+user.uid);}catch{}
+  const candidate=navigation.dataset.platformViewSchool?"":homeResumeCandidate(user.uid,{storageSchoolId:navigation.dataset.workspaceStorageSchoolId||"",verifiedSchoolId:navigation.dataset.verifiedSchoolId||""});
   if(candidate){
     const destination=sessionDestination(candidate,{
       role:role==="superadmin"?"admin":role==="teacher"?"teacher":null,
@@ -48,7 +48,7 @@ function mount(){
       v4OnlyTeacher:navigation?.dataset.v4OnlyTeacher==="true",
       v4OnlyStudent:navigation?.dataset.v4OnlyStudent==="true"
     });
-    if(!destination.endsWith("-home.html")){
+    if(!/(?:^|\/)(?:student-home|teacher-home|guest-home)\.html$/.test(destination.split(/[?#]/)[0])){
       const resume=document.createElement("section");resume.className="av-home-resume";
       const text=document.createElement("div"),title=document.createElement("strong"),detail=document.createElement("p"),link=document.createElement("a");
       const page=destination.split(/[?#]/)[0];

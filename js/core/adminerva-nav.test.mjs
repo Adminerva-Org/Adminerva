@@ -9,11 +9,11 @@ import { roleHome } from './session-destination.mjs';
 // fixture. The browser loads it as an async ESM chunk; the fixture supplies the
 // already-resolved module so legacy synchronous DOM assertions remain meaningful.
 const navigationIA = readFileSync('js/core/navigation-ia.mjs','utf8').replace(
-  /^export function buildNavigationIA/m, 'function fixtureNavigationIA');
+  /^export function buildNavigationIA/m, 'function fixtureNavigationIA').replace(/^export function contextualGroupLimit/m,'function fixtureContextualGroupLimit').replace(/^export function /gm,'function ');
 const source = readFileSync('js/core/adminerva-nav.js', 'utf8');
 const forFixture = code => navigationIA + '\n' +
   code.replace(/await import\("\.\/navigation-ia\.mjs\?v=[^"]+"\)/,
-    '({buildNavigationIA:fixtureNavigationIA})')
+    '({buildNavigationIA:fixtureNavigationIA,contextualGroupLimit:fixtureContextualGroupLimit})')
     .replace(/\bimport\(/g,'fixtureImport(');
 class Element {
   constructor(tag = 'div') {
@@ -176,7 +176,7 @@ test('student and teacher active destinations are announced once per navigation 
 test('active mobile group expands without opening the entire navigation',()=>{
   const {mobile}=mount('assessment','assessment-studio','teacher');
   assert.equal(mobile.children[0]?.open,false);
-  const groups=mobile.children[0].children[1].children;
+  const groups=mobile.children[0].children[1].children.filter(node=>node.tagName==='details');
   assert.ok(groups.length>0);
   assert.equal(groups.filter(group=>group.open).length,1);
 });
@@ -232,7 +232,7 @@ test('student and teacher home links are stable, including support pages',()=>{
   ]){
     const {root,desktop,mobile}=mount(module,page,role);
     assert.match(root.innerHTML,new RegExp('href="'+home+'"'));
-    if(page==='home'){assert.equal(desktop.children.length,0);assert.equal(mobile.hidden,true);}
+    if(page==='home'){assert.deepEqual(groupNames(desktop),['Dashboard ▾','Discover ▾','Apps & Updates ▾']);assert.equal(mobile.hidden,false);}
   }
 });
 
@@ -263,7 +263,7 @@ test('opening a peer closes the previous disclosure and outside clicks close men
 
 test('nested mobile disclosure keeps its parent open; Escape restores summary focus', () => {
   const { root, mobile, documentEvents } = mount('grading', 'school-gradebook','teacher',false,{dataset:{schoolTeacher:'true'}});
-  const outer = mobile.children[0], group = outer.children[1].children[1];
+  const outer = mobile.children[0], group = outer.children[1].children.filter(node=>node.tagName==='details')[1];
   const keydown = event => documentEvents.keydown[0]({defaultPrevented:false,...event});
   outer.open = true; outer.dispatch('toggle');
   group.open = true; group.dispatch('toggle');

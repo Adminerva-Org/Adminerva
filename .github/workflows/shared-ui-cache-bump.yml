@@ -129,6 +129,15 @@ jobs:
               if updated!=text:
                   nav.write_text(updated,encoding="utf-8")
 
+          public_shell=Path("js/core/public-shell.mjs")
+          if public_shell.exists():
+              text=public_shell.read_text(encoding="utf-8")
+              updated=text
+              for shared in ["adminerva-nav.js","auth-guard-v4-pilot.js"]:
+                  updated=re.sub(re.escape(shared)+r'\?v=[^"\']+', f'{shared}?v={version}', updated)
+              if updated!=text:
+                  public_shell.write_text(updated,encoding="utf-8")
+
           for module_path in [
               "js/student/school-student-settings.mjs",
               "js/student/school-student-projects.mjs",
@@ -204,11 +213,11 @@ jobs:
                   changed+=1
           print(f"Updated {changed} HTML files")
           PY
-            if git diff --quiet -- '*.html' 'js/core/adminerva-nav.js' 'js/core/adminerva-loader.js' 'js/help/page-help.mjs' 'js/help/activity-preferences.mjs' 'js/student/assessments.js' 'js/student/dashboard.js' 'js/student/school-student-settings.mjs' 'js/student/school-student-projects.mjs'; then
+            if git diff --quiet -- '*.html' 'js/core/adminerva-nav.js' 'js/core/public-shell.mjs' 'js/core/adminerva-loader.js' 'js/help/page-help.mjs' 'js/help/activity-preferences.mjs' 'js/student/assessments.js' 'js/student/dashboard.js' 'js/student/school-student-settings.mjs' 'js/student/school-student-projects.mjs'; then
               echo "No shared shell references needed updating."
               exit 0
             fi
-            git add -- '*.html' 'js/core/adminerva-nav.js' 'js/core/adminerva-loader.js' 'js/help/page-help.mjs' 'js/help/activity-preferences.mjs' 'js/student/assessments.js' 'js/student/dashboard.js' 'js/student/school-student-settings.mjs' 'js/student/school-student-projects.mjs'
+            git add -- '*.html' 'js/core/adminerva-nav.js' 'js/core/public-shell.mjs' 'js/core/adminerva-loader.js' 'js/help/page-help.mjs' 'js/help/activity-preferences.mjs' 'js/student/assessments.js' 'js/student/dashboard.js' 'js/student/school-student-settings.mjs' 'js/student/school-student-projects.mjs'
             git commit -m "chore(ui): refresh shared shell and access assets [skip ci]"
             if git push origin HEAD:main; then
               exit 0

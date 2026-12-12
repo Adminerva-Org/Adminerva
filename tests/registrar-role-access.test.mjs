@@ -60,7 +60,7 @@ test("auth guard admits Registrar but blocks wider School Admin pages",()=>{
   assert.doesNotMatch(registrarBlock,/people-access|school-grading-schemes|school-class-records|school-academic-configuration/);
 });
 
-test("Registrar global navigation contains only the Registrar SIS workspace when not also a teacher/admin",()=>{
+test("Registrar global navigation contains Home and only authorized Registrar SIS operations",()=>{
   const previousLocation=globalThis.location,previousStorage=globalThis.sessionStorage;
   globalThis.location={pathname:"/school-enrollment.html",search:""};
   globalThis.sessionStorage={getItem:()=>""};
@@ -71,9 +71,9 @@ test("Registrar global navigation contains only the Registrar SIS workspace when
     });
     assert.equal(ia.registrarView,true);
     assert.equal(ia.roleLabel,"Registrar");
-    assert.equal(ia.homeRoute,"school-enrollment.html");
-    assert.deepEqual(ia.workspaces.map(item=>item.id),["registrar"]);
-    const routes=ia.workspaces[0].groups.flatMap(group=>group.items.map(item=>item[2]).filter(Boolean));
+    assert.equal(ia.homeRoute,"school-enrollment.html?workspace=home");
+    assert.deepEqual(ia.workspaces.map(item=>item.id),["home","registrar"]);
+    const routes=ia.workspaces.find(w=>w.id==="registrar").groups.flatMap(group=>group.items.map(item=>item[2]).filter(Boolean));
     assert.ok(routes.includes("school-enrollment.html"));
     assert.ok(routes.includes("school-student-records.html"));
     assert.ok(!routes.includes("people-access.html"));
