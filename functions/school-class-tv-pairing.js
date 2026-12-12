@@ -3,7 +3,7 @@
 const {createHmac, randomBytes, randomInt, timingSafeEqual} = require("node:crypto");
 const {pilotScope, sameScope, sameDisplayScope, isClassroomChannel} = require("./school-class-tv-policy.js");
 
-const {lobbyTarget}=require("./school-display-channel-types.js");
+const {informationTarget}=require("./school-display-channel-types.js");
 
 const PIN = /^[0-9]{10}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -36,7 +36,7 @@ function validEpoch(epoch) {
 }
 
 function signature(key, kind, scope, ...fields) {
-  const lobby=lobbyTarget(scope);
+  const lobby=informationTarget(scope);
   const binding=lobby?["adminerva-display-device-v1",kind,lobby.schoolId,lobby.channelId,lobby.channelType,lobby.displayMode,...fields]:
     ["adminerva-class-tv-v1",kind,scope.schoolId,scope.sectionId,scope.yearId,...fields];
   return createHmac("sha256", key).update(JSON.stringify(binding)).digest("base64url");
@@ -48,7 +48,7 @@ function matches(expected, stored) {
 }
 
 function validConfiguration(config, scope) {
-  if(lobbyTarget(scope))return sameDisplayScope(config,scope)&&config.enabled===true&&config.status==="active"&&validEpoch(config.pinEpoch);
+  if(informationTarget(scope))return sameDisplayScope(config,scope)&&config.enabled===true&&config.status==="active"&&validEpoch(config.pinEpoch);
   return isClassroomChannel(scope)&&isClassroomChannel(config)&&validScope(scope) && sameScope(config, scope) &&
     config.enabled === true && validEpoch(config.pinEpoch) &&
     typeof config.pinSalt === "string" && SALT.test(config.pinSalt) &&
@@ -92,7 +92,7 @@ function issueDevice({scope, config, secret, now}) {
   return {
     credential: {deviceId, token, expiresAtMs},
     record: {
-      ...(lobbyTarget(scope)||{schoolId:scope.schoolId,sectionId:scope.sectionId,yearId:scope.yearId}),
+      ...(informationTarget(scope)||{schoolId:scope.schoolId,sectionId:scope.sectionId,yearId:scope.yearId}),
       deviceId, pinEpoch: config.pinEpoch, state: "active", createdAtMs: now, expiresAtMs, leaseVersion: 2, renewedAtMs: now,
       verifier: signature(key, "device", scope, config.pinEpoch, deviceId, token)
     }
