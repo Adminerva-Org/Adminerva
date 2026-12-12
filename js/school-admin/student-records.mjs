@@ -425,7 +425,129 @@ get("sr-external-form").addEventListener("submit",event=>{
   const details=Object.fromEntries(["sourceSchool","schoolYear","gradeLevel","period","sourceReference"].map(key=>[key,String(data[key]||"").trim()]));details.results=edit.results.map(row=>({...row}));
   void (async()=>{setSaving(true,"Saving previous-school evidence…");try{await perform("save_external_academic_record",{personId,recordId:edit.recordId,expectedRevision:edit.revision,details,reason:String(data.reason||"").trim()});closeExternalEdit();await loadExternal({force:true});status.textContent="Source evidence saved. Verify before using it in academic preparation.";}catch(error){get("sr-external-status").textContent=error?.message||"Source record save failed.";}finally{setSaving(false);}})();
 });
-function resetAcademic(){++academicRun;academicData=null;get("sr-academic-results").replaceChildren();get("sr-academic-blockers").replaceChildren();get("sr-academic-export").disabled=true;get("sr-academic-status").textContent="";}
+function resetAcademic(){++academicRun;academicData=null;get("sr-academic-periods").replaceChildren();get("sr-academic-mappings").replaceChildren();get("sr-academic-aggregation").replaceChildren();get("sr-academic-readiness").replaceChildren();get("sr-academic-results").replaceChildren();get("sr-academic-blockers").replaceChildren();get("sr-academic-export").disabled=true;get("sr-academic-status").textContent="";}
+function renderAcademicMappings(data){
+ const host=get("sr-academic-mappings");host.replaceChildren();
+ const canEdit=picker.scope.current?.roles.includes("school_admin")&&!picker.scope.current?.platformOverride;
+ for(const mapping of data.mappings||[]){
+  const panel=document.createElement("details");panel.className="sr-card";
+  panel.append(textNode("summary",[mapping.mode.toUpperCase(),mapping.yearId,"Grade "+mapping.gradeLevel,mapping.reviewedForCurrentPacket?"Reviewed for this packet":"Mapping review required"].join(" · "),"font-bold"));
+  const form=document.createElement("form");form.className="grid gap-2 mt-2";
+  const field=(label,value,max)=>{const wrap=document.createElement("label");wrap.className="text-sm font-bold";wrap.append(document.createTextNode(label));const input=document.createElement("input");input.className="sr-input mt-1";input.value=value||"";input.maxLength=max;input.required=true;input.readOnly=!canEdit;wrap.append(input);form.append(wrap);return input;};
+  const template=field("School-reviewed template / curriculum version reference",mapping.templateReference,240);
+  form.append(textNode("p","Use the labels in the school-approved template. These mappings apply to all students in this form, year, program and grade scope; they do not change Class Record grades.","sr-muted"));
+  const periodFields=[],subjectFields=[];let unavailable=false;
+  for(const row of mapping.periodEntries){
+   form.append(textNode("p",row.label+" · "+row.state+(row.required?"":" · previously mapped"),"font-bold"));
+   if(!row.basis){unavailable=true;continue;}
+   const slot=field("Reporting period label",row.slot,80);periodFields.push({row,slot});
+  }
+  for(const row of mapping.subjectEntries){
+   form.append(textNode("p",row.label+" · "+row.state+(row.required?"":" · previously mapped"),"font-bold"));
+   if(!row.basis){unavailable=true;continue;}
+   const classification=field("Subject classification",row.classification,80),reportLabel=field("Reporting subject label",row.reportLabel,160);subjectFields.push({row,classification,reportLabel});
+  }
+  if(mapping.issues.length)for(const issue of mapping.issues)form.append(textNode("p",issue,"sr-muted"));
+  if(unavailable)form.append(textNode("p","A mapped catalog record is unavailable. Reconcile it before changing the mapping.","sr-muted"));
+  if(canEdit){
+   const confirmLabel=document.createElement("label");confirmLabel.className="text-sm font-bold flex gap-2 items-start";
+   const check=document.createElement("input");check.type="checkbox";check.required=true;confirmLabel.append(check,document.createTextNode("I reviewed the applicable template and all reporting labels for this school-wide scope."));form.append(confirmLabel);
+   const save=textNode("button","Save reviewed mapping","sr-btn");save.type="submit";save.disabled=unavailable||!periodFields.length||!subjectFields.length;form.append(save);
+   const notice=textNode("p","","sr-muted");notice.setAttribute("role","status");form.append(notice);
+   form.addEventListener("submit",event=>{
+    event.preventDefault();if(saving||unavailable||!academicData||!form.reportValidity())return;
+    if(!confirm("Save this school-wide reporting mapping for the selected year, program, grade and form?"))return;
+    const run=academicRun,personId=current?.person.personId,schoolId=picker.scope.current.schoolId;
+    const details={mode:mapping.mode,yearId:mapping.yearId,programId:mapping.programId,gradeLevel:mapping.gradeLevel,templateReference:template.value.trim(),expectedRevision:mapping.revision,confirmTemplateReviewed:check.checked,
+     periodEntries:periodFields.map(({row,slot})=>({termId:row.termId,basis:row.basis,slot:slot.value.trim()})),subjectEntries:subjectFields.map(({row,classification,reportLabel})=>({subjectId:row.subjectId,basis:row.basis,classification:classification.value.trim(),reportLabel:reportLabel.value.trim()}))};
+    void(async()=>{
+     setSaving(true,"Saving school reporting mapping…");let refresh=false;
+     try{
+      const result=await perform("save_academic_form_mapping",details);
+      if(run!==academicRun||personId!==current?.person.personId)return;
+      if(result.schoolId!==schoolId||result.mode!==details.mode||result.yearId!==details.yearId||result.programId!==details.programId||result.gradeLevel!==details.gradeLevel)throw Error("Unexpected reporting scope.");
+      refresh=true;
+     }catch(error){if(run===academicRun){notice.textContent=(error?.message||"Mapping save could not be confirmed.")+" Prepare data again before retrying.";}}
+     finally{setSaving(false);if(run===academicRun){if(refresh)get("sr-academic-form").requestSubmit();else{save.disabled=true;get("sr-academic-export").disabled=true;}}}
+    })();
+   });
+  }else form.append(textNode("p","Only an authorized School Administrator can change this school-wide mapping.","sr-muted"));
+  panel.append(form);host.append(panel);
+ }
+ if(!data.mappings?.length)host.append(textNode("p","No supported form mapping scope is available.","sr-muted"));
+}
+function renderAcademicAggregation(data){
+ const host=get("sr-academic-aggregation");host.replaceChildren();
+ const canEdit=picker.scope.current?.roles?.includes("school_admin")&&!picker.scope.current?.platformOverride;
+ for(const group of data.academicResults||[]){
+  const panel=document.createElement("section");panel.className="sr-card grid gap-2";
+  panel.append(textNode("h4","Grade "+group.gradeLevel+" · "+group.yearId+" · "+group.programId,"font-bold"),
+   textNode("p","Working previews only. Shared by SF9 and SF10; released Class Record grades remain unchanged.","sr-muted"));
+  for(const avg of group.averages)panel.append(textNode("p",avg.label+" general average: "+(avg.grade===null?"Review required":String(avg.grade))+" · "+avg.subjectCount+" included results","font-bold"));
+  const detail=document.createElement("details");detail.append(textNode("summary","Subject result previews ("+group.results.length+")","font-bold"));
+  for(const result of group.results){
+   const label=result.periodId?group.candidateTerms.find(term=>term.termId===result.periodId)?.label||result.periodId:"Annual";
+   const item=document.createElement("div");item.className="sr-row";
+   item.append(textNode("strong",result.label+" · "+label+" · "+(result.grade===null?"Review required":String(result.grade))),
+    textNode("p",(result.includeInAverage?"Included in average":"Excluded from average")+" · "+result.sources.map(source=>source.finalGrade+" (r"+source.releasedRevision+")").join(" · "),"sr-muted"));detail.append(item);
+  }
+  if(group.results.length)panel.append(detail);
+  for(const issue of group.issues)panel.append(textNode("p",issue,"sr-muted"));
+  const configuration=document.createElement("details");configuration.className="sr-card";
+  configuration.append(textNode("summary","Shared aggregation policy · "+(group.policy.revision?"revision "+group.policy.revision:"not configured"),"font-bold"));
+  const form=document.createElement("form");form.className="grid gap-2 mt-2";
+  function field(parent,name,control){
+   const wrap=document.createElement("label");wrap.className="text-sm font-bold";control.className="sr-input mt-1";wrap.append(document.createTextNode(name),control);parent.append(wrap);return control;
+  }
+  const reference=document.createElement("input");reference.maxLength=240;reference.required=true;reference.value=group.policy.reference;reference.readOnly=!canEdit;field(form,"Reviewed computation policy reference",reference);
+  function select(parent,name,choices,value){
+   const control=document.createElement("select");control.required=true;control.disabled=!canEdit;control.append(new Option("Choose after review",""));
+   for(const [key,title] of choices)control.append(new Option(title,key));control.value=value??"";return field(parent,name,control);
+  }
+  const mode=select(form,"Result and average scope",[["annual","Annual · equal mean of required periods"],["by_period","Separate result and average per period"]],group.policy.summaryMode);
+  const rounding=[["whole","Nearest whole number (half up)"],["two_decimals","Two decimal places (half up)"]];
+  const subjectRounding=select(form,"Subject result rounding",rounding,group.policy.subjectRounding),averageRounding=select(form,"General average rounding",rounding,group.policy.averageRounding);
+  form.append(textNode("p","Equal-weight released period grades and equally weighted included, rounded subject results. Other computation methods require a reviewed implementation. Missing grades are never counted as zero.","sr-muted"));
+  const fields=[];let unavailable=false;
+  for(const candidate of group.candidates){
+   const section=document.createElement("fieldset");section.className="sr-card grid gap-2";section.append(textNode("legend",candidate.label+" · "+candidate.state,"font-bold"));
+   if(!candidate.basis){unavailable=true;section.append(textNode("p","Catalog record unavailable.","sr-muted"));form.append(section);continue;}
+   const applicability=select(section,"Applicability",[["required","Required for all learners in scope"],["enrolled_only","Only if enrolled / elected"]],candidate.rule?.applicability);
+   const average=select(section,"General average",[["include","Include"],["exclude","Exclude"]],candidate.rule?candidate.rule.includeInAverage?"include":"exclude":"");
+   section.append(textNode("p","Required reporting periods","font-bold"));
+   const selected=new Set((candidate.rule?.terms||[]).map(term=>term.termId)),checks=[];
+   for(const term of group.candidateTerms){
+    const wrap=document.createElement("label"),check=document.createElement("input");wrap.className="flex gap-2 items-start text-sm";check.type="checkbox";check.checked=selected.has(term.termId);check.disabled=!canEdit||!term.basis;
+    if(!term.basis&&check.checked)unavailable=true;
+    wrap.append(check,document.createTextNode(term.label+(term.basis?"":" · unavailable")));section.append(wrap);checks.push({term,check});
+   }
+   fields.push({candidate,applicability,average,checks});form.append(section);
+  }
+  if(canEdit){
+   const confirmLabel=document.createElement("label"),check=document.createElement("input");confirmLabel.className="text-sm font-bold flex gap-2 items-start";check.type="checkbox";check.required=true;
+   confirmLabel.append(check,document.createTextNode("I reviewed these school-wide subject requirements, reporting periods and computation rules."));form.append(confirmLabel);
+   const save=textNode("button","Save reviewed aggregation policy","sr-btn");save.type="submit";save.disabled=unavailable||!fields.length||!group.candidateTerms.length;form.append(save);
+   const notice=textNode("p","","sr-muted");notice.setAttribute("role","status");form.append(notice);
+   form.addEventListener("submit",event=>{
+    event.preventDefault();if(saving||unavailable||!academicData||!form.reportValidity())return;
+    if(fields.some(field=>!field.checks.some(item=>item.check.checked&&item.term.basis))){notice.textContent="Choose at least one reporting period for every subject.";return;}
+    if(!confirm("Save this computation policy shared by SF9 and SF10 for this school-wide year, program and grade?"))return;
+    const run=academicRun,personId=current?.person.personId,schoolId=picker.scope.current.schoolId;
+    const details={yearId:group.yearId,programId:group.programId,gradeLevel:group.gradeLevel,reference:reference.value.trim(),summaryMode:mode.value,subjectRounding:subjectRounding.value,averageRounding:averageRounding.value,expectedRevision:group.policy.revision,confirmPolicyReviewed:check.checked,
+     rules:fields.map(({candidate,applicability,average,checks})=>({subjectId:candidate.subjectId,subjectBasis:candidate.basis,applicability:applicability.value,includeInAverage:average.value==="include",terms:checks.filter(item=>item.check.checked).map(({term})=>({termId:term.termId,basis:term.basis}))}))};
+    void(async()=>{
+     setSaving(true,"Saving reviewed academic computation policy…");let refresh=false,problem="";
+     try{const result=await perform("save_academic_result_policy",details);if(run!==academicRun||personId!==current?.person.personId)return;
+      if(result.schoolId!==schoolId||result.yearId!==details.yearId||result.programId!==details.programId||result.gradeLevel!==details.gradeLevel)throw Error("Unexpected academic result scope.");refresh=true;
+     }catch(error){problem=error?.message||"Policy save could not be confirmed.";}
+     finally{setSaving(false);if(run===academicRun){if(refresh)get("sr-academic-form").requestSubmit();else{resetAcademic();get("sr-academic-status").textContent=problem+" Prepare data again before retrying.";}}}
+    })();
+   });
+  }else form.append(textNode("p","Only an actual School Administrator can change the shared computation policy.","sr-muted"));
+  configuration.append(form);panel.append(configuration);host.append(panel);
+ }
+ if(!data.academicResults?.length)host.append(textNode("p","No supported academic result scope is available.","sr-muted"));
+}
 async function academicOptions(){
   if(!current)return;const mode=get("sr-academic-mode").value,select=get("sr-academic-year"),prior=select.value,personId=current.person.personId;select.replaceChildren(new Option(mode==="sf9"?"Choose academic year":"All school years",""));select.required=mode==="sf9";resetAcademic();const run=academicRun;
   get("sr-academic-status").textContent="Loading academic years…";
@@ -444,6 +566,26 @@ get("sr-academic-form").addEventListener("submit",event=>{
     if(run!==academicRun||current?.person.personId!==personId)return;
     academicData=data;get("sr-academic-status").textContent=data.rows.length+" class results · "+(data.completeWithinScope?"No evidence blockers in selected scope":"Review missing evidence")+" · Working data only";
     for(const issue of data.blockers)get("sr-academic-blockers").append(textNode("p",issue,"sr-muted"));
+    const coverage=get("sr-academic-periods"),readiness=get("sr-academic-readiness");
+    for(const group of data.periods?.groups||[]){
+      const section=document.createElement("div");section.className="sr-card grid gap-2";
+      const sample=data.rows.find(row=>row.yearId===group.yearId&&group.periods.some(period=>period.termId===row.termId));
+      section.append(textNode("strong",[sample?.yearName||group.yearId,"Grade "+(group.gradeLevel||"not recorded"),group.formFamily.replaceAll("_"," ")].join(" · ")));
+      for(const period of group.periods){
+        const line=document.createElement("div");line.className="sr-row";
+        line.append(textNode("strong",period.label),textNode("p",period.periodType+" "+period.sequence+" · "+period.releasedCount+"/"+period.classResultCount+" released · "+period.state.replaceAll("_"," "),"sr-muted"));section.append(line);
+      }
+      coverage.append(section);
+    }
+    renderAcademicMappings(data);
+    renderAcademicAggregation(data);
+    if(data.readiness){
+      readiness.append(textNode("p",data.readiness.aggregationPreviewComplete?"Derived subject and average previews are available for the selected scope.":"Academic result computation requires additional review.","sr-muted"));
+      readiness.append(textNode("p",data.readiness.mappingReviewComplete?"School-reviewed mapping covers this packet.":"School reporting mapping requires review.","sr-muted"));
+      readiness.append(textNode("strong",data.readiness.sourceAndCoverageReady?"Source and period coverage checks satisfied":"Review required before form preparation"));
+      for(const issue of data.readiness.blockers)readiness.append(textNode("p",issue,"sr-muted"));
+      readiness.append(textNode("p","Official form not ready. Remaining checks: "+data.readiness.remainingReview.join("; ")+".","sr-muted"));
+    }
     for(const row of data.rows){
       const line=document.createElement("div");line.className="sr-row";line.append(textNode("strong",row.subjectName||row.subjectId||"Unknown subject"),
         textNode("p",[row.yearName,row.termName,row.sectionName,row.state==="released"?"Grade "+row.finalGrade+" · r"+row.releasedRevision:row.state.replaceAll("_"," ")].filter(Boolean).join(" · "),"sr-muted"));
@@ -458,7 +600,7 @@ function csvCell(value){
 }
 get("sr-academic-export").addEventListener("click",()=>{
   if(!academicData||saving)return;
-  const data=academicData,rows=[["WORKING DATA ONLY — NOT AN OFFICIAL SCHOOL FORM"],["Record type",data.mode,"Student",data.studentName,"Student number",data.studentNumber],["Year","Period","Subject","Section","Final grade","Released revision","Evidence status","Offering ID","Grade record ID"],...data.rows.map(row=>[row.yearName,row.termName,row.subjectName,row.sectionName,row.finalGrade,row.releasedRevision,row.state,row.offeringId,row.gradeRecordId||""]),...data.blockers.map(issue=>["REVIEW",issue]),["PREVIOUS-SCHOOL VERIFIED SOURCE EVIDENCE"],["Source school","Source year","Grade level","Source period","Subject","Result as recorded","Source reference","Evidence revision"],...(data.externalRecords||[]).flatMap(item=>item.results.map(row=>[item.sourceSchool,item.schoolYear,item.gradeLevel,item.period,row.subject,row.result,item.sourceReference,item.revision]))];
+  const data=academicData,rows=[["WORKING DATA ONLY — NOT AN OFFICIAL SCHOOL FORM"],["Record type",data.mode,"Student",data.studentName,"Student number",data.studentNumber],["Year","Period","Subject","Section","Final grade","Released revision","Evidence status","Offering ID","Grade record ID"],...data.rows.map(row=>[row.yearName,row.termName,row.subjectName,row.sectionName,row.finalGrade,row.releasedRevision,row.state,row.offeringId,row.gradeRecordId||""]),...data.blockers.map(issue=>["REVIEW",issue]),["PERIOD COVERAGE — NOT AN OFFICIAL FORM MAPPING"],["Year ID","Program ID","Grade level","Form family","Period","Type","Sequence","Registrations","Released results","Class results","Status"],...(data.periods?.groups||[]).flatMap(group=>group.periods.map(period=>[group.yearId,group.programId,group.gradeLevel,group.formFamily,period.label,period.periodType,period.sequence,period.registrationCount,period.releasedCount,period.classResultCount,period.state])),...((data.mappings||[]).flatMap(mapping=>[["SCHOOL-REVIEWED MAPPING — NOT STATUTORY APPROVAL",mapping.mode,mapping.yearId,mapping.programId,mapping.gradeLevel,mapping.templateReference,mapping.revision],...mapping.periodEntries.map(row=>["Period",row.termId,row.label,row.slot,row.state]),...mapping.subjectEntries.map(row=>["Subject",row.subjectId,row.label,row.classification,row.reportLabel,row.state])])),...((data.academicResults||[]).flatMap(group=>[["DERIVED RESULT PREVIEW — NOT OFFICIAL",group.yearId,group.programId,group.gradeLevel,group.policy.reference,group.policy.revision,group.policy.summaryMode,group.policy.subjectRounding,group.policy.averageRounding],...group.results.map(row=>["Subject",row.subjectId,row.label,row.periodId||"Annual",row.grade,row.state,row.includeInAverage]),...group.results.flatMap(row=>row.sources.map(source=>["Source",row.subjectId,source.termId,source.offeringId,source.gradeRecordId,source.releasedRevision,source.sourceDigest,source.finalGrade])),...group.averages.map(row=>["General average",row.periodId||"Annual",row.label,row.grade,row.subjectCount,row.state]),...group.issues.map(issue=>["AGGREGATION REVIEW",issue])])),...(data.readiness?.blockers||[]).map(issue=>["FORM READINESS REVIEW",issue]),...(data.readiness?.remainingReview||[]).map(issue=>["NOT YET VERIFIED",issue]),["PREVIOUS-SCHOOL VERIFIED SOURCE EVIDENCE"],["Source school","Source year","Grade level","Source period","Subject","Result as recorded","Source reference","Evidence revision"],...(data.externalRecords||[]).flatMap(item=>item.results.map(row=>[item.sourceSchool,item.schoolYear,item.gradeLevel,item.period,row.subject,row.result,item.sourceReference,item.revision]))];
   const url=URL.createObjectURL(new Blob([rows.map(row=>row.map(csvCell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"})),link=document.createElement("a");
   link.href=url;link.download="academic-record-working-data.csv";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
