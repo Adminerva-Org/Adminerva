@@ -4,10 +4,11 @@ function element(tag,text,classes=""){
  const node=document.createElement(tag);node.textContent=text;node.className=classes;return node;
 }
 export function createDisplayChannelManager({host,launch,dialog,status,list,form,name,location,type,mode,save,cancel,reload,close,call}){
- let school=null,turn=0,busy=false,types=[],rows=[],editing=null,ready=false,activationAvailable=false;
+ let school=null,turn=0,busy=false,types=[],rows=[],editing=null,ready=false,activationAvailable=false,departmentActivationAvailable=false;
  const buttonClass="av-btn min-h-[44px] whitespace-normal";
  function message(text){status.textContent=text;}
- const eligible=row=>row.channelType==="lobby"&&row.displayMode==="information_tv";
+ const eligible=row=>["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"].includes(row.channelType)&&row.displayMode==="information_tv";
+ const canActivate=row=>row.channelType==="lobby"?activationAvailable:departmentActivationAvailable;
  function clearCodes(){for(const output of list.querySelectorAll("[data-display-code]")){output.textContent="";output.hidden=true;}for(const button of list.querySelectorAll("[data-copy-code]"))button.hidden=true;}
  function state(value){
   busy=value;
@@ -33,7 +34,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  }
  function current(s,g){return school===s&&turn===g&&dialog.open;}
  function clear(){
-  ++turn;school=null;ready=false;activationAvailable=false;clearCodes();types=[];rows=[];editing=null;
+  ++turn;school=null;ready=false;activationAvailable=false;departmentActivationAvailable=false;clearCodes();types=[];rows=[];editing=null;
   if(dialog.open)dialog.close();
   list.replaceChildren();resetEditor();state(false);message("");host.hidden=true;
  }
@@ -74,11 +75,11 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      control("Display appearance",()=>{if(busy||!ready)return;panel.hidden=!panel.hidden;if(!panel.hidden)welcome.focus();});
      card.append(panel);
    }
-   if(eligible(row)&&activationAvailable&&["draft","disabled"].includes(row.status)){
-     control("Activate lobby TV",()=>{if(!busy&&ready&&window.confirm("Activate this public information display and generate its access code?"))void change("activate_display_channel",data);});
+   if(eligible(row)&&canActivate(row)&&["draft","disabled"].includes(row.status)){
+     control(row.channelType==="lobby"?"Activate lobby TV":"Activate information TV",()=>{if(!busy&&ready&&window.confirm("Activate this public information display and generate its access code?"))void change("activate_display_channel",data);});
    }
    if(eligible(row)&&row.status==="active"){
-     if(activationAvailable){
+     if(canActivate(row)){
        const output=element("output","","block font-mono text-lg break-all");output.dataset.displayCode="";output.hidden=true;
        const reveal=control("Show / hide access code",()=>{if(!busy&&ready){if(!output.hidden){clearCodes();return;}void showCode(row,output,copy);}});
        const copy=control("Copy access code",async()=>{if(busy||output.hidden)return;try{await navigator.clipboard.writeText(output.textContent.replaceAll("-",""));message("Access code copied.");}catch{message("Copy the visible code manually.");}});
@@ -89,7 +90,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      const devices=element("div","","space-y-2 border-t pt-2");devices.hidden=true;devices.dataset.devicePanel="";
      control("Authorized devices",()=>{if(busy||!ready)return;if(!devices.hidden){devices.replaceChildren();devices.hidden=true;return;}void showDevices(row,devices);});
      card.append(devices);
-     control("Disable lobby TV",()=>{if(!busy&&ready&&window.confirm("Disable this lobby display and permanently retire its access code?"))void change("disable_display_channel",data);});
+     control(row.channelType==="lobby"?"Disable lobby TV":"Disable information TV",()=>{if(!busy&&ready&&window.confirm("Disable this information display and permanently retire its access code?"))void change("disable_display_channel",data);});
    }
    card.append(actions);list.append(card);
   }
@@ -124,7 +125,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
   finally{if(current(s,g))state(false);}
  }
  async function showCode(row,output,copy){
-  if(!school||!ready||busy||!activationAvailable)return;
+  if(!school||!ready||busy||!canActivate(row))return;
   const s=school,g=turn;clearCodes();state(true);message("Retrieving access code…");
   try{
    const result=await call(s,"reveal_display_channel_code",{channelId:row.channelId,expectedRevision:row.revision});
@@ -141,11 +142,11 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    const result=await call(s,"display_channel_catalog");
    if(!current(s,g))return;
    if(result?.schoolId!==s||typeof result.activationAvailable!=="boolean"||!Array.isArray(result.types)||!Array.isArray(result.channels))throw Error("Invalid directory");
-   activationAvailable=result.activationAvailable;
+   activationAvailable=result.activationAvailable;departmentActivationAvailable=result.departmentActivationAvailable===true;
    types=result.types.filter(row=>row?.channelType!=="classroom"&&Array.isArray(row.modes));
    rows=result.channels.filter(row=>row&&types.some(t=>t.channelType===row.channelType)&&((row.enabled===false&&row.status==="draft")||(eligible(row)&&((row.enabled===true&&row.status==="active")||(row.enabled===false&&row.status==="disabled")))));
    if(rows.length!==result.channels.length)throw Error("Unexpected channel state");
-   ready=true;render();resetEditor();message(activationAvailable?"Manage lobby information TVs. Other departmental channels remain drafts.":"Plan department TVs and kiosks here. Activation is not yet available.");
+   ready=true;render();resetEditor();message(departmentActivationAvailable?"Manage public-only school and departmental information TVs. Operational displays and kiosks remain drafts.":activationAvailable?"Manage lobby information TVs. Other departmental channels remain drafts.":"Plan department TVs and kiosks here. Activation is not yet available.");
   }catch{if(current(s,g)){rows=[];list.replaceChildren();message("Channel directory unavailable. Refresh to retry.");}}
   finally{if(current(s,g))state(false);}
  }
@@ -171,7 +172,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  cancel.onclick=()=>resetEditor();
  type.onchange=()=>updateModes();
  dialog.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
- dialog.addEventListener("close",()=>{if(dialog.open)return;++turn;ready=false;activationAvailable=false;clearCodes();types=[];rows=[];list.replaceChildren();resetEditor();state(false);message("");});
+ dialog.addEventListener("close",()=>{if(dialog.open)return;++turn;ready=false;activationAvailable=false;departmentActivationAvailable=false;clearCodes();types=[];rows=[];list.replaceChildren();resetEditor();state(false);message("");});
  form.onsubmit=event=>{
   event.preventDefault();
   if(!ready||busy)return;
