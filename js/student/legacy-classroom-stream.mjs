@@ -1,6 +1,6 @@
 import {db,auth} from "../core/firebase-core.js?v=1.3.0";
 import {collection,getDocs,query,where} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
-import {ensureStudentAccessProjection} from "./student-access.mjs?v=1.3.6";
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261212-student-scope2";
 import {loadPublishedGrades} from "./published-grades.mjs?v=1.3.0";
 
 const asDate=value=>{
@@ -52,11 +52,15 @@ export async function loadLegacyProgrammingClassroom(){
   const user=auth.currentUser;
   if(!user?.email)return {classes:[],tasks:[],statuses:new Map(),grades:new Map(),legacy:true};
   const targetEmail=(localStorage.getItem("Adminerva_Impersonate")||user.email).toLowerCase();
-  const profilesSnap=await getDocs(query(collection(db,"students"),where("email","==",targetEmail)));
-  const profiles=profilesSnap.docs.map(doc=>({id:doc.id,...doc.data()})).filter(item=>item.section);
+  const projection=await ensureStudentAccessProjection();
+  if(auth.currentUser?.uid!==user.uid)throw Error("Student account changed.");
+  let profiles=Array.isArray(projection?.profiles)?projection.profiles:[];
+  if(targetEmail!==user.email.toLowerCase()||(!profiles.length&&projection?.legacyRules===true)){
+    const profilesSnap=await getDocs(query(collection(db,"students"),where("email","==",targetEmail)));
+    profiles=profilesSnap.docs.map(doc=>({id:doc.id,...doc.data()}));
+  }
+  profiles=profiles.filter(item=>item.section);
   if(!profiles.length)return {classes:[],tasks:[],statuses:new Map(),grades:new Map(),legacy:true};
-
-  await ensureStudentAccessProjection().catch(()=>{});
   const taskMap=new Map(),statuses=new Map(),grades=new Map();
   for(const profile of profiles){
     const [sectionSnap,targetSnap,submissionSnap,evidenceSnap,studioSnap,gradeSnap]=await Promise.all([

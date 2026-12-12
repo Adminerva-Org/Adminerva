@@ -23,8 +23,10 @@ async function persistedProjection(uid){
 }
 async function completeProjection(uid,value){
   const projection=value&&typeof value==="object"?{...value}:{};
+  // An authoritative empty projection means no access; never resurrect stale rows.
+  const explicitProfiles=Array.isArray(projection.profiles);
   projection.profiles=validProfiles(projection.profiles);
-  if(projection.profiles.length)return projection;
+  if(explicitProfiles)return projection;
   try{
     const stored=await persistedProjection(uid);
     if(stored?.profiles?.length)return {...stored,...projection,profiles:stored.profiles};

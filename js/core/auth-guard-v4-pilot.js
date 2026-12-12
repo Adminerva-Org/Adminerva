@@ -1,5 +1,5 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
-import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
+import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261212-student-scope2";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
 import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261212-home-resume";
 /** Verified account admission, workspace visibility and sign-out routing. */

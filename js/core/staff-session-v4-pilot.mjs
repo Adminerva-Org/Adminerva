@@ -21,6 +21,7 @@ async function resolveTenantMemberships(user){
         platformAdmin:response.data?.platformAdmin===true,
         available:true,
         legacyCompatibilityAllowed:response.data?.legacyCompatibilityAllowed!==false,
+        legacyStudentCompatibilityAllowed:response.data?.legacyStudentCompatibilityAllowed!==false,
         v4Cutover:schools.length>0&&schools.every(s=>s.compatibilityMode==="v4_only")
       };
     }).catch(error=>{
@@ -43,7 +44,7 @@ export function resolveAccountAccess(user) {
       let legacyRole=null,legacyTeachers=[],activeStudents=[];
       if(legacyAllowed){
         const [role,teachers,students]=await Promise.all([
-          resolveStaffRole(user),profiles("teachers"),profiles("students")
+          resolveStaffRole(user),profiles("teachers"),tenant.legacyStudentCompatibilityAllowed===false?Promise.resolve({docs:[]}):profiles("students")
         ]);
         legacyRole=role;
         legacyTeachers=teachers.docs;

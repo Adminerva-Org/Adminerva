@@ -42,10 +42,11 @@ export function createVerifiedSchoolScope({loadSchools,beforeChange=async()=>{},
         roles:Array.isArray(selected.roles)?selected.roles:[],
         compatibilityMode:selected.compatibilityMode==="v4_only"?"v4_only":"legacy_allowed",
         enrollmentMode:selected.enrollmentMode==="canonical"?"canonical":"compatibility",
+        legacyStudentCompatibilityAllowed:payload?.legacyStudentCompatibilityAllowed!==false,
         platformOverride:selected.platformOverride===true
       }:null;
       options=nextOptions;
-      const resolved={...state,options:[...options],context:active,generation};
+      const resolved={...state,options:[...options],context:active,generation,legacyCompatibilityAllowed:payload?.legacyCompatibilityAllowed===true,legacyStudentCompatibilityAllowed:payload?.legacyStudentCompatibilityAllowed!==false};
       onChange(resolved);
       return resolved;
     }catch(error) {

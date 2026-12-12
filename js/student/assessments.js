@@ -3,7 +3,7 @@ import {loadPublishedGrades} from "./published-grades.mjs?v=1.3.0";
 import { app, db, auth } from "../core/firebase-core.js?v=1.3.0";
 import { cleanGradeFeedback } from "../core/feedback-format.mjs?v=1.3.0";
 import {asDate,assessmentStatus,assessmentTargetDetails} from "./assessment-state.mjs?v=1.3.0";
-import {ensureStudentAccessProjection} from "./student-access.mjs?v=e3606bb33b0d";
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261212-student-scope2";
 import {
   collection,
   getDocs,
@@ -35,7 +35,26 @@ const legacySubjectEnabled=!selectedSubjectId||/computer\s*programming|programmi
 const subjectLabel=assignmentField("assignmentSubjectLabel");
 if(subjectLabel)subjectLabel.textContent=selectedSubjectName;
 const legacySection=assignmentField("legacyAssignmentsSection");
-if(legacySection)legacySection.hidden=!legacySubjectEnabled;
+if(legacySection)legacySection.hidden=true;
+let legacyAssignmentUid="";
+function legacyAssignmentAllowed(user=auth.currentUser){return legacySubjectEnabled&&Boolean(user?.uid)&&user.uid===legacyAssignmentUid;}
+function clearLegacyAssignmentScope(){
+  ++profileGeneration;++assessmentGeneration;++personalizedAssignmentGeneration;
+  allAssessments=[];userProfiles=[];currentSection="";myGrades={};mySubmitted={};myEvidence={};myStudioSubmissions={};
+  studioSubmissionsReadable=false;submissionLookupSucceeded=false;compatibilityIdentitySource="";assignmentOwnerUid="";
+  window.__adminervaViewedAssessmentId="";window.adminervaStudioAssessmentVariant=null;window.__adminervaLegacyDeepLinkOpened=false;
+  assignmentField("assignmentsFeed").replaceChildren();
+  const selector=assignmentField("sectionSelectorAssessments");selector.replaceChildren();selector.classList.add("hidden");
+  assignmentField("assessmentModal").classList.add("hidden");
+  if(legacySection)legacySection.hidden=true;
+}
+function setLegacyAssignmentScope(allowed){
+  const uid=allowed&&legacySubjectEnabled?auth.currentUser?.uid||"":"";
+  if(uid&&legacyAssignmentUid===uid)return;
+  legacyAssignmentUid=uid;clearLegacyAssignmentScope();
+  if(uid){if(legacySection)legacySection.hidden=false;void loadStudentAssignments();}
+}
+export {setLegacyAssignmentScope};
 async function loadPersonalizedAssignment(assessment){
   const panel=assignmentField("personalizedAssignmentPanel"),
     meta=assignmentField("personalizedAssignmentMeta"),
@@ -103,6 +122,7 @@ function escapeHTML(str) {
 }
 
 async function loadStudentAssignments(user=auth.currentUser){
+  if(!legacyAssignmentAllowed(user))return;
   const version=++profileGeneration,previousSection=assignmentOwnerUid===user?.uid?currentSection:"";
   assessmentGeneration++;allAssessments=[];userProfiles=[];currentSection="";myGrades={};mySubmitted={};myEvidence={};myStudioSubmissions={};studioSubmissionsReadable=false;submissionLookupSucceeded=false;
   assignmentOwnerUid=user?.uid||"";setAssignmentControls(true);assignmentField("assessmentModal").classList.add("hidden");
@@ -125,16 +145,15 @@ async function loadStudentAssignments(user=auth.currentUser){
     // The server projection resolves canonical person -> legacyStudentIds first;
     // direct email lookup remains only for legacy-only/impersonated sessions.
     const ownEmail=String(user.email||"").toLowerCase().trim();
-    let projectedProfiles=[];
+    let projectedProfiles=[],allowEmailFallback=targetEmail.toLowerCase()!==ownEmail;
     if(targetEmail.toLowerCase()===ownEmail){
-      try{
+      {
         const projection=await ensureStudentAccessProjection();
+        allowEmailFallback=projection?.legacyRules===true;
         compatibilityIdentitySource=String(projection?.identitySource||"");
         projectedProfiles=Array.isArray(projection?.profiles)?projection.profiles.filter(profile=>
           profile&&typeof profile.id==="string"&&typeof profile.section==="string"&&profile.section.trim()
         ):[];
-      }catch(error){
-        console.warn("Canonical compatibility projection unavailable; trying legacy email lookup.",error?.code||error?.message||"unknown");
       }
     }
     if(version!==profileGeneration||auth.currentUser?.uid!==user.uid)return;
@@ -147,7 +166,7 @@ async function loadStudentAssignments(user=auth.currentUser){
         githubUsername:String(profile.githubUsername||""),
         accountUid:String(profile.accountUid||user.uid)
       }));
-    }else{
+    }else if(allowEmailFallback){
       const q = query(
         collection(db, "students"),
         where("email", "==", targetEmail.toLowerCase()),
@@ -185,15 +204,12 @@ async function loadStudentAssignments(user=auth.currentUser){
   } finally { end();if(version===profileGeneration)setAssignmentControls(false); }
 }
 onAuthStateChanged(auth,user=>{
-  if(legacySubjectEnabled)void loadStudentAssignments(user);
-  else{
-    const notice=assignmentField("assignmentsNotice");
-    if(notice)notice.classList.add("hidden");
-  }
+  if(!legacyAssignmentAllowed(user))setLegacyAssignmentScope(false);
 });
 assignmentField("assignmentsRetry").addEventListener("click",()=>void loadStudentAssignments());
 
 async function fetchAssessments() {
+  if(!legacyAssignmentAllowed())return;
   const sequence=++assessmentGeneration,uid=auth.currentUser?.uid,section=currentSection;
   const isCurrent=()=>sequence===assessmentGeneration&&uid===auth.currentUser?.uid&&section===currentSection;
   if (!section){assignmentsNotice("Your student record has no section yet. Ask your teacher to assign a class in User Directory, then retry.","info",true);assignmentsFeedState("No section assigned","Your assignments will appear after your teacher links your class.");return;}
@@ -535,6 +551,7 @@ window.__adminervaSubmissionContext = () => ({
   section: currentSection
 });
 window.viewAssessmentDetails = function (id) {
+  if(!legacyAssignmentAllowed())return;
   assessmentModalOpener=document.activeElement;
   window.__adminervaViewedAssessmentId = id;
   const ass = allAssessments.find((a) => a.id === id);

@@ -164,8 +164,8 @@
             <div class="pa-card"><span class="pa-muted">Academic relationships</span><strong id="pa-person-detail-relationships">—</strong></div>
           </div>
           <section id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
-            <h3 style="font-weight:750">Section placement &amp; class roster</h3>
-            <p class="pa-muted">Assign this existing student to an active section and academic period. The section's active subject rosters update together; the account and earlier work are preserved.</p>
+            <h3 id="pa-detail-placement-heading" style="font-weight:750">Section placement &amp; class roster</h3>
+            <p id="pa-detail-placement-description" class="pa-muted">Assign this existing student to an active section and academic period. The section's active subject rosters update together; the account and earlier work are preserved.</p>
             <section id="pa-detail-current-placement" style="margin-top:.75rem;padding:.8rem;border:1px solid #cbd5e1;border-radius:12px" hidden>
               <strong>Current placement</strong>
               <p id="pa-detail-current-placement-summary" class="pa-muted" style="margin-top:.35rem"></p>
@@ -183,8 +183,8 @@
               <label id="pa-detail-placement-reason-wrap" hidden>Reason for section move<input name="moveReason" class="pa-field" minlength="12" maxlength="140" placeholder="Explain the placement change"></label>
               <p id="pa-detail-placement-preview" class="pa-muted">Select the section and academic period to preview subjects.</p>
               <button type="submit" class="pa-action">Assign section &amp; update rosters</button>
-              <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
             </form>
+            <p id="pa-detail-placement-status" class="pa-muted" role="status"></p>
           </section>
           <div id="pa-person-detail-actions" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:1rem">
             <button type="button" class="pa-action" data-pa-open-tab="access">Roles &amp; access</button>
@@ -496,7 +496,7 @@
 <script defer src="js/core/adminerva-nav.js?v=e3606bb33b0d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=e3606bb33b0d"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=e3606bb33b0d"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261212-test-placement2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
 </body>
 </html>

@@ -501,7 +501,7 @@ function createPeopleDirectoryService({db}) {
       return {
         items:docs.map(person=>({
           personId:person.id,displayName:person.data().displayName,
-          kind:person.data().kind,status:person.data().status,
+          kind:person.data().kind,status:person.data().status,testAccount:person.data().testAccount===true,
           accountLinked:Boolean(person.data().authUid),
           activationReady:Boolean(person.data().activationEmailHash),schoolId:ctx.schoolId,
           revision:Number(person.data().revision)||1
@@ -650,7 +650,7 @@ function createPeopleDirectoryService({db}) {
         }));
       return {
         schoolId:ctx.schoolId,person:{
-          personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,
+          personId,accountReadiness,displayName:data.displayName,kind:data.kind,status:data.status,testAccount:data.testAccount===true,
           studentNumber:data.studentNumber||"",birthDate:data.birthDate||"",
           primaryGuardianName:data.primaryGuardianName||"",
           primaryGuardianEmail:data.primaryGuardianEmail||"",
@@ -674,7 +674,7 @@ function createPeopleDirectoryService({db}) {
         relationships:relationships.docs.filter(doc=>doc.data().schoolId===ctx.schoolId).map(doc=>
           data.kind==="student"?{
             kind:"enrollment",id:doc.id,offeringId:doc.data().offeringId,
-            status:doc.data().status,revision:doc.data().revision||1
+            status:doc.data().status,revision:doc.data().revision||1,testEnrollment:doc.data().testEnrollment===true
           }:{
             kind:"teaching_assignment",id:doc.id,offeringId:doc.data().offeringId,
             status:doc.data().status,revision:doc.data().revision||1
@@ -712,7 +712,7 @@ function createPeopleDirectoryService({db}) {
       return {items:matches.slice(0,50).map(person=>({
         personId:person.id,displayName:person.data().displayName,
         studentNumber:person.data().studentNumber||"",
-        kind:person.data().kind,status:person.data().status,
+        kind:person.data().kind,status:person.data().status,testAccount:person.data().testAccount===true,
         accountLinked:Boolean(person.data().authUid),
         activationReady:Boolean(person.data().activationEmailHash),schoolId:ctx.schoolId,
         revision:Number(person.data().revision)||1
@@ -788,6 +788,7 @@ function createPeopleDirectoryService({db}) {
         if(prior?.personId&&prior.personId!==personRef.id)
           throw new TenantAccessError("failed-precondition","The target school membership is linked to another person record.");
 
+        if(person.exists&&person.data().testAccount!==true)tx.update(personRef,{testAccount:true,revision:(Number(person.data().revision)||1)+1,updatedByUid:ctx.uid,updatedAt:now});
         const revision=(Number(prior?.revision)||0)+1;
         tx.set(memberRef,{
           schoolId:ctx.schoolId,personId:personRef.id,status:"active",roles:["student"],
@@ -904,7 +905,7 @@ function createPeopleDirectoryService({db}) {
         tx.update(targetRef,{status:"suspended",revision,updatedAt:now,updatedByUid:ctx.uid});
         tx.set(indexRef,{schoolId:ctx.schoolId,status:"suspended",
           roles:Array.isArray(current.data().roles)?current.data().roles:[],
-          revision,updatedAt:now});
+          ...(current.data().testStudentAccess===true?{testStudentAccess:true}:{}),revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           action:"school_membership_suspended",reason,createdAt:now});
       });
@@ -936,13 +937,18 @@ function createPeopleDirectoryService({db}) {
              person.data().authUid!==targetUid)
             throw new TenantAccessError("failed-precondition","The linked person record must be active and bound to this account before access is restored.");
         }
+        if(current.data().testStudentAccess===true){
+          const designation=await tx.get(db.doc("platform_test_accounts/"+targetUid));
+          if(!designation.exists||designation.data().kind!=="student"||designation.data().status!=="active")
+            throw new TenantAccessError("failed-precondition","Restore the controlled test designation through System Admin before restoring school access.");
+        }
         const roles=Array.isArray(current.data().roles)?current.data().roles:[];
         if(!roles.some(role=>["student","teacher","registrar"].includes(role)))
           throw new TenantAccessError("failed-precondition","This membership has no recoverable school role.");
         const now=FieldValue.serverTimestamp(),revision=currentRevision+1;
         tx.update(targetRef,{status:"active",revision,restoredAt:now,
           restoredByUid:ctx.uid,restoreReason:reason,updatedAt:now,updatedByUid:ctx.uid});
-        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,revision,updatedAt:now});
+        tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,...(current.data().testStudentAccess===true?{testStudentAccess:true}:{}),revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           action:"school_membership_restored",reason,createdAt:now});
       });

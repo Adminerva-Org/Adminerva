@@ -6,6 +6,7 @@
  * access is restored by this adapter.
  */
 const {legacyStudentRecordsForAccount,SCHOOL_ID}=require("./legacy-student-identity.js");
+const {isSchoolTestStudent}=require("./student-test-scope.js");
 const HISTORICAL_SOURCE="legacy_historical";
 const {TenantAccessError}=require("./tenant-access.js");
 const {originalActivityGrade}=require("./school-legacy-recovery-sources.js");
@@ -141,16 +142,17 @@ async function readOfficialClassRoster({db,schoolId,offeringId,maxClassSize=100}
         throw new TenantAccessError("resource-exhausted","This class has more than "+maxClassSize+" enrollment records. Pagination is required before Class Record can load it.");
       const active=enrollments.docs.filter(doc=>doc.data().schoolId===schoolId&&doc.data().status==="active");
       const people=await Promise.all(active.map(row=>db.doc(prefix+"people/"+row.data().personId).get()));
-      const internal=active.map((row,index)=>{
+      const reviewed=await Promise.all(active.map(async(row,index)=>{
         const person=people[index],data=person.exists&&person.data().schoolId===schoolId?person.data():null;
+        if(data&&await isSchoolTestStudent({db,person:data}))return null;
         return {
           enrollmentId:row.id,personId:row.data().personId,
           name:data?String(data.displayName||"Student"):"Unlinked student record",
           authUid:data&&typeof data.authUid==="string"?data.authUid:"",
           legacyStudentIds:data&&data.kind==="student"&&data.status==="active"&&Array.isArray(data.legacyStudentIds)?data.legacyStudentIds:[]
         };
-      }).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
-      return internal;
+      }));
+      return reviewed.filter(Boolean).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
     }
 
 async function resolveHistoricalRoster({db,schoolId,roster,resolveUsers}){

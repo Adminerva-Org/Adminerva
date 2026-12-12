@@ -8,6 +8,7 @@
  */
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
+const {isSchoolTestStudent}=require("./student-test-scope.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const millis=value=>value?.toMillis?.()||null;
@@ -109,15 +110,17 @@ function createSchoolTeacherAnalyticsService({db}){
      doc.data().status==="active");
    const personIds=[...new Set(activeEnrollments.map(doc=>doc.data().personId).filter(Boolean))];
    const people=await Promise.all(personIds.map(personId=>db.doc(prefix+"people/"+personId).get()));
-   const personMap=new Map();
-   people.forEach((doc,index)=>{
+   const personMap=new Map();let excludedTestStudents=0;
+   for(const [index,doc] of people.entries()){
     if(doc.exists&&doc.data().schoolId===ctx.schoolId&&doc.data().kind==="student"&&
-       doc.data().status==="active")
+       doc.data().status==="active"){
+     if(await isSchoolTestStudent({db,person:doc.data()})){excludedTestStudents++;continue;}
      personMap.set(personIds[index],{
       personId:personIds[index],uid:typeof doc.data().authUid==="string"?doc.data().authUid:null,
       displayName:String(doc.data().displayName||"Student").slice(0,140)
      });
-   });
+    }
+   }
 
    // Teachers see analytics only for their own deployed tasks. School admins may
    // aggregate all deployed tasks but see published grades only.
@@ -254,7 +257,7 @@ function createSchoolTeacherAnalyticsService({db}){
     schoolId:ctx.schoolId,offeringId,offering:offeringLabels,
     scope:includeDrafts&&isTeacher?"published_and_my_drafts":"published",
     summary:{
-     students:students.length,studentsWithAccounts:rosterUids.size,assessments:tasks.length,
+     students:students.length,studentsWithAccounts:rosterUids.size,excludedTestStudents,assessments:tasks.length,
      publishedGrades:published.length,
      visibleGrades:visible.length,
      averagePercentage:visible.length?
@@ -263,7 +266,7 @@ function createSchoolTeacherAnalyticsService({db}){
      classwork:classworkSummary
     },
     assessments,students,preparation,
-    note:"Not submitted counts only active enrolled students with linked accounts. Revision requests are tracked separately. Missing grades are excluded from averages and are not treated as zero. Repository commit counts are not used as mastery or effort metrics."
+    note:"Controlled test students are excluded from this report. Not submitted counts only active enrolled students with linked accounts. Revision requests are tracked separately. Missing grades are excluded from averages and are not treated as zero. Repository commit counts are not used as mastery or effort metrics."
    };
   }
   deny("invalid-argument","Unknown school teacher analytics operation.");

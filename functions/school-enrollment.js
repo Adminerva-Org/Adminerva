@@ -13,6 +13,7 @@ const {ACTIONS:ADMISSION_DOCUMENT_ACTIONS,admissionDocumentAction}=require("./sc
 const {rosterEmailHash,normalizedRosterEmail}=require("./school-roster-identity.js");
 const {guardianContactIdForEmail,guardianRelationshipId}=require("./school-guardian-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
+const {isSchoolTestStudent}=require("./student-test-scope.js");
 const {legalNameReviewCurrent}=require("./school-student-records.js");
 
 const EMAIL_TYPES=new Set(["personal","institutional"]);
@@ -2439,6 +2440,8 @@ function createSchoolEnrollmentService({db}){
           const row=person.data();
           if(row.schoolId!==ctx.schoolId||row.kind!=="student"||row.status!=="active")
             deny("failed-precondition","The matching person record cannot be used for student enrollment.");
+          if(await isSchoolTestStudent({db,person:row,read:ref=>tx.get(ref)}))
+            deny("failed-precondition","Official registration is not available for controlled test students until non-reportable test placement is supported.");
           if((explicitPersonId||currentApplication?.data().personId)&&((row.birthDate&&row.birthDate!==birthDate)||(row.studentNumber&&studentNumber!==row.studentNumber)))
             deny("failed-precondition","The linked student birth date or student number changed. Review Student Records.");
           if(String(row.displayName||"").trim()!==displayName||(row.birthDate&&row.birthDate!==birthDate))
