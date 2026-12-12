@@ -9,6 +9,7 @@ on:
       - ".github/workflows/native-mobile-engineering-host.yml"
       - "scripts/generate-native-icons.py"
       - "scripts/verify-android-pilot-apk.sh"
+      - "tests/native-android-apk-verifier.test.mjs"
       - "assets/adminerva-brand-badge-192.png"
 permissions:
   contents: read
@@ -88,8 +89,10 @@ jobs:
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
           version="$(node -p "require('../package.json').version")"
           bash "$GITHUB_WORKSPACE/scripts/verify-android-pilot-apk.sh" "$aapt" app/build/outputs/apk/release/app-release-unsigned.apk "$version" false
-      - name: Check direct signing setup shell syntax
-        run: bash -n apps/mobile/pilot/setup-android-direct-signing.sh
+      - name: Check direct signing setup shell syntax and APK verifier fixtures
+        run: |
+          bash -n apps/mobile/pilot/setup-android-direct-signing.sh
+          node --test tests/native-android-apk-verifier.test.mjs
   ios-host:
     runs-on: macos-latest
     timeout-minutes: 40
