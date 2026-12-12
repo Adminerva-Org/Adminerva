@@ -127,3 +127,30 @@ test("school-reviewed form mappings are exact-scope and stale after catalog chan
  assert.throws(()=>normalizeEntries([...policy.periodEntries,{...policy.periodEntries[0],termId:"t2"}],"period"),/unique/);
  assert.throws(()=>normalizeEntries([{...policy.subjectEntries[0],classification:""}],"subject"));
 });
+
+
+test("shared academic result preview uses exact reviewed periods, not latest or missing grades",()=>{
+ const {scopeKey,normalizePolicy,roundedMean,resultProjection}=require("../functions/school-academic-results.js");
+ const {termBasis,subjectBasis}=require("../functions/school-academic-form-mapping.js");
+ const scope={yearId:"y",programId:"p",gradeLevel:"11"};
+ const terms=["t1","t2"].map((termId,i)=>({schoolId:"school",...scope,termId,name:termId,periodType:"semester",sequence:i+1,status:"active",revision:1}));
+ const subjects=["a","b"].map(subjectId=>({schoolId:"school",subjectId,name:subjectId,status:"active",revision:1}));
+ const policy={revision:1,...normalizePolicy({reference:"Reviewed policy",summaryMode:"annual",subjectRounding:"whole",averageRounding:"two_decimals",rules:subjects.map(subject=>({subjectId:subject.subjectId,subjectBasis:subjectBasis(subject),applicability:"required",includeInAverage:true,terms:terms.map(term=>({termId:term.termId,basis:termBasis(term)}))}))})};
+ const group={periods:terms.map(term=>({termId:term.termId,state:"released_evidence"}))};
+ const rows=subjects.flatMap((subject,i)=>terms.map((term,j)=>({subjectId:subject.subjectId,termId:term.termId,state:"released",finalGrade:80+i*10+j,releasedRevision:2,sourceDigest:"digest",gradeRecordId:subject.subjectId+term.termId,offeringId:subject.subjectId+term.termId})));
+ const args={scope,policy,terms,subjects,group,rows,sourceComplete:true};
+ const good=resultProjection(args);
+ assert.deepEqual(good.results.map(row=>row.grade),[81,91]);assert.equal(good.averages[0].grade,86);assert.equal(good.officialResult,false);
+ assert.equal(good.results[0].sources[0].releasedRevision,2);
+ assert.equal(resultProjection({...args,rows:rows.slice(0,3)}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,rows:[...rows,rows[0]]}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,rows:rows.map((row,i)=>i===0?{...row,state:"missing_released_grade",finalGrade:0}:row)}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,subjects:[{...subjects[0],revision:2},subjects[1]]}).averages[0].grade,null);
+ assert.equal(resultProjection({...args,sourceComplete:false}).averages[0].grade,null);
+ const per=resultProjection({...args,policy:{...policy,summaryMode:"by_period"}});
+ assert.deepEqual(per.averages.map(row=>row.grade),[85,86]);
+ assert.equal(roundedMean([80,81],"whole"),81);
+ assert.equal(roundedMean([80.01,80.02],"two_decimals"),80.02);
+ assert.equal(scopeKey({...scope,mode:"sf9"}),scopeKey({...scope,mode:"sf10"}));
+ assert.throws(()=>normalizePolicy({...policy,rules:[...policy.rules,policy.rules[0]]}));
+});
