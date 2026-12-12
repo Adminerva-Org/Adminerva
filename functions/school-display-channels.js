@@ -40,7 +40,7 @@ function resolveAccessCodeTarget(row,code){
  return {...department,pinEpoch:row.pinEpoch,codeFormat:format};
 }
 
-const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device","update_display_channel_presentation"]);
+const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device","update_display_channel_presentation","update_display_channel_service_info"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const clean=(value,max,required=false)=>{
  if(typeof value!=="string"||/[\u0000-\u001f\u007f]/.test(value)||value.trim().length>max||(required&&!value.trim()))deny("invalid-argument","Enter valid channel details.");
@@ -59,15 +59,35 @@ function presentation(value){
     typeof value.welcome!=="string"||!value.welcome.trim()||value.welcome!==value.welcome.trim()||value.welcome.length>100||/[\u0000-\u001f\u007f]/.test(value.welcome)||!THEMES.has(value.theme)||!LAYOUTS.has(value.layout)||!Number.isInteger(value.rotationSeconds)||value.rotationSeconds<10||value.rotationSeconds>60)return null;
  return {welcome:value.welcome,theme:value.theme,layout:value.layout,rotationSeconds:value.rotationSeconds};
 }
-const DRAFT_FIELDS=new Set(["schoolId","channelId","schemaVersion","revision","status","enabled","channelType","displayMode","name","location","createdAtMs","updatedAtMs","presentation"]);
+const SERVICE_STATES=new Set(["information_only","open","limited","closed"]);
+function serviceInfo(value){
+ if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="hours,instructions,status,statusUntil")return null;
+ if(typeof value.hours!=="string"||value.hours.length>120||value.hours!==value.hours.trim()||
+    typeof value.instructions!=="string"||value.instructions.length>180||value.instructions!==value.instructions.trim()||
+    /[\u0000-\u001f\u007f-\u009f]/.test(value.hours+value.instructions)||!SERVICE_STATES.has(value.status))return null;
+ if(value.status==="information_only"?value.statusUntil!==null||(!value.hours&&!value.instructions):
+    !Number.isSafeInteger(value.statusUntil)||value.statusUntil<=0||value.statusUntil>8640000000000000)return null;
+ return {hours:value.hours,instructions:value.instructions,status:value.status,statusUntil:value.statusUntil};
+}
+function currentServiceInfo(value,now){
+ const settings=serviceInfo(value);
+ if(!settings)return null;
+ if(settings.statusUntil!==null&&settings.statusUntil<=now){
+   if(!settings.hours&&!settings.instructions)return null;
+   return {...settings,status:"information_only",statusUntil:null};
+ }
+ return settings;
+}
+const DRAFT_FIELDS=new Set(["schoolId","channelId","schemaVersion","revision","status","enabled","channelType","displayMode","name","location","createdAtMs","updatedAtMs","presentation","serviceInfo"]);
 function draftProjection(row,schoolId,id){
  if(!row||Object.keys(row).some(field=>!DRAFT_FIELDS.has(field))||row.schoolId!==schoolId||row.channelId!==id||typeof id!=="string"||! /^[a-f0-9]{32}$/.test(id)||
     row.schemaVersion!==1||!positive(row.revision)||!Number.isSafeInteger(row.createdAtMs)||row.createdAtMs<0||!Number.isSafeInteger(row.updatedAtMs)||row.updatedAtMs<row.createdAtMs||!["draft","archived"].includes(row.status)||row.enabled!==false||
     row.channelType==="classroom"||!validMode(row.channelType,row.displayMode)||
     typeof row.name!=="string"||!row.name.trim()||row.name.length>100||typeof row.location!=="string"||row.location.length>120||
-    (row.presentation!==undefined&&(!informationTarget(row)||!presentation(row.presentation))))return null;
+    (row.presentation!==undefined&&(!informationTarget(row)||!presentation(row.presentation)))||
+    (row.serviceInfo!==undefined&&(!informationTarget(row)||!serviceInfo(row.serviceInfo))))return null;
  return {channelId:id,channelType:row.channelType,displayMode:row.displayMode,name:row.name,location:row.location,
-   locator:row.channelType.toUpperCase().replaceAll("_","-")+"-"+id.slice(0,8).toUpperCase(),revision:row.revision,status:row.status,enabled:false,...(informationTarget(row)?{presentation:presentation(row.presentation)}:{})};
+   locator:row.channelType.toUpperCase().replaceAll("_","-")+"-"+id.slice(0,8).toUpperCase(),revision:row.revision,status:row.status,enabled:false,...(informationTarget(row)?{presentation:presentation(row.presentation),...(row.serviceInfo?{serviceInfo:serviceInfo(row.serviceInfo)}:{})}:{})};
 }
 // Explicitly enabled, public-only information TV.
 // Disabled channels retain their stable identity and last generation.
@@ -212,6 +232,24 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    tx.create(db.collection(prefix+"display_channel_audit").doc(),{schoolId,channelId:input.channelId,actorUid:uid,action:input.action,revision:next.revision,createdAtMs:now});
    return {schoolId,channel};
   }
+  if(input.action==="update_display_channel_service_info"){
+   const allowed=new Set(["action","schoolId","platformMode","channelId","expectedRevision","serviceInfo"]);
+   if(Object.keys(input).some(field=>!allowed.has(field))||typeof input.channelId!=="string"||! /^[a-f0-9]{32}$/.test(input.channelId)||!positive(input.expectedRevision)||input.serviceInfo===undefined)
+     deny("invalid-argument","Review public service information.");
+   const settings=input.serviceInfo===null?null:serviceInfo(input.serviceInfo);
+   if(input.serviceInfo!==null&&(!settings||(settings.statusUntil!==null&&(settings.statusUntil<=now||settings.statusUntil>now+86400000))))
+     deny("invalid-argument","Use public-safe operating hours and instructions; an open, limited or closed status must expire within 24 hours.");
+   const ref=db.doc(collection+"/"+input.channelId),row=(await tx.get(ref)).data(),prior=channelProjection(row,schoolId,input.channelId);
+   if(!prior||!informationTarget(row)||!["draft","active","disabled"].includes(row.status)||row.revision!==input.expectedRevision||row.revision===Number.MAX_SAFE_INTEGER)
+     deny("failed-precondition","Channel changed. Reload before saving.");
+   const next={...row,revision:row.revision+1,updatedAtMs:now};
+   if(settings)next.serviceInfo=settings;else delete next.serviceInfo;
+   const channel=channelProjection(next,schoolId,input.channelId);
+   if(!channel)deny("failed-precondition","Channel record needs review.");
+   tx.set(ref,next);
+   tx.create(db.collection(prefix+"display_channel_audit").doc(),{schoolId,channelId:input.channelId,actorUid:uid,action:input.action,revision:next.revision,createdAtMs:now});
+   return {schoolId,channel};
+  }
   if(["display_channel_devices","revoke_display_channel_device"].includes(input.action))
     return manageChannelDevices({db,tx,schoolId,uid,input,now});
   if(["activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel"].includes(input.action))
@@ -234,7 +272,7 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    if(existing.size>=200)deny("resource-exhausted","Archive an unused draft before creating another.");
   }
   const revision=create?1:prior.revision+1;
-  const row={...(archive?prior:draftFields(input)),...(!archive&&prior?.presentation!==undefined&&informationTarget({...input,schoolId,channelId:id})?{presentation:prior.presentation}:{}),schoolId,channelId:id,schemaVersion:1,revision,
+  const row={...(archive?prior:draftFields(input)),...(!archive&&prior?.presentation!==undefined&&informationTarget({...input,schoolId,channelId:id})?{presentation:prior.presentation}:{}),...(!archive&&prior?.serviceInfo!==undefined&&prior.channelType===input.channelType&&informationTarget({...input,schoolId,channelId:id})?{serviceInfo:prior.serviceInfo}:{}),schoolId,channelId:id,schemaVersion:1,revision,
     enabled:false,status:archive?"archived":"draft",createdAtMs:prior?.createdAtMs??now,updatedAtMs:now};
   const result=draftProjection(row,schoolId,id);
   if(!result)deny("failed-precondition","Channel record needs review.");
@@ -244,4 +282,4 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
   return {schoolId,channel:result};
  });
 }
-module.exports={ACTIONS,channelCatalog,resolveAccessCodeTarget,manageDisplayChannels,informationTarget,informationProjection,presentation};
+module.exports={ACTIONS,channelCatalog,resolveAccessCodeTarget,manageDisplayChannels,informationTarget,informationProjection,presentation,serviceInfo,currentServiceInfo};
