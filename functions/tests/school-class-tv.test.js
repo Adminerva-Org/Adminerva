@@ -521,7 +521,7 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   const before = current.writes.length;
   const now = Date.UTC(2026, 11, 10);
   assert.deepEqual(await current.feed(device), {
-    label: "Session room", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
+    label: "Session room", channelType:"classroom", displayMode:"operational_tv", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
     timeZone: "Asia/Manila", date: "2026-12-10", attendance:{state:"not_recorded"}, prayers:{}, schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
     items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
   });
@@ -839,9 +839,21 @@ test("persistent code is retrieved only by the configuring adviser and pairs wit
   assert.equal(JSON.stringify(current.rows).includes(created.code),false);
   const index=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
   assert.ok(index);
+  assert.equal(current.rows[index].channelType,"classroom");
+  assert.equal(current.rows[index].displayMode,"operational_tv");
+  const originalIndex={...current.rows[index]};
+  const before=current.readPaths.length;
+  current.rows[index]={...originalIndex,channelType:"finance",displayMode:"kiosk"};
+  assert.deepEqual(await current.pairCode(created.code),{paired:false});
+  assert.ok(current.readPaths.slice(before).every(path=>path.startsWith("system_private/")));
+  current.rows[index]=originalIndex;
+  delete current.rows[index].channelType;
+  delete current.rows[index].displayMode;
   const paired=await current.pairCode(created.code);
   assert.equal(paired.paired,true);
   assert.equal(paired.schoolId,scope.schoolId);
+  assert.equal(paired.channelType,"classroom");
+  assert.equal(paired.displayMode,"operational_tv");
   assert.ok(await current.authorize(paired));
   const rotated=await current.access("teacher",{action:"display_rotate_code",expectedRevision:1});
   assert.notEqual(rotated.code,created.code);
