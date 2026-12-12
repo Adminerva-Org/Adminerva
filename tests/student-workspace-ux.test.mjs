@@ -144,3 +144,22 @@ test("compact student workspaces retain official links and controls",()=>{
   assert.doesNotMatch(html("student-support.html"),/OLD Repository Settings/);
   assert.match(html("student-playground.html"),/id="studioSubmitAssessment"/);
 });
+test("classroom action summary respects locked exams and confirmed saved work",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function stateFor("),end=source.indexOf("function badge(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({Date});
+  vm.runInContext(source.slice(start,end),context);
+  const state=(task,submission,grade)=>{context.task=task;context.submission=submission;context.grade=grade;return vm.runInContext("stateFor(task,submission,grade)",context);};
+  assert.equal(state({windowStatus:"waiting_for_teacher"},null,null).action,false);
+  assert.equal(state({manualOpenRequired:true,manualAccessState:"closed"},null,null).label,"Closed by teacher");
+  assert.equal(state({manualOpenRequired:true,manualAccessState:"closed"},{canSubmitClosedExam:true,closedExamCheckpoint:{projectRevision:2}},null).action,true);
+  assert.equal(state({submissionDeadlinePassed:true},null,null).action,false);
+  assert.equal(state({windowStatus:"upcoming"},null,null).action,false);
+  assert.equal(state({}, {error:"offline"},null).action,false);
+  assert.equal(state({},null,{awarded:0}).label,"Graded");
+  assert.equal(state({windowStatus:"open"},null,null).action,true);
+  assert.ok(source.includes('el("subjectStreamFilter").value="material"'));
+  assert.ok(source.includes('Boolean(item.offeringId)'));
+  assert.ok(source.includes('profile=null;current=null;streamData=null'));
+});
