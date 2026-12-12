@@ -12,6 +12,8 @@ on:
       - "apps/mobile/pilot/**"
       - "scripts/generate-native-icons.py"
       - "scripts/check-store-version.mjs"
+      - "scripts/VerifyPlayBundle.java"
+      - "tests/verify-play-bundle-fixtures.sh"
       - "tests/native-store-version.test.mjs"
       - "assets/adminerva-brand-badge-192.png"
       - ".github/workflows/native-google-play-aab.yml"
@@ -51,6 +53,8 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install Pillow==11.3.0
       - run: node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs tests/native-store-version.test.mjs
+      - name: Test upload signature verification using disposable fixture keys
+        run: bash tests/verify-play-bundle-fixtures.sh
       - name: Build Play-managed school candidate without the direct APK updater
         env:
           PREVIOUS_STORE_VERSION: ${{ inputs.previous_version_code }}
@@ -112,6 +116,7 @@ jobs:
           if grep -qi 'unsigned entries' "$keydir/verify.txt"; then echo 'Unexpected unsigned AAB entries'; exit 1; fi
           actual="$(keytool -J-Duser.language=en -J-Duser.country=US -printcert -jarfile "$aab" | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
           [[ "$actual" == "$expected" ]] || { echo 'Play upload certificate mismatch'; exit 1; }
+          java scripts/VerifyPlayBundle.java "$aab" "$expected"
           (cd "$out" && sha256sum ./*.aab > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
