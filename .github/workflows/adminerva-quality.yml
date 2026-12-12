@@ -45,6 +45,14 @@ jobs:
           node --test js/student/studio-assessment-model.test.mjs
           node --test tests/studio-assessment-variants.test.mjs tests/external-personalization.test.mjs
           node --test tests/assessment-personalization-planning.test.mjs
+          node --test tests/multiple-choice-assessment.test.mjs
+          node --check functions/multiple-choice-assessment.js
+          node --check functions/school-assessment-submissions.js
+          node --check functions/school-assessments.js
+          node --check functions/teacher-blueprints.js
+          node --check js/student/v4-assessments.mjs
+          node --check js/repo-review/teacher-assessment-library.mjs
+          node --check js/assessment/assessment-studio-library-shell.mjs
           node --test tests/school-class-record-historical.test.mjs
           node --test tests/school-legacy-studio-review.test.mjs
           node --test tests/school-legacy-github-review.test.mjs
