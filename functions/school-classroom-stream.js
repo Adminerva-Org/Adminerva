@@ -211,7 +211,7 @@ function createSchoolClassroomStreamService({db}){
     const commentPages=paged?new Map(await Promise.all(postSnap.docs.map(async doc=>[doc.id,await commentPage(doc.id,null,10)]))):null;
     const items=postSnap.docs.map(doc=>({id:doc.id,...doc.data()}))
       .filter(item=>item.schoolId===ctx.schoolId&&item.status==="active")
-      .sort((a,b)=>(millis(b.createdAt)||0)-(millis(a.createdAt)||0))
+      .sort((a,b)=>paged?0:(millis(b.createdAt)||0)-(millis(a.createdAt)||0))
       .map(item=>({
         postId:item.id,kind:item.kind||"announcement",title:item.title||"",
         body:item.body||"",linkUrl:item.linkUrl||"",pinned:item.pinned===true,
