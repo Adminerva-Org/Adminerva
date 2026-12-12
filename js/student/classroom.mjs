@@ -1,3 +1,4 @@
+import {projectAgenda,WEEKDAYS} from "./classroom-agenda.mjs?v=1.0.0";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
@@ -7,10 +8,13 @@ import {createClassTvOfficerPanel} from "./class-tv-officer.mjs?v=20261211-1";
 const functions=getFunctions(app,"asia-southeast1");
 const profileApi=httpsCallable(functions,"schoolStudentProfile");
 const assessmentsApi=httpsCallable(functions,"schoolAssessments");
+const schedulesApi=httpsCallable(functions,"schoolSchedules");
 const el=id=>document.getElementById(id);
 const classTvApi=httpsCallable(functions,"schoolClassTv");
 const fallback={subjectId:"computer-programming",subject:"Computer Programming",classes:[],offeringIds:[],legacy:true};
 let picker=null,subjects=[],busy=false,epoch=0;
+let agenda=null,deadlineLimit=6;
+const days=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 
 async function callTv(schoolId,action,details={}){
   const uid=auth.currentUser?.uid;
@@ -85,32 +89,83 @@ function groupSubjects(profile,tasks){
   }
   return [...byOffering.values()].sort((a,b)=>a.subject.localeCompare(b.subject)||String(a.classes[0].section||"").localeCompare(String(b.classes[0].section||""))||String(a.classes[0].term||"").localeCompare(String(b.classes[0].term||""))||a.offeringIds[0].localeCompare(b.offeringIds[0]));
 }
+function clearAgenda(){
+  agenda=null;deadlineLimit=6;el("classroomAgenda").hidden=true;
+  el("classroomWeeklySchedule").replaceChildren();el("classroomDeadlines").replaceChildren();
+  el("classroomDeadlineMore").hidden=true;el("classroomAgendaStatus").textContent="";
+}
+function renderAgenda(){
+  if(!agenda)return;
+  const {meetings,deadlines,scheduleAvailable,deadlineAvailable,timezone,schoolId,uid}=agenda;
+  if(auth.currentUser?.uid!==uid||picker?.scope.current?.schoolId!==schoolId){clearAgenda();return;}
+  const scheduleHost=el("classroomWeeklySchedule"),deadlineHost=el("classroomDeadlines");
+  scheduleHost.replaceChildren();deadlineHost.replaceChildren();el("classroomAgenda").hidden=false;
+  el("classroomAgendaStatus").textContent=[!scheduleAvailable?"Official schedule unavailable.":null,!deadlineAvailable?"Assessment deadlines unavailable.":null].filter(Boolean).join(" ")||"Based on your official school enrollment.";
+  el("classroomScheduleZone").textContent=timezone?"School time: "+timezone:"Meeting times are as entered by the school. Deadlines use your device time.";
+  const offeringLink=row=>subjectPageFor({subjectId:row.subjectId,subject:row.subject,offeringIds:[row.offeringId]});
+  if(!scheduleAvailable||!meetings.length)scheduleHost.append(node("p","text-sm text-slate-600 p-2",scheduleAvailable?"No official weekly meetings have been entered.":"Schedule could not be loaded. Refresh to retry."));
+  else for(const [index,day] of WEEKDAYS.entries()){
+    const slots=meetings.filter(slot=>slot.day===day);if(!slots.length)continue;
+    const group=node("section","rounded-xl border border-slate-200 p-2");
+    group.append(node("h4","text-xs uppercase font-bold text-slate-500",days[index]));
+    for(const slot of slots){
+      const link=node("a","block rounded-lg px-2 py-2 min-h-[44px] hover:bg-slate-50");
+      link.href=offeringLink(slot.row);link.append(node("strong","block text-sm text-slate-900 break-words",slot.row.subject),
+        node("span","block text-xs text-slate-600",slot.startTime+"–"+slot.endTime+(slot.room?" · "+slot.room:"")));group.append(link);
+    }scheduleHost.append(group);
+  }
+  const format=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short",...(timezone?{timeZone:timezone}:{})});
+  if(!deadlineAvailable||!deadlines.length)deadlineHost.append(node("p","text-sm text-slate-600 p-2",deadlineAvailable?"No upcoming scheduled deadlines.":"Deadlines could not be loaded. Refresh to retry."));
+  else for(const item of deadlines.slice(0,deadlineLimit)){
+    const link=node("a","block rounded-lg border border-slate-200 p-3 min-h-[44px] hover:bg-slate-50");
+    const q=new URLSearchParams({schoolId,offeringId:item.row.offeringId,subjectId:item.row.subjectId||"",subject:item.row.subject||""});
+    link.href="student-assessments.html?"+q.toString()+"#"+encodeURIComponent(item.taskId);
+    link.append(node("strong","block text-sm text-slate-900 break-words",item.title),
+      node("span","block text-xs text-slate-600",item.row.subject+" · "+format.format(item.dueAt)));deadlineHost.append(link);
+  }
+  el("classroomDeadlineMore").hidden=!deadlineAvailable||deadlines.length<=deadlineLimit;
+}
+el("classroomDeadlineMore").addEventListener("click",()=>{deadlineLimit+=6;renderAgenda();});
+let classroomUid=auth.currentUser?.uid;
+auth.onAuthStateChanged(user=>{
+  if(classroomUid&&user?.uid!==classroomUid){++epoch;busy=false;subjects=[];clearAgenda();renderSubjects();el("classroomRefresh").disabled=false;say("Account changed. Refresh after signing in.",true);}
+  classroomUid=user?.uid;
+});
 function say(message,error=false){
   el("classroomStatus").textContent=message;
   el("classroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");
 }
 async function scoped(api,action){
   const lease=picker.scope.lease();
+  if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");
   const result=(await api({schoolId:lease.schoolId,action,...(action==="list_student"?{includeChoiceQuestions:false}:{})})).data;
-  picker.scope.assertLease(lease);return result;
+  picker.scope.assertLease(lease);if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");return result;
 }
 async function refresh(){
   if(!picker?.scope.current||busy)return;
   void officerPanel.discover(picker.scope.current.schoolId);
-  const sequence=++epoch;busy=true;el("classroomRefresh").disabled=true;say("Loading your active subjects…");
+  const sequence=++epoch,lease=picker.scope.lease();busy=true;clearAgenda();el("classroomRefresh").disabled=true;say("Loading your active subjects…");
   try{
     const [profile,tasks]=await Promise.all([
       scoped(profileApi,"my_profile"),
       scoped(assessmentsApi,"list_student").catch(()=>null)
     ]);
-    if(sequence!==epoch)return;
+    if(sequence!==epoch||auth.currentUser?.uid!==lease.uid)return;
     subjects=groupSubjects(profile,tasks?.assignments??null);
     renderSubjects();
     const message=subjects.length===0?"No active school subjects found. Ask your adviser to check enrollment.":subjects.length===1?subjects[0].subject+" is your active classroom.":subjects.length+" active classrooms are available.";
     say(message+(tasks?"":" Assignment counts are temporarily unavailable."),!tasks||!subjects.length);
+    const schedule=await scoped(schedulesApi,"my_student_schedule").catch(()=>null);
+    if(sequence!==epoch||auth.currentUser?.uid!==lease.uid)return;
+    picker.scope.assertLease(lease);
+    if(subjects.length){
+      const valid=schedule?.schoolId===lease.schoolId&&Array.isArray(schedule.schedules);
+      agenda={...projectAgenda(profile.classes,valid?schedule.schedules:[],tasks?.assignments||[]),scheduleAvailable:valid,deadlineAvailable:Array.isArray(tasks?.assignments),timezone:valid?schedule.timezone:null,schoolId:lease.schoolId,uid:lease.uid};
+      renderAgenda();
+    }
   }catch(error){
     if(sequence!==epoch)return;
-    subjects=[];renderSubjects();
+    subjects=[];clearAgenda();renderSubjects();
     say("Verified school subjects could not be loaded: "+(error?.message||"retry later")+". Refresh to retry.",true);
   }finally{
     if(sequence===epoch){busy=false;el("classroomRefresh").disabled=false;}
@@ -121,7 +176,7 @@ picker=createTenantSchoolPicker({
   host:el("classroomSchoolSwitcher"),status:null,
   onBeforeChange:async()=>{
     if(busy||officerPanel.isOpen()||officerPanel.isBusy())throw new Error("Finish the current Classroom operation before switching schools.");
-    officerPanel.clear();++epoch;subjects=[];renderSubjects();
+    officerPanel.clear();++epoch;subjects=[];clearAgenda();renderSubjects();
   },
   onReady:scope=>{if(scope.current)void refresh();}
 });
