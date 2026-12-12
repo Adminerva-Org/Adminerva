@@ -200,7 +200,7 @@ export function createGateway({
       const identityToken=await invokeToken();
       stage="upstream";
       const upstream = await requestUpstream(config.upstream + path,{
-        method:"POST",body,redirect:"error",signal:AbortSignal.timeout(7000),
+        method:"POST",body,redirect:"error",signal:AbortSignal.timeout(pairing ? 11000 : 7000),
         headers:{"Authorization":"Bearer " + identityToken,"Content-Type":"application/json",
           "Origin":config.origin,"X-Adminerva-TV-Proxy":config.proxyToken,"X-Adminerva-TV-Source":identity}
       });
@@ -210,7 +210,10 @@ export function createGateway({
         console.warn("class-tv upstream transport failure",{operation:path.split("/").at(-1),status:upstream.status});
         return failure(response,503,extra);
       }
-      if (upstream.status !== 200) return failure(response,upstream.status,extra);
+      if (upstream.status !== 200) {
+        if (upstream.status >= 500 || upstream.status === 404) console.warn("class-tv upstream rejected request",{operation:path.split("/").at(-1),status:upstream.status});
+        return failure(response,upstream.status,extra);
+      }
       stage="response";
       const result=await readBounded(upstream.body,MAX_RESPONSE_BYTES);
       if (pairing) {
@@ -239,8 +242,10 @@ export function createGateway({
         }
       }
       return respond(response,200,"application/json; charset=utf-8",JSON.stringify(display),extra);
-    } catch {
-      console.warn("class-tv gateway failure",{stage,operation:path.split("/").at(-1)});
+    } catch (error) {
+      // Use only fixed categories, never the raw exception, URL, body or credentials.
+      const reason = ["TimeoutError","AbortError"].includes(error?.name) ? "timeout" : "failure";
+      console.warn("class-tv gateway failure",{stage,operation:path.split("/").at(-1),reason});
       return failure(response,503);
     }
   };
