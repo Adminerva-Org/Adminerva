@@ -135,9 +135,41 @@ function updateChoiceTotal(){
  rows.forEach((row,index)=>jump.add(new Option("Question "+(index+1),row.dataset.questionId)));
  if(rows.some(row=>row.dataset.questionId===previous))jump.value=previous;
  el("tl-choice-add").disabled=false;
- rows.forEach((row,index)=>{row.querySelector("[data-choice-heading]").textContent="Question "+(index+1);});
+ rows.forEach((row,index)=>{
+  const label="Question "+(index+1);
+  row.querySelector("[data-choice-heading]").textContent=label;
+  const up=row.querySelector("[data-choice-move-up]"),down=row.querySelector("[data-choice-move-down]"),copy=row.querySelector("[data-choice-copy]");
+  up.disabled=index===0;down.disabled=index===rows.length-1;
+  up.setAttribute("aria-label","Move "+label+" up");down.setAttribute("aria-label","Move "+label+" down");copy.setAttribute("aria-label","Duplicate "+label);
+  const error=row.querySelector(".tl-choice-error");if(!error.hidden)error.textContent=error.textContent.replace(/^Question \d+:/,label+":");
+ });
 }
-function appendChoiceQuestion(question={},deferTotal=false){
+// Copy the current editor values, not the last saved blueprint. Regenerate
+// all IDs and map the selected answer to its new option; never mutate the source.
+function copyChoiceDraft(row){
+ const prompt=row.querySelector("[data-choice-prompt]").value;
+ const points=row.querySelector("[data-choice-points]").value;
+ const selected=row.querySelector('input[type="radio"]:checked')?.closest("[data-option-id]")?.dataset.optionId;
+ const options=[];let correctOptionId;
+ for(const line of row.querySelectorAll("[data-option-id]")){
+  const option={id:choiceId(),text:line.querySelector('input[type="text"]').value,...line.readOptionContent()};
+  if(selected===line.dataset.optionId)correctOptionId=option.id;
+  options.push(option);
+ }
+ return {id:choiceId(),prompt,points,options,correctOptionId,...row.readPromptContent()};
+}
+function moveChoiceQuestion(row,direction){
+ if(pendingWrite)return;
+ const host=row.parentElement;if(!host)return;
+ const sibling=direction<0?row.previousElementSibling:row.nextElementSibling;
+ if(!sibling)return;
+ if(direction<0)host.insertBefore(row,sibling);
+ else host.insertBefore(sibling,row);
+ updateChoiceTotal();
+ row.querySelector("[data-choice-prompt]").focus({preventScroll:true});
+ row.scrollIntoView({block:"nearest"});
+}
+function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
  const host=el("tl-choice-questions");
  const row=choiceControl("fieldset",{className:"tl-choice-row"});
  row.dataset.questionId=question.id||choiceId();
@@ -146,7 +178,7 @@ function appendChoiceQuestion(question={},deferTotal=false){
  const prompt=choiceControl("textarea",{className:"tl-input tl-choice-prompt",rows:4,maxLength:2000,placeholder:"Question prompt",value:question.prompt||""});
  prompt.dataset.choicePrompt="";prompt.setAttribute("aria-label","Question prompt");
  const promptEditor=createAssessmentContentEditor(prompt,question,()=>choiceContentReady&&!pendingWrite);row.readPromptContent=promptEditor.read;
- const points=choiceControl("input",{className:"tl-input",type:"number",min:"1",max:"100",step:"1",value:String(question.points||1)});
+ const points=choiceControl("input",{className:"tl-input",type:"number",min:"1",max:"100",step:"1",value:String(question.points??1)});
  points.dataset.choicePoints="";points.setAttribute("aria-label","Question points");
  points.addEventListener("input",updateChoiceTotal);
  const options=choiceControl("div",{className:"tl-choice-options"});
@@ -182,16 +214,31 @@ function appendChoiceQuestion(question={},deferTotal=false){
  const layout=choiceControl("div",{className:"tl-choice-layout"});
  const questionPane=choiceControl("div",{className:"tl-choice-prompt-pane"});
  const pointsLabel=choiceControl("label",{className:"tl-choice-points",textContent:"Points"});pointsLabel.append(points);
- const questionActions=choiceControl("div",{className:"tl-choice-question-actions"});questionActions.append(pointsLabel,remove);
+ const questionActions=choiceControl("div",{className:"tl-choice-question-actions"});
+ const tools=choiceControl("div",{className:"tl-choice-item-tools"});
+ const up=actionButton("↑",()=>moveChoiceQuestion(row,-1),true),down=actionButton("↓",()=>moveChoiceQuestion(row,1),true);
+ up.dataset.choiceMoveUp="";down.dataset.choiceMoveDown="";up.title="Move question up";down.title="Move question down";
+ const duplicate=actionButton("Duplicate",()=>{
+  if(pendingWrite)return;
+  try{
+   const draft=copyChoiceDraft(row);
+   const added=appendChoiceQuestion(draft,false,row);
+   editorStatus("");
+   added.querySelector("[data-choice-prompt]").focus({preventScroll:true});added.scrollIntoView({block:"nearest"});
+  }catch(error){editorStatus(error.message||"Complete the question content before duplicating it.");}
+ },true);
+ duplicate.dataset.choiceCopy="";
+ tools.append(up,down,duplicate,remove);questionActions.append(pointsLabel,tools);
  questionPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Question"}),prompt,promptEditor.element,questionActions);
  const answerPane=choiceControl("div",{className:"tl-choice-answer-pane"});
  answerPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Answer options · select the correct answer"}),options,add);
  const error=choiceControl("p",{className:"tl-choice-error",hidden:true});error.setAttribute("role","alert");error.id="choice-error-"+row.dataset.questionId;
  layout.append(questionPane,answerPane);row.append(title,layout,error);
  row.addEventListener("input",event=>{event.target.removeAttribute?.("aria-invalid");if(event.target.type==="radio")row.querySelector(".tl-choice-answer-pane").removeAttribute("aria-invalid");});
- host.append(row);
+ if(afterRow?.parentElement===host)host.insertBefore(row,afterRow.nextElementSibling);else host.append(row);
  for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
  if(!deferTotal)updateChoiceTotal();
+ return row;
 }
 function loadChoiceQuestions(questions=[]){
  const host=el("tl-choice-questions");
