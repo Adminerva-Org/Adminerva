@@ -131,7 +131,7 @@ function taskHref(task){
 function assignmentCard(task,statusRow,grade){
   const state=stateFor(task,statusRow,grade),card=make("article","rounded-2xl border border-slate-200 bg-white shadow-sm p-4 sm:p-5");
   const top=make("div","flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"),identity=make("div","min-w-0");
-  identity.append(make("p","text-xs uppercase tracking-wider font-bold text-indigo-700","Assignment"),
+  identity.append(make("p","text-xs uppercase tracking-wider font-bold text-indigo-700",task.submissionSource==="multiple_choice"?"Multiple choice":"Assignment"),
     make("h3","text-lg font-extrabold mt-1 text-slate-900",task.title),
     make("p","text-xs text-slate-500 mt-1",(task.postedAt?"Posted "+date(task.postedAt)+" · ":"")+"Due "+date(task.dueAt)));
   top.append(identity,badge(state.label,state.tone));card.append(top);
@@ -145,7 +145,7 @@ function assignmentCard(task,statusRow,grade){
   }
   const actions=make("div","mt-4 flex flex-wrap gap-2");
   const open=make("a","rounded-lg bg-indigo-700 text-white px-4 py-2.5 text-sm font-bold","Open classwork →");open.href=taskHref(task);actions.append(open);
-  if(grade){const result=make("a","rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-2.5 text-sm font-bold","View result "+grade.awarded+" / "+grade.total);result.href=legacyMode?taskHref(task):"school-student-grades.html"+subjectQuery();actions.append(result);}
+  if(grade){const result=make("a","rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 px-4 py-2.5 text-sm font-bold","View result "+grade.awarded+" / "+grade.total);result.href=legacyMode||task.submissionSource==="multiple_choice"?taskHref(task):"school-student-grades.html"+subjectQuery();actions.append(result);}
   card.append(actions);return card;
 }
 function postCard(post,pinned=false){
@@ -256,7 +256,7 @@ async function refresh(){
     if(url.href!==location.href){history.replaceState(history.state,"",url.pathname+url.search+url.hash);document.dispatchEvent(new Event("adminerva:navigation-context-changed"));}
     renderHeader();
     const [assignmentResult,gradeResult,streamResult]=await Promise.all([
-      scoped(assessmentApi,"list_student").catch(error=>({assignments:[],error:error?.message||"Classwork unavailable"})),
+      scoped(assessmentApi,"list_student",{includeChoiceQuestions:false}).catch(error=>({assignments:[],error:error?.message||"Classwork unavailable"})),
       scoped(gradeApi,"my_published").catch(error=>({grades:[],error:error?.message||"Grades unavailable"})),
       scoped(streamApi,"list",{offeringId:current.offeringId}).catch(error=>({posts:[],error:error?.message||"Announcements unavailable"}))
     ]);

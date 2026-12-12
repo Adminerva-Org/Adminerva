@@ -205,7 +205,9 @@ if(panel&&list&&status&&schoolHost){
         }
         if(task.description)article.append(node("p","text-sm text-slate-700 mt-3",task.description));
         appendDetails(article,"Instructions",task.instructions||"");
-        if(Array.isArray(task.rubric)&&task.rubric.length){
+        if(task.submissionSource==="multiple_choice"){
+          article.append(node("p","mt-3 text-sm font-semibold text-slate-700",(task.choiceQuestionCount||task.rubric?.length||0)+" questions · "+task.rubricMax+" points · One answer per question"));
+        }else if(Array.isArray(task.rubric)&&task.rubric.length){
           const rubric=node("details","mt-2 text-sm");
           rubric.append(node("summary","font-bold cursor-pointer","Rubric · "+task.rubricMax+" pts"));
           const rows=node("div","mt-2 text-slate-700 space-y-1");
@@ -222,9 +224,14 @@ if(panel&&list&&status&&schoolHost){
         if(grade){
           const result=node("div","mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950");
           result.append(node("strong","","Published grade: "+grade.awarded+" / "+grade.total));
-          if(Array.isArray(grade.criteria)&&grade.criteria.length)
-            result.append(node("p","text-xs mt-1",grade.criteria.map(item=>
-              item.name+": "+item.awardedPoints+"/"+item.maximum).join(" · ")));
+          if(Array.isArray(grade.criteria)&&grade.criteria.length){
+            if(task.submissionSource==="multiple_choice"){
+              const items=node("details","mt-2"),summary=node("summary","cursor-pointer font-semibold","View item scores ("+grade.criteria.length+")");
+              const breakdown=node("div","mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2");
+              for(const item of grade.criteria)breakdown.append(node("p","rounded border border-emerald-200 bg-white px-2 py-1 text-xs break-words",item.name+": "+item.awardedPoints+"/"+item.maximum));
+              items.append(summary,breakdown);result.append(items);
+            }else result.append(node("p","text-xs mt-1",grade.criteria.map(item=>item.name+": "+item.awardedPoints+"/"+item.maximum).join(" · ")));
+          }
           if(grade.feedback)result.append(node("p","mt-2 whitespace-pre-wrap",grade.feedback));
           article.append(result);
         }
@@ -357,8 +364,9 @@ if(panel&&list&&status&&schoolHost){
   const choiceFields=node("div","space-y-3 hidden");
   const choiceProgress=node("p","text-sm font-bold text-slate-700");
   const choiceToolbar=node("div","sticky top-0 z-10 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2");
-  const choiceJump=node("button","text-sm font-semibold text-indigo-700 underline","Next unanswered");
+  const choiceJump=node("button","min-h-11 px-2 rounded-md text-sm font-semibold text-indigo-700 underline","Next unanswered");
   choiceJump.type="button";choiceToolbar.append(choiceProgress,choiceJump);
+  const choiceInstructions=node("p","whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-sm text-slate-700");
   choiceJump.addEventListener("click",()=>{
     const next=[...choiceFields.querySelectorAll("fieldset")].find(field=>!field.querySelector('input[type="radio"]:checked'));
     if(next){next.scrollIntoView({block:"center"});next.querySelector("input")?.focus({preventScroll:true});}
@@ -373,18 +381,20 @@ if(panel&&list&&status&&schoolHost){
   }
   function renderChoiceFields(task){
     choiceFields.replaceChildren(choiceToolbar);
+    choiceInstructions.textContent=task.instructions||"Select one answer for each question. You may save and return before the deadline.";
+    choiceFields.append(choiceInstructions);
     for(const [index,question] of (task.multipleChoiceQuestions||[]).entries()){
       const field=node("fieldset","rounded-lg border border-slate-300 p-3 min-w-0 space-y-2");
       field.dataset.questionId=question.id;
       field.append(node("legend","font-bold text-sm break-words",(index+1)+". "+question.prompt+" ("+question.points+" pts)"));
       for(const option of question.options||[]){
-        const label=node("label","flex gap-3 items-start rounded-md border border-slate-200 p-3 cursor-pointer");
+        const label=node("label","flex min-h-11 gap-3 items-start rounded-lg border border-slate-200 p-3 cursor-pointer has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 focus-within:ring-2 focus-within:ring-indigo-500");
         const radio=node("input","mt-1 shrink-0");
         radio.type="radio";radio.name="v4Choice_"+question.id;radio.value=option.id;
         label.append(radio,node("span","min-w-0 break-words text-sm",option.text));
         field.append(label);
       }
-      const clear=node("button","text-sm font-semibold text-slate-600 underline","Clear selection");
+      const clear=node("button","min-h-11 px-2 text-sm font-semibold text-slate-600 underline","Clear selection");
       clear.type="button";
       clear.addEventListener("click",()=>{
         const selected=field.querySelector('input[type="radio"]:checked');
@@ -677,6 +687,11 @@ if(panel&&list&&status&&schoolHost){
     document.getElementById("v4TextResponseFields").classList.toggle("hidden",isLink||isChoice);
     choiceFields.classList.toggle("hidden",!isChoice);
     if(isChoice)renderChoiceFields(task);else choiceFields.replaceChildren();
+    generalDialog.classList.toggle("av-choice-response",isChoice);
+    document.getElementById("v4GeneralSubmissionClose").setAttribute("aria-label",isChoice?"Close and keep draft":"Close response editor");
+    document.getElementById("v4GeneralSubmissionCancel").textContent=isChoice?"Exit (keep draft)":"Cancel";
+    generalSubmitButton.textContent=isChoice?"Submit final answers":"Submit frozen response";
+    generalDialog.querySelector(".overflow-y-auto").scrollTop=0;
     document.getElementById("v4LinkResponseFields").classList.toggle("hidden",!isLink);
     document.getElementById("v4TextResponse").value=current?.payload?.response||"";
     document.getElementById("v4LinkResponseUrl").value=current?.payload?.url||"";
