@@ -175,3 +175,16 @@ test("purpose policy separates final quizzes from future exam integrity and repe
  assert.equal(singleSubmission({submissionPolicy:deriveSubmissionPolicy("Quiz")}),true);
  assert.equal(singleSubmission({assessmentType:"Quiz"}),false);
 });
+
+test("checked objective scores and response analysis use one frozen answer key",()=>{
+ const {freezeQuestions,checkedChoiceScores,summarizeChoiceResponses}=require("../functions/multiple-choice-assessment.js");
+ const f=freezeQuestions([{id:"q",prompt:"What does HTML stand for?",points:2,options:[{id:"a",text:"HyperText Markup Language"},{id:"b",text:"High Text Machine Language"}],correctOptionId:"a"}]);
+ const yes=[{questionId:"q",optionId:"a"}],no=[{questionId:"q",optionId:"b"}];
+ const scores=checkedChoiceScores(f.questions,f.key,yes,f.rubric);
+ assert.equal(scores.awarded,2);assert.equal(scores.pending,0);assert.equal(scores.total,2);
+ const summary=summarizeChoiceResponses(f.questions,f.key,f.rubric,[yes,no,[]]);
+ assert.equal(summary.responses,3);assert.equal(summary.min,0);assert.equal(summary.max,2);assert.equal(summary.mean,2/3);
+ assert.equal(summary.items[0].correct,1);assert.equal(summary.items[0].unanswered,1);assert.equal(summary.items[0].options[1].count,1);
+ assert.deepEqual(summary.distribution,[{score:0,count:2},{score:2,count:1}]);
+ assert.throws(()=>summarizeChoiceResponses(f.questions,[],f.rubric,[]));
+});
