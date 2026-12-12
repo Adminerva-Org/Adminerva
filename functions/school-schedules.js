@@ -157,10 +157,40 @@ function rowsToText(rows){
 function createSchoolScheduleService({db}){
  return async request=>{
   const input=request.data||{},action=String(input.action||""),
-   ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:["teacher","school_admin"],allowDraftAdmin:true}),
+   ctx=await getSchoolContext({db,request,schoolId:input.schoolId,roles:action==="my_student_schedule"?["student"]:["teacher","school_admin"],allowDraftAdmin:action!=="my_student_schedule"}),
    prefix="schools/"+ctx.schoolId+"/",memberRef=db.doc(prefix+"memberships/"+ctx.uid),
    schoolRef=db.doc("platform_schools/"+ctx.schoolId),
    admin=ctx.roles.includes("school_admin"),teacher=ctx.roles.includes("teacher");
+
+  if(action==="my_student_schedule"){
+   const member=await memberRef.get(),m=member.data();
+   if(!member.exists||m.schoolId!==ctx.schoolId||m.status!=="active"||!m.roles?.includes("student")||
+      typeof m.personId!=="string"||! /^[A-Za-z0-9_-]{1,128}$/.test(m.personId))
+    deny("permission-denied","Verified student enrollment is required.");
+   const [person,enrollments,config]=await Promise.all([
+    db.doc(prefix+"people/"+m.personId).get(),
+    db.collection(prefix+"enrollments").where("personId","==",m.personId).limit(101).get(),
+    db.doc(prefix+"configuration/profile").get()
+   ]);
+   const p=person.data();
+   if(!person.exists||p.schoolId!==ctx.schoolId||p.kind!=="student"||p.status!=="active"||p.authUid!==ctx.uid)
+    deny("permission-denied","Your linked student record changed.");
+   if(enrollments.size===101)deny("resource-exhausted","Enrollment history requires pagination.");
+   const ids=[...new Set(enrollments.docs.map(doc=>doc.data()).filter(row=>
+    row.schoolId===ctx.schoolId&&row.personId===m.personId&&row.status==="active"&&
+    typeof row.offeringId==="string"&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,329}$/.test(row.offeringId)).map(row=>row.offeringId))];
+   const records=await Promise.all(ids.map(async id=>{
+    const [offering,schedule]=await Promise.all([db.doc(prefix+"course_offerings/"+id).get(),db.doc(prefix+"class_schedules/"+id).get()]);
+    const o=offering.data(),s=schedule.data();
+    if(o?.schoolId!==ctx.schoolId||o.status!=="active")return null;
+    return {offeringId:id,meetings:s?.schoolId===ctx.schoolId&&s.offeringId===id&&s.status!=="archived"&&Array.isArray(s.meetings)?
+      s.meetings.map(({day,startTime,endTime,room})=>({day,startTime,endTime,room})):[]};
+   }));
+   const zone=config.data()?.timezone;
+   let timezone=null;
+   if(typeof zone==="string"&&zone.length<=100){try{new Intl.DateTimeFormat("en",{timeZone:zone});timezone=zone;}catch{}}
+   return {schoolId:ctx.schoolId,timezone,schedules:records.filter(Boolean)};
+  }
 
   async function requireAdminWrite(tx){
    if(!admin)deny("permission-denied","School administration is required for the official class schedule.");
