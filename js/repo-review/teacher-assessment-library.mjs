@@ -1,3 +1,4 @@
+import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement} from "../assessment/question-ai-enhancement.mjs?v=1";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-tool-tabs";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -7,6 +8,7 @@ const api=httpsCallable(getFunctions(app,"asia-southeast1"),"teacherBlueprints")
 const scopedAssessmentApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAssessments");
 const schoolAcademicsApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
 const migrationApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAssessmentMigration");
+const schoolAIApi=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAI",{timeout:115000});
 const el=id=>document.getElementById(id),status=el("tl-status"),workspace=el("tl-workspace");
 const form=el("tl-create"),list=el("tl-list"),shareDialog=el("tl-share-dialog"),
   previewDialog=el("tl-preview-dialog"),personalizationDialog=el("tl-personalization-dialog"),legacyDialog=el("tl-legacy-dialog"),editorDialog=el("tl-editor-dialog");
@@ -228,12 +230,75 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
   }catch(error){editorStatus(error.message||"Complete the question content before duplicating it.");}
  },true);
  duplicate.dataset.choiceCopy="";
- tools.append(up,down,duplicate,remove);questionActions.append(pointsLabel,tools);
+ const aiPanel=choiceControl("section",{className:"rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-3 mt-2",hidden:true});
+ const aiButton=actionButton("Enhance with AI",()=>void suggestQuestion(),true);
+ aiButton.title="Send only plain question and option text to the configured school AI for teacher-reviewed suggestions";
+ function aiSnapshot(){
+  const lines=[...options.children];
+  if(Object.keys(row.readPromptContent()).length||lines.some(line=>Object.keys(line.readOptionContent()).length))
+   throw Error("AI enhancement currently supports plain-text questions only. Image and equation questions remain unchanged.");
+  return {prompt:prompt.value,options:lines.map(line=>line.querySelector('input[type="text"]').value),
+   ids:lines.map(line=>line.dataset.optionId),correctIndex:lines.findIndex(line=>line.querySelector('input[type="radio"]').checked)};
+ }
+ async function suggestQuestion(){
+  if(pendingWrite||aiButton.disabled||!editorDialog.open)return;
+  aiButton.disabled=true;aiPanel.hidden=false;aiPanel.replaceChildren();
+  try{
+   const original=aiSnapshot(),fingerprint=JSON.stringify(original),lease=picker.scope.lease();
+   const payload=questionEnhancementPayload(original);
+   aiPanel.append(choiceControl("p",{className:"text-sm",textContent:"Generating an editable proposal with the configured school AI…"}));
+   const response=await performScoped(schoolAIApi,"generate",{purpose:"assessment_authoring",requestId:choiceId(),payload});
+   picker.scope.assertLease(lease);
+   if(!editorDialog.open||!row.isConnected)return;
+   if(JSON.stringify(aiSnapshot())!==fingerprint)throw Error("The question changed during generation. Request a fresh suggestion.");
+   const suggestion=parseQuestionEnhancement(response,original.options.length);
+   aiPanel.replaceChildren(choiceControl("p",{className:"font-bold text-sm",textContent:"Review AI changes"}),
+    choiceControl("p",{className:"text-xs",textContent:"Yellow marks proposed changes. Edit any suggestion, choose which to apply, and verify the correct answer. Nothing is saved or applied automatically."}));
+   const fields=[];
+   function diff(label,before,after,maxLength){
+    const wrap=choiceControl("div",{className:"space-y-1 rounded-lg border p-2 "+(before===after?"bg-white":"bg-amber-50 border-amber-300")});
+    const accept=choiceControl("input",{type:"checkbox",checked:before!==after});
+    const title=choiceControl("label",{className:"flex items-center gap-2 font-bold text-xs",textContent:label+" · apply suggestion"});title.prepend(accept);
+    const old=choiceControl("p",{className:"text-xs text-slate-600 break-words",textContent:"Original: "+(before||"(empty)")});
+    const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:after});
+    value.setAttribute("aria-label",label+" AI proposal");
+    value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
+    wrap.append(title,old,value);aiPanel.append(wrap);fields.push({accept,value,before});
+   }
+   diff("Question",original.prompt,suggestion.prompt,2000);
+   suggestion.options.forEach((value,index)=>diff("Option "+String.fromCharCode(65+index),original.options[index],value,500));
+   const keyLabel=choiceControl("label",{className:"block text-sm font-semibold",textContent:"Correct answer to apply"});
+   const key=choiceControl("select",{className:"tl-input"});key.add(new Option("Keep original answer","keep"));
+   suggestion.options.forEach((_,index)=>key.add(new Option("Option "+String.fromCharCode(65+index),String(index))));
+   key.value=String(suggestion.correctIndex);keyLabel.append(key);aiPanel.append(keyLabel);
+   const message=choiceControl("p",{className:"text-xs text-slate-700"});message.setAttribute("role","status");
+   const apply=actionButton("Apply selected changes",()=>{
+    if(pendingWrite)return;
+    try{
+     picker.scope.assertLease(lease);
+     if(!editorDialog.open||!row.isConnected||JSON.stringify(aiSnapshot())!==fingerprint)throw Error("The question changed. Generate a fresh proposal before applying.");
+     const values=fields.map(f=>f.accept.checked?f.value.value:f.before);
+     const proposedKey=key.value==="keep"?original.correctIndex:Number(key.value);
+     const valid=validateQuestionEnhancement({prompt:values[0],options:values.slice(1),correctIndex:proposedKey},original.options.length);
+     prompt.value=valid.prompt;prompt.dispatchEvent(new Event("input",{bubbles:true}));
+     [...options.children].forEach((line,index)=>{
+      const input=line.querySelector('input[type="text"]');input.value=valid.options[index];input.dispatchEvent(new Event("input",{bubbles:true}));
+      const radio=line.querySelector('input[type="radio"]');radio.checked=index===valid.correctIndex;radio.dispatchEvent(new Event("input",{bubbles:true}));
+     });
+     aiPanel.replaceChildren(choiceControl("p",{className:"text-sm text-emerald-800",textContent:"Selected changes applied to the editable draft. Save the assessment when you are satisfied."}));
+    }catch(error){message.textContent=error?.message||"The proposal could not be applied.";}
+   },true);
+   const discard=actionButton("Discard proposal",()=>{aiPanel.hidden=true;aiPanel.replaceChildren();},true);
+   const actions=choiceControl("div",{className:"flex flex-wrap gap-2"});actions.append(apply,discard);aiPanel.append(message,actions);
+  }catch(error){if(editorDialog.open&&row.isConnected)aiPanel.replaceChildren(choiceControl("p",{className:"text-sm text-amber-900",textContent:error?.message||"AI unavailable. Your draft was not changed."}));}
+  finally{aiButton.disabled=false;}
+ }
+ tools.append(up,down,duplicate,aiButton,remove);questionActions.append(pointsLabel,tools);
  questionPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Question"}),prompt,promptEditor.element,questionActions);
  const answerPane=choiceControl("div",{className:"tl-choice-answer-pane"});
  answerPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Answer options · select the correct answer"}),options,add);
  const error=choiceControl("p",{className:"tl-choice-error",hidden:true});error.setAttribute("role","alert");error.id="choice-error-"+row.dataset.questionId;
- layout.append(questionPane,answerPane);row.append(title,layout,error);
+ layout.append(questionPane,answerPane);row.append(title,layout,aiPanel,error);
  row.addEventListener("input",event=>{event.target.removeAttribute?.("aria-invalid");if(event.target.type==="radio")row.querySelector(".tl-choice-answer-pane").removeAttribute("aria-invalid");});
  if(afterRow?.parentElement===host)host.insertBefore(row,afterRow.nextElementSibling);else host.append(row);
  for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
