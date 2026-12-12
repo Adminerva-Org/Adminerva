@@ -115,6 +115,8 @@ function clearBoard(preserveRotation = false) {
   board.hidden = true;
   lobbyBoard.hidden=true;
   byId("lobby-school-name").textContent="";
+  byId("lobby-school-short-name").textContent="";
+  byId("lobby-school-short-name").hidden=true;
   byId("lobby-items-state").textContent="";
   byId("class-actions").hidden=true;
   byId("school-feature").hidden=true;
@@ -166,6 +168,9 @@ function showLobby(feed){
   byId("display-title").textContent=feed.label;
   byId("school-date").textContent=feed.date;
   byId("lobby-school-name").textContent=feed.schoolName;
+  const shortName=byId("lobby-school-short-name");
+  shortName.textContent=feed.schoolShortName;
+  shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
   byId("lobby-items-state").textContent="School announcements are not connected yet.";
   timeZone=feed.timeZone;
   schoolTimeAnchor={server:feed.displayTimeMs,monotonic:performance.now()};
