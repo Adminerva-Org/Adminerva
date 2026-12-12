@@ -155,6 +155,7 @@ if(host){
               <label class="text-sm font-bold text-slate-700">Default response *
                 <select name="defaultSubmissionSource" class="tl-input">
                   <option value="text">Written response</option>
+                  <option value="multiple_choice">Multiple choice</option>
                   <option value="link">Submission link</option>
                   <option value="studio">Adminerva Studio</option>
                   <option value="github">GitHub / Repository</option>
@@ -183,7 +184,14 @@ if(host){
             </label>
           </section>
 
-          <section class="tl-section">
+          <section class="tl-section" id="tl-choice-editor" hidden>
+            <h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3>
+            <p class="mt-1 mb-3 text-xs text-slate-600">Add 1–20 questions. Select one correct option per question. Question points automatically determine the rubric and maximum. The key is private to authorized teachers.</p>
+            <div id="tl-choice-questions" class="space-y-3"></div>
+            <button type="button" class="tl-action alt mt-3" id="tl-choice-add">Add question</button>
+            <p id="tl-choice-total" class="mt-2 text-sm font-bold" aria-live="polite"></p>
+          </section>
+          <section class="tl-section" id="tl-rubric-section">
             <h3 class="font-extrabold text-slate-900">2. Rubric</h3>
             <p class="mt-1 mb-3 text-xs text-slate-500">Use one criterion per line in the format <strong>Criterion | points</strong>.</p>
             <label class="text-sm font-bold text-slate-700">Published evaluation criteria
@@ -191,7 +199,7 @@ if(host){
             </label>
           </section>
 
-          <section class="tl-section">
+          <section class="tl-section" id="tl-assessment-mode-section">
             <h3 class="font-extrabold text-slate-900">3. Assessment mode</h3>
             <label class="mt-3 block text-sm font-bold text-slate-700">Mode
               <select name="personalizationMode" id="tl-personalization-mode" class="tl-input">
@@ -291,6 +299,7 @@ if(host){
             <label class="text-sm font-bold">How will learners respond?
               <select name="submissionSource" class="tl-input" required>
                 <option value="text">Written response in Adminerva</option>
+                <option value="multiple_choice">Multiple choice in Adminerva</option>
                 <option value="link">Submission link</option>
                 <option value="studio">Adminerva Studio project</option>
                 <option value="github">GitHub / repository evidence</option>
