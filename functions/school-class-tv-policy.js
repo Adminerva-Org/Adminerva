@@ -1,5 +1,5 @@
 "use strict";
-const {lobbyTarget,sameLobbyScope}=require("./school-display-channel-types.js");
+const {informationTarget,sameInformationScope}=require("./school-display-channel-types.js");
 
 // Canonical mode validates exact identifiers; the service must still verify
 // the school, year, section, active adviser and per-device or user authority.
@@ -35,6 +35,9 @@ function sameScope(record, scope) {
 
 const CANONICAL_SCOPE_MODE = "canonical-advisories";
 // Shared fail-closed runtime gate. New code issuance is independent of existing leases.
+function departmentRuntimeEnabled(env = process.env) {
+  return env.ADMINERVA_CLASS_TV_ENABLED === "true" && env.ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED === "true";
+}
 function lobbyRuntimeEnabled(env = process.env) {
   return env.ADMINERVA_CLASS_TV_ENABLED === "true" && env.ADMINERVA_TV_LOBBY_ENABLED === "true";
 }
@@ -46,7 +49,7 @@ function isClassroomChannel(row) {
 }
 
 function sameDisplayScope(record,scope){
-  if(lobbyTarget(scope))return sameLobbyScope(record,scope);
+  if(informationTarget(scope))return sameInformationScope(record,scope);
   return isClassroomChannel(record)&&isClassroomChannel(scope)&&sameScope(record,scope);
 }
 
@@ -90,4 +93,4 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   return {label, validUntil, schedule: slots, items};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled};
+module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled};
