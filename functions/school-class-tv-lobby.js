@@ -85,7 +85,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    tx.set(poolRef,poolRecord(scope,config,leases.map(row=>row.deviceId===input.deviceId?{...row,expiresAtMs}:row)));
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
- return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,timeZone,date,
+ return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,schoolShortName:safeText(profile?.shortName,60),timeZone,date,
    serverNow:now,validUntil:Math.min(now+30000,expiresAtMs),leaseExpiresAtMs:expiresAtMs,itemState:"unavailable",items:[]};
 }
 async function releaseLobby({db,tx,input,secret,now}){
