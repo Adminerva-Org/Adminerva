@@ -74,6 +74,14 @@
         <label class="sa-pin"><input type="checkbox" name="notify"> Show in Notification Center</label>
         <p class="sa-muted">The bell shows a live announcement link while you are eligible to read it. This does not send a device push, email or SMS.</p>
         <p class="sa-muted">Priority controls ticker order and appearance. Pinning keeps this notice above ordinary notices until it is unpinned, archived or expires.</p>
+        <div id="sa-public-event" hidden>
+          <label><input type="checkbox" name="eventEnabled"> Include in public event calendar</label>
+          <p class="sa-muted">Enter the event's actual start and end in your device time. The display uses the school's time zone. Publication and removal remain controlled by the announcement deadline.</p>
+          <div id="sa-event-dates" hidden>
+            <label>Event starts <input type="datetime-local" name="eventStartsAt" disabled></label>
+            <label>Event ends <input type="datetime-local" name="eventEndsAt" disabled></label>
+          </div>
+        </div>
         <label>Publish at (optional, your device time)<input name="scheduledAt" type="datetime-local"></label>
         <p class="sa-muted">Leave blank to publish now. Scheduled notices are checked every five minutes and require the publisher to retain authority.</p>
         <label>Announcement deadline (optional, your device time)
@@ -95,6 +103,6 @@
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms6"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261207-comms6"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261212-public-events1"></script>
 </body>
 </html>
