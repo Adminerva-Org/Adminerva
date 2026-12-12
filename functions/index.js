@@ -37,7 +37,7 @@ const callOptions={region:"asia-southeast1",maxInstances:3,concurrency:10,timeou
 const PLATFORM_PREVIEW_MUTATION=/^(create|update|upsert|edit|change|delete|archive|publish|unpublish|save|set|assign|grant|revoke|suspend|restore|import|deploy|submit|grade|review|approve|reject|reopen|close|start|end|activate|record|apply|write|link|unlink|accept|invite|enroll|remove|add|sync|finalize|release|lock|unlock|mark|request|cancel|reset|clear|purge|migrate|adopt|withdraw|return|enable|disable|refresh)/i;
 const CLASS_TV_MUTATIONS=new Set(["officer_set","content_draft","content_publish","content_withdraw",
   "display_rotate_pin","display_access_code","display_rotate_code","display_disable","display_device_revoke","admin_display_disable",
-  "rotate_display_channel_code","reveal_display_channel_code","activate_display_channel","disable_display_channel","revoke_display_channel_device"]);
+  "rotate_display_channel_code","reveal_display_channel_code","activate_display_channel","disable_display_channel","revoke_display_channel_device","update_display_channel_presentation"]);
 async function rejectPlatformPreviewMutation(request,{allowPlatformSchoolWrites=false,diagnosticsService=null}={}){
   if(allowPlatformSchoolWrites)return null;
   const uid=request?.auth?.uid,schoolId=String(request?.data?.schoolId||"").trim(),
