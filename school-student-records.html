@@ -306,6 +306,21 @@
       <p id="sr-historical-alumni-status" class="sr-muted" role="status" aria-live="polite"></p>
     </div>
   </dialog>
+  <dialog id="sr-clearance-dialog" class="sr-dialog" aria-labelledby="sr-clearance-title">
+    <form id="sr-clearance-form" class="sr-card grid gap-3">
+      <div class="flex flex-wrap gap-2 justify-between items-start"><div><h2 id="sr-clearance-title" class="text-xl font-extrabold">Registration clearance review</h2><p id="sr-clearance-target" class="sr-muted"></p></div><button id="sr-clearance-close" type="button" class="sr-btn secondary">Close</button></div>
+      <p class="sr-muted">Record office confirmations for this official registration. This does not certify clearance, change a balance or item loan, or block or approve graduation, transfer or enrollment. The school may require other offices.</p>
+      <div id="sr-clearance-list" class="sr-list"></div>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="text-sm font-bold">Office<select name="office" class="sr-input mt-1"><option value="registrar">Registrar</option><option value="finance">Finance</option><option value="library">Library</option><option value="property">Property / equipment</option></select></label>
+        <label class="text-sm font-bold">Evidence status<select name="state" class="sr-input mt-1"><option value="pending">Not reviewed / pending</option><option value="documented_clear">Documented clear</option><option value="documented_hold">Documented hold</option></select></label>
+      </div>
+      <label class="text-sm font-bold">Office reference only<input name="reference" class="sr-input mt-1" maxlength="120" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9._:/\-]{2,119}" placeholder="OFFICE-REFERENCE"><span class="sr-muted">No balances, health information, names, credentials or other private details.</span></label>
+      <label class="text-sm font-bold flex items-start gap-2"><input name="confirmOfficeEvidence" type="checkbox"> I reviewed the office's documented confirmation for this registration.</label>
+      <button id="sr-clearance-save" type="submit" class="sr-btn" disabled>Record office evidence</button>
+      <p id="sr-clearance-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
   <dialog id="sr-departure-dialog" class="sr-dialog" aria-labelledby="sr-departure-title">
     <form id="sr-departure-form" class="sr-card grid gap-3">
       <div class="flex flex-wrap justify-between items-start gap-2"><div><h2 id="sr-departure-title" class="text-xl font-extrabold">Review graduate access</h2><p id="sr-departure-target" class="sr-muted"></p></div><button id="sr-departure-close" class="sr-btn secondary" type="button">Close</button></div>
@@ -363,7 +378,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261212-registrar-continuity2"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261212-clearance1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=5e269280ddbf"></script>
 </body>
 </html>

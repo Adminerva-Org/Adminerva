@@ -538,3 +538,24 @@ test("Registrar queue and alumni refresh clear stale records, retain errors and 
   assert.match(recordsUi,/queueError=""\;recordsMode="students"/);
   assert.match(recordsUi,/alumniError=""\;requestedAlumni=false/);
 });
+
+
+test("registration clearance evidence is independently revisioned and stale after placement change",()=>{
+ const {registrationBasis,clearanceInput,clearanceView}=require("../functions/school-registration-clearance.js");
+ const row={schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"sec",status:"active",revision:1};
+ const basis=registrationBasis(row),input={office:"finance",state:"documented_clear",reference:"FIN-123",expectedBasis:basis,expectedRevision:0,confirmOfficeEvidence:true};
+ assert.equal(clearanceInput(input).reference,"FIN-123");
+ for(const change of [{office:"clinic"},{state:"cleared"},{reference:""},{reference:"student balance 1500"},{confirmOfficeEvidence:false},{expectedRevision:-1},{expectedBasis:"wrong"}])assert.throws(()=>clearanceInput({...input,...change}));
+ assert.equal(clearanceInput({...input,state:"pending",reference:"",confirmOfficeEvidence:false}).state,"pending");
+ assert.throws(()=>clearanceInput({...input,state:"pending"}));
+ const evidence={state:"documented_clear",reference:"FIN-123",revision:1,registrationBasis:basis};
+ assert.equal(clearanceView(evidence,basis,"finance").state,"documented_clear");
+ for(const change of [{status:"ended"},{revision:2},{sectionId:"other"},{personId:"other"},{schoolId:"other"}]){
+  const result=clearanceView(evidence,registrationBasis({...row,...change}),"finance");
+  assert.equal(result.state,"pending");assert.equal(result.stale,true);assert.equal(result.revision,1);
+ }
+ assert.equal(clearanceView(null,basis,"library").revision,0);
+ assert.match(service,/REGISTRATION_CLEARANCE_ACTIONS.has\(input.action\).*registrationClearanceAction/);
+ assert.match(recordsHtml,/id="sr-clearance-dialog"/);
+ assert.match(recordsUi,/expectedBasis:state.data.basis/);
+});

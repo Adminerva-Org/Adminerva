@@ -18,6 +18,7 @@ let profileData=null,profileRun=0,profileDirty=false;
 let transferHandoff=null,transferRun=0;
 let departure=null,departureRun=0;
 let historicalAlumni=null,historicalAlumniRun=0;
+let registrationClearance=null,clearanceRun=0;
 let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0,queueError="";
 let alumniRows=[],alumniCursor=null,alumniRun=0,alumniBusy=false,alumniReview=0,alumniExcluded=0,alumniError="";
@@ -165,6 +166,7 @@ function renderRegistrations(data){
     }
     if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Request transfer certificate / view status",{tone:"secondary",onClick:()=>void reviewTransferCertificate(record)}));
     if(picker.scope.current.enrollmentMode==="canonical"&&!picker.scope.current.platformOverride){
+      if(["active","ended"].includes(record.status))row.append(button("Clearance review",{tone:"secondary",onClick:()=>void openRegistrationClearance(data.person.personId,record)}));
       if(record.status==="ended"&&record.progressionType==="graduation"&&picker.scope.current.roles.includes("school_admin")&&data.person.accountLinked)row.append(button("Review graduate access",{tone:"secondary",onClick:()=>void openDeparture(data.person.personId,record.registrationId,data.person.displayName)}));
       if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Receiving-school handoff",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"outgoing")}));
       if(record.status==="active"&&record.incomingTransferEligible&&!record.transferHandoffVerified)row.append(button("Verify incoming transfer",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"incoming")}));
@@ -607,7 +609,7 @@ function renderFile(data){
 async function openStudent(personId,{force=false}={}){
   if(saving&&!force)return;
   if(profileDirty&&!force&&!confirm("Discard unsaved profile changes?"))return;
-  closeHistoricalAlumni(true);closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
+  closeRegistrationClearance(true);closeHistoricalAlumni(true);closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
   if(current?.person.personId!==personId){fileView="registrations";fileHost.hidden=true;}
   historyBusy=false;const run=++fileRun;status.textContent="Loading student record…";
   try{
@@ -714,6 +716,72 @@ get("sr-guardian-lifecycle-form").addEventListener("submit",event=>{
     }catch(error){status.textContent=error?.message||"Guardian relationship lifecycle change failed.";}
     finally{setSaving(false);}
   })();
+});
+
+const clearanceLabels={registrar:"Registrar",finance:"Finance",library:"Library",property:"Property / equipment"};
+const clearanceStates={pending:"Not reviewed / pending",documented_clear:"Documented clear",documented_hold:"Documented hold"};
+function closeRegistrationClearance(force=false){
+ if(saving&&!force)return;
+ ++clearanceRun;registrationClearance=null;get("sr-clearance-form").reset();get("sr-clearance-list").replaceChildren();
+ get("sr-clearance-status").textContent="";get("sr-clearance-dialog").close();
+}
+function renderRegistrationClearance(){
+ const state=registrationClearance,form=get("sr-clearance-form"),host=get("sr-clearance-list");host.replaceChildren();
+ const data=state?.data;
+ for(const item of data?.items||[]){
+  const row=document.createElement("div");row.className="sr-row";
+  row.append(textNode("strong",clearanceLabels[item.office]),textNode("span",clearanceStates[item.state]+(item.stale?" · previous evidence outdated":""),"sr-muted"));
+  if(item.reference)row.append(textNode("span","Reference: "+item.reference,"sr-muted"));host.append(row);
+ }
+ const selected=data?.items.find(item=>item.office===form.elements.office.value);
+ form.elements.office.disabled=saving||!data;
+ form.elements.state.disabled=saving||!selected;
+ form.elements.reference.disabled=saving||!selected||form.elements.state.value==="pending";
+ form.elements.reference.required=form.elements.state.value!=="pending";
+ form.elements.confirmOfficeEvidence.disabled=saving||!selected||form.elements.state.value==="pending";
+ form.elements.confirmOfficeEvidence.required=form.elements.state.value!=="pending";
+ get("sr-clearance-save").disabled=saving||!selected;
+}
+function selectClearanceOffice(){
+ const form=get("sr-clearance-form"),item=registrationClearance?.data?.items.find(row=>row.office===form.elements.office.value);
+ form.elements.state.value=item?.state||"pending";form.elements.reference.value=item?.stale?"":item?.reference||"";form.elements.confirmOfficeEvidence.checked=false;
+ renderRegistrationClearance();
+}
+async function openRegistrationClearance(personId,record){
+ if(saving||picker.scope.current?.platformOverride)return;
+ const run=++clearanceRun,schoolId=picker.scope.current.schoolId,registrationId=record.registrationId;
+ registrationClearance={schoolId,personId,registrationId,data:null};const form=get("sr-clearance-form");form.reset();
+ get("sr-clearance-target").textContent=(current?.person.displayName||"Student")+" · "+recordLabel(record);
+ get("sr-clearance-status").textContent="Checking official registration and recorded office evidence…";renderRegistrationClearance();get("sr-clearance-dialog").showModal();
+ try{
+  const result=await perform("get_registration_clearance",{personId,registrationId});
+  if(run!==clearanceRun)return;
+  if(result.schoolId!==schoolId||result.personId!==personId||result.registrationId!==registrationId)throw new Error("Unexpected registration scope.");
+  registrationClearance.data=result;get("sr-clearance-status").textContent="Review each office's documented evidence. This is not an official clearance decision.";selectClearanceOffice();
+ }catch(error){if(run===clearanceRun)get("sr-clearance-status").textContent=(error?.message||"Clearance review unavailable.")+" Close and reopen to retry.";}
+}
+get("sr-clearance-close").addEventListener("click",()=>closeRegistrationClearance());
+get("sr-clearance-dialog").addEventListener("cancel",event=>{event.preventDefault();closeRegistrationClearance();});
+get("sr-clearance-form").elements.office.addEventListener("change",selectClearanceOffice);
+get("sr-clearance-form").elements.state.addEventListener("change",()=>{
+ const form=get("sr-clearance-form");if(form.elements.state.value==="pending")form.elements.reference.value="";
+ form.elements.confirmOfficeEvidence.checked=false;renderRegistrationClearance();
+});
+get("sr-clearance-form").addEventListener("submit",event=>{
+ event.preventDefault();const form=event.currentTarget,state=registrationClearance,run=clearanceRun;
+ const office=form.elements.office.value,item=state?.data?.items.find(row=>row.office===office);
+ if(saving||!item||!form.reportValidity())return;
+ const next=form.elements.state.value,reference=next==="pending"?"":form.elements.reference.value.trim(),confirmOfficeEvidence=form.elements.confirmOfficeEvidence.checked;
+ void (async()=>{
+  setSaving(true,"Recording documented office evidence…");renderRegistrationClearance();
+  try{
+   const result=await perform("record_registration_clearance",{personId:state.personId,registrationId:state.registrationId,expectedBasis:state.data.basis,office,state:next,reference,confirmOfficeEvidence,expectedRevision:item.revision});
+   if(run!==clearanceRun)return;
+   if(result.schoolId!==state.schoolId||result.personId!==state.personId||result.registrationId!==state.registrationId)throw new Error("Unexpected registration scope.");
+   state.data=result;get("sr-clearance-status").textContent="Office evidence saved. No enrollment or departmental records changed.";selectClearanceOffice();
+  }catch(error){if(run===clearanceRun){state.data=null;get("sr-clearance-status").textContent=(error?.message||"Save could not be confirmed.")+" Close and reopen to review the current evidence.";}}
+  finally{setSaving(false);if(run===clearanceRun)renderRegistrationClearance();}
+ })();
 });
 
 function closeHistoricalAlumni(force=false){
@@ -1095,7 +1163,7 @@ picker=createTenantSchoolPicker({
     if(profileDirty&&!confirm("Discard unsaved profile changes?"))throw new Error("Finish the profile edit before switching schools.");
     if(externalDirty&&!confirm("Discard unsaved source record changes?"))throw new Error("Finish the source record edit before switching schools.");
     clearExternal();
-    closeHistoricalAlumni(true);closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
+    closeRegistrationClearance(true);closeHistoricalAlumni(true);closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
     ++alumniRun;alumniRows=[];alumniCursor=null;alumniBusy=false;alumniReview=0;alumniExcluded=0;alumniError="";requestedAlumni=false;get("sr-alumni-workspace").hidden=true;get("sr-alumni-list").replaceChildren();get("sr-alumni-search").value="";get("sr-alumni-source").value="canonical";get("sr-alumni-batch-year").value="";get("sr-alumni-batch-level").value="";get("sr-alumni-status").textContent="";
