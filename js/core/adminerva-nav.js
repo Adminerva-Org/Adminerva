@@ -61,7 +61,7 @@ const initializeNavigation = () => {
 
   const root = document.getElementById("adminerva-nav");
   if (!root) return;
-  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null;
+  let currentRole, disclosures = [], utilitiesMounted = false, navigationEpoch=0, desktopOverflowObserver=null,homeNoticeInput=null;
   let lastRenderRole="",advisoryGranted=false,advisoryKey="",advisoryEpoch=0,renderedLocation="",recordContext=null;
   const previewMemory=new Map();
   const previewKey=()=>root.dataset.verifiedRole&&root.dataset.verifiedAccountUid?["Adminerva_navigation_preview",root.dataset.verifiedAccountUid,root.dataset.verifiedSchoolId||"",root.dataset.verifiedRole,root.dataset.platformTestMode||"",root.dataset.platformAssistMode||""].map(encodeURIComponent).join(":"):"";
@@ -94,7 +94,7 @@ const initializeNavigation = () => {
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
   const previewScope=previewKey();
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-registrar-direct");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-action1");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -536,6 +536,14 @@ const initializeNavigation = () => {
     }else{const p=document.createElement("p");p.textContent="Use the workspace launcher to select an available workspace or enable Navigation Preview.";previewHost.append(p);}
   }
   if(previewScope)import("./navigation-command.mjs?v=20261212-command1").then(module=>{if(turn===navigationEpoch)module.updateNavigationFinder(root,ia);}).catch(error=>console.warn("Navigation finder unavailable:",error));
+  if(root.dataset.verifiedAccountUid&&root.dataset.verifiedRole&&(ia.activeWorkspaceId==="home"||document.getElementById("action-center"))&&location.pathname.split("/").pop()===homeRoute.split(/[?#]/)[0]){
+    import("./home-action-center.mjs?v=20261212-action1").then(module=>{
+      if(turn!==navigationEpoch)return;
+      module.updateHomeActionCenter(root,ia,scope=>{
+        const input=homeNoticeInput?.(scope);return input?.status==="ready"?{status:"ready",counts:module.summarizeSchoolActionNotices(input.items,{...scope,readKeys:input.readKeys,muted:input.muted})}:input;
+      });
+    }).catch(error=>console.warn("Home Action Center unavailable:",error));
+  }
   if (utilitiesMounted) return;
   utilitiesMounted = true;
   const reportButton = root.querySelector('button[title="Report Issue"]');
@@ -557,7 +565,7 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261205-visual1").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261212-action1").then(module => {homeNoticeInput=module.homeActionNoticeInput;module.mountNotificationCenter();document.dispatchEvent(new Event("adminerva:action-notices-changed"));})
       .catch(error => console.warn("Notification center unavailable:", error));
   }
   import("./account-context-switcher.mjs?v=e3606bb33b0d")
