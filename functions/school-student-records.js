@@ -13,6 +13,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {ACTIONS:ADMISSION_DOCUMENT_ACTIONS,admissionDocumentAction}=require("./school-admission-documents.js");
 const {ACTIONS:CREDENTIAL_ACTIONS,registrarCredentialAction,CREDENTIAL_TYPES}=require("./school-record-credentials.js");
 const {ACTIONS:EXTERNAL_ACADEMIC_ACTIONS,externalAcademicAction}=require("./school-external-academic-records.js");
+const {ACTIONS:TRANSFER_HANDOFF_ACTIONS,registrarTransferHandoff}=require("./school-transfer-handoff.js");
 const {
   normalizeGuardianEmail,guardianContactIdForEmail,guardianRelationshipId
 }=require("./school-guardian-identity.js");
@@ -189,6 +190,7 @@ function createSchoolStudentRecordsService({db}){
          (school.data().state==="draft"&&!member.data().roles.includes("school_admin")))
         deny("permission-denied","An active school Registrar or School Administrator membership is required.");
     }
+    if(TRANSFER_HANDOFF_ACTIONS.has(input.action))return registrarTransferHandoff({db,ctx,input});
     if(CREDENTIAL_ACTIONS.has(input.action))return registrarCredentialAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});
     if(EXTERNAL_ACADEMIC_ACTIONS.has(input.action))return externalAcademicAction({db,ctx,input,requireMembership:requireRegistrarMembership,student});
     if(input.action==="student_record_readiness"){
@@ -451,6 +453,7 @@ function createSchoolStudentRecordsService({db}){
           termName:labels["terms/"+row.termId]||row.termId,
           sectionName:labels["sections/"+row.sectionId]||row.sectionId,
           progressionType:row.progressionType||null,endReasonType:row.endReasonType||null,
+          applicationId:row.applicationId||null,transferHandoffVerified:Boolean(row.transferHandoffId),
           previousRegistrationId:row.previousRegistrationId||null,
           progressedToRegistrationId:row.progressedToRegistrationId||null,
           revision:Number(row.revision)||1,createdAt:millis(row.createdAt),endedAt:millis(row.endedAt)

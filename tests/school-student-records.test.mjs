@@ -283,3 +283,18 @@ test("transfer certificate lookup is exact, preserves existing lifecycle, and fa
  assert.equal(transferRequestReview([{...row,certificateDraft:{registrationId:"other"}}],scope).state,"conflict");
  assert.equal(transferRequestReview([{...row,status:"unknown"}],scope).state,"conflict");
 });
+
+test("transfer handoff matches exact recorded student identity without granting login access",()=>{
+ const {transferIdentityMatches,tokenMatches,recordId}=require("../functions/school-transfer-handoff.js");
+ const {createHash}=require("node:crypto");
+ const p={displayName:"Example Student",birthDate:"2010-04-01",accountResponsibility:"student",activationEmailHash:"a".repeat(64)};
+ assert.equal(transferIdentityMatches(p,{...p,displayName:" example  student "}),true);
+ for(const q of [{...p,displayName:"Different"},{...p,birthDate:"2010-04-02"},{...p,activationEmailHash:"b".repeat(64)},{...p,accountResponsibility:"guardian"},{...p,activationEmailHash:null}])assert.equal(transferIdentityMatches(p,q),false);
+ const secret="a".repeat(64),row={state:"issued",expiresAtMs:200,secretHash:createHash("sha256").update(secret).digest("hex")};
+ assert.equal(tokenMatches(row,secret,100),true);
+ assert.equal(tokenMatches(row,secret,200),false);
+ assert.equal(tokenMatches(row,"b".repeat(64),100),false);
+ assert.equal(tokenMatches({...row,state:"linked"},secret,100),false);
+ assert.equal(tokenMatches({...row,state:"revoked"},secret,100),false);
+ assert.notEqual(recordId("source","reg"),recordId("other","reg"));
+});
