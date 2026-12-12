@@ -181,7 +181,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    if(!current(s,g))return;
    if(result?.schoolId!==s||typeof result.channel?.enabled!=="boolean")throw Error("Unexpected save response");
    state(false);await load();
-   if(current(s,g)&&ready)message(action==="update_display_channel_presentation"?"Display appearance saved. Existing access code and devices are unchanged.":result.channel.enabled?"Channel saved. Use Show / hide access code when needed.":result.channel.status==="disabled"?"Channel disabled. Previous access code retired.":"Channel draft saved. No display access has been enabled.");
+   if(current(s,g)&&ready)message(action==="update_display_channel_service_info"?"Service information saved. Existing access code and devices are unchanged.":action==="update_display_channel_presentation"?"Display appearance saved. Existing access code and devices are unchanged.":result.channel.enabled?"Channel saved. Use Show / hide access code when needed.":result.channel.status==="disabled"?"Channel disabled. Previous access code retired.":"Channel draft saved. No display access has been enabled.");
   }catch(error){
    if(current(s,g)){
     ready=false;
