@@ -29,11 +29,12 @@ const callStudioVariant=input=>{
 };
 const assignmentField=id=>document.getElementById(id);
 const assignmentParams=new URLSearchParams(location.search);
-const selectedSubjectName=assignmentParams.get("subject")||"Computer Programming";
+const selectedSubjectName=assignmentParams.get("subject")||"";
 const selectedSubjectId=assignmentParams.get("subjectId")||"";
-const legacySubjectEnabled=!selectedSubjectId||/computer\s*programming|programming/i.test(selectedSubjectName);
+// Historical flat assessments are not part of any exact canonical offering.
+const legacySubjectEnabled=!assignmentParams.get("offeringId")&&((!selectedSubjectId&&!selectedSubjectName)||selectedSubjectId==="computer-programming"||(!selectedSubjectId&&/computer\s*programming|programming/i.test(selectedSubjectName)));
 const subjectLabel=assignmentField("assignmentSubjectLabel");
-if(subjectLabel)subjectLabel.textContent=selectedSubjectName;
+if(subjectLabel)subjectLabel.textContent=selectedSubjectName||"All subjects";
 const legacySection=assignmentField("legacyAssignmentsSection");
 if(legacySection)legacySection.hidden=!legacySubjectEnabled;
 async function loadPersonalizedAssignment(assessment){

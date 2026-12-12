@@ -9,11 +9,34 @@ const PAGES = new Set([
   'reclaim-inbox.html', 'people-access.html', 'student-playground.html',
   'school-gradebook.html', 'student-subject.html', 'teacher-classroom.html', 'school-announcements.html', 'platform-announcements.html'
 ]);
+// Classroom anchors and exact assessment IDs are the only new hash routes.
+const identifier=/^[A-Za-z0-9_-]{1,160}$/;
+const schoolIdentifier=/^[a-z][a-z0-9-]{1,63}$/;
 export function notificationTarget(value) {
   const raw=String(value||'');
-  const match=raw.match(/^([a-z-]+\.html)(?:\?([A-Za-z0-9%_.=&-]+))?$/);
+  const match=raw.match(/^([a-z-]+\.html)(?:\?([A-Za-z0-9%_.=&-]+))?(?:#([A-Za-z0-9_-]{1,160}))?$/);
   if(!match || !PAGES.has(match[1]))return 'issues.html';
+  const [,page,,hash]=match;
+  if(hash&&!(page==='student-assessments.html'||(['student-subject.html','teacher-classroom.html'].includes(page)&&hash==='class-stream')))return 'issues.html';
   return raw;
+}
+/** Project existing school notice metadata into a local destination. Never
+ * treat a school ID or task ID as authorization; target pages reverify access. */
+export function savedNotificationTarget(item={}) {
+  const target=notificationTarget(item.target);
+  if(!schoolIdentifier.test(String(item.schoolId||'')))return target;
+  const schoolId=String(item.schoolId);
+  if(target==='student-assessments.html'&&['assessment','grade','submission'].includes(item.type)&&identifier.test(String(item.sourceId||'')))
+    return 'student-assessments.html?schoolId='+encodeURIComponent(schoolId)+'#'+encodeURIComponent(item.sourceId);
+  if(/^student-subject\.html\?offeringId=[A-Za-z0-9_-]{1,160}(?:#class-stream)?$/.test(target)){
+    const [base]=target.split('#');
+    return base+'&schoolId='+encodeURIComponent(schoolId)+'#class-stream';
+  }
+  if(/^teacher-classroom\.html\?offeringId=[A-Za-z0-9_-]{1,160}(?:#class-stream)?$/.test(target)){
+    const [base]=target.split('#');
+    return base+'&schoolId='+encodeURIComponent(schoolId)+'#class-stream';
+  }
+  return target;
 }
 export function previewDestination(type) {
   switch(type) {
