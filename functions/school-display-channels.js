@@ -5,6 +5,8 @@
 const {createHash,randomBytes}=require("node:crypto");
 const {verifiedUid,checkedSchoolId,activeRoles,TenantAccessError}=require("./tenant-access.js");
 const {accessCodeFormat,FORMATS,allocateCode,recoverCode,codeRef,codeKey,codeIndexRecord,retiredCodeIndexRecord}=require("./school-class-tv-access-code.js");
+const {activeLeases,devicePoolRef,deviceRef,validDeviceId,MAX_ACTIVE_DEVICES}=require("./school-class-tv-device-store.js");
+const {sameLobbyScope}=require("./school-display-channel-types.js");
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const CHANNEL_ID=/^[a-f0-9]{32}$|^[a-f0-9]{64}$/;
 const {validMode,channelCatalog,departmentalScope,lobbyTarget}=require("./school-display-channel-types.js");
@@ -38,7 +40,7 @@ function resolveAccessCodeTarget(row,code){
  return {...department,pinEpoch:row.pinEpoch,codeFormat:format};
 }
 
-const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel"]);
+const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const clean=(value,max,required=false)=>{
  if(typeof value!=="string"||/[\u0000-\u001f\u007f]/.test(value)||value.trim().length>max||(required&&!value.trim()))deny("invalid-argument","Enter valid channel details.");
@@ -130,6 +132,40 @@ async function lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled}
    action,revision:next.revision,pinEpoch:next.pinEpoch,createdAtMs:now});
  return {schoolId,channel:result,...(allocation?{code:allocation.code}:{})};
 }
+// Called only inside the school-admin membership transaction. Leases denote
+// current authorization, not proof that a screen is presently online.
+async function manageChannelDevices({db,tx,schoolId,uid,input,now}){
+ const revoke=input.action==="revoke_display_channel_device";
+ const allowed=new Set(["action","schoolId","platformMode","channelId","expectedRevision",...(revoke?["deviceId"]:[])]);
+ if(Object.keys(input).some(field=>!allowed.has(field))||typeof input.channelId!=="string"||
+    !/^[a-f0-9]{32}$/.test(input.channelId)||!positive(input.expectedRevision)||
+    (revoke&&!validDeviceId(input.deviceId)))deny("invalid-argument","Review the channel and device details.");
+ const id=input.channelId,root="schools/"+schoolId+"/";
+ const row=(await tx.get(db.doc(root+"display_channels/"+id))).data(),scope=lobbyTarget(row);
+ const channel=lobbyProjection(row,schoolId,id);
+ if(!scope||!channel?.enabled||row.revision!==input.expectedRevision)
+   deny("failed-precondition","Channel changed. Refresh before managing devices.");
+ const poolRef=devicePoolRef(db,scope,id);
+ const leases=activeLeases((await tx.get(poolRef)).data(),scope,id,row.pinEpoch,now);
+ if(!leases)deny("failed-precondition","Device list requires review.");
+ const records=await Promise.all(leases.map(async lease=>({lease,ref:deviceRef(db,scope,lease.deviceId),
+   record:(await tx.get(deviceRef(db,scope,lease.deviceId))).data()})));
+ if(records.some(({lease,record})=>!sameLobbyScope(record,scope)||record.scopeId!==id||
+    record.deviceId!==lease.deviceId||record.state!=="active"||record.pinEpoch!==row.pinEpoch||
+    record.expiresAtMs!==lease.expiresAtMs||!Number.isSafeInteger(record.createdAtMs)||record.createdAtMs<0||record.createdAtMs>now))
+   deny("failed-precondition","Device records require review.");
+ const result={schoolId,channel,maxDevices:MAX_ACTIVE_DEVICES,devices:records.map(({record})=>({
+    deviceId:record.deviceId,pairedAtMs:record.createdAtMs,expiresAtMs:record.expiresAtMs}))};
+ if(!revoke)return result;
+ const selected=records.find(({lease})=>lease.deviceId===input.deviceId);
+ if(!selected)deny("failed-precondition","Device authorization changed. Refresh before revoking.");
+ tx.set(selected.ref,{...scope,scopeId:id,deviceId:input.deviceId,pinEpoch:row.pinEpoch,state:"revoked",
+    expiresAtMs:selected.record.expiresAtMs,revokedAtMs:now});
+ tx.set(poolRef,{...scope,scopeId:id,pinEpoch:row.pinEpoch,leases:leases.filter(lease=>lease.deviceId!==input.deviceId)});
+ tx.create(db.collection(root+"display_channel_audit").doc(),{...scope,actorUid:uid,action:input.action,
+    deviceId:input.deviceId,pinEpoch:row.pinEpoch,createdAtMs:now});
+ return {...result,devices:result.devices.filter(device=>device.deviceId!==input.deviceId)};
+}
 async function manageDisplayChannels({db,request,now,secret,activationEnabled=false}){
  const input=request.data,schoolId=checkedSchoolId(input.schoolId),uid=verifiedUid(request);
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(uid))deny("permission-denied","School administrator access required.");
@@ -149,6 +185,8 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    if(channels.some(row=>!row))deny("failed-precondition","A channel record needs review.");
    return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled};
   }
+  if(["display_channel_devices","revoke_display_channel_device"].includes(input.action))
+    return manageChannelDevices({db,tx,schoolId,uid,input,now});
   if(["activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel"].includes(input.action))
     return lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled});
   const create=input.action==="create_display_channel_draft";
