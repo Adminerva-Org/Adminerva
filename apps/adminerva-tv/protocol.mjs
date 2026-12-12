@@ -22,6 +22,12 @@ export function accessCodeInput(value) {
   return {code:trimmed.replace(/[- ]/g,"")};
 }
 
+// Only legacy classroom feeds from the existing private classroom route may
+// omit the discriminator. Explicit unknown or partial types fail closed.
+export function isClassroomChannel(value) {
+  return Boolean(value && ((!Object.hasOwn(value,"channelType") && !Object.hasOwn(value,"displayMode")) ||
+    (value.channelType==="classroom" && value.displayMode==="operational_tv")));
+}
 const plain = (value, limit) => typeof value === "string" && value.length <= limit;
 export function attendanceProjection(value) {
   const keys=["present","late","absent","excused","unmarked"];
@@ -43,7 +49,7 @@ export function prayerProjection(value) {
   return result;
 }
 export function receivedFeed(reply, elapsedMs) {
-  if (!reply || !plain(reply.label, 100) || !reply.label.trim() ||
+  if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
       !Number.isSafeInteger(reply.serverNow) || !Number.isSafeInteger(reply.validUntil) ||
       reply.validUntil <= reply.serverNow || !Number.isFinite(elapsedMs) || elapsedMs < 0 ||
       !plain(reply.timeZone, 80) || typeof reply.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(reply.date) ||
@@ -69,7 +75,7 @@ export function receivedFeed(reply, elapsedMs) {
         !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil < reply.validUntil) continue;
     items.push({kind: row.kind, title: row.title, body: row.body});
   }
-  return {label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
+  return {channelType:"classroom",displayMode:"operational_tv",label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
     displayTimeMs: reply.serverNow,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
