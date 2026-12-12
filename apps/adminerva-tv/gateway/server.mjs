@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 
 import {clearDeviceCookie, issueDeviceCookie, readDeviceCookie} from "./device-session.mjs";
-import {isClassroomChannel, isLobbyChannel, lobbyScope, receivedLobbyFeed, accessCodeInput} from "../protocol.mjs";
+import {isClassroomChannel, isInformationChannel, informationScope, receivedLobbyFeed, accessCodeInput} from "../protocol.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -195,7 +195,7 @@ export function createGateway({
         if (!current) return failure(response,403,cleared);
         const {expiresAtMs:_expiresAtMs,channelType:_channelType,displayMode:_displayMode,...credential}=current;
         const {expiresAtMs:_expiry,...typedCredential}=current;
-        body=Buffer.from(JSON.stringify(lobbyScope(current)?typedCredential:credential));
+        body=Buffer.from(JSON.stringify(informationScope(current)?typedCredential:credential));
       }
       if (direct && pairing && !admitPair()) return failure(response,429,{"Retry-After":"60"});
       stage="identity";
@@ -221,7 +221,7 @@ export function createGateway({
       if (pairing) {
         const data=JSON.parse(result.toString("utf8"));
         if (data?.paired===false) return respond(response,200,"application/json; charset=utf-8",'{"paired":false}');
-        const cookie=data?.paired===true&&((pairingScope===null&&lobbyScope(data))||isClassroomChannel(data))?issueDeviceCookie({...data,...pairingScope},config,now()):null;
+        const cookie=data?.paired===true&&((pairingScope===null&&informationScope(data))||isClassroomChannel(data))?issueDeviceCookie({...data,...pairingScope},config,now()):null;
         if (!cookie) {console.warn("class-tv invalid pairing credential");return failure(response,503);}
         return respond(response,200,"application/json; charset=utf-8",'{"paired":true}',{"Set-Cookie":cookie});
       }
@@ -231,8 +231,8 @@ export function createGateway({
       }
       const data=JSON.parse(result.toString("utf8"));
       if (!data || typeof data !== "object" || Array.isArray(data)) return failure(response,503);
-      const lobby=Boolean(lobbyScope(current));
-      if(lobby?!isLobbyChannel(data):!isClassroomChannel(data))return failure(response,503);
+      const lobby=Boolean(informationScope(current));
+      if(lobby?(!isInformationChannel(data)||data.channelType!==current.channelType):!isClassroomChannel(data))return failure(response,503);
       const {leaseExpiresAtMs,...rawDisplay}=data;
       let display=rawDisplay;
       if(lobby){
