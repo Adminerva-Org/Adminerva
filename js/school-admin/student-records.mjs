@@ -158,7 +158,7 @@ function renderRegistrations(data){
     if(record.status==="active"&&picker.scope.current.enrollmentMode==="canonical"){
       const link=document.createElement("a");link.className="sr-btn secondary";link.textContent="Transfer out";link.href="school-enrollment.html?schoolId="+encodeURIComponent(picker.scope.current.schoolId)+"&personId="+encodeURIComponent(data.person.personId)+"&registrationId="+encodeURIComponent(record.registrationId)+"&intent=transfer_out";row.append(link);
     }
-    if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Request transfer certificate",{tone:"secondary",onClick:()=>openNewRequest(record)}));
+    if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Request transfer certificate / view status",{tone:"secondary",onClick:()=>void reviewTransferCertificate(record)}));
     host.append(row);
   }
 }
@@ -193,7 +193,8 @@ function renderRequests(data){
     const info=document.createElement("div"),title=document.createElement("div");
     title.style.cssText="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap";
     title.append(textNode("strong",request.label),badge(requestStateLabel(request.status),request.status));
-    const meta=[request.purpose,request.releaseReference?"reference "+request.releaseReference:"",
+    const linked=data.registrations?.find(row=>row.registrationId===request.requestedRegistrationId);
+    const meta=[request.purpose,linked?recordLabel(linked):request.requestedRegistrationId?"Linked transfer-out registration":"",request.releaseReference?"reference "+request.releaseReference:"",
       request.releasedAt?"released "+fmt(request.releasedAt):request.updatedAt?fmt(request.updatedAt):fmt(request.requestedAt)]
       .filter(Boolean).join(" · ");
     info.append(title,textNode("p",meta,"sr-muted"));row.append(info);
@@ -702,8 +703,29 @@ get("sr-guardian-lifecycle-form").addEventListener("submit",event=>{
 });
 
 function closeRequest(){if(saving)return;requestPlacement=null;get("sr-request-dialog").close();}
+function openExistingTransfer(request){
+  showFileView("documents");
+  if(request.status==="requested"||request.status==="cancelled")openRequestLifecycle(request,"in_review");
+  else if(request.generationMode==="institutional"&&["in_review","ready","released"].includes(request.status))void openCertificate(request);
+  else status.textContent="Existing transfer document request · "+requestStateLabel(request.status)+". Review it in Documents.";
+}
+async function reviewTransferCertificate(record){
+  if(!current||saving)return;
+  const personId=current.person.personId,run=fileRun;
+  setSaving(true,"Checking existing transfer certificate requests…");
+  try{
+    const result=await perform("get_transfer_certificate_request",{personId,registrationId:record.registrationId});
+    if(run!==fileRun||current?.person.personId!==personId||result.personId!==personId||result.registrationId!==record.registrationId)return;
+    setSaving(false);
+    if(result.state==="available")openNewRequest(record);
+    else if(result.state==="existing")openExistingTransfer(result.request);
+    else {showFileView("documents");status.textContent="Existing or unbound transfer certificate requests require Registrar review. No new request was created.";}
+  }catch(error){if(run===fileRun)status.textContent=error?.message||"Transfer certificate request status could not be verified.";}
+  finally{setSaving(false);}
+}
 function openNewRequest(record=null){
   if(!current||saving)return;const form=get("sr-request-form");form.reset();requestPlacement=record?{personId:current.person.personId,registrationId:record.registrationId}:null;
+  for(const option of form.elements.type.options)option.disabled=record?option.value!=="transfer_certificate":option.value==="transfer_certificate";
   form.elements.type.value=record?"transfer_certificate":"";get("sr-request-status").textContent="";const placement=get("sr-request-placement");placement.hidden=!record;placement.textContent=record?recordLabel(record):"";get("sr-request-dialog").showModal();
 }
 get("sr-new-request").addEventListener("click",()=>openNewRequest());
@@ -717,9 +739,10 @@ get("sr-request-form").addEventListener("submit",event=>{
     try{
       const type=String(data.get("type")||"");
       if(requestPlacement&&(requestPlacement.personId!==personId||type!=="transfer_certificate"))throw new Error("Open a new request to select a different document type.");
-      await perform("create_document_request",{personId,type,...(requestPlacement?{registrationId:requestPlacement.registrationId}:{}),
+      const result=await perform("create_document_request",{personId,type,...(requestPlacement?{registrationId:requestPlacement.registrationId}:{}),
         purpose:String(data.get("purpose")||"").trim(),notes:String(data.get("notes")||"").trim()});
-      requestPlacement=null;get("sr-request-dialog").close();await openStudent(personId,{force:true});showFileView("documents");status.textContent="Document request created.";
+      requestPlacement=null;get("sr-request-dialog").close();await openStudent(personId,{force:true});showFileView("documents");status.textContent=result.alreadyExists?"Existing document request retained; no duplicate was created.":"Document request created.";
+      if(result.alreadyExists&&current?.person.personId===personId){setSaving(false);openExistingTransfer(result);}
     }catch(error){get("sr-request-status").textContent=error?.message||"Document request was not created.";}
     finally{setSaving(false);}
   })();

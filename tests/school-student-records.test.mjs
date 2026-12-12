@@ -8,7 +8,7 @@ const {
   normalizeGuardianEmail,guardianContactIdForEmail,guardianRelationshipId
 }=require("../functions/school-guardian-identity.js");
 const {
-  REQUEST_TRANSITIONS,requestTypeLabel
+  REQUEST_TRANSITIONS,requestTypeLabel,transferRequestReview
 }=require("../functions/school-student-records.js");
 
 const service=readFileSync(new URL("../functions/school-student-records.js",import.meta.url),"utf8");
@@ -264,4 +264,22 @@ test("profile updates preserve omitted legal-name reviews and require a current 
   assert.match(service,/priorReview:prior.legalNameReview\|\|null,review:payload.legalNameReview/);
   assert.match(recordsUi,/if\(legalNameDirty\)profile.legalNameReview=/);
   assert.match(recordsUi,/result.schoolId!==schoolId\|\|result.personId!==personId/);
+});
+
+test("transfer certificate lookup is exact, preserves existing lifecycle, and fails closed for ambiguous history",()=>{
+ const scope={schoolId:"school",personId:"p",registrationId:"reg"};
+ const row={id:"one",schoolId:"school",personId:"p",type:"transfer_certificate",requestedRegistrationId:"reg",generationMode:"institutional",revision:2,status:"requested"};
+ assert.equal(transferRequestReview([],scope).state,"available");
+ assert.equal(transferRequestReview([{...row,requestedRegistrationId:"other"}],scope).state,"available");
+ for(const status of ["requested","in_review","ready","released","cancelled"]){
+   const result=transferRequestReview([{...row,status}],scope);
+   assert.equal(result.state,"existing");assert.equal(result.request.requestId,"one");assert.equal(result.request.status,status);
+ }
+ assert.equal(transferRequestReview([{...row,requestedRegistrationId:undefined,issuedCertificate:{registrationId:"reg"}}],scope).state,"existing");
+ assert.equal(transferRequestReview([{...row,requestedRegistrationId:undefined}],scope).state,"review");
+ assert.equal(transferRequestReview([row,{...row,id:"two"}],scope).state,"review");
+ assert.equal(transferRequestReview([{...row,schoolId:"other"}],scope).state,"conflict");
+ assert.equal(transferRequestReview([{...row,personId:"other"}],scope).state,"conflict");
+ assert.equal(transferRequestReview([{...row,certificateDraft:{registrationId:"other"}}],scope).state,"conflict");
+ assert.equal(transferRequestReview([{...row,status:"unknown"}],scope).state,"conflict");
 });
