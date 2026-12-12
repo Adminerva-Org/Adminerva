@@ -385,6 +385,12 @@ function previewIdentificationAcceptance(questions,key,rubric,responses,selectio
 // Generic objective dispatch: callers select format once, while criteria,
 // capacities and downstream grade ledger remain identical.
 function isObjectiveSource(source){return source===SOURCE||source===IDENTIFICATION_SOURCE;}
+function objectiveQuestions(task){return task?.submissionSource===IDENTIFICATION_SOURCE?task.identificationQuestions:task?.multipleChoiceQuestions;}
+function objectiveKey(source,privateTask){return source===IDENTIFICATION_SOURCE?privateTask?.identificationKey:privateTask?.multipleChoiceKey;}
+function projectIdentificationQuestions(questions){
+ if(!Array.isArray(questions))return [];
+ return questions.map(publicIdentificationQuestion);
+}
 function freezeObjectiveQuestions(source,input){
  if(source===SOURCE)return freezeQuestions(input);
  if(source===IDENTIFICATION_SOURCE)return freezeIdentificationQuestions(input);
@@ -413,4 +419,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the objective assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,projectIdentificationQuestions,freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,normalizeIdentificationMatching,identificationMatchValue,normalizeIdentificationQuestions,freezeIdentificationQuestions,normalizeIdentificationAnswers,scoreIdentificationAnswers,checkedIdentificationScores,identificationResponseSummary,previewIdentificationAcceptance,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
