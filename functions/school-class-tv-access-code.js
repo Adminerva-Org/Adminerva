@@ -25,17 +25,17 @@ function codeKey(secret,code){
 }
 function codeRef(db,key){return db.doc("system_private/class_tv_codes/entries/"+key);}
 function binding(scope,epoch,key){return Buffer.from(JSON.stringify([scope.schoolId,scope.sectionId,scope.yearId,epoch,key]));}
-async function allocateCode({db,tx,scope,epoch,secret}){
+async function allocateCode({db,tx,scope,epoch,secret,format=FORMATS.numeric}){
   const key=derive(secret,"encryption");
-  if(!key)return null;
+  if(!key||!Object.values(FORMATS).includes(format))return null;
   for(let i=0;i<8;i++){
-    const code=randomCode();
+    const code=format===FORMATS.alphanumeric?randomCode():String(randomInt(1_000_000_000_000)).padStart(12,"0");
     const lookup=codeKey(secret,code),ref=codeRef(db,lookup);
     if((await tx.get(ref)).data())continue;
     const nonce=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,nonce);
     cipher.setAAD(binding(scope,epoch,lookup));
     const encrypted=Buffer.concat([nonce,cipher.update(code,"ascii"),cipher.final(),cipher.getAuthTag()]).toString("base64url");
-    return {code,ref,fields:{accessCodeKey:lookup,accessCodeCipher:encrypted,accessCodeFormat:FORMATS.alphanumeric}};
+    return {code,ref,fields:{accessCodeKey:lookup,accessCodeCipher:encrypted,accessCodeFormat:format}};
   }
   return null;
 }
