@@ -529,7 +529,7 @@ async function refreshLegacy(){
     setStatus(tasks.length||grades.size?"Existing programming classroom loaded. Announcements will join this stream after verified school access is linked.":"Your programming classroom is ready. No current assignments were found.");
   }catch(error){
     if(turn===epoch)setStatus(error?.message||"Your existing programming classroom could not be loaded.",true);
-  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;}}
+  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
 }
 
 async function refresh(){
