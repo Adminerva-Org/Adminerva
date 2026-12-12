@@ -388,17 +388,32 @@ export function buildNavigationIA(ctx){
   const itemMatches=item=>item[2]&&routePath(item[2])===comparableRoute&&routeQueryMatches(item[2]);
   const workspaceMatches=w=>
     (routePath(w.route)===route&&routeQueryMatches(w.route))||w.groups.some(g=>g.items.some(itemMatches));
-  const homeRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
+  // Existing administrator/registrar landing pages also serve operational
+  // workspaces. An explicit Home context keeps those ordinary operational
+  // routes and deep links intact while reusing their dashboard content.
+  const sharedLanding=systemDefault||(!studentView&&(schoolAdminView||registrarView));
+  const landingRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
     schoolAdminView?"school-admin.html":registrarView?"school-enrollment.html":"teacher-home.html";
-  // School Administration is both the administrator landing page and a real
-  // workspace with its own Operations / Academic Policy / School Profile nav.
-  // Keep student/teacher home pages as Home, but do not collapse the admin
-  // workspace into a generic Home state.
-  const isHome=!systemDefault&&routePath(homeRoute)===route&&!requestedWorkspace&&!schoolAdminView&&!registrarView;
+  const homeRoute=landingRoute+(sharedLanding?"?workspace=home":"");
+  const home=ws("home","Home",homeRoute,"Your dashboard, opportunities, platform news and applications",[
+    group("Dashboard",[live("home-overview","Overview",homeRoute,"Open your role-specific dashboard.")]),
+    group("Discover",[
+      live("opportunities","Opportunity Hunter","opportunities.html"),
+      live("pulse","Adminerva Pulse","pulse.html")
+    ]),
+    group("Apps & Updates",[
+      live("downloads","Apps & Downloads","downloads.html"),
+      live("home-updates","What's New","patch-notes.html")
+    ])
+  ]);
+  workspaces.unshift(home);
+  const isHome=routePath(landingRoute)===route&&
+    (requestedWorkspace==="home"||(!sharedLanding&&!requestedWorkspace));
   const adminRoutes=new Set(["people-access.html","school-enrollment.html","school-student-records.html","school-classes.html","school-academic-structure.html","school-academic-configuration.html","school-profile.html","school-grading-schemes.html","school-attendance.html","school-class-records.html","school-admin.html"]);
   const adminWorkspace=schoolAdminView&&adminRoutes.has(route)?workspaces.find(w=>w.id==="school-admin"):null;
-  const activeWorkspace=isHome?null:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
-    workspaces.find(workspaceMatches)||null);
+  const activeWorkspace=isHome?home:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
+    workspaces.find(w=>w.id!=="home"&&workspaceMatches(w))||
+    (route!==routePath(landingRoute)&&workspaceMatches(home)?home:null));
   const groups=activeWorkspace?.groups||[];
   if(!studentView&&activeWorkspace?.id==="classroom"){
     const query=new URLSearchParams(location.search);
@@ -415,7 +430,7 @@ export function buildNavigationIA(ctx){
   }
   const sectionize=definitions=>{
     const byId=new Map(workspaces.map(item=>[item.id,item]));
-    const used=new Set(),sections=[];
+    const used=new Set(["home"]),sections=[{id:"home",label:"Home",items:[home]}];
     for(const definition of definitions){
       const items=definition.ids.map(id=>byId.get(id)).filter(Boolean);
       items.forEach(item=>used.add(item.id));
@@ -450,19 +465,13 @@ export function buildNavigationIA(ctx){
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
 
   return {
-    publicResources:[
-      {id:"downloads",label:"Apps & Downloads",route:"downloads.html"},
-      {id:"opportunities",label:"Opportunity Hunter",route:"opportunities.html"},
-      {id:"pulse",label:"Adminerva Pulse",route:"pulse.html"},
-      {id:"updates",label:"What's New",route:"patch-notes.html"}
-    ],
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
-    currentPage:isHome?"Home":currentItem?.[1]||activeWorkspace?.label||"Adminerva",
+    currentPage:isHome?"Overview":currentItem?.[1]||activeWorkspace?.label||"Adminerva",
     currentArea:isHome?"Home":activeWorkspace?.label||"Adminerva",
     currentRoute:isHome?homeRoute:(currentItem?.[2]||activeWorkspace?.route||null),
     workspaceRoute:activeWorkspace?.route||null,
     homeRoute,
-    homeLabel:systemDefault?"System Admin":"Home",
+    homeLabel:"Home",
     roleLabel:systemDefault?"System administrator":studentView?"Student":
       schoolAdminView?(ctx.hasSchoolTeacher?"School administrator · Teacher":"School administrator"):
       registrarView?(teacherView?"Registrar · Teacher":"Registrar"):"Teacher",
