@@ -93,8 +93,8 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
         GITHUB_REF:ref,GITHUB_SHA:"after",BEFORE:"before",CLASS_TV_ONLY:manual,FIXTURE_CHANGED:paths.join("\n"),FIXTURE_BEFORE_ENV:beforeEnv,FIXTURE_AFTER_ENV:afterEnv}});
       return {status:r.status,stdout:r.stdout, output:fs.readFileSync(output,"utf8")};
     };
-    const narrow = "scope=school_class_tv\nclass_tv_indexes=false\n";
-    const broad = "scope=full\nclass_tv_indexes=false\n";
+    const narrow = "scope=school_class_tv\nclass_tv_indexes=false\nclass_tv_profile=false\n";
+    const broad = "scope=full\nclass_tv_indexes=false\nclass_tv_profile=false\n";
     assert.equal(select({event:"workflow_dispatch",manual:"true"}).output,narrow);
     const wrongBranch = select({event:"workflow_dispatch",manual:"true",ref:"refs/heads/feat/adminerva-tv"});
     assert.equal(wrongBranch.status,1);
@@ -103,26 +103,44 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"workflow_dispatch",manual:"false"}).output,broad);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-display-channel-types.js"]}).output,narrow);
-    assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js"]}).output,"scope=school_class_tv_attendance\nclass_tv_indexes=false\n");
+    assert.equal(select({event:"push",paths:["functions/school-display-queue.js"]}).output,narrow);
+    const profile = "scope=school_class_tv\nclass_tv_indexes=false\nclass_tv_profile=true\n";
+    assert.equal(select({event:"push",paths:["functions/school-branding.js"]}).output,profile);
+    assert.equal(select({event:"push",paths:["functions/school-branding.js","functions/school-profile.js","functions/index.js","functions/school-display-queue.js"]}).output,profile);
+    assert.equal(select({event:"push",paths:["functions/school-display-queue.js","functions/school-profile.js","functions/school-attendance.js","firestore.indexes.json"]}).output,
+      "scope=school_class_tv_attendance\nclass_tv_indexes=true\nclass_tv_profile=true\n");
+    assert.equal(select({event:"push",paths:["functions/school-profile.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:["functions/school-branding.js","functions/school-enrollment.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:["functions/school-display-queue.js","firestore.rules"]}).output,broad);
+    assert.match(workflow, /Deploy changed institution profile and branding consumer with TV\n[^\n]+class_tv_profile == 'true'\n[^\n]+--only functions:schoolProfile --non-interactive/);
+    assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js"]}).output,"scope=school_class_tv_attendance\nclass_tv_indexes=false\nclass_tv_profile=false\n");
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js","functions/school-enrollment.js"]}).output,broad);
     const envPath = "functions/.env.reporeview-e7ca4";
     const enabled = "ADMINERVA_CLASS_TV_ENABLED=true\nADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://tv.example.invalid";
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled}).output,narrow);
+    for (const flag of ["ADMINERVA_TV_LOBBY_ENABLED","ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED","ADMINERVA_TV_QUEUE_ENABLED"]) {
+      assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\n"+flag+"=true"}).output,narrow);
+      assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled+"\n"+flag+"=true",afterEnv:enabled}).output,narrow);
+      assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\n"+flag+"=invalid"}).output,broad);
+    }
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\nADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=true"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:"ADMINERVA_CLASS_TV_ENABLED=false"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\nOTHER_SETTING=yes"}).output,broad);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:"OTHER_SETTING=yes",afterEnv:enabled}).output,broad);
 
     assert.equal(select({event:"push",paths:["firestore.indexes.json","functions/index.js","functions/school-class-tv-feed.js"]}).output,
-      "scope=school_class_tv\nclass_tv_indexes=true\n");
+      "scope=school_class_tv\nclass_tv_indexes=true\nclass_tv_profile=false\n");
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js","functions/school-enrollment.js"]}).output,broad);
     assert.equal(select({event:"push",paths:["firestore.rules","functions/school-class-tv-feed.js"]}).output,broad);
-    const objective = "scope=multiple_choice_lifecycle\nclass_tv_indexes=false\n";
+    const objective = "scope=multiple_choice_lifecycle\nclass_tv_indexes=false\nclass_tv_profile=false\n";
     const choicePaths=["functions/multiple-choice-assessment.js","functions/school-assessments.js","functions/school-gradebook.js","functions/teacher-blueprints.js"];
     assert.equal(select({event:"push",paths:choicePaths}).output,objective);
     assert.equal(select({event:"push",paths:[choicePaths[0]]}).output,objective);
     assert.equal(select({event:"push",paths:[...choicePaths,"functions/school-assessment-submissions.js"]}).output,objective);
     assert.equal(select({event:"push",paths:[...choicePaths,"functions/school-enrollment.js"]}).output,broad);
+    const communicationsPaths = ["firestore.indexes.json","firestore.rules","functions/index.js","functions/people-directory.js","functions/platform-operations-insights.js","functions/scheduled-announcements.js","functions/school-announcements.js","functions/staff-appointments.js"];
+    assert.equal(select({event:"push",paths:communicationsPaths}).output,"scope=school_announcements\nclass_tv_indexes=false\nclass_tv_profile=false\n");
+    assert.equal(select({event:"push",paths:[...communicationsPaths,"functions/school-display-queue.js"]}).output,broad);
     assert.equal(select({event:"push",paths:["firestore.rules",...choicePaths]}).output,broad);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });

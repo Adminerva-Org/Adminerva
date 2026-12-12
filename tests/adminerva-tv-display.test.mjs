@@ -58,7 +58,7 @@ test("dedicated app shell is independent of personal auth and does not store cla
 
 test("disconnect clears the local screen before the network release and does not retain the token", async () => {
   const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
-  assert.match(script, /reset\("Disconnecting this classroom display…"[\s\S]*?await api\("release", \{\}, controller\)/);
+  assert.match(script, /reset\("Disconnecting this display…"[\s\S]*?await api\("release", \{\}, controller\)/);
   assert.match(script, /localStorage.setItem\(DISCONNECT_PENDING, "1"\)/);
   assert.doesNotMatch(script, /sessionStorage|sendBeacon/);
 });
@@ -424,4 +424,111 @@ test("classroom feed refuses unsupported or partially typed channels",()=>{
  assert.equal(receivedFeed(feed,0).channelType,"classroom");
  assert.equal(receivedFeed({...feed,channelType:"classroom",displayMode:"operational_tv"},0).displayMode,"operational_tv");
  for (const channel of [{channelType:"finance",displayMode:"kiosk"},{channelType:"classroom",displayMode:"information_tv"},{channelType:"classroom"},{displayMode:"operational_tv"},{channelType:null,displayMode:null}]) assert.equal(receivedFeed({...feed,...channel},0),null);
+});
+
+
+test("lobby feed projection is typed, fresh and excludes private data",()=>{
+ const lobby={channelType:"lobby",displayMode:"information_tv",label:"Entrance",schoolName:"Fixture school",date:"2026-12-10",
+  timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"unavailable",items:[],token:"private",attendance:{total:99}};
+ const parsed=receivedFeed(lobby,500);
+ assert.equal(parsed.ttlMs,19500);assert.equal(parsed.schoolName,"Fixture school");assert.equal(parsed.token,undefined);assert.equal(parsed.attendance,undefined);
+ for(const bad of [{...lobby,displayMode:"interactive_kiosk"},{...lobby,schoolName:""},{...lobby,timeZone:"fake/zone"},{...lobby,itemState:"ready",items:[{title:"unreviewed"}]},{...lobby,items:[{title:"unreviewed"}]}])assert.equal(receivedFeed(bad,0),null);
+ const item={title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000,actorUid:"private"};
+ assert.deepEqual(receivedFeed({...lobby,itemState:"ready",items:[item]},0).items,[{title:item.title,body:item.body,visibleUntil:item.visibleUntil}]);
+ assert.equal(receivedFeed({...lobby,itemState:"ready",items:[{...item,visibleUntil:start+1000}]},0),null);
+ assert.equal(receivedFeed({...lobby,itemState:"ready",items:Array(13).fill(item)},0),null);
+ assert.equal(receivedFeed(lobby,20000),null);
+});
+
+test("gateway preserves typed lobby cookies and rejects wrong feeds and mixed scopes",async()=>{
+ const config=gatewayConfig(gatewayEnv),scope={schoolId:"fixture",channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+ const lobby={channelType:"lobby",displayMode:"information_tv",label:"Entrance",schoolName:"Fixture school",date:"2026-12-10",
+ timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"unavailable",items:[],privateField:"must not leak"};
+ const credential={...scope,...deviceFixture};
+ assert.equal(issueDeviceCookie({...credential,sectionId:"anselm"},config,start),null);
+ assert.equal(issueDeviceCookie({...credential,displayMode:"interactive_kiosk"},config,start),null);
+ let reply=lobby;const forwarded=[];
+ const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async(url,options)=>{
+   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   return Response.json(url.endsWith("/pair")?{paired:true,...credential}:url.endsWith("/release")?{released:true}:reply);
+ }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(path,value,cookie)=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(value);
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",
+   headers:{Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
+    "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})}},res=>{
+   let data="";res.on("data",chunk=>data+=chunk);res.on("end",()=>resolve({status:res.statusCode,data,headers:res.headers}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+  const paired=await send("/api/class-tv/pair",{code:"K7M4X9P2"});assert.equal(paired.status,200);
+  assert.deepEqual(JSON.parse(paired.data),{paired:true});
+  const cookie=paired.headers["set-cookie"][0].split(";")[0];
+  const expected={...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token};
+  assert.deepEqual(readDeviceCookie(cookie,config,start),expected);
+  const loaded=await send("/api/class-tv/feed",{},cookie);assert.equal(loaded.status,200);
+  assert.equal(JSON.parse(loaded.data).schoolName,"Fixture school");assert.ok(!loaded.data.includes("must not leak"));assert.ok(!loaded.data.includes(deviceFixture.token));
+  assert.deepEqual(forwarded[1],expected);
+  reply={...lobby,itemState:"ready",items:[{title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000,actorUid:"must not leak"}]};
+  const publicFeed=await send("/api/class-tv/feed",{},cookie);assert.equal(publicFeed.status,200);assert.ok(!publicFeed.data.includes("must not leak"));assert.deepEqual(JSON.parse(publicFeed.data).items,[{title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000}]);
+  reply={...lobby,channelType:"finance"};assert.equal((await send("/api/class-tv/feed",{},cookie)).status,503);
+  reply=feed;assert.equal((await send("/api/class-tv/feed",{},cookie)).status,503);
+  assert.equal((await send("/api/class-tv/feed",{schoolId:"foreign"},cookie)).status,400);
+  const released=await send("/api/class-tv/release",{},cookie);assert.equal(released.status,200);
+  assert.match(released.headers["set-cookie"][0],/Max-Age=0/);
+ }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("lobby appearance presets and rotation are validated and deterministic",async()=>{
+ const {lobbyPresentation,lobbyPage}=await import("../apps/adminerva-tv/protocol.mjs");
+ const settings=lobbyPresentation({welcome:"Welcome to school",theme:"forest",layout:"spotlight",rotationSeconds:10,privateField:"hidden"});
+ assert.deepEqual(settings,{welcome:"Welcome to school",theme:"forest",layout:"spotlight",rotationSeconds:10});
+ for(const bad of [{theme:"url(https://example.test)"},{layout:"custom"},{rotationSeconds:9},{welcome:""}])assert.equal(lobbyPresentation({...settings,...bad}),null);
+ const items=[1,2,3,4];assert.deepEqual(lobbyPage(items,settings,0),{items:[1],page:0,pages:4});assert.deepEqual(lobbyPage(items,settings,10000),{items:[2],page:1,pages:4});assert.deepEqual(lobbyPage(items,{...settings,layout:"board"},10000),{items:[4],page:1,pages:2});
+});
+
+
+test("public school logo protocol allows bounded JPEG only and strips private metadata",async()=>{
+ const {publicSchoolLogo}=await import("../apps/adminerva-tv/protocol.mjs");
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ assert.deepEqual(publicSchoolLogo({...logo,actorUid:"private"}),logo);
+ assert.equal(publicSchoolLogo({...logo,mime:"image/svg+xml"}),null);
+ assert.equal(publicSchoolLogo({url:"https://example.invalid"}),null);
+ assert.equal(publicSchoolLogo({...logo,base64:"A".repeat(22000)}),null);
+});
+
+
+test("department information sessions retain exact type and reject private operational modes",async()=>{
+ const {informationScope,receivedLobbyFeed}=await import("../apps/adminerva-tv/protocol.mjs");
+ const config=gatewayConfig(gatewayEnv),scope={schoolId:"fixture",channelId:"a".repeat(32),channelType:"finance",displayMode:"information_tv"};
+ const credential={...scope,...deviceFixture};const cookie=issueDeviceCookie(credential,config,start);
+ assert.ok(cookie);assert.deepEqual(readDeviceCookie(cookie.split(";")[0],config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+ assert.deepEqual(informationScope(scope),scope);
+ for(const bad of [{...scope,channelType:"clinic"},{...scope,channelType:"guidance"},{...scope,channelType:"custom"},{...scope,displayMode:"operational_tv"},{...scope,sectionId:"fixture"}])assert.equal(informationScope(bad),null);
+ const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[],balance:12345,studentName:"private"};
+ const projected=receivedLobbyFeed(reply,0);assert.equal(projected.channelType,"finance");assert.equal(projected.balance,undefined);assert.equal(projected.studentName,undefined);
+});
+
+
+test("public event and service projection strips private fields and bounds status freshness",()=>{
+ const event={startsAt:start+10000,endsAt:start+40000};
+ const item={title:"Public event",body:"Visitors welcome",visibleUntil:start+30000,event:{...event,ownerUid:"private"}};
+ const serviceInfo={hours:"Weekdays",instructions:"Visit counter",status:"open",statusUntil:start+20000};
+ const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[item],serviceInfo:{...serviceInfo,accountId:"private"}};
+ const result=receivedFeed(reply,0);assert.deepEqual(result.items,[{...item,event}]);assert.deepEqual(result.serviceInfo,serviceInfo);
+ assert.equal(receivedFeed({...reply,serviceInfo:{...serviceInfo,statusUntil:start+1000}},0).serviceInfo,null);
+ assert.equal(receivedFeed({...reply,items:[{...item,event:{...event,endsAt:start+1000}}]},0),null);
+});
+
+
+test("anonymous queue projection permits only eligible information channels and excludes private ticket state",()=>{
+ const queue={current:"Q001",waitingCount:4,expiresAt:start+30000};
+ const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[],queue:{...queue,sessionId:"private",waiting:[2,3,4,5],actorUid:"private"}};
+ assert.deepEqual(receivedFeed(reply,0).queue,queue);
+ for(const bad of [{...queue,current:"Q000"},{...queue,current:"Student A"},{...queue,waitingCount:51},{...queue,expiresAt:start+1000}])assert.equal(receivedFeed({...reply,queue:bad},0).queue,null);
+ assert.equal(receivedFeed({...reply,channelType:"lobby"},0).queue,null);
+ assert.equal(receivedFeed({...reply,channelType:"faculty"},0).queue,null);
 });

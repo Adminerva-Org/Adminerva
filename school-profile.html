@@ -7,7 +7,7 @@
   <title>School Profile & Campuses · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=3e369f68b2b5">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=a56d7baa3fe2">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
     .sp-shell{max-width:1180px;margin:auto;padding:1rem}
@@ -29,8 +29,8 @@
     [hidden]{display:none!important}
     @media(max-width:860px){.sp-grid{grid-template-columns:1fr}.sp-shell{padding:.7rem}}
   </style>
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=3e369f68b2b5">
-<link rel="stylesheet" href="css/workspace-landmarks.css?v=3e369f68b2b5">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=a56d7baa3fe2">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=a56d7baa3fe2">
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
 <body data-workspace-experience-role="admin" id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
@@ -107,18 +107,6 @@
         <button id="sp-profile-reset" class="sp-btn" type="button">Reset unsaved changes</button>
       </div>
     </form>
-
-    <section class="sp-card">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 class="text-lg font-extrabold">Campuses</h2>
-          <p class="sp-muted mt-1">Create stable campus records for future schedules, facilities and reporting. Archiving preserves history.</p>
-        </div>
-        <button id="sp-add-campus" class="sp-btn primary" type="button">Add campus</button>
-      </div>
-      <div id="sp-campus-list" class="grid gap-2 mt-4" aria-live="polite"></div>
-    </section>
-  </section>
   <details id="sp-exam-policy" class="sp-card" hidden>
     <summary class="font-extrabold cursor-pointer">Examination integrity policy <span class="sp-muted">· Monitoring off</span></summary>
     <p class="sp-muted mt-2">Prepare a school notice and proposed retention. Approval permits display of informational text only; it does not approve observation, recording, consent or Companion. Do not describe monitoring as active. No student activity is collected.</p>
@@ -138,6 +126,26 @@
       <p id="sp-exam-policy-status" class="sp-muted" role="status" aria-live="polite">Open to load the draft.</p>
     </form>
   </details>
+    <section id="sp-branding" class="sp-card" aria-labelledby="sp-branding-heading" hidden>
+      <h2 id="sp-branding-heading" class="text-lg font-extrabold">Institution logo</h2>
+      <p class="sp-muted mt-1">One approved logo for the school, shared by authorized public-facing information displays. Only upload artwork your school has approved for public display.</p>
+      <div class="flex flex-wrap items-center gap-3 mt-3"><img id="sp-logo-preview" alt="Current school logo" class="rounded border object-contain" width="96" height="96" hidden><p id="sp-logo-status" role="status" class="sp-muted">Loading branding…</p></div>
+      <label class="block text-sm font-bold mt-3">Choose logo image (PNG, JPEG or WebP)<input id="sp-logo-file" type="file" accept="image/png,image/jpeg,image/webp" class="sp-input mt-1" disabled></label>
+      <p class="sp-muted mt-1">The image is resized locally and converted to a small JPEG with a white background. No external image URL is stored.</p>
+      <div class="flex flex-wrap gap-2 mt-3"><button id="sp-logo-save" type="button" class="sp-btn primary" disabled>Publish school logo</button><button id="sp-logo-remove" type="button" class="sp-btn warn" disabled>Remove logo</button><button id="sp-logo-refresh" type="button" class="sp-btn">Refresh logo</button></div>
+    </section>
+
+    <section class="sp-card">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-extrabold">Campuses</h2>
+          <p class="sp-muted mt-1">Create stable campus records for future schedules, facilities and reporting. Archiving preserves history.</p>
+        </div>
+        <button id="sp-add-campus" class="sp-btn primary" type="button">Add campus</button>
+      </div>
+      <div id="sp-campus-list" class="grid gap-2 mt-4" aria-live="polite"></div>
+    </section>
+  </section>
 </main>
 
 <dialog id="sp-campus-dialog" class="sp-dialog" aria-labelledby="sp-campus-title">
@@ -179,11 +187,11 @@
   </form>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=3e369f68b2b5"></script>
-<script src="js/core/adminerva-loader.js?v=3e369f68b2b5"></script>
-<script defer src="js/core/adminerva-nav.js?v=3e369f68b2b5"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=3e369f68b2b5"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261204-observation-proposal1"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=3e369f68b2b5"></script>
+<script defer src="js/core/release-footer.js?v=a56d7baa3fe2"></script>
+<script src="js/core/adminerva-loader.js?v=a56d7baa3fe2"></script>
+<script defer src="js/core/adminerva-nav.js?v=a56d7baa3fe2"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=a56d7baa3fe2"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261212-branding-exam1"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=a56d7baa3fe2"></script>
 </body>
 </html>

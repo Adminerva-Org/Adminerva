@@ -54,18 +54,45 @@ assert.ok(channelMarkup.includes('id="displayChannelsDialog"'));
 const channelFixture='<!doctype html><html lang="en"><meta charset="utf-8"><title>Display directory fixture</title>'+channelMarkup+'<script type="module" src="/channel-fixture.mjs"></script></html>';
 const channelHarness=`
 import {createDisplayChannelManager} from "/display-channel-manager.mjs";
-const el=id=>document.getElementById(id); let rows=[],serial=0;window.fixtureChannelCalls=[];
-const types=[{channelType:"classroom",label:"Classroom",modes:["operational_tv"],draftOnly:false},{channelType:"finance",label:"Finance",modes:["information_tv","interactive_kiosk"],draftOnly:true},{channelType:"faculty",label:"Faculty Room",modes:["information_tv"],draftOnly:true}];
+const el=id=>document.getElementById(id); let rows=[],serial=0,activationAvailable=false,departmentActivationAvailable=false,queues=new Map(),devices=[{deviceId:"a".repeat(22),pairedAtMs:Date.now()-10000,expiresAtMs:Date.now()+100000}];window.fixtureChannelCalls=[];window.fixtureEnableLobby=()=>{activationAvailable=true;};window.fixtureEnableDepartments=()=>{departmentActivationAvailable=true;};
+const types=[{channelType:"classroom",label:"Classroom",modes:["operational_tv"],draftOnly:false},{channelType:"finance",label:"Finance",modes:["information_tv","interactive_kiosk"],draftOnly:true},{channelType:"faculty",label:"Faculty Room",modes:["information_tv"],draftOnly:true},{channelType:"lobby",label:"School Lobby",modes:["information_tv","interactive_kiosk"],draftOnly:true}];
 const manager=createDisplayChannelManager({
  host:el("displays-kiosks"),launch:el("displayChannelsOpen"),dialog:el("displayChannelsDialog"),status:el("displayChannelsStatus"),
  list:el("displayChannelsList"),form:el("displayChannelsForm"),name:el("displayChannelName"),location:el("displayChannelLocation"),
  type:el("displayChannelType"),mode:el("displayChannelMode"),save:el("displayChannelSave"),cancel:el("displayChannelCancel"),
  reload:el("displayChannelsReload"),close:el("displayChannelsClose"),call:async(schoolId,action,data)=>{
  window.fixtureChannelCalls.push({schoolId,action,data});
- if(action==="display_channel_catalog")return {schoolId,types,activationAvailable:false,channels:rows.filter(row=>row.schoolId===schoolId&&row.status==="draft")};
+ if(action==="display_channel_catalog")return {schoolId,types,activationAvailable,departmentActivationAvailable,queueAvailable:departmentActivationAvailable,channels:rows.filter(row=>row.schoolId===schoolId&&row.status!=="archived")};
  let row=rows.find(item=>item.schoolId===schoolId&&item.channelId===data.channelId);
+ if(action.startsWith("display_queue_")){
+   if(!row||!row.enabled)throw Error("Inactive channel");
+   let q=queues.get(row.channelId)||{revision:0,state:"not_started",current:null,waiting:[],lastTicket:0,expiresAtMs:null};
+   let issued=null;
+   if(action!=="display_queue_get"){
+     if(q.revision!==data.expectedRevision)throw Error("Conflict");
+     q={...q,revision:q.revision+1,waiting:[...q.waiting]};
+     if(action==="display_queue_open")Object.assign(q,{state:"open",current:null,waiting:[],lastTicket:0,expiresAtMs:data.expiresAtMs});
+     if(action==="display_queue_issue"){issued=++q.lastTicket;q.waiting.push(issued);}
+     if(action==="display_queue_next")q.current=q.waiting.shift();
+     if(action==="display_queue_finish")q.current=null;
+     if(action==="display_queue_close")Object.assign(q,{state:"closed",current:null,waiting:[]});
+     queues.set(row.channelId,q);
+   }
+   return {schoolId,channelId:row.channelId,queue:q,issued,serverNow:Date.now()};
+ }
  if(action==="create_display_channel_draft"){row={...data,schoolId,channelId:String(++serial).padStart(32,"0"),revision:1,status:"draft",enabled:false,locator:"FINANCE-FIXTURE"};rows.push(row);}
- else{if(!row||row.revision!==data.expectedRevision)throw Object.assign(Error("Conflict"),{code:"functions/failed-precondition"});Object.assign(row,data,{revision:row.revision+1,status:action==="archive_display_channel_draft"?"archived":"draft"});}
+ else{
+   if(!row||row.revision!==data.expectedRevision)throw Object.assign(Error("Conflict"),{code:"functions/failed-precondition"});
+   if(action==="display_channel_devices"||action==="revoke_display_channel_device"){
+     if(action==="revoke_display_channel_device")devices=devices.filter(device=>device.deviceId!==data.deviceId);
+     return {schoolId,channel:row,maxDevices:3,devices};
+   }
+   if(action==="reveal_display_channel_code")return {schoolId,channel:row,code:"K7M4X9P2"};
+   if(action==="update_display_channel_service_info"){Object.assign(row,{serviceInfo:data.serviceInfo,revision:row.revision+1});return {schoolId,channel:row};}
+    if(action==="update_display_channel_presentation"){Object.assign(row,{presentation:data.presentation,revision:row.revision+1});return {schoolId,channel:row};}
+   const nextStatus=action==="archive_display_channel_draft"?"archived":action==="activate_display_channel"||action==="rotate_display_channel_code"?"active":action==="disable_display_channel"?"disabled":"draft";
+   Object.assign(row,data,{revision:row.revision+1,status:nextStatus,enabled:nextStatus==="active"});
+ }
  return {schoolId,channel:row};
  }});
 window.fixtureChannelSchool=school=>manager.setScope(school);manager.setScope("fixture-school");
@@ -221,7 +248,78 @@ try {
   const writes=await page.evaluate(()=>window.fixtureChannelCalls.filter(row=>row.action!=="display_channel_catalog"));
   assert.deepEqual(writes.map(row=>row.action),["create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft"]);
   assert.ok(writes.every(row=>row.schoolId==="fixture-school"&&!Object.hasOwn(row.data,"enabled")&&!Object.hasOwn(row.data,"code")));
-  console.log("Class TV and departmental draft management fixture passed");
+  await page.evaluate(()=>{window.fixtureEnableLobby();window.fixtureChannelSchool("fixture-school");});
+  await page.getByRole("button",{name:"Manage display channels"}).click();
+  await page.getByText("No departmental channel drafts yet.").waitFor();
+  await page.getByLabel("Channel name").fill("Entrance display");
+  await page.getByLabel("Channel type").selectOption("lobby");
+  await page.getByLabel("Operating mode").selectOption("information_tv");
+  await page.getByRole("button",{name:"Create draft"}).click();
+  await page.getByRole("heading",{name:"Entrance display"}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Activate lobby TV"}).click();
+  await page.getByText("Active — access code assigned").waitFor();
+  await page.getByRole("button",{name:"Display appearance",exact:true}).click();
+  await page.getByLabel("Public welcome message").fill("Welcome visitors");
+  await page.getByLabel("Color theme").selectOption("forest");
+  await page.getByLabel("Announcement layout").selectOption("spotlight");
+  await page.getByLabel("Seconds per notice page").fill("20");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Save display appearance"}).click();
+  await page.getByText("Display appearance saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Display appearance",exact:true}).click();
+  assert.equal(await page.getByLabel("Public welcome message").inputValue(),"Welcome visitors");
+  assert.equal(await page.getByLabel("Color theme").inputValue(),"forest");
+  await page.getByRole("button",{name:"Display appearance",exact:true}).click();
+  assert.equal(await page.getByText("K7M4-X9P2",{exact:true}).count(),0);
+  await page.getByRole("button",{name:"Show / hide access code"}).click();
+  await page.getByText("K7M4-X9P2",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Show / hide access code"}).click();
+  assert.equal(await page.getByText("K7M4-X9P2",{exact:true}).count(),0);
+  await page.getByRole("button",{name:"Show / hide access code"}).click();
+  await page.getByText("K7M4-X9P2",{exact:true}).waitFor();
+  await page.evaluate(()=>window.fixtureChannelSchool("other-school"));
+  assert.equal(await page.locator("#displayChannelsDialog").isVisible(),false);
+  assert.equal(await page.getByText("K7M4-X9P2",{exact:true}).count(),0);
+  await page.evaluate(()=>window.fixtureChannelSchool("fixture-school"));
+  await page.getByRole("button",{name:"Manage display channels"}).click();
+  await page.getByRole("button",{name:"Authorized devices"}).click();
+  await page.getByText("1 of 3 authorized devices",{exact:true}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Revoke device"}).click();
+  await page.getByText("0 of 3 authorized devices",{exact:true}).waitFor();
+  await page.evaluate(()=>window.fixtureChannelSchool("other-school"));
+  assert.equal(await page.locator("#displayChannelsDialog").isVisible(),false);
+  await page.evaluate(()=>{window.fixtureEnableDepartments();window.fixtureChannelSchool("fixture-school");});
+  await page.getByRole("button",{name:"Manage display channels"}).click();
+  await page.getByLabel("Channel name").fill("Cashier information");
+  await page.getByLabel("Channel type").selectOption("finance");
+  await page.getByLabel("Operating mode").selectOption("information_tv");
+  await page.getByRole("button",{name:"Create draft"}).click();
+  const cashier=page.locator("article").filter({has:page.getByRole("heading",{name:"Cashier information"})});
+  await cashier.getByRole("button",{name:"Activate information TV"}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Activate information TV"}).click();
+  await cashier.getByText("Active — access code assigned").waitFor();
+  await cashier.getByRole("button",{name:"Display appearance",exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Service information",exact:true}).click();
+  await cashier.getByLabel("Published operating hours").fill("Weekdays, 8 AM–4 PM");
+  await cashier.getByLabel("Public service instructions").fill("Ask at the counter.");
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Save service information",exact:true}).click();
+  await page.getByText("Service information saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Service information",exact:true}).click();
+  assert.equal(await cashier.getByLabel("Published operating hours").inputValue(),"Weekdays, 8 AM–4 PM");
+  await cashier.getByRole("button",{name:"Anonymous queue",exact:true}).click();
+  await cashier.getByRole("button",{name:"Open queue",exact:true}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Open queue",exact:true}).click();
+  await cashier.getByRole("button",{name:"Issue ticket",exact:true}).click();
+  await cashier.getByText("Issued ticket: Q001",{exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Call next",exact:true}).click();
+  await cashier.getByText("Now serving: Q001 · 0 waiting",{exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Finish current",exact:true}).click();
+  await cashier.getByText("Now serving: — · 0 waiting",{exact:true}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Close queue",exact:true}).click();
+  await cashier.getByText("Queue not open.",{exact:true}).waitFor();
+  console.log("Class TV and gated information channel management fixture passed");
 } finally {
   await browser?.close();
   if (server.listening) await new Promise(done => server.close(done));

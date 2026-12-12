@@ -3,7 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
 import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 
-import {createGradeApprovalPanel,pickerApprovalScope} from "./grade-approval-panel.mjs?v=20261213-2";
+import {createGradeApprovalPanel,pickerApprovalScope} from "./grade-approval-panel.mjs?v=20261213-3";
 const get=id=>document.getElementById(id);
 const approvalPanel=createGradeApprovalPanel(get("sr-grade-approval"));
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentRecords");
