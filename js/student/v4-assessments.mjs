@@ -228,7 +228,10 @@ if(panel&&list&&status&&schoolHost){
             if(task.submissionSource==="multiple_choice"){
               const items=node("details","mt-2"),summary=node("summary","cursor-pointer font-semibold","View item scores ("+grade.criteria.length+")");
               const breakdown=node("div","mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2");
-              for(const item of grade.criteria)breakdown.append(node("p","rounded border border-emerald-200 bg-white px-2 py-1 text-xs break-words",item.name+": "+item.awardedPoints+"/"+item.maximum));
+              const order=task.choiceDisplayOrder;
+              const validOrder=Array.isArray(order)&&order.length===grade.criteria.length&&new Set(order).size===order.length&&order.every(index=>Number.isInteger(index)&&index>=0&&index<grade.criteria.length);
+              const ordered=validOrder?order.map(index=>grade.criteria[index]):grade.criteria;
+              for(const [index,item] of ordered.entries())breakdown.append(node("p","rounded border border-emerald-200 bg-white px-2 py-1 text-xs break-words",(validOrder?"Question "+(index+1):item.name)+": "+item.awardedPoints+"/"+item.maximum));
               items.append(summary,breakdown);result.append(items);
             }else result.append(node("p","text-xs mt-1",grade.criteria.map(item=>item.name+": "+item.awardedPoints+"/"+item.maximum).join(" · ")));
           }

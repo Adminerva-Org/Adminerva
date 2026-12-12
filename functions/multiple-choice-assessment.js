@@ -1,5 +1,6 @@
 "use strict";
 const {TenantAccessError}=require("./tenant-access.js");
+const {createHash}=require("node:crypto");
 const SOURCE="multiple_choice";
 // Capacity is measured in encoded content, not question count. Leave room for
 // Firestore record metadata, rubric, revisions, and existing catalog responses.
@@ -11,6 +12,30 @@ const validId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(value
 function cleanText(value,max,label){
  if(typeof value!=="string"||!value.trim()||value.length>max)fail(label+" is required and must fit the length limit.");
  return value.trim();
+}
+// Version 1 is immutable for already-issued assessments. Rank public IDs
+// independently of their text, answer key, browser, and login account.
+function normalizeChoiceSettings(input){
+ if(input===undefined||input===null)return {version:1,shuffleQuestions:false,shuffleChoices:false};
+ if(typeof input!=="object"||Array.isArray(input)||
+    (input.version!==undefined&&input.version!==1)||
+    ["shuffleQuestions","shuffleChoices"].some(key=>input[key]!==undefined&&typeof input[key]!=="boolean"))
+  fail("Invalid multiple-choice shuffle settings.");
+ return {version:1,shuffleQuestions:input.shuffleQuestions===true,shuffleChoices:input.shuffleChoices===true};
+}
+function ranked(items,seed,kind){
+ return items.map(item=>({item,rank:createHash("sha256").update(JSON.stringify([seed,kind,item.id])).digest("hex")}))
+  .sort((a,b)=>a.rank<b.rank?-1:a.rank>b.rank?1:a.item.id<b.item.id?-1:a.item.id>b.item.id?1:0)
+  .map(row=>row.item);
+}
+function choicePresentation(questions,settings,identity,{includeQuestions=true}={}){
+ const config=normalizeChoiceSettings(settings);
+ const seed=[ "adminerva-choice-order-v1",identity.schoolId,identity.taskId,identity.personId ];
+ const canonicalIndex=new Map(questions.map((q,index)=>[q.id,index]));
+ const ordered=config.shuffleQuestions?ranked(questions,seed,"questions"):questions;
+ return {questions:includeQuestions?ordered.map(q=>({id:q.id,prompt:q.prompt,points:q.points,
+  options:(config.shuffleChoices?ranked(q.options,seed,["options",q.id]):q.options).map(o=>({id:o.id,text:o.text}))
+ })):[],order:ordered.map(q=>canonicalIndex.get(q.id))};
 }
 function normalizeQuestions(input){
  if(!Array.isArray(input)||input.length<1)fail("Add at least one multiple-choice question.");
@@ -100,4 +125,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
