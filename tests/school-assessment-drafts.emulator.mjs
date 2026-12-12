@@ -130,9 +130,9 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await respond(req(student,"my_status",{taskId}))).submitted,true);
   await assert.rejects(respond(req(student,"submit",{taskId,answers:[],expectedDraftRevision:0,expectedSubmissionVersion:1})),{code:"failed-precondition"});
   await assert.rejects(grade(req(student,"auto_check",{taskId,studentUid:student,submissionVersion:1})),{code:"permission-denied"});
-  await grade(req(teacher,"auto_check",{taskId,studentUid:student,submissionVersion:1,expectedGradeRevision:0}));
+  // Single-attempt objective responses create their private grade atomically.
   const checked=(await grade(req(teacher,"get_draft",{taskId,studentUid:student}))).grade;
-  assert.equal(checked.awarded,101);assert.equal(checked.total,103);assert.equal(checked.status,"draft");
+  assert.equal(checked.awarded,101);assert.equal(checked.total,103);assert.equal(checked.status,"draft");assert.equal(checked.draftSource,"auto_checker");
   assert.equal((await grade(req(student,"my_published"))).grades.length,0);
   await assert.rejects(grade(req(teacher,"auto_check",{taskId,studentUid:student,submissionVersion:1})),{code:"failed-precondition"});
   await assert.rejects(grade(req(teacher,"publish",{taskId,studentUid:student,expectedGradeRevision:1})),{code:"failed-precondition"});
