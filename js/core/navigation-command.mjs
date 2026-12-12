@@ -6,13 +6,15 @@ export function navigationPreferenceKey(dataset){
   return ["Adminerva_nav_shortcuts_v1",dataset.verifiedAccountUid,dataset.verifiedSchoolId||"",dataset.verifiedRole,dataset.platformTestMode||"",dataset.platformAssistMode||""].map(encodeURIComponent).join(":");
 }
 export function commandCatalog(ia){
-  const entries=[],seen=new Set();
+  const entries=[],seen=new Map();
   const add=(workspace,group,title,route,meta={},id="")=>{
-    if(typeof route!=="string"||!/^[a-z0-9-]+\.html(?:[?#].*)?$/i.test(route)||seen.has(route))return;
+    if(typeof route!=="string"||!/^[a-z0-9-]+\.html(?:[?#].*)?$/i.test(route) )return;
     if(meta.future&&!meta.preview)return;
     const preview=meta.preview===true||route.startsWith("future-workspace.html");
     if(preview&&!ia.navigationPreview)return;
-    seen.add(route);entries.push({workspaceId:workspace.id,title,group,workspace:workspace.label,route,preview,id,searchText:[title,workspace.label,group,meta.tip||"",workspace.description||""].join(" ").toLowerCase()});
+    const searchText=[title,workspace.label,group,meta.tip||"",workspace.description||""].join(" ").toLowerCase();
+    if(seen.has(route)){seen.get(route).searchText+=" "+searchText;return;}
+    const entry={workspaceId:workspace.id,title,group,workspace:workspace.label,route,preview,id,searchText};seen.set(route,entry);entries.push(entry);
   };
   for(const workspace of ia.workspaces||[]){
     const hasExisting=workspace.groups.some(group=>group.items.some(item=>item[2]&&!item[3]?.future));
@@ -77,7 +79,7 @@ function buildFinder(){
       if(canPin){const selected=state.favorites.includes(workspaceId),pin=node("button","",selected?"Unpin":"Pin");pin.type="button";pin.setAttribute("aria-pressed",String(selected));pin.setAttribute("aria-label",(selected?"Unpin ":"Pin ")+title);pin.addEventListener("click",()=>{
         if(!valid())return;
         state.favorites=selected?state.favorites.filter(id=>id!==workspaceId):[workspaceId,...state.favorites].slice(0,8);
-        writeState(key,state);render();search.focus();
+        writeState(key,state);renderShortcuts();render();search.focus();
       });row.append(pin);}
       results.append(row);
     };
@@ -119,6 +121,14 @@ function buildFinder(){
     const trigger=event.target.closest?.("[data-navigation-command],[data-home-jump]");
     if(!trigger||!valid())return;event.preventDefault();open(trigger);
   });
+  const renderShortcuts=()=>{
+    const host=root.querySelector("[data-command-shortcuts]");
+    if(host){host.replaceChildren();for(const [label,ids] of [["Favorites",state.favorites],["Recent",state.recent.filter(id=>!state.favorites.includes(id))]]){
+      const rows=ids.map(id=>workspaces.find(w=>w.id===id)).filter(Boolean);if(!rows.length)continue;
+      const section=node("div","av-command-quick-group");section.append(node("strong","",label));
+      const row=node("div","av-command-quick-links");for(const w of rows){const a=node("a","",w.label);a.href=w.route;row.append(a);}section.append(row);host.append(section);
+    }}
+  };
   return {update(nextRoot,nextIA){
     const nextKey=navigationPreferenceKey(nextRoot.dataset);
     if(key!==nextKey&&dialog.open)dismiss();
@@ -129,15 +139,11 @@ function buildFinder(){
     writeState(key,state);
     document.querySelectorAll("[data-home-jump]").forEach(button=>{button.disabled=false;button.setAttribute("aria-haspopup","dialog");});
     if(dialog.open){if(valid())render();else dismiss();}
-    const host=root.querySelector("[data-command-shortcuts]");
-    if(host){host.replaceChildren();for(const [label,ids] of [["Favorites",state.favorites],["Recent",state.recent.filter(id=>!state.favorites.includes(id))]]){
-      const rows=ids.map(id=>workspaces.find(w=>w.id===id)).filter(Boolean);if(!rows.length)continue;
-      const section=node("div","av-command-quick-group");section.append(node("strong","",label));
-      const row=node("div","av-command-quick-links");for(const w of rows){const a=node("a","",w.label);a.href=w.route;row.append(a);}section.append(row);host.append(section);
-    }}
+    renderShortcuts();
   }};
 }
 export function updateNavigationFinder(root,ia){
-  if(typeof HTMLDialogElement==="undefined"||!navigationPreferenceKey(root.dataset))return;
+  if(typeof HTMLDialogElement==="undefined")return;
+  if(!navigationPreferenceKey(root.dataset)){instance?.update(root,ia);return;}
   instance??=buildFinder();instance.update(root,ia);
 }
