@@ -1175,3 +1175,14 @@ test("operations incidents, audit and probe state are backend-only, including le
    await assertFails(getDoc(target));await assertFails(setDoc(target,{state:"forged"}));await assertFails(deleteDoc(target));
  }
 });
+
+test("designated and suspended students cannot use an old flat profile or access projection",async()=>{
+ const student=client("alice",EMAIL_A),profile=doc(student,"students","alice"),task=doc(student,"assessments","peta");
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"student_access","alice"),{ownerUid:"alice",studentIds:["alice"],sections:["11-A"]}));
+ await assertSucceeds(getDoc(profile));await assertSucceeds(getDoc(task));
+ await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),"platform_test_accounts","alice"),{uid:"alice",kind:"student",status:"active"}));
+ await assertFails(getDoc(profile));await assertFails(getDoc(task));
+ await assertFails(updateDoc(profile,{githubUsername:"old-account"}));
+ await env.withSecurityRulesDisabled(async ctx=>{const db=ctx.firestore();await deleteDoc(doc(db,"platform_test_accounts","alice"));await setDoc(doc(db,"schools","mcs-manila","memberships","alice"),{schoolId:"mcs-manila",personId:"alice",status:"suspended",roles:["student"]});});
+ await assertFails(getDoc(profile));await assertFails(getDoc(task));
+});

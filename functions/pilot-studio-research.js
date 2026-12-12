@@ -378,9 +378,16 @@ async function researchCoverage({db,request,authority,now}){
   const readMap=async paths=>new Map((await getMany(paths)).filter(d=>d.exists).map(d=>[d.id,d.data()]));
   const [diagnostics,preferences]=await Promise.all([optionalCoverage(()=>readMap(linkedUids.map(uid=>"platform_account_diagnostics/"+uid))),optionalCoverage(()=>readMap(linkedUids.map(uid=>"activity_preferences/"+uid)))]);
   const activePeople=new Set(people.filter(doc=>doc.exists&&doc.data().schoolId===schoolId&&doc.data().kind==="student"&&doc.data().status==="active").map(doc=>doc.id));
+  // Keep designated test diagnostics separate from ordinary learner evidence.
+  const testPeople=new Set(people.filter(doc=>doc.exists&&doc.data().schoolId===schoolId&&
+    (doc.data().testAccount===true||doc.data().source==="platform_test_student"||
+     (designationMap.get(doc.data().authUid)?.kind==="student"&&["active","retired"].includes(designationMap.get(doc.data().authUid)?.status)))).map(doc=>doc.id));
+  const ordinaryIds=personIds=>personIds.filter(id=>activePeople.has(id)&&!testPeople.has(id));
   const summarize=personIds=>{
     const counts=coverageCounts(personIds,identities,observed);
     return {...counts,activeDirectoryStudents:personIds.filter(id=>activePeople.has(id)).length,unverifiedPersonReferences:personIds.filter(id=>!activePeople.has(id)).length,
+      ordinaryRosterPeople:designationRead.state==="available"?ordinaryIds(personIds).length:null,
+      excludedTestPeople:designationRead.state==="available"?personIds.filter(id=>testPeople.has(id)).length:null,
       designationState:designationRead.state,sampleState:sampleRead.state,
       designatedEnabled:designationRead.state==="available"?counts.designatedEnabled:null,
       designatedOptedOut:designationRead.state==="available"?counts.designatedOptedOut:null,
@@ -389,14 +396,16 @@ async function researchCoverage({db,request,authority,now}){
   };
   const ordinary=[],observedBySource=new Map(ORDINARY_SOURCES.map(source=>[source,new Set()]));
   // Read only narrow metadata; retain deduplication sets inside this request, never export identities.
-  for(let i=0;i<ids.length;i++)ordinary.push(await ordinaryOfferingCoverage(db,root,schoolId,ids[i],personLists[i].filter(id=>activePeople.has(id)),observedBySource));
+  for(let i=0;i<ids.length;i++)ordinary.push(designationRead.state==="available"?
+    await ordinaryOfferingCoverage(db,root,schoolId,ids[i],ordinaryIds(personLists[i]),observedBySource):
+    {coverage:Object.fromEntries(ORDINARY_SOURCES.map(source=>[source,{state:"unavailable",limit:RECORD_LIMIT,records:null,learners:null,revisedRecords:null}])),consistency:emptyConsistency("unavailable")});
   const result={state:"available",schoolId,generatedAt:until,windowStart:since,windowEnd:until,
     scheduledStart:Number.isFinite(config.startsAt)?config.startsAt:null,scheduledEnd:Number.isFinite(config.endsAt)?config.endsAt:null,
     invitationEnabled:config.enabled===true,studyId:safeId(config.studyId)?config.studyId:null,waveId:safeId(config.waveId)?config.waveId:null,
     sampleState:sampleRead.state,sampleEvents:sample?Math.min(sample.size,SAMPLE_LIMIT):null,sampleTruncated:sample?sample.size>SAMPLE_LIMIT:null,sampleLimit:SAMPLE_LIMIT,
     cohort:{...summarize(peopleIds),academicCoverage:cohortAcademicCoverage(ordinary.map(row=>row.coverage),observedBySource),invalidRosterRows:rosterChecks.reduce((n,row)=>n+row.invalidRows,0),duplicateRosterRows:rosterChecks.reduce((n,row)=>n+row.duplicateRows,0)},
     offerings:offerings.map((doc,i)=>({label:String(doc.data().displayName||doc.data().name||doc.data().title||("Configured class "+(i+1))).slice(0,140),active:doc.data().status==="active",...summarize(personLists[i]),invalidRosterRows:rosterChecks[i].invalidRows,duplicateRosterRows:rosterChecks[i].duplicateRows,academicCoverage:ordinary[i].coverage,assessmentConsistency:ordinary[i].consistency})),
-    note:"Ordinary enrolled learners are the cohort. Academic coverage counts current canonical records for selected offerings and verified active directory students referenced by active class relationships; not a date-limited study dataset or a consented participant list. Unverified person references and invalid/duplicate roster rows are reported separately. Cohort learner counts are deduplicated across offerings; record totals count separate offering records, not unique tasks. A capped or unavailable offering makes the corresponding cohort total unknown. Assessment consistency covers currently published, non-archived/non-cancelled canonical tasks and current roster learner-task pairs; it is not assignment completion or a historical study denominator. Matching metadata is not an immutable-version or score audit; older/ambiguous/unmatched grade references require school-authorized review, not automatic correction. Historical/legacy-only evidence may be absent. Diagnostic account availability is platform-wide, not class-attributed activity; optional activity preference is not proof of event collection or study consent. Designated test telemetry is separate. No raw grades, student identities, research codes or survey responses are returned."};
+    note:"Roster discovery includes all active relationships for diagnostic reconciliation. Ordinary academic coverage excludes marked, active or retired test identities and is withheld if designation verification is unavailable. Academic coverage counts current canonical records for selected offerings and verified active directory students referenced by active class relationships; not a date-limited study dataset or a consented participant list. Unverified person references and invalid/duplicate roster rows are reported separately. Cohort learner counts are deduplicated across offerings; record totals count separate offering records, not unique tasks. A capped or unavailable offering makes the corresponding cohort total unknown. Assessment consistency covers currently published, non-archived/non-cancelled canonical tasks and current roster learner-task pairs; it is not assignment completion or a historical study denominator. Matching metadata is not an immutable-version or score audit; older/ambiguous/unmatched grade references require school-authorized review, not automatic correction. Historical/legacy-only evidence may be absent. Diagnostic account availability is platform-wide, not class-attributed activity; optional activity preference is not proof of event collection or study consent. Designated test telemetry is separate. No raw grades, student identities, research codes or survey responses are returned."};
   await db.collection("platform_operations_audit").doc().set({action:"research_coverage_read",actorUid:authority.uid,schoolId,reason,createdAt:new Date(until)});
   return result;
 }

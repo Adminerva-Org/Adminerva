@@ -1,6 +1,7 @@
 /** Assigns server-owned personalized Adminerva Studio variants from a teacher-approved private pool. */
 const {randomBytes,createHash}=require("node:crypto");
 const {legacyStudentRecordsForAccount}=require("./legacy-student-identity.js");
+const {legacyStudentAccountAllowed}=require("./student-test-scope.js");
 
 const PERSONALIZATION_MODE="ai_blueprint_pool_v1";
 const MAX_POOL_SIZE=600;
@@ -92,6 +93,8 @@ function createStudioAssessmentVariantService({db,Timestamp,resolveUser=null}){
     const email=String(actor.token?.email||"").toLowerCase().trim();
     if(!actor.uid||actor.token?.email_verified!==true||!email)
       deny("unauthenticated","Use a verified school account before opening a personalized task.");
+    if(!await legacyStudentAccountAllowed({db,uid:actor.uid}))
+      deny("permission-denied","This account is not eligible for current legacy classroom access.");
     const resolved=await legacyStudentRecordsForAccount({
       db,uid:actor.uid,email,schoolId:"mcs-manila",maxRecords:50,resolveUser
     });

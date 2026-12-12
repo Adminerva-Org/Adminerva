@@ -1,7 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope1";
-import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope1";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope2";
+import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope2";
 import {loadLegacyProgrammingClassroom} from "./legacy-classroom-stream.mjs?v=20261212-student-scope2";
 
 const functions=getFunctions(app,"asia-southeast1");

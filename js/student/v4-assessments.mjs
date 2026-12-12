@@ -2,9 +2,9 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {GithubAuthProvider,linkWithPopup,reauthenticateWithPopup} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
-import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope1";
-import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope1";
-import {setLegacyAssignmentScope} from "./assessments.js?v=20261212-student-scope1";
+import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=20261212-student-scope2";
+import {legacyClassroomAllowed} from "./legacy-classroom-scope.mjs?v=20261212-student-scope2";
+import {setLegacyAssignmentScope} from "./assessments.js?v=20261212-student-scope2";
 import {createGithubEvidenceClient,parseGithubRepository} from "../repo-review/services/github-evidence-client.mjs?v=1.3.0";
 import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
 import {
