@@ -242,7 +242,7 @@ test("Home contains public resources for every role without granting school work
   const home=ia.workspaces[0];
   assert.equal(home.id,"home");
   assert.equal(ia.workspaceSections[0].items[0].id,"home");
-  assert.deepEqual(home.groups.flatMap(g=>g.items).slice(1).map(item=>item[2]).sort(),expected.map(route=>route+"?workspace=home").sort());
+  assert.deepEqual(home.groups.filter(g=>["Discover","Apps & Updates"].includes(g.name)).flatMap(g=>g.items).map(item=>item[2]).sort(),expected.map(route=>route+"?workspace=home").sort());
   assert.equal(ia.publicResources,undefined);
   for(const route of expected) assert.ok(readFileSync(route,"utf8").length>0);
  }
@@ -268,7 +268,7 @@ test("Home reuses role landing pages without stealing ordinary operational route
   assert.equal(ia.activeWorkspaceId,"home");
   assert.equal(ia.currentArea,"Home");
   assert.equal(ia.currentPage,"Overview");
-  assert.deepEqual(ia.groups.map(g=>g.name),["Dashboard","Discover","Apps & Updates"]);
+  assert.deepEqual(ia.groups.map(g=>g.name),["Dashboard","Discover","Apps & Updates","My Day"]);
  }
  assert.equal(nav("school-admin.html","","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
  assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).activeWorkspaceId,"registrar");
@@ -495,4 +495,53 @@ test("Registrar deep links select existing views, with the most specific request
  assert.match(shell,/recordContext\.schoolId===root\.dataset\.verifiedSchoolId/);
  assert.match(shell,/recordContext\.personId===recordQuery\.get\("personId"\)/);
  assert.match(shell,/recordQuery\.get\("view"\)!=="requests"/);
+});
+
+
+test("Home Action Center opens role-specific operational queues, not planned or unauthorized destinations",async()=>{
+ const {homeActionLinks}=await import("../js/core/home-action-center.mjs");
+ const cases=[
+ [student,"student-home.html","","Assignments"],
+ [teacher,"teacher-home.html","","Review & Grade"],
+ [adviser,"teacher-home.html","","Advisory Attendance"],
+ [{isRegistrar:true},"school-enrollment.html","?workspace=home","Ready for Release"],
+ [{isSchoolAdmin:true},"school-admin.html","?workspace=home","School Operations"],
+ [{isPlatformOwner:true},"owner-schools.html","?workspace=home","Operations Center"]
+ ];
+ for(const [context,path,query,expected] of cases){
+  const model=nav(path,query,"#action-center",{...context,verifiedSchoolId:"school-a"});
+  assert.equal(model.activeWorkspaceId,"home");assert.equal(model.currentPage,"Action Center");
+  assert.ok(model.currentRoute.endsWith("#action-center"));
+  const links=homeActionLinks(model);
+  assert.ok(links.some(i=>i.title===expected));
+  assert.ok(links.every(i=>!i.route.includes("future-workspace.html")));
+  assert.ok(links.every(i=>model.workspaces.flatMap(w=>w.groups).flatMap(g=>g.items).some(item=>item[2]===i.route&&!item[3].future)));
+  if(context.isStudent)assert.ok(!links.some(i=>/school-admin|school-enrollment|school-gradebook/.test(i.route)));
+ }
+ assert.ok(!homeActionLinks(nav("teacher-home.html","","",teacher)).some(i=>i.title==="Advisory Attendance"));
+ assert.ok(!homeActionLinks(nav("school-admin.html","?workspace=home","",{isSchoolAdmin:true})).some(i=>i.title==="Review & Grade"));
+});
+
+test("Home notice summary excludes other schools, unscoped, read, muted and non-action notices",async()=>{
+ const {summarizeSchoolActionNotices}=await import("../js/core/home-action-center.mjs");
+ const items=[
+ {id:"one",schoolId:"school-a",type:"assessment"},
+ {id:"other",schoolId:"school-b",type:"assessment"},
+ {id:"read",schoolId:"school-a",type:"submission",readAt:true},
+ {id:"local",schoolId:"school-a",type:"grade"},
+ {id:"muted",schoolId:"school-a",type:"grading"},
+ {id:"release",schoolId:"school-a",type:"release"},
+ {id:"legacy",type:"assessment"},
+ {id:"history",schoolId:"school-a",type:"assessment",history:true}
+ ];
+ assert.deepEqual(summarizeSchoolActionNotices(items,{schoolId:"school-a",readKeys:new Set(["saved:local"]),muted:new Set(["grading"])}),{assessment:1,submission:0,grade:0,grading:0});
+ assert.deepEqual(summarizeSchoolActionNotices(items,{}),{assessment:0,submission:0,grade:0,grading:0});
+ const bell=readFileSync("js/core/notifications.mjs","utf8");
+ assert.match(bell,/nav\.dataset\.verifiedSchoolId!==schoolId/);
+ assert.match(bell,/auth\.currentUser\?\.uid!==uid/);
+ assert.match(bell,/actionFeedCached/);
+ assert.match(bell,/state\.notifications\.filter\(n=>n\.schoolId===schoolId/);
+ const home=readFileSync("js/core/home-action-center.mjs","utf8");
+ assert.doesNotMatch(home,/onSnapshot|httpsCallable|fetch\(/);
+ assert.match(home,/Unread notices are not outstanding-task counts/);
 });
