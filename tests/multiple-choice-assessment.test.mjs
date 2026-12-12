@@ -136,3 +136,18 @@ test("safe formatted text and bounded equation grammar",async()=>{
  assert.equal(parseEquation("\\href{evil}{x}"),null);
  assert.equal(parseEquation("\\frac{a}"),null);
 });
+
+test("small reference images stay private in the frozen question content and follow shuffled option IDs",()=>{
+ const image={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAADAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AL+AD//Z",alt:"A small test reference"};
+ const authored=[{...input[0],image,options:input[0].options.map((o,i)=>i?o:{...o,image})}];
+ const frozen=freezeQuestions(authored);
+ assert.deepEqual(frozen.questions[0].image,image);
+ const display=choicePresentation(frozen.questions,{shuffleQuestions:true,shuffleChoices:true},{schoolId:"s",taskId:"t",personId:"p"});
+ assert.deepEqual(display.questions[0].options.find(o=>o.id==="a").image,image);
+ assert.equal(JSON.stringify(display).includes("correctOptionId"),false);
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,[{questionId:"q1",optionId:"a"}],frozen.rubric)[0].awardedPoints,2);
+ assert.throws(()=>normalizeChoiceContent({image:{...image,alt:""}},"Question"),/description/);
+ assert.throws(()=>normalizeChoiceContent({image:{...image,base64:image.base64+"AAAA"}},"Question"));
+ const bytes=Buffer.from(image.base64,"base64");const frame=bytes.indexOf(Buffer.from([255,192]));bytes.writeUInt16BE(1300,frame+7);
+ assert.throws(()=>normalizeChoiceContent({image:{...image,base64:bytes.toString("base64")}},"Question"),/dimensions/);
+});

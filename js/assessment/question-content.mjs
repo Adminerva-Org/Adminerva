@@ -118,7 +118,7 @@ export function createAssessmentContentEditor(input,initial={},enabled=()=>true)
   const start=input.selectionStart??input.value.length,end=input.selectionEnd??start;
   const value=input.value.slice(start,end)||sample,token="[["+kind+":"+value+"]]";
   if(input.value.length-(end-start)+token.length>input.maxLength){status.textContent="This text would exceed the field length.";return;}
-  format="formatted_v1";input.setRangeText(token,start,end,"end");input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));redraw();
+  format="formatted_v1";status.textContent="";input.setRangeText(token,start,end,"end");input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));redraw();
  }
  for(const [label,kind,sample,title] of [["B","b","bold","Bold"],["I","i","italic","Italic"],["U","u","underlined","Underline"],["x²","sup","2","Superscript"],["x₂","sub","2","Subscript"],["Code","code","code","Code"]])toolbar.append(button(label,()=>insert(kind,sample),title));
  const equation=doc.createElement("input");equation.type="text";equation.maxLength=500;equation.className="tl-input";equation.placeholder="Equation or LaTeX subset";equation.setAttribute("aria-label","Equation notation");
@@ -128,12 +128,12 @@ export function createAssessmentContentEditor(input,initial={},enabled=()=>true)
   const value=equation.value.trim();if(!parseEquation(value)){status.textContent="Unsupported equation. Use the templates above.";return;}
   const start=input.selectionStart??input.value.length,end=input.selectionEnd??start,token="[[math:"+value+"]]";
   if(input.value.length-(end-start)+token.length>input.maxLength){status.textContent="Equation exceeds the field length.";return;}
-  format="formatted_v1";input.setRangeText(token,start,end,"end");equation.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));redraw();
+  format="formatted_v1";status.textContent="";input.setRangeText(token,start,end,"end");equation.value="";input.focus();input.dispatchEvent(new Event("input",{bubbles:true}));redraw();
  }));
  const attach=button("Add image",()=>file.click(),"Upload reference image");
  const remove=button("Remove image",()=>{epoch++;image=null;alt.value="";status.textContent="";redraw();});
  async function load(selected){
-  if(!enabled()||loading)return;const turn=++epoch;loading=true;status.textContent="Compressing reference image…";redraw();
+  if(!enabled()){status.textContent="Refresh after the formatting service is released.";return;}if(loading)return;const turn=++epoch;loading=true;status.textContent="Compressing reference image…";redraw();
   try{const value=await compressAssessmentImage(selected);if(turn!==epoch||!container.isConnected)return;image=value;alt.value="";status.textContent="Image ready. Add a short accessible description.";alt.hidden=false;alt.focus();}
   catch(error){if(turn===epoch)status.textContent=error.message;}
   finally{if(turn===epoch){loading=false;file.value="";redraw();}}
