@@ -180,3 +180,35 @@ test("classroom action summary respects locked exams and confirmed saved work",(
   assert.ok(source.includes('Boolean(item.offeringId)'));
   assert.ok(source.includes('profile=null;current=null;streamData=null'));
 });
+test("student classroom discussion fails closed outside the exact verified context",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function discussionPermitted("),end=source.indexOf("function discussionControls(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({legacyMode:false,busy:false,discussionBusy:false,current:{offeringId:"class-A"},picker:{scope:{current:{schoolId:"school-A"}}},auth:{currentUser:{uid:"student-A"}},discussion:{offeringId:"class-A",schoolId:"school-A",uid:"student-A",canPost:true,canComment:false}});
+  vm.runInContext(source.slice(start,end),context);
+  const allows=kind=>vm.runInContext("discussionAllowed("+JSON.stringify(kind)+")",context);
+  assert.equal(allows("canPost"),true);assert.equal(allows("canComment"),false);
+  context.discussion.canComment=true;assert.equal(allows("canComment"),true);
+  context.busy=true;assert.equal(allows("canPost"),false);context.busy=false;
+  context.discussionBusy=true;assert.equal(allows("canComment"),false);context.discussionBusy=false;
+  context.picker.scope.current.schoolId="school-B";assert.equal(allows("canPost"),false);
+  context.picker.scope.current.schoolId="school-A";context.current.offeringId="class-B";assert.equal(allows("canPost"),false);
+  context.current.offeringId="class-A";context.auth.currentUser.uid="student-B";assert.equal(allows("canPost"),false);
+  context.auth.currentUser.uid="student-A";context.legacyMode=true;assert.equal(allows("canPost"),false);
+  context.legacyMode=false;context.discussion=null;assert.equal(allows("canComment"),false);
+});
+test("classroom publishing uses canonical callable and never automatically retries a write",async()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("async function publishDiscussion("),end=source.indexOf("function make(",start);
+  assert.ok(start>=0&&end>start);
+  const fields=new Map(),el=id=>{if(!fields.has(id))fields.set(id,{value:"Draft text",textContent:"",disabled:false});return fields.get(id);};
+  let writes=[],refreshes=0,fail=false;
+  const context=vm.createContext({el,discussionAllowed:()=>true,discussion:{offeringId:"class-A",uid:"student-A"},epoch:3,discussionBusy:false,auth:{currentUser:{uid:"student-A"}},discussionControls(){},streamApi:{},commentDrafts:new Map([["post-A","Draft text"]]),openDiscussions:new Set(),refresh:async()=>{refreshes++;},clearDiscussion(){},scoped:async(api,action,payload)=>{writes.push({action,payload});if(fail)throw Error("offline");return {status:"active",postId:"post-B",commentId:"comment-A"};}});
+  vm.runInContext(source.slice(start,end),context);
+  await vm.runInContext('publishDiscussion("create_comment"," Draft text ","post-A")',context);
+  assert.equal(writes.length,1);assert.equal(writes[0].action,"create_comment");assert.equal(writes[0].payload.offeringId,"class-A");assert.equal(writes[0].payload.postId,"post-A");assert.equal(refreshes,1);
+  assert.equal(context.commentDrafts.has("post-A"),false);
+  fail=true;context.commentDrafts.set("post-A","Retained draft");
+  await vm.runInContext('publishDiscussion("create_comment","Retained draft","post-A")',context);
+  assert.equal(writes.length,2);assert.equal(refreshes,2);assert.equal(context.commentDrafts.get("post-A"),"Retained draft");assert.match(el("subjectDiscussionStatus").textContent,/could not be confirmed/);
+});
