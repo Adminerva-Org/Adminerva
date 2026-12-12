@@ -71,3 +71,13 @@ test("poll quotas allow reasonable shared classroom use and reject repeated spam
  assert.equal(LIMITS.redeem.source>=100,true);
  await assert.rejects(check(r,"begin",NaN),{code:"invalid-argument"});
 });
+
+
+test("continuation quotas are separate from sign-in and bound to verified account",async()=>{
+ const db=dbFake(),check=createNativeHandoffLimiter({db,Timestamp,secret});
+ for(let i=0;i<LIMITS.validate.account;i++)await check(request("203.0.113.5"),"validate",now);
+ await assert.rejects(check(request("198.51.100.5"),"validate",now),{code:"resource-exhausted"});
+ await check(request("203.0.113.5"),"authorize",now);
+ assert.ok([...db.rows.values()].some(x=>x.action==="authorize"&&x.count===1));
+ await assert.rejects(check({rawRequest:{ip:"203.0.113.5"}},"validate",now),{code:"unauthenticated"});
+});

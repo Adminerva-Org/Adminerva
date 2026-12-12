@@ -1,5 +1,5 @@
 /** Trusted desktop bootstrap; same account-bound admission as mobile. */
-import {auth} from "./firebase-core.js";
+import {auth,nativeSessionValidator} from "./firebase-core.js";
 import {signInWithCustomToken,signOut} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {admitAccountBoundWorkspace} from "./native-session-admission.mjs";
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs";
@@ -13,7 +13,7 @@ async function bootstrap(){
  }
  try{
   const expectedUid=await native.getSessionAccount();
-  const result=await admitAccountBoundWorkspace({expectedUid,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination,
+  const result=await admitAccountBoundWorkspace({expectedUid,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination,validateSession:nativeSessionValidator,
    consumeGrant:async()=>({uid:expectedUid,customToken:await native.consumeSignInToken()}),
    confirm:uid=>native.confirmSignIn(uid),close:()=>native.reportSignedOut()});
   status.textContent="Opening your Adminerva workspace…";

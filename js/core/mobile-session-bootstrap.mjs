@@ -7,13 +7,13 @@ async function bootstrap(){
   return;
  }
  try{
-  const [{auth},{signInWithCustomToken,signOut},{resolveAccountAccess},{sessionDestination}]=await Promise.all([
+  const [{auth,nativeSessionValidator},{signInWithCustomToken,signOut},{resolveAccountAccess},{sessionDestination}]=await Promise.all([
    import("./firebase-core.js"),
    import("https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js"),
    import("./staff-session-v4-pilot.mjs"),
    import("./session-destination-v4-pilot.mjs")
   ]);
-  const result=await admitMobileWorkspace({native,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination});
+  const result=await admitMobileWorkspace({native,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination,validateSession:nativeSessionValidator});
   status.textContent="Opening your Adminerva workspace…";
   location.replace(result.destination);
  }catch{

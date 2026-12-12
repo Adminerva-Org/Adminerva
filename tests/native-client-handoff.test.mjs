@@ -290,3 +290,31 @@ test("partially configured native rollout cannot create even a pairing record",a
  await assert.rejects(h(request(p,"begin",{clientKind:"desktop",challenge:p.challenge,confirmationCode:p.confirmationCode})),{code:"failed-precondition"});
  assert.equal(db.data.size,0);
 });
+
+
+test("native continuation validates only the verified handoff account and platform without issuing a token",async()=>{
+ now=1700000000000;
+ const db=fakeDb(),h=service(db);
+ const token={...signed.auth.token,auth_time:Math.floor(now/1000),adminerva_native_handoff:1,adminerva_native_kind:"desktop"};
+ const req={auth:{uid:"student-uid",token},data:{action:"validate",expectedUid:"student-uid",clientKind:"desktop"}};
+ assert.deepEqual(await h(req),{state:"valid"});
+ for(const patch of [{expectedUid:"other"},{clientKind:"android"},{expectedUid:undefined}]){
+  await assert.rejects(h({...req,data:{...req.data,...patch}}),{code:"unauthenticated"});
+ }
+ await assert.rejects(h({...req,auth:{...req.auth,token:signed.auth.token}}),{code:"unauthenticated"});
+ assert.deepEqual(await service(db,()=>false)(req),{state:"revoked"});
+ assert.deepEqual(await service(db,enabled,()=>false)(req),{state:"revoked"});
+ const account=users.get("student-uid");
+ try{
+  account.disabled=true;assert.deepEqual(await h(req),{state:"revoked"});
+  account.disabled=false;account.tokensValidAfterTime=new Date(now+1000).toUTCString();
+  assert.deepEqual(await h(req),{state:"revoked"});
+ }finally{account.disabled=false;delete account.tokensValidAfterTime;}
+ assert.equal(db.data.size,0);
+});
+test("native continuation does not convert infrastructure failure into revocation",async()=>{
+ now=1700000000000;
+ const db=fakeDb(),token={...signed.auth.token,auth_time:Math.floor(now/1000),adminerva_native_handoff:1,adminerva_native_kind:"desktop"};
+ const h=createNativeClientHandoffService({db,auth:{...auth,getUser:async()=>{throw Error("network");}},Timestamp,now:clock,enabled,limiter:async()=>true,pilotAccountAllowed:()=>true});
+ await assert.rejects(h({auth:{uid:"student-uid",token},data:{action:"validate",expectedUid:"student-uid",clientKind:"desktop"}}),/network/);
+});

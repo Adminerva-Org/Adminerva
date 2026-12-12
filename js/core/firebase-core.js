@@ -3,7 +3,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
 import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, onAuthStateChanged, beforeAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { mobilePrivateBridge } from "./mobile-session-admission.mjs";
-import { installDesktopAccountGuard } from "./native-session-admission.mjs";
+import { installDesktopAccountGuard,createNativeSessionValidator,createNativeSessionMonitor } from "./native-session-admission.mjs";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 
 import { firebaseConfig } from "./firebase-config.mjs";
@@ -28,8 +28,9 @@ const db = getFirestore(app);
 // A lost or explicitly signed-out Firebase session revokes native access
 // immediately. The IPC is revoke-only; it cannot grant a school role or
 // navigate to a protected route.
+let nativeExpectedUid=null;
 if(desktopSession){
-  await installDesktopAccountGuard({auth,bridge:desktopBridge,beforeAuthStateChanged,onAuthStateChanged,signOut,
+  nativeExpectedUid=await installDesktopAccountGuard({auth,bridge:desktopBridge,beforeAuthStateChanged,onAuthStateChanged,signOut,
     bootstrap:location.pathname.endsWith("/desktop-session.html")});
 }
 
@@ -47,8 +48,34 @@ if(mobileSession&&!location.pathname.endsWith("/mobile-session.html")){
   });
 }
 
+// Native-only server revalidation; ordinary website sessions never call this.
+let nativeSessionValidator=null;
+const nativeOwner=desktopSession?desktopBridge:mobileBridge;
+const expectedUid=desktopSession?nativeExpectedUid:mobileBridge?.accountUid;
+if(nativeOwner&&expectedUid){
+  const {getFunctions,httpsCallable}=await import("https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js");
+  const call=httpsCallable(getFunctions(app,"asia-southeast1"),"nativeClientHandoff",{timeout:15000});
+  nativeSessionValidator=createNativeSessionValidator({auth,expectedUid,clientKind:nativeOwner.kind,call});
+  if(!/\/(desktop|mobile)-session\.html$/.test(location.pathname)){
+    const monitor=createNativeSessionMonitor({auth,validate:nativeSessionValidator,
+      isVisible:()=>document.visibilityState==="visible",isOnline:()=>navigator.onLine!==false,
+      revoke:async user=>{
+        // No switch intent on remote revocation. Close even if Firebase cleanup fails.
+        if(auth.currentUser!==user)return;
+        try{await nativeOwner.reportSignedOut();}catch{}
+        if(auth.currentUser===user)try{await signOut(auth);}catch{}
+      }});
+    const check=()=>{void monitor.check().catch(()=>{});};
+    document.addEventListener("visibilitychange",check);
+    window.addEventListener("online",check);
+    window.addEventListener("focus",check);
+    const timer=setInterval(check,5*60*1000);
+    // BFCache restoration retains the original monitor, ordinary navigation destroys it.
+    window.addEventListener("pagehide",event=>{if(!event.persisted){clearInterval(timer);monitor.stop();}});
+  }
+}
 // Export for module imports
-export { app, auth, db };
+export { app, auth, db, nativeSessionValidator };
 
 // Attach to global window object for legacy script compatibility
 window.db = db;

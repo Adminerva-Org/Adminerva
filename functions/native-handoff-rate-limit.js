@@ -15,7 +15,8 @@ const LIMITS=Object.freeze({
  begin:Object.freeze({source:120}),
  authorize:Object.freeze({source:180,account:12}),
  redeem:Object.freeze({source:4800}),
- cancel:Object.freeze({source:240})
+ cancel:Object.freeze({source:240}),
+ validate:Object.freeze({source:2400,account:120})
 });
 class HandoffLimitError extends Error{
  constructor(code,message){super(message);this.code=code;this.name="HandoffLimitError";}
@@ -40,11 +41,11 @@ function createNativeHandoffLimiter({db,Timestamp,secret}){
    refuse("failed-precondition","Device sign-in source could not be verified.");
   const bucket=Math.floor(clock/WINDOW_MS);
   const specs=[{scope:"source",identity:remote,limit:LIMITS[action].source}];
-  if(action==="authorize"){
+  if(action==="authorize"||action==="validate"){
    const uid=request?.auth?.uid;
    if(typeof uid!=="string"||!uid)
     refuse("unauthenticated","Sign in to approve an application.");
-   specs.push({scope:"account",identity:uid,limit:LIMITS.authorize.account});
+   specs.push({scope:"account",identity:uid,limit:LIMITS[action].account});
   }
   const quotas=specs.map(spec=>({
    ...spec,

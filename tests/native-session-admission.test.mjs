@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {eligibleNativeWorkspace,admitAccountBoundWorkspace,installDesktopAccountGuard,switchDesktopAccount} from "../js/core/native-session-admission.mjs";
+import {eligibleNativeWorkspace,admitAccountBoundWorkspace,installDesktopAccountGuard,switchDesktopAccount,createNativeSessionValidator,createNativeSessionMonitor} from "../js/core/native-session-admission.mjs";
 const verified={uid:"student-uid",email:"student@school.example",emailVerified:true};
 test("native workspace admission reuses verified school and accepted legacy identity",()=>{
  for(const access of [
@@ -85,4 +85,51 @@ test("foreign account is blocked even if an explicit switch is in progress",asyn
  const f=guardFixture({initial:{uid:"expected"}});await f.install();
  await assert.rejects(switchDesktopAccount(f.auth,async()=>f.before({uid:"wrong"})),/identity changed/);
  assert.deepEqual(f.intents,[undefined]);
+});
+
+
+test("native validator distinguishes definitive denial, transient failure and stale responses",async()=>{
+ const user={uid:"expected"},auth={currentUser:user};
+ let reply={data:{state:"valid"}};
+ const validate=createNativeSessionValidator({auth,expectedUid:"expected",clientKind:"desktop",call:async data=>{
+  assert.deepEqual(data,{action:"validate",expectedUid:"expected",clientKind:"desktop"});
+  if(reply instanceof Error)throw reply;return reply;
+ }});
+ assert.equal(await validate(user),"valid");
+ reply={data:{state:"revoked"}};assert.equal(await validate(user),"revoked");
+ reply=Error("offline");assert.equal(await validate(user),"unavailable");
+ reply=Object.assign(Error("expired"),{code:"functions/unauthenticated"});assert.equal(await validate(user),"revoked");
+ auth.currentUser={uid:"other"};assert.equal(await validate(user),"revoked");
+});
+test("session monitor throttles checks, preserves offline work and ignores late results after switching",async()=>{
+ const user={uid:"expected"},auth={currentUser:user};
+ let time=0,online=true,visible=true,calls=0,closed=0,reply="unavailable",release;
+ const monitor=createNativeSessionMonitor({auth,now:()=>time,isOnline:()=>online,isVisible:()=>visible,
+  intervalMs:300000,validate:async()=>{calls++;return reply;},revoke:async()=>{closed++;}});
+ assert.equal(await monitor.check(),"skipped");
+ time=300000;online=false;assert.equal(await monitor.check(),"skipped");online=true;
+ visible=false;assert.equal(await monitor.check(),"skipped");visible=true;
+ assert.equal(await monitor.check(),"unavailable");assert.equal(closed,0);assert.equal(calls,1);
+ assert.equal(await monitor.check(),"skipped");
+ time=600000;reply=new Promise(r=>{release=r;});const pending=monitor.check();
+ assert.equal(monitor.check(),pending);auth.currentUser={uid:"new"};release("revoked");
+ assert.equal(await pending,"stale");assert.equal(closed,0);
+ time=900000;reply="revoked";assert.equal(await monitor.check(),"revoked");assert.equal(closed,1);
+ time=1200000;assert.equal(await monitor.check(),"skipped");
+});
+test("successful native grant requires live validation before school lookup and native confirmation",async()=>{
+ const user={uid:"expected",email:"e@example.edu",emailVerified:true},auth={currentUser:null,authStateReady:async()=>{}},calls=[];
+ const args={expectedUid:user.uid,auth,consumeGrant:async()=>({uid:user.uid,customToken:"x".repeat(40)}),
+  signInWithCustomToken:async a=>{a.currentUser=user;return {user};},
+  signOut:async a=>{a.currentUser=null;calls.push("clear");},close:async()=>calls.push("close"),
+  resolveAccountAccess:async()=>{calls.push("school");return {schoolStudent:true};},
+  sessionDestination:()=>"student-home.html",confirm:async()=>{calls.push("confirm");return true;}};
+ for(const state of ["unavailable","revoked"]){
+  calls.length=0;
+  await assert.rejects(admitAccountBoundWorkspace({...args,validateSession:async()=>state}),/could not finish/);
+  assert.deepEqual(calls,["clear","close"]);
+ }
+ calls.length=0;
+ assert.deepEqual(await admitAccountBoundWorkspace({...args,validateSession:async()=>{calls.push("validate");return "valid";}}),{uid:user.uid,destination:"student-home.html"});
+ assert.deepEqual(calls,["validate","school","confirm"]);
 });

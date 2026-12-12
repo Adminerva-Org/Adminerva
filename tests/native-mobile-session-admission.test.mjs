@@ -13,13 +13,14 @@ function fixture({grant={uid,customToken:token},actualUid=uid,access={schoolStud
  return {calls,auth,native,args:{native,auth,
   signInWithCustomToken:async(a,t)=>{assert.equal(t,token);calls.push("firebase");const user={uid:actualUid,email:"student@example.edu",emailVerified:verified};a.currentUser=user;return {user};},
   signOut:async a=>{calls.push("signout");a.currentUser=null;},
+  validateSession:async()=>{calls.push("validate");return "valid";},
   resolveAccountAccess:async()=>{calls.push("school");return access;},
   sessionDestination:()=> "student-home.html"}};
 }
 test("mobile session requires exact native UID, fresh Firebase identity and canonical school access",async()=>{
  const f=fixture({prior:{uid:"old-uid"}});
  assert.deepEqual(await admitMobileWorkspace(f.args),{uid,destination:"student-home.html"});
- assert.deepEqual(f.calls,["ready","signout","consume","firebase","school","confirm:"+uid]);
+ assert.deepEqual(f.calls,["ready","signout","consume","firebase","validate","school","confirm:"+uid]);
 });
 test("wrong grant cannot reach Firebase; wrong Firebase identity is removed",async()=>{
  const a=fixture({grant:{uid:"other",customToken:token}});

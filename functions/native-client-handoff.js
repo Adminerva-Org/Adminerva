@@ -39,6 +39,35 @@ function checkInput(data,action){
 function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,clientKindEnabled=kind=>kind==="desktop"}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
  return async request=>{
+  // Validation is a status-only continuation of the same native authorization.
+  // A definitive denial is distinguishable from quota or infrastructure errors.
+  if(request?.data?.action==="validate"){
+   const data=request.data,uid=request?.auth?.uid,token=request?.auth?.token;
+   if(typeof uid!=="string"||!uid||uid.length>128||data.expectedUid!==uid||
+      token?.adminerva_native_handoff!==1||!["desktop","android","ios"].includes(token.adminerva_native_kind)||
+      data.clientKind!==token.adminerva_native_kind)
+    refuse("unauthenticated","Verified native session required.");
+   if(!enabled()||clientKindEnabled(data.clientKind)!==true||await pilotAccountAllowed(uid)!==true)
+    return {state:"revoked"};
+   if(typeof limiter!=="function")refuse("unavailable","Native session verification unavailable.");
+   const clock=now(),signedInAt=token.auth_time*1000;
+   if(!Number.isSafeInteger(clock)||clock<0)throw Error("Invalid server clock.");
+   if(token.email_verified!==true||typeof token.email!=="string"||!token.email||
+      !Number.isSafeInteger(token.auth_time)||signedInAt<=0||signedInAt>clock+30000)
+    return {state:"revoked"};
+   await limiter(request,"validate",clock);
+   let person;
+   try{person=await auth.getUser(uid);}catch(error){
+    if(error?.code==="auth/user-not-found")return {state:"revoked"};
+    throw error;
+   }
+   if(person.uid!==uid||person.disabled||person.emailVerified!==true||
+      !person.email||person.email.toLowerCase()!==token.email.toLowerCase())
+    return {state:"revoked"};
+   const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
+   if(revokedAfter>0&&revokedAfter>=signedInAt)return {state:"revoked"};
+   return {state:"valid"};
+  }
   // Keep the callable present but inert until an explicitly reviewed roll-out.
   // There is no deployment-time default that enables credential issuance.
   if(!enabled())refuse("failed-precondition","Native application sign-in is not enabled.");

@@ -10,9 +10,9 @@ export function mobilePrivateBridge(value){
   typeof value.accountUid==="string"&&value.accountUid.length>0&&value.accountUid.length<=128&&
   typeof value.reportSignedOut==="function"?value:null;
 }
-export async function admitMobileWorkspace({native,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination}){
+export async function admitMobileWorkspace({native,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination,validateSession}){
  if(!mobilePrivateBridge(native)||typeof native.consumeSignInGrant!=="function"||
     typeof native.confirmSignIn!=="function")throw Error("Native session bridge unavailable");
  return admitAccountBoundWorkspace({expectedUid:native.accountUid,consumeGrant:()=>native.consumeSignInGrant(),
-  confirm:uid=>native.confirmSignIn(uid),close:()=>native.reportSignedOut(),auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination});
+  confirm:uid=>native.confirmSignIn(uid),close:()=>native.reportSignedOut(),auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination,validateSession});
 }
