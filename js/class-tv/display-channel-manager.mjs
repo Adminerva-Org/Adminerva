@@ -1,12 +1,14 @@
-// School Admin only. This is a draft directory, not a device authorization UI.
+// School Admin channel directory. Credential actions are gated by the server.
 const modes={information_tv:"Information TV",operational_tv:"Operational TV",interactive_kiosk:"Interactive kiosk"};
 function element(tag,text,classes=""){
  const node=document.createElement(tag);node.textContent=text;node.className=classes;return node;
 }
 export function createDisplayChannelManager({host,launch,dialog,status,list,form,name,location,type,mode,save,cancel,reload,close,call}){
- let school=null,turn=0,busy=false,types=[],rows=[],editing=null,ready=false;
+ let school=null,turn=0,busy=false,types=[],rows=[],editing=null,ready=false,activationAvailable=false;
  const buttonClass="av-btn min-h-[44px] whitespace-normal";
  function message(text){status.textContent=text;}
+ const eligible=row=>row.channelType==="lobby"&&row.displayMode==="information_tv";
+ function clearCodes(){for(const output of list.querySelectorAll("[data-display-code]")){output.textContent="";output.hidden=true;}for(const button of list.querySelectorAll("[data-copy-code]"))button.hidden=true;}
  function state(value){
   busy=value;
   dialog.setAttribute("aria-busy",String(value));
@@ -31,7 +33,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  }
  function current(s,g){return school===s&&turn===g&&dialog.open;}
  function clear(){
-  ++turn;school=null;ready=false;types=[];rows=[];editing=null;
+  ++turn;school=null;ready=false;activationAvailable=false;clearCodes();types=[];rows=[];editing=null;
   if(dialog.open)dialog.close();
   list.replaceChildren();resetEditor();state(false);message("");host.hidden=true;
  }
@@ -47,37 +49,66 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    const label=types.find(item=>item.channelType===row.channelType)?.label||"Planned channel";
    card.append(element("h3",row.name,"font-bold"),element("p",label+" · "+(modes[row.displayMode]||"Planned mode"),"text-sm"),
     element("p","Locator: "+row.locator+(row.location?" · "+row.location:""),"text-xs text-slate-600"),
-    element("p","Draft — inactive; no access code","text-sm font-semibold text-slate-700"));
+    element("p",row.status==="active"?"Active — access code assigned":row.status==="disabled"?"Disabled — previous code retired":"Draft — inactive; no access code","text-sm font-semibold text-slate-700"));
    const actions=element("div","","flex flex-wrap gap-2");
    const edit=element("button","Edit draft",buttonClass);edit.type="button";edit.onclick=()=>{if(!busy&&ready){resetEditor(row);name.focus();}};
    const archive=element("button","Archive draft",buttonClass);archive.type="button";
    archive.onclick=()=>{if(!busy&&ready&&window.confirm("Archive this inactive channel draft?"))void change("archive_display_channel_draft",{channelId:row.channelId,expectedRevision:row.revision});};
-   actions.append(edit,archive);card.append(actions);list.append(card);
+   if(row.status==="draft")actions.append(edit,archive);
+   const data={channelId:row.channelId,expectedRevision:row.revision};
+   const control=(text,handler)=>{const button=element("button",text,buttonClass);button.type="button";button.onclick=handler;actions.append(button);return button;};
+   if(eligible(row)&&activationAvailable&&["draft","disabled"].includes(row.status)){
+     control("Activate lobby TV",()=>{if(!busy&&ready&&window.confirm("Activate this public information display and generate its access code?"))void change("activate_display_channel",data);});
+   }
+   if(eligible(row)&&row.status==="active"){
+     if(activationAvailable){
+       const output=element("output","","block font-mono text-lg break-all");output.dataset.displayCode="";output.hidden=true;
+       const reveal=control("Show / hide access code",()=>{if(!busy&&ready){if(!output.hidden){clearCodes();return;}void showCode(row,output,copy);}});
+       const copy=control("Copy access code",async()=>{if(busy||output.hidden)return;try{await navigator.clipboard.writeText(output.textContent.replaceAll("-",""));message("Access code copied.");}catch{message("Copy the visible code manually.");}});
+       copy.dataset.copyCode="";copy.hidden=true;
+       card.append(output);
+       control("Rotate access code",()=>{if(!busy&&ready&&window.confirm("Retire the old code and disconnect all devices for this channel?"))void change("rotate_display_channel_code",data);});
+     }
+     control("Disable lobby TV",()=>{if(!busy&&ready&&window.confirm("Disable this lobby display and permanently retire its access code?"))void change("disable_display_channel",data);});
+   }
+   card.append(actions);list.append(card);
   }
+ }
+ async function showCode(row,output,copy){
+  if(!school||!ready||busy||!activationAvailable)return;
+  const s=school,g=turn;clearCodes();state(true);message("Retrieving access code…");
+  try{
+   const result=await call(s,"reveal_display_channel_code",{channelId:row.channelId,expectedRevision:row.revision});
+   if(!current(s,g))return;
+   if(result?.schoolId!==s||result.channel?.channelId!==row.channelId||result.channel?.revision!==row.revision||! /^[0-9A-HJKMNP-TV-Z]{8}$/.test(result.code||""))throw Error("Invalid code response");
+   output.textContent=result.code.slice(0,4)+"-"+result.code.slice(4);output.hidden=false;copy.hidden=false;message("Access code shown. Share only with authorized display operators.");
+  }catch{if(current(s,g)){clearCodes();ready=false;message("Code could not be retrieved. Refresh the directory before retrying.");}}
+  finally{if(current(s,g))state(false);}
  }
  async function load(){
   if(!school||busy||!dialog.open)return;
-  const s=school,g=turn;ready=false;state(true);message("Loading planned channels…");
+  const s=school,g=turn;ready=false;clearCodes();state(true);message("Loading display channels…");
   try{
    const result=await call(s,"display_channel_catalog");
    if(!current(s,g))return;
-   if(result?.schoolId!==s||result.activationAvailable!==false||!Array.isArray(result.types)||!Array.isArray(result.channels))throw Error("Invalid directory");
-   types=result.types.filter(row=>row?.draftOnly===true&&row.channelType!=="classroom"&&Array.isArray(row.modes));
-   rows=result.channels.filter(row=>row?.enabled===false&&row.status==="draft"&&types.some(t=>t.channelType===row.channelType));
+   if(result?.schoolId!==s||typeof result.activationAvailable!=="boolean"||!Array.isArray(result.types)||!Array.isArray(result.channels))throw Error("Invalid directory");
+   activationAvailable=result.activationAvailable;
+   types=result.types.filter(row=>row?.channelType!=="classroom"&&Array.isArray(row.modes));
+   rows=result.channels.filter(row=>row&&types.some(t=>t.channelType===row.channelType)&&((row.enabled===false&&row.status==="draft")||(eligible(row)&&((row.enabled===true&&row.status==="active")||(row.enabled===false&&row.status==="disabled")))));
    if(rows.length!==result.channels.length)throw Error("Unexpected channel state");
-   ready=true;render();resetEditor();message("Plan department TVs and kiosks here. Activation is not yet available.");
+   ready=true;render();resetEditor();message(activationAvailable?"Manage lobby information TVs. Other departmental channels remain drafts.":"Plan department TVs and kiosks here. Activation is not yet available.");
   }catch{if(current(s,g)){rows=[];list.replaceChildren();message("Channel directory unavailable. Refresh to retry.");}}
   finally{if(current(s,g))state(false);}
  }
  async function change(action,data){
   if(!school||!ready||busy||!dialog.open)return;
-  const s=school,g=turn;state(true);message("Saving channel draft…");
+  const s=school,g=turn;clearCodes();state(true);message("Saving channel…");
   try{
    const result=await call(s,action,data);
    if(!current(s,g))return;
-   if(result?.schoolId!==s||result.channel?.enabled!==false)throw Error("Unexpected save response");
+   if(result?.schoolId!==s||typeof result.channel?.enabled!=="boolean")throw Error("Unexpected save response");
    state(false);await load();
-   if(current(s,g)&&ready)message("Channel draft saved. No display access has been enabled.");
+   if(current(s,g)&&ready)message(result.channel.enabled?"Channel saved. Use Show / hide access code when needed.":result.channel.status==="disabled"?"Channel disabled. Previous access code retired.":"Channel draft saved. No display access has been enabled.");
   }catch(error){
    if(current(s,g)){
     ready=false;
@@ -91,7 +122,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
  cancel.onclick=()=>resetEditor();
  type.onchange=()=>updateModes();
  dialog.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
- dialog.addEventListener("close",()=>{if(dialog.open)return;++turn;ready=false;types=[];rows=[];list.replaceChildren();resetEditor();state(false);message("");});
+ dialog.addEventListener("close",()=>{if(dialog.open)return;++turn;ready=false;activationAvailable=false;clearCodes();types=[];rows=[];list.replaceChildren();resetEditor();state(false);message("");});
  form.onsubmit=event=>{
   event.preventDefault();
   if(!ready||busy)return;
