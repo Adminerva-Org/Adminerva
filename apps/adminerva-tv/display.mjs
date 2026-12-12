@@ -266,7 +266,7 @@ form.addEventListener("submit", async event => {
   if (!ready || pending || connected || releasePending) return;
   const input = accessCodeInput(byId("pin").value);
   if (!input) {
-    status.textContent = "Enter the 12-digit classroom access code.";
+    status.textContent = "Enter the eight-character access code or your existing 12-digit code.";
     return;
   }
   const version = requestVersion;
