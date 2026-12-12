@@ -69,10 +69,42 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
        card.append(output);
        control("Rotate access code",()=>{if(!busy&&ready&&window.confirm("Retire the old code and disconnect all devices for this channel?"))void change("rotate_display_channel_code",data);});
      }
+     const devices=element("div","","space-y-2 border-t pt-2");devices.hidden=true;devices.dataset.devicePanel="";
+     control("Authorized devices",()=>{if(busy||!ready)return;if(!devices.hidden){devices.replaceChildren();devices.hidden=true;return;}void showDevices(row,devices);});
+     card.append(devices);
      control("Disable lobby TV",()=>{if(!busy&&ready&&window.confirm("Disable this lobby display and permanently retire its access code?"))void change("disable_display_channel",data);});
    }
    card.append(actions);list.append(card);
   }
+ }
+ async function showDevices(row,panel,deviceId=null){
+  if(!school||!ready||busy||!dialog.open)return;
+  const s=school,g=turn;clearCodes();panel.replaceChildren();panel.hidden=false;
+  state(true);message(deviceId?"Revoking device authorization…":"Loading authorized devices…");
+  try{
+   const data={channelId:row.channelId,expectedRevision:row.revision,...(deviceId?{deviceId}:{})};
+   const result=await call(s,deviceId?"revoke_display_channel_device":"display_channel_devices",data);
+   if(!current(s,g))return;
+   if(result?.schoolId!==s||result.channel?.channelId!==row.channelId||result.channel?.revision!==row.revision||
+     !Number.isSafeInteger(result.maxDevices)||result.maxDevices<1||result.maxDevices>100||
+     !Array.isArray(result.devices)||result.devices.length>result.maxDevices||
+     result.devices.some(d=>!d||typeof d.deviceId!=="string"||! /^[A-Za-z0-9_-]{22}$/.test(d.deviceId)||
+       !Number.isSafeInteger(d.pairedAtMs)||!Number.isSafeInteger(d.expiresAtMs)||d.expiresAtMs<d.pairedAtMs||
+       d.pairedAtMs<0||d.expiresAtMs>8640000000000000))throw Error("Invalid device list");
+   panel.append(element("p",result.devices.length+" of "+result.maxDevices+" authorized devices","font-bold text-sm"),
+     element("p","An authorization may belong to an offline screen. This is not live connection monitoring.","text-xs text-slate-600"));
+   for(const device of result.devices){
+    const item=element("div","","rounded border p-2 space-y-1");
+    const date=value=>new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(value);
+    item.append(element("p","Device "+device.deviceId,"font-mono text-xs break-all"),
+      element("p","Paired "+date(device.pairedAtMs)+" · Authorized until "+date(device.expiresAtMs),"text-xs"));
+    const revoke=element("button","Revoke device",buttonClass);revoke.type="button";
+    revoke.onclick=()=>{if(!busy&&ready&&window.confirm("Revoke this device’s authorization? Other devices and the channel code will remain unchanged."))void showDevices(row,panel,device.deviceId);};
+    item.append(revoke);panel.append(item);
+   }
+   message(deviceId?"Device authorization revoked.":"Authorized devices loaded.");
+  }catch{if(current(s,g)){panel.replaceChildren();panel.hidden=true;ready=false;message("Device state could not be confirmed. Refresh before retrying.");}}
+  finally{if(current(s,g))state(false);}
  }
  async function showCode(row,output,copy){
   if(!school||!ready||busy||!activationAvailable)return;
