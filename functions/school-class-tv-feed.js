@@ -125,6 +125,21 @@ async function todayAttendance({db,tx,prefix,scope,date}) {
   return attendanceSummary({scope,date,official:official.data(),draft:draft.data(),expectation});
 }
 
+// Optional school-owned published liturgical content. No TV-side editing or
+// default religious policy; department authoring is a separate authenticated workflow.
+function publishedPrayers(row,schoolId,day) {
+  if (row?.schoolId!==schoolId || row.status!=="published") return {};
+  const safe = value => {
+    if (typeof value?.title!=="string" || !value.title.trim() || value.title.length>100 ||
+        typeof value.text!=="string" || !value.text.trim() || value.text.length>5000) return null;
+    return {title:value.title,text:value.text};
+  };
+  return Object.fromEntries(Object.entries({
+    opening:safe(row.openingByWeekday?.[day]),closing:safe(row.closing),
+    beforeMeals:safe(row.beforeMeals),afterMeals:safe(row.afterMeals)
+  }).filter(([,value])=>value));
+}
+
 function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
@@ -151,9 +166,10 @@ function createClassTvFeedService({
       const timeZone = profile.data()?.timezone || "Asia/Manila";
       const local = localCalendar(serverNow, timeZone);
       if (!local) return null;
-      const [schedule, attendance] = await Promise.all([
+      const [schedule, attendance, prayerDoc] = await Promise.all([
         officialSlots({db, tx, prefix, scope, day: local.day, date: local.date}),
-        todayAttendance({db,tx,prefix,scope,date:local.date})
+        todayAttendance({db,tx,prefix,scope,date:local.date}),
+        tx.get(db.doc(prefix+"configuration/classroom_prayers"))
       ]);
       const itemState = publications.size > LIMIT ? "unavailable" : "ready";
       const projected = displayProjection({scope, pilot: allowedPilot, now: serverNow,
@@ -165,7 +181,8 @@ function createClassTvFeedService({
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
       return {...projected, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
-        serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance};
+        serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
+        prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};
     });
   };
 }
