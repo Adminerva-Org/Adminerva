@@ -125,6 +125,10 @@ function createSchoolAssessmentService({db}){
     }
     // Only non-confidential blueprint fields; copy by value, never reference mutable
     // private answer keys or share grants in a student-visible deployment.
+    // Identification authoring can be prepared before the coordinated student/gradebook release.
+    // No alternate response method may bypass that release gate.
+    if(original.defaultSubmissionSource==="identification")
+      deny("failed-precondition","Identification is available for private preparation only until its submission and grading workflow is released.");
     if((source===CHOICE_SOURCE)!==(original.defaultSubmissionSource===CHOICE_SOURCE))
       deny("failed-precondition","Multiple-choice deployment requires a multiple-choice blueprint and response method.");
     const choice=source===CHOICE_SOURCE?freezeQuestions(original.multipleChoiceQuestions):null;
