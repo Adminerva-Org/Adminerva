@@ -62,6 +62,8 @@ function resultProjection({scope,policy,terms,subjects,group,rows,sourceComplete
  if(!sourceComplete)issues.push("Resolve source academic evidence blockers before deriving general averages.");
  const groupTermIds=new Set(group.periods.map(row=>row.termId));
  if(!groupTermIds.size)issues.push("No verified reporting periods are available.");
+ const configured=group.periods.map(row=>termMap.get(row.termId));
+ if(configured.some(term=>!term||!Number.isSafeInteger(term.sequence)||term.sequence<1||term.sequence>12)||new Set(configured.map(term=>term?.sequence)).size!==configured.length||configured.map(term=>term?.sequence).sort((a,b)=>a-b).some((sequence,index)=>sequence!==index+1))issues.push("Academic period configuration has missing or competing sequences.");
  if(!rows.length)issues.push("No class result evidence is available.");
  if(rows.some(row=>!validId(row.subjectId)||!validId(row.termId)))issues.push("Unresolved subject or period evidence exists.");
  if(group.periods.some(row=>row.state==="no_registration"||row.state==="no_class_evidence"||row.state==="incomplete_evidence")&&policy.summaryMode==="annual")issues.push("Annual registration or released-period coverage is incomplete.");
