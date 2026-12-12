@@ -522,3 +522,13 @@ test("public event and service projection strips private fields and bounds statu
  assert.equal(receivedFeed({...reply,serviceInfo:{...serviceInfo,statusUntil:start+1000}},0).serviceInfo,null);
  assert.equal(receivedFeed({...reply,items:[{...item,event:{...event,endsAt:start+1000}}]},0),null);
 });
+
+
+test("anonymous queue projection permits only eligible information channels and excludes private ticket state",()=>{
+ const queue={current:"Q001",waitingCount:4,expiresAt:start+30000};
+ const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[],queue:{...queue,sessionId:"private",waiting:[2,3,4,5],actorUid:"private"}};
+ assert.deepEqual(receivedFeed(reply,0).queue,queue);
+ for(const bad of [{...queue,current:"Q000"},{...queue,current:"Student A"},{...queue,waitingCount:51},{...queue,expiresAt:start+1000}])assert.equal(receivedFeed({...reply,queue:bad},0).queue,null);
+ assert.equal(receivedFeed({...reply,channelType:"lobby"},0).queue,null);
+ assert.equal(receivedFeed({...reply,channelType:"faculty"},0).queue,null);
+});
