@@ -109,3 +109,38 @@ test("compact grades keep released results discoverable and preserve unfiltered 
   assert.equal(list.children.length,1);assert.equal(list.children[0].open,true);
   assert.match(flatten(list.children[0]),/0 \/ 10/);assert.doesNotMatch(flatten(list.children[0]),/Not yet graded|Incomplete/);
 });
+test("current student assignment filters preserve existing submission-state classifications",()=>{
+  const source=readFileSync(new URL("../js/student/v4-assessments.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("  function assignmentState("),end=source.indexOf("  function appendDetails(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({Date});
+  vm.runInContext(source.slice(start,end),context);
+  const group=(task,submission,grade)=>{context.task=task;context.submission=submission;context.grade=grade;return vm.runInContext("filterGroups(assignmentState(task,submission,grade))",context);};
+  assert.equal(group({},null,{awarded:0}),"graded");
+  assert.equal(group({},{error:"offline"},null),"unknown");
+  assert.equal(group({},{status:"reopened",revisionDueAt:Date.now()+60000},null),"action revision");
+  assert.equal(group({},{submitted:true,status:"reviewed"},null),"submitted");
+  assert.equal(group({submissionSource:"studio"},{submitted:true,canResubmit:true},null),"submitted");
+  assert.equal(group({windowStatus:"closed"},null,null),"overdue");
+  assert.equal(group({windowStatus:"upcoming"},null,null),"waiting");
+  assert.equal(group({late:true},null,null),"action overdue");
+  assert.equal(group({},null,null),"action");
+  const filters=source.slice(source.indexOf("  function applyTaskFilters("),source.indexOf('  taskSearch?.addEventListener("input"'));
+  assert.ok(filters.includes("row.hidden"));
+  const rows=[{dataset:{filterGroups:"action revision",searchText:"programming java"}},{dataset:{filterGroups:"graded",searchText:"immersion"}},{dataset:{filterGroups:"overdue action",searchText:"java exam"}}];
+  const search={value:"java"},state={value:"action"},count={},empty={};
+  const fixture=vm.createContext({list:{querySelectorAll:()=>rows},taskSearch:search,taskStateFilter:state,filterCount:count,noMatches:empty});
+  vm.runInContext(filters+"\napplyTaskFilters();",fixture);
+  assert.deepEqual(rows.map(row=>row.hidden),[false,true,false]);assert.equal(count.textContent,"2 of 3 tasks");
+  search.value="missing";vm.runInContext("applyTaskFilters()",fixture);assert.equal(empty.hidden,false);
+  search.value="";state.value="all";vm.runInContext("applyTaskFilters()",fixture);assert.deepEqual(rows.map(row=>row.hidden),[false,false,false]);
+});
+test("compact student workspaces retain official links and controls",()=>{
+  const html=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
+  for(const id of ["v4AssignmentSearch","v4AssignmentStateFilter","v4AssignmentNoMatches","v4AssignmentsList"])
+    assert.ok(html("student-assessments.html").includes('id="'+id+'"'));
+  assert.ok(html("school-student-projects.html").indexOf('id="projectHubStudio"')<html("school-student-projects.html").indexOf('id="projectHubCommits"'));
+  assert.ok(html("student-support.html").includes("school-student-settings.html#connected-services"));
+  assert.doesNotMatch(html("student-support.html"),/OLD Repository Settings/);
+  assert.match(html("student-playground.html"),/id="studioSubmitAssessment"/);
+});
