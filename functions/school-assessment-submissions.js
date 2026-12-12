@@ -212,7 +212,10 @@ function createSchoolAssessmentSubmissionService({db}){
          submission.data().personId!==personId||submission.data().offeringId!==offeringId))
         deny("permission-denied","Existing submission belongs to a different school context.");
       const assessment=currentTask.data(),lifecycle=assessment.lifecycle||"active";
-      if(source===CHOICE_SOURCE)normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+      if(source===CHOICE_SOURCE){
+       normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+       if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
+      }
       const revisionOpen=submission.exists&&submission.data().status==="reopened";
       if(["archived","cancelled"].includes(lifecycle)||(lifecycle==="closed"&&!revisionOpen)||
          (submission.exists&&!revisionOpen))
@@ -278,7 +281,19 @@ function createSchoolAssessmentSubmissionService({db}){
         deny("permission-denied","Student identity or enrollment changed.");
       const assessment=currentTask.data(),nowMillis=Date.now(),lifecycle=assessment.lifecycle||"active",
         revisionOpen=current.exists&&current.data().status==="reopened";
-      if(source===CHOICE_SOURCE)normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+      if(source===CHOICE_SOURCE){
+       normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+       // A lost response after commit must not create another version or be
+       // misreported as unsaved just because a teacher checked/closed it.
+       if(current.exists&&["submitted","reviewed"].includes(current.data().status)&&current.data().submissionDigest===digest){
+        const prior=current.data();
+        if(prior.schoolId!==ctx.schoolId||prior.taskId!==taskId||prior.offeringId!==offeringId||
+           prior.personId!==personId||prior.submissionSource!==source||!studentRecordUidAllowed(person.data(),ctx.uid,prior.studentUid))
+         deny("permission-denied","Stored response does not belong to this student.");
+        receipt={submissionId,version:prior.currentVersion,status:prior.status,alreadyExisted:true};return;
+       }
+       if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
+      }
       if(["archived","cancelled"].includes(lifecycle))
         deny("failed-precondition","This assessment is no longer accepting submissions.");
       if(lifecycle==="closed"&&!revisionOpen)

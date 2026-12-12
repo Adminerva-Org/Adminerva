@@ -11,7 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,scoreAnswers}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,scoreAnswers,assertChoiceRelease}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -127,6 +127,7 @@ function createSchoolGradebookService({db}){
        grant.data().offeringId!==offeringId||grant.data().status!=="active")
       deny("permission-denied","This assessment's grading rights are no longer assigned to you.");
    }
+   assertChoiceRelease(task.data());
    const snap=await grades.where("taskId","==",taskId).limit(201).get();
    if(snap.size===201)deny("resource-exhausted","Bulk publication requires pagination for this assessment.");
    const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
@@ -155,6 +156,22 @@ function createSchoolGradebookService({db}){
     try{
      let studentUidForNotification=null;
      await db.runTransaction(async tx=>{
+      // Recheck current teacher authority and submission-window state inside
+      // the objective publication transaction, not only before the loop.
+      let objectiveTask=null;
+      if(source===CHOICE_SOURCE){
+       const [school,member,grant,latest]=await Promise.all([tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef)]);
+       if(!school.exists||!["active","pilot"].includes(school.data().state)||
+          !latest.exists||latest.data().schoolId!==ctx.schoolId||latest.data().offeringId!==offeringId||
+          latest.data().submissionSource!==source||
+          (!ctx.platformOverride&&(!member.exists||member.data().schoolId!==ctx.schoolId||member.data().status!=="active"||
+           !Array.isArray(member.data().roles)||!member.data().roles.includes("teacher")||
+           !grant.exists||grant.data().schoolId!==ctx.schoolId||grant.data().teacherUid!==ctx.uid||
+           grant.data().offeringId!==offeringId||grant.data().status!=="active"||
+           (latest.data().reviewerUid||latest.data().ownerUid)!==ctx.uid)))
+        deny("permission-denied","Objective grade publication authority changed.");
+       objectiveTask=latest.data();assertChoiceRelease(objectiveTask);
+      }
       const current=await tx.get(record.ref);
       if(!current.exists||current.data().status!=="draft")
        deny("failed-precondition","Draft changed before publication.");
@@ -187,6 +204,8 @@ function createSchoolGradebookService({db}){
        deny("failed-precondition","The student's current verified account is unavailable for grade publication.");
       studentUidForNotification=studentPerson.data().authUid;
       const now=FieldValue.serverTimestamp(),revision=(grade.revision||0)+1;
+      if(objectiveTask&&!objectiveTask.choiceResultsReleasedAt)
+       tx.update(taskRef,{choiceResultsReleasedAt:now,choiceResultsReleasedByUid:ctx.uid});
       tx.update(record.ref,{status:"published",publishedAt:now,publishedByUid:ctx.uid,
         revision,updatedAt:now});
       tx.update(submissionRef,{status:"reviewed",reviewedByUid:ctx.uid,
@@ -495,6 +514,7 @@ function createSchoolGradebookService({db}){
    let result,notificationUid=null;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    assertChoiceRelease(task);
     const grade=await tx.get(gradeRef);
     if(!grade.exists||grade.data().status!=="draft")
      deny("failed-precondition","Save and review an unpublished grade draft before publication.");
@@ -518,6 +538,8 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade publication.");
     notificationUid=studentPerson.data().authUid;
     const now=FieldValue.serverTimestamp(),revision=data.revision+1;
+    if(source===CHOICE_SOURCE&&!task.choiceResultsReleasedAt)
+     tx.update(taskRef,{choiceResultsReleasedAt:now,choiceResultsReleasedByUid:ctx.uid});
     tx.update(gradeRef,{status:"published",publishedAt:now,publishedByUid:ctx.uid,
       revision,updatedAt:now});
     tx.update(submissionRef,{status:"reviewed",reviewedByUid:ctx.uid,

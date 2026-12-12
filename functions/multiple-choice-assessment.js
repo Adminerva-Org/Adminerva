@@ -71,4 +71,17 @@ function scoreAnswers(questions,key,answers,rubric){
    comment:option===undefined?"Unanswered":correct?"Correct":"Incorrect"};
  });
 }
-module.exports={SOURCE,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers};
+// A teacher may check private drafts at any time, but releasing results must
+// not reveal item correctness to learners who can still submit in this class.
+function choiceReleaseAllowed(task,now=Date.now()){
+ if(task?.submissionSource!==SOURCE)return true;
+ if(task.lifecycle==="closed")return true;
+ if(task.lifecycle==="archived"||task.lifecycle==="cancelled")return false;
+ const due=task.dueAt?.toMillis?.();
+ return Number.isFinite(due)&&now>due&&task.allowLateSubmissions!==true;
+}
+function assertChoiceRelease(task,now=Date.now()){
+ if(!choiceReleaseAllowed(task,now))
+  throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
+}
+module.exports={SOURCE,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease};

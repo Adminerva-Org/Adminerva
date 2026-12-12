@@ -556,6 +556,9 @@ function createSchoolAssessmentService({db}){
       deny("failed-precondition","This assessment changed. Reload it before saving deployment settings.");
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Restore this assessment before editing its deployment settings.");
+    if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt&&
+       (start.toMillis()!==data.opensAt.toMillis()||end.toMillis()!==data.dueAt.toMillis()||allowLateSubmissions!==(data.allowLateSubmissions===true)))
+      deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
     if(manualOpenRequired&&data.submissionSource!=="studio")
       deny("invalid-argument","Teacher-controlled opening requires an Adminerva Studio deployment.");
     if(data.manualOpenRequired===true&&!manualOpenRequired&&
@@ -624,6 +627,8 @@ function createSchoolAssessmentService({db}){
       if(lifecycle!=="active")deny("failed-precondition","Only an active assessment can be closed.");
       next="closed";
     }else if(input.action==="reopen"){
+      if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt)
+       deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
       if(lifecycle!=="closed")deny("failed-precondition","Only a closed assessment can be reopened.");
       if(data.dueAt.toMillis()<=Date.now()&&!newDueAt)
        deny("failed-precondition","The original deadline passed. Set a new deadline before reopening.");
@@ -635,7 +640,8 @@ function createSchoolAssessmentService({db}){
     }else if(input.action==="restore_archive"){
       if(lifecycle!=="archived")
        deny("failed-precondition","Only an archived assessment can be restored.");
-      next=["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
+      next=data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt?"closed":
+       ["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
       extra.preArchiveLifecycle=FieldValue.delete();
     }else if(input.action==="cancel"){
       if(!["active","closed"].includes(lifecycle))
@@ -793,7 +799,7 @@ function createSchoolAssessmentService({db}){
       instructions:doc.data().instructions||"",subject:doc.data().subject||doc.data().subjectId||"General",
       assessmentType:doc.data().assessmentType||"Assessment",
       rubric:doc.data().rubric||[],
-      ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[]}:{}),
+      ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
       subjectId:doc.data().subjectId,sectionId:doc.data().sectionId,
