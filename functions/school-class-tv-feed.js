@@ -187,4 +187,4 @@ function createClassTvFeedService({
   };
 }
 
-module.exports = {createClassTvFeedService, attendanceSummary};
+module.exports = {createClassTvFeedService, attendanceSummary, publishedPrayers};
