@@ -85,13 +85,18 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    [p+"enrollments/"+academics.rowKey(personId,offeringId),{schoolId,personId,offeringId,status:"active"}]
   ];
   await Promise.all(rows.map(([path,data])=>db.doc(path).set(data)));
-  const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second,...extra]}}));
+  const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:true,shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
   const task=await assign(req(teacher,"deploy",{blueprintId:resource.id,offeringId,requestKey:"objective-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
   const taskId=task.taskId,taskRef=db.doc(p+"assessments/"+taskId);
   assert.equal((await assign(req(student,"student_task",{taskId}))).assignment,null);
   const published=await assign(req(teacher,"publish",{taskId,expectedRevision:1}));
   const visible=(await assign(req(student,"student_task",{taskId}))).assignment;
   assert.equal(visible.multipleChoiceQuestions.length,100);
+  const frozenTask=(await taskRef.get()).data();
+  assert.deepEqual(frozenTask.choiceSettings,{version:1,shuffleQuestions:true,shuffleChoices:true});
+  assert.deepEqual(visible,(await assign(req(student,"student_task",{taskId}))).assignment);
+  assert.notDeepEqual(visible.multipleChoiceQuestions.map(q=>q.id),frozenTask.multipleChoiceQuestions.map(q=>q.id));
+  assert.deepEqual(visible.choiceDisplayOrder.map(i=>frozenTask.multipleChoiceQuestions[i].id),visible.multipleChoiceQuestions.map(q=>q.id));
   const summary=await assign(req(student,"list_student",{includeChoiceQuestions:false}));
   const card=summary.assignments.find(item=>item.taskId===taskId);
   assert.equal(card.choiceQuestionCount,100);assert.deepEqual(card.multipleChoiceQuestions,[]);
@@ -112,8 +117,14 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await assert.rejects(respond(req(student,"my_status",{taskId},other)),{code:"permission-denied"});
   await assert.rejects(respond(req(outsider,"submit",{taskId,answers:[],expectedDraftRevision:0})),{code:"permission-denied"});
   // Editing the original blueprint cannot silently change an issued answer key.
-  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{title:"Objective quiz edited",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[{...question,correctOptionId:"b"},second,...extra]}}));
-  const answers=[{questionId:"q1",optionId:"a"},...extra.map(q=>({questionId:q.id,optionId:"a"}))];
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{title:"Objective quiz edited",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:false,shuffleChoices:false},multipleChoiceQuestions:[{...question,correctOptionId:"b"},second,...extra]}}));
+  assert.deepEqual((await assign(req(student,"student_task",{taskId}))).assignment.multipleChoiceQuestions,visible.multipleChoiceQuestions);
+  assert.deepEqual(card.choiceDisplayOrder,visible.choiceDisplayOrder);
+  const answers=visible.multipleChoiceQuestions.filter(q=>q.id!=="q2").map(q=>({questionId:q.id,optionId:"a"}));
+  // A stale editor omitting the new setting must not silently reset it.
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:2,blueprint:{title:"Enable choice shuffle",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:3,blueprint:{title:"Older client edit",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second,...extra]}}));
+  assert.deepEqual((await db.doc(p+"assessment_blueprints/"+resource.id).get()).data().choiceSettings,{version:1,shuffleQuestions:false,shuffleChoices:true});
   const draft=await respond(req(student,"save_draft",{taskId,answers,expectedRevision:0,submissionVersion:0}));
   assert.equal(draft.revision,1);
   assert.equal((await studentWork()).counts.openUnsubmitted,1);

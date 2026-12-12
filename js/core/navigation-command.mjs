@@ -10,12 +10,12 @@ export function commandCatalog(ia){
   const categories=new Map((ia.workspaceSections||[]).flatMap(section=>section.items.map(workspace=>[workspace.id,section.label])));
   const add=(workspace,group,title,route,meta={},id="")=>{
     if(typeof route!=="string"||!/^[a-z0-9-]+\.html(?:[?#].*)?$/i.test(route) )return;
-    if(meta.future&&!meta.preview)return;
-    const preview=meta.preview===true||route.startsWith("future-workspace.html");
-    if(preview&&!ia.navigationPreview)return;
+    if(meta.future&&!meta.plannedPage)return;
+    const planned=meta.plannedPage===true||route.startsWith("future-workspace.html");
+    if(planned&&!ia.plannedCatalog)return;
     const searchText=[title,workspace.label,categories.get(workspace.id)||"",group,meta.tip||"",workspace.description||""].join(" ").toLowerCase();
     if(seen.has(route)){seen.get(route).searchText+=" "+searchText;return;}
-    const entry={workspaceId:workspace.id,title,group,workspace:workspace.label,route,preview,id,searchText};seen.set(route,entry);entries.push(entry);
+    const entry={workspaceId:workspace.id,title,group,workspace:workspace.label,route,planned,id,searchText};seen.set(route,entry);entries.push(entry);
   };
   for(const workspace of ia.workspaces||[]){
     const hasExisting=workspace.groups.some(group=>group.items.some(item=>item[2]&&!item[3]?.future));
@@ -93,7 +93,7 @@ function buildFinder(){
       addHeading("Available tools");
     }
     const matches=searchCommands(entries,query,query?30:12);
-    for(const item of matches)addRow(item.title,[item.workspace,item.group,item.preview?"Planned preview":""].filter(Boolean).join(" · "),item.route,item.workspaceId,false);
+    for(const item of matches)addRow(item.title,[item.workspace,item.group,item.planned?"Planned · in development":""].filter(Boolean).join(" · "),item.route,item.workspaceId,false);
     status.textContent=query?matches.length+" matching destinations"+(matches.length===30?" · refine your search":""):"Pin commonly used workspaces or search for a tool.";
     if(!links.length)results.append(node("p","av-command-status","No matching destinations in your current workspace access."));
     mark();
@@ -136,7 +136,7 @@ function buildFinder(){
     root=nextRoot;key=nextKey;ia=nextIA;workspaces=shortcutWorkspaces(ia);entries=commandCatalog(ia);
     if(!key){if(dialog.open)dismiss();return;}
     state=readState(key,workspaces);
-    if(!location.pathname.endsWith("/future-workspace.html")&&!ia.navigationPreview)state=recordWorkspace(state,workspaces,ia.activeWorkspaceId);
+    if(!location.pathname.endsWith("/future-workspace.html"))state=recordWorkspace(state,workspaces,ia.activeWorkspaceId);
     writeState(key,state);
     document.querySelectorAll("[data-home-jump]").forEach(button=>{button.disabled=false;button.setAttribute("aria-haspopup","dialog");});
     if(dialog.open){if(valid())render();else dismiss();}

@@ -13,7 +13,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
-const {SOURCE:CHOICE_SOURCE,freezeQuestions}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,freezeQuestions,normalizeChoiceSettings,choicePresentation}=require("./multiple-choice-assessment.js");
 const {studentWorkload,teacherWorkload}=require("./school-assessment-workload.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
@@ -170,7 +170,7 @@ function createSchoolAssessmentService({db}){
      rubric:choice?choice.rubric:Array.isArray(original.rubric)?original.rubric:[],
      rubricMax:choice?choice.rubric.reduce((sum,row)=>sum+row.points,0):Array.isArray(original.rubric)?
        original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0,
-     ...(choice?{multipleChoiceQuestions:choice.questions}:{})
+     ...(choice?{multipleChoiceQuestions:choice.questions,choiceSettings:normalizeChoiceSettings(original.choiceSettings)}:{})
     };
     if(!frozen.title||!frozen.rubric.length||frozen.rubricMax<=0||frozen.rubricMax>2000)
       deny("failed-precondition","The blueprint must have a valid title and rubric.");
@@ -803,7 +803,7 @@ function createSchoolAssessmentService({db}){
       instructions:doc.data().instructions||"",subject:doc.data().subject||doc.data().subjectId||"General",
       assessmentType:doc.data().assessmentType||"Assessment",
       rubric:doc.data().rubric||[],
-      ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
+      ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceSettings:normalizeChoiceSettings(doc.data().choiceSettings),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
       subjectId:doc.data().subjectId,sectionId:doc.data().sectionId,
@@ -902,13 +902,18 @@ function createSchoolAssessmentService({db}){
      if(input.action==="home_student_workload"){
       results.push({taskId:doc.id,offeringId:task.offeringId,submissionSource:task.submissionSource,dueAt:due,windowStatus});continue;
      }
+     const choiceSettings=task.submissionSource===CHOICE_SOURCE?normalizeChoiceSettings(task.choiceSettings):null;
+     const includeQuestions=choiceSettings&&(input.action==="student_task"||input.includeChoiceQuestions!==false)&&lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true);
+     const presentation=choiceSettings&&(includeQuestions||choiceSettings.shuffleQuestions)?
+       choicePresentation(task.multipleChoiceQuestions||[],choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions}):null;
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],
       rubricMax:waiting?0:task.rubricMax,offeringId:task.offeringId,
       ...(task.submissionSource===CHOICE_SOURCE?{
         choiceQuestionCount:(task.multipleChoiceQuestions||[]).length,
-        multipleChoiceQuestions:(input.action==="student_task"||input.includeChoiceQuestions!==false)&&lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true)?(task.multipleChoiceQuestions||[]):[]
+        multipleChoiceQuestions:includeQuestions?presentation.questions:[],
+        ...(choiceSettings.shuffleQuestions?{choiceDisplayOrder:presentation.order}:{})
       }:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",

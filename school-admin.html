@@ -6,11 +6,11 @@
   <title>School administration | Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=20261203-stable1">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=e3606bb33b0d">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=5e269280ddbf">
   
   <link rel="stylesheet" href="css/home-experience.css?v=1.0.0"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <script defer src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=e3606bb33b0d">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=5e269280ddbf">
 <style>#school-research-setup[hidden],#school-research-setup form[hidden],#school-research-setup [data-research-result][hidden]{display:none!important}#school-research-setup input[type=checkbox]{width:1rem!important;height:1rem!important;min-width:1rem;flex:0 0 1rem}#school-research-setup label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:.6rem;text-align:left}#school-research-setup [data-research-result][data-state=error]{color:#991b1b;border-color:#fca5a5;background:#fef2f2}#school-research-setup [data-research-result][data-state=success]{color:#166534;border-color:#86efac;background:#f0fdf4}</style><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
 <body id="pageBody" class="hidden bg-slate-50 text-slate-900 min-h-screen">
 <div id="adminerva-nav" data-module="admin" data-page="overview"></div>
@@ -25,6 +25,31 @@
     </div>
     <p id="adminOverviewStatus" role="status" aria-live="polite" class="text-sm text-slate-600 mt-2">Loading school operations…</p><p id="adminLastChecked" class="text-xs text-slate-500 mt-1"></p>
   </header>
+
+  <section id="displays-kiosks" hidden class="av-panel p-4 sm:p-5 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 class="font-extrabold">Displays &amp; Kiosks</h2>
+        <p class="text-sm text-slate-600">Plan departmental channels. Drafts remain inactive and do not issue access codes.</p></div>
+      <button id="displayChannelsOpen" type="button" class="av-btn">Manage display channels</button>
+    </div>
+    <dialog id="displayChannelsDialog" aria-labelledby="displayChannelsTitle" class="w-[min(94vw,760px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="displayChannelsTitle" class="font-extrabold">Displays &amp; Kiosks</h2>
+        <div class="flex flex-wrap gap-2"><button id="displayChannelsReload" type="button" class="av-btn">Refresh</button>
+        <button id="displayChannelsClose" type="button" class="av-btn">Close</button></div>
+      </header>
+      <p id="displayChannelsStatus" role="status" class="text-sm text-slate-700"></p>
+      <form id="displayChannelsForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3 border rounded-lg p-3">
+        <label class="block min-w-0 text-sm font-bold">Channel name<input id="displayChannelName" maxlength="100" required class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></label>
+        <label class="block min-w-0 text-sm font-bold">Location (optional)<input id="displayChannelLocation" maxlength="120" class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></label>
+        <label class="block min-w-0 text-sm font-bold">Channel type<select id="displayChannelType" required class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></select></label>
+        <label class="block min-w-0 text-sm font-bold">Operating mode<select id="displayChannelMode" required class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></select></label>
+        <div class="flex flex-wrap gap-2 sm:col-span-2"><button id="displayChannelSave" type="submit" class="av-btn">Create draft</button><button id="displayChannelCancel" type="button" class="av-btn" hidden>Cancel editing</button></div>
+      </form>
+      <div id="displayChannelsList" class="space-y-3"></div>
+      <p class="text-xs text-slate-600">Classroom displays retain their adviser-managed codes. Departmental activation and permissions require a later release.</p>
+    </dialog>
+  </section>
 
   <section id="adminClassTv" hidden class="av-panel p-4 sm:p-5 space-y-2">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -243,14 +268,14 @@
 </details>
   <div data-admin-home-editorial></div>
 </main>
-<script defer src="js/core/release-footer.js?v=e3606bb33b0d"></script>
-<script src="js/core/adminerva-loader.js?v=e3606bb33b0d"></script>
-<script defer src="js/core/adminerva-nav.js?v=e3606bb33b0d"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=e3606bb33b0d"></script>
+<script defer src="js/core/release-footer.js?v=5e269280ddbf"></script>
+<script src="js/core/adminerva-loader.js?v=5e269280ddbf"></script>
+<script defer src="js/core/adminerva-nav.js?v=5e269280ddbf"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=5e269280ddbf"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-action-queues"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-nav-workload-reconciled"></script>
 
 
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=5e269280ddbf"></script>
 </body>
 </html>

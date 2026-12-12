@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {draftPayload,sameDraftPayload,assessmentDraftKey} from "../js/student/assessment-draft-recovery.mjs";
 const require=createRequire(import.meta.url);
-const {normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity}=require("../functions/multiple-choice-assessment.js");
+const {normalizeChoiceSettings,choicePresentation,normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity}=require("../functions/multiple-choice-assessment.js");
 const {normalizePayload,digestSubmission}=require("../functions/school-assessment-submissions.js");
 const {reusableContent}=require("../functions/teacher-blueprints.js");
 const input=[
@@ -84,6 +84,32 @@ test("long exams use the same frozen rubric, answer normalization, scoring and d
  assert.throws(()=>assertChoiceGradeCapacity(questions.map(q=>({name:q.id,comment:"x".repeat(1000)}))),/combined item feedback/);
  // Already issued snapshots are still readable even if new authoring would exceed the budget.
  assert.equal(freezeQuestions(long).questions.length,150);
+});
+
+
+test("independent deterministic shuffle uses stable school person identity and never mutates frozen data",()=>{
+ const authored=Array.from({length:24},(_,index)=>({...input[0],id:"q"+index,options:Array.from({length:6},(_,j)=>({id:"a"+j,text:"Option "+j})),correctOptionId:"a2"}));
+ const {questions,key,rubric}=freezeQuestions(authored);
+ const original=JSON.stringify(questions),identity={schoolId:"school",taskId:"task",personId:"student"};
+ const plain=choicePresentation(questions,undefined,identity);
+ assert.deepEqual(plain.questions,questions);assert.deepEqual(plain.order,questions.map((_,i)=>i));
+ const qOnly=choicePresentation(questions,{shuffleQuestions:true},identity);
+ assert.notDeepEqual(qOnly.order,plain.order);
+ assert.deepEqual(qOnly.questions.map(q=>q.options),qOnly.order.map(i=>questions[i].options));
+ const cOnly=choicePresentation(questions,{shuffleChoices:true},identity);
+ assert.deepEqual(cOnly.order,plain.order);assert.notDeepEqual(cOnly.questions,questions);
+ const both=choicePresentation(questions,{shuffleQuestions:true,shuffleChoices:true},identity);
+ assert.deepEqual(both,choicePresentation(questions,{shuffleQuestions:true,shuffleChoices:true},{...identity,uid:"replacement-login"}));
+ assert.notDeepEqual(both.order,choicePresentation(questions,{shuffleQuestions:true},{...identity,personId:"another-student"}).order);
+ assert.equal(JSON.stringify(both).includes("correctOptionId"),false);
+ assert.deepEqual(choicePresentation(questions,{shuffleQuestions:true,shuffleChoices:true},identity,{includeQuestions:false}),{questions:[],order:both.order});
+ assert.equal(JSON.stringify(questions),original);
+ const answers=both.questions.map(q=>({questionId:q.id,optionId:"a2"}));
+ assert.equal(scoreAnswers(questions,key,answers,rubric).reduce((s,x)=>s+x.awardedPoints,0),48);
+ assert.deepEqual(normalizeChoiceSettings(undefined),{version:1,shuffleQuestions:false,shuffleChoices:false});
+ assert.throws(()=>normalizeChoiceSettings({shuffleQuestions:"true"}));
+ assert.throws(()=>normalizeChoiceSettings({version:2}));
+ assert.deepEqual(reusableContent({title:"Shuffle",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:authored,choiceSettings:{shuffleChoices:true}}).choiceSettings,{version:1,shuffleQuestions:false,shuffleChoices:true});
 });
 
 

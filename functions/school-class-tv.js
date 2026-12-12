@@ -4,6 +4,8 @@ const {createHash} = require("node:crypto");
 const {activeRoles, TenantAccessError, verifiedUid} = require("./tenant-access.js");
 const {changeClassTvContent, listClassTvContent} = require("./school-class-tv-content.js");
 const {manageDisplayConfig} = require("./school-class-tv-display-admin.js");
+const {ACTIONS:CHANNEL_ACTIONS,manageDisplayChannels}=require("./school-display-channels.js");
+const {FORMATS}=require("./school-class-tv-access-code.js");
 const {pilotScopes, sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -235,10 +237,15 @@ async function discoverCanonicalTvScopes({db, tx, schoolId, uid, role}) {
 
 function createSchoolClassTvService({
   db, resolveRoster, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER,
+  issuanceFormat = () => process.env.ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED==="true"?FORMATS.alphanumeric:FORMATS.numeric, now = Date.now
 }) {
   return async request => {
     const input = request?.data;
+    if(CHANNEL_ACTIONS.has(input?.action)){
+      if(configuredPilot()!==CANONICAL_SCOPE_MODE)throw disabled();
+      return manageDisplayChannels({db,request,now:now()});
+    }
     if (!input || !(["access", "officer_set", "officer_list", "officer_sections", "admin_sections"].includes(input.action) ||
         CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action) || ADMIN_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
     const mode = configuredPilot();
@@ -294,7 +301,7 @@ function createSchoolClassTvService({
       }
       if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,
-          scopeId: canonicalKey(scope.yearId, scope.sectionId),
+          scopeId: canonicalKey(scope.yearId, scope.sectionId),codeFormat:issuanceFormat(),
           secret: ["display_rotate_pin","display_access_code","display_rotate_code"].includes(input.action) ? pairingSecret() : null});
       }
       const content = {db, tx, scope, uid, input, now: time, permissions: context.permissions,

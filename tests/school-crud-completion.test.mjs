@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-choice-ux/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-choice-layout-shuffle/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -111,4 +111,16 @@ test("objective authoring and response feedback are inside persistent modal cont
   assert.match(student,/View item scores/);
   assert.match(reviewPage,/id="gbV4ChoiceGuide"/);
   assert.match(review,/bulkEvaluator\?\.reset\(\);document\.getElementById\("gbV4BulkPanel"\)\.hidden=true/);
+});
+
+
+test("objective editor has a responsive two-pane layout and independent shuffle controls",()=>{
+ assert.match(shell,/tl-choice-mode\{max-width:min\(1440px/);
+ assert.match(shell,/@media\(min-width:900px\)[^\n]+tl-choice-layout/);
+ assert.match(shell,/type="checkbox" name="shuffleQuestions"/);
+ assert.match(shell,/type="checkbox" name="shuffleChoices"/);
+ assert.match(library,/type:"radio",name:"key_"/);
+ assert.match(library,/tl-choice-remove-option",textContent:"×"/);
+ assert.match(library,/tl-choice-add-option",textContent:"\+ Add answer option"/);
+ assert.match(library,/layout\.append\(questionPane,answerPane\)/);
 });
