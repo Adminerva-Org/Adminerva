@@ -162,3 +162,5 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; gap:.6rem; }
 .lobby-page {color:var(--dim);font-variant-numeric:tabular-nums;font-size:1rem;margin:.75rem 0 0;}
 .lobby-page:empty {display:none;}
 @media(max-width:65rem){#lobby-board[data-layout="spotlight"]{grid-template-columns:minmax(0,1fr);}}
+
+#lobby-school-logo {width:clamp(72px,13vw,220px);height:auto;max-height:220px;object-fit:contain;align-self:flex-start;background:#fff;border-radius:.6rem;margin:0 0 clamp(.6rem,1.4vw,1.4rem);}
