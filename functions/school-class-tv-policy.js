@@ -33,6 +33,12 @@ function sameScope(record, scope) {
 }
 
 const CANONICAL_SCOPE_MODE = "canonical-advisories";
+const CLASSROOM_CHANNEL = Object.freeze({channelType:"classroom",displayMode:"operational_tv"});
+// Untyped legacy entries exist only in the current classroom code namespace.
+function isClassroomChannel(row) {
+  return Boolean(row && ((!Object.hasOwn(row,"channelType") && !Object.hasOwn(row,"displayMode")) ||
+    (row.channelType===CLASSROOM_CHANNEL.channelType && row.displayMode===CLASSROOM_CHANNEL.displayMode)));
+}
 
 function requestedTvScope(input, mode) {
   if (!sameScope(input, input)) return null;
@@ -74,4 +80,4 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   return {label, validUntil, schedule: slots, items};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope};
+module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel};

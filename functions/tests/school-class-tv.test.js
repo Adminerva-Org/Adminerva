@@ -4,7 +4,8 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
 const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService} = require("../school-class-tv-display.js");
-const {createClassTvFeedService} = require("../school-class-tv-feed.js");
+const {createClassTvFeedService, attendanceSummary, publishedPrayers} = require("../school-class-tv-feed.js");
+const {dayId} = require("../school-attendance.js");
 const {createSchoolClassTvService, readClassTvDocuments} = require("../school-class-tv.js");
 
 const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
@@ -14,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url")} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2"} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -36,7 +37,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
   const readPaths = [];
   const tx = {
     get: async path => {
-      if (typeof path === "string") { readPaths.push(path); return {data: () => rows[path]}; }
+      if (typeof path === "string") { readPaths.push(path); return {exists:Object.hasOwn(rows,path),data: () => rows[path]}; }
       const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
         key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
           op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "in" && value.includes(row[field])
@@ -62,9 +63,10 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, now: () => time});
   const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
   return {
+    channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
@@ -520,8 +522,8 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   const before = current.writes.length;
   const now = Date.UTC(2026, 11, 10);
   assert.deepEqual(await current.feed(device), {
-    label: "Session room", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
-    timeZone: "Asia/Manila", date: "2026-12-10", schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
+    label: "Session room", channelType:"classroom", displayMode:"operational_tv", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
+    timeZone: "Asia/Manila", date: "2026-12-10", attendance:{state:"not_recorded"}, prayers:{}, schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
     items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
   });
   current.advanceBy(7000);
@@ -829,7 +831,7 @@ test("optional academic-year boundaries still enforce all configured valid dates
 test("persistent code is retrieved only by the configuring adviser and pairs without a locator",async()=>{
   const current=setup({pilot:"canonical-advisories"});
   const created=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
-  assert.match(created.code,/^[0-9]{12}$/);
+  assert.match(created.code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
   assert.equal(created.pin,undefined);
   assert.equal((await current.access("teacher",{action:"display_access_code"})).code,created.code);
   await assert.rejects(current.access("admin",{action:"display_access_code"}),denied);
@@ -838,18 +840,37 @@ test("persistent code is retrieved only by the configuring adviser and pairs wit
   assert.equal(JSON.stringify(current.rows).includes(created.code),false);
   const index=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
   assert.ok(index);
+  assert.equal(current.rows[index].channelType,"classroom");
+  assert.equal(current.rows[index].displayMode,"operational_tv");
+  const originalIndex={...current.rows[index]};
+  const before=current.readPaths.length;
+  current.rows[index]={...originalIndex,channelType:"finance",displayMode:"kiosk"};
+  assert.deepEqual(await current.pairCode(created.code),{paired:false});
+  assert.ok(current.readPaths.slice(before).every(path=>path.startsWith("system_private/")));
+  current.rows[index]={...originalIndex,channelId:"wrong-channel"};
+  assert.deepEqual(await current.pairCode(created.code),{paired:false});
+  current.rows[index]=originalIndex;
+  assert.equal(originalIndex.schemaVersion,2);
+  assert.equal(originalIndex.codeFormat,"base32_8_v2");
   const paired=await current.pairCode(created.code);
   assert.equal(paired.paired,true);
   assert.equal(paired.schoolId,scope.schoolId);
+  assert.equal(paired.channelType,"classroom");
+  assert.equal(paired.displayMode,"operational_tv");
   assert.ok(await current.authorize(paired));
   const rotated=await current.access("teacher",{action:"display_rotate_code",expectedRevision:1});
   assert.notEqual(rotated.code,created.code);
-  assert.equal(current.rows[index],undefined);
+  assert.equal(current.rows[index].state,"retired");
+  assert.equal(current.rows[index].schoolId,scope.schoolId);
+  assert.equal(current.rows[index].retiredEpoch,1);
+  assert.equal(current.rows[index].pinEpoch,undefined);
+  assert.equal(current.rows[index].sectionId,undefined);
   assert.deepEqual(await current.pairCode(created.code),{paired:false});
   assert.equal(await current.authorize(paired),null);
   assert.equal((await current.pairCode(rotated.code)).paired,true);
   await current.access("teacher",{action:"display_disable",expectedRevision:2});
   assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
+  assert.equal(Object.values(current.rows).filter(row=>row.state==="retired").length,2);
 });
 
 test("legacy PIN migration retains existing device authorization and returns one stable code",async()=>{
@@ -858,7 +879,7 @@ test("legacy PIN migration retains existing device authorization and returns one
   const device=await current.pair(old.pin);
   assert.equal(device.paired,true);
   const {code}=await current.access("teacher",{action:"display_access_code"});
-  assert.match(code,/^[0-9]{12}$/);
+  assert.match(code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
   assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
   assert.ok(await current.authorize(device));
   assert.equal((await current.pairCode(code)).paired,true);
@@ -866,7 +887,202 @@ test("legacy PIN migration retains existing device authorization and returns one
 
 test("unknown code attempts use one bounded private counter and never allocate arbitrary scope records",async()=>{
   const current=setup({pilot:"canonical-advisories"});
-  for(let i=0;i<101;i++)assert.deepEqual(await current.pairCode(String(i).padStart(12,"0")),{paired:false});
+  for(let i=0;i<101;i++)assert.deepEqual(await current.pairCode(i%2?String(i).padStart(12,"0"):String(i).padStart(8,"0")),{paired:false});
   assert.equal(current.writes.length,100);
   assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
+});
+
+
+test("TV attendance is counts only, official overrides provisional and mismatched or closed data is withheld",()=>{
+ const date="2026-12-10", base={...scope,date,revision:1};
+ const draft={...base,status:"submitted",marks:{"private-person":"present","another-person":"late"},submittedByUid:"private-officer"};
+ const official={...base,status:"active",dayType:"instruction",entries:{"private-person":{status:"absent",note:"private note"},"another-person":{status:"unmarked"}}};
+ const project=(extra={})=>attendanceSummary({scope,date,draft,expectation:"expected",...extra});
+ assert.deepEqual(project(),{state:"provisional",total:2,present:1,late:1,absent:0,excused:0,unmarked:0});
+ assert.deepEqual(project({official}),{state:"official",total:2,present:0,late:0,absent:1,excused:0,unmarked:1});
+ assert.deepEqual(project({draft:{...draft,schoolId:"other"}}),{state:"unavailable"});
+ assert.deepEqual(project({draft:{...draft,date:"2026-12-09"}}),{state:"unavailable"});
+ assert.deepEqual(project({expectation:"closed"}),{state:"closed"});
+ assert.deepEqual(project({expectation:"closed",official}),{state:"unavailable"});
+ assert.deepEqual(project({expectation:"not_expected"}),{state:"not_scheduled"});
+ assert.deepEqual(project({draft:null}),{state:"not_recorded"});
+});
+
+test("paired feed reads canonical same-day draft and published weekday prayer without leaking identities",async()=>{
+ const date="2026-12-10", key=dayId(scope.yearId,scope.sectionId,date);
+ const current=setup({overrides:{...canonicalFeedRows(),[prefix+"attendance_drafts/"+key]:{...scope,date,status:"submitted",revision:1,marks:{"private-person":"present"},submittedByUid:"private-officer"},[prefix+"configuration/classroom_prayers"]:{schoolId:scope.schoolId,status:"published",openingByWeekday:{thu:{title:"Fixture prayer",text:"Fixture text",author:"private-author"},fri:{title:"Other day",text:"Not today"}}}}});
+ const {pin}=await rotate(current); const device=await current.pair(pin); const result=await current.feed(device);
+ assert.equal(result.attendance.state,"provisional"); assert.equal(result.attendance.present,1);
+ assert.deepEqual(result.prayers,{opening:{title:"Fixture prayer",text:"Fixture text"}});
+ assert.ok(!JSON.stringify(result).includes("private-person")); assert.ok(!JSON.stringify(result).includes("private-officer"));
+ assert.deepEqual(publishedPrayers({schoolId:"other",status:"published",closing:{title:"wrong",text:"wrong"}},scope.schoolId,"thu"),{});
+ assert.deepEqual(publishedPrayers({schoolId:scope.schoolId,status:"draft",closing:{title:"wrong",text:"wrong"}},scope.schoolId,"thu"),{});
+});
+
+
+test("classroom device cannot resume or release a different channel even with matching scope and token",async()=>{
+ const current=setup({overrides:canonicalFeedRows()}); const {pin}=await rotate(current); const device=await current.pair(pin);
+ const path=prefix+"class_tv_devices/"+device.deviceId, original={...current.rows[path]};
+ assert.equal(original.channelType,"classroom"); assert.equal(original.displayMode,"operational_tv");
+ current.rows[path]={...original,channelType:"finance",displayMode:"kiosk"};
+ assert.equal(await current.feed(device),null); assert.equal(await current.release(device),null);
+ current.rows[path]={...original}; delete current.rows[path].channelType; delete current.rows[path].displayMode;
+ assert.ok(await current.feed(device));
+ assert.equal(await current.feed(device,{channelType:"clinic",displayMode:"information_tv"}),null);
+ assert.ok(await current.release(device));
+});
+
+
+test("previously issued encrypted numeric code remains recoverable and pairable without rotation",async()=>{
+ const {createCipheriv,createHmac,randomBytes}=require("node:crypto");
+ const {codeKey}=require("../school-class-tv-access-code.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"), current=setup({pilot:"canonical-advisories",secret});
+ const legacy=await current.access("teacher",{action:"display_rotate_pin",expectedRevision:0});
+ const oldDevice=await current.pair(legacy.pin);
+ const code="001234567890",lookup=codeKey(secret,code);
+ const configPath=Object.keys(current.rows).find(p=>p.startsWith(prefix+"class_tv_display_configs/"));
+ const config=current.rows[configPath];
+ const key=createHmac("sha256",Buffer.from(secret,"base64url")).update("adminerva-tv-access-code-v1:encryption").digest();
+ const nonce=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,nonce);
+ cipher.setAAD(Buffer.from(JSON.stringify([scope.schoolId,scope.sectionId,scope.yearId,config.pinEpoch,lookup])));
+ const encrypted=Buffer.concat([nonce,cipher.update(code,"ascii"),cipher.final(),cipher.getAuthTag()]).toString("base64url");
+ delete config.channelId; delete config.channelType; delete config.displayMode;
+ Object.assign(config,{accessCodeKey:lookup,accessCodeCipher:encrypted});
+ current.rows["system_private/class_tv_codes/entries/"+lookup]={...scope,pinEpoch:config.pinEpoch};
+ assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
+ assert.ok(await current.authorize(oldDevice));
+ assert.equal((await current.pairCode(code)).paired,true);
+ assert.equal(config.pinEpoch,1);
+});
+
+
+test("channel catalog supports planned department drafts but never issues access or activates a channel",async()=>{
+ const current=setup({pilot:"canonical-advisories"});
+ const list={action:"display_channel_catalog"};
+ const create={action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"interactive_kiosk",name:"Main Cashier",location:"Finance Office"};
+ for(const uid of ["student","teacher","officer","registrar","platform-only"])await assert.rejects(current.channel(uid,list),denied);
+ await assert.rejects(current.channel("admin",{...list,schoolId:"foreign"}),denied);
+ await assert.rejects(current.channel("admin",create,{email_verified:false}),{code:"unauthenticated"});
+ await assert.rejects(current.channel("admin",{...create,enabled:true}),{code:"invalid-argument"});
+ await assert.rejects(current.channel("admin",{...create,channelType:"classroom"}),{code:"invalid-argument"});
+ assert.equal(current.writes.length,0);
+ const catalog=await current.channel("admin",list);
+ assert.equal(catalog.activationAvailable,false); assert.equal(catalog.channels.length,0);
+ assert.ok(catalog.types.some(row=>row.channelType==="finance"&&row.draftOnly===true));
+ const {channel}=await current.channel("admin",create);
+ assert.match(channel.channelId,/^[a-f0-9]{32}$/); assert.equal(channel.enabled,false);
+ assert.equal(channel.status,"draft");assert.equal(channel.revision,1);
+ assert.equal((await current.channel("admin",list)).channels[0].channelId,channel.channelId);
+ const update={...create,action:"update_display_channel_draft",channelId:channel.channelId,expectedRevision:1,name:"Cashier kiosk 1"};
+ const updated=(await current.channel("admin",update)).channel;
+ assert.equal(updated.channelId,channel.channelId);assert.equal(updated.revision,2);assert.equal(updated.name,"Cashier kiosk 1");
+ await assert.rejects(current.channel("admin",update),{code:"failed-precondition"});
+ await assert.rejects(current.channel("admin",{action:"archive_display_channel_draft",channelId:channel.channelId,expectedRevision:1}),{code:"failed-precondition"});
+ await current.channel("admin",{action:"archive_display_channel_draft",channelId:channel.channelId,expectedRevision:2});
+ assert.equal((await current.channel("admin",list)).channels.length,0);
+ assert.equal(current.rows[prefix+"display_channels/"+channel.channelId].status,"archived");
+ assert.ok(current.writes.every(w=>w.path.startsWith(prefix+"display_channel")));
+ assert.equal(current.reads().rosterReads,0);
+});
+
+test("universal target classifier identifies a typed departmental code but classroom pairing never dispatches it",async()=>{
+ const {resolveAccessCodeTarget}=require("../school-display-channels.js");
+ const {codeKey}=require("../school-class-tv-access-code.js");
+ const current=setup({pilot:"canonical-advisories"}), code="K7M4X9P2",secret=Buffer.alloc(32,41).toString("base64url");
+ const entry={schemaVersion:2,codeFormat:"base32_8_v2",channelId:"a".repeat(32),schoolId:scope.schoolId,channelType:"finance",displayMode:"interactive_kiosk",pinEpoch:1,issuedAtMs:Date.UTC(2026,11,10)};
+ assert.equal(resolveAccessCodeTarget(entry,code).channelType,"finance");
+ assert.equal(resolveAccessCodeTarget({...entry,sectionId:scope.sectionId},code),null);
+ assert.equal(resolveAccessCodeTarget({...entry,displayMode:"arbitrary"},code),null);
+ assert.equal(resolveAccessCodeTarget({...entry,schemaVersion:3},code),null);
+ assert.equal(resolveAccessCodeTarget({...entry,codeFormat:"numeric12_v1"},code),null);
+ current.rows["system_private/class_tv_codes/entries/"+codeKey(secret,code)]=entry;
+ assert.deepEqual(await current.pairCode(code),{paired:false});
+ assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
+ assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
+});
+
+
+test("numeric issuance remains compatible during staged release",async()=>{
+ const current=setup({pilot:"canonical-advisories",issuanceFormat:"numeric12_v1"});
+ const {code}=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+ assert.match(code,/^[0-9]{12}$/);
+ assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
+ assert.equal((await current.pairCode(code)).paired,true);
+});
+
+
+test("departmental credential primitives share the code index and bind recovery to the exact school, channel, mode and generation",async()=>{
+ const {allocateCode,recoverCode,codeIndexRecord,codeKey,FORMATS}=require("../school-class-tv-access-code.js");
+ const {resolveAccessCodeTarget}=require("../school-display-channels.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"),now=Date.UTC(2026,11,12);
+ const lobby={schoolId:scope.schoolId,channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+ const reads=[],db={doc:path=>path},tx={get:async path=>{reads.push(path);return {data:()=>undefined};}};
+ const allocated=await allocateCode({db,tx,scope:lobby,epoch:1,secret,format:FORMATS.alphanumeric});
+ assert.match(allocated.code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
+ assert.equal(allocated.ref,"system_private/class_tv_codes/entries/"+codeKey(secret,allocated.code));
+ const row=codeIndexRecord({scope:lobby,epoch:1,format:FORMATS.alphanumeric,now});
+ assert.deepEqual(resolveAccessCodeTarget(row,allocated.code),{...lobby,pinEpoch:1,codeFormat:FORMATS.alphanumeric});
+ const config={...allocated.fields,pinEpoch:1};
+ assert.equal(recoverCode({scope:lobby,config,secret}),allocated.code);
+ for(const changed of [{...lobby,schoolId:"other"},{...lobby,channelId:"b".repeat(32)},
+   {...lobby,channelType:"finance"},{...lobby,displayMode:"interactive_kiosk"},{...lobby,sectionId:"section-a"},scope]){
+   assert.equal(recoverCode({scope:changed,config,secret}),null);
+ }
+ assert.equal(recoverCode({scope:lobby,config:{...config,pinEpoch:2},secret}),null);
+ assert.equal(await allocateCode({db,tx,scope:lobby,epoch:1,secret,format:FORMATS.numeric}),null);
+ assert.equal(await allocateCode({db,tx,scope:{...lobby,displayMode:"invalid"},epoch:1,secret,format:FORMATS.alphanumeric}),null);
+ assert.ok(reads.every(path=>path.startsWith("system_private/class_tv_codes/entries/")));
+ // Allocating a future code does not publish the index or authorize a device.
+ const current=setup({pilot:"canonical-advisories"});
+ current.rows[allocated.ref]=row;
+ assert.deepEqual(await current.pairCode(allocated.code),{paired:false});
+ assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
+});
+
+test("rotation and disabling refuse a code pointer that belongs to another channel",async()=>{
+ const current=setup({pilot:"canonical-advisories"});
+ await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+ const path=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
+ current.rows[path]={...current.rows[path],schoolId:"other"};
+ const before=current.writes.length;
+ await assert.rejects(current.access("teacher",{action:"display_rotate_code",expectedRevision:1}),{code:"failed-precondition"});
+ await assert.rejects(current.access("teacher",{action:"display_disable",expectedRevision:1}),{code:"failed-precondition"});
+ assert.equal(current.rows[path].schoolId,"other");assert.equal(current.writes.length,before);
+});
+
+
+test("permanently retired global code keys block allocation across institutions and never resolve",async()=>{
+ const {allocateCode,codeKey,retiredCodeIndexRecord,FORMATS}=require("../school-class-tv-access-code.js");
+ const {resolveAccessCodeTarget}=require("../school-display-channels.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"), now=Date.UTC(2026,11,12);
+ const tombstone=retiredCodeIndexRecord({scope,epoch:1,format:FORMATS.alphanumeric,now});
+ assert.equal(tombstone.schoolId,scope.schoolId);
+ assert.equal(tombstone.state,"retired");
+ assert.equal(tombstone.pinEpoch,undefined);
+ assert.equal(resolveAccessCodeTarget(tombstone,"K7M4X9P2"),null);
+ const department={schoolId:"other-school",channelId:"b".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+ const reads=[],db={doc:path=>path};
+ const tx={get:async path=>{reads.push(path);return {exists:true,data:()=>tombstone};}};
+ assert.equal(await allocateCode({db,tx,scope:department,epoch:1,secret,format:FORMATS.alphanumeric}),null);
+ assert.equal(reads.length,8);
+ assert.ok(reads.every(path=>path.startsWith("system_private/class_tv_codes/entries/")));
+ let first;
+ const retry={get:async path=>{first??=path;return {exists:path===first,data:()=>path===first?tombstone:undefined};}};
+ const fresh=await allocateCode({db,tx:retry,scope:department,epoch:1,secret,format:FORMATS.alphanumeric});
+ assert.ok(fresh);assert.notEqual(fresh.ref,first);
+ const current=setup({pilot:"canonical-advisories"});
+ current.rows["system_private/class_tv_codes/entries/"+codeKey(secret,"K7M4X9P2")]=tombstone;
+ assert.deepEqual(await current.pairCode("K7M4X9P2"),{paired:false});
+ assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
+});
+
+test("rotation reserves a missing legacy registry pointer rather than allowing future reassignment",async()=>{
+ const current=setup({pilot:"canonical-advisories",issuanceFormat:"numeric12_v1"});
+ const {code}=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+ const path=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
+ delete current.rows[path];
+ await current.access("teacher",{action:"display_disable",expectedRevision:1});
+ assert.equal(current.rows[path].state,"retired");
+ assert.equal(current.rows[path].codeFormat,"numeric12_v1");
+ assert.deepEqual(await current.pairCode(code),{paired:false});
 });
