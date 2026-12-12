@@ -211,3 +211,14 @@ test("objective content tool panels are exclusive, collapsible and preserve cont
  assert.match(shell,/\.tl-choice-option\{[^}]*align-items:start/);
  assert.match(shell,/\.tl-content-tools \[hidden\]\{display:none!important\}/);
 });
+
+test("AI question proposals require a bounded, complete, distinct option set and valid answer index",async()=>{
+ const {questionEnhancementPayload,validateQuestionEnhancement,parseQuestionEnhancement}=await import("../js/assessment/question-ai-enhancement.mjs");
+ const input={prompt:"Meaning of HTML?",options:["HTML","blabla","dadada","none"],correctIndex:0};
+ assert.equal(questionEnhancementPayload(input).generationConfig.responseMimeType,"application/json");
+ const proposal={prompt:"What does HTML stand for?",options:["HyperText Markup Language","High Text Machine Language","Hyperlink Transfer Markup Language","Home Tool Markup Language"],correctIndex:0};
+ assert.deepEqual(parseQuestionEnhancement({candidates:[{content:{parts:[{text:JSON.stringify(proposal)}]}}]},4),proposal);
+ for(const invalid of [{...proposal,correctIndex:9},{...proposal,options:["a","a","c","d"]},{...proposal,prompt:""},{...proposal,options:["a","b"]}])assert.throws(()=>validateQuestionEnhancement(invalid,4));
+ assert.match(library,/Apply selected changes/);
+ assert.match(library,/JSON\.stringify\(aiSnapshot\(\)\)!==fingerprint/);
+});
