@@ -3,7 +3,7 @@
 // Public-only read-only information channels share the global code
 // budget, per-channel budget, device collection, pool and lease primitives.
 const {informationTarget,sameInformationScope}=require("./school-display-channel-types.js");
-const {informationProjection,presentation}=require("./school-display-channels.js");
+const {informationProjection,presentation,currentServiceInfo}=require("./school-display-channels.js");
 const {brandingProjection}=require("./school-branding.js");
 const {issueDevice,deviceAccepted,renewedDeviceExpiry}=require("./school-class-tv-pairing.js");
 const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=require("./school-class-tv-device-store.js");
@@ -79,7 +79,15 @@ async function publicDisplayNotices({db,tx,scope,now}){
       row.notify!==false||row.pinned!==false||row.tickerUntil!==null||
       typeof row.title!=="string"||row.title.length>100||typeof row.body!=="string"||row.body.length>300)continue;
    const title=safeText(row.title,100),body=safeText(row.body,300);
-   if(title&&body)items.push({title,body,visibleUntil:row.expiresAt});
+   let event=null;
+    if(row.publicEvent!=null){
+      const value=row.publicEvent;
+      if(typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="endsAt,startsAt"||
+         !Number.isSafeInteger(value.startsAt)||value.startsAt<=0||!Number.isSafeInteger(value.endsAt)||value.endsAt>8640000000000000||
+         value.startsAt>=value.endsAt||value.endsAt-value.startsAt>31*86400000||value.endsAt<row.expiresAt||value.endsAt<=now)continue;
+      event={startsAt:value.startsAt,endsAt:value.endsAt};
+    }
+    if(title&&body)items.push({title,body,visibleUntil:row.expiresAt,...(event?{event}:{})});
  }
  return items;
 }
@@ -101,6 +109,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    date=parts.year+"-"+parts.month+"-"+parts.day;
  }catch{return null;}
  const items=await publicDisplayNotices({db,tx,scope,now});
+  const serviceInfo=currentServiceInfo(config.serviceInfo,now);
  const renewed=renewedDeviceExpiry(record,now),expiresAtMs=renewed??record.expiresAtMs;
  if(renewed){
    tx.set(ref,{...record,expiresAtMs,renewedAtMs:now});
@@ -108,7 +117,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
  return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,schoolShortName:safeText(profile?.shortName,60),timeZone,date,
-   schoolLogo:branding?.logo??null,presentation:presentation(config.presentation),serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
+   schoolLogo:branding?.logo??null,presentation:presentation(config.presentation),serviceInfo,serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,serviceInfo?.statusUntil??Infinity,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
 }
 async function releaseLobby({db,tx,input,secret,now}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
