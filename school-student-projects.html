@@ -5,17 +5,18 @@
   <title>Project Hub · Adminerva</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/adminerva-ui.css?v=f8de681b727a">
+  <style>#projectHubWorkspace[hidden]{display:none!important} #projectHubWorkspace>*{min-width:0} #projectHubClass{min-height:44px} #projectHubWorkspace :is(a,button){min-height:44px} #projectHubWorkspace a{display:inline-flex;align-items:center} #projectHubStudio>*{min-width:0;overflow-wrap:anywhere}</style>
 </head>
 <body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="student" data-page="school-student-projects"></div>
-<main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-  <header class="rounded-2xl bg-slate-900 text-white p-5 sm:p-7">
+<main class="max-w-7xl mx-auto px-3 sm:px-5 py-3 space-y-3">
+  <header class="rounded-xl bg-slate-900 text-white p-3 sm:p-4">
     <p class="text-xs uppercase tracking-widest font-bold text-cyan-300">Verified school workspace</p>
-    <h1 class="text-2xl sm:text-3xl font-extrabold mt-1">Project Hub</h1>
-    <p class="text-sm text-slate-200 mt-2 max-w-4xl">Open your school repository configurations, recent GitHub activity, current assignments and Adminerva Studio projects. Commit activity is context only—not proof of mastery, authorship or effort.</p>
+    <h1 class="text-xl sm:text-2xl font-extrabold mt-1">Project Hub</h1>
+    <p class="text-sm text-slate-200 mt-2 max-w-4xl">Continue your Studio projects, check assignments and review repository activity.</p>
     <div id="projectHubSchoolSwitcher" hidden class="mt-4 max-w-sm"></div>
   </header>
-  <section class="bg-white border rounded-2xl p-4 sm:p-5 shadow-sm">
+  <section class="bg-white border rounded-2xl p-3 shadow-sm">
     <div class="flex flex-col sm:flex-row gap-3 sm:items-end sm:justify-between">
       <label class="text-sm font-bold flex-1 max-w-xl">Course offering
         <select id="projectHubClass" class="mt-1 w-full border rounded-lg p-2.5"></select>
@@ -29,36 +30,36 @@
     <p id="projectHubStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school access…</p>
     <p id="projectHubGithubSession" class="text-xs text-slate-500 mt-1">Private GitHub authorization is not active. Connect it in Settings or here when this workspace needs private-repository access.</p>
   </section>
-  <section id="projectHubWorkspace" hidden class="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,.65fr)] gap-5 items-start">
-    <div class="space-y-5">
-      <section class="bg-white border rounded-2xl shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 border-b flex flex-wrap gap-3 justify-between items-start">
-          <div><h2 id="projectHubRepositoryTitle" class="font-extrabold text-lg">Repository activity</h2><p id="projectHubRepositoryMeta" class="text-xs text-slate-500 mt-1"></p></div>
-          <a id="projectHubRepositoryLink" hidden target="_blank" rel="noopener noreferrer" class="text-sm font-bold text-cyan-800 underline">Open GitHub ↗</a>
-        </div>
-        <div id="projectHubActivitySummary" class="grid sm:grid-cols-3 gap-3 p-4 sm:p-5"></div>
-        <div class="border-t">
-          <div class="px-4 sm:px-5 py-3 bg-slate-50"><h3 class="font-bold text-sm">Recent commits</h3></div>
-          <div id="projectHubCommits" class="divide-y"></div>
-        </div>
-      </section>
-      <section class="bg-white border rounded-2xl p-4 sm:p-5 shadow-sm">
+  <section id="projectHubWorkspace" hidden class="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,.65fr)] gap-3 items-start">
+    <div class="space-y-3">
+      <section class="bg-white border rounded-2xl p-3 shadow-sm">
         <div class="flex flex-wrap justify-between gap-3 items-start">
           <div><h2 class="font-extrabold text-lg">Adminerva Studio projects</h2><p class="text-xs text-slate-500 mt-1">School-scoped code projects saved to Adminerva Studio.</p></div>
-          <a href="student-playground.html" class="rounded-lg bg-indigo-700 text-white px-4 py-2 text-sm font-bold">Open Studio</a>
+          <a href="student-playground.html" class="inline-flex items-center min-h-[44px] rounded-lg bg-indigo-700 text-white px-3 py-2 text-sm font-bold">Open Studio</a>
         </div>
         <div class="flex flex-col sm:flex-row sm:items-end gap-2 mt-4"><label class="block text-sm font-bold flex-1">Find a cloud project<input id="projectHubStudioSearch" type="search" placeholder="Project name or language" class="block w-full rounded-lg border p-2.5 mt-1"></label><p id="projectHubStudioCount" class="text-xs text-slate-600 pb-2" aria-live="polite"></p></div>
         <div id="projectHubStudio" class="grid sm:grid-cols-2 gap-3 mt-3"></div>
         <button id="projectHubStudioMore" type="button" hidden class="rounded-lg border px-4 py-2 text-sm font-bold mt-3">Show more projects</button>
       </section>
+      <section class="bg-white border rounded-2xl shadow-sm overflow-hidden">
+        <div class="p-3 border-b flex flex-wrap gap-3 justify-between items-start">
+          <div><h2 id="projectHubRepositoryTitle" class="font-extrabold text-lg">Repository activity</h2><p id="projectHubRepositoryMeta" class="text-xs text-slate-500 mt-1"></p></div>
+          <a id="projectHubRepositoryLink" hidden target="_blank" rel="noopener noreferrer" class="text-sm font-bold text-cyan-800 underline">Open GitHub ↗</a>
+        </div>
+        <div id="projectHubActivitySummary" class="grid sm:grid-cols-3 gap-3 p-3"></div>
+        <div class="border-t">
+          <div class="px-4 sm:px-5 py-3 bg-slate-50"><h3 class="font-bold text-sm">Recent commits</h3></div>
+          <div id="projectHubCommits" class="divide-y"></div>
+        </div>
+      </section>
     </div>
-    <aside class="space-y-5">
-      <section class="bg-white border rounded-2xl p-4 sm:p-5 shadow-sm">
+    <aside class="space-y-3">
+      <section class="bg-white border rounded-2xl p-3 shadow-sm">
         <div class="flex justify-between gap-3 items-start"><div><h2 class="font-extrabold text-lg">Current assignments</h2><p class="text-xs text-slate-500 mt-1">Verified school tasks for your active enrollments.</p></div><a id="projectHubAllAssignments" href="student-assessments.html" class="text-xs font-bold text-cyan-800 underline">All assignments</a></div>
         <div id="projectHubAssignments" class="space-y-3 mt-4"></div>
       </section>
       <section class="rounded-2xl border border-cyan-200 bg-cyan-50 p-4 text-sm text-cyan-950">
-        GitHub OAuth access is a browser-session credential shared with Student Settings in this tab. Canonical school records store repository configuration, not the OAuth token.
+        GitHub access is authorized for this browser session. Commit activity alone is not proof of authorship or mastery.
       </section>
     </aside>
   </section>
