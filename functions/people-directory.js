@@ -5,6 +5,7 @@ const {createHash}=require("node:crypto");
 const {rosterEmailHash}=require("./school-roster-identity.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
+const {reviewTransferAccount}=require("./school-transfer-account.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
@@ -1421,11 +1422,13 @@ function createPeopleDirectoryService({db}) {
       });
       return {invitationId,personId,status:"revoked",revision:expectedRevision+1};
     }
-    if(input.action==="invite") {
+    if(input.action==="invite"||input.action==="invite_transfer_student") {
+      const transfer=input.action==="invite_transfer_student",transferRegistrationId=transfer?id(input.registrationId):null;
+      if(transfer&&(ctx.platformOverride||input.role!=="student"||ctx.enrollmentMode!=="canonical"))throw new TenantAccessError("permission-denied","An actual receiving School Administrator must approve this student invitation.");
       const email=field(input.email,254,"Email").toLowerCase();
       if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))invalid("Enter a valid invitation email.");
       if(!["student","teacher","registrar"].includes(input.role))invalid("Choose a student, teacher or registrar invitation.");
-      if(ctx.schoolId==="manila-cathedral-school"&&input.role==="student")
+      if(!transfer&&ctx.schoolId==="manila-cathedral-school"&&input.role==="student")
         throw new TenantAccessError("failed-precondition",
           "Manila Cathedral School students use verified roster activation instead of individual invitations.");
       const linkedPersonId=id(input.personId);
@@ -1444,8 +1447,18 @@ function createPeopleDirectoryService({db}) {
           throw new TenantAccessError("failed-precondition","The selected person record does not match the invitation role.");
         if(person.data().authUid)
           throw new TenantAccessError("failed-precondition","This person already has a linked account. Use role or access recovery instead of another invitation.");
+        let transferReview=null;
+        if(transfer){
+          const [freshSchool,freshAdmin]=await Promise.all([tx.get(schoolRef),tx.get(adminRef)]);
+          if(!freshSchool.exists||!["active","pilot"].includes(freshSchool.data().state)||!freshAdmin.exists||freshAdmin.data().schoolId!==ctx.schoolId||freshAdmin.data().status!=="active"||!freshAdmin.data().roles?.includes("school_admin"))throw new TenantAccessError("permission-denied","Receiving School Administrator authority changed.");
+          transferReview=await reviewTransferAccount({db,read:ref=>tx.get(ref),schoolId:ctx.schoolId,personId:linkedPersonId,registrationId:transferRegistrationId,email});
+        }else if(input.role==="student"&&ctx.enrollmentMode==="canonical"){
+          const regs=await tx.get(db.collection("schools/"+ctx.schoolId+"/student_registrations").where("personId","==",linkedPersonId).where("status","==","active").limit(101));
+          if(regs.size===101||regs.docs.some(d=>d.data().transferHandoffId))throw new TenantAccessError("failed-precondition","Use reviewed transfer account activation for this learner.");
+        }
         if(existing.exists) {
           const prior=existing.data();
+          if(Boolean(prior.transferRegistrationId)!==transfer||(transfer&&(prior.transferRegistrationId!==transferRegistrationId||prior.transferHandoffId!==transferReview.handoffId||prior.expectedTransferUid!==transferReview.uid)))throw new TenantAccessError("failed-precondition","An existing invitation requires identity reconciliation.");
           if(prior.status==="pending"&&prior.email===email&&prior.requestedRole===input.role){
             if((prior.personId||null)!==linkedPersonId)
               throw new TenantAccessError("failed-precondition","The linked person changed. Review the original invitation.");
@@ -1462,11 +1475,12 @@ function createPeopleDirectoryService({db}) {
         const now=FieldValue.serverTimestamp();
         tx.create(ref,{schoolId:ctx.schoolId,email,requestedRole:input.role,
           personId:linkedPersonId,status:"pending",createdByUid:ctx.uid,createdAt:now,
+          ...(transfer?{transferRegistrationId,transferHandoffId:transferReview.handoffId,expectedTransferUid:transferReview.uid}:{}),
           expiresAt:Timestamp.fromMillis(Date.now()+7*24*60*60*1000),
           // Invitation does not confer active membership. Approval is a separate server action.
           acceptedByUid:null,revision:1});
         tx.create(audit,{schoolId:ctx.schoolId,actorUid:ctx.uid,
-          action:"create_invitation",invitationId,createdAt:now});
+          action:transfer?"create_transfer_student_invitation":"create_invitation",invitationId,...(transfer?{personId:linkedPersonId,registrationId:transferRegistrationId}:{}),createdAt:now});
       });
       return {invitationId,status:"pending"};
     }
@@ -1511,9 +1525,10 @@ function createInvitationAcceptanceService({db}) {
       if(personRef&&(!person.exists||person.data().schoolId!==schoolId||
         (person.data().authUid&&person.data().authUid!==uid)))
         throw new TenantAccessError("failed-precondition","The invitation's person link requires administrator review.");
+      if(invited.transferRegistrationId&&invited.expectedTransferUid!==uid)throw new TenantAccessError("permission-denied","Sign in with the original verified student account.");
       if(invited.status==="accepted"&&invited.acceptedByUid===uid) {
         if(member.exists&&member.data().status==="active"&&
-          Array.isArray(member.data().roles)&&member.data().roles.includes(invited.requestedRole)){
+          Array.isArray(member.data().roles)&&member.data().roles.includes(invited.requestedRole)&&(!invited.transferRegistrationId||(member.data().schoolId===schoolId&&member.data().personId===invited.personId&&member.data().roles.length===1&&person?.data()?.authUid===uid))){
           acceptedRole=invited.requestedRole;return;
         }
         throw new TenantAccessError("failed-precondition","Invitation and school role records need recovery.");
@@ -1522,6 +1537,15 @@ function createInvitationAcceptanceService({db}) {
         throw new TenantAccessError("failed-precondition","This invitation is no longer pending.");
       if(!invited.expiresAt?.toMillis||invited.expiresAt.toMillis()<=Date.now())
         throw new TenantAccessError("failed-precondition","This invitation has expired. Ask your school administrator for a new invitation.");
+      let transferReview=null;
+      if(invited.transferRegistrationId){
+        if(invited.requestedRole!=="student"||invited.expectedTransferUid!==uid)throw new TenantAccessError("permission-denied","Sign in with the original verified student account.");
+        transferReview=await reviewTransferAccount({db,read:ref=>tx.get(ref),schoolId,personId:invited.personId,registrationId:invited.transferRegistrationId,email,expectedUid:uid});
+        if(transferReview.handoffId!==invited.transferHandoffId)throw new TenantAccessError("failed-precondition","The transfer approval changed. Request reviewed activation again.");
+      }else if(invited.requestedRole==="student"){
+        const regs=await tx.get(db.collection("schools/"+schoolId+"/student_registrations").where("personId","==",invited.personId).where("status","==","active").limit(101));
+        if(regs.size===101||regs.docs.some(d=>d.data().transferHandoffId))throw new TenantAccessError("failed-precondition","Use reviewed transfer account activation for this learner.");
+      }
       const roles=[...new Set([...(Array.isArray(member.exists?member.data().roles:null)?member.data().roles:[]),invited.requestedRole])];
       const revision=(member.exists?member.data().revision||0:0)+1;
       const now=FieldValue.serverTimestamp();
@@ -1531,8 +1555,9 @@ function createInvitationAcceptanceService({db}) {
       tx.set(indexRef,{schoolId,status:"active",roles,revision,updatedAt:now});
       tx.update(inviteRef,{status:"accepted",acceptedByUid:uid,acceptedAt:now,revision:(invited.revision||1)+1});
       if(personRef)tx.update(personRef,{authUid:uid,updatedAt:now,revision:(person.data().revision||1)+1});
+      if(transferReview){const registration=transferReview.registration;tx.update(transferReview.registrationRef,{accountLinked:true,updatedAt:now,revision:(Number(registration.revision)||1)+1});}
       tx.create(auditRef,{schoolId,actorUid:uid,invitationId:inviteId,
-        action:"invitation_accepted",role:invited.requestedRole,createdAt:now});
+        action:transferReview?"transfer_student_invitation_accepted":"invitation_accepted",role:invited.requestedRole,...(transferReview?{personId:invited.personId,registrationId:invited.transferRegistrationId}:{}),createdAt:now});
       acceptedRole=invited.requestedRole;
     });
     return {schoolId,status:"active",role:acceptedRole};

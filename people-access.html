@@ -163,6 +163,7 @@
             <div class="pa-card"><span class="pa-muted">School access</span><strong id="pa-person-detail-access">—</strong></div>
             <div class="pa-card"><span class="pa-muted">Academic relationships</span><strong id="pa-person-detail-relationships">—</strong></div>
           </div>
+          <section id="pa-transfer-account-card" class="pa-card" style="margin-top:1rem" hidden><h3 style="font-weight:750">Reviewed transfer account activation</h3><p class="pa-muted">Use the original student enrollment email. The student must accept with their original verified Adminerva account. No new login or registration is created.</p><form id="pa-transfer-account-form"><label>Student enrollment email<input name="email" type="email" maxlength="254" autocomplete="off" required></label><button class="pa-action" type="submit">Issue reviewed invitation</button></form><p id="pa-transfer-account-result" class="pa-muted" role="status"></p></section>
           <section id="pa-detail-placement-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Section placement &amp; class roster</h3>
             <p class="pa-muted">Assign this existing student to an active section and academic period. The section's active subject rosters update together; the account and earlier work are preserved.</p>
@@ -496,7 +497,7 @@
 <script defer src="js/core/adminerva-nav.js?v=e3606bb33b0d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=e3606bb33b0d"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=e3606bb33b0d"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261212-transfer-account1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
 </body>
 </html>

@@ -165,7 +165,9 @@ function renderRegistrations(data){
     if(picker.scope.current.enrollmentMode==="canonical"&&!picker.scope.current.platformOverride){
       if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Receiving-school handoff",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"outgoing")}));
       if(record.status==="active"&&record.incomingTransferEligible&&!record.transferHandoffVerified)row.append(button("Verify incoming transfer",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"incoming")}));
-      if(record.transferHandoffVerified)row.append(textNode("span","Institutional transfer handoff recorded","sr-muted"));
+      if(record.transferHandoffVerified){row.append(textNode("span","Institutional transfer handoff recorded","sr-muted"));
+        if(record.status==="active"&&!data.person.accountLinked&&picker.scope.current.roles.includes("school_admin")){const link=document.createElement("a");link.className="sr-btn secondary";link.textContent="Prepare existing account access";link.href="people-access.html?"+new URLSearchParams({schoolId:picker.scope.current.schoolId,personId:data.person.personId,transferRegistrationId:record.registrationId});row.append(link);}
+      }
     }
     host.append(row);
   }

@@ -383,3 +383,11 @@ test("alumni graduation view derives only reviewed official decisions and distin
  assert.equal(alumniGraduationReview({...input,person:{...person,testAccount:true}}).state,"excluded");
  assert.equal(alumniGraduationReview({...input,testDesignation:{kind:"student",status:"retired"}}).state,"excluded");
 });
+
+test("reviewed transfer activation requires original school identity and ordinary student roles",()=>{
+ const {transferAccountIdentityEligible}=require("../functions/school-transfer-account.js");
+ const common={displayName:"Example Student",birthDate:"2010-04-01",kind:"student",status:"active",accountResponsibility:"student",activationEmailHash:"a".repeat(64)};
+ const input={schoolId:"target",personId:"p2",person:{...common,schoolId:"target"},registration:{schoolId:"target",personId:"p2",status:"active",accountResponsibility:"student",studentEmailRequired:true},sourcePerson:{...common,schoolId:"source",authUid:"u"},sourceMembership:{schoolId:"source",personId:"p1",status:"suspended",roles:["student"]},sourceSchoolId:"source",sourcePersonId:"p1",emailHash:"a".repeat(64),uid:"u"};
+ assert.equal(transferAccountIdentityEligible(input),true);
+ for(const change of [{uid:"other"},{emailHash:"b".repeat(64)},{person:{...input.person,testAccount:true}},{person:{...input.person,authUid:"other"}},{registration:{...input.registration,status:"ended"}},{registration:{...input.registration,studentEmailRequired:false}},{sourceMembership:{...input.sourceMembership,roles:["student","teacher"]}},{sourceMembership:{...input.sourceMembership,personId:"other"}},{sourcePerson:{...input.sourcePerson,authUid:"other"}}])assert.equal(transferAccountIdentityEligible({...input,...change}),false);
+});
