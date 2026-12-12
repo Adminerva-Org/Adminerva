@@ -17,6 +17,18 @@ export function rememberedWorkspace(uid,access){
   if(!uid)return "";
   try{const school=selectedMembership(access,uid);return sessionStorage.getItem(workspaceKey(uid,school?.schoolId))||"";}catch{return "";}
 }
+/** Home resumes only the account's currently verified school context. */
+export function homeResumeCandidate(uid,{storageSchoolId="",verifiedSchoolId=""}={}){
+  if(!uid)return "";
+  try{
+    const candidate=sessionStorage.getItem(workspaceKey(uid,storageSchoolId))||"";
+    if(!candidate)return "";
+    const target=new URL(candidate,location.href),school=target.searchParams.get("schoolId")||"";
+    if(storageSchoolId&&school!==storageSchoolId)return "";
+    if(school&&school!==verifiedSchoolId)return "";
+    return candidate;
+  }catch{return "";}
+}
 export function sessionDestination(candidate,access,{uid=""}={}){
   const initialSchool=selectedMembership(access,uid);
   let fallback=initialSchool?schoolHome(initialSchool)+"?schoolId="+encodeURIComponent(initialSchool.schoolId):workspaceHome(access);
@@ -62,6 +74,7 @@ export function rememberWorkspace(uid,schoolId=""){
   if(/\/(student|teacher)-home\.html$/.test(location.pathname))return;
   try{
     const target=new URL(location.href);
+    if(target.searchParams.get("workspace")==="home")return;
     if(schoolId)target.searchParams.set("schoolId",schoolId);
     const candidate=target.pathname.split("/").pop()+target.search+target.hash;
     sessionStorage.setItem(workspaceKey(uid,schoolId),candidate);
