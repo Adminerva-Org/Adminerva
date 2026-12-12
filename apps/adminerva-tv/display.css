@@ -132,3 +132,14 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; gap:.6rem; }
   #class-actions>* { flex:1 1 8rem; text-align:center; justify-content:center; }
   .dock-brand { flex:1 1 100%; }
 }
+
+/* Lobby display deliberately has no classroom actions or private content panels. */
+#lobby-board { flex:1; display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:clamp(.65rem,1.4vw,1.6rem); }
+#lobby-board[hidden] { display:none!important; }
+.lobby-welcome,.lobby-information { min-width:0; border:1px solid #344d65; border-radius:1rem; padding:clamp(1.2rem,3vw,4rem); background:var(--panel); overflow-wrap:anywhere; }
+.lobby-welcome { display:flex; flex-direction:column; justify-content:center; background:linear-gradient(145deg,#1a3a4b,#132236); }
+#lobby-heading { font-size:clamp(2.2rem,5.2vw,6rem); line-height:1.12; margin:0 0 1rem; color:var(--accent); }
+#lobby-school-name { font-size:clamp(1.3rem,3vw,3.8rem); font-weight:700; line-height:1.2; margin:0; }
+.lobby-information h2 { font-size:clamp(1.3rem,2.4vw,3rem); }
+#lobby-items-state { font-size:clamp(1rem,1.5vw,1.8rem); color:var(--dim); }
+@media(max-width:65rem){#lobby-board {grid-template-columns:minmax(0,1fr);}}
