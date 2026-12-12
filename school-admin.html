@@ -26,6 +26,31 @@
     <p id="adminOverviewStatus" role="status" aria-live="polite" class="text-sm text-slate-600 mt-2">Loading school operations…</p><p id="adminLastChecked" class="text-xs text-slate-500 mt-1"></p>
   </header>
 
+  <section id="displays-kiosks" hidden class="av-panel p-4 sm:p-5 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div><h2 class="font-extrabold">Displays &amp; Kiosks</h2>
+        <p class="text-sm text-slate-600">Plan departmental channels. Drafts remain inactive and do not issue access codes.</p></div>
+      <button id="displayChannelsOpen" type="button" class="av-btn">Manage display channels</button>
+    </div>
+    <dialog id="displayChannelsDialog" aria-labelledby="displayChannelsTitle" class="w-[min(94vw,760px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
+      <header class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="displayChannelsTitle" class="font-extrabold">Displays &amp; Kiosks</h2>
+        <div class="flex flex-wrap gap-2"><button id="displayChannelsReload" type="button" class="av-btn">Refresh</button>
+        <button id="displayChannelsClose" type="button" class="av-btn">Close</button></div>
+      </header>
+      <p id="displayChannelsStatus" role="status" class="text-sm text-slate-700"></p>
+      <form id="displayChannelsForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3 border rounded-lg p-3">
+        <label class="block min-w-0 text-sm font-bold">Channel name<input id="displayChannelName" maxlength="100" required class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></label>
+        <label class="block min-w-0 text-sm font-bold">Location (optional)<input id="displayChannelLocation" maxlength="120" class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></label>
+        <label class="block min-w-0 text-sm font-bold">Channel type<select id="displayChannelType" required class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></select></label>
+        <label class="block min-w-0 text-sm font-bold">Operating mode<select id="displayChannelMode" required class="block w-full min-w-0 rounded-lg border px-3 min-h-[44px] text-base"></select></label>
+        <div class="flex flex-wrap gap-2 sm:col-span-2"><button id="displayChannelSave" type="submit" class="av-btn">Create draft</button><button id="displayChannelCancel" type="button" class="av-btn" hidden>Cancel editing</button></div>
+      </form>
+      <div id="displayChannelsList" class="space-y-3"></div>
+      <p class="text-xs text-slate-600">Classroom displays retain their adviser-managed codes. Departmental activation and permissions require a later release.</p>
+    </dialog>
+  </section>
+
   <section id="adminClassTv" hidden class="av-panel p-4 sm:p-5 space-y-2">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div><h2 class="font-extrabold">Class TV oversight</h2>
@@ -248,7 +273,7 @@
 <script defer src="js/core/adminerva-nav.js?v=e3606bb33b0d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=e3606bb33b0d"></script>
 <script type="module" src="js/school-admin/research-home-setup.mjs?v=20261201-latency3"></script>
-<script type="module" src="js/school-admin/dashboard.mjs?v=20261211-class-tv1"></script>
+<script type="module" src="js/school-admin/dashboard.mjs?v=20261212-displays1"></script>
 
 
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
