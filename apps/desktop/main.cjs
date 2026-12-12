@@ -125,6 +125,8 @@ function installAppMenu(){
  ]));
 }
 let activeWindow=null;
+// Native owner pins identity to the actual window, never to renderer state.
+const privateWindowAccounts=new WeakMap();
 let pendingPairing=null;
 let pendingToken=null;
 let pendingUid=null;
@@ -156,6 +158,13 @@ function returnToGuest(){
 function currentBootstrap(sender){
  return currentWindow(sender)&&activeWindow.webContents.getURL()===LOGIN_BOOTSTRAP;
 }
+ipcMain.handle("adminerva:session-account",event=>{
+ if(!officialRenderer(event))return null;
+ const uid=privateWindowAccounts.get(activeWindow);
+ if(!uid||uid!==pendingUid)return null;
+ if(!currentBootstrap(event.sender)&&(!allowPrivate||navigation(event.sender.getURL()).action!=="internal"))return null;
+ return uid;
+});
 ipcMain.handle("adminerva:consume-signin-token",event=>{
  if(!AUTH_SIGNIN||!currentBootstrap(event.sender)||
     event.senderFrame!==event.sender.mainFrame||tokenConsumedForBootstrap||!pendingUid)return null;
@@ -344,6 +353,7 @@ function createWindow({accountUid=null,initialUrl=START_URL}={}){
   }
  });
  activeWindow=win;
+ if(accountUid&&AUTH_SIGNIN)privateWindowAccounts.set(win,accountUid);
  const contents=win.webContents;
  const ses=contents.session;
  // Match mobile's bounded admission lifecycle. A failed private renderer

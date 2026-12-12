@@ -158,8 +158,8 @@ test("native desktop auth stays window-session scoped while browser login remain
  const preload=readFileSync(new URL("../apps/desktop/preload-auth-dev.cjs",import.meta.url),"utf8");
  assert.match(firebase,/desktopSession\?\[browserSessionPersistence\]/);
  assert.match(firebase,/\[indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence\]/);
- assert.match(firebase,/observedUid=null/);
- assert.match(firebase,/desktopBridge\.reportSignedOut\(\)/);
+ assert.match(firebase,/await installDesktopAccountGuard/);
+ assert.match(preload,/getSessionAccount:\(\)=>ipcRenderer\.invoke\("adminerva:session-account"\)/);
  assert.match(preload,/reportSignedOut:\(\)=>ipcRenderer\.invoke\("adminerva:session-ended"\)/);
  assert.match(source,/ipcMain\.handle\("adminerva:session-ended"/);
  assert.match(source,/createWindow\(\);/);
@@ -504,4 +504,18 @@ test("desktop discards credentials arriving after the original authorization dea
  h.read("Date.now=()=>Number.MAX_SAFE_INTEGER");release();await signing;
  assert.deepEqual(h.handoffActions,["begin","redeem","cancel"]);
  assert.equal(h.windows.length,1);assert.equal(h.read("pendingToken"),null);assert.equal(h.read("allowPrivate"),false);
+});
+
+
+test("desktop owner returns only the current private window's pinned identity",async()=>{
+ const h=await bootDesktop({successfulUid:"pinned-student"}),get=h.ipc.get("adminerva:session-account");
+ assert.equal(get(h.top),null);assert.equal(get(h.frame),null);
+ await h.read("startDesktopSignIn()");
+ const win=h.windows.at(-1),frame={sender:win.webContents,senderFrame:win.webContents.mainFrame};
+ assert.equal(get(frame),"pinned-student");assert.equal(get({...frame,senderFrame:{}}),null);assert.equal(get(h.top),null);
+ assert.ok(h.ipc.get("adminerva:consume-signin-token")(frame));assert.equal(h.ipc.get("adminerva:confirm-signin")(frame,"pinned-student"),true);
+ win.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";assert.equal(get(frame),"pinned-student");
+ win.webContents.url="https://evil.example/Adminerva/student-home.html";assert.equal(get(frame),null);
+ win.webContents.url="https://adminerva-org.github.io/Adminerva/student-home.html";await h.ipc.get("adminerva:session-ended")(frame);
+ assert.equal(get(frame),null);const guest=h.windows.at(-1);assert.equal(get({sender:guest.webContents,senderFrame:guest.webContents.mainFrame}),null);
 });

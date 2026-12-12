@@ -9,3 +9,54 @@ export function eligibleNativeWorkspace(user,access){
   ["admin","teacher"].includes(access.legacyRole)||
   (Array.isArray(access.students)&&access.students.length>0));
 }
+
+/** A native owner provides an exact UID and one-use grant. Both clients use the same admission and rollback. */
+export async function admitAccountBoundWorkspace({expectedUid,consumeGrant,confirm,close,auth,signInWithCustomToken,signOut,resolveAccountAccess,sessionDestination}){
+ try{
+  if(typeof expectedUid!=="string"||!expectedUid||expectedUid.length>128)throw Error("Missing native account identity");
+  await auth.authStateReady();
+  if(auth.currentUser)await signOut(auth);
+  if(auth.currentUser)throw Error("Previous session not cleared");
+  const grant=await consumeGrant();
+  if(!grant||grant.uid!==expectedUid||typeof grant.customToken!=="string"||grant.customToken.length<32)throw Error("Invalid account-bound grant");
+  const credential=await signInWithCustomToken(auth,grant.customToken);
+  if(credential.user?.uid!==expectedUid||auth.currentUser?.uid!==expectedUid)throw Error("Account identity mismatch");
+  const access=await resolveAccountAccess(credential.user);
+  if(!eligibleNativeWorkspace(credential.user,access)||auth.currentUser?.uid!==expectedUid)throw Error("Verified school membership required");
+  const destination=sessionDestination("",access);
+  if(!["student-home.html","teacher-home.html","school-admin.html","school-enrollment.html","owner-schools.html"].includes(destination))throw Error("No eligible school workspace");
+  if(await confirm(expectedUid)!==true||auth.currentUser?.uid!==expectedUid)throw Error("Native session not confirmed");
+  return {uid:expectedUid,destination};
+ }catch{
+  try{await signOut(auth);}catch{}
+  try{await close();}catch{}
+  throw Error("School sign-in could not finish");
+ }
+}
+
+/** Install before other desktop page consumers can observe Firebase Auth. The native owner remains authoritative. */
+export async function installDesktopAccountGuard({auth,bridge,beforeAuthStateChanged,onAuthStateChanged,signOut,bootstrap=false}){
+ let expectedUid=null,revoked=false;
+ try{const uid=await bridge.getSessionAccount();if(typeof uid==="string"&&uid&&uid.length<=128)expectedUid=uid;}catch{}
+ const revoke=()=>{
+  if(revoked)return;
+  revoked=true;
+  try{void Promise.resolve(bridge.reportSignedOut()).catch(()=>{});}catch{}
+ };
+ const matches=user=>Boolean(expectedUid&&user?.uid===expectedUid);
+ beforeAuthStateChanged(auth,user=>{
+  if(user&&(revoked||!matches(user))){revoke();throw Error("Native account identity changed");}
+ });
+ await auth.authStateReady();
+ // Firebase initial persistence hydration need not pass through the blocking callback.
+ // Never allow a stale account to be observed by later importing page modules.
+ if(auth.currentUser&&!matches(auth.currentUser)){
+  revoke();try{await signOut(auth);}catch{throw Error("Native account cleanup failed");}
+ }
+ if(expectedUid&&!bootstrap&&!auth.currentUser)revoke();
+ onAuthStateChanged(auth,user=>{
+  if(user&&!matches(user)){revoke();void signOut(auth).catch(()=>{});}
+  else if(!user&&expectedUid&&!bootstrap)revoke();
+ });
+ return expectedUid;
+}

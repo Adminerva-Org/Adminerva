@@ -12,6 +12,7 @@ const descriptor=Object.freeze({
  capabilities:Object.freeze([]),
  getCompanionStatus:()=>ipcRenderer.invoke("adminerva:companion-status"),
  setNotificationBadge:(uid,count)=>ipcRenderer.invoke("adminerva:notification-badge",uid,count),
+ getSessionAccount:()=>ipcRenderer.invoke("adminerva:session-account"),
  consumeSignInToken:()=>ipcRenderer.invoke("adminerva:consume-signin-token"),
  confirmSignIn:uid=>ipcRenderer.invoke("adminerva:confirm-signin",uid),
  reportSignedOut:()=>ipcRenderer.invoke("adminerva:session-ended")

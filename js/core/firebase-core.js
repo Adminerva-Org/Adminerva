@@ -1,8 +1,9 @@
 /** Shared Firebase application, authentication and Firestore initialization. */
 // js/core/firebase-core.js
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js";
-import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, browserPopupRedirectResolver, onAuthStateChanged, beforeAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { mobilePrivateBridge } from "./mobile-session-admission.mjs";
+import { installDesktopAccountGuard } from "./native-session-admission.mjs";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore.js";
 
 import { firebaseConfig } from "./firebase-config.mjs";
@@ -28,13 +29,8 @@ const db = getFirestore(app);
 // immediately. The IPC is revoke-only; it cannot grant a school role or
 // navigate to a protected route.
 if(desktopSession){
-  let observedUid=null;
-  onAuthStateChanged(auth,user=>{
-    if(user?.uid){observedUid=user.uid;return;}
-    if(!observedUid)return; // A signed-out bootstrap must not cancel pairing.
-    observedUid=null;
-    try{void desktopBridge.reportSignedOut().catch(()=>{});}catch{}
-  });
+  await installDesktopAccountGuard({auth,bridge:desktopBridge,beforeAuthStateChanged,onAuthStateChanged,signOut,
+    bootstrap:location.pathname.endsWith("/desktop-session.html")});
 }
 
 // Private mobile views are created for one exact account and never reuse
