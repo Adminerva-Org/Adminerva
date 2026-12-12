@@ -15,6 +15,7 @@ let picker=null,students=[],current=null,saving=false,searchRun=0,fileRun=0,
 let directoryCursor=null,directoryQuery="",directoryBusy=false;
 let fileView="registrations",historyBusy=false,readinessRun=0,readinessData=null,requestPlacement=null;
 let profileData=null,profileRun=0,profileDirty=false;
+let transferHandoff=null,transferRun=0;
 let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0;
 
@@ -159,6 +160,11 @@ function renderRegistrations(data){
       const link=document.createElement("a");link.className="sr-btn secondary";link.textContent="Transfer out";link.href="school-enrollment.html?schoolId="+encodeURIComponent(picker.scope.current.schoolId)+"&personId="+encodeURIComponent(data.person.personId)+"&registrationId="+encodeURIComponent(record.registrationId)+"&intent=transfer_out";row.append(link);
     }
     if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Request transfer certificate / view status",{tone:"secondary",onClick:()=>void reviewTransferCertificate(record)}));
+    if(picker.scope.current.enrollmentMode==="canonical"&&!picker.scope.current.platformOverride){
+      if(record.status==="ended"&&record.endReasonType==="transfer_out")row.append(button("Receiving-school handoff",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"outgoing")}));
+      if(record.status==="active"&&record.applicationId&&!record.transferHandoffVerified)row.append(button("Verify incoming transfer",{tone:"secondary",onClick:()=>void openTransferHandoff(record,"incoming")}));
+      if(record.transferHandoffVerified)row.append(textNode("span","Institutional transfer handoff recorded","sr-muted"));
+    }
     host.append(row);
   }
 }
@@ -593,7 +599,7 @@ function renderFile(data){
 async function openStudent(personId,{force=false}={}){
   if(saving&&!force)return;
   if(profileDirty&&!force&&!confirm("Discard unsaved profile changes?"))return;
-  clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
+  closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
   if(current?.person.personId!==personId){fileView="registrations";fileHost.hidden=true;}
   historyBusy=false;const run=++fileRun;status.textContent="Loading student record…";
   try{
@@ -702,6 +708,75 @@ get("sr-guardian-lifecycle-form").addEventListener("submit",event=>{
   })();
 });
 
+function closeTransferHandoff(force=false){
+  if(saving&&!force)return;
+  ++transferRun;transferHandoff=null;
+  get("sr-transfer-code-result").value="";
+  get("sr-transfer-form").reset();
+  get("sr-transfer-dialog").close();
+}
+function renderTransferHandoff(){
+  const state=transferHandoff;if(!state)return;
+  const outgoing=state.mode==="outgoing",row=state.summary||{};
+  const form=get("sr-transfer-form"),ready=!outgoing||Boolean(state.summary);
+  get("sr-transfer-destination-fields").hidden=!outgoing;
+  get("sr-transfer-incoming-fields").hidden=outgoing;
+  for(const name of ["destinationSchoolId","consentReference"]){form.elements[name].required=outgoing;form.elements[name].disabled=!outgoing;}
+  form.elements.code.required=!outgoing;form.elements.code.disabled=outgoing;
+  get("sr-transfer-submit").disabled=!ready||row.state==="linked"||state.completed===true;
+  get("sr-transfer-submit").textContent=outgoing?(row.state==="issued"?"Replace reference":"Issue transfer reference"):"Verify and record handoff";
+  get("sr-transfer-revoke").hidden=!outgoing||row.state!=="issued";
+  if(outgoing&&row.destinationSchoolId&&!form.elements.destinationSchoolId.value)form.elements.destinationSchoolId.value=row.destinationSchoolId;
+  get("sr-transfer-state").textContent=outgoing?(ready?"Status: "+row.state+(row.destinationSchoolId?" · receiving school "+row.destinationSchoolId:"")+(row.expiresAtMs?" · expires "+fmt(row.expiresAtMs):""):"Checking institutional handoff…"):"Only use this for an enrolled transferee application. The reference does not activate accounts or transfer school records.";
+}
+async function openTransferHandoff(record,mode){
+  if(saving||!current)return;
+  const personId=current.person.personId,run=++transferRun,schoolId=picker.scope.current.schoolId;
+  transferHandoff={mode,personId,schoolId,record,summary:null,completed:false};
+  const form=get("sr-transfer-form");form.reset();
+  get("sr-transfer-code-result").value="";get("sr-transfer-result").hidden=true;get("sr-transfer-status").textContent="";
+  get("sr-transfer-title").textContent=mode==="outgoing"?"Receiving-school handoff":"Verify incoming transfer";
+  get("sr-transfer-target").textContent=current.person.displayName+" · "+recordLabel(record);
+  renderTransferHandoff();get("sr-transfer-dialog").showModal();
+  if(mode!=="outgoing")return;
+  try{
+    const result=await perform("get_transfer_handoff",{personId,registrationId:record.registrationId});
+    if(run!==transferRun||!transferHandoff||result.schoolId!==schoolId||result.personId!==personId||result.registrationId!==record.registrationId)return;
+    transferHandoff.summary=result;renderTransferHandoff();
+  }catch(error){if(run===transferRun)get("sr-transfer-status").textContent=error?.message||"Handoff status unavailable.";}
+}
+get("sr-transfer-close").addEventListener("click",()=>closeTransferHandoff());
+get("sr-transfer-dialog").addEventListener("cancel",event=>{event.preventDefault();closeTransferHandoff();});
+async function saveTransferHandoff(revoke=false){
+  const state=transferHandoff,form=get("sr-transfer-form");
+  if(!state||saving||state.completed||current?.person.personId!==state.personId||picker.scope.current?.schoolId!==state.schoolId)return;
+  const outgoing=state.mode==="outgoing",values=new FormData(form),run=transferRun,
+    reason=String(values.get("reason")||"").trim();
+  if(reason.length<12){get("sr-transfer-status").textContent="Record the institutional reason (at least 12 characters).";return;}
+  if(!revoke&&!form.reportValidity())return;
+  if(outgoing&&!state.summary)return;
+  const action=revoke?"revoke_transfer_handoff":outgoing?"issue_transfer_handoff":"link_transfer_handoff";
+  const payload={personId:state.personId,registrationId:state.record.registrationId,reason,
+    ...(outgoing?{expectedRevision:state.summary.revision,...(!revoke?{destinationSchoolId:String(values.get("destinationSchoolId")||"").trim().toLowerCase(),consentReference:String(values.get("consentReference")||"").trim()}: {})}:{expectedRegistrationRevision:Number(state.record.revision)||1,code:String(values.get("code")||"").trim()})};
+  setSaving(true,"Saving institutional transfer handoff…");
+  get("sr-transfer-code-result").value="";get("sr-transfer-result").hidden=true;
+  try{
+    const result=await perform(action,payload);
+    if(run!==transferRun||!transferHandoff||result.schoolId!==state.schoolId||result.personId!==state.personId||result.registrationId!==state.record.registrationId)return;
+    if(outgoing){
+      state.summary=result;form.elements.consentReference.value="";form.elements.reason.value="";
+      if(result.code){get("sr-transfer-code-result").value=result.code;get("sr-transfer-result").hidden=false;}
+      get("sr-transfer-status").textContent=revoke?"Reference revoked.":"Reference issued. Share it only through the school's authorized secure channel. It cannot be retrieved later.";
+    }else{
+      form.elements.code.value="";state.completed=true;get("sr-transfer-status").textContent="Institutional handoff recorded. School registration and account access remain unchanged.";
+    }
+  }catch(error){
+    get("sr-transfer-status").textContent=(error?.message||"Handoff could not be confirmed.")+" Reopen the record before retrying.";
+    if(outgoing)state.summary=null;else state.completed=true;
+  }finally{setSaving(false);if(run===transferRun&&transferHandoff)renderTransferHandoff();}
+}
+get("sr-transfer-form").addEventListener("submit",event=>{event.preventDefault();void saveTransferHandoff();});
+get("sr-transfer-revoke").addEventListener("click",()=>{if(confirm("Revoke this unused institutional reference?"))void saveTransferHandoff(true);});
 function closeRequest(){if(saving)return;requestPlacement=null;get("sr-request-dialog").close();}
 function openExistingTransfer(request){
   showFileView("documents");
@@ -847,7 +922,7 @@ picker=createTenantSchoolPicker({
     if(profileDirty&&!confirm("Discard unsaved profile changes?"))throw new Error("Finish the profile edit before switching schools.");
     if(externalDirty&&!confirm("Discard unsaved source record changes?"))throw new Error("Finish the source record edit before switching schools.");
     clearExternal();
-    clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
+    closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
     ++queueRun;queueRows=[];queueCursor=null;queueBusy=false;queueSkipped=0;recordsMode="students";get("sr-requests-workspace").hidden=true;get("sr-workspace-nav").hidden=true;get("sr-queue-list").replaceChildren();get("sr-queue-search").value="";get("sr-queue-filter").value="open";get("sr-queue-status").textContent="";

@@ -273,6 +273,24 @@
       <button class="sr-btn" type="submit">Verify record</button><div id="sr-certificate-verify-result" class="sr-list" role="status"></div>
     </form>
   </dialog>
+  <dialog id="sr-transfer-dialog" class="sr-dialog" aria-labelledby="sr-transfer-title">
+    <form id="sr-transfer-form" class="sr-card grid gap-3">
+      <div class="flex justify-between items-start gap-3"><div><h2 id="sr-transfer-title" class="text-xl font-extrabold">Institutional transfer handoff</h2><p id="sr-transfer-target" class="sr-muted"></p></div><button id="sr-transfer-close" class="sr-btn secondary" type="button">Close</button></div>
+      <p id="sr-transfer-state" class="sr-muted" role="status"></p>
+      <div id="sr-transfer-destination-fields" class="grid gap-3">
+        <p class="sr-muted">For active canonical schools only. Verify the receiving school's exact registry ID and documented student or guardian authorization. The reference expires in seven days and does not release records or grant account access.</p>
+        <label class="text-sm font-bold">Receiving school ID<input name="destinationSchoolId" class="sr-input mt-1" maxlength="64" autocomplete="off" pattern="[a-z][a-z0-9-]{1,63}"></label>
+        <label class="text-sm font-bold">Documented authorization reference<input name="consentReference" class="sr-input mt-1" maxlength="160" autocomplete="off"></label>
+      </div>
+      <div id="sr-transfer-incoming-fields" hidden>
+        <label class="text-sm font-bold">Institutional handoff reference<textarea name="code" class="sr-input mt-1" maxlength="105" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+      </div>
+      <label class="text-sm font-bold">Institutional reason<textarea name="reason" class="sr-input mt-1" rows="2" minlength="12" maxlength="300" required></textarea></label>
+      <div class="flex flex-wrap gap-2"><button id="sr-transfer-submit" class="sr-btn" type="submit">Confirm</button><button id="sr-transfer-revoke" class="sr-btn secondary" type="button" hidden>Revoke reference</button></div>
+      <div id="sr-transfer-result" hidden><label class="text-sm font-bold">Single-use reference (shown once)<textarea id="sr-transfer-code-result" class="sr-input mt-1" readonly rows="3" spellcheck="false"></textarea></label></div>
+      <p id="sr-transfer-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
   <dialog id="sr-request-dialog" class="sr-dialog" aria-labelledby="sr-request-title">
     <form id="sr-request-form" class="sr-card">
       <div class="flex justify-between items-start gap-3"><div><h2 id="sr-request-title" class="text-xl font-extrabold">New document request</h2><p id="sr-request-placement" class="sr-muted" hidden></p><p class="sr-muted mt-1">Institutional certificates or external record requests.</p></div><button id="sr-request-close" type="button" class="sr-btn secondary">Close</button></div>
@@ -299,7 +317,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261212-transfer-document1"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261212-transfer-handoff1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
 </body>
 </html>
