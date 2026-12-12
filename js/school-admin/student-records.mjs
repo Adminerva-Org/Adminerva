@@ -65,7 +65,7 @@ function setUrlPerson(personId){
   syncRecordsURL(params=>{if(personId){params.set("personId",personId);params.set("fileView",fileView);}else{params.delete("personId");params.delete("fileView");}});
 }
 function publishStudentContext(person=null){
-  document.dispatchEvent(new CustomEvent("adminerva:record-context-changed",{detail:person&&picker?.scope.current?.schoolId?{schoolId:picker.scope.current.schoolId,personId:person.personId,label:person.displayName}:null}));
+  document.dispatchEvent(new CustomEvent("adminerva:record-context-changed",{detail:person&&picker?.scope.current?.schoolId?{uid:auth.currentUser?.uid||"",schoolId:picker.scope.current.schoolId,personId:person.personId,label:person.displayName}:null}));
 }
 function syncRecordsMode(){
   if(!picker?.scope.current?.schoolId)return;
@@ -611,10 +611,10 @@ async function openStudent(personId,{force=false,initialView=""}={}){
     const data=await perform("student_file",{personId});
     if(run!==fileRun)return;
     if(data.person?.personId!==personId)throw new Error("Student record identity could not be verified.");
-    renderFile(data);setUrlPerson(personId);if(recordsMode==="students")publishStudentContext(data.person);
+    renderFile(data);if(recordsMode==="students"){setUrlPerson(personId);publishStudentContext(data.person);}
     status.textContent=data.person.displayName+" · Record loaded.";
   }catch(error){
-    if(run===fileRun){fileHost.hidden=true;get("sr-empty-file").hidden=false;current=null;setUrlPerson("");publishStudentContext();status.textContent=error?.message||"Student record could not be loaded.";}
+    if(run===fileRun){fileHost.hidden=true;get("sr-empty-file").hidden=false;current=null;if(recordsMode==="students")setUrlPerson("");publishStudentContext();status.textContent=error?.message||"Student record could not be loaded.";}
   }
 }
 
