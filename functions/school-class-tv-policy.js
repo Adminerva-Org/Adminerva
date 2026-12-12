@@ -35,6 +35,7 @@ function sameScope(record, scope) {
 
 const CANONICAL_SCOPE_MODE = "canonical-advisories";
 // Shared fail-closed runtime gate. New code issuance is independent of existing leases.
+function queueRuntimeEnabled(env=process.env){return departmentRuntimeEnabled(env)&&env.ADMINERVA_TV_QUEUE_ENABLED==="true";}
 function departmentRuntimeEnabled(env = process.env) {
   return env.ADMINERVA_CLASS_TV_ENABLED === "true" && env.ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED === "true";
 }
@@ -93,4 +94,4 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   return {label, validUntil, schedule: slots, items};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled};
+module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope, lobbyRuntimeEnabled, departmentRuntimeEnabled, queueRuntimeEnabled};
