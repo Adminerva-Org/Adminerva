@@ -4,7 +4,9 @@ const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
 const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
-const {displayProjection, requestedTvScope, sameScope, CLASSROOM_CHANNEL} = require("./school-class-tv-policy.js");
+const {lobbyTarget}=require("./school-display-channel-types.js");
+const {lobbyFeed}=require("./school-class-tv-lobby.js");
+const {displayProjection, requestedTvScope, sameScope, CLASSROOM_CHANNEL, CANONICAL_SCOPE_MODE} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -142,9 +144,11 @@ function publishedPrayers(row,schoolId,day) {
 
 function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, now = Date.now
 }) {
   return async input => {
+    if(lobbyTarget(input))return lobbyEnabled()===true&&configuredPilot()===CANONICAL_SCOPE_MODE?
+      db.runTransaction(tx=>lobbyFeed({db,tx,input,secret:pairingSecret(),now:now()})):null;
     const scope = requestedTvScope(input, configuredPilot());
     const allowedPilot = scope ? [scope] : [];
     if (!scope) return null;
