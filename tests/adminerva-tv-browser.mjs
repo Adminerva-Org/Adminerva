@@ -80,7 +80,7 @@ try {
     if (failNextFeed) return json({},503);
     const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
-    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil}]});
+    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",serviceInfo:{hours:"Weekdays, 8 AM–4 PM",instructions:"Ask at the reception desk.",status:"open",statusUntil:validUntil},items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil,event:{startsAt:serverNow+3600000,endsAt:serverNow+7200000}}]});
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
@@ -209,6 +209,9 @@ try {
     await page.getByText("Fixture institution",{exact:true}).waitFor();
     await page.getByText("Visitor notice",{exact:true}).waitFor();
     await page.getByText("Welcome to our school.",{exact:true}).waitFor();
+    await page.locator("#lobby-service-status").getByText("Reported open",{exact:true}).waitFor();
+    assert.match(await page.locator("#lobby-items").textContent(),/Event ·/);
+    assert.equal(await page.locator("#lobby-service-hours").textContent(),"Hours: Weekdays, 8 AM–4 PM");
     await page.locator("#lobby-school-short-name").waitFor({state:"visible"});
     await page.waitForFunction(()=>document.querySelector("#lobby-school-logo").naturalWidth===32);
     assert.equal(await page.locator("#lobby-school-short-name").textContent(),"FI");
@@ -225,6 +228,8 @@ try {
     assert.equal(await page.locator("#lobby-school-short-name").textContent(),"");
     assert.equal(await page.locator("#lobby-items").textContent(),"");
     assert.equal(await page.locator("#lobby-school-logo").getAttribute("src"),null);
+    assert.equal(await page.locator("#lobby-service-status").textContent(),"");
+    assert.equal(await page.locator("#lobby-service").isHidden(),true);
     await context.setOffline(false);
     await page.getByText("Fixture institution",{exact:true}).waitFor();
     await page.getByRole("button",{name:"Switch channel"}).click();
