@@ -57,10 +57,12 @@
     </nav>
     <div class="space-y-3">
       <section id="en-overview" class="en-card" hidden>
+        <div id="en-action-queues" data-home-action-source class="space-y-3">
         <div class="flex justify-between items-start gap-2 flex-wrap"><h2 class="text-lg font-extrabold">Registrar overview</h2><button id="en-overview-refresh" type="button" class="en-btn secondary">Refresh</button></div>
         <p id="en-overview-status" class="en-muted mt-2" aria-live="polite"></p>
         <div id="en-overview-tasks" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-3"></div>
         <div class="flex gap-2 flex-wrap mt-4"><button id="en-overview-new" type="button" class="en-btn">New application</button><a id="en-overview-students" class="en-btn secondary" href="school-student-records.html">Student files</a></div>
+        </div>
       </section>
       <section id="en-register" class="en-card" hidden>
         <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -524,7 +526,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/enrollment.mjs?v=20261212-registrar-direct1"></script>
+<script type="module" src="js/school-admin/enrollment.mjs?v=20261212-action-queues"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
 <section id="en-register-print-report" aria-hidden="true"></section>
 </body>
