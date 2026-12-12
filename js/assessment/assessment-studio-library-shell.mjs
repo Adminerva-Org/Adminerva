@@ -227,6 +227,7 @@ if(host){
                 <select name="defaultSubmissionSource" class="tl-input">
                   <option value="text">Written response</option>
                   <option value="multiple_choice">Multiple choice</option>
+                  <option value="identification" disabled>Identification · private draft</option>
                   <option value="link">Submission link</option>
                   <option value="studio">Adminerva Studio</option>
                   <option value="github">GitHub / Repository</option>
@@ -271,6 +272,15 @@ if(host){
             <div id="tl-choice-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-choice-add">Add question</button>
             <p id="tl-choice-total" class="sr-only" aria-live="polite"></p>
+          </section>
+          <section class="tl-section" id="tl-identification-editor" hidden>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="font-extrabold text-slate-900">2. Identification questions</h3>
+              <p id="tl-identification-total" class="text-sm font-bold" aria-live="polite"></p>
+            </div>
+            <p class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Student deployment and alternate-answer approval will be enabled after the coordinated assessment release.</p>
+            <div id="tl-identification-questions" class="space-y-3"></div>
+            <button type="button" class="tl-action alt mt-3" id="tl-identification-add">Add question</button>
           </section>
           <section class="tl-section" id="tl-rubric-section">
             <h3 class="font-extrabold text-slate-900">2. Rubric</h3>
@@ -468,5 +478,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-learning-support");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-identification-drafts");
 }
