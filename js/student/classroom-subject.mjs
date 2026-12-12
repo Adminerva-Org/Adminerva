@@ -18,22 +18,24 @@ const requestedSubjectId=params.get("subjectId")||"";
 const requestedSubjectName=params.get("subject")||"";
 const forceLegacy=params.get("legacy")==="1";
 let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,streamData=null,streamLimit=20;
-let discussion=null,discussionBusy=false;
+let discussion=null,discussionBusy=false,draftContext="";
 const commentDrafts=new Map(),openDiscussions=new Set();
-function discussionAllowed(kind){
-  return Boolean(!legacyMode&&!busy&&!discussionBusy&&current?.offeringId&&discussion?.offeringId===current.offeringId&&
+function discussionPermitted(kind){
+  return Boolean(!legacyMode&&current?.offeringId&&discussion?.offeringId===current.offeringId&&
     discussion.schoolId===picker?.scope.current?.schoolId&&discussion.uid===auth.currentUser?.uid&&
     discussion[kind]===true);
 }
+function discussionAllowed(kind){return !busy&&!discussionBusy&&discussionPermitted(kind);}
 function discussionControls(){
   const allowed=discussionAllowed("canPost");
-  el("subjectPostForm").hidden=!allowed;
+  el("subjectPostForm").hidden=!discussionPermitted("canPost");
   el("subjectPostBody").disabled=!allowed;
   el("subjectPostForm").querySelector('button[type="submit"]').disabled=!allowed;
   el("subjectOfferingSelect").disabled=discussionBusy;
+  for(const control of document.querySelectorAll("[data-discussion-control]"))control.disabled=!discussionAllowed("canComment");
 }
 function clearDiscussion(){
-  discussion=null;commentDrafts.clear();openDiscussions.clear();
+  discussion=null;draftContext="";commentDrafts.clear();openDiscussions.clear();
   el("subjectPostBody").value="";el("subjectDiscussionStatus").textContent="";
   discussionControls();
 }
@@ -227,11 +229,11 @@ function postCard(post,pinned=false){
         const form=make("form","grid gap-1 mt-2");
         const label=make("label","text-xs font-bold text-slate-700","Add a comment");
         const input=make("textarea","block w-full rounded-lg border border-slate-300 p-2 text-sm");
-        input.rows=2;input.maxLength=2000;input.required=true;input.value=commentDrafts.get(post.postId)||"";
+        input.dataset.discussionControl="";input.disabled=!discussionAllowed("canComment");input.rows=2;input.maxLength=2000;input.required=true;input.value=commentDrafts.get(post.postId)||"";
         input.addEventListener("input",()=>commentDrafts.set(post.postId,input.value));
         label.append(input);
         const submit=make("button","justify-self-end rounded-lg bg-cyan-800 text-white px-3 py-2 text-sm font-bold min-h-[44px]","Post comment");
-        submit.type="submit";form.append(label,submit);
+        submit.type="submit";submit.dataset.discussionControl="";submit.disabled=!discussionAllowed("canComment");form.append(label,submit);
         form.addEventListener("submit",event=>{event.preventDefault();if(!discussionAllowed("canComment"))return;void publishDiscussion("create_comment",input.value,post.postId);});
         rows.append(form);
       }
@@ -325,6 +327,7 @@ async function loadStatuses(tasks,grades=new Map()){
 }
 async function refreshLegacy(){
   if(busy)return;
+  clearDiscussion();
   const turn=++epoch;busy=true;legacyMode=true;el("subjectRefresh").disabled=true;setStatus("Loading your existing Computer Programming classroom…");
   try{
     const result=await loadLegacyProgrammingClassroom();if(turn!==epoch)return;
@@ -351,6 +354,8 @@ async function refresh(){
   try{
     profile=await scoped(profileApi,"my_profile");if(turn!==epoch)return;
     current=resolveClass(profile.classes||[]);
+    const nextDraftContext=JSON.stringify([auth.currentUser?.uid,picker.scope.current?.schoolId,current?.offeringId]);
+    if(nextDraftContext!==draftContext){clearDiscussion();draftContext=nextDraftContext;}
     if(!current){renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());setStatus("The requested class is not available in this school. Return to All subjects to choose an active class.",true);return;}
     const url=new URL(location.href);
     for(const [key,value] of new URLSearchParams(subjectQuery()))url.searchParams.set(key,value);
