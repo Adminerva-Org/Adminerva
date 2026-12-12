@@ -363,7 +363,10 @@ test("direct Cloud Run serves the exact dedicated shell without a load balancer 
 test("one classroom code preserves leading zeros and accepts formatted digits",()=>{
   assert.deepEqual(accessCodeInput("0012-3456-7890"),{code:"001234567890"});
   assert.deepEqual(accessCodeInput("001234567890"),{code:"001234567890"});
-  for(const value of ["1234567890","0012-3456-789","0012/3456/7890",123456789012])assert.equal(accessCodeInput(value),null);
+  assert.deepEqual(accessCodeInput("k7m4-x9p2"),{code:"K7M4X9P2"});
+  assert.deepEqual(accessCodeInput("K7M4 X9P2"),{code:"K7M4X9P2"});
+  assert.deepEqual(accessCodeInput("00000001"),{code:"00000001"});
+  for(const value of ["I7M4-X9P2","O7M4-X9P2","L7M4-X9P2","U7M4-X9P2","1234567890","0012-3456-789","0012/3456/7890",123456789012])assert.equal(accessCodeInput(value),null);
 });
 
 test("gateway uses only the private upstream resolved scope for code-only pairing",async()=>{
@@ -398,7 +401,7 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
    assert.equal(denied.status,503);
    assert.equal(denied.headers["set-cookie"],undefined);
    channel={channelType:"classroom",displayMode:"operational_tv"};
-   const paired=await send("/api/class-tv/pair",{code:"001234567890"});
+   const paired=await send("/api/class-tv/pair",{code:"K7M4X9P2"});
    assert.equal(paired.status,200);
    assert.deepEqual(JSON.parse(paired.data),{paired:true});
    const cookie=paired.headers["set-cookie"][0].split(";")[0];
@@ -408,6 +411,7 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
    assert.equal(issueDeviceCookie({...scope,...deviceFixture,channelType:"finance",displayMode:"kiosk"},config,start),null);
    assert.equal((await send("/api/class-tv/feed",{},cookie)).status,200);
    assert.deepEqual(forwarded[0],{code:"001234567890"});
+   assert.ok(forwarded.some(row=>row.code==="K7M4X9P2"));
    channel={channelType:"clinic",displayMode:"information_tv"};
    const wrongFeed=await send("/api/class-tv/feed",{},cookie);
    assert.equal(wrongFeed.status,503);
