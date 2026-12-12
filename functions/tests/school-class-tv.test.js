@@ -1144,7 +1144,7 @@ test("lobby lifecycle issues and retires globally reserved codes without authori
 test("typed lobby devices reuse the global pairing budget and bounded persistent leases without classroom data",async()=>{
  const current=setup({pilot:"canonical-advisories",lobbyEnabled:true,lobbyDeviceEnabled:true,
    overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"},
-     [prefix+"configuration/profile"]:{schoolId:scope.schoolId,officialName:"Fixture institution",timezone:"Asia/Manila",privateContact:"never-project"}}});
+     [prefix+"configuration/profile"]:{schoolId:scope.schoolId,officialName:"Fixture institution",shortName:"FI",timezone:"Asia/Manila",privateContact:"never-project"}}});
  const create=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Main entrance"});
  const id=create.channel.channelId;
  const activated=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
@@ -1153,7 +1153,7 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  assert.equal(device.sectionId,undefined);assert.equal(device.yearId,undefined);
  const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
  const before=current.readPaths.length,feed=await current.lobbyFeed(input);
- assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"unavailable");assert.deepEqual(feed.items,[]);
+ assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.schoolShortName,"FI");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"unavailable");assert.deepEqual(feed.items,[]);
  assert.ok(!JSON.stringify(feed).includes("never-project"));assert.ok(!JSON.stringify(feed).includes(device.token));
  assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"));
  current.rows[prefix+"configuration/profile"].schoolId="foreign";
@@ -1170,6 +1170,16 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  const renewed=await current.lobbyFeed(input);
  assert.ok(renewed.leaseExpiresAtMs>device.expiresAtMs);
  assert.deepEqual(await current.lobbyRelease(input),{released:true});assert.equal(await current.lobbyFeed(input),null);
+ const listed=await current.channel("admin",{action:"display_channel_devices",channelId:id,expectedRevision:2});
+ assert.equal(listed.devices.length,2);assert.equal(listed.maxDevices,3);
+ assert.ok(listed.devices.every(row=>Object.keys(row).sort().join(",")==="deviceId,expiresAtMs,pairedAtMs"));
+ const revoke={action:"revoke_display_channel_device",channelId:id,expectedRevision:2,deviceId:third.deviceId};
+ await assert.rejects(current.channel("teacher",revoke),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...revoke,schoolId:"foreign"}),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...revoke,expectedRevision:1}),{code:"failed-precondition"});
+ const revoked=await current.channel("admin",revoke);assert.equal(revoked.devices.length,1);
+ assert.equal(await current.lobbyFeed({...input,deviceId:third.deviceId,token:third.token}),null);
+ assert.ok(await current.lobbyFeed({...input,deviceId:other.deviceId,token:other.token}));
  const rotated=await current.channel("admin",{action:"rotate_display_channel_code",channelId:id,expectedRevision:2});
  assert.deepEqual(await current.pairCode(activated.code),{paired:false});
  const oldInput={...input,deviceId:other.deviceId,token:other.token};
