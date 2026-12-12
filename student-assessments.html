@@ -12,9 +12,9 @@
     <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="css/adminerva-ui.css?v=f8de681b727a" />
-    <link rel="stylesheet" href="css/student-assessment-ux.css?v=4.0.0" />
+    <link rel="stylesheet" href="css/student-assessment-ux.css?v=20261212-assignment-views" />
 <style>#legacySubmitPanel[hidden] {display:none !important;}</style>
-<link rel="stylesheet" href="css/student-workspace-experience.css?v=f8de681b727a">
+<link rel="stylesheet" href="css/student-workspace-experience.css?v=20261212-student-compact">
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 </head>
   <body
@@ -51,10 +51,23 @@
       </header>
       <section id="v4AssignmentsPanel" class="hidden rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 sm:p-5">
     <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-      <div><h2 class="text-lg font-extrabold">Current school tasks</h2><p class="text-sm text-slate-600 mt-1">Published grades and revision requests appear with the exact task they belong to.</p></div>
+      <div><h2 class="text-lg font-extrabold">School assignments</h2><p class="text-sm text-slate-600 mt-1">Active shows work needing your attention. Finished assignments remain available in the other views.</p></div>
       <div id="v4AssignmentsSchoolSwitcher" hidden class="min-w-[220px]"></div>
     </div>
     <p id="v4AssignmentsStatus" class="text-sm text-slate-600 mt-3" role="status" aria-live="polite">Checking verified school assignments…</p>
+    <div id="v4AssignmentFilters" hidden aria-label="Filter school assignments">
+      <label>Search tasks<input id="v4AssignmentSearch" type="search" placeholder="Title or subject" autocomplete="off"></label>
+      <div id="v4AssignmentViews" role="group" aria-label="Assignment views" class="flex flex-wrap gap-1.5 w-full">
+        <button type="button" data-task-view="action" data-label="Active" aria-pressed="true">Active</button>
+        <button type="button" data-task-view="waiting" data-label="Upcoming" aria-pressed="false">Upcoming</button>
+        <button type="button" data-task-view="completed" data-label="Completed" aria-pressed="false">Completed</button>
+        <button type="button" data-task-view="overdue" data-label="Past due" aria-pressed="false">Past due</button>
+        <button type="button" data-task-view="history" data-label="History" aria-pressed="false">History</button>
+        <button type="button" data-task-view="all" data-label="All" aria-pressed="false">All</button>
+      </div>
+      <p id="v4AssignmentFilterCount" role="status" aria-live="polite"></p>
+    </div>
+    <p id="v4AssignmentNoMatches" hidden class="text-sm text-slate-600 mt-2">No tasks match these filters. Try another search or choose All tasks.</p>
     <div id="v4AssignmentsList" class="grid gap-3 mt-4"></div>
   </section>
       <section id="legacyAssignmentsSection" class="mt-6">
@@ -377,7 +390,7 @@
     <script defer src="js/core/release-footer.js?v=f8de681b727a"></script>
 <script src="js/core/adminerva-loader.js?v=f8de681b727a"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=f8de681b727a"></script>
-    <script type="module" src="js/student/v4-assessments.mjs?v=20261212-question-content"></script>
+    <script type="module" src="js/student/v4-assessments.mjs?v=20261212-assignment-views"></script>
     <script type="module" src="js/student/assessments.js?v=f8de681b727a"></script>
     <script type="module" src="js/student/submission-receipts.mjs?v=f8de681b727a"></script>
     <script type="module" src="js/student/assessment-evidence.mjs?v=f8de681b727a"></script>
