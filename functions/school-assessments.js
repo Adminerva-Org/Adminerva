@@ -14,6 +14,7 @@ const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const {SOURCE:CHOICE_SOURCE,freezeQuestions,normalizeChoiceSettings,choicePresentation}=require("./multiple-choice-assessment.js");
+const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
  if(typeof value!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value)||
@@ -162,6 +163,7 @@ function createSchoolAssessmentService({db}){
      instructions:original.instructions||"",
      subject:original.subject||offering.data().subjectId||"General",
      assessmentType:original.assessmentType||"Assessment",
+     submissionPolicy:deriveSubmissionPolicy(original.assessmentType),
      defaultSubmissionSource:original.defaultSubmissionSource||source,
      studioProjectProfile:String(original.studioProjectProfile||"auto"),
      rubric:choice?choice.rubric:Array.isArray(original.rubric)?original.rubric:[],
@@ -751,7 +753,7 @@ function createSchoolAssessmentService({db}){
     return {
      taskId:doc.id,title:data.title,description:data.description||"",
      instructions:data.instructions||"",subject:data.subject||data.subjectId||"General",
-     assessmentType:data.assessmentType||"Assessment",rubricMax:data.rubricMax||0,
+     assessmentType:data.assessmentType||"Assessment",submissionPolicy:data.submissionPolicy||null,rubricMax:data.rubricMax||0,
      offeringId:data.offeringId,yearId:data.yearId,termId:data.termId,
      subjectId:data.subjectId,sectionId:data.sectionId,
      ownerUid:data.ownerUid,reviewerUid,
@@ -797,7 +799,7 @@ function createSchoolAssessmentService({db}){
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
       instructions:doc.data().instructions||"",subject:doc.data().subject||doc.data().subjectId||"General",
-      assessmentType:doc.data().assessmentType||"Assessment",
+      assessmentType:doc.data().assessmentType||"Assessment",submissionPolicy:doc.data().submissionPolicy||null,
       rubric:doc.data().rubric||[],
       ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceSettings:normalizeChoiceSettings(doc.data().choiceSettings),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
@@ -899,7 +901,7 @@ function createSchoolAssessmentService({db}){
        choicePresentation(task.multipleChoiceQuestions||[],choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions}):null;
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
-      assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],
+      assessmentType:task.assessmentType||"Assessment",submissionPolicy:task.submissionPolicy||null,rubric:waiting?[]:task.rubric||[],
       rubricMax:waiting?0:task.rubricMax,offeringId:task.offeringId,
       ...(task.submissionSource===CHOICE_SOURCE?{
         choiceQuestionCount:(task.multipleChoiceQuestions||[]).length,
