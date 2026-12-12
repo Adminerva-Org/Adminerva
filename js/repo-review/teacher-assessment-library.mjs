@@ -124,12 +124,11 @@ function updateChoiceTotal(){
  const rows=[...host.children];
  const total=rows.reduce((sum,row)=>sum+Number(row.querySelector("[data-choice-points]").value||0),0);
  el("tl-choice-total").textContent=rows.length+" question(s) · "+total+" points";
- el("tl-choice-add").disabled=rows.length>=20;
+ el("tl-choice-add").disabled=false;
  rows.forEach((row,index)=>{row.querySelector("[data-choice-heading]").textContent="Question "+(index+1);});
 }
-function appendChoiceQuestion(question={}){
+function appendChoiceQuestion(question={},deferTotal=false){
  const host=el("tl-choice-questions");
- if(host.children.length>=20)return;
  const row=choiceControl("fieldset",{className:"rounded-lg border border-slate-300 p-3 space-y-2"});
  row.dataset.questionId=question.id||choiceId();
  const title=choiceControl("legend",{className:"font-bold text-sm"});
@@ -160,17 +159,17 @@ function appendChoiceQuestion(question={}){
  row.append(title,prompt,choiceControl("span",{textContent:"Points",className:"text-xs font-bold"}),points,options,add,remove);
  host.append(row);
  for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
- updateChoiceTotal();
+ if(!deferTotal)updateChoiceTotal();
 }
 function loadChoiceQuestions(questions=[]){
  const host=el("tl-choice-questions");
  if(!host)return;
- host.replaceChildren();questions.forEach(appendChoiceQuestion);updateChoiceTotal();
+ host.replaceChildren();questions.forEach(question=>appendChoiceQuestion(question,true));updateChoiceTotal();
 }
 function readChoiceQuestions(){
  const rows=[...el("tl-choice-questions").children];
  if(!rows.length)throw Error("Add at least one multiple-choice question.");
- return rows.map((row,index)=>{
+ const questions=rows.map((row,index)=>{
   const options=[...row.querySelectorAll("[data-option-id]")].map(line=>({
    id:line.dataset.optionId,text:line.querySelector('input[type="text"]').value.trim()
   }));
@@ -181,6 +180,10 @@ function readChoiceQuestions(){
    throw Error("Complete the prompt, options, correct answer and whole points for question "+(index+1)+".");
   return {id:row.dataset.questionId,prompt,points,options,correctOptionId:correct.closest("[data-option-id]").dataset.optionId};
  });
+ const rubric=questions.map((q,index)=>({name:"Question "+(index+1),points:q.points}));
+ if(questions.reduce((sum,q)=>sum+q.points,0)>2000)throw Error("Total assessment points must not exceed 2,000. Adjust question weights.");
+ if(new TextEncoder().encode(JSON.stringify({questions,rubric})).length>96*1024)throw Error("Assessment content is too large. Shorten prompts/options or divide it into separate assessments.");
+ return questions;
 }
 function toggleChoiceEditor(){
  const choice=form.elements.defaultSubmissionSource.value==="multiple_choice";

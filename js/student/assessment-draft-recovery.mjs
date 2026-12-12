@@ -16,7 +16,7 @@ export function draftPayload(source,payload={}){
   };
   if(source==="multiple_choice"){
     const answers=payload.answers??[];
-    if(!Array.isArray(answers)||answers.length>20||
+    if(!Array.isArray(answers)||
        answers.some(row=>!row||typeof row.questionId!=="string"||typeof row.optionId!=="string"||
        !/^[A-Za-z0-9_-]{1,64}$/.test(row.questionId)||!/^[A-Za-z0-9_-]{1,64}$/.test(row.optionId))||
        new Set(answers.map(row=>row.questionId)).size!==answers.length)
