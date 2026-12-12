@@ -318,6 +318,17 @@
       <label class="text-sm font-bold">Office reference only<input name="reference" class="sr-input mt-1" maxlength="120" autocomplete="off" placeholder="OFFICE-REFERENCE"><span class="sr-muted">No balances, health information, names, credentials or other private details.</span></label>
       <label class="text-sm font-bold flex items-start gap-2"><input name="confirmOfficeEvidence" type="checkbox"> I reviewed the office's documented confirmation for this registration.</label>
       <button id="sr-clearance-save" type="submit" class="sr-btn" disabled>Record office evidence</button>
+      <details id="sr-clearance-policy" hidden class="sr-card grid gap-2"><summary class="font-bold">School-wide clearance requirements</summary>
+        <p class="sr-muted">Only the School Administrator can change these requirements. Select none to disable final review. Changes apply across the school.</p>
+        <div class="grid sm:grid-cols-2 gap-2 mt-2">
+          <label><input type="checkbox" name="requiredOffice" value="registrar"> Registrar</label>
+          <label><input type="checkbox" name="requiredOffice" value="finance"> Finance</label>
+          <label><input type="checkbox" name="requiredOffice" value="library"> Library</label>
+          <label><input type="checkbox" name="requiredOffice" value="property"> Property / equipment</label>
+        </div>
+        <button id="sr-clearance-policy-save" type="button" class="sr-btn secondary mt-2" disabled>Save school requirements</button>
+      </details>
+      <div class="sr-card grid gap-2"><h3 class="font-bold">Final documentary review</h3><p id="sr-clearance-review-summary" class="sr-muted" role="status"></p><button id="sr-clearance-review-save" type="button" class="sr-btn secondary" disabled>Confirm reviewed requirements</button></div>
       <p id="sr-clearance-status" class="sr-muted" role="status" aria-live="polite"></p>
     </form>
   </dialog>
@@ -378,7 +389,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261212-clearance2"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261212-clearance3"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=5e269280ddbf"></script>
 </body>
 </html>

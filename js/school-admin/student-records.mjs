@@ -730,7 +730,7 @@ function renderRegistrationClearance(){
  const data=state?.data;
  for(const item of data?.items||[]){
   const row=document.createElement("div");row.className="sr-row";
-  row.append(textNode("strong",clearanceLabels[item.office]),textNode("span",clearanceStates[item.state]+(item.stale?" · previous evidence outdated":""),"sr-muted"));
+  row.append(textNode("strong",clearanceLabels[item.office]+(data.policy?.requiredOffices.includes(item.office)?" · Required":"")),textNode("span",clearanceStates[item.state]+(item.stale?" · previous evidence outdated":""),"sr-muted"));
   if(item.reference)row.append(textNode("span","Reference: "+item.reference,"sr-muted"));host.append(row);
  }
  const selected=data?.items.find(item=>item.office===form.elements.office.value);
@@ -741,7 +741,41 @@ function renderRegistrationClearance(){
  form.elements.confirmOfficeEvidence.disabled=saving||!selected||form.elements.state.value==="pending";
  form.elements.confirmOfficeEvidence.required=form.elements.state.value!=="pending";
  get("sr-clearance-save").disabled=saving||!selected;
+ const policy=data?.policy,review=data?.review,admin=picker.scope.current?.roles.includes("school_admin")&&!picker.scope.current?.platformOverride;
+ get("sr-clearance-policy").hidden=!admin||!policy;
+ for(const box of get("sr-clearance-policy").querySelectorAll('input[name="requiredOffice"]'))box.disabled=saving||!policy;
+ get("sr-clearance-policy-save").disabled=saving||!policy||!admin;
+ get("sr-clearance-review-save").disabled=saving||!review?.ready||review.state==="confirmed";
+ get("sr-clearance-review-summary").textContent=!policy?"":!policy.requiredOffices.length?"No required offices configured. Final review is unavailable.":({pending:"Required evidence is incomplete.",ready:"Required evidence is current. Confirm documentary review.",confirmed:"Documentary review confirmed.",outdated:"Previous review is outdated. Recheck current requirements."}[review?.state]||"Review unavailable.");
 }
+function syncClearancePolicy(){
+ const data=registrationClearance?.data;
+ for(const box of get("sr-clearance-policy").querySelectorAll('input[name="requiredOffice"]'))box.checked=Boolean(data?.policy?.requiredOffices.includes(box.value));
+}
+async function saveClearanceReview(action,details){
+ const state=registrationClearance,run=clearanceRun;
+ if(saving||!state?.data)return;
+ setSaving(true,"Saving clearance review…");renderRegistrationClearance();
+ try{
+  const result=await perform(action,{personId:state.personId,registrationId:state.registrationId,...details});
+  if(run!==clearanceRun)return;
+  if(result.schoolId!==state.schoolId||result.personId!==state.personId||result.registrationId!==state.registrationId)throw new Error("Unexpected registration scope.");
+  state.data=result;syncClearancePolicy();selectClearanceOffice();
+  get("sr-clearance-status").textContent=action==="save_registration_clearance_policy"?"School requirements saved. Prior reviews may require recheck.":"Documentary review confirmed. No official certificate or enrollment decision was issued.";
+ }catch(error){if(run===clearanceRun){state.data=null;get("sr-clearance-status").textContent=(error?.message||"Save could not be confirmed.")+" Close and reopen to review current evidence.";}}
+ finally{setSaving(false);if(run===clearanceRun)renderRegistrationClearance();}
+}
+get("sr-clearance-policy-save").addEventListener("click",()=>{
+ const data=registrationClearance?.data;if(saving||!data?.policy)return;
+ const requiredOffices=[...get("sr-clearance-policy").querySelectorAll('input[name="requiredOffice"]:checked')].map(box=>box.value);
+ if(!confirm("Change required clearance offices for this entire school? Existing confirmed reviews may become outdated."))return;
+ void saveClearanceReview("save_registration_clearance_policy",{requiredOffices,expectedPolicyRevision:data.policy.revision,confirmSchoolPolicy:true});
+});
+get("sr-clearance-review-save").addEventListener("click",()=>{
+ const review=registrationClearance?.data?.review;if(saving||!review?.ready||review.state==="confirmed")return;
+ if(!confirm("Confirm that the current required documentary evidence has been reviewed? This does not issue an official clearance certificate."))return;
+ void saveClearanceReview("confirm_registration_clearance_review",{expectedReviewToken:review.token,expectedReviewRevision:review.revision,confirmReview:true});
+});
 function selectClearanceOffice(){
  const form=get("sr-clearance-form"),item=registrationClearance?.data?.items.find(row=>row.office===form.elements.office.value);
  form.elements.state.value=item?.state||"pending";form.elements.reference.value=item?.stale?"":item?.reference||"";form.elements.confirmOfficeEvidence.checked=false;
@@ -757,7 +791,7 @@ async function openRegistrationClearance(personId,record){
   const result=await perform("get_registration_clearance",{personId,registrationId});
   if(run!==clearanceRun)return;
   if(result.schoolId!==schoolId||result.personId!==personId||result.registrationId!==registrationId)throw new Error("Unexpected registration scope.");
-  registrationClearance.data=result;get("sr-clearance-status").textContent="Review each office's documented evidence. This is not an official clearance decision.";selectClearanceOffice();
+  registrationClearance.data=result;syncClearancePolicy();get("sr-clearance-status").textContent="Review each office's documented evidence. This is not an official clearance certificate.";selectClearanceOffice();
  }catch(error){if(run===clearanceRun)get("sr-clearance-status").textContent=(error?.message||"Clearance review unavailable.")+" Close and reopen to retry.";}
 }
 get("sr-clearance-close").addEventListener("click",()=>closeRegistrationClearance());
