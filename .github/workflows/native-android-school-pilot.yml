@@ -1,0 +1,123 @@
+name: Signed Android school pilot (restricted)
+on:
+  workflow_dispatch:
+    inputs:
+      enable_in_app_updates:
+        description: Include the independently trusted native updater
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  signed-android-pilot:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: android-school-pilot
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check required signing configuration before building
+        env:
+          ANDROID_PILOT_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 != '' }}
+          ANDROID_PILOT_KEYSTORE_BASE64: ${{ secrets.ANDROID_PILOT_KEYSTORE_BASE64 != '' }}
+          ANDROID_PILOT_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PILOT_KEYSTORE_PASSWORD != '' }}
+          ANDROID_PILOT_KEY_ALIAS: ${{ secrets.ANDROID_PILOT_KEY_ALIAS != '' }}
+          ANDROID_PILOT_KEY_PASSWORD: ${{ secrets.ANDROID_PILOT_KEY_PASSWORD != '' }}
+          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ !inputs.enable_in_app_updates || vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in ANDROID_PILOT_CERT_SHA256 ANDROID_PILOT_KEYSTORE_BASE64 ANDROID_PILOT_KEYSTORE_PASSWORD ANDROID_PILOT_KEY_ALIAS ANDROID_PILOT_KEY_PASSWORD ANDROID_PILOT_UPDATE_PUBLIC_KEY; do
+            [[ "${!name}" == true ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then printf 'Missing signing configuration: %s\n' "${missing[@]}"; exit 1; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned launcher artwork generator dependency
+        run: python -m pip install Pillow==11.3.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Prepare and compile separate school pilot
+        env:
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY || '' }}
+          ANDROID_PILOT_CERT_SHA256: ${{ inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENABLE_PILOT_UPDATES" == true ]]; then
+            test -n "$ANDROID_PILOT_UPDATE_PUBLIC_KEY" && test -n "$ANDROID_PILOT_CERT_SHA256" || { echo "Android update trust required"; exit 1; }
+          else
+            test -z "$ANDROID_PILOT_UPDATE_PUBLIC_KEY" && test -z "$ANDROID_PILOT_CERT_SHA256" || { echo "Unexpected update trust in initial-install build"; exit 1; }
+          fi
+          node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs tests/native-mobile-bridge-runtime.test.mjs
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-android" school-android
+          cd "$RUNNER_TEMP/adminerva-school-android"
+          npm install --no-audit --no-fund
+          npx cap add android
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$RUNNER_TEMP/adminerva-school-android" android
+          python scripts/generate-native-icons.py android "$RUNNER_TEMP/adminerva-school-android"
+          cd "$RUNNER_TEMP/adminerva-school-android"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+      - name: Sign with the configured pilot publisher and verify certificate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_PILOT_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PILOT_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_PILOT_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_PILOT_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD EXPECTED_CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then echo "Android pilot signing material required: $name"; exit 1; fi
+          done
+          expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || { echo "Invalid expected certificate digest"; exit 1; }
+          keydir="$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")"
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keydir/publisher.jks"
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          [[ -x "$signer" ]] || { echo "Android signing tools unavailable"; exit 1; }
+          align="$(dirname "$signer")/zipalign"
+          source="$RUNNER_TEMP/adminerva-school-android/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          [[ -f "$source" ]]
+          "$align" -p -f 4 "$source" "$keydir/aligned.apk"
+          out="$RUNNER_TEMP/adminerva-signed-pilot"
+          mkdir -p "$out"
+          version="$(node -p "require('$RUNNER_TEMP/adminerva-school-android/package.json').version")"
+          apk="$out/Adminerva-School-Pilot-$version-android.apk"
+          "$signer" sign --ks "$keydir/publisher.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$keydir/aligned.apk"
+          "$signer" verify --verbose --print-certs "$apk" > "$keydir/signature-report.txt"
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$keydir/signature-report.txt" | tr '[:upper:]' '[:lower:]')"
+          [[ "$actual" == "$expected" ]] || { echo "Android pilot publisher mismatch"; exit 1; }
+          [[ "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$keydir/signature-report.txt")" == 1 ]]
+          "$align" -c -p 4 "$apk"
+          aapt="$(dirname "$signer")/aapt"
+          [[ -x "$aapt" ]] || { echo "Android package identity tools unavailable"; exit 1; }
+          "$aapt" dump badging "$apk" > "$keydir/package-report.txt"
+          IFS=. read -r major minor patch <<< "$version"
+          version_code=$((major*10000+minor*100+patch))
+          grep -Fq "package: name='io.adminerva.mobile.schoolpilot' versionCode='$version_code' versionName='$version'" "$keydir/package-report.txt" || { echo "Android pilot identity or version mismatch"; exit 1; }
+          bash scripts/verify-android-pilot-apk.sh "$aapt" "$apk" "$version" "$ENABLE_PILOT_UPDATES"
+          (cd "$out" && sha256sum ./*.apk > SHA256SUMS.txt)
+          node scripts/create-native-candidate-receipt.mjs android "$version" "$apk" "$actual" "$ENABLE_PILOT_UPDATES"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Adminerva-Android-Signed-School-Pilot-NOT-PUBLIC-RELEASE
+          path: ${{ runner.temp }}/adminerva-signed-pilot/
+          if-no-files-found: error
+          retention-days: 7

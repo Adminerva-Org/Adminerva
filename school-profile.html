@@ -7,7 +7,7 @@
   <title>School Profile & Campuses · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=3b173c7db206">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=20da90ff946a">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
     .sp-shell{max-width:1180px;margin:auto;padding:1rem}
@@ -29,8 +29,8 @@
     [hidden]{display:none!important}
     @media(max-width:860px){.sp-grid{grid-template-columns:1fr}.sp-shell{padding:.7rem}}
   </style>
-  <link rel="stylesheet" href="css/school-admin-workflow.css?v=3b173c7db206">
-<link rel="stylesheet" href="css/workspace-landmarks.css?v=3b173c7db206">
+  <link rel="stylesheet" href="css/school-admin-workflow.css?v=20da90ff946a">
+<link rel="stylesheet" href="css/workspace-landmarks.css?v=20da90ff946a">
 <script type="module" src="js/core/workspace-experience-preference.mjs?v=20261130-1"></script>
 </head>
 <body data-workspace-experience-role="admin" id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
@@ -107,6 +107,25 @@
         <button id="sp-profile-reset" class="sp-btn" type="button">Reset unsaved changes</button>
       </div>
     </form>
+  <details id="sp-exam-policy" class="sp-card" hidden>
+    <summary class="font-extrabold cursor-pointer">Examination integrity policy <span class="sp-muted">· Monitoring off</span></summary>
+    <p class="sp-muted mt-2">Prepare a school notice and proposed retention. Approval permits display of informational text only; it does not approve observation, recording, consent or Companion. Do not describe monitoring as active. No student activity is collected.</p>
+    <form id="sp-exam-policy-form" class="grid gap-3 mt-3">
+      <label class="text-sm font-bold">Proposed examination notice
+        <textarea name="notice" class="sp-input mt-1" maxlength="2000" required disabled></textarea>
+      </label>
+      <label class="text-sm font-bold">Proposed observation scope (planning only)
+        <select name="observationProfile" class="sp-input mt-1" disabled><option value="none">None</option><option value="in_app_status">In-app visibility, focus and connectivity</option></select>
+        <span class="sp-muted">Saving this proposal or approving the notice does not authorize collection. Screen capture, other application inspection and background observation are excluded.</span>
+      </label>
+      <label class="text-sm font-bold">Proposed retention (days)
+        <input name="retentionDays" class="sp-input mt-1" type="number" min="1" max="30" step="1" value="7" required disabled>
+      </label>
+      <div class="flex flex-wrap gap-2"><button class="sp-btn primary" type="submit" disabled>Save draft</button><button id="sp-exam-policy-reload" class="sp-btn" type="button">Reload draft</button></div>
+      <div class="flex flex-wrap gap-2"><button id="sp-exam-notice-approve" class="sp-btn" type="button" disabled>Approve saved notice for display</button><button id="sp-exam-notice-withdraw" class="sp-btn" type="button" disabled>Withdraw approved notice</button></div>
+      <p id="sp-exam-policy-status" class="sp-muted" role="status" aria-live="polite">Open to load the draft.</p>
+    </form>
+  </details>
     <section id="sp-branding" class="sp-card" aria-labelledby="sp-branding-heading" hidden>
       <h2 id="sp-branding-heading" class="text-lg font-extrabold">Institution logo</h2>
       <p class="sp-muted mt-1">One approved logo for the school, shared by authorized public-facing information displays. Only upload artwork your school has approved for public display.</p>
@@ -168,11 +187,11 @@
   </form>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=3b173c7db206"></script>
-<script src="js/core/adminerva-loader.js?v=3b173c7db206"></script>
-<script defer src="js/core/adminerva-nav.js?v=3b173c7db206"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=3b173c7db206"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261212-branding1"></script>
-<script type="module" src="js/school-admin/workflow-shell.mjs?v=3b173c7db206"></script>
+<script defer src="js/core/release-footer.js?v=20da90ff946a"></script>
+<script src="js/core/adminerva-loader.js?v=20da90ff946a"></script>
+<script defer src="js/core/adminerva-nav.js?v=20da90ff946a"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=20da90ff946a"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261212-branding-exam1"></script>
+<script type="module" src="js/school-admin/workflow-shell.mjs?v=20da90ff946a"></script>
 </body>
 </html>
