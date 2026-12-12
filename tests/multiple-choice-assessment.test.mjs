@@ -85,3 +85,25 @@ test("long exams use the same frozen rubric, answer normalization, scoring and d
  // Already issued snapshots are still readable even if new authoring would exceed the budget.
  assert.equal(freezeQuestions(long).questions.length,150);
 });
+
+
+test("Home workload classifications distinguish submitted work, private drafts, revisions and conflicts",()=>{
+ const {classifyStudentTask,classifyTeacherSubmission}=require("../functions/school-assessment-workload.js");
+ const {createHash}=require("node:crypto");
+ const now=1000,task={taskId:"task",offeringId:"offering",submissionSource:"multiple_choice",dueAt:2000,windowStatus:"open"};
+ const head={schoolId:"school",studentUid:"student",status:"submitted",currentVersion:1,submissionDigest:"digest"};
+ const grade={studentUid:"student",status:"draft",submissionVersion:1,evidenceType:"multiple_choice",submissionDigest:"digest",
+  submissionId:createHash("sha256").update(JSON.stringify(["school","task","student"])).digest("hex")};
+ assert.equal(classifyStudentTask(task,[],[],now),"openUnsubmitted");
+ assert.equal(classifyStudentTask(task,[],[grade],now),"openUnsubmitted");
+ assert.equal(classifyStudentTask({...task,dueAt:900,windowStatus:"closed"},[],[],now),"pastDue");
+ assert.equal(classifyStudentTask({...task,windowStatus:"waiting_for_teacher"},[],[],now),"waiting");
+ assert.equal(classifyStudentTask(task,[head],[],now),"completed");
+ assert.equal(classifyStudentTask(task,[{...head,status:"reopened"}],[],now),"revisionRequested");
+ assert.equal(classifyStudentTask(task,[head,head],[],now),"unknown");
+ assert.equal(classifyTeacherSubmission(task,head,[]),"ungraded");
+ assert.equal(classifyTeacherSubmission(task,head,[grade]),"draftGrades");
+ assert.equal(classifyTeacherSubmission(task,head,[{...grade,status:"published"}]),"published");
+ assert.equal(classifyTeacherSubmission(task,head,[{...grade,submissionVersion:2}]),"unknown");
+ assert.equal(classifyTeacherSubmission(task,head,[{...grade,submissionDigest:"changed"}]),"unknown");
+});
