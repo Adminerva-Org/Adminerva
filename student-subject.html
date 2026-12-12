@@ -9,7 +9,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="css/adminerva-ui.css?v=3e369f68b2b5">
   <link rel="stylesheet" href="css/workspace-navigation.css?v=1.3.0">
-<link rel="stylesheet" href="css/student-workspace-experience.css?v=3e369f68b2b5">
+<link rel="stylesheet" href="css/student-workspace-experience.css?v=8ae541c35434">
 <script type="module" src="js/core/student-workspace-experience.mjs?v=20261130-1"></script>
 <style>#subjectPostForm[hidden]{display:none!important} #subjectDiscussionStatus:empty{display:none} #subjectParticipationPanel button{min-height:44px}</style>
 </head>
@@ -25,37 +25,51 @@
             <span class="text-slate-500">/</span>
             <span id="subjectClassroomEyebrow" class="text-xs uppercase tracking-widest font-bold text-cyan-300">Classroom</span>
           </div>
-          <h1 id="subjectClassroomTitle" class="text-3xl sm:text-4xl font-extrabold mt-3 break-words">Classroom</h1>
+          <div class="av-subject-title-row">
+            <h1 id="subjectClassroomTitle" class="text-3xl sm:text-4xl font-extrabold break-words">Classroom</h1>
+            <div id="subjectOfferingWrap" hidden>
+              <button id="subjectSwitchButton" type="button" class="av-subject-icon" title="Switch subject" aria-label="Switch subject" aria-haspopup="dialog" aria-controls="subjectSwitchDialog" disabled>
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4"/></svg>
+              </button>
+            </div>
+          </div>
           <p id="subjectClassroomMeta" class="text-sm sm:text-base text-slate-300 mt-2">Loading your class…</p>
         </div>
           <div id="subjectClassroomSchedule" class="mt-3 flex flex-wrap gap-2" aria-label="Official class schedule"></div>
-        <div class="flex flex-col sm:flex-row gap-2 lg:items-end">
-          <div id="subjectSchoolSwitcher" hidden class="min-w-[220px]"></div>
-          <label id="subjectOfferingWrap" class="hidden text-xs font-bold text-slate-200">Switch classroom
-            <select id="subjectOfferingSelect" class="mt-1 w-full sm:min-w-[260px] rounded-lg border border-slate-600 bg-slate-800 text-white px-3 py-2.5 text-sm"></select>
-          </label>
+        <div class="av-subject-header-actions flex flex-wrap gap-2 items-end">
+          <div id="subjectSchoolSwitcher" hidden class="min-w-0 max-w-full"></div>
           <button id="subjectRefresh" type="button" class="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-bold hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-cyan-400">Refresh</button>
         </div>
       </div>
       <nav class="flex flex-wrap gap-2 mt-6 pb-1" aria-label="Subject classroom">
-        <span class="shrink-0 rounded-full bg-white text-slate-900 px-4 py-2 text-sm font-extrabold" aria-current="page">Stream</span>
+        <button id="subjectStreamLink" type="button" class="shrink-0 rounded-full bg-white text-slate-900 px-4 py-2 text-sm font-extrabold min-h-[44px]" aria-pressed="true">Stream</button>
         <a id="subjectAssignmentsLink" href="student-assessments.html" class="shrink-0 rounded-full border border-slate-600 px-4 py-2 text-sm font-bold hover:bg-slate-800">Classwork</a>
         <a id="subjectGradesLink" href="school-student-grades.html" class="shrink-0 rounded-full border border-slate-600 px-4 py-2 text-sm font-bold hover:bg-slate-800">Grades</a>
-        <button id="subjectMaterialsLink" type="button" disabled class="shrink-0 rounded-full border border-slate-600 px-3 py-2 text-sm font-bold hover:bg-slate-800 min-h-[44px] disabled:opacity-50">Materials</button>
+        <button id="subjectMaterialsLink" type="button" aria-pressed="false" disabled class="shrink-0 rounded-full border border-slate-600 px-3 py-2 text-sm font-bold hover:bg-slate-800 min-h-[44px] disabled:opacity-50">Materials</button>
         <a id="subjectProjectsLink" href="school-student-projects.html" class="shrink-0 rounded-full border border-slate-600 px-4 py-2 text-sm font-bold hover:bg-slate-800">Projects</a>
       </nav>
     </div>
     <div id="subjectSummary" class="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 text-center"></div>
   </section>
 
+  <dialog id="subjectSwitchDialog" class="av-subject-dialog" aria-labelledby="subjectSwitchHeading">
+    <div class="av-subject-dialog-heading">
+      <h2 id="subjectSwitchHeading">Switch subject</h2>
+      <button id="subjectSwitchClose" type="button" class="av-subject-icon" title="Close" aria-label="Close subject switcher">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div id="subjectSwitchChoices" class="av-subject-choices"></div>
+  </dialog>
+
   <p id="subjectClassroomStatus" class="text-sm text-slate-600" role="status" aria-live="polite">Loading your classroom stream…</p>
 
   <div class="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-5 items-start">
-    <section id="class-stream" class="space-y-4 scroll-mt-24" aria-labelledby="streamHeading">
+    <section id="class-stream" class="order-2 lg:order-1 space-y-4 scroll-mt-24" aria-labelledby="streamHeading">
       <div class="flex items-end justify-between gap-3">
         <div>
           <p class="text-xs uppercase tracking-wider font-bold text-cyan-800">Class stream</p>
-          <h2 id="streamHeading" class="text-2xl font-extrabold mt-1">What’s happening</h2>
+          <h2 id="streamHeading" tabindex="-1" class="text-2xl font-extrabold mt-1 scroll-mt-24">What’s happening</h2>
           <p class="text-sm text-slate-600 mt-1">Announcements, newly available work, teacher feedback and released results appear together here.</p>
         </div>
       </div>
@@ -78,7 +92,7 @@
       <button id="subjectStreamMore" type="button" hidden class="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold">Show more activity</button>
     </section>
 
-    <aside class="space-y-4 lg:sticky lg:top-20">
+    <aside class="order-1 lg:order-2 space-y-4 lg:sticky lg:top-20">
       <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
         <div class="flex items-center justify-between gap-3">
           <div><p class="text-xs uppercase tracking-wider font-bold text-amber-700">Next up</p><h2 class="text-lg font-extrabold mt-1">Upcoming work</h2></div>
@@ -87,12 +101,12 @@
         <div id="subjectUpcoming" class="space-y-3 mt-4"></div>
       </section>
 
-      <section class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
-        <p class="text-xs uppercase tracking-wider font-bold text-slate-500">Create &amp; work</p>
+      <details class="rounded-2xl border border-slate-200 bg-white shadow-sm p-4">
+        <summary class="min-h-[44px] cursor-pointer flex items-center text-sm font-bold text-slate-700">Optional learning tools</summary>
         <div class="grid gap-2 mt-3">
           <a id="subjectQuickStudio" href="student-playground.html" class="rounded-xl border border-slate-200 px-4 py-3 font-bold hover:border-violet-300 hover:bg-violet-50">Adminerva Studio <span class="float-right">→</span></a>
         </div>
-      </section>
+      </details>
 
       <section id="subjectLegacyNote" class="hidden rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
         <strong>Existing programming work</strong>
@@ -105,6 +119,6 @@
 <script src="js/core/adminerva-loader.js?v=3e369f68b2b5"></script>
 <script src="js/core/adminerva-nav.js?v=3e369f68b2b5"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=3e369f68b2b5"></script>
-<script type="module" src="js/student/classroom-subject.mjs?v=1bfaf00e75b8"></script>
+<script type="module" src="js/student/classroom-subject.mjs?v=d3c57b0015a9"></script>
 </body>
 </html>
