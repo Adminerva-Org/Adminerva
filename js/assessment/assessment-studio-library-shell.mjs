@@ -468,5 +468,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-ai-tools");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-learning-support");
 }
