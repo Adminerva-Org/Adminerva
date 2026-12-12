@@ -242,7 +242,7 @@ test("Home contains public resources for every role without granting school work
   const home=ia.workspaces[0];
   assert.equal(home.id,"home");
   assert.equal(ia.workspaceSections[0].items[0].id,"home");
-  assert.deepEqual(home.groups.flatMap(g=>g.items).slice(1).map(item=>item[2]).sort(),expected.slice().sort());
+  assert.deepEqual(home.groups.flatMap(g=>g.items).slice(1).map(item=>item[2]).sort(),expected.map(route=>route+"?workspace=home").sort());
   assert.equal(ia.publicResources,undefined);
   for(const route of expected) assert.ok(readFileSync(route,"utf8").length>0);
  }
@@ -252,7 +252,7 @@ test("Home contains public resources for every role without granting school work
  assert.ok(dual.workspaces.some(w=>w.id==="advisory"));
  const markup=readFileSync("js/core/adminerva-nav.js","utf8");
  assert.doesNotMatch(markup,/aria-label="Apps and public resources"|publicResourceMarkup/);
- assert.match(markup,/href="downloads.html" class="av-account-action/);
+ assert.match(markup,/href="downloads\.html\?workspace=home" class="av-account-action/);
  const downloads=readFileSync("downloads.html","utf8");
  assert.match(downloads,/id="windows-title">Adminerva for Windows/);
  assert.match(downloads,/id="tv-windows-title">Adminerva TV for Windows/);
@@ -274,4 +274,30 @@ test("Home reuses role landing pages without stealing ordinary operational route
  assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).activeWorkspaceId,"registrar");
  assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
  assert.equal(nav("school-student-records.html","?workspace=home","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
+});
+
+
+test("explicit Home public resources have the same contextual navigation for all roles",()=>{
+ const resources=[["downloads.html","Apps & Downloads"],["opportunities.html","Opportunity Hunter"],["pulse.html","Adminerva Pulse"],["patch-notes.html","What's New"]];
+ for(const ctx of [teacher,student,{isSchoolAdmin:true},{isRegistrar:true},{isPlatformOwner:true}]){
+  for(const [path,label] of resources){
+   const ia=nav(path,"?workspace=home","",ctx);
+   assert.equal(ia.activeWorkspaceId,"home");assert.equal(ia.currentPage,label);
+   assert.equal(ia.currentRoute,path+"?workspace=home");
+  }
+ }
+ assert.equal(nav("patch-notes.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ assert.equal(nav("people-access.html","?workspace=home","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
+ const shell=readFileSync("js/core/public-shell.mjs","utf8");
+ assert.match(shell,/homeResources\.has\(resourcePath\)&&new URLSearchParams\(location.search\)\.get\("workspace"\)==="home"/);
+ assert.match(shell,/if\(mounting\|\|!verifiedNav\.dataset\.verifiedRole\)return/);
+ assert.match(shell,/adminerva:role-ready/);
+ assert.match(shell,/import\("\.\/auth-guard-v4-pilot\.js\?v=/);
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
+ assert.match(guard,/const publicHomeShell=.*downloads\|opportunities\|pulse\|patch-notes/);
+ assert.match(guard,/if \(!isLoginPage&&!publicHomeShell\)/);
+ assert.match(guard,/if\(!publicHomeShell\)rememberWorkspace/);
+ const navSource=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(navSource,/root\.dataset\.publicHomeShell==="true"&&root\.dataset\.verifiedRole/);
+ assert.match(navSource,/id="av-workspace-filter"/);
 });
