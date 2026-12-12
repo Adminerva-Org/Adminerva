@@ -24,7 +24,7 @@ if(!document.getElementById("adminerva-loading-polish")){
   loaderPolish.defer=true;
   document.head.append(loaderPolish);
 }
-document.addEventListener("DOMContentLoaded", () => {
+const initializeNavigation = () => {
   try{
     document.documentElement.dataset.adminervaDensity=localStorage.getItem("Adminerva_interface_density")||"comfortable";
     document.documentElement.dataset.adminervaReduceMotion=String(localStorage.getItem("Adminerva_reduce_motion")==="1");
@@ -124,7 +124,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const oldBadgeMarkup=tip=>`<span class="av-old-badge" title="${escapeHTML(tip||"Older workflow retained for current users.")}">OLD</span>`;
   const workspaceLinkMarkup = item => {
     const active=item.id===activeWorkspaceId,health=workspaceHealth(item);
-    return `<article class="av-workspace-card${active?" is-active":""}">
+    return `<article class="av-workspace-card${active?" is-active":""}" data-workspace-card="${escapeHTML(item.id)}">
       <a href="${item.route}" class="av-workspace-card-main"${active?' aria-current="location"':""}>
         <span class="av-workspace-card-heading">
           <span class="av-workspace-card-title">${escapeHTML(item.label)}</span>
@@ -176,6 +176,10 @@ document.addEventListener("DOMContentLoaded", () => {
         max-height:calc(100dvh - 5.5rem);
       }
       #adminerva-nav .av-workspace-section{padding:.58rem}
+      #adminerva-nav .av-workspace-filter-label{display:block;font-size:.75rem;font-weight:700;margin-top:.45rem;color:#cbd5e1}
+      #adminerva-nav .av-workspace-filter{display:block;width:min(100%,26rem);min-height:44px;margin-top:.25rem;padding:.45rem .65rem;border:1px solid #64748b;border-radius:.55rem;background:#0f172a;color:#f8fafc;font:inherit}
+      #adminerva-nav .av-workspace-filter-status{font-size:.75rem;color:#cbd5e1;margin-top:.25rem}
+      #adminerva-nav [data-workspace-card][hidden],#adminerva-nav .av-workspace-section[hidden],#adminerva-nav .av-workspace-accordion-section[hidden]{display:none!important}
       #adminerva-nav .av-workspace-card{min-height:0;padding:.55rem .65rem}
       #adminerva-nav .av-workspace-card-main{display:flex;min-height:44px;justify-content:center}
       #adminerva-nav .av-workspace-card{padding:0}
@@ -238,6 +242,9 @@ document.addEventListener("DOMContentLoaded", () => {
                   <div>
                     <p class="av-workspace-menu-eyebrow">Workspaces</p>
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
+                    <label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace</label>
+                    <input id="av-workspace-filter" class="av-workspace-filter" type="search" placeholder="Search workspaces…" autocomplete="off">
+                    <p class="av-workspace-filter-status" role="status" aria-live="polite"></p>
                   </div>
                 </div>
                 <div class="av-workspace-grid-view">
@@ -268,7 +275,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </div>
                 <a href="login.html?switch=1" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
                 <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
-                <a href="downloads.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Apps &amp; Downloads</a>
+                <a href="downloads.html?workspace=home" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Apps &amp; Downloads</a>
                 <a href="issues.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
                 <a href="wiki.html#privacy" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Privacy</a>
                 <button type="button" id="signOutBtn" class="av-account-action w-full text-left rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800 border-t border-slate-700">Sign out</button>
@@ -279,6 +286,10 @@ document.addEventListener("DOMContentLoaded", () => {
         <div id="av-mobile-nav" class="xl:hidden border-t border-slate-700"></div>
       </div>
     </nav>`;
+  if(root.dataset.publicHomeShell==="true"&&root.dataset.verifiedRole){
+    root.hidden=false;
+    document.getElementById("adminerva-public-nav")?.setAttribute("hidden","");
+  }
   if (accountControls) {
     root.querySelector("#av-account-controls").replaceWith(accountControls);
     const roleDisplay = accountControls.querySelector(".av-nav-role");
@@ -380,12 +391,30 @@ document.addEventListener("DOMContentLoaded", () => {
     }else mobile.hidden=true;
   }
 
+  const workspaceFilter=root.querySelector("#av-workspace-filter");
+  if(workspaceFilter){
+    const status=root.querySelector(".av-workspace-filter-status");
+    const cards=[...root.querySelectorAll("[data-workspace-card]")];
+    const sections=[...root.querySelectorAll(".av-workspace-section,.av-workspace-accordion-section")];
+    const originallyOpen=new Map(sections.filter(s=>s.tagName==="DETAILS").map(s=>[s,s.open]));
+    workspaceFilter.addEventListener("input",()=>{
+      const terms=workspaceFilter.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const matches=new Set();
+      for(const card of cards){card.hidden=!terms.every(term=>card.textContent.toLowerCase().includes(term));if(!card.hidden)matches.add(card.dataset.workspaceCard);}
+      for(const section of sections){section.hidden=![...section.querySelectorAll("[data-workspace-card]")].some(card=>!card.hidden);if(originallyOpen.has(section))section.open=terms.length?!section.hidden:originallyOpen.get(section);}
+      if(status)status.textContent=terms.length?(matches.size?`${matches.size} matching workspaces`:"No matching workspaces. Clear search to see all."):"";
+    });
+  }
+
   // Native disclosures support touch and keyboard. Peer menus close each other;
   // nested mobile groups keep the parent menu open.
   disclosures = [...root.querySelectorAll("details")];
   for (const details of disclosures) details.addEventListener("toggle", () => {
     if (!details.open) return;
-    for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) other.open = false;
+    for (const other of disclosures) if (other !== details && !other.contains(details) && !details.contains(other)) {
+      if(workspaceFilter?.value?.trim()&&details.classList?.contains("av-workspace-accordion-section")&&other.classList?.contains("av-workspace-accordion-section"))continue;
+      other.open = false;
+    }
   });
   if (utilitiesMounted) return;
   utilitiesMounted = true;
@@ -525,4 +554,6 @@ document.addEventListener("DOMContentLoaded", () => {
       window.location.href = "login.html";
     }
   });
-});
+};
+if(document.readyState==="complete"||document.readyState==="interactive")initializeNavigation();
+else document.addEventListener("DOMContentLoaded",initializeNavigation);
