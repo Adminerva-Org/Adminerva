@@ -19,13 +19,31 @@ const requestedSubjectName=params.get("subject")||"";
 const forceLegacy=params.get("legacy")==="1";
 let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,streamData=null,streamLimit=20;
 let discussion=null,discussionBusy=false,draftContext="";
-const commentDrafts=new Map(),openDiscussions=new Set();
+const commentDrafts=new Map(),openDiscussions=new Set(),postEditDrafts=new Map();
 function discussionPermitted(kind){
   return Boolean(!legacyMode&&current?.offeringId&&discussion?.offeringId===current.offeringId&&
     discussion.schoolId===picker?.scope.current?.schoolId&&discussion.uid===auth.currentUser?.uid&&
     discussion[kind]===true);
 }
 function discussionAllowed(kind){return !busy&&!discussionBusy&&discussionPermitted(kind);}
+function ownedDiscussionItem(action,postId,commentId=""){
+  if(legacyMode||!current?.offeringId||!discussion||discussion.offeringId!==current.offeringId||
+    discussion.schoolId!==picker?.scope.current?.schoolId||discussion.uid!==auth.currentUser?.uid||
+    !streamData||streamData.availability?.posts===false)return null;
+  const post=streamData.posts.find(item=>item.postId===postId);
+  if(!post)return null;
+  if(action==="archive_comment"){
+    const comment=(post.comments||[]).find(item=>item.commentId===commentId);
+    return comment?.authorUid===discussion.uid&&comment.canDelete===true?comment:null;
+  }
+  if(post.authorUid!==discussion.uid||post.authorRole!=="student"||!Number.isInteger(post.revision)||post.revision<1)return null;
+  if(action==="update")return discussion.canPost===true&&post.canEdit===true?post:null;
+  if(action==="archive")return post.canModerate===true?post:null;
+  return null;
+}
+function ownedDiscussionAllowed(action,postId,commentId=""){
+  return !busy&&!discussionBusy&&Boolean(ownedDiscussionItem(action,postId,commentId));
+}
 function discussionControls(){
   const allowed=discussionAllowed("canPost");
   el("subjectPostForm").hidden=!discussionPermitted("canPost");
@@ -33,9 +51,10 @@ function discussionControls(){
   el("subjectPostForm").querySelector('button[type="submit"]').disabled=!allowed;
   el("subjectOfferingSelect").disabled=discussionBusy;
   for(const control of document.querySelectorAll("[data-discussion-control]"))control.disabled=!discussionAllowed("canComment");
+  for(const control of document.querySelectorAll("[data-discussion-owner-action]"))control.disabled=!ownedDiscussionAllowed(control.dataset.discussionOwnerAction,control.dataset.postId,control.dataset.commentId);
 }
 function clearDiscussion(){
-  discussion=null;draftContext="";commentDrafts.clear();openDiscussions.clear();
+  discussion=null;draftContext="";commentDrafts.clear();openDiscussions.clear();postEditDrafts.clear();
   el("subjectPostBody").value="";el("subjectDiscussionStatus").textContent="";
   discussionControls();
 }
@@ -65,6 +84,76 @@ async function publishDiscussion(kind,body,postId=""){
 }
 
 
+async function changeOwnedDiscussion(action,postId,commentId="",draft=null){
+  if(!ownedDiscussionAllowed(action,postId,commentId))return;
+  const item=ownedDiscussionItem(action,postId,commentId),context=discussion,turn=epoch;
+  const details={offeringId:context.offeringId};
+  if(action==="archive_comment")details.commentId=commentId;
+  else{details.postId=postId;details.expectedRevision=item.revision;}
+  if(action==="update"){
+    if(!draft||draft.revision!==item.revision){el("subjectDiscussionStatus").textContent="This post changed. Review the current version before editing again.";return;}
+    const body=String(draft.body||"").trim();
+    if(body.length>6000||(!body&&!item.title)){el("subjectDiscussionStatus").textContent="Write a nonempty post of up to 6,000 characters.";return;}
+    details.title=item.title||"";details.body=body;
+  }else if(!window.confirm(action==="archive_comment"?"Remove your comment from this classroom?":"Remove your post from the classroom stream? Its discussion will no longer be visible."))return;
+  discussionBusy=true;discussionControls();el("subjectRefresh").disabled=true;
+  el("subjectDiscussionStatus").textContent=action==="update"?"Saving changes…":"Removing…";
+  try{
+    const result=await scoped(streamApi,action,details);
+    if(turn!==epoch||auth.currentUser?.uid!==context.uid||picker.scope.current?.schoolId!==context.schoolId)return;
+    const confirmed=action==="archive_comment"?result?.commentId===commentId:result?.postId===postId&&result.status===(action==="update"?"active":"archived")&&result.revision===item.revision+1;
+    if(!confirmed)throw Error("Change could not be confirmed.");
+    if(action==="update"||action==="archive")postEditDrafts.delete(postId);
+    if(action==="archive"){commentDrafts.delete(postId);openDiscussions.delete(postId);}
+    el("subjectDiscussionStatus").textContent=action==="update"?"Post updated.":action==="archive"?"Post removed.":"Comment removed.";
+  }catch(error){
+    if(turn===epoch&&auth.currentUser?.uid===context.uid&&picker.scope.current?.schoolId===context.schoolId)
+      el("subjectDiscussionStatus").textContent="Change could not be confirmed. Review the refreshed classroom before retrying. "+(error?.message||"");
+  }finally{
+    discussionBusy=false;
+    if(turn===epoch&&auth.currentUser?.uid===context.uid&&picker.scope.current?.schoolId===context.schoolId)await refresh();
+    else clearDiscussion();
+  }
+}
+function ownershipControl(control,action,postId,commentId=""){
+  control.dataset.discussionOwnerAction=action;control.dataset.postId=postId;control.dataset.commentId=commentId;
+  control.disabled=!ownedDiscussionAllowed(action,postId,commentId);return control;
+}
+function ownedPostControls(post){
+  const canEdit=Boolean(ownedDiscussionItem("update",post.postId)),canArchive=Boolean(ownedDiscussionItem("archive",post.postId));
+  if(!canEdit&&!canArchive)return null;
+  const group=make("div","mt-2 border-t border-slate-200 pt-1");
+  if(canEdit){
+    const edit=make("details","text-sm");
+    edit.open=postEditDrafts.has(post.postId);
+    edit.append(make("summary","cursor-pointer font-bold text-cyan-800 py-2 min-h-[44px]","Edit my post"));
+    const form=make("form","grid gap-2");
+    const initial=postEditDrafts.get(post.postId)||{revision:post.revision,body:post.body||""};
+    const stale=initial.revision!==post.revision;
+    const label=make("label","text-xs font-bold text-slate-700","Post text");
+    const field=make("textarea","block w-full rounded-lg border border-slate-300 p-2 text-sm");
+    field.rows=3;field.maxLength=6000;field.value=initial.body;
+    field.addEventListener("input",()=>postEditDrafts.set(post.postId,{revision:initial.revision,body:field.value}));
+    label.append(field);form.append(label);
+    if(stale){
+      form.append(make("p","text-xs text-amber-900","Your draft is based on an older version. Copy any text you want to keep, then discard the draft to edit the current version."));
+    }
+    const actions=make("div","flex flex-wrap justify-end gap-2");
+    const cancel=make("button","min-h-[44px] px-3 py-2 text-xs font-bold text-slate-700 underline",stale?"Discard old draft":"Cancel edit");
+    cancel.type="button";cancel.addEventListener("click",()=>{if(discussionBusy)return;postEditDrafts.delete(post.postId);paintStream();});actions.append(cancel);
+    if(!stale){
+      const save=ownershipControl(make("button","min-h-[44px] rounded-lg bg-cyan-800 text-white px-3 py-2 text-sm font-bold","Save changes"),"update",post.postId);
+      save.type="submit";actions.append(save);
+    }
+    form.addEventListener("submit",event=>{event.preventDefault();if(stale)return;const draft={revision:initial.revision,body:field.value};postEditDrafts.set(post.postId,draft);void changeOwnedDiscussion("update",post.postId,"",draft);});
+    form.append(actions);edit.append(form);group.append(edit);
+  }
+  if(canArchive){
+    const remove=ownershipControl(make("button","min-h-[44px] px-1 py-2 text-xs font-bold text-rose-700 underline","Remove my post"),"archive",post.postId);
+    remove.type="button";remove.addEventListener("click",()=>void changeOwnedDiscussion("archive",post.postId));group.append(remove);
+  }
+  return group;
+}
 function make(tag,cls,text){
   const node=document.createElement(tag);if(cls)node.className=cls;
   if(text!==undefined)node.textContent=String(text);return node;
@@ -213,6 +302,7 @@ function postCard(post,pinned=false){
   if(post.body)card.append(make("p","whitespace-pre-wrap text-sm text-slate-700 mt-3 leading-6",post.body));
   if(post.linkUrl){const link=make("a","inline-block mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-cyan-800","Open shared link ↗");link.href=post.linkUrl;link.target="_blank";link.rel="noopener noreferrer";card.append(link);}
   if(!legacyMode&&post.postId){
+    const owned=ownedPostControls(post);if(owned)card.append(owned);
     const comments=Array.isArray(post.comments)?post.comments:[];
     if(comments.length||discussion?.canComment===true){
       const details=make("details","mt-2 border-t border-slate-200 pt-1");
@@ -223,6 +313,10 @@ function postCard(post,pinned=false){
       for(const comment of comments){
         const row=make("div","rounded-lg bg-slate-50 px-3 py-2 text-sm");
         row.append(make("p","text-xs font-bold text-slate-700",[comment.authorName||"Class member",date(comment.createdAt)].filter(Boolean).join(" · ")),make("p","mt-1 whitespace-pre-wrap break-words text-slate-800",comment.body||""));
+        if(ownedDiscussionItem("archive_comment",post.postId,comment.commentId)){
+          const remove=ownershipControl(make("button","min-h-[44px] px-1 text-xs font-bold text-rose-700 underline","Remove my comment"),"archive_comment",post.postId,comment.commentId);
+          remove.type="button";remove.addEventListener("click",()=>void changeOwnedDiscussion("archive_comment",post.postId,comment.commentId));row.append(remove);
+        }
         rows.append(row);
       }
       if(discussion?.canComment===true){
@@ -310,7 +404,7 @@ function renderClassContext(stream){
   const note=el("subjectParticipationNote");
   const active=!stream.error&&!legacyMode&&stream.offeringId===current?.offeringId&&Boolean(auth.currentUser?.uid)&&Boolean(picker?.scope.current?.schoolId);
   discussion=active?{offeringId:current.offeringId,schoolId:picker.scope.current.schoolId,uid:auth.currentUser.uid,canPost:stream.canPost===true&&!stream.viewer?.muted,canComment:stream.canComment===true&&!stream.viewer?.muted}:null;
-  note.textContent=!active?"Discussion settings unavailable. Refresh to retry.":stream.viewer?.muted?"Your teacher has restricted your participation. You can still read classroom activity.":discussion.canPost?"You can post and participate according to your teacher’s settings.":discussion.canComment?"You can comment on class posts.":"This classroom is read-only for students.";
+  note.textContent=!active?"Discussion settings unavailable. Refresh to retry.":stream.viewer?.muted?"Your teacher has restricted posting and commenting. You can still read classroom activity and remove your own posts or comments.":discussion.canPost?"You can post and participate according to your teacher’s settings.":discussion.canComment?"You can comment on class posts.":"This classroom is read-only for new posts and comments.";
   discussionControls();
 }
 async function loadStatuses(tasks,grades=new Map()){
