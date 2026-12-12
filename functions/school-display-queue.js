@@ -42,12 +42,12 @@ async function manageQueue({db,tx,scope,uid,input,now,enabled}){
  if(Object.keys(input).some(key=>!fields.includes(key)))deny("invalid-argument","Unsupported queue property.");
  const ref=refFor(db,scope),raw=(await tx.get(ref)).data(),q=checkedQueue(raw,scope);
  if(raw&&!q)deny("failed-precondition","Queue record requires administrator review.");
- if(input.action==="display_queue_get")return {schoolId:scope.schoolId,channelId:scope.channelId,queue:adminQueue(q,now)};
+ if(input.action==="display_queue_get")return {schoolId:scope.schoolId,channelId:scope.channelId,queue:adminQueue(q,now),serverNow:now};
  if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==(q?.revision??0)||q?.revision===Number.MAX_SAFE_INTEGER)
    deny("failed-precondition","Queue changed. Refresh before continuing.");
  let next,issued=null,completed=null,previous=null;
  if(input.action==="display_queue_open"){
-   if(q?.state==="open"&&q.expiresAtMs>now)deny("failed-precondition","Close the existing queue before opening another.");
+   if(q?.state==="open")deny("failed-precondition","Close the existing or expired queue before opening another.");
    if(!Number.isSafeInteger(input.expiresAtMs)||input.expiresAtMs<=now||input.expiresAtMs>now+MAX_SESSION_MS)
      deny("invalid-argument","Choose a queue deadline within the next 12 hours.");
    if(q)previous={sessionId:q.sessionId,state:q.state,waitingCount:q.waiting.length,current:q.current,lastTicket:q.lastTicket};
@@ -79,6 +79,24 @@ async function manageQueue({db,tx,scope,uid,input,now,enabled}){
    ...scope,sessionId:next.sessionId,revision:next.revision,action:input.action,actorUid:uid,atMs:now,
    issued,completed,current:next.current,waitingCount:next.waiting.length,lastTicket:next.lastTicket,previous
  });
- return {schoolId:scope.schoolId,channelId:scope.channelId,queue:adminQueue(next,now),issued};
+ return {schoolId:scope.schoolId,channelId:scope.channelId,queue:adminQueue(next,now),issued,serverNow:now};
 }
-module.exports={QUEUE_ACTIONS,eligible,refFor,checkedQueue,publicQueue,manageQueue};
+// Disable must never be blocked by a damaged queue record. Retain the old
+// record in an audit snapshot when valid and mark its session closed.
+async function closeOnDisable({db,tx,scope,uid,now}){
+ if(!eligible(scope))return;
+ const ref=refFor(db,scope),raw=(await tx.get(ref)).data();
+ if(!raw)return;
+ const q=checkedQueue(raw,scope);
+ if(!q||q.revision===Number.MAX_SAFE_INTEGER){
+   // Invalid records fail closed; subsequent queue operations require review.
+   return;
+ }
+ if(q.state!=="open")return;
+ const next={...q,revision:q.revision+1,state:"closed",current:null,waiting:[],updatedAtMs:now};
+ tx.set(ref,next);
+ tx.create(db.collection("schools/"+scope.schoolId+"/display_queue_audit").doc(),{...scope,sessionId:q.sessionId,
+   revision:next.revision,action:"display_queue_channel_disabled",actorUid:uid,atMs:now,current:null,waitingCount:0,lastTicket:q.lastTicket,
+   previous:{sessionId:q.sessionId,state:q.state,current:q.current,waitingCount:q.waiting.length,lastTicket:q.lastTicket}});
+}
+module.exports={QUEUE_ACTIONS,eligible,refFor,checkedQueue,publicQueue,manageQueue,closeOnDisable};
