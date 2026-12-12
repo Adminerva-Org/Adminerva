@@ -188,3 +188,22 @@ test("checked objective scores and response analysis use one frozen answer key",
  assert.deepEqual(summary.distribution,[{score:0,count:2},{score:2,count:1}]);
  assert.throws(()=>summarizeChoiceResponses(f.questions,[],f.rubric,[]));
 });
+
+test("optional question learning support stays private and hints are purpose-scoped",()=>{
+ const {freezeQuestions,projectChoiceHints,scoreAnswers,hasLearningSupport,normalizeLearningSupport}=require("../functions/multiple-choice-assessment.js");
+ const q={id:"q",prompt:"Meaning of HTML?",points:2,options:[{id:"a",text:"HyperText Markup Language"},{id:"b",text:"Other"}],correctOptionId:"a",learningSupport:{hint:"Think of page structure.",hintEnabled:true,correctFeedback:"HTML structures content.",incorrectFeedback:"Review markup languages."}};
+ const q2={...q,id:"q2",learningSupport:{hint:"Private hint",correctFeedback:"Other explanation"}};
+ const f=freezeQuestions([q,q2]);
+ assert.equal(f.questions.some(x=>x.learningSupport||x.correctOptionId||x.hint),false);
+ assert.deepEqual(f.key[0].learningSupport,q.learningSupport);assert.equal(hasLearningSupport([q]),true);
+ for(const type of ["Quiz","Exam","Practical Exam","Examination","Assessment"])assert.deepEqual(projectChoiceHints(f.questions,f.key,{assessmentType:type}),f.questions);
+ const projected=projectChoiceHints([...f.questions].reverse(),f.key,{assessmentType:"Formative"});
+ assert.equal(projected[0].hint,undefined);assert.equal(projected[1].hint,q.learningSupport.hint);
+ assert.equal(projected.some(x=>x.learningSupport||x.correctOptionId),false);
+ assert.deepEqual(projectChoiceHints(f.questions,f.key,{assessmentType:"Assignment",manualOpenRequired:true}),f.questions);
+ assert.equal(scoreAnswers(f.questions,f.key,[{questionId:"q",optionId:"a"}],f.rubric)[0].comment,"Correct · HTML structures content.");
+ assert.equal(scoreAnswers(f.questions,f.key,[{questionId:"q",optionId:"b"}],f.rubric)[0].comment,"Incorrect · Review markup languages.");
+ assert.equal(scoreAnswers(f.questions,f.key,[],f.rubric)[0].comment,"Unanswered · Review markup languages.");
+ assert.throws(()=>normalizeLearningSupport({hint:"a".repeat(501)}));assert.throws(()=>normalizeLearningSupport({hintEnabled:"true"}));
+ assert.deepEqual(normalizeLearningSupport({hint:" ",hintEnabled:true}),{});
+});
