@@ -54,7 +54,7 @@ assert.ok(channelMarkup.includes('id="displayChannelsDialog"'));
 const channelFixture='<!doctype html><html lang="en"><meta charset="utf-8"><title>Display directory fixture</title>'+channelMarkup+'<script type="module" src="/channel-fixture.mjs"></script></html>';
 const channelHarness=`
 import {createDisplayChannelManager} from "/display-channel-manager.mjs";
-const el=id=>document.getElementById(id); let rows=[],serial=0,activationAvailable=false,departmentActivationAvailable=false,devices=[{deviceId:"a".repeat(22),pairedAtMs:Date.now()-10000,expiresAtMs:Date.now()+100000}];window.fixtureChannelCalls=[];window.fixtureEnableLobby=()=>{activationAvailable=true;};window.fixtureEnableDepartments=()=>{departmentActivationAvailable=true;};
+const el=id=>document.getElementById(id); let rows=[],serial=0,activationAvailable=false,departmentActivationAvailable=false,queues=new Map(),devices=[{deviceId:"a".repeat(22),pairedAtMs:Date.now()-10000,expiresAtMs:Date.now()+100000}];window.fixtureChannelCalls=[];window.fixtureEnableLobby=()=>{activationAvailable=true;};window.fixtureEnableDepartments=()=>{departmentActivationAvailable=true;};
 const types=[{channelType:"classroom",label:"Classroom",modes:["operational_tv"],draftOnly:false},{channelType:"finance",label:"Finance",modes:["information_tv","interactive_kiosk"],draftOnly:true},{channelType:"faculty",label:"Faculty Room",modes:["information_tv"],draftOnly:true},{channelType:"lobby",label:"School Lobby",modes:["information_tv","interactive_kiosk"],draftOnly:true}];
 const manager=createDisplayChannelManager({
  host:el("displays-kiosks"),launch:el("displayChannelsOpen"),dialog:el("displayChannelsDialog"),status:el("displayChannelsStatus"),
@@ -62,8 +62,24 @@ const manager=createDisplayChannelManager({
  type:el("displayChannelType"),mode:el("displayChannelMode"),save:el("displayChannelSave"),cancel:el("displayChannelCancel"),
  reload:el("displayChannelsReload"),close:el("displayChannelsClose"),call:async(schoolId,action,data)=>{
  window.fixtureChannelCalls.push({schoolId,action,data});
- if(action==="display_channel_catalog")return {schoolId,types,activationAvailable,departmentActivationAvailable,channels:rows.filter(row=>row.schoolId===schoolId&&row.status!=="archived")};
+ if(action==="display_channel_catalog")return {schoolId,types,activationAvailable,departmentActivationAvailable,queueAvailable:departmentActivationAvailable,channels:rows.filter(row=>row.schoolId===schoolId&&row.status!=="archived")};
  let row=rows.find(item=>item.schoolId===schoolId&&item.channelId===data.channelId);
+ if(action.startsWith("display_queue_")){
+   if(!row||!row.enabled)throw Error("Inactive channel");
+   let q=queues.get(row.channelId)||{revision:0,state:"not_started",current:null,waiting:[],lastTicket:0,expiresAtMs:null};
+   let issued=null;
+   if(action!=="display_queue_get"){
+     if(q.revision!==data.expectedRevision)throw Error("Conflict");
+     q={...q,revision:q.revision+1,waiting:[...q.waiting]};
+     if(action==="display_queue_open")Object.assign(q,{state:"open",current:null,waiting:[],lastTicket:0,expiresAtMs:data.expiresAtMs});
+     if(action==="display_queue_issue"){issued=++q.lastTicket;q.waiting.push(issued);}
+     if(action==="display_queue_next")q.current=q.waiting.shift();
+     if(action==="display_queue_finish")q.current=null;
+     if(action==="display_queue_close")Object.assign(q,{state:"closed",current:null,waiting:[]});
+     queues.set(row.channelId,q);
+   }
+   return {schoolId,channelId:row.channelId,queue:q,issued,serverNow:Date.now()};
+ }
  if(action==="create_display_channel_draft"){row={...data,schoolId,channelId:String(++serial).padStart(32,"0"),revision:1,status:"draft",enabled:false,locator:"FINANCE-FIXTURE"};rows.push(row);}
  else{
    if(!row||row.revision!==data.expectedRevision)throw Object.assign(Error("Conflict"),{code:"functions/failed-precondition"});
@@ -292,6 +308,17 @@ try {
   await page.getByText("Service information saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
   await cashier.getByRole("button",{name:"Service information",exact:true}).click();
   assert.equal(await cashier.getByLabel("Published operating hours").inputValue(),"Weekdays, 8 AM–4 PM");
+  await cashier.getByRole("button",{name:"Anonymous queue",exact:true}).click();
+  await cashier.getByRole("button",{name:"Open queue",exact:true}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Open queue",exact:true}).click();
+  await cashier.getByRole("button",{name:"Issue ticket",exact:true}).click();
+  await cashier.getByText("Issued ticket: Q001",{exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Call next",exact:true}).click();
+  await cashier.getByText("Now serving: Q001 · 0 waiting",{exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Finish current",exact:true}).click();
+  await cashier.getByText("Now serving: — · 0 waiting",{exact:true}).waitFor();
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Close queue",exact:true}).click();
+  await cashier.getByText("Queue not open.",{exact:true}).waitFor();
   console.log("Class TV and gated information channel management fixture passed");
 } finally {
   await browser?.close();
