@@ -13,7 +13,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
-const {SOURCE:CHOICE_SOURCE,normalizeAnswers}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,normalizeAnswers,checkedChoiceScores}=require("./multiple-choice-assessment.js");
 const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE]);
 const {singleSubmission,courseworkResubmission}=require("./assessment-submission-policy.js");
 
@@ -352,6 +352,25 @@ function createSchoolAssessmentSubmissionService({db}){
       }
       if(!current.exists&&input.expectedSubmissionVersion!==undefined&&input.expectedSubmissionVersion!==0)
         deny("failed-precondition","The submission history changed. Reload before submitting.");
+      // Auto-check only newly deployed single-attempt objective tasks.
+      // Coursework must not acquire a grade lock simply by submitting.
+      // All reads precede writes; a failed/missing key leaves the hand-in
+      // intact and the existing teacher bulk-check recovery path available.
+      let automatic=null;
+      if(source===CHOICE_SOURCE&&singleSubmission(assessment)&&!current.exists&&
+         submissionRef.id===currentSubmissionRef.id){
+        const [key,hasGrade]=await Promise.all([
+          tx.get(db.doc(prefix+"assessment_private/"+taskId)),
+          hasSavedGrade(person.data(),ref=>tx.get(ref))
+        ]);
+        const frozenKey=key.exists?key.data():null;
+        if(!hasGrade&&frozenKey?.schoolId===ctx.schoolId&&frozenKey.taskId===taskId&&
+           frozenKey.blueprintId===assessment.blueprintId&&frozenKey.blueprintRevision===assessment.blueprintRevision&&
+           typeof (assessment.reviewerUid||assessment.ownerUid)==="string"){
+          try{automatic=checkedChoiceScores(assessment.multipleChoiceQuestions,frozenKey.multipleChoiceKey,payload.answers,assessment.rubric);}
+          catch(error){if(!(error instanceof TenantAccessError))throw error;}
+        }
+      }
       const when=FieldValue.serverTimestamp();
       const immutable={schoolId:ctx.schoolId,taskId,offeringId,studentUid:ctx.uid,personId,
         submissionSource:source,payload,submissionDigest:digest,version,submittedAt:when};
@@ -367,6 +386,19 @@ function createSchoolAssessmentSubmissionService({db}){
       }else{
         tx.create(submissionRef,{...immutable,status:"submitted",currentVersion:version,
           createdAt:when,updatedAt:when});
+      }
+      if(automatic){
+        const gradeRef=db.doc(prefix+"student_grades/"+hash(taskId,ctx.uid));
+        const values={schoolId:ctx.schoolId,taskId,offeringId,personId,studentUid:ctx.uid,
+          reviewerUid:assessment.reviewerUid||assessment.ownerUid,evidenceType:source,
+          submissionId,submissionVersion:version,submissionDigest:digest,gradeSchema:"rubric_v1",
+          ...automatic,feedback:"",draftSource:"auto_checker",status:"draft",revision:1,
+          reviewSuggested:automatic.awarded===0,updatedAt:when};
+        tx.create(gradeRef,{...values,createdAt:when});
+        tx.create(gradeRef.collection("revisions").doc("1"),{...values,createdAt:when,action:"objective_draft_checked"});
+        tx.create(db.collection(prefix+"grade_audit").doc(),{
+          schoolId:ctx.schoolId,taskId,studentUid:ctx.uid,actorUid:ctx.uid,
+          actorType:"system_on_submission",action:"objective_grade_checked",revision:1,createdAt:when});
       }
       // Delete the editable canonical-person draft only after this immutable
       // submission version has been written in the same transaction.
