@@ -4,7 +4,7 @@ import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {buildNavigationIA} from "../js/core/navigation-ia.mjs";
+import {buildNavigationIA,contextualGroupLimit} from "../js/core/navigation-ia.mjs";
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "../js/core/school-navigation-context.mjs";
 
 function nav(path,search="",hash="",ctx={hasSchoolTeacher:true}){
@@ -300,4 +300,21 @@ test("explicit Home public resources have the same contextual navigation for all
  const navSource=readFileSync("js/core/adminerva-nav.js","utf8");
  assert.match(navSource,/root\.dataset\.publicHomeShell==="true"&&root\.dataset\.verifiedRole/);
  assert.match(navSource,/id="av-workspace-filter"/);
+});
+
+
+test("platform school view follows verified context, not stale browser preference",()=>{
+ globalThis.location={pathname:"/owner-schools.html",search:"",hash:""};
+ globalThis.sessionStorage={getItem:()=>"student"};
+ assert.equal(buildNavigationIA({isPlatformOwner:true,verifiedRole:"platformowner"}).systemDefault,true);
+ globalThis.location={pathname:"/student-home.html",search:"",hash:""};
+ const preview=buildNavigationIA({isPlatformOwner:true,isStudent:true,verifiedRole:"student",platformTestMode:true,platformViewSchool:"verified-school"});
+ assert.equal(preview.systemDefault,false);assert.equal(preview.studentView,true);assert.equal(preview.activeWorkspaceId,"home");
+});
+test("contextual overflow reserves More only when required",()=>{
+ assert.equal(contextualGroupLimit([100,100,100],308,60,4),3);
+ assert.equal(contextualGroupLimit([100,100,100],307,60,4),2);
+ assert.equal(contextualGroupLimit([100,100,100],200,60,4),1);
+ assert.equal(contextualGroupLimit([100,100],80,60,4),0);
+ assert.equal(contextualGroupLimit([],0,60,4),0);
 });
