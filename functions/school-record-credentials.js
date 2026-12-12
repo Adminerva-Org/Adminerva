@@ -6,7 +6,8 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {externalView}=require("./school-external-academic-records.js");
 const {periodCoverage,formReadiness}=require("./school-academic-form-readiness.js");
-const ACTIONS=new Set(["academic_record_years","academic_record_packet","get_certificate_template","save_certificate_template","prepare_enrollment_certificate","get_enrollment_certificate","issue_enrollment_certificate","revoke_enrollment_certificate","verify_enrollment_certificate","record_good_moral_attestation","withdraw_good_moral_attestation"]);
+const {readMapping,saveAcademicFormMapping}=require("./school-academic-form-mapping.js");
+const ACTIONS=new Set(["academic_record_years","academic_record_packet","save_academic_form_mapping","get_certificate_template","save_certificate_template","prepare_enrollment_certificate","get_enrollment_certificate","issue_enrollment_certificate","revoke_enrollment_certificate","verify_enrollment_certificate","record_good_moral_attestation","withdraw_good_moral_attestation"]);
 function canonicalValue(value){
   if(Array.isArray(value))return value.map(canonicalValue);
   if(value&&typeof value==="object")return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalValue(value[key])]));
@@ -98,6 +99,7 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
     const doc=await read(db.doc(root+collection+"/"+id(recordId,330)));
     return own(doc,ctx.schoolId)?String(doc.data().name||recordId).slice(0,160):"";
   }
+  if(input.action==="save_academic_form_mapping")return saveAcademicFormMapping({db,ctx,input,requireMembership});
   if(input.action==="academic_record_years"){
     const personId=id(input.personId);await student(personId);
     const registrations=await bounded(db.collection(root+"student_registrations").where("personId","==",personId),100,"Registration history");
@@ -199,12 +201,16 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       if(snap.docs.some(doc=>!own(doc,ctx.schoolId)||doc.data().yearId!==year||doc.data().programId!==program))deny("data-loss","Academic period ownership requires reconciliation.");
       return snap.docs.map(doc=>({...doc.data(),termId:doc.id}));
     }))).flat();
-    const periods=periodCoverage({schoolId:ctx.schoolId,registrations:registrations.map(doc=>({...doc.data(),registrationId:doc.id})),terms,rows});
+    const registrationRows=registrations.map(doc=>({...doc.data(),registrationId:doc.id}));
+    const periods=periodCoverage({schoolId:ctx.schoolId,registrations:registrationRows,terms,rows});
+    const mappings=(await Promise.all(periods.groups.map(group=>readMapping({db,read,schoolId:ctx.schoolId,mode,group,rows,registrations:registrationRows,terms})))).filter(Boolean);
     const readiness=formReadiness({mode,yearId,periods,sourceComplete:blockers.length===0,lrnVerified,profile:profileData,person:a.data,externalRecords});
+    readiness.mappingReviewComplete=mappings.length>0&&mappings.length===periods.groups.length&&mappings.every(mapping=>mapping.reviewedForCurrentPacket);
+    readiness.mappingIssues=mappings.flatMap(mapping=>mapping.issues);
     return {mode,personId,yearId,studentName:a.data.displayName||"",studentNumber:a.data.studentNumber||"",
       lrnVerified,academicYears:years,
       rows:rows.sort((a,b)=>a.yearName.localeCompare(b.yearName)||a.termName.localeCompare(b.termName)||a.subjectName.localeCompare(b.subjectName)),
-      externalRecords,blockers,periods,readiness,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
+      externalRecords,blockers,periods,mappings,readiness,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
   },{readOnly:true});
   if(input.action==="get_certificate_template"){const type=credentialType(input.type);return {type,...template(await templateRef(type).get())};}
   if(input.action==="save_certificate_template"){

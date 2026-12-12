@@ -108,3 +108,22 @@ test("period coverage groups by official year, program and level; future and mis
  const readiness=formReadiness({mode:"sf10",yearId:"y",periods:data,sourceComplete:true,lrnVerified:true,profile:{sex:"female"},person:{birthDate:"2010-01-01"},externalRecords:[]});
  assert.equal(readiness.officialFormReady,false);assert.equal(readiness.sourceAndCoverageReady,false);assert.ok(readiness.blockers.some(s=>s.includes("partial")));
 });
+
+
+test("school-reviewed form mappings are exact-scope and stale after catalog changes",()=>{
+ const {mappingScope,scopeId,termBasis,subjectBasis,normalizeEntries,mappingProjection}=require("../functions/school-academic-form-mapping.js");
+ const scope=mappingScope({mode:"sf9",yearId:"y",programId:"p",gradeLevel:"11"});
+ const term={schoolId:"school",yearId:"y",programId:"p",termId:"t",name:"Semester 1",periodType:"semester",sequence:1,status:"active",revision:1};
+ const subject={schoolId:"school",subjectId:"sub",name:"Math",status:"active",revision:1};
+ const policy={revision:1,templateReference:"Reviewed template v1",periodEntries:[{termId:"t",basis:termBasis(term),slot:"Reviewed slot"}],subjectEntries:[{subjectId:"sub",basis:subjectBasis(subject),classification:"Reviewed category",reportLabel:"Math"}]};
+ const args={scope,policy,terms:[term],subjects:[subject],requiredTermIds:["t"],requiredSubjectIds:["sub"]};
+ assert.equal(mappingProjection(args).reviewedForCurrentPacket,true);
+ assert.equal(mappingProjection(args).officialFormMappingVerified,false);
+ assert.equal(mappingProjection({...args,terms:[{...term,revision:2}]}).periodEntries[0].state,"stale");
+ assert.equal(mappingProjection({...args,subjects:[]}).subjectEntries[0].state,"unavailable");
+ assert.equal(mappingProjection({...args,requiredSubjectIds:["sub","other"]}).reviewedForCurrentPacket,false);
+ assert.notEqual(scopeId(scope),scopeId({...scope,mode:"sf10"}));
+ assert.notEqual(scopeId(scope),scopeId({...scope,gradeLevel:"12"}));
+ assert.throws(()=>normalizeEntries([...policy.periodEntries,{...policy.periodEntries[0],termId:"t2"}],"period"),/unique/);
+ assert.throws(()=>normalizeEntries([{...policy.subjectEntries[0],classification:""}],"subject"));
+});

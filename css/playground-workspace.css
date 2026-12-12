@@ -2754,3 +2754,9 @@ body[data-playground-access] #projectHome .code-project-card{min-width:0}
 body[data-playground-access] #projectHome .code-project-card-top span{white-space:normal;overflow-wrap:anywhere}
 body[data-playground-access] #projectHome :is(.code-project-card,.code-project-card-actions button,.code-project-hero-actions button){transform:none;transition-property:background-color,border-color,color,box-shadow}
 @media(max-width:767px){body[data-playground-access] #projectHome .studio-library-tools input{font-size:16px;max-width:100%}}
+/* Student library and mobile action targets; active editor logic unchanged. */
+body[data-playground-access="student"] #projectHome .code-project-home-inner{padding-block:12px 24px}
+body[data-playground-access="student"] #projectHome .code-project-hero{padding:12px;gap:8px}
+body[data-playground-access="student"] #projectHome .code-project-section-head{margin:12px 0 6px}
+body[data-playground-access="student"] #projectHome .code-project-card{padding:10px;gap:6px}
+body[data-playground-access="student"] #projectHome .code-project-card p{margin-block:3px 5px}
