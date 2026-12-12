@@ -238,13 +238,15 @@ async function discoverCanonicalTvScopes({db, tx, schoolId, uid, role}) {
 function createSchoolClassTvService({
   db, resolveRoster, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER,
+  lobbyEnabled = () => false,
   issuanceFormat = () => process.env.ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED==="true"?FORMATS.alphanumeric:FORMATS.numeric, now = Date.now
 }) {
   return async request => {
     const input = request?.data;
     if(CHANNEL_ACTIONS.has(input?.action)){
       if(configuredPilot()!==CANONICAL_SCOPE_MODE)throw disabled();
-      return manageDisplayChannels({db,request,now:now()});
+      return manageDisplayChannels({db,request,now:now(),activationEnabled:lobbyEnabled()===true&&issuanceFormat()===FORMATS.alphanumeric,
+        secret:["activate_display_channel","rotate_display_channel_code","reveal_display_channel_code"].includes(input.action)?pairingSecret():null});
     }
     if (!input || !(["access", "officer_set", "officer_list", "officer_sections", "admin_sections"].includes(input.action) ||
         CONTENT_ACTIONS.has(input.action) || DISPLAY_ACTIONS.has(input.action) || ADMIN_ACTIONS.has(input.action))) throw new TenantAccessError("invalid-argument", "Choose a supported Class TV action.");
