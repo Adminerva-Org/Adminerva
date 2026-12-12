@@ -18,6 +18,50 @@ const requestedSubjectId=params.get("subjectId")||"";
 const requestedSubjectName=params.get("subject")||"";
 const forceLegacy=params.get("legacy")==="1";
 let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,streamData=null,streamLimit=20;
+let discussion=null,discussionBusy=false;
+const commentDrafts=new Map(),openDiscussions=new Set();
+function discussionAllowed(kind){
+  return Boolean(!legacyMode&&!busy&&!discussionBusy&&current?.offeringId&&discussion?.offeringId===current.offeringId&&
+    discussion.schoolId===picker?.scope.current?.schoolId&&discussion.uid===auth.currentUser?.uid&&
+    discussion[kind]===true);
+}
+function discussionControls(){
+  const allowed=discussionAllowed("canPost");
+  el("subjectPostForm").hidden=!allowed;
+  el("subjectPostBody").disabled=!allowed;
+  el("subjectPostForm").querySelector('button[type="submit"]').disabled=!allowed;
+  el("subjectOfferingSelect").disabled=discussionBusy;
+}
+function clearDiscussion(){
+  discussion=null;commentDrafts.clear();openDiscussions.clear();
+  el("subjectPostBody").value="";el("subjectDiscussionStatus").textContent="";
+  discussionControls();
+}
+async function publishDiscussion(kind,body,postId=""){
+  const permission=kind==="create"?"canPost":"canComment",text=String(body||"").trim();
+  if(!discussionAllowed(permission)||!text||text.length>(kind==="create"?6000:2000))return;
+  const context=discussion,turn=epoch;
+  discussionBusy=true;discussionControls();
+  el("subjectRefresh").disabled=true;
+  el("subjectDiscussionStatus").textContent="Publishing…";
+  try{
+    const result=await scoped(streamApi,kind,{offeringId:context.offeringId,body:text,...(postId?{postId}:{kind:"post"})});
+    if(turn!==epoch||auth.currentUser?.uid!==context.uid)return;
+    const id=kind==="create"?result?.postId:result?.commentId;
+    if(!id||result.status!=="active")throw Error("Publication could not be confirmed.");
+    if(kind==="create")el("subjectPostBody").value="";
+    else{commentDrafts.delete(postId);openDiscussions.add(postId);}
+    el("subjectDiscussionStatus").textContent=kind==="create"?"Post published.":"Comment published.";
+  }catch(error){
+    if(turn!==epoch||auth.currentUser?.uid!==context.uid)return;
+    el("subjectDiscussionStatus").textContent="Publication could not be confirmed. Check the refreshed discussion before trying again. "+(error?.message||"");
+  }finally{
+    discussionBusy=false;
+    if(turn===epoch&&auth.currentUser?.uid===context.uid)await refresh();
+    else clearDiscussion();
+  }
+}
+
 
 function make(tag,cls,text){
   const node=document.createElement(tag);if(cls)node.className=cls;
@@ -86,7 +130,7 @@ function renderHeader(){
   if(current?.offeringId)select.value=current.offeringId;
   el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
-  el("subjectPostForm").hidden=true;
+  discussion=null;discussionControls();
   el("subjectParticipationNote").textContent=current?(legacyMode?"Class discussion is not available in this existing classroom.":"Checking discussion availability…"):"Choose an accessible class.";
   updateLinks();
 }
@@ -166,6 +210,34 @@ function postCard(post,pinned=false){
   top.append(identity);if(pinned)top.append(badge("Pinned","blue"));card.append(top);
   if(post.body)card.append(make("p","whitespace-pre-wrap text-sm text-slate-700 mt-3 leading-6",post.body));
   if(post.linkUrl){const link=make("a","inline-block mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-cyan-800","Open shared link ↗");link.href=post.linkUrl;link.target="_blank";link.rel="noopener noreferrer";card.append(link);}
+  if(!legacyMode&&post.postId){
+    const comments=Array.isArray(post.comments)?post.comments:[];
+    if(comments.length||discussion?.canComment===true){
+      const details=make("details","mt-2 border-t border-slate-200 pt-1");
+      details.open=openDiscussions.has(post.postId);
+      details.append(make("summary","cursor-pointer text-sm font-bold text-cyan-800 py-2 min-h-[44px]",comments.length+" comment"+(comments.length===1?"":"s")));
+      details.addEventListener("toggle",()=>{if(!details.isConnected)return;if(details.open)openDiscussions.add(post.postId);else openDiscussions.delete(post.postId);});
+      const rows=make("div","grid gap-2");
+      for(const comment of comments){
+        const row=make("div","rounded-lg bg-slate-50 px-3 py-2 text-sm");
+        row.append(make("p","text-xs font-bold text-slate-700",[comment.authorName||"Class member",date(comment.createdAt)].filter(Boolean).join(" · ")),make("p","mt-1 whitespace-pre-wrap break-words text-slate-800",comment.body||""));
+        rows.append(row);
+      }
+      if(discussion?.canComment===true){
+        const form=make("form","grid gap-1 mt-2");
+        const label=make("label","text-xs font-bold text-slate-700","Add a comment");
+        const input=make("textarea","block w-full rounded-lg border border-slate-300 p-2 text-sm");
+        input.rows=2;input.maxLength=2000;input.required=true;input.value=commentDrafts.get(post.postId)||"";
+        input.addEventListener("input",()=>commentDrafts.set(post.postId,input.value));
+        label.append(input);
+        const submit=make("button","justify-self-end rounded-lg bg-cyan-800 text-white px-3 py-2 text-sm font-bold min-h-[44px]","Post comment");
+        submit.type="submit";form.append(label,submit);
+        form.addEventListener("submit",event=>{event.preventDefault();if(!discussionAllowed("canComment"))return;void publishDiscussion("create_comment",input.value,post.postId);});
+        rows.append(form);
+      }
+      details.append(rows);card.append(details);
+    }
+  }
   return card;
 }
 function gradeCard(grade,task){
@@ -234,7 +306,10 @@ function renderClassContext(stream){
     host.append(make("span","rounded-md border border-slate-600 px-2 py-1 text-xs text-slate-100",[days[meeting.day]||meeting.day,meeting.startTime+"–"+meeting.endTime,meeting.room].filter(Boolean).join(" · ")));
   }
   const note=el("subjectParticipationNote");
-  note.textContent=stream.error?"Discussion settings unavailable. Refresh to retry.":stream.viewer?.muted?"Your teacher has restricted your participation. You can still read classroom activity.":stream.canPost||stream.canComment?"Your teacher allows class discussion. Student posting and commenting controls are not available on this page yet.":"This classroom is read-only for students.";
+  const active=!stream.error&&!legacyMode&&stream.offeringId===current?.offeringId&&Boolean(auth.currentUser?.uid)&&Boolean(picker?.scope.current?.schoolId);
+  discussion=active?{offeringId:current.offeringId,schoolId:picker.scope.current.schoolId,uid:auth.currentUser.uid,canPost:stream.canPost===true&&!stream.viewer?.muted,canComment:stream.canComment===true&&!stream.viewer?.muted}:null;
+  note.textContent=!active?"Discussion settings unavailable. Refresh to retry.":stream.viewer?.muted?"Your teacher has restricted your participation. You can still read classroom activity.":discussion.canPost?"You can post and participate according to your teacher’s settings.":discussion.canComment?"You can comment on class posts.":"This classroom is read-only for students.";
+  discussionControls();
 }
 async function loadStatuses(tasks,grades=new Map()){
   const map=new Map(),queue=tasks.filter(task=>!grades.has(task.taskId)&&task.windowStatus!=="upcoming");
@@ -270,7 +345,7 @@ async function refreshLegacy(){
 }
 
 async function refresh(){
-  if(!picker?.scope.current||busy)return;
+  if(!picker?.scope.current||busy||discussionBusy)return;
   const turn=++epoch;busy=true;legacyMode=false;el("subjectRefresh").disabled=true;setStatus("Loading your classroom stream…");
   current=null;profile=null;renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());
   try{
@@ -300,9 +375,11 @@ async function refresh(){
     setStatus(missing.length?"Partially loaded. Unavailable: "+missing.join(", ")+". Refresh to retry.":tasks.length||posts.length||grades.size?"Classroom is up to date.":"This classroom has no activity yet.",Boolean(missing.length));
   }catch(error){
     if(turn===epoch){el("subjectParticipationNote").textContent="Discussion settings unavailable. Refresh to retry.";setStatus(error?.message||"Your classroom could not be loaded.",true);}
-  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;}}
+  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
 }
+el("subjectPostForm").addEventListener("submit",event=>{event.preventDefault();void publishDiscussion("create",el("subjectPostBody").value);});
 el("subjectOfferingSelect").addEventListener("change",event=>{
+  if(discussionBusy){event.target.value=current?.offeringId||"";return;}
   const selected=(profile?.classes||[]).find(item=>item.offeringId===event.target.value);
   if(!selected)return;const q=new URLSearchParams();q.set("subjectId",selected.subjectId);q.set("subject",selected.subject);q.set("offeringId",selected.offeringId);
   if(legacyMode)q.set("legacy","1");
@@ -314,7 +391,8 @@ el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy
 picker=createTenantSchoolPicker({
   host:el("subjectSchoolSwitcher"),status:null,
   onBeforeChange:async()=>{
-    if(busy)throw new Error("Finish loading before switching schools.");
+    if(busy||discussionBusy)throw new Error("Finish loading or publishing before switching schools.");
+    clearDiscussion();
     ++epoch;profile=null;current=null;streamData=null;legacyMode=false;
     el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";
     renderHeader();renderSummary([],new Map(),new Map(),[]);
