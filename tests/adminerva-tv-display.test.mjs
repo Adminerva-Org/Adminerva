@@ -58,7 +58,7 @@ test("dedicated app shell is independent of personal auth and does not store cla
 
 test("disconnect clears the local screen before the network release and does not retain the token", async () => {
   const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
-  assert.match(script, /reset\("Disconnecting this classroom display…"[\s\S]*?await api\("release", \{\}, controller\)/);
+  assert.match(script, /reset\("Disconnecting this display…"[\s\S]*?await api\("release", \{\}, controller\)/);
   assert.match(script, /localStorage.setItem\(DISCONNECT_PENDING, "1"\)/);
   assert.doesNotMatch(script, /sessionStorage|sendBeacon/);
 });
@@ -424,4 +424,52 @@ test("classroom feed refuses unsupported or partially typed channels",()=>{
  assert.equal(receivedFeed(feed,0).channelType,"classroom");
  assert.equal(receivedFeed({...feed,channelType:"classroom",displayMode:"operational_tv"},0).displayMode,"operational_tv");
  for (const channel of [{channelType:"finance",displayMode:"kiosk"},{channelType:"classroom",displayMode:"information_tv"},{channelType:"classroom"},{displayMode:"operational_tv"},{channelType:null,displayMode:null}]) assert.equal(receivedFeed({...feed,...channel},0),null);
+});
+
+
+test("lobby feed projection is typed, fresh and excludes private data",()=>{
+ const lobby={channelType:"lobby",displayMode:"information_tv",label:"Entrance",schoolName:"Fixture school",date:"2026-12-10",
+  timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"unavailable",items:[],token:"private",attendance:{total:99}};
+ const parsed=receivedFeed(lobby,500);
+ assert.equal(parsed.ttlMs,19500);assert.equal(parsed.schoolName,"Fixture school");assert.equal(parsed.token,undefined);assert.equal(parsed.attendance,undefined);
+ for(const bad of [{...lobby,displayMode:"interactive_kiosk"},{...lobby,schoolName:""},{...lobby,timeZone:"fake/zone"},{...lobby,itemState:"ready"},{...lobby,items:[{title:"unreviewed"}]}])assert.equal(receivedFeed(bad,0),null);
+ assert.equal(receivedFeed(lobby,20000),null);
+});
+
+test("gateway preserves typed lobby cookies and rejects wrong feeds and mixed scopes",async()=>{
+ const config=gatewayConfig(gatewayEnv),scope={schoolId:"fixture",channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+ const lobby={channelType:"lobby",displayMode:"information_tv",label:"Entrance",schoolName:"Fixture school",date:"2026-12-10",
+ timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"unavailable",items:[],privateField:"must not leak"};
+ const credential={...scope,...deviceFixture};
+ assert.equal(issueDeviceCookie({...credential,sectionId:"anselm"},config,start),null);
+ assert.equal(issueDeviceCookie({...credential,displayMode:"interactive_kiosk"},config,start),null);
+ let reply=lobby;const forwarded=[];
+ const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
+  requestUpstream:async(url,options)=>{
+   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   return Response.json(url.endsWith("/pair")?{paired:true,...credential}:url.endsWith("/release")?{released:true}:reply);
+ }}));
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ const send=(path,value,cookie)=>new Promise((resolve,reject)=>{
+  const body=JSON.stringify(value);
+  const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",
+   headers:{Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
+    "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})}},res=>{
+   let data="";res.on("data",chunk=>data+=chunk);res.on("end",()=>resolve({status:res.statusCode,data,headers:res.headers}));
+  });req.on("error",reject);req.end(body);
+ });
+ try{
+  const paired=await send("/api/class-tv/pair",{code:"K7M4X9P2"});assert.equal(paired.status,200);
+  assert.deepEqual(JSON.parse(paired.data),{paired:true});
+  const cookie=paired.headers["set-cookie"][0].split(";")[0];
+  const expected={...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token};
+  assert.deepEqual(readDeviceCookie(cookie,config,start),expected);
+  const loaded=await send("/api/class-tv/feed",{},cookie);assert.equal(loaded.status,200);
+  assert.equal(JSON.parse(loaded.data).schoolName,"Fixture school");assert.ok(!loaded.data.includes("must not leak"));assert.ok(!loaded.data.includes(deviceFixture.token));
+  assert.deepEqual(forwarded[1],expected);
+  reply=feed;assert.equal((await send("/api/class-tv/feed",{},cookie)).status,503);
+  assert.equal((await send("/api/class-tv/feed",{schoolId:"foreign"},cookie)).status,400);
+  const released=await send("/api/class-tv/release",{},cookie);assert.equal(released.status,200);
+  assert.match(released.headers["set-cookie"][0],/Max-Age=0/);
+ }finally{await new Promise(resolve=>server.close(resolve));}
 });
