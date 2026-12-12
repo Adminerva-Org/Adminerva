@@ -58,6 +58,7 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-label{font-size:.8rem;font-weight:800;color:#334155}
     #schoolAssessmentStudioHost .tl-choice-question-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
     #schoolAssessmentStudioHost .tl-choice-item-tools{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;min-width:0}
+    #schoolAssessmentStudioHost .tl-choice-item-tools .tl-choice-ai-mode{width:auto;max-width:100%;min-height:44px;font-size:.8rem}
     #schoolAssessmentStudioHost .tl-choice-item-tools .tl-action{min-height:44px;padding:.4rem .65rem;font-size:.75rem}
     #schoolAssessmentStudioHost .tl-choice-item-tools .tl-action:disabled{opacity:.4;cursor:not-allowed}
     #schoolAssessmentStudioHost .tl-choice-points{display:flex;align-items:center;gap:.5rem;font-size:.8rem;font-weight:700}
