@@ -28,15 +28,20 @@ export function isClassroomChannel(value) {
   return Boolean(value && ((!Object.hasOwn(value,"channelType") && !Object.hasOwn(value,"displayMode")) ||
     (value.channelType==="classroom" && value.displayMode==="operational_tv")));
 }
+export const INFORMATION_CHANNEL_LABELS=Object.freeze({lobby:"School information display",faculty:"Faculty room information",registrar:"Registrar information",finance:"Finance office information",canteen:"Canteen information",library:"Library information",school_store:"School store information",school_admin:"School administration information"});
+export function isInformationChannel(value){
+ return Boolean(value&&typeof value.channelType==="string"&&Object.hasOwn(INFORMATION_CHANNEL_LABELS,value.channelType)&&value.displayMode==="information_tv");
+}
 export function isLobbyChannel(value) {
   return Boolean(value && value.channelType==="lobby" && value.displayMode==="information_tv");
 }
-export function lobbyScope(value) {
-  if(!isLobbyChannel(value)||typeof value.schoolId!=="string"||!ID.test(value.schoolId)||
+export function informationScope(value) {
+  if(!isInformationChannel(value)||typeof value.schoolId!=="string"||!ID.test(value.schoolId)||
     typeof value.channelId!=="string"||! /^[a-f0-9]{32}$/.test(value.channelId)||
     Object.hasOwn(value,"sectionId")||Object.hasOwn(value,"yearId"))return null;
-  return {schoolId:value.schoolId,channelId:value.channelId,channelType:"lobby",displayMode:"information_tv"};
+  return {schoolId:value.schoolId,channelId:value.channelId,channelType:value.channelType,displayMode:"information_tv"};
 }
+export function lobbyScope(value){return isLobbyChannel(value)?informationScope(value):null;}
 const plain = (value, limit) => typeof value === "string" && value.length <= limit;
 export function attendanceProjection(value) {
   const keys=["present","late","absent","excused","unmarked"];
@@ -78,7 +83,7 @@ export function publicSchoolLogo(value){
  }catch{return null;}
 }
 export function receivedLobbyFeed(reply,elapsedMs){
-  if(!isLobbyChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
+  if(!isInformationChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
     !plain(reply.schoolName,160)||!reply.schoolName.trim()||
     (reply.schoolShortName!==undefined&&!plain(reply.schoolShortName,60))||
     !Number.isSafeInteger(reply.serverNow)||reply.serverNow<0||
@@ -97,11 +102,11 @@ export function receivedLobbyFeed(reply,elapsedMs){
     items.push({title:row.title,body:row.body,visibleUntil:row.visibleUntil});
   }
   // Explicit projection; no private metadata or classroom fields.
-  return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
+  return {channelType:reply.channelType,displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
     timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo)};
 }
 export function receivedFeed(reply, elapsedMs) {
-  if(isLobbyChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
+  if(isInformationChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
   if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
       !Number.isSafeInteger(reply.serverNow) || !Number.isSafeInteger(reply.validUntil) ||
       reply.validUntil <= reply.serverNow || !Number.isFinite(elapsedMs) || elapsedMs < 0 ||
