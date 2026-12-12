@@ -408,7 +408,7 @@ if(panel&&list&&status&&schoolHost){
     updateChoiceProgress();if(generalDraft)storeGeneralDraftFromInputs(generalDraft);
   });
   const generalSubmitButton=document.getElementById("v4GeneralSubmissionSubmit");
-  const recoveryChoices=node("div","mt-3 flex flex-wrap gap-2");
+  const recoveryChoices=node("div","w-full flex flex-wrap gap-2");
   recoveryChoices.setAttribute("role","group");
   recoveryChoices.setAttribute("aria-label","Choose the assessment draft to recover");
   generalStatus.after(recoveryChoices);

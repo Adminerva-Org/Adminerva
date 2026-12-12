@@ -148,7 +148,7 @@ function appendChoiceQuestion(question={},deferTotal=false){
  points.addEventListener("input",updateChoiceTotal);
  const options=choiceControl("div",{className:"space-y-2"});
  const add=actionButton("Add option",()=>appendOption({}),true);
- const remove=actionButton("Remove question",()=>{if((prompt.value.trim()||options.querySelector('input[type="text"]')?.value.trim())&&!confirm("Remove this question from the draft?"))return;row.remove();updateChoiceTotal();},true);
+ const remove=actionButton("Remove question",()=>{if((prompt.value.trim()||[...options.querySelectorAll('input[type="text"]')].some(input=>input.value.trim()))&&!confirm("Remove this question from the draft?"))return;row.remove();updateChoiceTotal();},true);
  function appendOption(option={}){
   if(options.children.length>=6)return;
   const line=choiceControl("div",{className:"tl-choice-option min-w-0"});
@@ -185,8 +185,12 @@ function readChoiceQuestions(){
   const correct=row.querySelector('input[type="radio"]:checked');
   const prompt=row.querySelector("[data-choice-prompt]").value.trim();
   const points=Number(row.querySelector("[data-choice-points]").value);
-  if(!prompt||!correct||options.some(option=>!option.text)||!Number.isInteger(points)||points<1||points>100)
-   throw Error("Complete the prompt, options, correct answer and whole points for question "+(index+1)+".");
+  const invalid=!prompt||!correct||options.some(option=>!option.text)||!Number.isInteger(points)||points<1||points>100;
+  const duplicate=new Set(options.map(option=>option.text.toLowerCase())).size!==options.length;
+  if(invalid||duplicate){
+   row.scrollIntoView({block:"center"});row.querySelector("textarea").focus({preventScroll:true});
+   throw Error(duplicate?"Use distinct answer options for question "+(index+1)+".":"Complete the prompt, options, correct answer and whole points for question "+(index+1)+".");
+  }
   return {id:row.dataset.questionId,prompt,points,options,correctOptionId:correct.closest("[data-option-id]").dataset.optionId};
  });
  const rubric=questions.map((q,index)=>({name:"Question "+(index+1),points:q.points}));
@@ -951,7 +955,7 @@ async function refresh(){
 }
 document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListener("click",()=>{
   filter=button.dataset.filter;
-  const url=new URL(location.href);url.searchParams.set("view",filter);history.replaceState(null,"",url);
+  const url=new URL(location.href);url.searchParams.set("view",filter);url.searchParams.delete("task");requestedDeployment="";history.replaceState(null,"",url);
   if(filter!=="deployed"&&finalSaveRefreshTimer){
     clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;
   }

@@ -993,10 +993,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         ". Its rubric breakdown was not recorded. Enter and review a fresh breakdown before saving any replacement draft."));
     }
     if(currentTask?.submissionSource==="multiple_choice"){
-      const details=make("details","rounded-lg border border-slate-200 p-3");details.open=!grade;
+      const details=make("details","rounded-lg border border-slate-200 p-3");
       details.append(make("summary","cursor-pointer text-sm font-bold text-slate-800","Item scores ("+reviewRubric().length+") · optional manual review"));
       const rows=make("div","grid gap-2 mt-2");details.append(rows);host.append(details);host=rows;
-      if(!grade)details.open=false;
     }
     reviewRubric().forEach((criterion,index)=>{
       const saved=prior[index]||(currentTask?.historicalRubricMode==="scalar_manual"&&index===0&&grade?{awardedPoints:grade.awarded,pendingPoints:grade.pending||0}:{});
