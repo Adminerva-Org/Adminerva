@@ -28,6 +28,15 @@ export function isClassroomChannel(value) {
   return Boolean(value && ((!Object.hasOwn(value,"channelType") && !Object.hasOwn(value,"displayMode")) ||
     (value.channelType==="classroom" && value.displayMode==="operational_tv")));
 }
+export function isLobbyChannel(value) {
+  return Boolean(value && value.channelType==="lobby" && value.displayMode==="information_tv");
+}
+export function lobbyScope(value) {
+  if(!isLobbyChannel(value)||typeof value.schoolId!=="string"||!ID.test(value.schoolId)||
+    typeof value.channelId!=="string"||! /^[a-f0-9]{32}$/.test(value.channelId)||
+    Object.hasOwn(value,"sectionId")||Object.hasOwn(value,"yearId"))return null;
+  return {schoolId:value.schoolId,channelId:value.channelId,channelType:"lobby",displayMode:"information_tv"};
+}
 const plain = (value, limit) => typeof value === "string" && value.length <= limit;
 export function attendanceProjection(value) {
   const keys=["present","late","absent","excused","unmarked"];
@@ -48,7 +57,23 @@ export function prayerProjection(value) {
   }
   return result;
 }
+export function receivedLobbyFeed(reply,elapsedMs){
+  if(!isLobbyChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
+    !plain(reply.schoolName,160)||!reply.schoolName.trim()||
+    !Number.isSafeInteger(reply.serverNow)||reply.serverNow<0||
+    !Number.isSafeInteger(reply.validUntil)||reply.validUntil<=reply.serverNow||
+    !Number.isFinite(elapsedMs)||elapsedMs<0||!plain(reply.timeZone,80)||
+    typeof reply.date!=="string"||! /^\d{4}-\d{2}-\d{2}$/.test(reply.date)||
+    reply.itemState!=="unavailable"||!Array.isArray(reply.items)||reply.items.length!==0)return null;
+  try{new Intl.DateTimeFormat("en",{timeZone:reply.timeZone}).format(reply.serverNow);}catch{return null;}
+  const ttlMs=Math.min(30000,reply.validUntil-reply.serverNow)-elapsedMs;
+  if(!(ttlMs>0))return null;
+  // Explicit projection; no private metadata or classroom fields.
+  return {channelType:"lobby",displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,
+    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:"unavailable",items:[]};
+}
 export function receivedFeed(reply, elapsedMs) {
+  if(isLobbyChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
   if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
       !Number.isSafeInteger(reply.serverNow) || !Number.isSafeInteger(reply.validUntil) ||
       reply.validUntil <= reply.serverNow || !Number.isFinite(elapsedMs) || elapsedMs < 0 ||
