@@ -78,3 +78,16 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
 [data-home-stable] .av-public-hero .av-button-row>a{min-height:44px;display:inline-flex;align-items:center}
 [data-home-stable] #guest-content a.av-learning-card{min-height:112px}
 @media(max-width:560px){[data-home-stable] .avx-operations-header>div:first-child{align-items:flex-start;flex-direction:column}}
+/* Student Home only: denser stable destinations, without another mode. */
+#student-regular-home .av-home-hero{padding:.75rem 1rem;gap:.65rem}
+#student-regular-home .av-home-mascot{width:48px;height:48px;flex-basis:48px}
+#student-regular-home .avx-world-destination-grid{gap:.5rem}
+#student-regular-home .avx-world-destination-grid>a.av-home-task{grid-template-columns:36px minmax(0,1fr);min-height:0;padding:.65rem;gap:.15rem .65rem;align-content:center}
+#student-regular-home .av-home-tool-art{width:36px;height:36px;align-self:center}
+#student-regular-home .av-home-controls{margin-bottom:.35rem}
+#student-regular-home .av-home-search-status:empty{display:none}
+#student-regular-home [aria-label="More actions"]{margin-top:.8rem;gap:.5rem}
+#student-regular-home [aria-label="More actions"]>div{padding:.75rem;min-width:0;border-radius:.75rem}
+#student-regular-home [aria-label="More actions"] a{display:inline-flex;align-items:center;min-height:44px;margin-top:.15rem}
+#student-regular-home .av-action-card[aria-labelledby="gettingStartedHeading"]{margin-top:.75rem;padding:.75rem}
+#student-regular-home .av-action-card[aria-labelledby="gettingStartedHeading"]>div:last-child{margin-top:.2rem;gap:.75rem}
