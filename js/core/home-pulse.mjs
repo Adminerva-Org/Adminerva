@@ -1,4 +1,4 @@
-/** Optional, verified account-specific home insights. No new backend endpoints. */
+/** Optional verified Home insights, using the existing schoolAssessments callable. */
 import {app,auth,db} from './firebase-core.js?v=1.3.0';
 import {onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js';
 import {getFunctions,httpsCallable} from 'https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js';
@@ -29,6 +29,51 @@ if(home&&nav){
   setStatus('loading','Checking your account…');
   const metrics=[...summary.querySelectorAll('.av-pulse-metric')];
   const head=summary.querySelector('.av-pulse-head');
+  const grid=summary.querySelector('.av-pulse-grid');
+  const extraMetrics=[];
+  function clearExtraMetrics(){for(const node of extraMetrics.splice(0))node.remove();}
+  function addExtraMetric(label,value,description){
+    const article=document.createElement('article');article.className='av-pulse-metric';
+    for(const [tag,text] of [['span',label],['strong',String(value)],['p',description]]){
+      const node=document.createElement(tag);node.textContent=text;article.append(node);
+    }
+    grid.append(article);extraMetrics.push(article);
+  }
+  function showWorkload(result,schoolId){
+    if(result?.schoolId!==schoolId||result.kind!==role)throw new Error('Workload school context mismatch.');
+    const student=role==='student';
+    const primary=student?['Open without submission','Past due without submission']:['Submissions without a saved grade','Saved draft grades'];
+    if(result.status!=='ready'){
+      update(0,primary[0],'Unavailable','Open the source workspace to verify.');
+      update(1,primary[1],'Unavailable','Counts are not assumed to be zero.');
+      setStatus('attention',result.status==='limit'?'The assessment workload exceeds the current summary capacity. Use Assignments or Review & Grade for the full records.':'The verified workload is unavailable. Use the source workspace and retry.');
+      return;
+    }
+    const counts=result.counts;
+    const keys=student?['openUnsubmitted','pastDue','revisionRequested','completed','upcoming','waiting','unknown']:['ungraded','draftGrades','published','revisionRequested','unknown'];
+    if(!counts||keys.some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||
+      !Number.isSafeInteger(result.taskCount)||result.taskCount<0)throw new Error('Invalid workload response.');
+    if(student){
+      update(0,primary[0],String(counts.openUnsubmitted),'Open assignments with no recorded submission or released result.');
+      update(1,primary[1],String(counts.pastDue),'Past the listed deadline without a recorded submission; late policies may still allow work.');
+      addExtraMetric('Revision requested',counts.revisionRequested,'Teacher requested another submission version.');
+      addExtraMetric('Submitted or released',counts.completed,'A submission or released result is recorded.');
+      addExtraMetric('Upcoming',counts.upcoming,'Not open yet.');
+      addExtraMetric('Waiting or closed',counts.waiting,'Check the teacher-controlled assignment window.');
+    }else{
+      update(0,primary[0],String(counts.ungraded),'Current verified submitted evidence without a saved grade.');
+      update(1,primary[1],String(counts.draftGrades),'Saved drafts require review or release; not necessarily eligible to publish.');
+      addExtraMetric('Published results',counts.published,'Published grades matching the current submission version.');
+      addExtraMetric('Revision requested',counts.revisionRequested,'Returned work awaiting a new version.');
+    }
+    if(counts.unknown)addExtraMetric('Needs verification',counts.unknown,'Conflicting or incomplete record bindings. Check the source workspace.');
+    const deadline=student&&Number.isFinite(result.nextDeadline)&&result.nextDeadline>Date.now()?
+      ' Next listed deadline: '+new Date(result.nextDeadline).toLocaleString()+'.':'';
+    const checked=Number.isFinite(result.asOf)&&result.asOf>0?' Checked '+new Date(result.asOf).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'.':'';
+    setStatus(counts.unknown?'attention':'ready',
+      'Based on '+result.taskCount+' '+(student?'published assignments':'currently assigned deployments')+'.'+
+      (counts.unknown?' Some records need verification; counts exclude those records.':'')+deadline+checked);
+  }
   const update=(index,label,value,description)=>{
     const element=metrics[index];
     element.querySelector('span').textContent=label;
@@ -58,7 +103,7 @@ if(home&&nav){
     if(loading||(!force&&readyContext===context.key&&Date.now()-lastLoaded<120000))return;
     readyUid=user.uid;readyContext=context.key;loading=true;
     const token=++generation;
-    links.replaceChildren();
+    links.replaceChildren();clearExtraMetrics();
     const current=()=>verifiedContext()?.key===context.key&&token===generation;
     summary.hidden=false;
     head.querySelector('h2').textContent=role==='student'?'Your verified practice progress':'Recent evidence snapshot';
@@ -86,11 +131,26 @@ if(home&&nav){
         track.hidden=true;setStatus('attention','No school results have been combined.');return;
       }
       if(school){
-        const result=(await assessmentApi({schoolId:school.schoolId,action:role==='student'?'list_student':'list_teacher',...(role==='student'?{includeChoiceQuestions:false}:{})})).data;
+        let result,workloadSupported=true;
+        try{
+          result=(await assessmentApi({schoolId:school.schoolId,action:role==='student'?'home_student_workload':'home_teacher_workload'})).data;
+        }catch(error){
+          if(!current())return;
+          // Frontend may be released before the callable update. Keep the
+          // older window/inventory summary rather than invent pending counts.
+          if(String(error?.code||'').replace(/^functions\//,'')!=='invalid-argument')throw error;
+          workloadSupported=false;
+          result=(await assessmentApi({schoolId:school.schoolId,action:role==='student'?'list_student':'list_teacher',...(role==='student'?{includeChoiceQuestions:false}:{})})).data;
+        }
         if(!current())return;
         head.querySelector('h2').textContent=role==='student'?'Your learning workspace':'Your teaching workspace';
         head.querySelector('p').textContent=school.name||school.schoolId;
         track.hidden=true;
+        if(workloadSupported){
+          showWorkload(result,school.schoolId);
+          shortcuts(role==='student'?[['Assignments','student-assessments.html'],['Classroom','student-classroom.html'],['My Grades','school-student-grades.html']]:[['Review & Grade','school-gradebook.html?view=review'],['Class Record','class-record.html']]);
+          return;
+        }
         if(role==='student'){
           if(!Array.isArray(result.assignments))throw new Error('Assignment summary unavailable.');
           const tasks=result.assignments,open=tasks.filter(t=>t.windowStatus==='open'),upcoming=tasks.filter(t=>t.windowStatus==='upcoming');
@@ -154,6 +214,7 @@ if(home&&nav){
       }
     }catch{
       if(!current())return;
+      clearExtraMetrics();
       update(0,role==='student'?'Missions completed':'Awaiting inspection','Unavailable','Could not access the saved records.');
       update(1,role==='student'?'Completed courses':'Approved evidence','Unavailable','Use the full workspace to retry.');
       setStatus('error','Summary is unavailable. Your projects, assessments and existing data are unchanged.');
