@@ -4,6 +4,7 @@
 // budget, per-channel budget, device collection, pool and lease primitives.
 const {lobbyTarget,sameLobbyScope}=require("./school-display-channel-types.js");
 const {lobbyProjection,presentation}=require("./school-display-channels.js");
+const {brandingProjection}=require("./school-branding.js");
 const {issueDevice,deviceAccepted,renewedDeviceExpiry}=require("./school-class-tv-pairing.js");
 const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=require("./school-class-tv-device-store.js");
 
@@ -88,6 +89,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
  const {scope,config,school,ref,record,poolRef,leases}=lease;
  const profile=(await tx.get(db.doc(prefix(scope)+"configuration/profile"))).data();
  if(profile&&profile.schoolId!==scope.schoolId)return null;
+ const branding=brandingProjection((await tx.get(db.doc(prefix(scope)+"configuration/branding"))).data(),scope.schoolId);
  // Institution identity and explicit public-display publications only.
  const schoolName=safeText(profile?.officialName,160)||safeText(school.displayName,160);
  if(!schoolName)return null;
@@ -106,7 +108,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
  return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,schoolShortName:safeText(profile?.shortName,60),timeZone,date,
-   presentation:presentation(config.presentation),serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
+   schoolLogo:branding?.logo??null,presentation:presentation(config.presentation),serverNow:now,validUntil:Math.min(now+30000,expiresAtMs,...items.map(item=>item.visibleUntil)),leaseExpiresAtMs:expiresAtMs,itemState:"ready",items};
 }
 async function releaseLobby({db,tx,input,secret,now}){
  const lease=await authorizedLobby({db,tx,input,secret,now});
