@@ -89,19 +89,28 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-home-workspace-2");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-home-workspace-3");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
     hasSchoolTeacher,hasSchoolStudent,v4OnlyTeacher,v4OnlyStudent,platformTestMode,hasAdvisory:advisoryGranted,
-    verifiedRole:root.dataset.verifiedRole,platformViewSchool:root.dataset.platformViewSchool,platformAssistMode:root.dataset.platformAssistMode==="true"
+    verifiedRole:root.dataset.verifiedRole,platformViewSchool:root.dataset.platformViewSchool,platformAssistMode:root.dataset.platformAssistMode==="true",
+    verifiedSchoolId:root.dataset.verifiedRole?root.dataset.verifiedSchoolId:""
   });
   const {groups,currentArea,currentPage,currentRoute,workspaceRoute,homeRoute,homeLabel,roleLabel,
-    workspaceSections,activeWorkspaceId}=ia;
+    workspaceSections,activeWorkspaceId,breadcrumbs}=ia;
   currentRole=ia.systemDefault?"platformowner":ia.studentView?"student":ia.schoolAdminView?"schooladmin":
     ia.registrarView?"registrar":"teacher";
   const escapeHTML = value => String(value??"").replace(/[&<>"']/g, char =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  const breadcrumbMarkup=(breadcrumbs?.length?breadcrumbs:[{label:currentArea,route:workspaceRoute||homeRoute}]).map((crumb,index,all)=>{
+    const last=index===all.length-1;
+    const label=escapeHTML(crumb.label);
+    const separator=index?'<span aria-hidden="true" class="av-breadcrumb-separator">›</span>':"";
+    return separator+(crumb.route&&!last
+      ?'<a class="av-breadcrumb-link" href="'+escapeHTML(crumb.route)+'">'+label+'</a>'
+      :'<span class="av-breadcrumb-label"'+(last?' aria-current="page"':'')+'>'+label+'</span>');
+  }).join("");
   const workspaceHealth=item=>{
     const metas=item.groups.flatMap(group=>group.items).map(entry=>entry[3]||{});
     const allFuture=metas.length>0&&metas.every(meta=>meta.future||meta.status==="future");
@@ -201,6 +210,14 @@ const initializeNavigation = () => {
       #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:1}
       #adminerva-nav .av-workspace-quicklinks{display:none!important}
       #adminerva-nav .av-active-workspace{text-decoration:none}
+      #adminerva-nav .av-breadcrumbs{display:flex;align-items:center;justify-content:center;gap:.35rem;max-width:100%;min-width:0;font-size:.72rem;line-height:1.35;padding:.2rem .45rem;color:#cbd5e1}
+      #adminerva-nav .av-breadcrumbs>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #adminerva-nav .av-breadcrumb-link{color:#67e8f9;font-weight:800}
+      #adminerva-nav .av-breadcrumb-link:focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
+      #adminerva-nav .av-breadcrumb-separator{flex:none;color:#94a3b8}
+      #adminerva-nav .av-breadcrumb-label[aria-current="page"]{color:#f1f5f9;font-weight:700}
+      #adminerva-nav .av-mobile-breadcrumbs{justify-content:flex-start;min-height:44px;padding:.45rem .65rem;flex-wrap:wrap}
+      #adminerva-nav .av-mobile-breadcrumbs>a{display:inline-flex;align-items:center;min-height:44px}
       #adminerva-nav .av-account-trigger{display:flex;align-items:center;justify-content:center;gap:.25rem;min-height:44px;padding:.35rem .55rem;font-size:.8rem;white-space:nowrap}
       #adminerva-nav .av-account-menu{flex:none;min-width:0}
       #adminerva-nav .av-account-panel{width:min(18rem,calc(100vw - 1rem));max-height:calc(100dvh - 5rem);overflow-y:auto;overscroll-behavior:contain}
@@ -262,7 +279,7 @@ const initializeNavigation = () => {
             </details>
           </div>
           <div class="av-center-context hidden xl:flex flex-col items-center justify-center min-w-0 self-stretch py-1">
-            <a href="${workspaceRoute||homeRoute}" class="av-active-workspace block max-w-full truncate px-3 pt-1 text-[11px] uppercase tracking-[.16em] font-extrabold text-cyan-300 hover:text-cyan-200" aria-label="${escapeHTML(currentArea)} workspace">${escapeHTML(currentArea)}</a>
+            <div role="navigation" aria-label="Current workspace location" class="av-breadcrumbs av-active-workspace">${breadcrumbMarkup}</div>
             <div id="av-desktop-nav" class="flex gap-1 items-center justify-center min-w-0"></div>
           </div>
           <div id="av-account-controls" class="av-nav-tools flex items-center gap-2">
@@ -422,7 +439,7 @@ const initializeNavigation = () => {
       summary.innerHTML="<span class=\"truncate\">"+escapeHTML(currentArea)+"</span><span class=\"text-slate-400 font-semibold truncate\">"+escapeHTML(currentPage)+" ▾</span>";details.append(summary);
       const panel=document.createElement("div");
       panel.className="av-nav-mobile-panel bg-slate-900 border-t border-slate-700 px-3 py-3 max-h-[65dvh] overflow-y-auto overscroll-contain space-y-2";
-      panel.append(...groups.map(group=>makeGroup(group,true)));
+      const trail=document.createElement("div");trail.className="av-breadcrumbs av-mobile-breadcrumbs";trail.setAttribute("role","navigation");trail.setAttribute("aria-label","Current workspace location");trail.innerHTML=breadcrumbMarkup;panel.append(trail,...groups.map(group=>makeGroup(group,true)));
       details.append(panel);mobile.append(details);
     }else mobile.hidden=true;
   }
