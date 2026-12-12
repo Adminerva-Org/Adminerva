@@ -4,7 +4,7 @@ const {TenantAccessError} = require("./tenant-access.js");
 const {sameScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
 const {activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const {preparePin} = require("./school-class-tv-pairing.js");
-const {allocateCode,recoverCode,codeRef,codeIndexRecord}=require("./school-class-tv-access-code.js");
+const {allocateCode,recoverCode,codeRef,codeIndexRecord,retiredCodeIndexRecord,FORMATS}=require("./school-class-tv-access-code.js");
 
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
 
@@ -134,18 +134,22 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
       revision: revision + 1, updatedAtMs: now
     };
   }
-  // A stale or corrupted pointer must never delete another channel's code.
-  let oldRef;
+  // A stale or corrupted pointer must never retire another channel's code.
+  let oldRef,retired;
   if(existing?.accessCodeKey){
     if(!/^[A-Za-z0-9_-]{43}$/.test(existing.accessCodeKey))deny("failed-precondition","Display code requires review.");
     oldRef=codeRef(db,existing.accessCodeKey);
     const oldIndex=(await tx.get(oldRef)).data();
-    if(oldIndex&&(!isClassroomChannel(oldIndex)||!sameScope(oldIndex,scope)||oldIndex.pinEpoch!==existing.pinEpoch||
-      (oldIndex.channelId!==undefined&&oldIndex.channelId!==scopeId)))deny("failed-precondition","Display code belongs to a different target.");
+    const format=existing.accessCodeFormat??FORMATS.numeric;
+    if(oldIndex&&((oldIndex.state!==undefined&&oldIndex.state!=="active")||!isClassroomChannel(oldIndex)||!sameScope(oldIndex,scope)||oldIndex.pinEpoch!==existing.pinEpoch||
+      (oldIndex.channelId!==undefined&&oldIndex.channelId!==scopeId)||(oldIndex.codeFormat??FORMATS.numeric)!==format))
+      deny("failed-precondition","Display code belongs to a different target.");
+    retired=retiredCodeIndexRecord({scope,epoch:existing.pinEpoch,format,now});
+    if(!retired||retired.channelId!==scopeId)deny("failed-precondition","Display code requires review.");
   }
   const index=allocated?codeIndexRecord({scope,epoch:next.pinEpoch,format:allocated.fields.accessCodeFormat,now}):null;
   if(allocated&&(!index||index.channelId!==scopeId))deny("failed-precondition","Display scope requires review.");
-  if(oldRef)tx.delete(oldRef);
+  if(oldRef)tx.set(oldRef,retired);
   if(allocated)tx.create(allocated.ref,index);
   tx.set(ref, next);
   tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
