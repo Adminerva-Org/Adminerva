@@ -17,6 +17,7 @@ let fileView="registrations",historyBusy=false,readinessRun=0,readinessData=null
 let profileData=null,profileRun=0,profileDirty=false;
 let transferHandoff=null,transferRun=0;
 let departure=null,departureRun=0;
+let historicalAlumni=null,historicalAlumniRun=0;
 let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0;
 let alumniRows=[],alumniCursor=null,alumniRun=0,alumniBusy=false,alumniReview=0,alumniExcluded=0;
@@ -598,6 +599,7 @@ function renderFile(data){
   get("sr-open-people").hidden=!picker.scope.current.roles.includes("school_admin");
   get("sr-open-people").href="people-access.html?personId="+encodeURIComponent(p.personId)+schoolQuery+"#people";
   get("sr-open-enrollment").hidden=picker.scope.current.enrollmentMode!=="canonical";
+  get("sr-historical-alumni-open").hidden=picker.scope.current.platformOverride===true;
   get("sr-open-enrollment").href="school-enrollment.html?personId="+encodeURIComponent(p.personId)+schoolQuery;
   renderGuardians(data);renderRegistrations(data);renderGrades(data);renderRequests(data);renderAudit(data);
   renderHistoryControls();showFileView(fileView);renderStudents();
@@ -605,7 +607,7 @@ function renderFile(data){
 async function openStudent(personId,{force=false}={}){
   if(saving&&!force)return;
   if(profileDirty&&!force&&!confirm("Discard unsaved profile changes?"))return;
-  closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
+  closeHistoricalAlumni(true);closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;
   if(current?.person.personId!==personId){fileView="registrations";fileHost.hidden=true;}
   historyBusy=false;const run=++fileRun;status.textContent="Loading student record…";
   try{
@@ -714,6 +716,77 @@ get("sr-guardian-lifecycle-form").addEventListener("submit",event=>{
   })();
 });
 
+function closeHistoricalAlumni(force=false){
+  if(saving&&!force)return;
+  ++historicalAlumniRun;historicalAlumni=null;
+  get("sr-historical-alumni-form").reset();get("sr-historical-alumni-list").replaceChildren();
+  get("sr-historical-alumni-dialog").close();
+}
+function selectHistoricalAlumni(row=null){
+  if(!historicalAlumni)return;
+  historicalAlumni.selected=row;
+  const form=get("sr-historical-alumni-form");form.reset();
+  const fields=["level","schoolYear","outcome","programName","sectionName","sourceType","sourceReference","recordedName"];
+  for(const key of fields){if(row)form.elements[key].value=row[key]||"";form.elements[key].disabled=false;}
+  form.elements.level.disabled=Boolean(row);
+  const archived=row?.state==="archived";
+  for(const key of fields.filter(k=>k!=="level"))form.elements[key].disabled=archived;
+  get("sr-historical-alumni-save").disabled=archived;
+  get("sr-historical-alumni-verify").hidden=row?.state!=="recorded"||row?.canonicalConflict===true;
+  get("sr-historical-alumni-archive").hidden=!row||archived;
+  get("sr-historical-alumni-reopen").hidden=!row||row.state==="recorded";
+  get("sr-historical-alumni-source-confirm").hidden=row?.state!=="recorded"||row?.canonicalConflict===true;
+  get("sr-historical-alumni-selection").textContent=row?"Evidence status: "+row.state+(row.canonicalConflict?" · Overlapping canonical graduation — review required.":""):"New documentary evidence";
+}
+async function loadHistoricalAlumni(){
+  const state=historicalAlumni,run=historicalAlumniRun;if(!state)return;
+  const host=get("sr-historical-alumni-list");host.textContent="Checking existing evidence…";
+  try{
+    const result=await perform("list_historical_alumni_for_person",{personId:state.personId});
+    if(run!==historicalAlumniRun||!historicalAlumni||result.schoolId!==state.schoolId)return;
+    state.loaded=true;state.items=result.items||[];host.replaceChildren();
+    for(const row of state.items){
+      const line=document.createElement("article");line.className="sr-row";
+      const info=document.createElement("div");info.append(textNode("strong",row.levelLabel+" · "+row.schoolYear),textNode("p",row.outcome+" · "+row.state+(row.canonicalConflict?" · Canonical overlap":""),"sr-muted"));
+      line.append(info,button("Review evidence",{tone:"secondary",onClick:()=>{if(!saving){selectHistoricalAlumni(row);get("sr-historical-alumni-status").textContent="";}}}));host.append(line);
+    }
+    if(!state.items.length)empty(host,"No documentary graduation evidence recorded.");
+    if(result.reviewCount||result.nextCursor){state.loaded=false;host.append(textNode("p","Incomplete or conflicting evidence history. Resolve the records before writing.","sr-muted"));}
+    selectHistoricalAlumni();
+    if(!state.loaded)get("sr-historical-alumni-save").disabled=true;
+  }catch(error){if(run===historicalAlumniRun){state.loaded=false;host.textContent=error?.message||"Historical evidence unavailable.";get("sr-historical-alumni-save").disabled=true;}}
+}
+get("sr-historical-alumni-open").addEventListener("click",()=>{
+  if(saving||!current||picker.scope.current.platformOverride)return;
+  ++historicalAlumniRun;historicalAlumni={personId:current.person.personId,schoolId:picker.scope.current.schoolId,loaded:false,selected:null};
+  get("sr-historical-alumni-target").textContent=current.person.displayName;
+  get("sr-historical-alumni-status").textContent="";selectHistoricalAlumni();get("sr-historical-alumni-save").disabled=true;
+  get("sr-historical-alumni-dialog").showModal();void loadHistoricalAlumni();
+});
+get("sr-historical-alumni-close").addEventListener("click",()=>closeHistoricalAlumni());
+get("sr-historical-alumni-dialog").addEventListener("cancel",event=>{event.preventDefault();closeHistoricalAlumni();});
+get("sr-historical-alumni-new").addEventListener("click",()=>{if(!saving&&historicalAlumni?.loaded)selectHistoricalAlumni();});
+async function saveHistoricalAlumni(next=null){
+  const state=historicalAlumni,run=historicalAlumniRun,form=get("sr-historical-alumni-form");
+  if(saving||!state?.loaded||current?.person.personId!==state.personId)return;
+  const row=state.selected,reason=form.elements.reason.value.trim();
+  if(reason.length<12){get("sr-historical-alumni-status").textContent="Enter an institutional reason of at least 12 characters.";return;}
+  if(next&&(!row||(next==="verified"&&!form.elements.confirmSourceReviewed.checked))){get("sr-historical-alumni-status").textContent="Select existing evidence and confirm authentic source and identity review.";return;}
+  if(!next&&!form.reportValidity())return;
+  const details=Object.fromEntries(["level","schoolYear","outcome","programName","sectionName","sourceType","sourceReference","recordedName"].map(key=>[key,form.elements[key].value.trim()]));
+  const action=next?"review_historical_alumni":"save_historical_alumni";
+  const payload={personId:state.personId,expectedRevision:row?.revision||0,reason,...(row?{recordId:row.recordId}:{}),...(next?{state:next,confirmSourceReviewed:form.elements.confirmSourceReviewed.checked}:{details})};
+  setSaving(true,"Saving historical alumni evidence…");
+  try{
+    const result=await perform(action,payload);
+    if(run!==historicalAlumniRun||result.schoolId!==state.schoolId||result.personId!==state.personId)return;
+    get("sr-historical-alumni-status").textContent="Evidence saved · "+result.state+". No registration or account access was changed.";
+    state.loaded=false;await loadHistoricalAlumni();
+  }catch(error){if(run===historicalAlumniRun){state.loaded=false;get("sr-historical-alumni-status").textContent=(error?.message||"Could not confirm evidence change.")+" Close and reopen before retrying.";}}
+  finally{setSaving(false);if(run===historicalAlumniRun&&historicalAlumni){const selected=historicalAlumni.selected;form.elements.level.disabled=Boolean(selected);get("sr-historical-alumni-save").disabled=!historicalAlumni.loaded||selected?.state==="archived";for(const key of ["level","schoolYear","outcome","programName","sectionName","sourceType","sourceReference","recordedName"])if(selected?.state==="archived")form.elements[key].disabled=true;}}
+}
+get("sr-historical-alumni-form").addEventListener("submit",event=>{event.preventDefault();void saveHistoricalAlumni();});
+for(const [id,next] of [["sr-historical-alumni-verify","verified"],["sr-historical-alumni-archive","archived"],["sr-historical-alumni-reopen","recorded"]])get(id).addEventListener("click",()=>void saveHistoricalAlumni(next));
 function closeDeparture(force=false){
   if(saving&&!force)return;
   ++departureRun;departure=null;get("sr-departure-form").reset();get("sr-departure-dialog").close();
@@ -950,25 +1023,30 @@ async function loadRequestQueue({more=false,force=false}={}){
 }
 function renderAlumni(){
   const host=get("sr-alumni-list"),query=get("sr-alumni-search").value.trim().toLowerCase();host.replaceChildren();
-  const rows=alumniRows.filter(row=>[row.displayName,row.studentNumber,row.yearName,row.programName,row.sectionName,row.gradeLevel].join(" ").toLowerCase().includes(query));
+  const historical=get("sr-alumni-source").value==="historical";
+  get("sr-alumni-batch-fields").hidden=!historical;
+  const rows=alumniRows.filter(row=>[row.displayName,row.studentNumber,row.yearName,row.schoolYear,row.levelLabel,row.programName,row.sectionName,row.gradeLevel].join(" ").toLowerCase().includes(query));
   for(const item of rows){
     const row=document.createElement("article");row.className="sr-row";const info=document.createElement("div");
-    info.append(textNode("strong",item.displayName),textNode("p",[item.studentNumber,item.yearName,item.programName,item.sectionName,item.gradeLevel?"Grade "+item.gradeLevel:"",fmt(item.graduatedAt)].filter(Boolean).join(" · "),"sr-muted"),
+    info.append(textNode("strong",item.displayName),textNode("p",[item.studentNumber,item.yearName||item.schoolYear,item.levelLabel,item.programName,item.sectionName,item.gradeLevel?"Grade "+item.gradeLevel:"",fmt(item.graduatedAt)].filter(Boolean).join(" · "),"sr-muted"),
+      textNode("p",historical?"Verified documentary evidence · "+item.outcome:"Canonical graduation decision","sr-muted"),
       textNode("p",(item.currentEnrollment==="active_registration"?"Has active registration":"No active registration recorded")+" · "+(item.accountLinked?"Account linked (not access verification)":"No linked account"),"sr-muted"));
     row.append(info,button("Open student file",{tone:"secondary",onClick:()=>{showRecordsMode("students");void openStudent(item.personId);}}));
-    if(item.accountLinked&&item.currentEnrollment==="no_active_registration"&&picker.scope.current?.enrollmentMode==="canonical"&&picker.scope.current.roles.includes("school_admin")&&!picker.scope.current.platformOverride)row.append(button("Review graduate access",{tone:"secondary",onClick:()=>void openDeparture(item.personId,item.registrationId,item.displayName)}));host.append(row);
+    if(!historical&&item.accountLinked&&item.currentEnrollment==="no_active_registration"&&picker.scope.current?.enrollmentMode==="canonical"&&picker.scope.current.roles.includes("school_admin")&&!picker.scope.current.platformOverride)row.append(button("Review graduate access",{tone:"secondary",onClick:()=>void openDeparture(item.personId,item.registrationId,item.displayName)}));host.append(row);
   }
   if(!rows.length)empty(host,alumniBusy?"Loading graduation records…":"No matching graduation records in the loaded pages.");
   get("sr-alumni-more").hidden=!alumniCursor;get("sr-alumni-more").disabled=alumniBusy;
-  get("sr-alumni-status").textContent=alumniBusy?"Loading…":alumniRows.length+" graduation record(s) loaded; "+alumniReview+" require review; "+alumniExcluded+" controlled test record(s) excluded."+(alumniCursor?" More records available.":"");
+  get("sr-alumni-status").textContent=alumniBusy?"Loading…":alumniRows.length+" "+(historical?"verified historical evidence":"graduation")+" record(s) loaded; "+alumniReview+" withheld or require review."+(historical?"":" "+alumniExcluded+" controlled test record(s) excluded.")+(alumniCursor?" More records available.":"");
 }
 async function loadAlumni(more=false){
   if(saving||alumniBusy||(more&&!alumniCursor))return;
   const run=++alumniRun;alumniBusy=true;if(!more){alumniRows=[];alumniCursor=null;alumniReview=0;alumniExcluded=0;}renderAlumni();
   try{
-    const result=await perform("list_alumni_graduations",more?{cursor:alumniCursor}:{});
+    const historical=get("sr-alumni-source").value==="historical",schoolYear=get("sr-alumni-batch-year").value.trim(),level=get("sr-alumni-batch-level").value;
+    const result=await perform(historical?"list_historical_alumni":"list_alumni_graduations",{...(more?{cursor:alumniCursor}:{}),...(historical?{schoolYear,level}:{})});
     if(run!==alumniRun||result.schoolId!==picker.scope.current?.schoolId)return;
-    const map=new Map(alumniRows.map(row=>[row.registrationId,row]));for(const row of result.items||[])map.set(row.registrationId,row);
+    const key=row=>historical?row.recordId:row.registrationId;
+    const map=new Map(alumniRows.map(row=>[key(row),row]));for(const row of result.items||[])map.set(key(row),row);
     alumniRows=[...map.values()];alumniCursor=result.nextCursor||null;alumniReview+=result.reviewCount||0;alumniExcluded+=result.excludedCount||0;
     alumniBusy=false;renderAlumni();
   }catch(error){if(run===alumniRun){alumniBusy=false;renderAlumni();get("sr-alumni-status").textContent=error?.message||"Graduation records unavailable. Refresh to retry.";}}
@@ -977,6 +1055,7 @@ get("sr-mode-alumni").addEventListener("click",()=>showRecordsMode("alumni"));
 get("sr-alumni-refresh").addEventListener("click",()=>void loadAlumni());
 get("sr-alumni-more").addEventListener("click",()=>void loadAlumni(true));
 get("sr-alumni-search").addEventListener("input",renderAlumni);
+for(const id of ["sr-alumni-source","sr-alumni-batch-year","sr-alumni-batch-level"])get(id).addEventListener("change",()=>{if(saving)return;++alumniRun;alumniBusy=false;alumniRows=[];alumniCursor=null;void loadAlumni();});
 function showRecordsMode(mode){
   if(saving||!["students","requests","alumni"].includes(mode))return;
   if(mode!=="students"&&profileDirty&&!confirm("Discard unsaved profile changes?"))return;
@@ -1006,10 +1085,10 @@ picker=createTenantSchoolPicker({
     if(profileDirty&&!confirm("Discard unsaved profile changes?"))throw new Error("Finish the profile edit before switching schools.");
     if(externalDirty&&!confirm("Discard unsaved source record changes?"))throw new Error("Finish the source record edit before switching schools.");
     clearExternal();
-    closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
+    closeHistoricalAlumni(true);closeDeparture(true);closeTransferHandoff(true);clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
-    ++alumniRun;alumniRows=[];alumniCursor=null;alumniBusy=false;alumniReview=0;alumniExcluded=0;requestedAlumni=false;get("sr-alumni-workspace").hidden=true;get("sr-alumni-list").replaceChildren();get("sr-alumni-search").value="";get("sr-alumni-status").textContent="";
+    ++alumniRun;alumniRows=[];alumniCursor=null;alumniBusy=false;alumniReview=0;alumniExcluded=0;requestedAlumni=false;get("sr-alumni-workspace").hidden=true;get("sr-alumni-list").replaceChildren();get("sr-alumni-search").value="";get("sr-alumni-source").value="canonical";get("sr-alumni-batch-year").value="";get("sr-alumni-batch-level").value="";get("sr-alumni-status").textContent="";
     ++queueRun;queueRows=[];queueCursor=null;queueBusy=false;queueSkipped=0;recordsMode="students";get("sr-requests-workspace").hidden=true;get("sr-workspace-nav").hidden=true;get("sr-queue-list").replaceChildren();get("sr-queue-search").value="";get("sr-queue-filter").value="open";get("sr-queue-status").textContent="";
     setUrlPerson("");get("sr-search").value="";get("sr-student-list").replaceChildren();fileHost.hidden=true;get("sr-empty-file").hidden=false;get("sr-open-people").hidden=true;workspace.hidden=true;
     for(const dialog of document.querySelectorAll("dialog"))if(dialog.open)dialog.close();

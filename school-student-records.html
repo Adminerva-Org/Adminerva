@@ -50,6 +50,8 @@
   <section id="sr-alumni-workspace" class="sr-card" hidden>
     <div class="flex flex-wrap gap-2 items-start justify-between"><h2 class="text-lg font-extrabold">Alumni Records · Graduation history</h2><button id="sr-alumni-refresh" type="button" class="sr-btn secondary">Refresh</button></div>
     <p class="sr-muted mt-2">Recorded graduation decisions from official SIS history. A learner may graduate from one program and enroll in another; this is not a unique alumni count or an account-access grant.</p>
+    <label class="text-sm font-bold block mt-3">Record source<select id="sr-alumni-source" class="sr-input mt-1"><option value="canonical">Canonical graduation decisions</option><option value="historical">Verified historical documentary evidence</option></select></label>
+    <div id="sr-alumni-batch-fields" class="grid sm:grid-cols-2 gap-2 mt-3" hidden><label class="text-sm font-bold">School year<input id="sr-alumni-batch-year" class="sr-input mt-1" placeholder="2018-2019" maxlength="9"></label><label class="text-sm font-bold">Education level<select id="sr-alumni-batch-level" class="sr-input mt-1"><option value="">All levels</option><option value="elementary">Elementary</option><option value="junior_high">Junior High School</option><option value="senior_high">Senior High School</option><option value="legacy_secondary">Historical secondary (pre-K–12)</option></select></label></div>
     <label class="text-sm font-bold block mt-3">Filter loaded records<input id="sr-alumni-search" class="sr-input mt-1" type="search" placeholder="Name, student number, batch or program"></label>
     <div id="sr-alumni-list" class="sr-list mt-3"></div><div class="sr-history-controls"><button id="sr-alumni-more" type="button" class="sr-btn secondary" hidden>Load more</button><span id="sr-alumni-status" class="sr-muted" aria-live="polite"></span></div>
   </section>
@@ -80,6 +82,7 @@
           </div>
           <div class="flex gap-2 flex-wrap">
             <a id="sr-open-people" hidden class="sr-btn secondary" href="people-access.html" style="display:inline-flex;align-items:center;text-decoration:none">Identity &amp; access</a>
+            <button id="sr-historical-alumni-open" type="button" class="sr-btn secondary" hidden>Historical graduation evidence</button>
             <a id="sr-open-enrollment" class="sr-btn secondary" href="school-enrollment.html" style="display:inline-flex;align-items:center;text-decoration:none">Enrollment</a>
           </div>
         </div>
@@ -279,6 +282,30 @@
       <button class="sr-btn" type="submit">Verify record</button><div id="sr-certificate-verify-result" class="sr-list" role="status"></div>
     </form>
   </dialog>
+  <dialog id="sr-historical-alumni-dialog" class="sr-dialog" aria-labelledby="sr-historical-alumni-title">
+    <div class="sr-card grid gap-3">
+      <div class="flex flex-wrap justify-between items-start gap-2"><div><h2 id="sr-historical-alumni-title" class="text-xl font-extrabold">Historical graduation evidence</h2><p id="sr-historical-alumni-target" class="sr-muted"></p></div><button id="sr-historical-alumni-close" class="sr-btn secondary" type="button">Close</button></div>
+      <p class="sr-muted">Use the school’s authentic records for this existing student identity. This is documentary evidence, not a recreated registration, grade, certificate or account grant. Verification requires an explicit Registrar review.</p>
+      <div id="sr-historical-alumni-list" class="sr-list"></div><button id="sr-historical-alumni-new" type="button" class="sr-btn secondary">New evidence</button>
+      <form id="sr-historical-alumni-form" class="grid gap-3">
+        <p id="sr-historical-alumni-selection" class="sr-muted"></p>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <label class="text-sm font-bold">Education level<select name="level" class="sr-input mt-1" required><option value="">Choose</option><option value="elementary">Elementary</option><option value="junior_high">Junior High School</option><option value="senior_high">Senior High School</option><option value="legacy_secondary">Historical secondary (pre-K–12)</option></select></label>
+          <label class="text-sm font-bold">School year<input name="schoolYear" class="sr-input mt-1" placeholder="2018-2019" maxlength="9" required></label>
+          <label class="text-sm font-bold">Recorded outcome<select name="outcome" class="sr-input mt-1" required><option value="">Choose</option><option value="graduation">Graduation</option><option value="completion">Completion</option></select></label>
+          <label class="text-sm font-bold">Recorded name<input name="recordedName" class="sr-input mt-1" maxlength="180" required></label>
+          <label class="text-sm font-bold">Program (optional)<input name="programName" class="sr-input mt-1" maxlength="120"></label>
+          <label class="text-sm font-bold">Section (optional)<input name="sectionName" class="sr-input mt-1" maxlength="120"></label>
+          <label class="text-sm font-bold">Authentic school source type<input name="sourceType" class="sr-input mt-1" placeholder="Graduation register" maxlength="100" required></label>
+          <label class="text-sm font-bold">Source reference<input name="sourceReference" class="sr-input mt-1" placeholder="Book and page or record number" maxlength="180" required></label>
+        </div>
+        <label class="text-sm font-bold">Institutional reason<textarea name="reason" class="sr-input mt-1" rows="2" minlength="12" maxlength="500" required></textarea></label>
+        <label id="sr-historical-alumni-source-confirm" class="text-sm font-bold flex items-start gap-2" hidden><input name="confirmSourceReviewed" type="checkbox"> I reviewed the authentic school source and confirmed this person’s identity.</label>
+        <div class="flex flex-wrap gap-2"><button id="sr-historical-alumni-save" class="sr-btn" type="submit">Save recorded evidence</button><button id="sr-historical-alumni-verify" class="sr-btn secondary" type="button" hidden>Verify source</button><button id="sr-historical-alumni-archive" class="sr-btn secondary" type="button" hidden>Archive evidence</button><button id="sr-historical-alumni-reopen" class="sr-btn secondary" type="button" hidden>Return to recorded</button></div>
+      </form>
+      <p id="sr-historical-alumni-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </div>
+  </dialog>
   <dialog id="sr-departure-dialog" class="sr-dialog" aria-labelledby="sr-departure-title">
     <form id="sr-departure-form" class="sr-card grid gap-3">
       <div class="flex flex-wrap justify-between items-start gap-2"><div><h2 id="sr-departure-title" class="text-xl font-extrabold">Review graduate access</h2><p id="sr-departure-target" class="sr-muted"></p></div><button id="sr-departure-close" class="sr-btn secondary" type="button">Close</button></div>
@@ -336,7 +363,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261212-alumni-departure1"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261212-historical-alumni1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=e3606bb33b0d"></script>
 </body>
 </html>
