@@ -370,9 +370,11 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
  const config=gatewayConfig(gatewayEnv);
  const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
  const forwarded=[];
+ let failPair=false;
  const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url,options)=>{
    forwarded.push(JSON.parse(options.body.toString("utf8")));
+   if(failPair) throw new DOMException("fixture private detail", "TimeoutError");
    return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture}:feed);
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -385,6 +387,12 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
   });req.on("error",reject);req.end(body);
  });
  try{
+   failPair=true;
+   const failed=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(failed.status,503);
+   assert.equal(failed.headers["set-cookie"],undefined);
+   assert.deepEqual(JSON.parse(failed.data),{error:"Display unavailable"});
+   failPair=false;
    const paired=await send("/api/class-tv/pair",{code:"001234567890"});
    assert.equal(paired.status,200);
    assert.deepEqual(JSON.parse(paired.data),{paired:true});
