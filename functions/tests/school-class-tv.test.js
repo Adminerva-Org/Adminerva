@@ -1193,3 +1193,15 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  assert.equal(await current.lobbyFeed(freshInput),null);
  assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
 });
+
+test("lobby runtime gate is explicit, shared and independent of new code issuance",()=>{
+ const {lobbyRuntimeEnabled}=require("../school-class-tv-policy.js");
+ for(const env of [{},{ADMINERVA_CLASS_TV_ENABLED:"true"},{ADMINERVA_TV_LOBBY_ENABLED:"true"},{ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"TRUE"},{ADMINERVA_CLASS_TV_ENABLED:"false",ADMINERVA_TV_LOBBY_ENABLED:"true"}])assert.equal(lobbyRuntimeEnabled(env),false);
+ const enabled={ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"true"};
+ assert.equal(lobbyRuntimeEnabled(enabled),true);
+ assert.equal(lobbyRuntimeEnabled({...enabled,ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED:"false"}),true);
+ const source=require("node:fs").readFileSync(require("node:path").join(__dirname,"../index.js"),"utf8");
+ assert.match(source,/const classTvCore=\{[^\n]*lobbyEnabled:\(\)=>lobbyRuntimeEnabled\(\)\}/);
+ assert.match(source,/createSchoolClassTvService\(\{\.\.\.classTvCore,resolveRoster:resolveAdvisoryRoster\}\)/);
+ for(const factory of ["createClassTvPairingService","createClassTvFeedService","createClassTvReleaseService"])assert.ok(source.includes(factory+"(classTvCore)"));
+});
