@@ -77,6 +77,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_PILOT_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_PILOT_KEY_PASSWORD }}
           EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
         shell: bash
         run: |
           set -euo pipefail
@@ -105,7 +106,14 @@ jobs:
           [[ "$actual" == "$expected" ]] || { echo "Android pilot publisher mismatch"; exit 1; }
           [[ "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' "$keydir/signature-report.txt")" == 1 ]]
           "$align" -c -p 4 "$apk"
+          aapt="$(dirname "$signer")/aapt"
+          [[ -x "$aapt" ]] || { echo "Android package identity tools unavailable"; exit 1; }
+          "$aapt" dump badging "$apk" > "$keydir/package-report.txt"
+          IFS=. read -r major minor patch <<< "$version"
+          version_code=$((major*10000+minor*100+patch))
+          grep -Fq "package: name='io.adminerva.mobile.schoolpilot' versionCode='$version_code' versionName='$version'" "$keydir/package-report.txt" || { echo "Android pilot identity or version mismatch"; exit 1; }
           (cd "$out" && sha256sum ./*.apk > SHA256SUMS.txt)
+          node scripts/create-native-candidate-receipt.mjs android "$version" "$apk" "$actual" "$ENABLE_PILOT_UPDATES"
       - uses: actions/upload-artifact@v4
         with:
           name: Adminerva-Android-Signed-School-Pilot-NOT-PUBLIC-RELEASE

@@ -119,3 +119,17 @@ test("Store staging remains separate, uses the canonical school shell and cannot
  assert.match(play,/PLAY_UPLOAD_CERT_SHA256/);assert.match(play,/jarsigner/);assert.match(play,/REQUEST_INSTALL_PACKAGES/);
  assert.match(play,/github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main'/);
 });
+
+
+test("Windows and Android direct pilot artifacts include verified identity and restricted build evidence",()=>{
+ const android=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ assert.match(workflow,/win-unpacked\/Adminerva Desktop School Pilot\.exe/);
+ assert.match(workflow,/foreach \(\$file in @\(\$files\[0\], \$appExe\)\)/);
+ assert.match(workflow,/create-native-candidate-receipt\.mjs windows/);
+ assert.match(workflow,/CANDIDATE-RECEIPT\.json/);
+ assert.match(android,/apksigner|apksigner/);
+ assert.match(android,/dump badging/);
+ assert.match(android,/io\.adminerva\.mobile\.schoolpilot/);
+ assert.match(android,/create-native-candidate-receipt\.mjs android/);
+ assert.doesNotMatch(android,/gh release|firebase deploy/);
+});

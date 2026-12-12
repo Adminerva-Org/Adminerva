@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash,generateKeyPairSync,sign} from "node:crypto";
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
+import {candidateReceipt} from "../scripts/create-native-candidate-receipt.mjs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {verifySignedNativeIndex,verifyNativeReleaseAssets} from "../scripts/verify-native-release-assets.mjs";
@@ -25,5 +26,24 @@ test("publication preflight verifies exact installer hashes and refuses missing 
   assert.equal((await verifyNativeReleaseAssets(args))[0].name,name);
   await writeFile(join(directory,name),Buffer.from("changed"));
   await assert.rejects(verifyNativeReleaseAssets(args),/SHA-256 mismatch/);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+
+test("restricted candidate receipt binds exact installer, publisher and source without promoting it",async()=>{
+ const directory=await mkdtemp(join(tmpdir(),"adminerva-candidate-"));
+ try{
+  for(const [platform,suffix,appId] of [["windows","win-x64.exe","io.adminerva.desktop.schoolpilot"],["android","android.apk","io.adminerva.mobile.schoolpilot"]]){
+   const name="Adminerva-School-Pilot-0.2.0-"+suffix,file=join(directory,name);
+   await writeFile(file,bytes);
+   const args={platform,version:"0.2.0",file,publisherSha256:"a".repeat(64),sourceCommit:"b".repeat(40),runId:"1234",runAttempt:"1",updates:false};
+   const row=await candidateReceipt(args);
+   assert.equal(row.appId,appId);assert.equal(row.channel,"restricted-pilot");assert.equal(row.publication,"not-approved");
+   assert.deepEqual(row.asset,{name,bytes:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")});
+   assert.equal(row.sourceCommit,args.sourceCommit);assert.equal(row.publisherSha256,args.publisherSha256);
+   assert.equal(Object.hasOwn(row,"signatureVerified"),false);assert.equal(Object.hasOwn(row,"url"),false);
+   for(const patch of [{platform:"ios"},{publisherSha256:"unknown"},{sourceCommit:"main"},{runId:"0"},{updates:"false"},{version:"0.2.1"},{file:join(directory,"preview.exe")}])await assert.rejects(candidateReceipt({...args,...patch}));
+   await writeFile(file,"");await assert.rejects(candidateReceipt(args),/Invalid candidate installer/);
+  }
  }finally{await rm(directory,{recursive:true,force:true});}
 });
