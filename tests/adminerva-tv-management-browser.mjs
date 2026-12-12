@@ -168,7 +168,7 @@ try {
   await page.getByText("0012-3456-7890",{exact:true}).waitFor();
   await page.evaluate(() => {window.fixtureDenyClipboard=true;});
   await page.getByRole("button",{name:"Copy access code"}).click();
-  await page.getByText("Access code shown. Copy the digits manually.",{exact:true}).waitFor();
+  await page.getByText("Access code shown. Copy the code manually.",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close fixture"}).click();
   await page.waitForFunction(() => document.querySelector("#pin").textContent === "");
   console.log("Class TV management browser fixture passed: role workflow, changed-draft recovery and persistent access code");
