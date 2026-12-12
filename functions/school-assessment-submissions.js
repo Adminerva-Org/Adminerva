@@ -13,12 +13,12 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
-const {SOURCE:CHOICE_SOURCE,normalizeAnswers,checkedChoiceScores}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,normalizeObjectiveAnswers,checkedObjectiveScores}=require("./multiple-choice-assessment.js");
 const GENERAL_SOURCES=new Set(["text","link",CHOICE_SOURCE]);
 const {singleSubmission,courseworkResubmission}=require("./assessment-submission-policy.js");
 
 function normalizePayload(source,input={},questions){
-  if(source===CHOICE_SOURCE)return {answers:normalizeAnswers(questions,input.answers)};
+  if(source===CHOICE_SOURCE)return {answers:normalizeObjectiveAnswers(source,questions,input.answers)};
   if(source==="text"){
     const response=String(input.response||"").trim();
     if(!response)deny("invalid-argument","Enter your response before submitting.");
@@ -39,7 +39,7 @@ function normalizePayload(source,input={},questions){
 }
 // Drafts accept incomplete answers, unlike the submitted immutable payload.
 function normalizeDraftPayload(source,input={},questions){
-  if(source===CHOICE_SOURCE)return {answers:normalizeAnswers(questions,input.answers)};
+  if(source===CHOICE_SOURCE)return {answers:normalizeObjectiveAnswers(source,questions,input.answers)};
   if(source==="text"){
     const response=String(input.response??"");
     if(response.length>50000)deny("invalid-argument","Written drafts are limited to 50,000 characters.");
@@ -224,7 +224,7 @@ function createSchoolAssessmentSubmissionService({db}){
         deny("permission-denied","Existing submission belongs to a different school context.");
       const assessment=currentTask.data(),lifecycle=assessment.lifecycle||"active";
       if(source===CHOICE_SOURCE){
-       normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+       normalizeObjectiveAnswers(source,assessment.multipleChoiceQuestions,payload.answers);
        if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
       }
       const revisionOpen=submission.exists&&submission.data().status==="reopened"&&!singleSubmission(assessment);
@@ -294,7 +294,7 @@ function createSchoolAssessmentSubmissionService({db}){
       const assessment=currentTask.data(),nowMillis=Date.now(),lifecycle=assessment.lifecycle||"active",
         revisionOpen=current.exists&&current.data().status==="reopened"&&!singleSubmission(assessment);
       if(source===CHOICE_SOURCE){
-       normalizeAnswers(assessment.multipleChoiceQuestions,payload.answers);
+       normalizeObjectiveAnswers(source,assessment.multipleChoiceQuestions,payload.answers);
        // A lost response after commit must not create another version or be
        // misreported as unsaved just because a teacher checked/closed it.
        if(current.exists&&["submitted","reviewed"].includes(current.data().status)&&current.data().submissionDigest===digest){
@@ -367,7 +367,7 @@ function createSchoolAssessmentSubmissionService({db}){
         if(!hasGrade&&frozenKey?.schoolId===ctx.schoolId&&frozenKey.taskId===taskId&&
            frozenKey.blueprintId===assessment.blueprintId&&frozenKey.blueprintRevision===assessment.blueprintRevision&&
            typeof (assessment.reviewerUid||assessment.ownerUid)==="string"){
-          try{automatic=checkedChoiceScores(assessment.multipleChoiceQuestions,frozenKey.multipleChoiceKey,payload.answers,assessment.rubric);}
+          try{automatic=checkedObjectiveScores(source,assessment.multipleChoiceQuestions,frozenKey.multipleChoiceKey,payload.answers,assessment.rubric);}
           catch(error){if(!(error instanceof TenantAccessError))throw error;}
         }
       }
