@@ -354,3 +354,24 @@ test("student and teacher classroom expose explicit older post and comment loadi
     assert.ok(source.includes("classroomReadRevoked(error)"));
   }
 });
+
+test("subject title switcher uses compact names without losing verified offering identity",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function classroomChoiceLabels("),end=source.indexOf("function closeSubjectSwitch(",start);
+  const rows=[{subject:"Work Immersion",offeringId:"a"},{subject:"Computer Programming 4",offeringId:"b"},
+    {subject:"English",offeringId:"c",section:"A"},{subject:"English",offeringId:"d",section:"B"}];
+  const ctx=vm.createContext({rows,courseLabel:row=>row.section||""});
+  vm.runInContext(source.slice(start,end),ctx);
+  const choices=vm.runInContext("classroomChoiceLabels(rows)",ctx);
+  assert.deepEqual(Array.from(choices,x=>x.label),["Work Immersion","Computer Programming 4","English — A","English — B"]);
+  assert.deepEqual(Array.from(choices,x=>x.row.offeringId),["a","b","c","d"]);
+  const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");
+  assert.ok(html.includes('id="subjectSwitchButton"'));
+  assert.ok(html.includes('aria-label="Switch subject"'));
+  assert.ok(html.includes('<dialog id="subjectSwitchDialog"'));
+  assert.doesNotMatch(html,/id="subjectOfferingSelect"/);
+  assert.ok(source.includes('dialog.showModal()'));
+  assert.ok(source.includes('q.set("schoolId",picker.scope.current.schoolId)'));
+  assert.ok(source.includes('if(busy||discussionBusy||!auth.currentUser)return;'));
+  assert.ok(source.includes('button.setAttribute("aria-current","true")'));
+});
