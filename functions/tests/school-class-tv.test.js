@@ -1156,7 +1156,14 @@ test("typed lobby devices reuse the global pairing budget and bounded persistent
  const before=current.readPaths.length,feed=await current.lobbyFeed(input);
  assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.schoolShortName,"FI");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"ready");assert.deepEqual(feed.items,[]);
  assert.ok(!JSON.stringify(feed).includes("never-project"));assert.ok(!JSON.stringify(feed).includes(device.token));
- assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"));
+ assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"||path===prefix+"configuration/branding"));
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAIF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AmICmcAAAAAA//9k="};
+ current.rows[prefix+"configuration/branding"]={schoolId:scope.schoolId,revision:1,logo,updatedByUid:"private-admin"};
+ assert.deepEqual((await current.lobbyFeed(input)).schoolLogo,logo);
+ current.rows[prefix+"configuration/branding"].schoolId="foreign";
+ assert.equal((await current.lobbyFeed(input)).schoolLogo,null);
+ current.rows[prefix+"configuration/branding"]={schoolId:scope.schoolId,revision:2,logo:null};
+ assert.equal((await current.lobbyFeed(input)).schoolLogo,null);
  current.rows[prefix+"configuration/profile"].schoolId="foreign";
  assert.equal(await current.lobbyFeed(input),null);
  current.rows[prefix+"configuration/profile"].schoolId=scope.schoolId;
@@ -1234,4 +1241,18 @@ test("lobby appearance changes retain stable access code and device lease",async
  const saved=await current.channel("admin",request);assert.equal(saved.channel.revision,3);assert.equal(saved.channel.enabled,true);assert.deepEqual(saved.channel.presentation,request.presentation);
  assert.equal((await current.channel("admin",{action:"reveal_display_channel_code",channelId:id,expectedRevision:3})).code,enabled.code);
  const feed=await current.lobbyFeed(input);assert.deepEqual(feed.presentation,request.presentation);assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
+});
+
+
+test("institution logo validation rejects arbitrary URLs, metadata and foreign scope",()=>{
+ const {schoolLogo,brandingProjection}=require("../school-branding.js");
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAIF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AmICmcAAAAAA//9k="};
+ assert.deepEqual(schoolLogo(logo),logo);
+ assert.equal(schoolLogo({...logo,mime:"image/svg+xml"}),null);
+ assert.equal(schoolLogo({...logo,url:"https://example.invalid"}),null);
+ assert.equal(schoolLogo({...logo,base64:"A".repeat(22000)}),null);
+ const bytes=Buffer.from(logo.base64,"base64");const exif=Buffer.concat([bytes.subarray(0,2),Buffer.from([255,225,0,4,0,0]),bytes.subarray(2)]);
+ assert.equal(schoolLogo({...logo,base64:exif.toString("base64")}),null);
+ assert.equal(brandingProjection({schoolId:"other",revision:1,logo},"fixture"),null);
+ assert.deepEqual(brandingProjection({schoolId:"fixture",revision:1,logo,updatedByUid:"private"},"fixture"),{revision:1,logo});
 });
