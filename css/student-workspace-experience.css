@@ -118,3 +118,39 @@ html[data-adminerva-experience="quick"] body[data-student-workspace="practice"] 
 body[data-student-workspace="classroom"] #classroomRefresh{min-height:44px;min-width:44px}
 
 @media print{body[data-student-workspace] .av-student-workspace-header .av-workspace-heading{padding-inline-end:0!important}body[data-student-workspace] .av-student-workspace-header .av-workspace-heading::after{display:none!important}}
+/* Student operational list geometry only; preserve exam and editor controls. */
+body[data-student-workspace="classroom"]>main,body[data-student-workspace="subject"]>main,body[data-student-workspace="assignments"]>main{padding-block:.75rem 1rem}
+body[data-student-workspace="classroom"]>main>*+*,body[data-student-workspace="subject"]>main>*+*{margin-block-start:.75rem;margin-block-end:0}
+body[data-student-workspace="classroom"] section[aria-labelledby="subjectsHeading"]{padding:.75rem}
+#classroomSubjects{gap:.5rem;margin-top:.65rem}
+#classroomSubjects>a[data-subject-id]{padding:.75rem;min-width:0;overflow-wrap:anywhere}
+#classroomSubjects>a[data-subject-id]>div:first-child{gap:.5rem}
+#classroomSubjects>a[data-subject-id]>span{margin-top:.35rem}
+body[data-student-workspace="subject"] .av-workspace-header-row{gap:.5rem}
+body[data-student-workspace="subject"] .av-student-workspace-header nav{margin-top:.5rem;gap:.35rem;padding-bottom:0}
+body[data-student-workspace="subject"] .av-student-workspace-header nav :is(a,span){padding-inline:.65rem}
+body[data-student-workspace="subject"] #subjectSummary>div{padding:.55rem .4rem;min-width:0;overflow-wrap:anywhere}
+body[data-student-workspace="subject"] main>div.grid{gap:.75rem}
+body[data-student-workspace="subject"] section[aria-labelledby="streamHeading"]>*+*{margin-block-start:.6rem;margin-block-end:0}
+body[data-student-workspace="subject"] :is(#subjectStream,#subjectPinnedPosts,#subjectUpcoming)>*+*{margin-block-start:.5rem;margin-block-end:0}
+body[data-student-workspace="subject"] :is(#subjectStream,#subjectPinnedPosts)>article{padding:.75rem;min-width:0;overflow-wrap:anywhere}
+body[data-student-workspace="subject"] #subjectParticipationPanel,body[data-student-workspace="subject"] main aside>section{padding:.75rem}
+body[data-student-workspace="subject"] main aside>*+*{margin-block-start:.65rem;margin-block-end:0}
+body[data-student-workspace="subject"] :is(#subjectStreamSearch,#subjectStreamFilter,#subjectOfferingSelect){min-height:44px;max-width:100%}
+body[data-student-workspace="subject"] #subjectClassroomSchedule:empty,body[data-student-workspace="subject"] #subjectPinnedPosts:empty{display:none}
+body[data-student-workspace="practice"] .games-hero{min-height:0;padding:clamp(.8rem,2vw,1.3rem);gap:.75rem}
+body[data-student-workspace="practice"] .games-hero h1{font-size:clamp(1.55rem,3vw,2.3rem);line-height:1.15}
+body[data-student-workspace="practice"] .games-hero-progress{margin:.6rem 0}
+body[data-student-workspace="practice"] .games-content,body[data-student-workspace="practice"] .games-main{gap:.65rem}
+body[data-student-workspace="practice"] .games-hero-art img{width:min(144px,100%)}
+@media(max-width:639px){
+ body[data-student-workspace="subject"] .av-student-workspace-header nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ body[data-student-workspace="subject"] .av-student-workspace-header nav :is(a,span){justify-content:center;text-align:center;min-width:0;white-space:normal}
+ body[data-student-workspace="subject"] #subjectStreamFilter{width:100%}
+}
+@media(max-width:560px){
+ body[data-student-workspace="practice"] .games-hero{grid-template-columns:minmax(0,1fr)}
+ body[data-student-workspace="practice"] .games-hero-art{display:none}
+ body[data-student-workspace="practice"] .games-hero-copy{padding:0}
+ body[data-student-workspace="practice"] .games-hero :is(h1,.games-hero-sub,.games-hero-progress){max-width:none}
+}
