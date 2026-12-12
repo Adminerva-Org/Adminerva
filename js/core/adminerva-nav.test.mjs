@@ -222,7 +222,7 @@ test('student and teacher home links are stable, including support pages',()=>{
   ]){
     const {root,desktop,mobile}=mount(module,page,role);
     assert.match(root.innerHTML,new RegExp('href="'+home+'"'));
-    if(page==='home'){assert.equal(desktop.children.length,0);assert.equal(mobile.hidden,true);}
+    if(page==='home'){assert.deepEqual(groupNames(desktop),['Dashboard ▾','Discover ▾','Apps & Updates ▾']);assert.equal(mobile.hidden,false);}
   }
 });
 
