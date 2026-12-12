@@ -126,7 +126,11 @@ function renderAgenda(){
   el("classroomDeadlineMore").hidden=!deadlineAvailable||deadlines.length<=deadlineLimit;
 }
 el("classroomDeadlineMore").addEventListener("click",()=>{deadlineLimit+=6;renderAgenda();});
-auth.onAuthStateChanged(user=>{if(agenda&&user?.uid!==agenda.uid)clearAgenda();});
+let classroomUid=auth.currentUser?.uid;
+auth.onAuthStateChanged(user=>{
+  if(classroomUid&&user?.uid!==classroomUid){++epoch;busy=false;subjects=[];clearAgenda();renderSubjects();el("classroomRefresh").disabled=false;say("Account changed. Refresh after signing in.",true);}
+  classroomUid=user?.uid;
+});
 function say(message,error=false){
   el("classroomStatus").textContent=message;
   el("classroomStatus").className="text-sm mt-3 "+(error?"text-rose-700":"text-slate-600");
