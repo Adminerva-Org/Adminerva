@@ -1218,13 +1218,14 @@ test("lobby runtime gate is explicit, shared and independent of new code issuanc
 test("lobby announcement projection reads only bounded, live, explicitly public notices from the authorized school",async()=>{
  const {publicDisplayNotices}=require("../school-class-tv-lobby.js");
  const now=Date.UTC(2026,11,10),base={scope:"school",schoolId:"fixture",status:"published",audiences:["public_display"],title:"Open house",body:"Welcome visitors.",publishedAt:{toMillis:()=>now-1},expiresAt:now+5000,scheduledAt:null,notify:false,pinned:false,tickerUntil:null,actorUid:"private"};
- const rows=[base,{...base,schoolId:"other"},{...base,audiences:["all"]},{...base,audiences:["public_display","teacher"]},{...base,status:"archived"},{...base,status:"scheduled"},{...base,expiresAt:now},{...base,publishedAt:{toMillis:()=>now+1}},{...base,scheduledAt:now+1},{...base,scope:"platform"},{...base,notify:true},{...base,body:"x".repeat(301)}];
+ const event={startsAt:now+1000,endsAt:now+6000};
+ const rows=[base,{...base,title:"Public event",publicEvent:event},{...base,publicEvent:{...event,endsAt:now+100}},{...base,publicEvent:{...event,privateName:"private"}},{...base,schoolId:"other"},{...base,audiences:["all"]},{...base,audiences:["public_display","teacher"]},{...base,status:"archived"},{...base,status:"scheduled"},{...base,expiresAt:now},{...base,publishedAt:{toMillis:()=>now+1}},{...base,scheduledAt:now+1},{...base,scope:"platform"},{...base,notify:true},{...base,body:"x".repeat(301)}];
  const filters=[];let path,limit;
  const query={where(...f){filters.push(f);return this;},orderBy(...f){assert.deepEqual(f,["expiresAt","asc"]);return this;},limit(n){limit=n;return this;}};
  const items=await publicDisplayNotices({db:{collection(p){path=p;return query;}},tx:{get:async()=>({docs:rows.map(row=>({data:()=>row}))})},scope,now});
  assert.equal(path,"schools/fixture/school_announcements");assert.equal(limit,12);
  assert.deepEqual(filters,[["status","==","published"],["audiences","array-contains-any",["public_display"]],["expiresAt",">",now]]);
- assert.deepEqual(items,[{title:"Open house",body:"Welcome visitors.",visibleUntil:now+5000}]);
+ assert.deepEqual(items,[{title:"Open house",body:"Welcome visitors.",visibleUntil:now+5000},{title:"Public event",body:"Welcome visitors.",visibleUntil:now+5000,event}]);
 });
 
 
@@ -1296,4 +1297,24 @@ test("department information runtime gate is independently default-off",()=>{
  const env={ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"};
  assert.equal(departmentRuntimeEnabled(env),true);assert.equal(lobbyRuntimeEnabled(env),false);
  for(const bad of [{},{ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"},{ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"true"},{...env,ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"TRUE"}])assert.equal(departmentRuntimeEnabled(bad),false);
+});
+
+
+test("public service information expires independently of channel credentials and static instructions",async()=>{
+ const current=setup({pilot:"canonical-advisories",departmentEnabled:true,departmentDeviceEnabled:true,overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}});
+ const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"information_tv",name:"Cashier"});
+ const id=channel.channelId,enabled=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(enabled.code);assert.equal(device.paired,true);
+ const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const first=await current.lobbyFeed(input),deadline=first.serverNow+5000;
+ const serviceInfo={hours:"Mon–Fri 8 AM–4 PM",instructions:"Proceed to the cashier.",status:"open",statusUntil:deadline};
+ const req={action:"update_display_channel_service_info",channelId:id,expectedRevision:2,serviceInfo};
+ await assert.rejects(current.channel("teacher",req),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...req,expectedRevision:1}),{code:"failed-precondition"});
+ for(const bad of [{...serviceInfo,statusUntil:first.serverNow-1},{...serviceInfo,statusUntil:first.serverNow+86400001},{...serviceInfo,studentBalance:100},{...serviceInfo,status:"unknown"},{...serviceInfo,hours:"x".repeat(121)}])await assert.rejects(current.channel("admin",{...req,serviceInfo:bad}),{code:"invalid-argument"});
+ const saved=await current.channel("admin",req);assert.deepEqual(saved.channel.serviceInfo,serviceInfo);
+ const feed=await current.lobbyFeed(input);assert.deepEqual(feed.serviceInfo,serviceInfo);assert.equal(feed.validUntil,deadline);assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
+ current.advanceBy(6000);assert.deepEqual((await current.lobbyFeed(input)).serviceInfo,{...serviceInfo,status:"information_only",statusUntil:null});
+ assert.equal((await current.channel("admin",{action:"reveal_display_channel_code",channelId:id,expectedRevision:3})).code,enabled.code);
+ await current.channel("admin",{...req,expectedRevision:3,serviceInfo:null});assert.equal((await current.lobbyFeed(input)).serviceInfo,null);
 });
