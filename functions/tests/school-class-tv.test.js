@@ -1359,3 +1359,47 @@ test("anonymous queue is default-off, authorized, FIFO, revisioned, expiring and
  await off.channel("admin",{action:"activate_display_channel",channelId:draft.channel.channelId,expectedRevision:1});
  await assert.rejects(off.channel("admin",{action:"display_queue_get",channelId:draft.channel.channelId}),{code:"failed-precondition"});
 });
+
+test("explicit staff display delegation is tenant and department bound, revocable and least privilege",async()=>{
+ const personId="finance-person",memberPath=prefix+"memberships/registrar",personPath=prefix+"people/"+personId,appointmentPath=prefix+"staff_appointments/"+personId;
+ const current=setup({pilot:"canonical-advisories",departmentEnabled:true,queueEnabled:true,overrides:{
+   [memberPath]:{schoolId:"fixture",status:"active",roles:["registrar"],personId},
+   [personPath]:{schoolId:"fixture",status:"active",kind:"staff",authUid:"registrar"},
+   [appointmentPath]:{schoolId:"fixture",personId,status:"active",classification:"non_teaching",managementLevel:"none",revision:1,displayDepartments:["finance"]}
+ }});
+ const create=async(type,mode="information_tv",activate=true)=>{
+   const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:type,displayMode:mode,name:type});
+   if(activate)return (await current.channel("admin",{action:"activate_display_channel",channelId:channel.channelId,expectedRevision:1})).channel;
+   return channel;
+ };
+ const finance=await create("finance"),library=await create("library"),draft=await create("finance","interactive_kiosk",false);
+ const req=(action,row,extra={})=>({action,channelId:row.channelId,expectedRevision:row.revision,...extra});
+ const list=await current.channel("registrar",{action:"display_channel_catalog"});
+ assert.equal(list.access,"department_operator");assert.deepEqual(list.channels.map(x=>x.channelId),[finance.channelId]);
+ assert.equal(list.activationAvailable,false);assert.equal(list.departmentActivationAvailable,false);
+ const serviceInfo={hours:"Weekdays",instructions:"Use ticket number",status:"information_only",statusUntil:null};
+ const saved=await current.channel("registrar",req("update_display_channel_service_info",finance,{serviceInfo}));
+ assert.equal(saved.channel.revision,3);
+ const appearance={welcome:"Finance Office",theme:"ocean",layout:"board",rotationSeconds:20};
+ const styled=await current.channel("registrar",req("update_display_channel_presentation",saved.channel,{presentation:appearance}));
+ assert.equal(styled.channel.presentation.welcome,"Finance Office");
+ const q=await current.channel("registrar",{action:"display_queue_get",channelId:finance.channelId});
+ await current.channel("registrar",{action:"display_queue_open",channelId:finance.channelId,expectedRevision:q.queue.revision,expiresAtMs:q.serverNow+60000});
+ const issued=await current.channel("registrar",{action:"display_queue_issue",channelId:finance.channelId,expectedRevision:1});assert.equal(issued.issued,1);
+ for(const action of ["reveal_display_channel_code","rotate_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device","create_display_channel_draft","archive_display_channel_draft","activate_display_channel"])
+   await assert.rejects(current.channel("registrar",req(action,styled.channel)),denied);
+ for(const target of [library,draft]){
+   await assert.rejects(current.channel("registrar",req("update_display_channel_service_info",target,{serviceInfo})),denied);
+   await assert.rejects(current.channel("registrar",{action:"display_queue_get",channelId:target.channelId}),denied);
+ }
+ await assert.rejects(current.channel("registrar",{action:"display_channel_catalog",schoolId:"other-school"}),denied);
+ await assert.rejects(current.channel("registrar",{action:"display_channel_catalog",platformMode:"assist"}),denied);
+ for(const [path,change] of [[appointmentPath,{status:"ended"}],[appointmentPath,{displayDepartments:["finance","clinic"]}],[appointmentPath,{schoolId:"other-school"}],[memberPath,{status:"inactive"}],[personPath,{authUid:"other"}],[personPath,{kind:"student"}]]){
+   const previous=current.rows[path];current.rows[path]={...previous,...change};
+   await assert.rejects(current.channel("registrar",{action:"display_channel_catalog"}),denied);
+   await assert.rejects(current.channel("registrar",{action:"display_queue_get",channelId:finance.channelId}),denied);
+   current.rows[path]=previous;
+ }
+ current.rows[appointmentPath]={...current.rows[appointmentPath],displayDepartments:[]};
+ await assert.rejects(current.channel("registrar",{action:"display_channel_catalog"}),denied);
+});

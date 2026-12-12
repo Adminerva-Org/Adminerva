@@ -44,3 +44,20 @@ test("no inferred management, no platform override, cross-school or archived per
  f.rows.get(root+"people/"+personId).schoolId="other-school";
  await assert.rejects(f.change(f.fields),/active staff person/);
 });
+
+test("display-operation assignment is explicit, revisioned and cleared on appointment end",async()=>{
+ const f=fixture();
+ const save=await f.change({...f.fields,displayDepartments:["finance","library"]});
+ assert.deepEqual(save.appointment.displayDepartments,["finance","library"]);
+ assert.deepEqual(f.rows.get(root+"memberships/staff").roles,["registrar"]);
+ await assert.rejects(f.change({...f.fields,expectedRevision:1,displayDepartments:["clinic"]}),/valid display-operation/);
+ await assert.rejects(f.change({...f.fields,expectedRevision:1,displayDepartments:["finance","finance"]}),/valid display-operation/);
+ await assert.rejects(f.change({...f.fields,expectedRevision:1,displayDepartments:[]},{...f.ctx,uid:"staff"}),/access has changed/);
+ const oldClient=await f.change({...f.fields,expectedRevision:1,positionTitle:"Service officer"});
+ assert.deepEqual(oldClient.appointment.displayDepartments,["finance","library"]);
+ const ended=await f.change({action:"end_staff_appointment",expectedRevision:2});
+ assert.deepEqual(ended.appointment.displayDepartments,[]);
+ assert.deepEqual(f.rows.get(path+"/revisions/1").displayDepartments,["finance","library"]);
+ const reappointed=await f.change({...f.fields,expectedRevision:3});
+ assert.deepEqual(reappointed.appointment.displayDepartments,[]);
+});

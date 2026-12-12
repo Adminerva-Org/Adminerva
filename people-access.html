@@ -196,11 +196,21 @@
           <p id="pa-person-detail-account-readiness" class="pa-muted" role="status" style="margin-top:.75rem">Account readiness unavailable.</p>
           <section id="pa-staff-appointment-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Staff appointment</h3>
-            <p class="pa-muted">Official personnel classification and management designation. This controls announcement audiences; it does not grant administrative or departmental access.</p>
+            <p class="pa-muted">Official personnel classification and management designation. Classification controls announcement audiences. Explicit display-operation assignments below are separate from login roles and other departmental access.</p>
             <form id="pa-staff-appointment-form" style="display:grid;gap:.65rem;margin-top:.7rem">
               <label>Personnel classification<select name="classification" class="pa-field" required><option value="">Choose classification</option><option value="faculty">Faculty</option><option value="non_teaching">Non-Teaching Personnel</option><option value="both">Faculty and Non-Teaching</option></select></label>
               <label>Management level<select name="managementLevel" class="pa-field"><option value="none">Not management</option><option value="middle">Middle Management</option><option value="executive">Executive Management</option></select></label>
               <label>Official position title<input name="positionTitle" class="pa-field" maxlength="140" placeholder="e.g. Subject Area Coordinator"></label>
+              <fieldset style="border:1px solid #cbd5e1;border-radius:.5rem;padding:.6rem;display:grid;gap:.35rem">
+                <legend>Departmental display operations</legend>
+                <p class="pa-muted">Optional: operate public display appearance, service information and anonymous queues for assigned departments only. No access codes, device administration, school-wide announcements, private records or payment authority. Ending the appointment revokes these assignments.</p>
+                <label><input type="checkbox" name="displayDepartments" value="faculty"> Faculty Room</label>
+                <label><input type="checkbox" name="displayDepartments" value="registrar"> Registrar</label>
+                <label><input type="checkbox" name="displayDepartments" value="finance"> Finance</label>
+                <label><input type="checkbox" name="displayDepartments" value="canteen"> Canteen</label>
+                <label><input type="checkbox" name="displayDepartments" value="library"> Library</label>
+                <label><input type="checkbox" name="displayDepartments" value="school_store"> School Store</label>
+              </fieldset>
               <div style="display:flex;flex-wrap:wrap;gap:.5rem">
                 <button type="submit" class="pa-action">Save appointment</button>
                 <button type="button" id="pa-staff-appointment-end" class="pa-action" style="background:#9a3412" hidden>End appointment</button>
@@ -510,7 +520,7 @@
 <script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=7897006681cd"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261213-tv-delegation1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=7897006681cd"></script>
 </body>
 </html>
