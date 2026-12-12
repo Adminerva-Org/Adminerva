@@ -846,7 +846,7 @@ Existing priority 9 public engagement/developer ecosystem, Innovation Exchange a
 | Priority | Scope | Current navigation status |
 |---|---|---|
 | P0 | Unified Home, authenticated public resource continuity, school/role/class context and legacy route consolidation | Home, resource continuity and selected-school/Resume improvements on #502; sitewide duplicate/legacy audit remains incomplete. |
-| P0 | Full role-admitted planned catalog in normal production navigation | Previous optional mode superseded; default catalog and informational destinations implemented on focused frontend branch. Merge/release acceptance pending. |
+| P0 | Full role-admitted planned catalog in normal production navigation | Previous optional mode superseded; default catalog and informational destinations merged in PR #512 at `5e269280ddbfafb3bedbf0890d2425a11bf98d6b` on 2026-12-12. All PR checks passed; production release and authenticated acceptance pending. |
 | P1 | Searchable workspace launcher, adaptive More menu, workspace/group/page breadcrumbs | Branch implemented; actual responsive and authenticated acceptance pending. |
 | P1 | Record-specific breadcrumbs, return/back navigation and filter retention | Extend existing controllers; do not expose identifiers or record names without authority. |
 | P1 | Announcement ticker and role-specific Action Center | Communications PR #478 owns publishing/ticker; Action Center reuses authorized operational queues and notifications. |
