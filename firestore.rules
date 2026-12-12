@@ -84,7 +84,7 @@ service cloud.firestore {
         isAdmin();
     }
     function serverOwned(name) {
-      return name in ["academic_access_preparations","teaching_roster","student_access","practice_sessions","practice_browser_sessions","practice_attempts","practice_awards","practice_verified_progress","practice_class_progress","practice_security_events","system_private","school_ai_results","school_ai_usage","practice_public_rankings","practice_season_scores","practice_season_progress","practice_season_awards","practice_season_attempts","practice_class_season_rankings","studio_assessment_variants","studio_assessment_variant_registry","platform_test_accounts","platform_account_diagnostics","platform_agency","platform_operations","platform_operations_incidents","platform_operations_audit"];
+      return name in ["academic_access_preparations","teaching_roster","student_access","practice_sessions","practice_browser_sessions","practice_attempts","practice_awards","practice_verified_progress","practice_class_progress","practice_security_events","system_private","school_ai_results","school_ai_usage","practice_public_rankings","practice_season_scores","practice_season_progress","practice_season_awards","practice_season_attempts","practice_class_season_rankings","studio_assessment_variants","studio_assessment_variant_registry","platform_test_accounts","platform_account_diagnostics","platform_agency","platform_operations","platform_operations_incidents","platform_operations_audit","native_client_handoffs","native_client_handoff_rate_limits"];
     }
     function monitoringCollection(name) {
       return name in ["activity_preferences", "activity_events", "issue_diagnostics", "analytics_rosters", "analytics_views", "monitoring_control", "monitoring_status"];
@@ -94,6 +94,9 @@ service cloud.firestore {
     }
     // School credentials, usage counters and cached AI responses never reach web clients.
     match /system_private/{record=**} { allow read, write: if false; }
+    // Server-owned native pairing credentials and rate controls.
+    match /native_client_handoffs/{handoffId} { allow read, write: if false; }
+    match /native_client_handoff_rate_limits/{quotaId} { allow read, write: if false; }
     match /school_ai_results/{record=**} { allow read, write: if false; }
     match /school_ai_usage/{record=**} { allow read, write: if false; }
     // Public visibility is explicit opt-in. Only backend handlers may publish scores.

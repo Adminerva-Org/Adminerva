@@ -625,6 +625,18 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "native_client_handoff_rate_limits",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "native_client_handoffs",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "practice_attempts",
       "fieldPath": "expiresAt",
       "ttl": true,
@@ -673,6 +685,12 @@
     {
       "collectionGroup": "assessment_response_drafts",
       "fieldPath": "payload",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "exam_companion_connections",
+      "fieldPath": "expiresAt",
+      "ttl": true,
       "indexes": []
     }
   ]

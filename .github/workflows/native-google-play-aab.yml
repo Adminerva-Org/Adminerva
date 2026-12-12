@@ -1,0 +1,127 @@
+name: Google Play Android App Bundle candidate
+on:
+  workflow_dispatch:
+    inputs:
+      previous_version_code:
+        description: 'Highest versionCode ever used in Play Console (0 only for first upload)'
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/mobile/pilot/**"
+      - "scripts/generate-native-icons.py"
+      - "scripts/check-store-version.mjs"
+      - "scripts/VerifyPlayBundle.java"
+      - "tests/verify-play-bundle-fixtures.sh"
+      - "tests/native-store-version.test.mjs"
+      - "assets/adminerva-brand-badge-192.png"
+      - ".github/workflows/native-google-play-aab.yml"
+permissions:
+  contents: read
+jobs:
+  bundle:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'google-play-submission' || 'google-play-fixture' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require reviewed upload signing configuration before building
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PLAY_APPROVED: ${{ vars.ADMINERVA_PLAY_UPLOAD_APPROVED }}
+          PLAY_KEYSTORE: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 != '' }}
+          PLAY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD != '' }}
+          PLAY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS != '' }}
+          PLAY_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD != '' }}
+          PLAY_DIGEST: ${{ vars.PLAY_UPLOAD_CERT_SHA256 != '' }}
+        run: |
+          set -euo pipefail
+          for name in PLAY_APPROVED PLAY_KEYSTORE PLAY_PASSWORD PLAY_ALIAS PLAY_KEY_PASSWORD PLAY_DIGEST; do
+            [[ "${!name}" == true ]] || { echo "Missing reviewed Play configuration: $name"; exit 1; }
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install Pillow==11.3.0
+      - run: node --test tests/native-mobile-host.test.mjs tests/native-mobile-signin.test.mjs tests/native-store-version.test.mjs
+      - name: Test upload signature verification using disposable fixture keys
+        run: bash tests/verify-play-bundle-fixtures.sh
+      - name: Build Play-managed school candidate without the direct APK updater
+        env:
+          PREVIOUS_STORE_VERSION: ${{ inputs.previous_version_code }}
+        run: |
+          set -euo pipefail
+          unset ANDROID_PILOT_UPDATE_PUBLIC_KEY ANDROID_PILOT_CERT_SHA256
+          root="$RUNNER_TEMP/adminerva-play"
+          node apps/mobile/pilot/prepare-native-pilot.mjs "$root" school-android
+          cd "$root"
+          npm install --no-audit --no-fund
+          npx cap add android
+          cd "$GITHUB_WORKSPACE"
+          node apps/mobile/pilot/wire-native-pilot.mjs "$root" android
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            node scripts/check-store-version.mjs play "$PREVIOUS_STORE_VERSION" "$root/android/app/build.gradle"
+          fi
+          python scripts/generate-native-icons.py android "$root"
+          cd "$root"
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon
+          aab=app/build/outputs/bundle/release/app-release.aab
+          test -s "$aab"
+          python -c 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert "base/manifest/AndroidManifest.xml" in z.namelist(); assert z.testzip() is None' "$aab"
+          manifest=app/src/main/AndroidManifest.xml
+          ! grep -Eq 'REQUEST_INSTALL_PACKAGES|PilotUpdateReceiver' "$manifest"
+          # Verify the merged release manifest as well as the source manifest.
+          found=0
+          while IFS= read -r -d '' merged; do
+            found=1
+            if grep -Eq 'REQUEST_INSTALL_PACKAGES|PilotUpdateReceiver' "$merged"; then echo 'Unexpected APK installer capability'; exit 1; fi
+          done < <(find app/build/intermediates -path '*/release/*' -name AndroidManifest.xml -print0)
+          [[ "$found" == 1 ]]
+      - name: Sign AAB with the separate Google Play upload key
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir="$(mktemp -d "$RUNNER_TEMP/play-signing.XXXXXX")"
+          trap 'rm -rf "$keydir"' EXIT
+          expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keydir/upload.jks"
+          root="$RUNNER_TEMP/adminerva-play"
+          out="$RUNNER_TEMP/adminerva-play-upload"
+          mkdir -p "$out"
+          aab="$out/Adminerva-Play-Candidate.aab"
+          cp "$root/android/app/build/outputs/bundle/release/app-release.aab" "$aab"
+          jarsigner -keystore "$keydir/upload.jks" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD "$aab" "$KEY_ALIAS"
+          jarsigner -J-Duser.language=en -J-Duser.country=US -verify -verbose "$aab" > "$keydir/verify.txt"
+          grep -Fq 'jar verified.' "$keydir/verify.txt"
+          if grep -qi 'unsigned entries' "$keydir/verify.txt"; then echo 'Unexpected unsigned AAB entries'; exit 1; fi
+          actual="$(keytool -J-Duser.language=en -J-Duser.country=US -printcert -jarfile "$aab" | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          [[ "$actual" == "$expected" ]] || { echo 'Play upload certificate mismatch'; exit 1; }
+          java scripts/VerifyPlayBundle.java "$aab" "$expected"
+          (cd "$out" && sha256sum ./*.aab > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: Adminerva-AAB-PLAY-UPLOAD-ONLY
+          path: ${{ runner.temp }}/adminerva-play-upload/
+          retention-days: 7
+          if-no-files-found: error

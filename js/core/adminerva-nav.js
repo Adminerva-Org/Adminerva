@@ -89,7 +89,7 @@ const initializeNavigation = () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-comms8");
+  const {buildNavigationIA,contextualGroupLimit}=await import("./navigation-ia.mjs?v=20261212-comms-native1");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -313,7 +313,7 @@ const initializeNavigation = () => {
                   <span id="userEmailDisplay" class="block text-sm font-semibold text-slate-100"></span>
                   <span class="av-nav-role block text-xs text-cyan-300">${escapeHTML(roleLabel)}</span>
                 </div>
-                <a href="login.html?switch=1" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
+                <a href="login.html?switch=1" data-native-account-switch class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Switch account</a>
                 <a data-account-settings href="${isStudent ? studentSettingsRoute : "settings.html"}" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Settings</a>
                 <a href="downloads.html?workspace=home" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">Apps &amp; Downloads</a>
                 <a href="issues.html" class="av-account-action block rounded-lg px-3 py-2 text-sm text-slate-100 hover:bg-slate-800">My reports & support</a>
@@ -554,10 +554,10 @@ const initializeNavigation = () => {
     const mountPoint = document.createElement("div");
     mountPoint.id = "adminerva-notifications";
     reportButton.parentNode.insertBefore(mountPoint, reportButton);
-    import("./notifications.mjs?v=20261207-comms6").then(module => module.mountNotificationCenter())
+    import("./notifications.mjs?v=20261212-comms-native1").then(module => module.mountNotificationCenter())
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=3b173c7db206")
+  import("./account-context-switcher.mjs?v=20da90ff946a")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
@@ -664,25 +664,60 @@ const initializeNavigation = () => {
   }, true);
   import("./site-updates.mjs?v=1.3.0").then(module => module.mountSiteUpdates())
     .catch(error => console.warn("Site update checks unavailable:", error));
-  import("./push-notifications.mjs?v=1.4.1").then(module => module.startPushSync())
+  import("./push-notifications.mjs?v=20261201-native-push-guard").then(module => module.startPushSync())
     .catch(error => console.warn("Device notification sync unavailable:", error));
 
   root.addEventListener("click", async event => {
     if (event.defaultPrevented) return;
-    const button = event.target.closest("#signOutBtn");
-    if (!button) return;
-    event.preventDefault(); button.textContent = "Signing out…"; button.disabled = true;
+    const bridge=window.adminervaClient;
+    const nativeSwitch=Boolean(event.target.closest("a[data-native-account-switch]")&&
+      ["desktop","android","ios"].includes(bridge?.kind)&&bridge.protocol===1&&typeof bridge.reportSignedOut==="function");
+    const button = event.target.closest("#signOutBtn") || (nativeSwitch?root.querySelector("#signOutBtn"):null);
+    if (!button && !nativeSwitch) return;
+    event.preventDefault();
+    // Switching native accounts must use the same save-aware sign-out path.
+    // If the menu is stale or the action is already pending, do not navigate.
+    if(!button||button.disabled){event.stopPropagation();return;}
+    // Avoid a second signOut() from the document-level legacy auth guard.
+    event.stopPropagation();
+    // Studio can synchronously cancel sign-out until its exact project
+    // snapshot has a confirmed cloud revision; retry after cloud confirmation.
+    if(!window.dispatchEvent(new CustomEvent("adminerva:before-signout",{cancelable:true}))){
+      button.textContent="Cloud save pending · retry sign out";
+      button.title="Keep this workspace open until Studio confirms the cloud save.";
+      button.disabled=false;
+      return;
+    }
+    button.textContent = nativeSwitch?"Switching account…":"Signing out…"; button.disabled = true;
     try {
       const [{ getAuth, signOut }] = await Promise.all([
         import("https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js"),
         import("./connection-cache.mjs?v=1.3.0").then(module => module.clearConnectionPreferences())
       ]);
-      try{const push=await import("./push-notifications.mjs?v=1.4.1");await push.departPushAccount();}catch{}
-      await signOut(getAuth());
-    } catch (error) { console.warn("Sign out background process skipped or failed.", error); }
-    finally {
-      try { for (const key of ["Adminerva_Role", "Adminerva_Mock_Role", "Adminerva_Impersonate"]) localStorage.removeItem(key); } catch { /* Continue to login if storage is disabled. */ }
-      window.location.href = "login.html";
+      try{const push=await import("./push-notifications.mjs?v=20261201-native-push-guard");await push.departPushAccount();}catch{}
+      const directDesktopSwitch=nativeSwitch&&bridge?.kind==="desktop"&&typeof bridge.getSessionAccount==="function";
+      if(directDesktopSwitch){
+        const {switchDesktopAccount}=await import("./native-session-admission.mjs");
+        await switchDesktopAccount(getAuth(),signOut);
+      }else await signOut(getAuth());
+      try { for (const key of ["Adminerva_Role", "Adminerva_Mock_Role", "Adminerva_Impersonate"]) localStorage.removeItem(key); } catch { /* Account is already signed out. */ }
+      if(directDesktopSwitch)return; // native owner opens the next authorization after teardown
+      const desktopBridge=window.adminervaClient;
+      if(desktopBridge?.kind==="desktop"&&typeof desktopBridge.reportSignedOut==="function"){
+        try{await desktopBridge.reportSignedOut();}catch{}
+        // Electron clears private navigation; never leave this learner's
+        // account visible or open an external login page after sign-out.
+        window.location.replace("guest-home.html");
+      }else if(["android","ios"].includes(desktopBridge?.kind)&&desktopBridge.protocol===1&&typeof desktopBridge.reportSignedOut==="function"){
+        // Host must close the UID-specific view without deleting local drafts.
+        // A failed native close must not open another account in this store.
+        await desktopBridge.reportSignedOut();
+      }else window.location.href = "login.html";
+    } catch (error) {
+      console.warn("Sign out failed; preserving the current school session.", error);
+      button.textContent="Retry sign out";
+      button.title="Sign-out did not complete. Retry before leaving this computer.";
+      button.disabled=false;
     }
   });
 };
