@@ -432,7 +432,11 @@ test("lobby feed projection is typed, fresh and excludes private data",()=>{
   timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"unavailable",items:[],token:"private",attendance:{total:99}};
  const parsed=receivedFeed(lobby,500);
  assert.equal(parsed.ttlMs,19500);assert.equal(parsed.schoolName,"Fixture school");assert.equal(parsed.token,undefined);assert.equal(parsed.attendance,undefined);
- for(const bad of [{...lobby,displayMode:"interactive_kiosk"},{...lobby,schoolName:""},{...lobby,timeZone:"fake/zone"},{...lobby,itemState:"ready"},{...lobby,items:[{title:"unreviewed"}]}])assert.equal(receivedFeed(bad,0),null);
+ for(const bad of [{...lobby,displayMode:"interactive_kiosk"},{...lobby,schoolName:""},{...lobby,timeZone:"fake/zone"},{...lobby,itemState:"ready",items:[{title:"unreviewed"}]},{...lobby,items:[{title:"unreviewed"}]}])assert.equal(receivedFeed(bad,0),null);
+ const item={title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000,actorUid:"private"};
+ assert.deepEqual(receivedFeed({...lobby,itemState:"ready",items:[item]},0).items,[{title:item.title,body:item.body,visibleUntil:item.visibleUntil}]);
+ assert.equal(receivedFeed({...lobby,itemState:"ready",items:[{...item,visibleUntil:start+1000}]},0),null);
+ assert.equal(receivedFeed({...lobby,itemState:"ready",items:[item,item,item,item]},0),null);
  assert.equal(receivedFeed(lobby,20000),null);
 });
 
@@ -467,6 +471,8 @@ test("gateway preserves typed lobby cookies and rejects wrong feeds and mixed sc
   const loaded=await send("/api/class-tv/feed",{},cookie);assert.equal(loaded.status,200);
   assert.equal(JSON.parse(loaded.data).schoolName,"Fixture school");assert.ok(!loaded.data.includes("must not leak"));assert.ok(!loaded.data.includes(deviceFixture.token));
   assert.deepEqual(forwarded[1],expected);
+  reply={...lobby,itemState:"ready",items:[{title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000,actorUid:"must not leak"}]};
+  const publicFeed=await send("/api/class-tv/feed",{},cookie);assert.equal(publicFeed.status,200);assert.ok(!publicFeed.data.includes("must not leak"));assert.deepEqual(JSON.parse(publicFeed.data).items,[{title:"Visitor notice",body:"Welcome.",visibleUntil:start+20000}]);
   reply=feed;assert.equal((await send("/api/class-tv/feed",{},cookie)).status,503);
   assert.equal((await send("/api/class-tv/feed",{schoolId:"foreign"},cookie)).status,400);
   const released=await send("/api/class-tv/release",{},cookie);assert.equal(released.status,200);
