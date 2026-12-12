@@ -396,7 +396,7 @@ export function buildNavigationIA(ctx){
   const sharedLanding=systemDefault||(!studentView&&(schoolAdminView||registrarView));
   const landingRoute=systemDefault?"owner-schools.html":studentView?"student-home.html":
     schoolAdminView?"school-admin.html":registrarView?"school-enrollment.html":"teacher-home.html";
-  const homeRoute=landingRoute+(sharedLanding?"?workspace=home":"");
+  let homeRoute=landingRoute+(sharedLanding?"?workspace=home":"");
   const home=ws("home","Home",homeRoute,"Your dashboard, opportunities, platform news and applications",[
     group("Dashboard",[live("home-overview","Overview",homeRoute,"Open your role-specific dashboard.")]),
     group("Discover",[
@@ -465,11 +465,26 @@ export function buildNavigationIA(ctx){
   const hash=location.hash||"";
   const currentItem=matchingItems.find(item=>hash&&String(item[2]).endsWith(hash))||
     matchingItems.find(item=>!String(item[2]).includes("#"))||matchingItems[0]||allItems.find(itemMatches)||null;
+  // Decorate only after route ownership is resolved. An explicit verified school
+  // is a navigation hint, never a grant; private pages still validate access.
+  const schoolId=!systemDefault&&!platformAdmin?ctx.verifiedSchoolId:"";
+  if(schoolId){
+    homeRoute=schoolScopedRoute(homeRoute,schoolId);
+    for(const workspace of workspaces){
+      workspace.route=schoolScopedRoute(workspace.route,schoolId);
+      for(const group of workspace.groups)for(const item of group.items){if(item[2])item[2]=schoolScopedRoute(item[2],schoolId);}
+    }
+  }
+  const currentPage=isHome?"Overview":currentItem?.[1]||activeWorkspace?.label||"Adminerva";
+  const currentArea=isHome?"Home":activeWorkspace?.label||"Adminerva";
+  const currentGroup=groups.find(group=>group.items.includes(currentItem));
+  const breadcrumbs=activeWorkspace?[{label:currentArea,route:activeWorkspace.route},
+    ...(currentGroup&&currentGroup.name!==currentPage&&currentGroup.name!==currentArea?[{label:currentGroup.name,route:null}]:[]),
+    ...(currentPage!==currentArea?[{label:currentPage,route:null}]:[])]:[];
 
   return {
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
-    currentPage:isHome?"Overview":currentItem?.[1]||activeWorkspace?.label||"Adminerva",
-    currentArea:isHome?"Home":activeWorkspace?.label||"Adminerva",
+    currentPage,currentArea,breadcrumbs,
     currentRoute:isHome?homeRoute:(currentItem?.[2]||activeWorkspace?.route||null),
     workspaceRoute:activeWorkspace?.route||null,
     homeRoute,
@@ -487,4 +502,15 @@ export function contextualGroupLimit(widths,available,moreWidth,gap=4){
   let used=moreWidth,count=0;
   for(const width of widths){if(used+gap+width>available)break;used+=gap+width;count++;}
   return count;
+}
+
+/** Preserve the selected school only on known authenticated academic/operations
+ * destinations. Never forward private context to public content or external URLs. */
+export function schoolScopedRoute(route,schoolId){
+  if(typeof route!=="string"||typeof schoolId!=="string"||!/^[A-Za-z0-9_-]{1,330}$/.test(schoolId))return route;
+  const [pathQuery,hash]=route.split("#"),[page,query=""]=pathQuery.split("?");
+  if(!/^(school-(?:admin|enrollment|student-records|classes|academic-structure|academic-configuration|profile|grading-schemes|attendance|class-records|gradebook|student-projects|student-assessments|student-grades|student-settings)|people-access|teacher-(?:home|classroom|advisory|analytics|assessment-library)|student-(?:home|classroom|subject|assessments|attendance-officer)|class-record|schedule|future-workspace)\.html$/.test(page))return route;
+  const params=new URLSearchParams(query);
+  params.set("schoolId",schoolId);
+  return page+"?"+params.toString()+(hash?"#"+hash:"");
 }
