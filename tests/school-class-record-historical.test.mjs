@@ -731,3 +731,18 @@ test("grade queue stage is fail-closed and excludes submitting and previous revi
   assert.equal("reviewers" in projection,false);
   assert.equal(gradeApprovalProjection({...row,approval:null}).currentStage,null);
 });
+
+const {officialApprovalHistoryMatches}=require("../functions/school-class-record.js");
+test("official recording readiness requires exact independent approval history",()=>{
+  const scope={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject",finalizationRevision:2,sourceDigest:"digest"};
+  const row={...scope,teacherPersonId:"teacher",revision:4,state:"approval_chain_complete",approval:{requiresShsCoordinator:false,policyRevision:1,stageIndex:3,reviewers:["sac","principal","registrar"]}};
+  const stages=["sac","principal","registrar"],decisions=stages.map((stage,i)=>({...scope,submissionId:"submission",policyRevision:1,revision:i+2,stage,decision:"approve",actorAuthority:stage,actorPersonId:stage,previousState:"submitted_for_review",state:i===2?"approval_chain_complete":"submitted_for_review"}));
+  assert.equal(officialApprovalHistoryMatches(row,decisions,"school","submission"),true);
+  assert.equal(officialApprovalHistoryMatches(row,decisions.slice(1),"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches(row,[{...decisions[0],sourceDigest:"different"},...decisions.slice(1)],"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches(row,[{...decisions[0],schoolId:"foreign"},...decisions.slice(1)],"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches(row,[{...decisions[0],decision:"return"},...decisions.slice(1)],"school","submission"),false);
+  assert.equal(officialApprovalHistoryMatches({...row,approval:{...row.approval,reviewers:["sac","sac","registrar"]}},decisions,"school","submission"),false);
+  assert.equal(queueStage(row,"school","registrar"),"recording");
+  assert.equal(queueStage(row,"school","principal"),null);
+});
