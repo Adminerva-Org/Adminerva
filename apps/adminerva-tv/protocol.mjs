@@ -17,14 +17,39 @@ export function pairingInput(locator, pin) {
 
 export function accessCodeInput(value) {
   if(typeof value!=="string")return null;
-  const trimmed=value.trim();
-  if(!/^(?:[0-9]{12}|[0-9]{4}[- ][0-9]{4}[- ][0-9]{4})$/.test(trimmed))return null;
+  const trimmed=value.trim().toUpperCase();
+  if(!/^(?:[0-9]{12}|[0-9]{4}[- ][0-9]{4}[- ][0-9]{4}|[0-9A-HJKMNP-TV-Z]{8}|[0-9A-HJKMNP-TV-Z]{4}[- ][0-9A-HJKMNP-TV-Z]{4})$/.test(trimmed))return null;
   return {code:trimmed.replace(/[- ]/g,"")};
 }
 
+// Only legacy classroom feeds from the existing private classroom route may
+// omit the discriminator. Explicit unknown or partial types fail closed.
+export function isClassroomChannel(value) {
+  return Boolean(value && ((!Object.hasOwn(value,"channelType") && !Object.hasOwn(value,"displayMode")) ||
+    (value.channelType==="classroom" && value.displayMode==="operational_tv")));
+}
 const plain = (value, limit) => typeof value === "string" && value.length <= limit;
+export function attendanceProjection(value) {
+  const keys=["present","late","absent","excused","unmarked"];
+  if (!value || !["official","provisional"].includes(value.state)) {
+    return {state:["closed","not_scheduled","not_recorded","unavailable"].includes(value?.state)?value.state:"unavailable"};
+  }
+  if (!Number.isSafeInteger(value.total) || value.total<1 || value.total>220 ||
+      keys.some(key=>!Number.isSafeInteger(value[key]) || value[key]<0 || value[key]>value.total) ||
+      keys.reduce((sum,key)=>sum+value[key],0)!==value.total ||
+      (value.state==="provisional" && value.unmarked!==0)) return {state:"unavailable"};
+  return {state:value.state,total:value.total,...Object.fromEntries(keys.map(key=>[key,value[key]]))};
+}
+export function prayerProjection(value) {
+  const result={};
+  for (const key of ["opening","closing","beforeMeals","afterMeals"]) {
+    const row=value?.[key];
+    if (plain(row?.title,100) && row.title.trim() && plain(row.text,5000) && row.text.trim()) result[key]={title:row.title,text:row.text};
+  }
+  return result;
+}
 export function receivedFeed(reply, elapsedMs) {
-  if (!reply || !plain(reply.label, 100) || !reply.label.trim() ||
+  if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
       !Number.isSafeInteger(reply.serverNow) || !Number.isSafeInteger(reply.validUntil) ||
       reply.validUntil <= reply.serverNow || !Number.isFinite(elapsedMs) || elapsedMs < 0 ||
       !plain(reply.timeZone, 80) || typeof reply.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(reply.date) ||
@@ -50,9 +75,10 @@ export function receivedFeed(reply, elapsedMs) {
         !Number.isSafeInteger(row.visibleUntil) || row.visibleUntil < reply.validUntil) continue;
     items.push({kind: row.kind, title: row.title, body: row.body});
   }
-  return {label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
+  return {channelType:"classroom",displayMode:"operational_tv",label: reply.label, timeZone: reply.timeZone, date: reply.date, ttlMs,
     displayTimeMs: reply.serverNow,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
+    attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
     schedule: reply.scheduleState === "ready" ? schedule : [],
     items: reply.itemState === "ready" ? items : []};
 }

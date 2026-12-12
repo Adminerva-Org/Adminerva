@@ -49,7 +49,7 @@ test("the official timetable marks the current and next slots in the school time
 test("dedicated app shell is independent of personal auth and does not store classroom data", async () => {
   const html = await readFile(new URL("../apps/adminerva-tv/index.html", import.meta.url), "utf8");
   const script = await readFile(new URL("../apps/adminerva-tv/display.mjs", import.meta.url), "utf8");
-  assert.match(html, /id="pin" type="password" inputmode="numeric"/);
+  assert.match(html, /id="pin" type="password" inputmode="text"/);
   assert.doesNotMatch(html,/id="locator"/);
   assert.doesNotMatch(html, /firebase|service-worker|adminerva-nav/i);
   assert.match(script, /credentials: "same-origin", redirect: "error", cache: "no-store"/);
@@ -363,17 +363,22 @@ test("direct Cloud Run serves the exact dedicated shell without a load balancer 
 test("one classroom code preserves leading zeros and accepts formatted digits",()=>{
   assert.deepEqual(accessCodeInput("0012-3456-7890"),{code:"001234567890"});
   assert.deepEqual(accessCodeInput("001234567890"),{code:"001234567890"});
-  for(const value of ["1234567890","0012-3456-789","0012/3456/7890",123456789012])assert.equal(accessCodeInput(value),null);
+  assert.deepEqual(accessCodeInput("k7m4-x9p2"),{code:"K7M4X9P2"});
+  assert.deepEqual(accessCodeInput("K7M4 X9P2"),{code:"K7M4X9P2"});
+  assert.deepEqual(accessCodeInput("00000001"),{code:"00000001"});
+  for(const value of ["I7M4-X9P2","O7M4-X9P2","L7M4-X9P2","U7M4-X9P2","1234567890","0012-3456-789","0012/3456/7890",123456789012])assert.equal(accessCodeInput(value),null);
 });
 
 test("gateway uses only the private upstream resolved scope for code-only pairing",async()=>{
  const config=gatewayConfig(gatewayEnv);
  const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
  const forwarded=[];
+ let channel={channelType:"classroom",displayMode:"operational_tv"}, failPair=false;
  const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url,options)=>{
    forwarded.push(JSON.parse(options.body.toString("utf8")));
-   return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture}:feed);
+   if(failPair) throw new DOMException("fixture private detail","TimeoutError");
+   return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture,...channel}:{...feed,...channel});
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
  const send=(path,value,cookie)=>new Promise((resolve,reject)=>{
@@ -385,12 +390,38 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
   });req.on("error",reject);req.end(body);
  });
  try{
-   const paired=await send("/api/class-tv/pair",{code:"001234567890"});
+   failPair=true;
+   const failed=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(failed.status,503);
+   assert.equal(failed.headers["set-cookie"],undefined);
+   assert.deepEqual(JSON.parse(failed.data),{error:"Display unavailable"});
+   failPair=false;
+   channel={channelType:"finance",displayMode:"kiosk"};
+   const denied=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(denied.status,503);
+   assert.equal(denied.headers["set-cookie"],undefined);
+   channel={channelType:"classroom",displayMode:"operational_tv"};
+   const paired=await send("/api/class-tv/pair",{code:"K7M4X9P2"});
    assert.equal(paired.status,200);
    assert.deepEqual(JSON.parse(paired.data),{paired:true});
    const cookie=paired.headers["set-cookie"][0].split(";")[0];
    assert.deepEqual(readDeviceCookie(cookie,config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+   assert.equal(readDeviceCookie(cookie,config,start,true).channelType,"classroom");
+   assert.equal(readDeviceCookie(cookie,config,start,true).displayMode,"operational_tv");
+   assert.equal(issueDeviceCookie({...scope,...deviceFixture,channelType:"finance",displayMode:"kiosk"},config,start),null);
    assert.equal((await send("/api/class-tv/feed",{},cookie)).status,200);
    assert.deepEqual(forwarded[0],{code:"001234567890"});
+   assert.ok(forwarded.some(row=>row.code==="K7M4X9P2"));
+   channel={channelType:"clinic",displayMode:"information_tv"};
+   const wrongFeed=await send("/api/class-tv/feed",{},cookie);
+   assert.equal(wrongFeed.status,503);
+   assert.deepEqual(JSON.parse(wrongFeed.data),{error:"Display unavailable"});
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("classroom feed refuses unsupported or partially typed channels",()=>{
+ assert.equal(receivedFeed(feed,0).channelType,"classroom");
+ assert.equal(receivedFeed({...feed,channelType:"classroom",displayMode:"operational_tv"},0).displayMode,"operational_tv");
+ for (const channel of [{channelType:"finance",displayMode:"kiosk"},{channelType:"classroom",displayMode:"information_tv"},{channelType:"classroom"},{displayMode:"operational_tv"},{channelType:null,displayMode:null}]) assert.equal(receivedFeed({...feed,...channel},0),null);
 });

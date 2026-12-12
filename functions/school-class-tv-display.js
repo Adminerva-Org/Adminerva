@@ -3,9 +3,10 @@
 const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
-const {codeKey,codeRef}=require("./school-class-tv-access-code.js");
+const {codeKey,codeRef,accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
+const {resolveAccessCodeTarget}=require("./school-display-channels.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
-const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
+const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
 
 const {MAX_ACTIVE_DEVICES, activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const ADVISER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -17,7 +18,7 @@ const unavailable = () => ({paired: false});
 async function currentDisplayConfig({db, tx, scope, scopeId, now}) {
   const read = async ref => (await tx.get(ref)).data();
   const config = await read(displayConfigRef(db, scope, scopeId));
-  if (!sameScope(config, scope) || config.scopeId !== scopeId || config.enabled !== true ||
+  if (!isClassroomChannel(config) || !sameScope(config, scope) || config.scopeId !== scopeId || config.enabled !== true ||
       typeof config.adviserUid !== "string" || !ADVISER_ID.test(config.adviserUid) ||
       !Number.isSafeInteger(config.adviserRevision) || config.adviserRevision < 1 ||
       !Number.isSafeInteger(config.pinEpoch) || config.pinEpoch < 1) return null;
@@ -63,7 +64,8 @@ function createClassTvPairingService({
   return async (input, trustedSource) => {
     if (typeof trustedSource !== "string" || !SOURCE_KEY.test(trustedSource)) return unavailable();
     const mode = configuredPilot();
-    const codeOnly=typeof input?.code==="string" && /^[0-9]{12}$/.test(input.code) && Object.keys(input).length===1;
+    const format=accessCodeFormat(input?.code);
+    const codeOnly=Boolean(format && Object.keys(input).length===1);
     const legacyScope = requestedTvScope(input, mode);
     if (!codeOnly && (!legacyScope || typeof input.pin !== "string" || !/^[0-9]{10}$/.test(input.pin))) return unavailable();
     if(codeOnly && mode!==CANONICAL_SCOPE_MODE)return unavailable();
@@ -82,7 +84,10 @@ function createClassTvPairingService({
         globalBudget=consumePairAttempt((await tx.get(globalRef)).data(),time,100);
         if(!globalBudget)return unavailable();
         index=(await tx.get(codeRef(db,lookup))).data();
-        scope=requestedTvScope(index,mode);
+        const target=resolveAccessCodeTarget(index,input.code);
+        // Explicitly dispatch only the implemented classroom handler. Other
+        // classifications are known but cannot reach classroom data or leases.
+        scope=target?.channelType==="classroom"?requestedTvScope(target,mode):null;
       }
       function finish(result){
         if(globalBudget)tx.set(globalRef,globalBudget);
@@ -101,7 +106,7 @@ function createClassTvPairingService({
       // Public requests for arbitrary or disabled scopes must not create quota records.
       if (mode === CANONICAL_SCOPE_MODE && !config) return finish(unavailable());
       let device, leases;
-      if (codeOnly ? config?.accessCodeKey===lookup && config.pinEpoch===index?.pinEpoch : pinAccepted({scope, config, secret, pin: input.pin})) {
+      if (codeOnly ? config?.accessCodeKey===lookup && config.pinEpoch===index?.pinEpoch && (config.accessCodeFormat??FORMATS.numeric)===format && (config.channelId===undefined ? format===FORMATS.numeric : config.channelId===scopeId) : pinAccepted({scope, config, secret, pin: input.pin})) {
         const pool = (await tx.get(poolRef)).data();
         leases = activeLeases(pool, scope, scopeId, config.pinEpoch, time);
         if (leases && leases.length < MAX_ACTIVE_DEVICES) device = issueDevice({scope, config, secret, now: time});
@@ -112,11 +117,11 @@ function createClassTvPairingService({
       if (!device) return finish(unavailable());
       const {deviceId, expiresAtMs} = device.credential;
       tx.set(poolRef, {...scope, scopeId, pinEpoch: config.pinEpoch, leases: [...leases, {deviceId, expiresAtMs}]});
-      tx.create(deviceRef(db, scope, deviceId), {...device.record, scopeId});
+      tx.create(deviceRef(db, scope, deviceId), {...device.record, ...CLASSROOM_CHANNEL, scopeId});
       tx.create(db.collection(prefix + "class_tv_audit").doc(), {
         ...scope, action: "display_device_paired", deviceId, pinEpoch: config.pinEpoch, createdAtMs: time
       });
-      return finish({paired: true, ...device.credential, ...(codeOnly?scope:{})});
+      return finish({paired: true, ...device.credential, ...(codeOnly?{...scope,...CLASSROOM_CHANNEL}:{})});
     });
   };
 }
@@ -124,7 +129,7 @@ function createClassTvPairingService({
 // Display feed and renewal must reauthorize once per operation, in the same
 // transaction as the data reads. Return only the lease expiry, not stored secrets.
 async function loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret, now}) {
-  if (!Array.isArray(allowedPilot) || !allowedPilot.some(entry => sameScope(entry, scope)) ||
+  if (!isClassroomChannel(input) || !Array.isArray(allowedPilot) || !allowedPilot.some(entry => sameScope(entry, scope)) ||
       !validDeviceId(input?.deviceId) || typeof input.token !== "string" ||
       !/^[A-Za-z0-9_-]{43}$/.test(input.token)) return null;
   const scopeId = canonicalKey(scope.yearId, scope.sectionId);
@@ -132,7 +137,7 @@ async function loadAuthorizedDevice({db, tx, scope, allowedPilot, input, secret,
   if (!config) return null;
   const {deviceId, token} = input;
   const record = (await tx.get(deviceRef(db, scope, deviceId))).data();
-  if (record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
+  if (!isClassroomChannel(record) || record?.scopeId !== scopeId || !deviceAccepted({scope, config, record, secret, deviceId, token, now})) return null;
   return {expiresAtMs: record.expiresAtMs, pinEpoch: config.pinEpoch, record};
 }
 

@@ -3,7 +3,8 @@
 const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
-const {displayProjection, requestedTvScope, sameScope} = require("./school-class-tv-policy.js");
+const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
+const {displayProjection, requestedTvScope, sameScope, CLASSROOM_CHANNEL} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -82,6 +83,63 @@ async function officialSlots({db, tx, prefix, scope, day, date}) {
   return rows.length > LIMIT ? {state: "unavailable", rows: []} : {state: "ready", rows};
 }
 
+// This is a projection of saved attendance, never a second attendance store.
+function attendanceSummary({scope,date,official,draft,expectation}) {
+  const valid = row => sameScope(row,scope) && row.date===date &&
+    Number.isSafeInteger(row.revision) && row.revision>0;
+  if (official && (!valid(official) || official.status!=="active")) return {state:"unavailable"};
+  if (expectation==="closed") return {state:official && (official.dayType??"instruction")==="instruction"?"unavailable":"closed"};
+  if (official && ["holiday","suspension"].includes(official.dayType)) return {state:"closed"};
+  if (official && (official.dayType??"instruction")!=="instruction") return {state:"unavailable"};
+  if (!official && expectation==="not_expected") return {state:"not_scheduled"};
+  if (!official && !draft) return {state:"not_recorded"};
+  if (!official && (!valid(draft) || draft.status!=="submitted")) return {state:"unavailable"};
+  const marks=official?official.entries:draft.marks;
+  if (!marks || typeof marks!=="object" || Array.isArray(marks)) return {state:"unavailable"};
+  const values=Object.values(marks);
+  if (!values.length || values.length>220) return {state:"unavailable"};
+  const counts={present:0,late:0,absent:0,excused:0,unmarked:0};
+  for (const value of values) {
+    const mark=official?value?.status:value;
+    if (!Object.hasOwn(counts,mark) || (!official && mark==="unmarked")) return {state:"unavailable"};
+    counts[mark]++;
+  }
+  return {state:official?"official":"provisional",total:values.length,...counts};
+}
+
+async function todayAttendance({db,tx,prefix,scope,date}) {
+  const id=dayId(scope.yearId,scope.sectionId,date);
+  const [official,draft,calendar,weekly]=await Promise.all([
+    tx.get(db.doc(prefix+"attendance_days/"+id)),
+    tx.get(db.doc(prefix+"attendance_drafts/"+id)),
+    tx.get(db.doc(prefix+"attendance_calendar/"+date)),
+    tx.get(db.doc(prefix+"configuration/attendance_weekly_schedule"))
+  ]);
+  let expectation;
+  try {
+    expectation=dayExpectation(date,weeklySchedule(weekly,scope.schoolId),calendarRecord(calendar,scope.schoolId,date));
+  } catch (error) {
+    if (["failed-precondition","invalid-argument"].includes(error?.code)) return {state:"unavailable"};
+    throw error;
+  }
+  return attendanceSummary({scope,date,official:official.data(),draft:draft.data(),expectation});
+}
+
+// Optional school-owned published liturgical content. No TV-side editing or
+// default religious policy; department authoring is a separate authenticated workflow.
+function publishedPrayers(row,schoolId,day) {
+  if (row?.schoolId!==schoolId || row.status!=="published") return {};
+  const safe = value => {
+    if (typeof value?.title!=="string" || !value.title.trim() || value.title.length>100 ||
+        typeof value.text!=="string" || !value.text.trim() || value.text.length>5000) return null;
+    return {title:value.title,text:value.text};
+  };
+  return Object.fromEntries(Object.entries({
+    opening:safe(row.openingByWeekday?.[day]),closing:safe(row.closing),
+    beforeMeals:safe(row.beforeMeals),afterMeals:safe(row.afterMeals)
+  }).filter(([,value])=>value));
+}
+
 function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, now = Date.now
@@ -108,7 +166,11 @@ function createClassTvFeedService({
       const timeZone = profile.data()?.timezone || "Asia/Manila";
       const local = localCalendar(serverNow, timeZone);
       if (!local) return null;
-      const schedule = await officialSlots({db, tx, prefix, scope, day: local.day, date: local.date});
+      const [schedule, attendance, prayerDoc] = await Promise.all([
+        officialSlots({db, tx, prefix, scope, day: local.day, date: local.date}),
+        todayAttendance({db,tx,prefix,scope,date:local.date}),
+        tx.get(db.doc(prefix+"configuration/classroom_prayers"))
+      ]);
       const itemState = publications.size > LIMIT ? "unavailable" : "ready";
       const projected = displayProjection({scope, pilot: allowedPilot, now: serverNow,
         section: {...scope, status: "active", displayName: sectionRow.name},
@@ -118,10 +180,11 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
-        serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState};
+      return {...projected, ...CLASSROOM_CHANNEL, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
+        serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
+        prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};
     });
   };
 }
 
-module.exports = {createClassTvFeedService};
+module.exports = {createClassTvFeedService, attendanceSummary, publishedPrayers};

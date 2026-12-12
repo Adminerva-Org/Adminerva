@@ -50,7 +50,7 @@ jobs:
             scope=school_class_tv
           elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
-            # Only the two TV settings may use the narrow dotenv release.
+            # Only the TV runtime settings may use the narrow dotenv release.
             # Check both revisions, including deletion of unrelated settings.
             tv_env_only() {
               local rev="$1" content
@@ -58,14 +58,15 @@ jobs:
                 return 0
               fi
               content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
-              ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
+              ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
             }
             if [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
                tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
               scope=school_class_tv
-            elif grep -Eq '^functions/school-class-tv(-[a-z-]+)?\.js$' <<< "$changes" &&
-               [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then
+            elif grep -Eq '^functions/(school-class-tv(-[a-z-]+)?|school-display-channel(s|-types))\.js$' <<< "$changes" &&
+               [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|school-display-channel(s|-types)\.js|school-attendance\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then
               scope=school_class_tv
+              if grep -qxF "functions/school-attendance.js" <<< "$changes"; then scope=school_class_tv_attendance; fi
               if grep -qxF "firestore.indexes.json" <<< "$changes"; then class_tv_indexes=true; fi
             elif [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
               scope=studio_browser_java
@@ -212,13 +213,17 @@ jobs:
         if: steps.deploy_scope.outputs.scope == 'advisory_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAcademics,functions:schoolAttendance --non-interactive
       - name: Deploy indexes for the restricted Class TV release
-        if: steps.deploy_scope.outputs.scope == 'school_class_tv' && steps.deploy_scope.outputs.class_tv_indexes == 'true'
+        if: (steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance') && steps.deploy_scope.outputs.class_tv_indexes == 'true'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:indexes --non-interactive
       - name: Deploy verified Class TV handlers only
+        id: class_tv_deploy
         # Both Secret Manager bindings must exist before merge. Runtime pilot
         # and display origin stay disabled unless separately configured.
-        if: steps.deploy_scope.outputs.scope == 'school_class_tv'
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolClassTv,functions:schoolClassTvDisplay --non-interactive
+      - name: Deploy changed attendance consumer with TV
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv_attendance'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAttendance --non-interactive
       - name: Deploy school attendance only
         if: steps.deploy_scope.outputs.scope == 'school_attendance'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAttendance --non-interactive
@@ -229,5 +234,18 @@ jobs:
         if: steps.deploy_scope.outputs.scope == 'multiple_choice_lifecycle'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:teacherBlueprints,functions:schoolAssessments,functions:schoolAssessmentSubmissions,functions:schoolGradebook --non-interactive
       - name: Deploy Functions and Firestore indexes
+        id: full_backend_deploy
         if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive
+      - name: Verify and restore private TV gateway invocation
+        if: ${{ !cancelled() && (steps.class_tv_deploy.outcome == 'success' || steps.class_tv_deploy.outcome == 'failure' || steps.full_backend_deploy.outcome == 'success' || steps.full_backend_deploy.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! grep -qxF 'ADMINERVA_CLASS_TV_ENABLED=true' functions/.env.reporeview-e7ca4; then
+            echo "TV is not enabled in reviewed production configuration; no IAM change."
+            exit 0
+          fi
+          command -v gcloud >/dev/null || { echo "::error::Google Cloud CLI unavailable; reconcile private TV invoker manually."; exit 1; }
+          gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS" --quiet >/dev/null
+          bash apps/adminerva-tv/ops/ensure-private-invoker.sh reporeview-e7ca4 asia-southeast1
