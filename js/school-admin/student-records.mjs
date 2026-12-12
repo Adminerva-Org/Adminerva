@@ -774,6 +774,7 @@ async function saveHistoricalAlumni(next=null){
   if(next&&(!row||(next==="verified"&&!form.elements.confirmSourceReviewed.checked))){get("sr-historical-alumni-status").textContent="Select existing evidence and confirm authentic source and identity review.";return;}
   if(!next&&!form.reportValidity())return;
   const details=Object.fromEntries(["level","schoolYear","outcome","programName","sectionName","sourceType","sourceReference","recordedName"].map(key=>[key,form.elements[key].value.trim()]));
+  if(next==="verified"&&Object.keys(details).some(key=>details[key]!==String(row[key]||""))){get("sr-historical-alumni-status").textContent="Save corrections first, then review and verify the saved source evidence.";return;}
   const action=next?"review_historical_alumni":"save_historical_alumni";
   const payload={personId:state.personId,expectedRevision:row?.revision||0,reason,...(row?{recordId:row.recordId}:{}),...(next?{state:next,confirmSourceReviewed:form.elements.confirmSourceReviewed.checked}:{details})};
   setSaving(true,"Saving historical alumni evidence…");

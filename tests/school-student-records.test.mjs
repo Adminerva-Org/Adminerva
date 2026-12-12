@@ -469,3 +469,55 @@ test("historical alumni evidence is documented, level-bound, reviewed and distin
  assert.equal(reviewState("recorded","verified",true),"verified");assert.throws(()=>reviewState("recorded","verified",false));assert.throws(()=>reviewState("archived","verified",true));
  const p={schoolId:"s",kind:"student",status:"archived"};assert.equal(personAllowed(p,"s",null),true);assert.equal(personAllowed(p,"other",null),false);assert.equal(personAllowed({...p,testAccount:true},"s",null),false);assert.equal(personAllowed(p,"s",{kind:"student"}),false);
 });
+
+
+async function historicalAlumniTransactionChecks({historicalAlumniAction,historicalKey,assert}){
+ const schoolId="school",personId="p",root="schools/"+schoolId+"/",collection=root+"student_historical_alumni",key=historicalKey(personId,"senior_high"),path=collection+"/"+key;
+ const details={level:"senior_high",schoolYear:"2018-2019",outcome:"graduation",programName:"ICT",sectionName:"A",sourceType:"Graduation register",sourceReference:"Book 3 p. 15",recordedName:"Example Student"};
+ function fixture(){
+   const rows=new Map(Object.entries({[root+"people/p"]:{schoolId,kind:"student",status:"archived",displayName:"Example Student",authUid:"u"},[root+"student_registrations/old"]:{schoolId,personId,status:"ended",gradeLevel:"10",graduated:true},"schools/other/people/p":{schoolId:"other",kind:"student",status:"active"}}));
+   let writes=0,serial=0,allowed=true;
+   function ref(path){return {path,id:path.split("/").at(-1),get:async()=>snap(ref(path)),collection:name=>query(path+"/"+name)};}
+   const snap=r=>({id:r.id,ref:r,exists:rows.has(r.path),data:()=>rows.get(r.path)});
+   function query(path,filters=[],limit=Infinity,cursor=null){
+     const get=async()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&k.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(k)[field]===value)).sort().filter(k=>!cursor||k.split("/").at(-1)>cursor).slice(0,limit).map(k=>snap(ref(k)));return {docs,size:docs.length};};
+     return {get,where:(field,op,value)=>query(path,[...filters,[field,value]],limit,cursor),orderBy:()=>query(path,filters,limit,cursor),limit:n=>query(path,filters,n,cursor),startAfter:k=>query(path,filters,limit,k),doc:k=>ref(path+"/"+(k||"audit"+(++serial)))};
+   }
+   const db={doc:ref,collection:query,runTransaction:async fn=>{
+     const staged=[];let wrote=false;const tx={get:async r=>{if(wrote)throw Error("read after write");return r.get()},create(r,v){wrote=true;if(rows.has(r.path))throw Error("duplicate");staged.push([r.path,v]);},update(r,v){wrote=true;if(!rows.has(r.path))throw Error("missing");staged.push([r.path,{...rows.get(r.path),...v}]);}};
+     const result=await fn(tx);for(const [k,v] of staged){rows.set(k,v);writes++;}return result;
+   }};
+   const call=(input,extra={})=>historicalAlumniAction({db,ctx:{schoolId,uid:"registrar",roles:["registrar"],...extra},input,requireMembership:async()=>{if(!allowed)throw Error("membership revoked")}});
+   const save=(revision=0,extra={})=>call({action:"save_historical_alumni",personId,expectedRevision:revision,details,reason:"Reviewed school source",...extra});
+   const review=(revision,state,confirmed=true)=>call({action:"review_historical_alumni",personId,recordId:key,expectedRevision:revision,state,confirmSourceReviewed:confirmed,reason:"Reviewed authentic source"});
+   const list=(extra={})=>call({action:"list_historical_alumni",...extra});
+   return {rows,call,save,review,list,writes:()=>writes,revoke:()=>{allowed=false}};
+ }
+ const x=fixture(),saved=await x.save();assert.equal(saved.state,"recorded");assert.equal(x.writes(),3);assert.equal((await x.list()).items.length,0);
+ assert.equal((await x.call({action:"list_historical_alumni_for_person",personId})).items.length,1);
+ await assert.rejects(x.save(),e=>e.code==="failed-precondition");assert.equal(x.writes(),3);
+ await assert.rejects(x.review(1,"verified",false),e=>e.code==="invalid-argument");assert.equal(x.writes(),3);
+ assert.equal((await x.review(1,"verified")).state,"verified");
+ assert.equal((await x.list({schoolYear:"2018-2019",level:"senior_high"})).items.length,1);
+ assert.equal((await x.list({schoolYear:"2019-2020"})).items.length,0);
+ assert.equal((await x.save(2,{details:{...details,sourceReference:"Book 3 p. 16"}})).state,"recorded");
+ assert.equal((await x.list()).items.length,0);assert.equal(x.rows.get(path+"/revisions/2").state,"verified");
+ await x.review(3,"verified");await x.review(4,"archived");assert.equal((await x.list()).items.length,0);
+ await assert.rejects(x.save(5),e=>e.code==="failed-precondition");
+ await x.review(5,"recorded");assert.equal(x.rows.get(path).revision,6);
+ assert.equal(x.rows.get(root+"people/p").authUid,"u");assert.equal(x.rows.get(root+"student_registrations/old").gradeLevel,"10");
+ assert.equal([...x.rows.keys()].filter(k=>k.startsWith(root+"student_registrations/")).length,1);
+ assert.equal([...x.rows.keys()].filter(k=>k.startsWith(root+"memberships/")).length,0);
+ const overlap=fixture();await overlap.save();await overlap.review(1,"verified");overlap.rows.set(root+"student_registrations/new",{schoolId,personId,gradeLevel:"12",status:"ended",graduated:true});
+ assert.equal((await overlap.list()).items.length,0);
+ assert.equal((await overlap.call({action:"list_historical_alumni_for_person",personId})).items[0].canonicalConflict,true);
+ for(const [p,value] of [[root+"people/p",{schoolId:"other",kind:"student",status:"active"}],["platform_test_accounts/u",{kind:"student",status:"retired"}],[root+"student_registrations/new",{schoolId,personId,status:"ended",graduated:true,gradeLevel:"12"}]]){
+   const a=fixture();a.rows.set(p,value);await assert.rejects(a.save(),e=>e.code==="failed-precondition");assert.equal(a.writes(),0);
+ }
+ const unauthorized=fixture();await assert.rejects(unauthorized.call({action:"list_historical_alumni"},{platformOverride:true}),e=>e.code==="permission-denied");unauthorized.revoke();await assert.rejects(unauthorized.save());assert.equal(unauthorized.writes(),0);
+}
+
+test("historical alumni transaction preserves documentary revision history and never writes enrollment or access",async()=>{
+ const {historicalAlumniAction,historicalKey}=require("../functions/school-historical-alumni.js");
+ await historicalAlumniTransactionChecks({historicalAlumniAction,historicalKey,assert});
+});
