@@ -37,7 +37,7 @@ if(home&&nav){
   };
   const functions=getFunctions(app,'asia-southeast1'),schoolsApi=httpsCallable(functions,'tenantSchools'),assessmentApi=httpsCallable(functions,'schoolAssessments');
   const links=document.createElement('div');links.className='flex flex-wrap gap-3 mt-3';summary.append(links);
-  function shortcuts(entries){links.replaceChildren();for(const [label,href] of entries){const a=document.createElement('a');a.className='av-primary-button text-sm';a.textContent=label;a.href=href;links.append(a);}}
+  function shortcuts(entries){links.replaceChildren();for(const [label,href] of entries){const a=document.createElement('a');a.className='av-primary-button text-sm';a.textContent=label;const schoolId=verifiedContext()?.schoolId;if(schoolId){const url=new URL(href,location.href);url.searchParams.set('schoolId',schoolId);a.href=url.href;}else a.href=href;links.append(a);}}
   let loading=false,readyUid='',readyContext='',generation=0,lastLoaded=0;
   const verifiedContext=()=>{
     const uid=auth.currentUser?.uid||'',actualRole=nav.dataset.verifiedRole||'',schoolId=nav.dataset.verifiedSchoolId||'';
