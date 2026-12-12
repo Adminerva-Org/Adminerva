@@ -170,3 +170,8 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; gap:.6rem; }
 #lobby-service-status {font-weight:800;color:var(--accent);}
 #lobby-service p:empty {display:none;}
 #lobby-service[hidden]{display:none;}
+
+#lobby-queue{margin-top:clamp(.75rem,1.5vw,1.5rem);padding:.75rem;border:1px solid currentColor;border-radius:.7rem;min-width:0;}
+#lobby-queue-current{font-weight:800;font-size:clamp(2rem,4.5vw,5rem);line-height:1.1;margin:.25rem 0;color:var(--accent);font-variant-numeric:tabular-nums;}
+#lobby-queue-waiting{margin:.25rem 0;font-size:clamp(1rem,1.5vw,1.5rem);}
+#lobby-queue[hidden]{display:none;}
