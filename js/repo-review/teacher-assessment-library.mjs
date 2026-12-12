@@ -126,7 +126,7 @@ function updateChoiceTotal(){
  if(!host)return;
  const rows=[...host.children];
  const total=rows.reduce((sum,row)=>sum+Number(row.querySelector("[data-choice-points]").value||0),0);
- const summary=rows.length+" question(s) · "+total+" points";
+ const summary=rows.length+" question"+(rows.length===1?"":"s")+" · "+total+" point"+(total===1?"":"s");
  el("tl-choice-total").textContent=summary;el("tl-choice-footer-total").textContent=summary;
  const jump=el("tl-choice-jump"),previous=jump.value;
  jump.replaceChildren(new Option("Choose a question…",""));
@@ -137,35 +137,51 @@ function updateChoiceTotal(){
 }
 function appendChoiceQuestion(question={},deferTotal=false){
  const host=el("tl-choice-questions");
- const row=choiceControl("fieldset",{className:"tl-choice-row space-y-2"});
+ const row=choiceControl("fieldset",{className:"tl-choice-row"});
  row.dataset.questionId=question.id||choiceId();
  const title=choiceControl("legend",{className:"font-bold text-sm"});
  title.dataset.choiceHeading="";
- const prompt=choiceControl("textarea",{className:"tl-input",rows:2,maxLength:2000,placeholder:"Question prompt",value:question.prompt||""});
+ const prompt=choiceControl("textarea",{className:"tl-input tl-choice-prompt",rows:4,maxLength:2000,placeholder:"Question prompt",value:question.prompt||""});
  prompt.dataset.choicePrompt="";prompt.setAttribute("aria-label","Question prompt");
  const points=choiceControl("input",{className:"tl-input",type:"number",min:"1",max:"100",step:"1",value:String(question.points||1)});
  points.dataset.choicePoints="";points.setAttribute("aria-label","Question points");
  points.addEventListener("input",updateChoiceTotal);
- const options=choiceControl("div",{className:"space-y-2"});
- const add=actionButton("Add option",()=>appendOption({}),true);
+ const options=choiceControl("div",{className:"tl-choice-options"});
+ const add=choiceControl("button",{type:"button",className:"tl-choice-add-option",textContent:"+ Add answer option"});
+ add.addEventListener("click",()=>{appendOption({});options.lastElementChild?.querySelector('input[type="text"]')?.focus();});
  const remove=actionButton("Remove question",()=>{if((prompt.value.trim()||[...options.querySelectorAll('input[type="text"]')].some(input=>input.value.trim()))&&!confirm("Remove this question from the draft?"))return;row.remove();updateChoiceTotal();},true);
  function appendOption(option={}){
   if(options.children.length>=6)return;
   const line=choiceControl("div",{className:"tl-choice-option min-w-0"});
   line.dataset.optionId=option.id||choiceId();
   const correct=choiceControl("input",{type:"radio",name:"key_"+row.dataset.questionId,checked:question.correctOptionId===line.dataset.optionId});
-  correct.setAttribute("aria-label","Mark this option correct");
+  correct.setAttribute("aria-label","Mark this option as the single correct answer");
   const correctLabel=choiceControl("label",{title:"Mark as correct answer"});correctLabel.append(correct);
   const text=choiceControl("input",{type:"text",className:"tl-input min-w-0 flex-1",maxLength:500,placeholder:"Answer option",value:option.text||""});
   text.setAttribute("aria-label","Answer option text");
-  const del=actionButton("Remove",()=>{if(options.children.length>2){line.remove();refreshOptions();}},true);
+  const del=choiceControl("button",{type:"button",className:"tl-choice-remove-option",textContent:"×",title:"Remove answer option"});
+  del.setAttribute("aria-label","Remove answer option");del.addEventListener("click",()=>{if(options.children.length>2){line.remove();refreshOptions();}});
   line.append(correctLabel,text,del);options.append(line);refreshOptions();
  }
  function refreshOptions(){
   add.disabled=options.children.length>=6;
-  [...options.children].forEach(line=>{line.querySelector("button").disabled=options.children.length<=2;});
+  add.textContent=add.disabled?"6 options maximum":"+ Add answer option";
+  [...options.children].forEach((line,index)=>{
+   const letter=String.fromCharCode(65+index);
+   line.querySelector("button").disabled=options.children.length<=2;
+   line.querySelector("button").setAttribute("aria-label","Remove option "+letter);
+   line.querySelector('input[type="radio"]').setAttribute("aria-label","Mark option "+letter+" as the single correct answer");
+   const text=line.querySelector('input[type="text"]');text.placeholder="Option "+letter;text.setAttribute("aria-label","Option "+letter+" text");
+  });
  }
- row.append(title,prompt,choiceControl("span",{textContent:"Points",className:"text-xs font-bold"}),points,options,add,remove);
+ const layout=choiceControl("div",{className:"tl-choice-layout"});
+ const questionPane=choiceControl("div",{className:"tl-choice-prompt-pane"});
+ const pointsLabel=choiceControl("label",{className:"tl-choice-points",textContent:"Points"});pointsLabel.append(points);
+ const questionActions=choiceControl("div",{className:"tl-choice-question-actions"});questionActions.append(pointsLabel,remove);
+ questionPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Question"}),prompt,questionActions);
+ const answerPane=choiceControl("div",{className:"tl-choice-answer-pane"});
+ answerPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Answer options · select the correct answer"}),options,add);
+ layout.append(questionPane,answerPane);row.append(title,layout);
  host.append(row);
  for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
  if(!deferTotal)updateChoiceTotal();
@@ -201,7 +217,7 @@ function readChoiceQuestions(){
 function toggleChoiceEditor(){
  const choice=form.elements.defaultSubmissionSource.value==="multiple_choice";
  const host=el("tl-choice-editor");if(!host)return;
- host.hidden=!choice;el("tl-choice-footer-total").hidden=!choice;el("tl-rubric-section").hidden=choice;el("tl-assessment-mode-section").hidden=choice;
+ host.hidden=!choice;editorDialog?.classList.toggle("tl-choice-mode",choice);el("tl-choice-footer-total").hidden=!choice;el("tl-rubric-section").hidden=choice;el("tl-assessment-mode-section").hidden=choice;
  // Hidden numeric controls must not block the ordinary form's validation.
  host.querySelectorAll("input,textarea").forEach(control=>{control.disabled=!choice;});
  if(choice){
@@ -527,6 +543,7 @@ function openBulkDeploymentSettings(tasks){
   dialog.showModal();
   form.dispatchEvent(new Event("change"));
 }
+function choiceSettingsLabel(settings){return "Question order: "+(settings?.shuffleQuestions?"shuffled per student":"as authored")+" · Choice order: "+(settings?.shuffleChoices?"shuffled per student":"as authored");}
 function showPreview(item){
   el("tl-preview-heading").textContent=item.title;
   el("tl-preview-meta").textContent=(item.subject||"General")+" · "+(item.assessmentType||"Assessment")+" · "+sourceLabel(item.defaultSubmissionSource||"text")+
@@ -549,7 +566,7 @@ function showPreview(item){
     const li=document.createElement("li");li.textContent=criterion.name+" · "+criterion.points+" points";
     rubric.append(li);
   }
-  el("tl-preview-personalization").textContent=personalized(item)
+  el("tl-preview-personalization").textContent=item.defaultSubmissionSource==="multiple_choice"?choiceSettingsLabel(item.choiceSettings):personalized(item)
     ?"Personalized Studio assessment · variant count calculated when deployment classes are selected. Private prompts/evaluator notes are not included in shared previews."
     :"Standard assessment · one task for the class.";
   previewDialog.showModal();
@@ -583,6 +600,7 @@ function deploymentClassRow(task){
     (task.manualOpenRequired?" · "+manualState:"")+
     (task.allowLateSubmissions?" · Late allowed":"")+(task.choiceResultsReleased?" · Results released; responses final":"");
   info.append(name,meta);
+  if(task.submissionSource==="multiple_choice"){const ordering=document.createElement("p");ordering.className="tl-muted";ordering.textContent=choiceSettingsLabel(task.choiceSettings);info.append(ordering);}
   const quick=document.createElement("div");quick.className="tl-deploy-quick";
   if(lifecycle!=="cancelled"){
     quick.append(deployedActionLink("Review & Grade",
@@ -858,6 +876,8 @@ function edit(item){
   form.elements.assessmentType.value=item.assessmentType||"Assessment";
   form.elements.defaultSubmissionSource.value=item.defaultSubmissionSource||"text";
   loadChoiceQuestions(item.multipleChoiceQuestions||[]);
+  form.elements.shuffleQuestions.checked=item.choiceSettings?.shuffleQuestions===true;
+  form.elements.shuffleChoices.checked=item.choiceSettings?.shuffleChoices===true;
   form.elements.studioProjectProfile.value=item.studioProjectProfile||"auto";
   toggleStudioProjectProfile();
   form.elements.checkingInstructions.value=item.checkingInstructions||"";
@@ -984,7 +1004,7 @@ form.addEventListener("submit",event=>{
     defaultSubmissionSource:String(data.get("defaultSubmissionSource")||"text"),
     studioProjectProfile:String(data.get("studioProjectProfile")||"auto"),
     checkingInstructions:String(data.get("checkingInstructions")||""),rubric:criteria,
-    ...(isChoice?{multipleChoiceQuestions:choiceQuestions}:{}),
+    ...(isChoice?{multipleChoiceQuestions:choiceQuestions,choiceSettings:{version:1,shuffleQuestions:data.has("shuffleQuestions"),shuffleChoices:data.has("shuffleChoices")}}:{}),
     personalization:isPersonalized?{
       enabled:true,mode:"ai_blueprint_pool_v1",
       variantTarget:editing?.personalization?.variantTarget||10,
@@ -1529,6 +1549,7 @@ async function prepareDeployment(item){
   deployRequestKeys.clear();deployAttempted=false;deployTimesEdited=false;deployRangePending=false;
   deployVariantReview=null;deployVariantLoading=false;
   el("tl-deploy-title").textContent=item.title;
+  const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=item.defaultSubmissionSource!=="multiple_choice";shuffleSummary.textContent=choiceSettingsLabel(item.choiceSettings)+". This order policy is frozen for the class deployment.";
   const form=el("tl-deploy-form");form.reset();
   form.elements.submissionSource.disabled=personalized(item)||item.defaultSubmissionSource==="multiple_choice";
   form.elements.submissionSource.querySelector('option[value="multiple_choice"]').disabled=item.defaultSubmissionSource!=="multiple_choice";
