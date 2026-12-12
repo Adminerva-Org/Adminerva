@@ -208,6 +208,18 @@
               <p id="pa-staff-appointment-status" class="pa-muted" role="status"></p>
             </form>
           </section>
+          <section id="pa-academic-authority-card" class="pa-card" style="margin-top:1rem" hidden>
+            <h3 style="font-weight:750">Academic approval assignments</h3>
+            <p class="pa-muted">Explicit subject, program or principal authority tied to the current staff appointment. Position titles alone do not grant access. Approval workflow activation is not part of this assignment.</p>
+            <p id="pa-academic-authority-summary" class="pa-muted" role="status"></p>
+            <button type="button" id="pa-academic-authority-open" class="pa-action">Review assignments</button>
+            <form id="pa-academic-authority-editor" style="margin-top:.7rem" hidden>
+              <div id="pa-academic-authority-rows" style="display:grid;gap:.65rem"></div>
+              <button type="button" id="pa-academic-authority-add" class="pa-action" style="margin:.65rem 0">Add assignment</button>
+              <label>Institutional reason<input name="reason" class="pa-field" required minlength="8" maxlength="500"></label>
+              <button type="submit" class="pa-action" style="margin-top:.65rem">Save reviewed assignments</button>
+            </form>
+          </section>
           <section id="pa-account-recovery-card" class="pa-card" style="margin-top:1rem" hidden>
             <h3 style="font-weight:750">Student account recovery</h3>
             <p class="pa-muted">Use this when an existing student's previous login is unavailable and a newly verified login was accidentally linked to another student record. The existing student record remains canonical; registrations, classes and historical academic records are not copied or recreated.</p>
@@ -510,7 +522,7 @@
 <script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
 <script type="module" src="js/school-admin/legacy-directory-adoption.mjs?v=20261120-assist-context"></script>
-<script type="module" src="js/school-admin/people-access.mjs?v=7897006681cd"></script>
+<script type="module" src="js/school-admin/people-access.mjs?v=20261213-academic-authority1"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=7897006681cd"></script>
 </body>
 </html>
