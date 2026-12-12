@@ -238,14 +238,14 @@ async function discoverCanonicalTvScopes({db, tx, schoolId, uid, role}) {
 function createSchoolClassTvService({
   db, resolveRoster, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER,
-  lobbyEnabled = () => false, departmentEnabled=()=>false,
+  lobbyEnabled = () => false, departmentEnabled=()=>false,queueEnabled=()=>false,
   issuanceFormat = () => process.env.ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED==="true"?FORMATS.alphanumeric:FORMATS.numeric, now = Date.now
 }) {
   return async request => {
     const input = request?.data;
     if(CHANNEL_ACTIONS.has(input?.action)){
       if(configuredPilot()!==CANONICAL_SCOPE_MODE)throw disabled();
-      return manageDisplayChannels({db,request,now:now(),activationEnabled:lobbyEnabled()===true&&issuanceFormat()===FORMATS.alphanumeric,departmentActivationEnabled:departmentEnabled()===true&&issuanceFormat()===FORMATS.alphanumeric,
+      return manageDisplayChannels({db,request,now:now(),activationEnabled:lobbyEnabled()===true&&issuanceFormat()===FORMATS.alphanumeric,departmentActivationEnabled:departmentEnabled()===true&&issuanceFormat()===FORMATS.alphanumeric,queueEnabled:departmentEnabled()===true&&queueEnabled()===true,
         secret:["activate_display_channel","rotate_display_channel_code","reveal_display_channel_code"].includes(input.action)?pairingSecret():null});
     }
     if (!input || !(["access", "officer_set", "officer_list", "officer_sections", "admin_sections"].includes(input.action) ||
