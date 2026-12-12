@@ -67,7 +67,7 @@ const safeText=(value,max)=>typeof value==="string"?value.replace(/[\u0000-\u001
 async function publicDisplayNotices({db,tx,scope,now}){
  const page=await tx.get(db.collection(prefix(scope)+"school_announcements")
    .where("status","==","published").where("audiences","array-contains-any",["public_display"])
-   .where("expiresAt",">",now).orderBy("expiresAt","asc").limit(12));
+   .where("expiresAt",">",now).orderBy("expiresAt","asc").limit(48));
  const items=[];
  for(const doc of page.docs){
    const row=doc.data(),publishedAt=row?.publishedAt?.toMillis?.();
@@ -78,6 +78,15 @@ async function publicDisplayNotices({db,tx,scope,now}){
       (row.scheduledAt!=null&&(!Number.isSafeInteger(row.scheduledAt)||row.scheduledAt>now))||
       row.notify!==false||row.pinned!==false||row.tickerUntil!==null||
       typeof row.title!=="string"||row.title.length>100||typeof row.body!=="string"||row.body.length>300)continue;
+   // Missing/null target is the original all-public-displays contract.
+   // Invalid or unsupported explicit destinations fail closed.
+   const targets=row.publicDisplayTargets;
+   if(targets!=null){
+     const supported=new Set(["lobby","faculty","registrar","finance","canteen","library","school_store","school_admin"]);
+     if(!Array.isArray(targets)||!targets.length||targets.length>supported.size||new Set(targets).size!==targets.length||
+        targets.some(type=>type!=="all"&&!supported.has(type))||(targets.includes("all")&&targets.length!==1)||
+        !(targets.includes("all")||targets.includes(scope.channelType)))continue;
+   }
    const title=safeText(row.title,100),body=safeText(row.body,300);
    let event=null;
     if(row.publicEvent!=null){
@@ -88,6 +97,7 @@ async function publicDisplayNotices({db,tx,scope,now}){
       event={startsAt:value.startsAt,endsAt:value.endsAt};
     }
     if(title&&body)items.push({title,body,visibleUntil:row.expiresAt,...(event?{event}:{})});
+    if(items.length===12)break;
  }
  return items;
 }
