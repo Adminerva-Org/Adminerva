@@ -59,7 +59,7 @@ function syncPublicDisplay(){
 if(!platform)el("display-targets").addEventListener("change",event=>{if(event.target.name!=="displayTargets")return;const selected=event.target;if(selected.checked)for(const input of el("display-targets").querySelectorAll("input"))if(input!==selected&&(selected.value==="all"||input.value==="all"))input.checked=false;dirty=true;});
 if(!platform)form.elements.eventEnabled.addEventListener("change",()=>{syncPublicDisplay();dirty=true;});
 function clearForm(){form.reset();syncPublicDisplay();form.hidden=true;editing=null;dirty=false;createId=null;}
-function clear(){clearDisplayOperations();epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
+function clear(){clearDisplayOperations();clearProposals();epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
 function platformManagementContext(){const root=document.getElementById("adminerva-nav");return root?.dataset.verifiedAccountUid===auth.currentUser?.uid&&root?.dataset.platformAdmin==="true"&&!root?.dataset.platformViewSchool;}
 function controls(){
   if(el("public-editorial"))el("public-editorial").hidden=!canManage;
@@ -94,12 +94,17 @@ function render(){
     card.append(heading,make("p",[row.pinned?"Pinned":"",mode==="manage"&&row.notify?"Notification Center":"",row.priority==="urgent"?"Urgent":row.priority==="important"?"Important":"",(row.audiences||[row.audience]).map(value=>labels[value]).filter(Boolean).join(", ")||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.scheduledAt&&mode==="manage"?"Scheduled for "+new Date(row.scheduledAt).toLocaleString():"",row.blockedReason||"",row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
     if(mode==="manage"&&row.audiences?.includes("public_display"))card.append(make("p","Displays: "+(row.publicDisplayTargets??["all"]).map(value=>displayLabels[value]||"Unrecognized destination").join(", "),"sa-muted"));
     if(row.publicEvent)card.append(make("p","Public event · "+new Date(row.publicEvent.startsAt).toLocaleString()+" – "+new Date(row.publicEvent.endsAt).toLocaleString(),"sa-muted"));
+    if(mode==="manage"&&row.departmentProposal)card.append(make("p",["Department proposal",row.reviewOutcome||"",row.reviewReason||""].filter(Boolean).join(" · "),"sa-muted"));
    if(mode==="manage"&&row.status!=="archived"){
       const actions=document.createElement("div");actions.className="sa-actions";
+      if(row.status==="pending_review"){
+        actions.append(button("Approve exact notice",()=>{if(!busy&&guardDiscard()&&window.confirm("Approve this exact public notice for the listed departments? Confirm it contains no confidential or personal information."))void mutate("proposal_approve",{announcementId:row.announcementId,expectedRevision:row.revision},"Department notice approved and published.");}));
+        actions.append(button("Reject proposal",()=>{if(busy||!guardDiscard())return;const reason=window.prompt("Reason for rejection (visible to the author, maximum 300 characters):");if(reason===null)return;if(!reason.trim()||reason.trim().length>300){say("Enter a rejection reason of 1–300 characters.");return;}void mutate("proposal_reject",{announcementId:row.announcementId,expectedRevision:row.revision,reason:reason.trim()},"Department proposal rejected.");}));
+      }
       if(row.status==="draft")actions.append(button("Edit draft",()=>openForm(row)));
       if(["scheduled","blocked"].includes(row.status))actions.append(button("Return to draft",()=>{if(!busy&&guardDiscard())void mutate("return_to_draft",{announcementId:row.announcementId,expectedRevision:row.revision},"Returned to draft. Review and publish when ready.");}));
       if(row.status==="published"&&!row.audiences?.includes("public_display")&&(row.expiresAt==null||row.expiresAt>now))actions.append(button(row.pinned?"Unpin":"Pin",()=>{if(!busy&&guardDiscard())void mutate("set_pin",{announcementId:row.announcementId,expectedRevision:row.revision,pinned:!row.pinned},row.pinned?"Announcement unpinned.":"Announcement pinned.");}));
-      actions.append(button(row.status==="draft"?"Archive draft":"Archive",()=>void archive(row)));card.append(actions);
+      if(row.status!=="pending_review")actions.append(button(row.status==="draft"?"Archive draft":"Archive",()=>void archive(row)));card.append(actions);
     }
     list.append(card);
   }
@@ -130,6 +135,83 @@ async function load({more=false}={}){
     else if(!more){list.replaceChildren();cursor=null;}
     say(error?.message||"Announcements could not be loaded. Refresh to retry.");
   }finally{if(run===epoch){busy=false;controls();}}
+}
+// This is the same Communications collection, not a TV-only bulletin store.
+const proposalForm=platform?null:el("proposal-form");
+let proposalEpoch=0,proposalBusy=false,proposalCursor=null,proposalDepartments=[],proposalId=null,proposalRows=[];
+function proposalControls(){
+  if(!proposalForm)return;
+  el("proposal-fields").disabled=proposalBusy||!proposalDepartments.length;
+  el("proposal-refresh").disabled=proposalBusy;el("proposal-more").disabled=proposalBusy;
+  el("proposal-more").hidden=!proposalCursor;
+  for(const b of el("proposal-list").querySelectorAll("button"))b.disabled=proposalBusy;
+}
+function clearProposals(){
+  if(!proposalForm)return;
+  ++proposalEpoch;proposalBusy=false;proposalCursor=null;proposalDepartments=[];proposalRows=[];proposalId=null;
+  proposalForm.reset();el("proposal-departments").replaceChildren();el("proposal-list").replaceChildren();el("proposal-status").textContent="";el("proposals").hidden=true;proposalControls();
+}
+function renderProposals(){
+  const list=el("proposal-list");list.replaceChildren();
+  if(!proposalRows.length)list.append(make("p","No submitted notices on this page.","sa-muted"));
+  for(const row of proposalRows){
+    const item=make("article","","sa-card");
+    const label=row.reviewOutcome==="rejected"?"Rejected":row.reviewOutcome==="withdrawn"?"Withdrawn":row.status==="pending_review"?"Awaiting approval":row.status==="published"?(row.expiresAt<=Date.now()+clockOffset?"Expired":"Published"):row.status==="archived"?"Archived":row.status;
+    item.append(make("h4",row.title,"font-bold"),make("p",label+" · "+(row.publicDisplayTargets||[]).map(type=>displayLabels[type]||"Unknown department").join(", "),"sa-muted"),make("p",row.body,"sa-body"),make("p","Until "+new Date(row.expiresAt).toLocaleString(),"sa-muted"));
+    if(row.reviewReason)item.append(make("p","Review reason: "+row.reviewReason,"sa-muted"));
+    if(row.status==="pending_review")item.append(button("Withdraw proposal",()=>{if(!proposalBusy&&window.confirm("Withdraw this unapproved notice?"))void submitProposal("proposal_withdraw",{announcementId:row.announcementId,expectedRevision:row.revision});}));
+    list.append(item);
+  }
+  proposalControls();
+}
+async function loadProposals({more=false,discover=false}={}){
+  if(!proposalForm||proposalBusy||!picker?.scope.current||picker.scope.current.platformOverride)return;
+  const current=picker.scope.current;
+  if(current.roles.includes("school_admin")||!current.roles.some(role=>["teacher","registrar"].includes(role)))return;
+  const run=++proposalEpoch;proposalBusy=true;proposalControls();el("proposal-status").textContent="Checking assigned departments…";
+  try{
+    const result=await scoped("proposal_list",more?{cursor:proposalCursor}:{});
+    if(run!==proposalEpoch)return;
+    if(result.schoolId!==current.schoolId||!Array.isArray(result.departments)||!result.departments.length||result.departments.some(key=>!["faculty","registrar","finance","canteen","library","school_store"].includes(key))||!Array.isArray(result.items))throw Error("Invalid proposal scope.");
+    if(JSON.stringify(proposalDepartments)!==JSON.stringify(result.departments)){
+      proposalForm.reset();proposalId=null;proposalDepartments=[...result.departments];
+      proposalRows=[]; // Never retain previously visible rows across a department reassignment.
+      const host=el("proposal-departments");host.replaceChildren();
+      for(const key of proposalDepartments){const label=make("label",displayLabels[key],"sa-pin"),box=document.createElement("input");box.type="checkbox";box.name="departments";box.value=key;box.checked=proposalDepartments.length===1;label.prepend(box);host.append(label);}
+    }
+    proposalRows=more?[...proposalRows,...result.items.filter(item=>!proposalRows.some(row=>row.announcementId===item.announcementId))]:result.items;
+    proposalCursor=result.nextCursor||null;el("proposals").hidden=false;renderProposals();el("proposal-status").textContent="Only submitted public notices for your currently assigned departments are shown.";
+  }catch(error){
+    if(run!==proposalEpoch)return;
+    if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){clearProposals();return;}
+    if(!discover){proposalRows=[];proposalCursor=null;renderProposals();el("proposal-status").textContent=error?.message||"Proposals unavailable. Refresh to retry.";}
+  }finally{if(run===proposalEpoch){proposalBusy=false;proposalControls();}}
+}
+async function submitProposal(action,payload){
+  if(proposalBusy||!proposalDepartments.length)return;
+  const run=++proposalEpoch;proposalBusy=true;proposalControls();el("proposal-status").textContent="Saving proposal…";
+  try{
+    await scoped(action,payload);if(run!==proposalEpoch)return;
+    if(action==="proposal_submit"){proposalForm.reset();proposalId=null;if(proposalDepartments.length===1)proposalForm.querySelector('input[name="departments"]').checked=true;}
+    proposalBusy=false;await loadProposals();
+    if(run+1===proposalEpoch&&!el("proposals").hidden)el("proposal-status").textContent=action==="proposal_submit"?"Submitted for School Administrator review. It is not on TV yet.":"Proposal withdrawn.";
+  }catch(error){
+    if(run!==proposalEpoch)return;
+    if(["functions/permission-denied","functions/unauthenticated"].includes(error?.code)){clearProposals();return;}
+    el("proposal-status").textContent=error?.message||"Save could not be confirmed. Refresh before retrying.";
+  }finally{if(run===proposalEpoch){proposalBusy=false;proposalControls();}}
+}
+if(proposalForm){
+  proposalForm.onsubmit=event=>{
+    event.preventDefault();if(proposalBusy||!proposalForm.reportValidity())return;
+    const data=new FormData(proposalForm),targets=data.getAll("departments"),expiresAt=new Date(String(data.get("expiresAt"))).getTime();
+    if(!targets.length||targets.some(key=>!proposalDepartments.includes(key))||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()+clockOffset){el("proposal-status").textContent="Select assigned departments and a future display deadline.";return;}
+    if(!window.confirm("Submit this public-safe message for administrator approval? It will not appear on TV until approved."))return;
+    proposalId??=crypto.randomUUID();
+    void submitProposal("proposal_submit",{announcementId:proposalId,title:String(data.get("title")).trim(),body:String(data.get("body")).trim(),publicDisplayTargets:targets,expiresAt});
+  };
+  el("proposal-refresh").onclick=()=>void loadProposals();
+  el("proposal-more").onclick=()=>void loadProposals({more:true});
 }
 function localDate(value){
   if(!value)return "";
@@ -197,13 +279,13 @@ el("read").onclick=()=>{if(mode!=="list"&&guardDiscard()){clearForm();mode="list
 el("manage").onclick=()=>{if(canManage&&mode!=="manage"&&guardDiscard()){clearForm();mode="manage";void load();}};
 el("lifecycle").onchange=()=>{if(!busy)void load();};
 el("more").onclick=()=>void load({more:true});
-el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(platform||picker.scope.current){void load();if(!platform)void discoverDisplayOperations();}else void picker.load().catch(error=>say(error.message));};
+el("refresh").onclick=()=>{if(busy||!guardDiscard())return;clearForm();if(platform||picker.scope.current){void load();if(!platform){void discoverDisplayOperations();void loadProposals({discover:true});}}else void picker.load().catch(error=>say(error.message));};
 if(!platform)picker=createTenantSchoolPicker({host:el("picker"),status,
-  onBeforeChange:async()=>{if(displayManager?.isOpen()||displayManager?.isBusy())throw Error("Close display operations before switching schools.");if(busy||!guardDiscard())throw Error("Finish the current announcement before switching schools.");clear();},
+  onBeforeChange:async()=>{if(proposalBusy)throw Error("Finish the proposal operation before switching schools.");if(displayManager?.isOpen()||displayManager?.isBusy())throw Error("Close display operations before switching schools.");if(busy||!guardDiscard())throw Error("Finish the current announcement before switching schools.");clear();},
   onReady:scope=>{
     const current=scope.current;if(!current)return;
     if(current.platformOverride){clear();say("School communications require an actual school membership.");return;}
-    el("school").textContent=current.name;workspace.hidden=false;void load();void discoverDisplayOperations();
+    el("school").textContent=current.name;workspace.hidden=false;void load();void discoverDisplayOperations();void loadProposals({discover:true});
   }
 });
 if(platform)document.addEventListener("adminerva:role-ready",()=>{if(owner&&auth.currentUser?.uid===owner&&!busy&&mode==="list")void load();});
@@ -215,4 +297,4 @@ onAuthStateChanged(auth,user=>{
 setInterval(()=>{if(mode==="list"&&rows.some(row=>row.expiresAt!=null&&row.expiresAt<=Date.now()+clockOffset)){rows=rows.filter(row=>row.expiresAt==null||row.expiresAt>Date.now()+clockOffset);render();}},1000);
 window.addEventListener("pageshow",event=>{if(event.persisted){clear();picker?.signOut();if(auth.currentUser){if(platform){el("school").textContent="Across Adminerva institutions";void load();}else void picker.load().catch(error=>say(error.message));}}});
 
-window.addEventListener("pagehide",clearDisplayOperations);
+window.addEventListener("pagehide",()=>{clearDisplayOperations();clearProposals();});

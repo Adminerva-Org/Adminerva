@@ -51,13 +51,29 @@
       <div id="sa-display-list" class="space-y-3"></div>
     </dialog>
   </section>
+  <section id="sa-proposals" class="sa-card" hidden>
+    <div class="sa-head"><div><h2>Department display announcements</h2><p class="sa-muted">Submit public-safe notices for your assigned departments. A School Administrator must approve the exact notice before it appears on TV.</p></div><button id="sa-proposal-refresh" type="button" class="sa-btn">Refresh proposals</button></div>
+    <p id="sa-proposal-status" class="sa-muted" role="status" aria-live="polite"></p>
+    <form id="sa-proposal-form" style="display:grid;gap:.7rem">
+      <fieldset id="sa-proposal-fields">
+        <label>Title<input name="title" maxlength="100" required></label>
+        <label>Public message<textarea name="body" maxlength="300" required></textarea></label>
+        <fieldset id="sa-proposal-targets" class="sa-audience"><legend>Assigned display departments</legend><div id="sa-proposal-departments"></div></fieldset>
+        <label>Display deadline (your device time)<input type="datetime-local" name="expiresAt" required></label>
+        <button type="submit" class="sa-btn primary">Submit for approval</button>
+      </fieldset>
+    </form>
+    <h3 class="font-bold" style="margin-top:1rem">My submitted notices</h3>
+    <div id="sa-proposal-list" class="sa-list"></div>
+    <button id="sa-proposal-more" type="button" class="sa-btn" hidden>Load more proposals</button>
+  </section>
   <section id="sa-workspace" hidden>
     <div class="sa-actions" id="sa-management" hidden style="margin-bottom:.8rem">
       <button id="sa-read" class="sa-btn" type="button" aria-pressed="true">Received</button>
       <button id="sa-manage" class="sa-btn" type="button" aria-pressed="false">Manage announcements</button>
       <button id="sa-new" class="sa-btn primary" type="button" hidden>New announcement</button>
     </div>
-    <label id="sa-lifecycle-wrap" hidden>Announcement status<select id="sa-lifecycle"><option value="all">All statuses</option><option value="draft">Drafts</option><option value="scheduled">Scheduled</option><option value="blocked">Needs review</option><option value="published">Published (including expired)</option><option value="archived">Archived</option></select></label>
+    <label id="sa-lifecycle-wrap" hidden>Announcement status<select id="sa-lifecycle"><option value="all">All statuses</option><option value="draft">Drafts</option><option value="pending_review">Department proposals awaiting approval</option><option value="scheduled">Scheduled</option><option value="blocked">Needs review</option><option value="published">Published (including expired)</option><option value="archived">Archived</option></select></label>
     <form id="sa-form" class="sa-card" hidden style="margin-bottom:1rem">
       <fieldset id="sa-fields">
         <h2 id="sa-form-title">New announcement</h2>
@@ -126,6 +142,6 @@
 <script src="js/core/adminerva-loader.js?v=7897006681cd"></script>
 <script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261213-delegated-displays1"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261213-proposals1"></script>
 </body>
 </html>
