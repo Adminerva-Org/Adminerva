@@ -1,7 +1,7 @@
 "use strict";
 
 const {TenantAccessError} = require("./tenant-access.js");
-const {sameScope} = require("./school-class-tv-policy.js");
+const {sameScope, CLASSROOM_CHANNEL} = require("./school-class-tv-policy.js");
 const {activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const {preparePin} = require("./school-class-tv-pairing.js");
 const {allocateCode,recoverCode,codeRef}=require("./school-class-tv-access-code.js");
@@ -98,7 +98,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     if(existing.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Display settings require review.");
     const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret});
     if(!allocated)deny("unavailable","Could not allocate classroom access code.");
-    tx.create(allocated.ref,{...scope,pinEpoch:existing.pinEpoch});
+    tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,pinEpoch:existing.pinEpoch});
     tx.set(ref,{...existing,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
     tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
       ...scope,action:"display_code_migrated",actorUid:uid,pinEpoch:existing.pinEpoch,createdAtMs:now
@@ -133,7 +133,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     };
   }
   if(existing?.accessCodeKey && /^[A-Za-z0-9_-]{43}$/.test(existing.accessCodeKey)) tx.delete(codeRef(db,existing.accessCodeKey));
-  if(allocated)tx.create(allocated.ref,{...scope,pinEpoch:next.pinEpoch});
+  if(allocated)tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,pinEpoch:next.pinEpoch});
   tx.set(ref, next);
   tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
     ...scope, action: rotate ? "display_pin_rotated" : "display_disabled",
