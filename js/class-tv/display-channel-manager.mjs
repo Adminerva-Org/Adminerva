@@ -74,6 +74,29 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      panel.onsubmit=event=>{event.preventDefault();if(busy||!ready||!panel.reportValidity())return;if(!window.confirm("Save this public-facing display appearance?"))return;void change("update_display_channel_presentation",{...data,presentation:{welcome:welcome.value.trim(),theme:theme.value,layout:layout.value,rotationSeconds:Number(rotation.value)}});};
      control("Display appearance",()=>{if(busy||!ready)return;panel.hidden=!panel.hidden;if(!panel.hidden)welcome.focus();});
      card.append(panel);
+     const servicePanel=element("form","","grid gap-2 border-t pt-3");servicePanel.hidden=true;
+     const serviceField=(label,input)=>{const wrap=element("label",label,"block text-sm font-semibold");input.className="block w-full min-w-0 rounded border px-2 min-h-[44px] text-base";wrap.append(input);servicePanel.append(wrap);return input;};
+     const info=row.serviceInfo||{hours:"",instructions:"",status:"information_only",statusUntil:null};
+     const hours=serviceField("Published operating hours",document.createElement("input"));hours.maxLength=120;hours.value=info.hours;hours.placeholder="Mon–Fri, 8:00 AM–4:00 PM";
+     const instructions=serviceField("Public service instructions",document.createElement("input"));instructions.maxLength=180;instructions.value=info.instructions;
+     const availability=serviceField("Reported availability",document.createElement("select"));
+     for(const [key,label] of [["information_only","No live status reported"],["open","Open"],["limited","Limited service"],["closed","Closed"]])availability.append(new Option(label,key));
+     availability.value=info.statusUntil&&info.statusUntil<=Date.now()?"information_only":info.status;
+     const until=serviceField("Status expires (your device time)",document.createElement("input"));until.type="datetime-local";
+     if(info.statusUntil&&info.statusUntil>Date.now()){const d=new Date(info.statusUntil);until.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
+     const syncUntil=()=>{until.required=availability.value!=="information_only";until.parentElement.hidden=!until.required;if(!until.required)until.value="";};availability.onchange=syncUntil;syncUntil();
+     const saveInfo=element("button","Save service information",buttonClass);saveInfo.type="submit";
+     const removeInfo=element("button","Remove service information",buttonClass);removeInfo.type="button";
+     removeInfo.onclick=()=>{if(!busy&&ready&&window.confirm("Remove the public service information from this channel?"))void change("update_display_channel_service_info",{...data,serviceInfo:null});};
+     servicePanel.append(element("p","Only public-safe text. Reported status expires within 24 hours; hours and instructions remain until changed. The system does not infer whether the office is open.", "text-xs text-slate-600"),saveInfo,removeInfo);
+     servicePanel.onsubmit=event=>{event.preventDefault();if(busy||!ready||!servicePanel.reportValidity())return;
+       const status=availability.value,statusUntil=status==="information_only"?null:new Date(until.value).getTime();
+       if(statusUntil!==null&&(!Number.isSafeInteger(statusUntil)||statusUntil<=Date.now()||statusUntil>Date.now()+86400000)){message("Choose a status deadline within the next 24 hours.");return;}
+       if(!hours.value.trim()&&!instructions.value.trim()&&status==="information_only"){message("Enter operating hours or instructions, or remove the existing information.");return;}
+       if(window.confirm("Publish this public service information on the selected display?"))void change("update_display_channel_service_info",{...data,serviceInfo:{hours:hours.value.trim(),instructions:instructions.value.trim(),status,statusUntil}});
+     };
+     control("Service information",()=>{if(busy||!ready)return;servicePanel.hidden=!servicePanel.hidden;if(!servicePanel.hidden)hours.focus();});
+     card.append(servicePanel);
    }
    if(eligible(row)&&canActivate(row)&&["draft","disabled"].includes(row.status)){
      control(row.channelType==="lobby"?"Activate lobby TV":"Activate information TV",()=>{if(!busy&&ready&&window.confirm("Activate this public information display and generate its access code?"))void change("activate_display_channel",data);});
