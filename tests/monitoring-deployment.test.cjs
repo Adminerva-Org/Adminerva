@@ -120,6 +120,12 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:[...choicePaths,"functions/school-assessment-submissions.js"]}).output,objective);
     assert.equal(select({event:"push",paths:[...choicePaths,"functions/school-enrollment.js"]}).output,broad);
     assert.equal(select({event:"push",paths:["firestore.rules",...choicePaths]}).output,broad);
+    const workload="scope=home_assessment_workload\nclass_tv_indexes=false\n";
+    const workloadPaths=["functions/school-assessment-workload.js","functions/school-assessments.js"];
+    assert.equal(select({event:"push",paths:workloadPaths}).output,workload);
+    assert.equal(select({event:"push",paths:[workloadPaths[0]]}).output,workload);
+    assert.equal(select({event:"push",paths:[...workloadPaths,"functions/school-gradebook.js"]}).output,broad);
+    assert.equal(select({event:"push",paths:[...workloadPaths,"firestore.rules"]}).output,broad);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
 
