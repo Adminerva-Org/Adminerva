@@ -66,6 +66,8 @@ function createSchoolAssessmentService({db}){
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
   const tasks=db.collection(prefix+"assessments");
+  if(["home_student_workload","home_teacher_workload"].includes(input.action)&&ctx.platformOverride)
+   deny("permission-denied","Workload summaries require actual school membership.");
   if(input.action==="deploy"){
    if(!ctx.roles.includes("teacher"))deny("permission-denied","An authorized teacher must deploy the assessment.");
    const blueprintId=checkId(input.blueprintId,"Blueprint ID",128);
