@@ -2,6 +2,9 @@ import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
+import {createClassTvOversight} from "./class-tv-oversight.mjs?v=20261211-1";
+import {createDisplayChannelManager} from "../class-tv/display-channel-manager.mjs?v=20261212-1";
+
 const get=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");
 const peopleApi=httpsCallable(functions,"peopleDirectory");
@@ -11,6 +14,7 @@ const schedulesApi=httpsCallable(functions,"schoolSchedules");
 const classRecordApi=httpsCallable(functions,"schoolClassRecordAdmin");
 const gradingPolicyApi=httpsCallable(functions,"schoolClassRecord");
 const supportApi=httpsCallable(functions,"schoolSupport");
+const classTvApi=httpsCallable(functions,"schoolClassTv");
 const status=get("adminOverviewStatus"),attentionList=get("adminAttentionList"),recordList=get("adminClassRecordList");
 const refresh=get("adminRefresh"),attentionFilter=get("adminAttentionFilter"),recordFilter=get("adminRecordFilter"),recordSearch=get("adminRecordSearch");
 let picker=null,loadGeneration=0,model={},attentionLimit=10,recordLimit=20,enrollmentHref="people-access.html#classes",sourceErrors=new Map(),loading=false;
@@ -394,7 +398,7 @@ function renderFailures(){
 async function loadDashboard({retryOnly=false}={}){
   if(loading&&retryOnly)return;
   const generation=++loadGeneration,lease=picker.scope.lease();
-  if(!retryOnly)reset();
+  if(!retryOnly){reset();void classTv.discover(lease.schoolId);displayChannels.setScope(lease.schoolId);}
   const requested=retryOnly?sources.filter(([name])=>sourceErrors.has(name)):sources;
   if(!requested.length)return;
   loading=true;refresh.disabled=true;get("adminRetryUnavailable").disabled=true;
@@ -416,6 +420,36 @@ async function loadDashboard({retryOnly=false}={}){
   renderFailures();renderRecommendation({final:true});
 }
 refresh.addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard();else void picker.load().catch(()=>{status.textContent="School access unavailable.";});});
+const tvDialog=get("adminClassTvDialog");
+async function callClassTv(schoolId, action, data={}){
+ const lease=picker.scope.lease();
+ if(lease.schoolId!==schoolId||auth.currentUser?.uid!==lease.uid)throw Error("Class TV school access changed.");
+ const result=(await classTvApi({...data,...platformModePayload(),schoolId,action})).data;
+ picker.scope.assertLease(lease);
+ if(auth.currentUser?.uid!==lease.uid)throw Error("Class TV account changed.");
+ return result;
+}
+const displayChannels=createDisplayChannelManager({
+ host:get("displays-kiosks"),launch:get("displayChannelsOpen"),dialog:get("displayChannelsDialog"),
+ status:get("displayChannelsStatus"),list:get("displayChannelsList"),form:get("displayChannelsForm"),
+ name:get("displayChannelName"),location:get("displayChannelLocation"),type:get("displayChannelType"),
+ mode:get("displayChannelMode"),save:get("displayChannelSave"),cancel:get("displayChannelCancel"),
+ reload:get("displayChannelsReload"),close:get("displayChannelsClose"),call:callClassTv
+});
+const classTv=createClassTvOversight({
+ host:get("adminClassTv"),launch:get("adminClassTvOpen"),dialog:tvDialog,sectionSelect:get("adminClassTvSection"),
+ noticeHost:get("adminClassTvNotices"),status:get("adminClassTvStatus"),disable:get("adminClassTvDisable"),
+ lookup:schoolId=>callClassTv(schoolId,"admin_sections"),
+ call:({schoolId,sectionId,yearId},action,data={})=>callClassTv(schoolId,action,{...data,sectionId,yearId})
+});
+get("adminClassTvReload").addEventListener("click",classTv.refresh);
+get("adminClassTvClose").addEventListener("click",()=>{if(!classTv.isBusy())tvDialog.close();});
+window.addEventListener("pagehide",()=>{classTv.clear();displayChannels.clear();});
+let classTvUid=auth.currentUser?.uid;
+auth.onAuthStateChanged(user=>{
+ if(classTvUid&&user?.uid!==classTvUid){classTv.clear();displayChannels.clear();}
+ classTvUid=user?.uid;
+});
 get("adminRetryUnavailable").addEventListener("click",()=>{if(picker.scope.current?.roles.includes("school_admin"))void loadDashboard({retryOnly:true});});
 attentionFilter.addEventListener("change",()=>{attentionLimit=10;renderAttention();});
 recordFilter.addEventListener("change",()=>{recordLimit=20;renderRecords();});
@@ -423,9 +457,9 @@ recordSearch.addEventListener("input",()=>{recordLimit=20;renderRecords();});
 get("adminAttentionMore").addEventListener("click",()=>{attentionLimit+=20;renderAttention();});
 get("adminRecordMore").addEventListener("click",()=>{recordLimit+=20;renderRecords();});
 picker=createTenantSchoolPicker({host:get("sa-school-picker"),status,
-  onBeforeChange:async()=>{++loadGeneration;loading=false;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
+  onBeforeChange:async()=>{if(classTv.isBusy()||classTv.isOpen()||displayChannels.isBusy()||displayChannels.isOpen())throw Error("Close display management before switching schools.");classTv.clear();displayChannels.clear();++loadGeneration;loading=false;reset();refresh.disabled=true;get("adminSchoolName").textContent="Checking school…";},
   onReady:scope=>{
-    if(!scope.current?.roles.includes("school_admin")){reset();refresh.disabled=false;status.textContent="School administrator access required.";return;}
+    if(!scope.current?.roles.includes("school_admin")){classTv.clear();displayChannels.clear();reset();refresh.disabled=false;status.textContent="School administrator access required.";return;}
     set("adminSchoolName",scope.current.name||scope.current.schoolId);applyEnrollmentRoute(scope);
     void loadDashboard().catch(()=>{loading=false;refresh.disabled=false;status.textContent="School operations could not be loaded.";});
   }

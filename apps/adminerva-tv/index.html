@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Adminerva TV</title>
+  <link rel="stylesheet" href="./display.css">
+  <script type="module" src="./display.mjs"></script>
+</head>
+<body>
+  <header class="display-header">
+    <div class="identity"><img src="./tv-icon-192.png" alt="" class="section-emblem">
+      <div><p class="brand">ADMINERVA TV</p>
+      <h1 id="display-title">Classroom display</h1>
+      <p id="current-event" class="current-event" hidden></p></div>
+    </div>
+    <div class="clock">
+      <time id="clock"></time>
+      <p id="school-date"></p>
+    </div>
+    <div id="school-feature" class="school-feature" hidden><p class="eyebrow">School events</p><p>School announcements not connected yet.</p></div>
+  </header>
+  <main>
+    <p id="status" role="status">Starting classroom display…</p>
+    <aside id="tv-update" role="region" aria-label="Application update" hidden>
+      <p id="tv-update-message" role="status"></p>
+      <button id="tv-update-now" type="button">Update now</button>
+      <button id="tv-update-later" type="button">Later</button>
+    </aside>
+    <noscript><p>JavaScript is required to start Adminerva TV.</p></noscript>
+    <form id="pair" method="post" autocomplete="off" hidden>
+      <h2>Start this display</h2>
+      <p>Enter the reusable display access code issued by your adviser. Classroom TV is currently supported. No personal school account is needed.</p>
+      <label for="pin">Classroom access code</label>
+      <input id="pin" type="password" inputmode="text" autocapitalize="characters" spellcheck="false" autocomplete="off" required maxlength="14" placeholder="XXXX-XXXX">
+      <button type="submit">Start display</button>
+    </form>
+    <div id="board" hidden>
+      <aside id="announcement-strip" aria-label="Class announcements" hidden>
+        <strong>Announcements</strong>
+        <p id="announcement-text"></p>
+        <button id="announcement-pause" type="button" aria-pressed="false">Pause rotation</button>
+      </aside>
+      <section class="feature-panel" aria-labelledby="notices-heading">
+        <p class="eyebrow">Classroom bulletin</p>
+        <h2 id="notices-heading">Class events &amp; announcements</h2>
+        <ul id="items"></ul>
+        <p id="items-empty"></p>
+      </section>
+      <section class="deadline-panel" aria-labelledby="deadlines-heading">
+        <p class="eyebrow">Plan ahead</p>
+        <h2 id="deadlines-heading">Reminders &amp; deadlines</h2>
+        <ul id="reminders"></ul>
+        <p id="reminders-empty">No approved class reminders.</p>
+        <p class="muted">Official subject deadlines are not connected yet.</p>
+      </section>
+      <section class="schedule-panel" aria-labelledby="schedule-heading">
+        <h2 id="schedule-heading">Today’s timetable</h2>
+        <p id="schedule-countdown"></p>
+        <ul id="schedule"></ul>
+        <p id="schedule-empty"></p>
+      </section>
+      <section class="attendance-panel" aria-labelledby="attendance-heading">
+        <h2 id="attendance-heading">Attendance</h2>
+        <p id="attendance-state" role="status"></p>
+        <dl id="attendance-counts" hidden>
+          <div><dt>Present</dt><dd id="count-present">—</dd></div>
+          <div><dt>Late</dt><dd id="count-late">—</dd></div>
+          <div><dt>Absent</dt><dd id="count-absent">—</dd></div>
+          <div><dt>Excused</dt><dd id="count-excused">—</dd></div>
+          <div><dt>Unmarked</dt><dd id="count-unmarked">—</dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+  <footer class="action-dock">
+    <p class="dock-brand">Adminerva TV</p>
+    <nav id="class-actions" aria-label="Classroom actions" hidden>
+      <button id="recitation" type="button">Recitation picker</button>
+      <button id="opening-prayer" type="button">Opening prayer</button>
+      <button id="before-meals" type="button">Before meals</button>
+      <button id="after-meals" type="button">After meals</button>
+      <button id="closing-prayer" type="button">Closing prayer</button>
+      <a class="action-link" href="https://www.google.com/" target="_blank" rel="noopener noreferrer">Open browser</a>
+    </nav>
+    <button id="fullscreen" type="button" hidden>Full screen</button>
+    <button id="disconnect" type="button" hidden>Switch channel</button>
+  </footer>
+  <dialog id="class-action" aria-labelledby="action-title">
+    <button id="action-close" type="button" aria-label="Close classroom action">Close</button>
+    <div class="action-content"><h2 id="action-title"></h2><p id="action-text"></p><button id="action-next" type="button" hidden>Pick again</button></div>
+  </dialog>
+</body>
+</html>

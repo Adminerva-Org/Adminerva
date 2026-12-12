@@ -1,0 +1,163 @@
+"use strict";
+
+const {TenantAccessError} = require("./tenant-access.js");
+const {sameScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
+const {activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
+const {preparePin} = require("./school-class-tv-pairing.js");
+const {allocateCode,recoverCode,codeRef,codeIndexRecord,retiredCodeIndexRecord,FORMATS}=require("./school-class-tv-access-code.js");
+
+const deny = (code, message) => { throw new TenantAccessError(code, message); };
+
+function displayConfigRef(db, scope, scopeId) {
+  return db.doc("schools/" + scope.schoolId + "/class_tv_display_configs/" + scopeId);
+}
+
+function displayConfigSummary(config, context, uid) {
+  return {
+    enabled: config?.enabled === true,
+    revision: config?.revision ?? 0,
+    canRotate: context.permissions.adviser,
+    ...(config?.accessCodeKey ? {hasAccessCode:true} : {}),
+    canDisable: context.permissions.adviser || context.permissions.schoolAdmin,
+    ...(context.permissions.adviser ? {
+      configuredByCurrentAdviser: Boolean(config && config.adviserUid === uid &&
+        config.adviserRevision === context.adviserRevision)
+    } : {})
+  };
+}
+
+async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, context, config}) {
+  const revoke = input.action === "display_device_revoke";
+  const currentAdviser = context.permissions.adviser && config?.adviserUid === uid &&
+    config.adviserRevision === context.adviserRevision;
+  if (revoke && !currentAdviser) deny("permission-denied", "Only the configuring adviser can revoke a TV device.");
+  if (!config?.enabled || !(currentAdviser || context.permissions.schoolAdmin)) {
+    if (revoke) deny("failed-precondition", "Display settings changed. Reload before revoking a device.");
+    return {revision: config?.revision ?? 0, canRevoke: false, devices: []};
+  }
+  const poolRef = devicePoolRef(db, scope, scopeId);
+  const pool = (await tx.get(poolRef)).data();
+  const leases = activeLeases(pool, scope, scopeId, config.pinEpoch, now);
+  if (!leases) deny("failed-precondition", "The TV device list requires review.");
+  if (!revoke) return {
+    revision: config.revision, canRevoke: currentAdviser,
+    devices: leases.map(({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs}))
+  };
+
+  if (!validDeviceId(input.deviceId) || input.expectedRevision !== config.revision ||
+      !leases.some(row => row.deviceId === input.deviceId)) {
+    deny("failed-precondition", "TV devices changed. Reload before revoking a device.");
+  }
+  const ref = deviceRef(db, scope, input.deviceId);
+  const row = (await tx.get(ref)).data();
+  const lease = leases.find(item => item.deviceId === input.deviceId);
+  if (!sameScope(row, scope) || row.scopeId !== scopeId || row.deviceId !== input.deviceId ||
+      row.state !== "active" || row.pinEpoch !== config.pinEpoch || row.expiresAtMs !== lease.expiresAtMs) {
+    deny("failed-precondition", "The selected TV device requires review.");
+  }
+  tx.set(ref, {...scope, scopeId, deviceId: row.deviceId, pinEpoch: row.pinEpoch,
+    state: "revoked", expiresAtMs: row.expiresAtMs, revokedAtMs: now});
+  tx.set(poolRef, {...scope, scopeId, pinEpoch: config.pinEpoch,
+    leases: leases.filter(item => item.deviceId !== row.deviceId)});
+  tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
+    ...scope, action: "display_device_revoked", actorUid: uid, deviceId: row.deviceId,
+    pinEpoch: row.pinEpoch, createdAtMs: now
+  });
+  return {revoked: true};
+}
+
+async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, context, secret, codeFormat}) {
+  const {adviser, schoolAdmin} = context.permissions;
+  const codeAction = input.action === "display_access_code" || input.action === "display_rotate_code";
+  const rotate = input.action === "display_rotate_pin" || input.action === "display_rotate_code";
+  const disable = input.action === "display_disable";
+  if (!(adviser || schoolAdmin) || ((rotate || codeAction) && !adviser)) {
+    deny("permission-denied", "This Class TV display action is not available to your role.");
+  }
+  const ref = displayConfigRef(db, scope, scopeId);
+  const existing = (await tx.get(ref)).data();
+  if (existing && (!isClassroomChannel(existing) || !sameScope(existing, scope) || existing.scopeId !== scopeId ||
+      !Number.isSafeInteger(existing.revision) || existing.revision < 1 ||
+      !Number.isSafeInteger(existing.pinEpoch) || existing.pinEpoch < 1 ||
+      typeof existing.enabled !== "boolean" || typeof existing.adviserUid !== "string" ||
+      !Number.isSafeInteger(existing.adviserRevision) || existing.adviserRevision < 1)) {
+    deny("failed-precondition", "Class TV display settings require review.");
+  }
+  if (input.action === "display_device_list" || input.action === "display_device_revoke") {
+    return manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, context, config: existing});
+  }
+  if (input.action === "display_access_code") {
+    if (!existing?.enabled || existing.adviserUid !== uid || existing.adviserRevision !== context.adviserRevision)
+      deny("failed-precondition","Enable your classroom display first.");
+    if(existing.accessCodeKey){
+      const code=recoverCode({scope,config:existing,secret});
+      if(!code)deny("failed-precondition","The existing access code cannot be recovered. Rotate it explicitly.");
+      return {code};
+    }
+    // Migrate in place: retain the legacy verifier, epoch, devices and revision history.
+    if(existing.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Display settings require review.");
+    const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret,format:codeFormat});
+    if(!allocated)deny("unavailable","Could not allocate classroom access code.");
+    const index=codeIndexRecord({scope,epoch:existing.pinEpoch,format:allocated.fields.accessCodeFormat,now});
+    if(!index||index.channelId!==scopeId)deny("failed-precondition","Display scope requires review.");
+    tx.create(allocated.ref,index);
+    tx.set(ref,{...existing,...CLASSROOM_CHANNEL,channelId:scopeId,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
+    tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
+      ...scope,action:"display_code_migrated",actorUid:uid,pinEpoch:existing.pinEpoch,createdAtMs:now
+    });
+    return {code:allocated.code};
+  }
+  if (!rotate && !disable) return displayConfigSummary(existing, context, uid);
+  const revision = existing?.revision ?? 0;
+  if (input.expectedRevision !== revision || revision === Number.MAX_SAFE_INTEGER) {
+    deny("failed-precondition", "Display settings changed. Reload and review before saving.");
+  }
+  if (disable && !existing?.enabled) return displayConfigSummary(existing, context, uid);
+
+  let next, pin, allocated;
+  if (rotate) {
+    const prepared = preparePin({scope, secret, previousEpoch: existing?.pinEpoch ?? 0, now});
+    if (!prepared) deny("failed-precondition", "Secure Class TV pairing is not configured.");
+    pin = prepared.pin;
+    next = {...prepared.record, ...CLASSROOM_CHANNEL, channelId:scopeId, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
+      revision: revision + 1};
+    if(codeAction){
+      allocated=await allocateCode({db,tx,scope,epoch:next.pinEpoch,secret,format:codeFormat});
+      if(!allocated)deny("unavailable","Could not allocate classroom access code.");
+      Object.assign(next,allocated.fields);
+    }
+  } else {
+    // Enabling again requires a new rotation. Do not retain a disabled PIN verifier.
+    next = {
+      ...scope, ...CLASSROOM_CHANNEL, channelId:scopeId, scopeId, enabled: false, pinEpoch: existing.pinEpoch,
+      adviserUid: existing.adviserUid, adviserRevision: existing.adviserRevision,
+      revision: revision + 1, updatedAtMs: now
+    };
+  }
+  // A stale or corrupted pointer must never retire another channel's code.
+  let oldRef,retired;
+  if(existing?.accessCodeKey){
+    if(!/^[A-Za-z0-9_-]{43}$/.test(existing.accessCodeKey))deny("failed-precondition","Display code requires review.");
+    oldRef=codeRef(db,existing.accessCodeKey);
+    const oldIndex=(await tx.get(oldRef)).data();
+    const format=existing.accessCodeFormat??FORMATS.numeric;
+    if(oldIndex&&((oldIndex.state!==undefined&&oldIndex.state!=="active")||!isClassroomChannel(oldIndex)||!sameScope(oldIndex,scope)||oldIndex.pinEpoch!==existing.pinEpoch||
+      (oldIndex.channelId!==undefined&&oldIndex.channelId!==scopeId)||(oldIndex.codeFormat??FORMATS.numeric)!==format))
+      deny("failed-precondition","Display code belongs to a different target.");
+    retired=retiredCodeIndexRecord({scope,epoch:existing.pinEpoch,format,now});
+    if(!retired||retired.channelId!==scopeId)deny("failed-precondition","Display code requires review.");
+  }
+  const index=allocated?codeIndexRecord({scope,epoch:next.pinEpoch,format:allocated.fields.accessCodeFormat,now}):null;
+  if(allocated&&(!index||index.channelId!==scopeId))deny("failed-precondition","Display scope requires review.");
+  if(oldRef)tx.set(oldRef,retired);
+  if(allocated)tx.create(allocated.ref,index);
+  tx.set(ref, next);
+  tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
+    ...scope, action: rotate ? "display_pin_rotated" : "display_disabled",
+    actorUid: uid, previousRevision: revision, revision: next.revision, pinEpoch: next.pinEpoch, createdAtMs: now
+  });
+  // New access codes remain encrypted and retrievable by the current adviser.
+  return {...displayConfigSummary(next, context, uid), ...(allocated ? {code:allocated.code} : rotate ? {pin} : {})};
+}
+
+module.exports = {displayConfigRef, manageDisplayConfig};

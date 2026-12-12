@@ -20,6 +20,11 @@ on:
       - "js/core/opportunities-page.mjs"
       - "js/core/pulse-page.mjs"
       - "tests/immersive-viewport.mjs"
+      - "tests/adminerva-tv-browser.mjs"
+      - "tests/adminerva-tv-management-browser.mjs"
+      - "js/class-tv/**"
+      - "js/teacher/advisory-class-tv.mjs"
+      - "apps/adminerva-tv/**"
       - ".github/workflows/immersive-viewport.yml"
   workflow_dispatch:
 jobs:
@@ -32,7 +37,10 @@ jobs:
         with:
           node-version: "22"
       - name: Validate viewport harness syntax
-        run: node --check tests/immersive-viewport.mjs
+        run: |
+          node --check tests/immersive-viewport.mjs
+          node --check tests/adminerva-tv-browser.mjs
+          node --check tests/adminerva-tv-management-browser.mjs
       - name: Install isolated Chromium test dependencies
         run: |
           npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.56.1
@@ -41,6 +49,10 @@ jobs:
         run: node tests/immersive-viewport.mjs
       - name: Exercise Agency office, decision queue and manual handoff UI
         run: node tests/agency-viewport.mjs
+      - name: Exercise Class TV pairing, lifecycle, and offline display
+        run: node tests/adminerva-tv-browser.mjs
+      - name: Exercise Class TV notice controls by role
+        run: node tests/adminerva-tv-management-browser.mjs
       - name: Upload visual evidence
         if: always()
         uses: actions/upload-artifact@v4

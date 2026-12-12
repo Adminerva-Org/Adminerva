@@ -1,7 +1,10 @@
+import {officerSections} from "../js/student/class-tv-officer.mjs";
+import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
+import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {buildNavigationIA} from "../js/core/navigation-ia.mjs";
+import {buildNavigationIA,contextualGroupLimit,schoolScopedRoute} from "../js/core/navigation-ia.mjs";
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "../js/core/school-navigation-context.mjs";
 
 function nav(path,search="",hash="",ctx={hasSchoolTeacher:true}){
@@ -15,6 +18,8 @@ test("teacher navigation reserves Department but verifies Advisory independently
  assert.deepEqual(teaching(nav("teacher-home.html")),["department","classroom","preparation"]);
  assert.deepEqual(teaching(nav("teacher-home.html","","",adviser)),["department","classroom","advisory","preparation"]);
  assert.equal(nav("teacher-advisory.html","","#attendance",adviser).currentPage,"Attendance");
+ assert.equal(nav("teacher-advisory.html","","#class-tv",adviser).currentPage,"Class TV");
+ assert.ok(!nav("teacher-advisory.html","","#class-tv",teacher).workspaces.some(w=>w.id==="advisory"));
  assert.ok(!nav("teacher-advisory.html").workspaces.some(w=>w.id==="advisory"));
  assert.ok(nav("future-workspace.html","?workspace=department").groups.every(g=>g.items.every(i=>i[3].future)));
 });
@@ -41,7 +46,7 @@ test("students get their own task and progress workspaces without staff tools",(
 test("administrative roles remain distinct from teaching",()=>{
  assert.ok(!nav("school-admin.html","","",{isSchoolAdmin:true}).workspaces.some(w=>w.id==="classroom"));
  assert.ok(nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true}).workspaces.some(w=>w.id==="classroom"));
- assert.deepEqual(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.map(w=>w.id),["registrar","communications"]);
+ assert.deepEqual(nav("school-enrollment.html","","",{isRegistrar:true}).workspaces.map(w=>w.id),["home","registrar","communications"]);
  assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).currentArea,"Platform Administration");
 });
 const load=(path,requireFn)=>{const module={exports:{}};new Function("require","module","exports",readFileSync(path,"utf8"))(requireFn,module,module.exports);return module.exports;};
@@ -168,22 +173,261 @@ test("sign-in destinations respect the selected ordinary school membership",asyn
  assert.equal(rememberedWorkspace("u",access),"student-classroom.html?schoolId=school-b");
 });
 
+test("adviser Class TV controls mount hidden and use the exact server-verified section",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ const html=read("teacher-advisory.html"),controller=read("js/teacher/advisory.mjs");
+ const panel=read("js/teacher/advisory-class-tv.mjs");
+ assert.match(html,/id="advisoryClassTv" hidden/);
+ assert.match(html,/id="class-tv"/);
+ assert.match(controller,/availability:el\("advisoryClassTvAvailability"\)/);
+ assert.match(panel,/catch\(unavailable\)/);
+ assert.match(html,/<dialog id="advisoryClassTvDialog" aria-labelledby="advisoryClassTvTitle"/);
+ assert.match(controller,/picker.scope.assertLease\(lease\)/);
+ assert.match(panel,/result\?\.permissions\?\.adviser !== true/);
+ assert.match(panel,/document.hidden\) clearPin\(\)/);
+ assert.match(read("functions/index.js"),/diagnosticsService==="schoolClassTv"&&CLASS_TV_MUTATIONS.has\(action\)/);
+});
+
+test("TV appointment controls use reviewed revisions and do not reveal names of former learners",()=>{
+ const result=appointmentOptions({
+  candidates:[{personId:"active",name:"Current"},{personId:"ended",name:"Returning"},{personId:"new",name:"New"}],
+  appointments:[
+   {personId:"active",revision:2,appointmentId:"a",active:true,currentAdviser:true,onRoster:true},
+   {personId:"ended",revision:3,appointmentId:"b",active:false,currentAdviser:true,onRoster:true},
+   {personId:"gone",revision:5,appointmentId:"c",active:true,currentAdviser:false,onRoster:false}
+  ]
+ });
+ assert.deepEqual(result.choices.map(row=>[row.name,row.revision]),[["Returning",3],["New",0]]);
+ assert.deepEqual(result.active.map(row=>[row.appointmentId,row.label,row.previousAdviser]),
+  [["a","Current",false],["c","Former or unlinked learner",true]]);
+});
+
+test("Class TV notice actions separate officer drafts, adviser moderation and admin read-only review",()=>{
+ const draft={status:"draft",canEdit:true,canPublish:true,canWithdraw:true};
+ const published={...draft,status:"published"};
+ assert.deepEqual(noticeActions("officer",draft),{newDraft:true,edit:true,publish:false,withdraw:false});
+ assert.deepEqual(noticeActions("adviser",{...draft,canEdit:false}),{newDraft:true,edit:false,publish:true,withdraw:false});
+ assert.deepEqual(noticeActions("school_admin",published),{newDraft:false,edit:false,publish:false,withdraw:false});
+ assert.equal(noticeActions("adviser",published).withdraw,true);
+ assert.equal(publicationWindow("day"),86400000);
+ assert.equal(publicationWindow("__proto__"),null);
+});
+
+test("the student Class TV entry accepts only verified section metadata from the current school",()=>{
+ const section={schoolId:"mcs",sectionId:"a",yearId:"y",name:"Anselm",role:"injected"};
+ assert.deepEqual(officerSections({sections:[section,{...section,schoolId:"other"}]},"mcs"),
+  [{schoolId:"mcs",sectionId:"a",yearId:"y",name:"Anselm"}]);
+ assert.deepEqual(officerSections({sections:[{...section,sectionId:"../x"}]},"mcs"),[]);
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("student-classroom.html"),/id="classTvOfficer" hidden/);
+ assert.match(read("js/student/classroom.mjs"),/callTv\(schoolId,"officer_sections"\)/);
+});
+
+test("school admins use a hidden Class TV panel with separate read-only notice and emergency-shutdown actions",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(read("school-admin.html"),/id="adminClassTv" hidden/);
+ const dashboard=read("js/school-admin/dashboard.mjs");
+ const oversight=read("js/school-admin/class-tv-oversight.mjs");
+ assert.match(dashboard,/callClassTv\(schoolId,"admin_sections"\)/);
+ assert.match(oversight,/call\(scope, "admin_notices"\)/);
+ assert.match(oversight,/call\(scope, "admin_display_disable", \{expectedRevision: reviewed.revision\}\)/);
+ assert.doesNotMatch(oversight,/rotate_pin|content_publish|officer_set/);
+});
+
+
+test("Home contains public resources for every role without granting school workspaces",()=>{
+ const expected=["downloads.html","opportunities.html","pulse.html","patch-notes.html"];
+ for(const ctx of [teacher,adviser,student,{isStudent:true},{isSchoolAdmin:true},{isRegistrar:true},{isPlatformOwner:true},{isSchoolAdmin:true,hasSchoolTeacher:true}]){
+  const ia=nav("school-admin.html","","",ctx);
+  const home=ia.workspaces[0];
+  assert.equal(home.id,"home");
+  assert.equal(ia.workspaceSections[0].items[0].id,"home");
+  assert.deepEqual(home.groups.flatMap(g=>g.items).slice(1).map(item=>item[2]).sort(),expected.map(route=>route+"?workspace=home").sort());
+  assert.equal(ia.publicResources,undefined);
+  for(const route of expected) assert.ok(readFileSync(route,"utf8").length>0);
+ }
+ const admin=nav("school-admin.html","","",{isSchoolAdmin:true});
+ assert.ok(!admin.workspaces.some(w=>["classroom","advisory","preparation"].includes(w.id)));
+ const dual=nav("school-admin.html","","",{isSchoolAdmin:true,hasSchoolTeacher:true,hasAdvisory:true});
+ assert.ok(dual.workspaces.some(w=>w.id==="advisory"));
+ const markup=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.doesNotMatch(markup,/aria-label="Apps and public resources"|publicResourceMarkup/);
+ assert.match(markup,/href="downloads\.html\?workspace=home" class="av-account-action/);
+ const downloads=readFileSync("downloads.html","utf8");
+ assert.match(downloads,/id="windows-title">Adminerva for Windows/);
+ assert.match(downloads,/id="tv-windows-title">Adminerva TV for Windows/);
+ assert.match(downloads,/Official Windows installer: <strong>Not available yet/);
+ assert.match(downloads,/href="https:\/\/adminerva-tv-gateway-902176956124\.asia-southeast1\.run\.app\/"[^>]*>Launch Adminerva TV/);
+});
+
+
+test("Home reuses role landing pages without stealing ordinary operational routes",()=>{
+ for(const [ctx,path,query] of [[teacher,"teacher-home.html",""],[student,"student-home.html",""],[{isSchoolAdmin:true},"school-admin.html","?workspace=home"],[{isRegistrar:true},"school-enrollment.html","?workspace=home"],[{isPlatformOwner:true},"owner-schools.html","?workspace=home"]]){
+  const ia=nav(path,query,"",ctx);
+  assert.equal(ia.homeRoute,path+query);
+  assert.equal(ia.activeWorkspaceId,"home");
+  assert.equal(ia.currentArea,"Home");
+  assert.equal(ia.currentPage,"Overview");
+  assert.deepEqual(ia.groups.map(g=>g.name),["Dashboard","Discover","Apps & Updates"]);
+ }
+ assert.equal(nav("school-admin.html","","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
+ assert.equal(nav("school-enrollment.html","","",{isRegistrar:true}).activeWorkspaceId,"registrar");
+ assert.equal(nav("owner-schools.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ assert.equal(nav("school-student-records.html","?workspace=home","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
+});
+
+
+test("explicit Home public resources have the same contextual navigation for all roles",()=>{
+ const resources=[["downloads.html","Apps & Downloads"],["opportunities.html","Opportunity Hunter"],["pulse.html","Adminerva Pulse"],["patch-notes.html","What's New"]];
+ for(const ctx of [teacher,student,{isSchoolAdmin:true},{isRegistrar:true},{isPlatformOwner:true}]){
+  for(const [path,label] of resources){
+   const ia=nav(path,"?workspace=home","",ctx);
+   assert.equal(ia.activeWorkspaceId,"home");assert.equal(ia.currentPage,label);
+   assert.equal(ia.currentRoute,path+"?workspace=home");
+  }
+ }
+ assert.equal(nav("patch-notes.html","","",{isPlatformOwner:true}).activeWorkspaceId,"platform-admin");
+ assert.equal(nav("people-access.html","?workspace=home","",{isSchoolAdmin:true}).activeWorkspaceId,"school-admin");
+ const shell=readFileSync("js/core/public-shell.mjs","utf8");
+ assert.match(shell,/homeResources\.has\(resourcePath\)&&new URLSearchParams\(location.search\)\.get\("workspace"\)==="home"/);
+ assert.match(shell,/if\(mounting\|\|!verifiedNav\.dataset\.verifiedRole\)return/);
+ assert.match(shell,/adminerva:role-ready/);
+ assert.match(shell,/import\("\.\/auth-guard-v4-pilot\.js\?v=/);
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
+ assert.match(guard,/const publicHomeShell=.*downloads\|opportunities\|pulse\|patch-notes/);
+ assert.match(guard,/if \(!isLoginPage&&!publicHomeShell\)/);
+ assert.match(guard,/if\(!publicHomeShell&&!platformSchoolView&&!isReservedNavigationPage\)rememberWorkspace/);
+ const navSource=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(navSource,/root\.dataset\.publicHomeShell==="true"&&root\.dataset\.verifiedRole/);
+ assert.match(navSource,/id="av-workspace-filter"/);
+});
+
+
+test("platform school view follows verified context, not stale browser preference",()=>{
+ globalThis.location={pathname:"/owner-schools.html",search:"",hash:""};
+ globalThis.sessionStorage={getItem:()=>"student"};
+ assert.equal(buildNavigationIA({isPlatformOwner:true,verifiedRole:"platformowner"}).systemDefault,true);
+ globalThis.location={pathname:"/student-home.html",search:"",hash:""};
+ const preview=buildNavigationIA({isPlatformOwner:true,isStudent:true,verifiedRole:"student",platformTestMode:true,platformViewSchool:"verified-school"});
+ assert.equal(preview.systemDefault,false);assert.equal(preview.studentView,true);assert.equal(preview.activeWorkspaceId,"home");
+});
+test("contextual overflow reserves More only when required",()=>{
+ assert.equal(contextualGroupLimit([100,100,100],308,60,4),3);
+ assert.equal(contextualGroupLimit([100,100,100],307,60,4),2);
+ assert.equal(contextualGroupLimit([100,100,100],200,60,4),1);
+ assert.equal(contextualGroupLimit([100,100],80,60,4),0);
+ assert.equal(contextualGroupLimit([],0,60,4),0);
+});
+
+
+test("navigation preserves verified school on known private routes without forwarding private parameters",()=>{
+ assert.equal(schoolScopedRoute("school-gradebook.html?view=review#results","school-a"),"school-gradebook.html?view=review&schoolId=school-a#results");
+ assert.equal(schoolScopedRoute("school-gradebook.html?schoolId=other&view=review","school-a"),"school-gradebook.html?schoolId=school-a&view=review");
+ for(const route of ["downloads.html?workspace=home","pulse.html?workspace=home","https://external.test/school-admin.html","login.html","wiki.html#privacy"])assert.equal(schoolScopedRoute(route,"school-a"),route);
+ assert.equal(schoolScopedRoute("school-admin.html","../bad"),"school-admin.html");
+ const ia=nav("school-gradebook.html","?view=review&schoolId=unverified","",{...teacher,verifiedSchoolId:"school-a"});
+ assert.equal(ia.activeWorkspaceId,"classroom");
+ assert.equal(ia.currentRoute,"school-gradebook.html?view=review&schoolId=school-a");
+ assert.equal(ia.homeRoute,"teacher-home.html?schoolId=school-a");
+ assert.equal(ia.breadcrumbs[0].route,ia.workspaceRoute);
+ assert.equal(ia.breadcrumbs.at(-1).label,ia.currentPage);
+ const home=nav("downloads.html","?workspace=home","",{...student,verifiedSchoolId:"school-a"});
+ assert.equal(home.currentRoute,"downloads.html?workspace=home");
+ assert.equal(home.homeRoute,"student-home.html?schoolId=school-a");
+ const system=nav("owner-schools.html","","",{isPlatformOwner:true,verifiedSchoolId:"school-a"});
+ assert.equal(system.homeRoute,"owner-schools.html?workspace=home");
+});
+
+test("Home Resume does not read another school or an unscoped legacy key in multi-school context",async()=>{
+ const {homeResumeCandidate}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const values=new Map([["Adminerva_last_workspace_u","teacher-classroom.html?schoolId=school-a"],["Adminerva_last_workspace_u_school-b","student-classroom.html?schoolId=school-b"]]);
+ globalThis.location={href:"https://example.test/student-home.html"};
+ globalThis.sessionStorage={getItem:key=>values.get(key)||null};
+ const scope={storageSchoolId:"school-b",verifiedSchoolId:"school-b"};
+ assert.equal(homeResumeCandidate("u",scope),"student-classroom.html?schoolId=school-b");
+ values.set("Adminerva_last_workspace_u_school-b","student-classroom.html?schoolId=school-a");
+ assert.equal(homeResumeCandidate("u",scope),"");
+ values.delete("Adminerva_last_workspace_u_school-b");
+ assert.equal(homeResumeCandidate("u",scope),"");
+ assert.equal(homeResumeCandidate("u",{verifiedSchoolId:"school-b"}),"");
+});
+
+
+test("workspace categories distinguish commerce, personnel and institutional services without granting departmental access",()=>{
+ const admin=nav("school-admin.html","","",{isSchoolAdmin:true});
+ const ids=id=>admin.workspaces.find(w=>w.id===id).groups.flatMap(g=>g.items.map(i=>i[0]));
+ assert.equal(admin.workspaces.find(w=>w.id==="department"),undefined);
+ assert.ok(ids("finance").includes("cafeteria"));assert.ok(ids("finance").includes("school-store"));
+ assert.ok(!ids("operations").includes("cafeteria"));
+ assert.ok(ids("hr").includes("compensation"));assert.ok(!ids("finance").includes("compensation"));
+ assert.deepEqual(admin.workspaceSections.find(s=>s.id==="business").items.map(w=>w.id),["finance","hr"]);
+ assert.deepEqual(admin.workspaceSections.find(s=>s.id==="institutional").items.map(w=>w.id),["communications","documents-compliance"]);
+ for(const ctx of [teacher,student,{isRegistrar:true}]){
+  assert.ok(!nav("teacher-home.html","","",ctx).workspaces.some(w=>["finance","hr","health-services","operations"].includes(w.id)));
+ }
+ for(const id of ["finance","hr","health-services","operations","documents-compliance"]){
+  assert.ok(admin.workspaces.find(w=>w.id===id).groups.every(g=>g.items.every(i=>i[3].future)));
+ }
+});
+
+
+test("normal verified navigation includes planned destinations without a preview setting",()=>{
+ const cases=[
+  ["student",{...student},"student-home.html"],
+  ["teacher",teacher,"teacher-home.html"],
+  ["teacher",adviser,"teacher-home.html"],
+  ["registrar",{isRegistrar:true},"school-enrollment.html"],
+  ["schooladmin",{isSchoolAdmin:true},"school-admin.html"],
+  ["platformowner",{isPlatformOwner:true},"owner-schools.html"]
+ ];
+ let checked=0;
+ for(const [role,context,path] of cases){
+  const ctx={...context,verifiedRole:role};
+  const normal=nav(path,"","",ctx),unverified=nav(path,"","",context);
+  assert.deepEqual(normal.workspaces.map(w=>w.id),unverified.workspaces.map(w=>w.id));
+  assert.equal(normal.plannedCatalog,true);assert.equal(unverified.plannedCatalog,false);
+  for(const workspace of unverified.workspaces)for(const group of workspace.groups)for(const item of group.items)if(item[3].future)assert.equal(item[2],null);
+  for(const workspace of normal.workspaces){
+   const ids=new Set();
+   for(const group of workspace.groups)for(const item of group.items){
+    assert.ok(!ids.has(item[0]),workspace.id+" duplicate feature "+item[0]);ids.add(item[0]);
+    if(!item[3].future)continue;
+    assert.equal(item[3].plannedPage,true);
+    assert.equal(item[2],"future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]));
+    const query=item[2].slice(item[2].indexOf("?"));
+    const detail=nav("future-workspace.html",query,"",ctx);
+    assert.equal(detail.plannedWorkspace.id,workspace.id);
+    assert.equal(detail.plannedFeature[0],item[0]);assert.equal(detail.currentPage,item[1]);
+    assert.equal(nav("future-workspace.html",query,"",context).plannedFeature,null);
+    checked++;
+   }
+  }
+ }
+ assert.ok(checked>=200);
+ const studentContext={...student,verifiedRole:"student"};
+ assert.equal(nav("future-workspace.html","?workspace=finance&feature=cashier","",studentContext).plannedWorkspace,null);
+ assert.equal(nav("future-workspace.html","?workspace=classroom&feature=unknown","",studentContext).plannedWorkspace,null);
+ assert.equal(nav("future-workspace.html","?workspace=classroom&feature=assignments","",studentContext).plannedFeature,null);
+ const page=readFileSync("future-workspace.html","utf8");
+ assert.match(page,/id="fw-content"/);
+ assert.doesNotMatch(page,/<form\b|<input\b|httpsCallable|fetch\(/);
+ const shell=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(shell,/button\.disabled=true;button\.textContent=label/);
+ assert.match(shell,/verifiedAccountUid/);
+ assert.doesNotMatch(shell,/Preview planned navigation|Exit navigation preview|Adminerva_navigation_preview/);
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
+ assert.match(guard,/const isReservedNavigationPage=currentPath\.endsWith\("\/future-workspace\.html"\)/);
+});
+
+
 test("school announcements use the same workspace for verified school roles",()=>{
  for(const role of [student,teacher,{isRegistrar:true},{isSchoolAdmin:true}]){
-   const ia=nav("school-announcements.html","","",role);
-   assert.equal(ia.currentPage,"School Announcements");
-   assert.equal(ia.workspaces.filter(w=>w.id==="communications").length,1);
+  const ia=nav("school-announcements.html","","",role);assert.equal(ia.currentPage,"School Announcements");assert.equal(ia.workspaces.filter(w=>w.id==="communications").length,1);
  }
  assert.ok(!nav("student-home.html","","",{isStudent:true}).workspaces.some(w=>w.id==="communications"));
  assert.ok(!nav("owner-schools.html","","",{isPlatformOwner:true}).workspaces.some(w=>w.id==="communications"));
 });
-
-test("platform announcements are distinct from institutional publishing navigation",()=>{
- const system=nav("platform-announcements.html","","",{isPlatformOwner:true});
- assert.equal(system.currentPage,"Platform Announcements");
- assert.ok(system.workspaces.some(w=>w.id==="platform-communications"));
- assert.ok(!system.workspaces.some(w=>w.id==="communications"));
- const teacherView=nav("platform-announcements.html","","",teacher);
- assert.equal(teacherView.currentPage,"Platform Announcements");
- assert.ok(!teacherView.workspaces.some(w=>w.id==="platform-communications"));
+test("platform announcements remain distinct from school publishing",()=>{
+ const system=nav("platform-announcements.html","","",{isPlatformOwner:true});assert.equal(system.currentPage,"Platform Announcements");assert.ok(system.workspaces.some(w=>w.id==="platform-communications"));assert.ok(!system.workspaces.some(w=>w.id==="communications"));
+ const staff=nav("platform-announcements.html","","",teacher);assert.equal(staff.currentPage,"Platform Announcements");assert.ok(!staff.workspaces.some(w=>w.id==="platform-communications"));
 });

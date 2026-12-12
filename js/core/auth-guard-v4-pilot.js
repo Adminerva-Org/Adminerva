@@ -1,7 +1,7 @@
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "./school-navigation-context.mjs?v=20261207-school-scope";
 import {resolveAccountAccess} from "./staff-session-v4-pilot.mjs?v=20261121-registrar1";
 import {activateConnectionOwner,writeConnectionPreferences,clearConnectionPreferences} from "./connection-cache.mjs?v=1.3.0";
-import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261207-school-return";
+import {rememberWorkspace,roleHome} from "./session-destination-v4-pilot.mjs?v=20261212-home-resume";
 /** Verified account admission, workspace visibility and sign-out routing. */
 import { auth } from "./firebase-core.js?v=1.3.0";
 import {
@@ -11,6 +11,10 @@ import {
 
 const currentPath = window.location.pathname.toLowerCase();
 const isLoginPage = currentPath.includes("login.html");
+const isReservedNavigationPage=currentPath.endsWith("/future-workspace.html");
+// Only these four public documents may opt into a verified navigation shell.
+// This is presentation-only, never a bypass for protected page admission.
+const publicHomeShell=/\/(downloads|opportunities|pulse|patch-notes)\.html$/.test(currentPath)&&new URLSearchParams(location.search).get("workspace")==="home";
 let admittedUid;
 let checkingAccess=false,accessGate=null,accessEpoch=0;
 function replacePage(destination){
@@ -25,6 +29,7 @@ const guardedSignOut = async () => {
 };
 
 function showAccessRecovery(message){
+  if(publicHomeShell)return; // Public content remains available if verification fails.
   if(!accessGate){
     accessGate=document.createElement("section");accessGate.id="account-access-recovery";
     accessGate.setAttribute("role","dialog");accessGate.setAttribute("aria-modal","true");accessGate.setAttribute("aria-labelledby","access-recovery-title");
@@ -88,17 +93,23 @@ async function checkAccess(user){
   if(accessGate)accessGate.querySelector("[data-recovery-retry]").disabled=true;
   try{if (user?.uid) activateConnectionOwner(user.uid);else clearConnectionPreferences();}catch{}
   if(admittedUid!==undefined&&admittedUid!==(user?.uid||null)){
-    window.location.replace("login.html?error=account-changed");checkingAccess=false;return;
+    if(publicHomeShell){
+      const navigation=document.getElementById("adminerva-nav");
+      if(navigation){navigation.hidden=true;delete navigation.dataset.verifiedRole;delete navigation.dataset.verifiedAccountUid;}
+      document.getElementById("adminerva-public-nav")?.removeAttribute("hidden");
+      const target=new URL(location.href);target.searchParams.delete("workspace");window.location.replace(target.href);
+    }
+    else window.location.replace("login.html?error=account-changed");checkingAccess=false;return;
   }
   admittedUid=user?.uid||null;
-  const endLoading = window.beginLoading?.("Checking account and page access…") || (() => {});
+  const endLoading = (!publicHomeShell&&window.beginLoading?.("Checking account and page access…")) || (() => {});
   try {
   if (!user) {
-    if (!isLoginPage) {const destination=new URL("login.html",location.href);destination.searchParams.set("returnTo",location.pathname.split("/").pop()+location.search+location.hash);window.location.replace(destination.href);}
+    if (!isLoginPage&&!publicHomeShell) {const destination=new URL("login.html",location.href);destination.searchParams.set("returnTo",location.pathname.split("/").pop()+location.search+location.hash);window.location.replace(destination.href);}
     return;
   }
 
-  if(!user.emailVerified||!user.email){await guardedSignOut();replacePage("login.html?error=verified-email-required");return;}
+  if(!user.emailVerified||!user.email){if(!publicHomeShell){await guardedSignOut();replacePage("login.html?error=verified-email-required");}return;}
   const userEmail = user.email.toLowerCase();
   let access;
   try {access=await resolveAccountAccess(user);}
@@ -118,7 +129,8 @@ async function checkAccess(user){
   if(schoolChoice&&!access.platformAdmin&&access.legacyRole!=="admin"&&choices.length>1){
     try{sessionStorage.setItem("Adminerva_last_verified_school_"+user.uid,schoolChoice.schoolId);}catch{}
     if(requestedSchool&&!choices.some(s=>s.schoolId===requestedSchool)){
-      replacePage(schoolHome(schoolChoice)+"?schoolId="+encodeURIComponent(schoolChoice.schoolId));return;
+      if(!publicHomeShell){replacePage(schoolHome(schoolChoice)+"?schoolId="+encodeURIComponent(schoolChoice.schoolId));return;}
+      return; // Invalid explicit school hint: stay public, do not select a different school silently.
     }
     access=scopeMultiSchoolAccess(access,schoolChoice);
   }
@@ -132,7 +144,7 @@ async function checkAccess(user){
   if (!admittedRole && !access.platformAdmin && !access.schoolAdmin && !access.schoolRegistrar && !access.schoolStudent) {
     try {
       if (access.needsTeacherApproval || !access.students.length) {
-        replacePage(roleHome("guest"));
+        if(!publicHomeShell)replacePage(roleHome("guest"));
         return; // Halt execution
       }
     } catch (error) {
@@ -187,6 +199,12 @@ async function checkAccess(user){
     localStorage.removeItem("Adminerva_Mock_Role");
     activeRole=actualRole;
   }
+  // Public Home resources contain no private school data. Keep all ordinary
+  // route restrictions intact for every other document.
+  const v4OnlyStudent=access.schoolStudent&&
+    (v4Cutover||!access.students?.length)&&!access.schoolTeacher&&!access.schoolRegistrar&&!access.schoolAdmin;
+  const v4OnlyTeacher=access.schoolTeacher&&!access.schoolRegistrar&&(v4Cutover||!["teacher","admin"].includes(access.legacyRole));
+  if(!publicHomeShell){
   const legacyAdminPage=currentPath.match(/\/(teacher-accounts|admin-analytics|admin-hub|users|manage-sections|manage-programs|manage-subjects)\.html$/)?.[1]||null;
   if(legacyAdminPage&&(admittedRole!=="admin"||v4Cutover)){
     if(access.schoolAdmin){
@@ -229,7 +247,7 @@ async function checkAccess(user){
      !/\/(platform-announcements|school-announcements|teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-admin.html");return;
   }
-  if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&
+  if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&!isReservedNavigationPage&&
      !/\/(platform-announcements|school-announcements|school-enrollment|school-student-records|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-enrollment.html");return;
   }
@@ -241,8 +259,6 @@ async function checkAccess(user){
      !(access.schoolStudent||(platformSchoolView&&activeRole==="student"))){
     replacePage(roleHome(actualRole));return;
   }
-  const v4OnlyStudent=access.schoolStudent&&
-    (v4Cutover||!access.students?.length)&&!access.schoolTeacher&&!access.schoolRegistrar&&!access.schoolAdmin;
   if(v4OnlyStudent){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
@@ -254,9 +270,8 @@ async function checkAccess(user){
       ...(access.platformAdmin?["agency-headquarters.html","platform-runtime-lab.html"]:[]),
       "issues.html","join-school.html","wiki.html"
     ]);
-    if(!allowed.has(page)){replacePage("student-home.html");return;}
+    if(!allowed.has(page)&&!isReservedNavigationPage){replacePage("student-home.html");return;}
   }
-  const v4OnlyTeacher=access.schoolTeacher&&!access.schoolRegistrar&&(v4Cutover||!["teacher","admin"].includes(access.legacyRole));
   if(v4OnlyTeacher){
     const page=currentPath.split("/").pop();
     const allowed=new Set([
@@ -283,6 +298,7 @@ async function checkAccess(user){
     !currentPath.endsWith("/platform-announcements.html") &&
     !isLoginPage &&
     !isIssuesPage &&
+    !isReservedNavigationPage &&
     !currentPath.endsWith("/wiki.html") &&
     !currentPath.endsWith("/join-school.html")
   ) {
@@ -294,12 +310,15 @@ async function checkAccess(user){
     return;
   }
 
+  }
+
   // Publish presentation state after admission and routing have succeeded.
   // Navigation may have rendered from a stale role cached by an earlier visit.
   const mockNotice = localStorage.getItem("Adminerva_Mock_Role")
     ? ` (Simulating: ${activeRole})` : "";
   const accountEmail = userEmail + mockNotice;
   const navigation = document.getElementById("adminerva-nav");
+  const workspaceStorageSchoolId=!accountAccess.platformAdmin&&accountAccess.legacyRole!=="admin"&&choices.length>1?schoolChoice?.schoolId||"":"";
   if(navigation){
     navigation.dataset.verifiedRole=activeRole;
     navigation.dataset.verifiedAccountUid=user.uid;
@@ -307,6 +326,7 @@ async function checkAccess(user){
     const advisorySchools=actualSchools.filter(s=>s.roles?.includes("teacher")&&["active","pilot"].includes(s.schoolState)).map(s=>s.schoolId);
     const selectedSchool=schoolChoice?.schoolId||"";
     navigation.dataset.verifiedSchoolId=platformSchoolView?platformViewSchool:selectedSchool;
+    navigation.dataset.workspaceStorageSchoolId=workspaceStorageSchoolId;
     navigation.dataset.verifiedAdvisorySchools=JSON.stringify(platformSchoolView||activeRole==="student"?[]:advisorySchools);
     navigation.dataset.verifiedAdvisorySchool=!platformSchoolView&&activeRole!=="student"&&advisorySchools.includes(selectedSchool)?selectedSchool:"";
     navigation.dataset.verifiedStudentSchools=JSON.stringify(actualSchools.filter(s=>s.roles?.includes("student")).map(s=>s.schoolId));
@@ -348,7 +368,7 @@ async function checkAccess(user){
   if(access.schoolStudent&&activeRole==="student")
     document.querySelectorAll("[data-school-student-only]").forEach(el=>el.classList.remove("hidden"));
   // 5. Security cleared: Display the UI
-  dismissAccessRecovery();rememberWorkspace(user.uid,!accountAccess.platformAdmin&&accountAccess.legacyRole!=="admin"&&choices.length>1?schoolChoice?.schoolId||"":"");
+  dismissAccessRecovery();if(!publicHomeShell&&!platformSchoolView&&!isReservedNavigationPage)rememberWorkspace(user.uid,workspaceStorageSchoolId);
   const pageBody = document.getElementById("pageBody");
   if (pageBody) pageBody.classList.remove("hidden");
   if(platformSchoolView){
@@ -361,7 +381,7 @@ async function checkAccess(user){
   } finally { checkingAccess=false;endLoading(); }
 }
 onAuthStateChanged(auth,user=>{if(checkingAccess&&admittedUid!==(user?.uid||null)){accessEpoch++;checkingAccess=false;}void checkAccess(user);});
-window.addEventListener("online",()=>{if(accessGate&&!accessGate.hidden)void checkAccess(auth.currentUser);});
+window.addEventListener("online",()=>{if((accessGate&&!accessGate.hidden)||(publicHomeShell&&!document.getElementById("adminerva-nav")?.dataset.verifiedRole))void checkAccess(auth.currentUser);});
 
 // Centralized Sign Out
 document.addEventListener("click", (e) => {

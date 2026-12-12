@@ -7,43 +7,41 @@
   <title>Planned Workspace · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=ceb10af702f2">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=f8de681b727a">
   <script defer src="https://cdn.tailwindcss.com"></script>
+<style>
+.fw-page{width:min(100% - 2rem,68rem);margin:1.5rem auto 3rem;display:grid;gap:1rem;color:#172b43}
+.fw-panel{min-width:0;padding:clamp(1rem,3vw,1.75rem);border:1px solid #d6e0eb;border-radius:1rem;background:white}
+.fw-intro h1{font-size:clamp(1.45rem,4vw,2rem);font-weight:800;line-height:1.2;margin:.5rem 0}
+.fw-panel h2{font-size:1.05rem;font-weight:750;margin:0 0 .65rem}
+.fw-panel p{color:#475569;line-height:1.55}
+.fw-eyebrow{font-size:.75rem;font-weight:800;text-transform:uppercase;letter-spacing:.08em}
+.fw-notice{margin-top:1rem;padding:.85rem 1rem;border:1px solid #cbd5e1;border-radius:.6rem;background:#f8fafc;font-size:.875rem}
+#fw-content{display:grid;gap:1rem;min-width:0}
+.fw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.65rem}
+.fw-card{display:flex;min-width:0;min-height:64px;flex-direction:column;justify-content:center;gap:.2rem;padding:.8rem;border:1px solid #d6e0eb;border-radius:.65rem;text-decoration:none;overflow-wrap:anywhere}
+.fw-card small{color:#526579;font-size:.75rem}
+.fw-card[aria-current=page]{border-color:#2563eb;background:#eff6ff}
+.fw-card[aria-disabled=true]{color:#64748b;background:#f8fafc}
+a.fw-card:hover,a.fw-card:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.fw-actions{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1rem}
+.fw-actions button{min-height:44px;max-width:100%;padding:.65rem 1rem;border:1px solid #cbd5e1;border-radius:.6rem;background:#e2e8f0;color:#475569;font-weight:650;cursor:not-allowed}
+</style>
 </head>
 <body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="future-workspace"></div>
-<main class="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-  <section class="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8">
-    <p class="text-xs font-extrabold uppercase tracking-widest text-blue-700">Reserved workspace</p>
-    <h1 id="fw-title" class="text-2xl sm:text-3xl font-extrabold mt-2">Future development</h1>
-    <p id="fw-description" class="text-slate-600 mt-3 max-w-3xl">This major workspace has been reserved in Adminerva's information architecture so its future tools will not be scattered into unrelated modules.</p>
-    <div class="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-      The workspace is visible now for navigation consistency. Individual tools remain disabled in the header until they are implemented.
-    </div>
+<main class="fw-page">
+  <section class="fw-panel fw-intro">
+    <p class="fw-eyebrow">Planned workspace · In development</p>
+    <h1 id="fw-title">Checking workspace access…</h1>
+    <p id="fw-description" role="status">The shared navigation will show the planned tools available in your verified role.</p>
+    <p class="fw-notice">This destination is included in the school operating system navigation. Its operational functionality is not yet available. Illustrative controls are disabled; existing tools retain their normal access checks.</p>
   </section>
+  <div id="fw-content" aria-label="Planned workspace tools"></div>
 </main>
-<script>
-(() => {
-  const names={
-    "department":["Department","Planned faculty announcements, department checklists, compliance and delegated tasks. Department appointments and operational tools are not implemented yet."],
-    "finance":["Finance","Billing, cashiering, accounting, budgeting, payroll and financial reporting."],
-    "health-services":["Health & Student Services","Clinic, health records, guidance, discipline and learner welfare."],
-    "operations":["Facilities & Services","Facilities, assets, inventory, library, cafeteria/canteen, transportation and campus services."],
-    "communications":["Communications","Announcements, messaging, broadcasts, forms, surveys and family engagement."],
-    "documents-compliance":["Documents & Compliance","Institutional documents, approval routing, accreditation, privacy and compliance."],
-    "platform-governance":["Governance & Security","Platform roles, privacy, audit, security and compliance administration."],
-    "platform-integrations":["Integrations","Platform identity, GitHub, AI, communications, payment and API integrations."]
-  };
-  const key=new URLSearchParams(location.search).get("workspace")||"";
-  const item=names[key]||["Future Workspace","This workspace is reserved for future Adminerva development."];
-  document.getElementById("fw-title").textContent=item[0];
-  document.getElementById("fw-description").textContent=item[1];
-  document.title=item[0]+" · Adminerva";
-})();
-</script>
-<script defer src="js/core/release-footer.js?v=ceb10af702f2"></script>
-<script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
-<script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=ceb10af702f2"></script>
+<script defer src="js/core/release-footer.js?v=f8de681b727a"></script>
+<script src="js/core/adminerva-loader.js?v=f8de681b727a"></script>
+<script defer src="js/core/adminerva-nav.js?v=f8de681b727a"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=f8de681b727a"></script>
 </body>
 </html>
