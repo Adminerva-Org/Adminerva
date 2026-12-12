@@ -1,5 +1,5 @@
 import {createCipheriv, createDecipheriv, randomBytes} from "node:crypto";
-import {isClassroomChannel} from "../protocol.mjs";
+import {isClassroomChannel, lobbyScope} from "../protocol.mjs";
 
 const NAME = "__Host-AdminervaTv";
 const FLAGS = "Path=/; Secure; HttpOnly; SameSite=Strict";
@@ -14,12 +14,14 @@ const matches = (pattern, value) => typeof value === "string" && pattern.test(va
 const aad = config => Buffer.from("adminerva-tv-session-v1\0" + config.origin, "utf8");
 
 function checkedSession(value, now) {
-  if (!isClassroomChannel(value) || ![value.schoolId,value.sectionId,value.yearId].every(id=>matches(ID,id)) ||
+  const lobby=lobbyScope(value);
+  const classroom=isClassroomChannel(value)&&![ "channelId" ].some(key=>Object.hasOwn(value,key))&&[value.schoolId,value.sectionId,value.yearId].every(id=>matches(ID,id));
+  if ((!lobby&&!classroom) ||
       !matches(DEVICE,value.deviceId) || !matches(TOKEN,value.token) ||
       !Number.isSafeInteger(value.expiresAtMs) || value.expiresAtMs <= now ||
       value.expiresAtMs > now + MAX_LIFETIME) return null;
   const {schoolId,sectionId,yearId,deviceId,token,expiresAtMs}=value;
-  return {schoolId,sectionId,yearId,deviceId,token,expiresAtMs,channelType:"classroom",displayMode:"operational_tv"};
+  return lobby?{...lobby,deviceId,token,expiresAtMs}:{schoolId,sectionId,yearId,deviceId,token,expiresAtMs,channelType:"classroom",displayMode:"operational_tv"};
 }
 
 export function issueDeviceCookie(value, config, now) {
@@ -48,6 +50,7 @@ export function readDeviceCookie(cookieHeader, config, now, includeExpiry = fals
     const session=checkedSession(JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)),decipher.final()]).toString("utf8")),now);
     if (!session) return null;
     if (includeExpiry) return session;
+    if(lobbyScope(session)){const {expiresAtMs:_expiresAtMs,...credential}=session;return credential;}
     const {expiresAtMs:_expiresAtMs,channelType:_channelType,displayMode:_displayMode,...credential}=session;
     return credential;
   } catch { return null; }
