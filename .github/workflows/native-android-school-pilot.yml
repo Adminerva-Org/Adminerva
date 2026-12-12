@@ -112,6 +112,7 @@ jobs:
           IFS=. read -r major minor patch <<< "$version"
           version_code=$((major*10000+minor*100+patch))
           grep -Fq "package: name='io.adminerva.mobile.schoolpilot' versionCode='$version_code' versionName='$version'" "$keydir/package-report.txt" || { echo "Android pilot identity or version mismatch"; exit 1; }
+          bash scripts/verify-android-pilot-apk.sh "$aapt" "$apk" "$version" "$ENABLE_PILOT_UPDATES"
           (cd "$out" && sha256sum ./*.apk > SHA256SUMS.txt)
           node scripts/create-native-candidate-receipt.mjs android "$version" "$apk" "$actual" "$ENABLE_PILOT_UPDATES"
       - uses: actions/upload-artifact@v4
