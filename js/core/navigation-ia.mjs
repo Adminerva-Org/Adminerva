@@ -398,12 +398,12 @@ export function buildNavigationIA(ctx){
   const home=ws("home","Home",homeRoute,"Your dashboard, opportunities, platform news and applications",[
     group("Dashboard",[live("home-overview","Overview",homeRoute,"Open your role-specific dashboard.")]),
     group("Discover",[
-      live("opportunities","Opportunity Hunter","opportunities.html"),
-      live("pulse","Adminerva Pulse","pulse.html")
+      live("opportunities","Opportunity Hunter","opportunities.html?workspace=home"),
+      live("pulse","Adminerva Pulse","pulse.html?workspace=home")
     ]),
     group("Apps & Updates",[
-      live("downloads","Apps & Downloads","downloads.html"),
-      live("home-updates","What's New","patch-notes.html")
+      live("downloads","Apps & Downloads","downloads.html?workspace=home"),
+      live("home-updates","What's New","patch-notes.html?workspace=home")
     ])
   ]);
   workspaces.unshift(home);
