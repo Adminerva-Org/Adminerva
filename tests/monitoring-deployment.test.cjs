@@ -138,3 +138,40 @@ test("Firebase deploy workflow contains exactly one scope selector and no dangli
   assert.match(workflow,/bash apps\/adminerva-tv\/ops\/ensure-private-invoker\.sh reporeview-e7ca4 asia-southeast1\s*$/);
   assert.ok(workflow.split("\n").filter(line=>line.startsWith(" ")&&!line.startsWith("  ")).length===0);
 });
+
+
+test("TV IAM recovery is restricted to the verified dedicated gateway on the private backend",()=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"adminerva-tv-iam-"));
+  const script=path.resolve(__dirname,"../apps/adminerva-tv/ops/ensure-private-invoker.sh");
+  try{
+    fs.writeFileSync(path.join(dir,"gcloud"),`#!/usr/bin/env bash
+set -eu
+case "$3:$4" in
+ describe:adminerva-tv-gateway) echo "$FIXTURE_IDENTITY";;
+ describe:schoolclasstvdisplay) printf '%s\n' "$FIXTURE_SERVICE";;
+ get-iam-policy:schoolclasstvdisplay) cat "$FIXTURE_POLICY";;
+ add-iam-policy-binding:schoolclasstvdisplay)
+   [[ "$*" == *"--member=serviceAccount:adminerva-tv-gateway@fixture-project.iam.gserviceaccount.com"* && "$*" == *"--role=roles/run.invoker"* && "$*" == *"--condition=None"* ]] || exit 90
+   echo changed >> "$FIXTURE_WRITES"
+   printf '%s\n' '{"bindings":[{"role":"roles/run.invoker","members":["serviceAccount:adminerva-tv-gateway@fixture-project.iam.gserviceaccount.com"]}]}' > "$FIXTURE_POLICY";;
+ *) exit 91;;
+esac
+`,{mode:0o755});
+    const identity="adminerva-tv-gateway@fixture-project.iam.gserviceaccount.com";
+    const member="serviceAccount:"+identity;
+    const policy=path.join(dir,"policy"),writes=path.join(dir,"writes");
+    const run=(bindings,service={},actual=identity)=>{
+      fs.writeFileSync(policy,JSON.stringify({bindings}));fs.writeFileSync(writes,"");
+      const result=spawnSync("bash",[script,"fixture-project","asia-southeast1"],{encoding:"utf8",env:{...process.env,
+        PATH:dir+path.delimiter+process.env.PATH,FIXTURE_IDENTITY:actual,FIXTURE_SERVICE:JSON.stringify(service),FIXTURE_POLICY:policy,FIXTURE_WRITES:writes}});
+      return {status:result.status,writes:fs.readFileSync(writes,"utf8")};
+    };
+    const existing={role:"roles/run.invoker",members:[member]};
+    assert.deepEqual(run([existing]),{status:0,writes:""});
+    assert.deepEqual(run([]),{status:0,writes:"changed\n"});
+    assert.notEqual(run([{role:"roles/run.invoker",members:["allUsers"]}]).status,0);
+    assert.deepEqual(run([],{metadata:{annotations:{"run.googleapis.com/invoker-iam-disabled":"true"}}}),{status:1,writes:""});
+    assert.deepEqual(run([],{},"unexpected@example.invalid"),{status:1,writes:""});
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
