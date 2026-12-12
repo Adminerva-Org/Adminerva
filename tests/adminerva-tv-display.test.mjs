@@ -370,10 +370,11 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
  const config=gatewayConfig(gatewayEnv);
  const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
  const forwarded=[];
+ let channel={channelType:"classroom",displayMode:"operational_tv"};
  const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url,options)=>{
    forwarded.push(JSON.parse(options.body.toString("utf8")));
-   return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture}:feed);
+   return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture,...channel}:{...feed,...channel});
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
  const send=(path,value,cookie)=>new Promise((resolve,reject)=>{
@@ -385,6 +386,11 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
   });req.on("error",reject);req.end(body);
  });
  try{
+   channel={channelType:"finance",displayMode:"kiosk"};
+   const denied=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(denied.status,503);
+   assert.equal(denied.headers["set-cookie"],undefined);
+   channel={channelType:"classroom",displayMode:"operational_tv"};
    const paired=await send("/api/class-tv/pair",{code:"001234567890"});
    assert.equal(paired.status,200);
    assert.deepEqual(JSON.parse(paired.data),{paired:true});
@@ -392,5 +398,16 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
    assert.deepEqual(readDeviceCookie(cookie,config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
    assert.equal((await send("/api/class-tv/feed",{},cookie)).status,200);
    assert.deepEqual(forwarded[0],{code:"001234567890"});
+   channel={channelType:"clinic",displayMode:"information_tv"};
+   const wrongFeed=await send("/api/class-tv/feed",{},cookie);
+   assert.equal(wrongFeed.status,503);
+   assert.deepEqual(JSON.parse(wrongFeed.data),{error:"Display unavailable"});
  }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+
+test("classroom feed refuses unsupported or partially typed channels",()=>{
+ assert.equal(receivedFeed(feed,0).channelType,"classroom");
+ assert.equal(receivedFeed({...feed,channelType:"classroom",displayMode:"operational_tv"},0).displayMode,"operational_tv");
+ for (const channel of [{channelType:"finance",displayMode:"kiosk"},{channelType:"classroom",displayMode:"information_tv"},{channelType:"classroom"},{displayMode:"operational_tv"},{channelType:null,displayMode:null}]) assert.equal(receivedFeed({...feed,...channel},0),null);
 });
