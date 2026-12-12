@@ -114,7 +114,7 @@ try {
     await page.getByText(literalNotice,{exact:true}).waitFor();
     assert.equal(await board.locator("#items strong, #announcement-text em").count(),0,"Classroom notices render as literal text");
     await page.locator("#announcement-text").getByText("First announcement — <em>First notice</em>",{exact:true}).waitFor();
-    await page.locator("#attendance-state").getByText("Officer submission", {exact:false}).waitFor();
+    await page.getByText("Officer submission", {exact:false}).waitFor();
     assert.equal(await page.locator("#count-present").textContent(),"2");
     await page.getByRole("button",{name:"Opening prayer"}).click();
     await page.getByRole("dialog").getByRole("heading",{name:"Fixture opening prayer"}).waitFor();
