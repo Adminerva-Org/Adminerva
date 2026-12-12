@@ -15,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false,lobbyDeviceEnabled=false} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -64,12 +64,14 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
   }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, lobbyEnabled:()=>lobbyEnabled, now: () => time});
-  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, lobbyEnabled:()=>lobbyDeviceEnabled, now: () => time});
   return {
     channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
+    lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,now:()=>time})(input),
+    lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
@@ -1136,4 +1138,45 @@ test("lobby lifecycle issues and retires globally reserved codes without authori
  assert.equal(current.rows[prefix+"display_channels/"+id].pinEpoch,3);
  assert.ok(!current.writes.some(w=>w.path.startsWith(prefix+"class_tv_devices/")));
  assert.equal(current.reads().rosterReads,0);
+});
+
+
+test("typed lobby devices reuse the global pairing budget and bounded persistent leases without classroom data",async()=>{
+ const current=setup({pilot:"canonical-advisories",lobbyEnabled:true,lobbyDeviceEnabled:true,
+   overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"},
+     [prefix+"configuration/profile"]:{officialName:"Fixture institution",timezone:"Asia/Manila",privateContact:"never-project"}}});
+ const create=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Main entrance"});
+ const id=create.channel.channelId;
+ const activated=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(activated.code);
+ assert.equal(device.paired,true);assert.equal(device.channelId,id);assert.equal(device.schoolId,scope.schoolId);
+ assert.equal(device.sectionId,undefined);assert.equal(device.yearId,undefined);
+ const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const before=current.readPaths.length,feed=await current.lobbyFeed(input);
+ assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"unavailable");assert.deepEqual(feed.items,[]);
+ assert.ok(!JSON.stringify(feed).includes("never-project"));assert.ok(!JSON.stringify(feed).includes(device.token));
+ assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"));
+ assert.equal(current.reads().rosterReads,0);
+ for(const bad of [{...input,schoolId:"other"},{...input,channelId:"a".repeat(32)},{...input,channelType:"finance"},{...input,displayMode:"interactive_kiosk"},{...input,token:"b".repeat(43)},{...input,sectionId:"section-a",yearId:"year-a"}]){
+   assert.equal(await current.lobbyFeed(bad),null);
+   assert.equal(await current.lobbyRelease(bad),null);
+ }
+ const other=await current.pairCode(activated.code),third=await current.pairCode(activated.code);
+ assert.ok(other.paired&&third.paired);assert.deepEqual(await current.pairCode(activated.code),{paired:false});
+ current.advanceBy(24*24*60*60*1000);
+ const renewed=await current.lobbyFeed(input);
+ assert.ok(renewed.leaseExpiresAtMs>device.expiresAtMs);
+ assert.deepEqual(await current.lobbyRelease(input),{released:true});assert.equal(await current.lobbyFeed(input),null);
+ const rotated=await current.channel("admin",{action:"rotate_display_channel_code",channelId:id,expectedRevision:2});
+ assert.deepEqual(await current.pairCode(activated.code),{paired:false});
+ const oldInput={...input,deviceId:other.deviceId,token:other.token};
+ assert.equal(await current.lobbyFeed(oldInput),null);
+ const fresh=await current.pairCode(rotated.code);assert.ok(fresh.paired);
+ const freshInput={...input,deviceId:fresh.deviceId,token:fresh.token};
+ current.rows["platform_schools/fixture"].state="suspended";
+ assert.equal(await current.lobbyFeed(freshInput),null);
+ current.rows["platform_schools/fixture"].state="active";
+ await current.channel("admin",{action:"disable_display_channel",channelId:id,expectedRevision:3});
+ assert.equal(await current.lobbyFeed(freshInput),null);
+ assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
 });
