@@ -465,5 +465,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-tool-tabs");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-ai-enhance");
 }
