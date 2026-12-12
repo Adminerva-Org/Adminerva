@@ -347,8 +347,10 @@ export function buildNavigationIA(ctx){
 
   let viewRole="";
   const platformAdmin=ctx.isPlatformOwner||ctx.isSuperAdmin;
-  // A leftover platform-preview preference is not a normal school role.
-  if(platformAdmin)try{viewRole=sessionStorage.getItem("Adminerva_platform_view_role")||"";}catch{}
+  // Only the verified guard can select a platform school preview/assist view.
+  // Stale local/session preferences must not override the admitted context.
+  if(platformAdmin&&ctx.platformViewSchool&&(ctx.platformTestMode||ctx.platformAssistMode)&&
+    ["student","teacher","registrar","schooladmin"].includes(ctx.verifiedRole))viewRole=ctx.verifiedRole;
   const systemDefault=platformAdmin&&!viewRole;
   const studentView=ctx.isStudent||viewRole==="student";
   const schoolAdminView=ctx.isSchoolAdmin||viewRole==="schooladmin";
@@ -477,4 +479,12 @@ export function buildNavigationIA(ctx){
       registrarView?(teacherView?"Registrar · Teacher":"Registrar"):"Teacher",
     systemDefault,studentView,schoolAdminView,registrarView,platformAdmin
   };
+}
+
+/** Number of leading context groups that fit while reserving the overflow trigger. */
+export function contextualGroupLimit(widths,available,moreWidth,gap=4){
+  if(widths.reduce((sum,width)=>sum+width,0)+gap*Math.max(0,widths.length-1)<=available)return widths.length;
+  let used=moreWidth,count=0;
+  for(const width of widths){if(used+gap+width>available)break;used+=gap+width;count++;}
+  return count;
 }
