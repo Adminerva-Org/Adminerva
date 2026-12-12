@@ -11,6 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
+const {SOURCE:CHOICE_SOURCE,scoreAnswers}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -86,7 +87,7 @@ function createSchoolGradebookService({db}){
   const task=await taskRef.get();
   if(!task.exists||task.data().schoolId!==ctx.schoolId||
      (!ctx.platformOverride&&(task.data().reviewerUid||task.data().ownerUid)!==ctx.uid)||
-     !["studio","github","text","link"].includes(task.data().submissionSource))
+     !["studio","github","text","link",CHOICE_SOURCE].includes(task.data().submissionSource))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
   if(input.action==="list_task_results"){
@@ -304,13 +305,15 @@ function createSchoolGradebookService({db}){
       lastCorrectedAt:grade.data().lastCorrectedAt?.toMillis?.()||null
     }:null};
   }
-  if(input.action==="save_draft"){
+  if(["save_draft","auto_check"].includes(input.action)){
+   const autoCheck=input.action==="auto_check";
+   if(autoCheck&&source!==CHOICE_SOURCE)deny("invalid-argument","Automatic objective checking is only available for multiple-choice assessments.");
    const submissionVersion=input.submissionVersion;
    if(!Number.isInteger(submissionVersion)||submissionVersion<1)
     deny("invalid-argument","Choose the current frozen submission version.");
    const feedback=String(input.feedback||"").trim();
    if(feedback.length>5000)deny("invalid-argument","Teacher feedback is too long.");
-   const draftSource=DRAFT_SOURCES.has(String(input.draftSource||""))?String(input.draftSource):"teacher";
+   const draftSource=autoCheck?"auto_checker":DRAFT_SOURCES.has(String(input.draftSource||""))?String(input.draftSource):"teacher";
    const artifactReviewNote=validatedBulkLinkReview(source,input);
    const auditRef=db.collection(prefix+"grade_audit").doc();
    await db.runTransaction(async tx=>{
@@ -324,7 +327,7 @@ function createSchoolGradebookService({db}){
     if(input.expectedDraftRevision!==undefined&&(!Number.isInteger(input.expectedDraftRevision)||input.expectedDraftRevision<1||
        !grade.exists||grade.data().status!=="draft"||grade.data().revision!==input.expectedDraftRevision))
      deny("failed-precondition","The draft changed during re-evaluation. Reload before replacing it.");
-    if(input.onlyIfUngraded===true&&grade.exists)
+    if((autoCheck||input.onlyIfUngraded===true)&&grade.exists)
      deny("failed-precondition","This submission already has a saved grade. Bulk evaluation cannot replace an existing private or published grade.");
     if(grade.exists&&grade.data().status==="published")
      deny("failed-precondition","Published grades require a formal correction workflow.");
@@ -338,7 +341,16 @@ function createSchoolGradebookService({db}){
     const snapshot=await tx.get(submissionRef.collection("versions").doc(String(submissionVersion)));
     if(!verifyFrozenBinding(snapshot,submission,submissionVersion))
      deny("failed-precondition","The frozen assessment evidence changed, is missing, or belongs to another submission context.");
-    const scores=validateScores(input.criteria,task.rubric);
+    let criteria=input.criteria;
+    if(autoCheck){
+     const privateTask=await tx.get(db.doc(prefix+"assessment_private/"+taskId));
+     const key=privateTask.exists?privateTask.data():null;
+     if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
+        key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
+      deny("failed-precondition","The frozen teacher answer key is unavailable.");
+     criteria=scoreAnswers(task.multipleChoiceQuestions,key.multipleChoiceKey,snapshot.data().payload.answers,task.rubric);
+    }
+    const scores=validateScores(criteria,task.rubric);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
     if(grade.exists&&grade.data().status!=="draft")
      deny("failed-precondition","Only an unpublished draft may be revised.");
@@ -359,10 +371,10 @@ function createSchoolGradebookService({db}){
     if(source==="studio")tx.update(submissionRef,{status:"reviewed",reviewedByUid:ctx.uid,
       reviewedVersion:submissionVersion,updatedAt:now});
     tx.create(gradeRef.collection("revisions").doc(String(revision)),{
-     ...values,createdAt:now,action:"teacher_draft_saved"
+     ...values,createdAt:now,action:autoCheck?"objective_draft_checked":"teacher_draft_saved"
     });
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,studentUid,actorUid:ctx.uid,
-     action:"grade_draft_saved",revision,createdAt:now,
+     action:autoCheck?"objective_grade_checked":"grade_draft_saved",revision,createdAt:now,
      ...(source==="link"&&(input.onlyIfUngraded===true||input.expectedDraftRevision!==undefined)?{
        linkedArtifactReviewedByUid:ctx.uid,linkedArtifactReviewNote:artifactReviewNote
      }:{})});
