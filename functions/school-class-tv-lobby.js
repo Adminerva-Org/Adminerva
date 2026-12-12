@@ -1,9 +1,9 @@
 "use strict";
 
-// Lobby is the first non-classroom read-only channel. Reuse the global code
+// Public-only read-only information channels share the global code
 // budget, per-channel budget, device collection, pool and lease primitives.
-const {lobbyTarget,sameLobbyScope}=require("./school-display-channel-types.js");
-const {lobbyProjection,presentation}=require("./school-display-channels.js");
+const {informationTarget,sameInformationScope}=require("./school-display-channel-types.js");
+const {informationProjection,presentation}=require("./school-display-channels.js");
 const {brandingProjection}=require("./school-branding.js");
 const {issueDevice,deviceAccepted,renewedDeviceExpiry}=require("./school-class-tv-pairing.js");
 const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=require("./school-class-tv-device-store.js");
@@ -11,12 +11,12 @@ const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=re
 const unavailable=()=>({paired:false});
 const prefix=scope=>"schools/"+scope.schoolId+"/";
 async function activeLobby({db,tx,scope}){
- const target=lobbyTarget(scope);
+ const target=informationTarget(scope);
  if(!target)return null;
  const school=(await tx.get(db.doc("platform_schools/"+target.schoolId))).data();
  if(!["active","pilot"].includes(school?.state))return null;
  const config=(await tx.get(db.doc(prefix(target)+"display_channels/"+target.channelId))).data();
- if(!lobbyProjection(config,target.schoolId,target.channelId)?.enabled||!sameLobbyScope(config,target))return null;
+ if(!informationProjection(config,target.schoolId,target.channelId)?.enabled||!sameInformationScope(config,target))return null;
  return {school,config};
 }
 function poolRecord(scope,config,leases){return {...scope,scopeId:scope.channelId,pinEpoch:config.pinEpoch,leases};}
@@ -26,7 +26,7 @@ function audit(db,tx,scope,action,deviceId,pinEpoch,now){
 // This function runs inside the canonical pairing transaction, AFTER its
 // global code budget and private registry lookup. Never accept caller scope.
 async function pairLobby({db,tx,target,lookup,secret,time,trustedSource,pairingBudget}){
- const scope=lobbyTarget(target);
+ const scope=informationTarget(target);
  if(!scope)return unavailable();
  const active=await activeLobby({db,tx,scope});
  if(!active||active.config.accessCodeKey!==lookup||active.config.pinEpoch!==target.pinEpoch||
@@ -34,7 +34,7 @@ async function pairLobby({db,tx,target,lookup,secret,time,trustedSource,pairingB
  const {config}=active;
  const quotaRef=db.doc(prefix(scope)+"class_tv_pair_attempts/"+scope.channelId);
  const previous=(await tx.get(quotaRef)).data();
- if(previous&&(!sameLobbyScope(previous,scope)||previous.scopeId!==scope.channelId))return unavailable();
+ if(previous&&(!sameInformationScope(previous,scope)||previous.scopeId!==scope.channelId))return unavailable();
  const budget=pairingBudget(previous,time,trustedSource);
  if(!budget)return unavailable();
  const poolRef=devicePoolRef(db,scope,scope.channelId);
@@ -49,7 +49,7 @@ async function pairLobby({db,tx,target,lookup,secret,time,trustedSource,pairingB
  return {paired:true,...scope,...device.credential};
 }
 async function authorizedLobby({db,tx,input,secret,now}){
- const scope=lobbyTarget(input);
+ const scope=informationTarget(input);
  if(!scope||!validDeviceId(input.deviceId)||typeof input.token!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(input.token))return null;
  const active=await activeLobby({db,tx,scope});
  if(!active)return null;
