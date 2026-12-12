@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 
 import {clearDeviceCookie, issueDeviceCookie, readDeviceCookie} from "./device-session.mjs";
-import {isClassroomChannel} from "../protocol.mjs";
+import {isClassroomChannel, accessCodeInput} from "../protocol.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -187,7 +187,7 @@ export function createGateway({
         if (current) return failure(response,409);
         try {
           const input=JSON.parse(body.toString("utf8"));
-          if(input && Object.keys(input).length===1 && typeof input.code==="string" && /^[0-9]{12}$/.test(input.code)) pairingScope=null;
+          if(input && Object.keys(input).length===1 && accessCodeInput(input.code)?.code===input.code && typeof input.code==="string") pairingScope=null;
           else {const {schoolId,sectionId,yearId}=input; pairingScope={schoolId,sectionId,yearId};}
         } catch {return failure(response,400);}
       } else {
