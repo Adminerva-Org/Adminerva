@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-learning-support/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-identification-drafts/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -263,4 +263,13 @@ test("learning support AI proposals do not change the key or enable hints automa
  assert.equal(learningSupportPayload({prompt:"HTML",options:["a","b"],correctIndex:0},{}).generationConfig.responseMimeType,"application/json");
  assert.match(library,/choiceLearningSupportReady=result\.choiceLearningSupportVersion===1&&deployed\.choiceLearningSupportVersion===1/);
  assert.match(library,/row\.readLearningSupport/);
+});
+
+test("identification private drafts expose accepted answer controls and remain deployment gated",()=>{
+ assert.match(shell,/id="tl-identification-editor"/);
+ assert.match(shell,/value="identification" disabled/);
+ assert.match(library,/identificationDraftReady=result\.identificationDraftVersion===1/);
+ assert.match(library,/identificationQuestions,identificationDraftVersion:1/);
+ assert.match(library,/Private preparation · deployment pending/);
+ assert.match(library,/row\.readIdentification/);
 });
