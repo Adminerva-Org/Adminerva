@@ -38,3 +38,44 @@
 @media(prefers-reduced-motion:reduce){
  .av-student-assessments #evidenceSelectionSteps [data-evidence-step]{transition:none}
 }
+/* Compact verified task lists; preserve receipts and revision actions. */
+.av-student-assessments main>header{margin-bottom:.75rem;padding-bottom:.75rem;gap:.6rem}
+.av-student-assessments #v4AssignmentsPanel{padding:.75rem}
+.av-student-assessments #v4AssignmentsList{gap:.5rem;margin-top:.65rem}
+.av-student-assessments #v4AssignmentsList>article{padding:.75rem;min-width:0;overflow-wrap:anywhere;box-shadow:none}
+.av-student-assessments #v4AssignmentsList>article>div:first-child{gap:.4rem}
+.av-student-assessments #v4AssignmentsList>article>:is(div,p,details):not(:first-child){margin-top:.5rem}
+.av-student-assessments #v4AssignmentsList>article>div[role="status"]{padding:.5rem .65rem}
+.av-student-assessments #v4AssignmentsList>article :is(button,a,summary){min-height:44px}
+.av-student-assessments #v4AssignmentsList>article summary{padding-block:.55rem}
+.av-student-assessments #v4AssignmentsList>article[hidden],.av-student-assessments #v4AssignmentFilters[hidden],.av-student-assessments #v4AssignmentNoMatches[hidden]{display:none!important}
+.av-student-assessments #v4AssignmentFilters{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;margin-top:.65rem}
+.av-student-assessments #v4AssignmentFilters label{min-width:0;flex:1 1 150px;font-size:.75rem;font-weight:700}
+.av-student-assessments #v4AssignmentFilters :is(input,select){min-height:44px;width:100%;min-width:0;max-width:100%;display:block;border:1px solid #cbd5e1;border-radius:.5rem;background:white;padding:.45rem .6rem;font-size:.875rem;color:#1e293b}
+.av-student-assessments #v4AssignmentFilterCount{flex:1 0 100%;font-size:.75rem;color:#475569}
+.av-student-assessments #legacyAssignmentsSection{margin-top:1rem}
+.av-student-assessments #assignmentsFeed>button{min-height:70px;padding:.75rem}
+@media(max-width:639px){.av-student-assessments #v4AssignmentsSchoolSwitcher{min-width:0;width:100%}.av-student-assessments #legacyAssignmentsSection select{min-width:0}.av-student-assessments #v4AssignmentFilters label{flex-basis:100%}}
+/* Current response/evidence dialogs: one scrolling content region, reachable
+   footer, long titles wrap. Do not alter response inputs or submission logic. */
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog)>:first-child{min-width:0;overflow:hidden}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) header{flex-shrink:0;padding:.75rem;gap:.5rem}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) header>div{min-width:0;overflow-wrap:anywhere}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) header h2{font-size:1.1rem;line-height:1.35}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) header button{flex-shrink:0;min-height:44px}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) .overflow-y-auto{min-height:0;overscroll-behavior:contain}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) footer{padding:.65rem;gap:.4rem;flex-shrink:0}
+.av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) footer button{min-height:44px;max-width:100%;white-space:normal}
+.av-student-assessments :is(#v4GeneralSubmissionStatus,#v4GithubEvidenceStatus):empty{display:none}
+@media(max-width:639px){
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog){width:100vw;max-width:100vw;max-height:100dvh;border-radius:0;margin:auto}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog)>:first-child{max-height:100dvh}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) :is(textarea,input){font-size:16px;min-width:0;max-width:100%}
+}
+
+/* Compact assignment views; grouping is presentation-only. */
+.av-student-assessments #v4AssignmentViews{order:-1;flex:1 0 100%;min-width:0}
+.av-student-assessments #v4AssignmentViews button{min-height:40px;padding:.4rem .7rem;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#334155;font-size:.8rem;font-weight:700;white-space:nowrap;cursor:pointer}
+.av-student-assessments #v4AssignmentViews button[aria-pressed=true]{background:#4338ca;color:#fff;border-color:#4338ca}
+.av-student-assessments #v4AssignmentViews button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+@media(pointer:coarse){.av-student-assessments #v4AssignmentViews button{min-height:44px}}
