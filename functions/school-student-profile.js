@@ -9,6 +9,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
+const {STUDENT_ACTIONS,registrationClearanceAction}=require("./school-registration-clearance.js");
 
 function deny(code,message){throw new TenantAccessError(code,message)}
 function repository(value){
@@ -43,6 +44,8 @@ function createSchoolStudentProfileService({db}){
    prefix="schools/"+ctx.schoolId+"/",
    memberRef=db.doc(prefix+"memberships/"+ctx.uid),
    schoolRef=db.doc("platform_schools/"+ctx.schoolId);
+
+  if(STUDENT_ACTIONS.has(input.action))return registrationClearanceAction({db,ctx,input,studentMode:true});
 
   async function actor(){
    const [school,member]=await Promise.all([schoolRef.get(),memberRef.get()]);

@@ -17,6 +17,7 @@ const tabNames=new Set(["overview","people","import","invites","classes","access
 const TAB_STATE_KEY="Adminerva_people_access_active_tab";
 const directoryParams=new URL(location.href).searchParams;
 const requestedPersonId=String(directoryParams.get("personId")||"");
+const transferRegistrationId=String(directoryParams.get("transferRegistrationId")||"");
 const requestedKind=["student","staff"].includes(directoryParams.get("kind"))?directoryParams.get("kind"):"";
 let requestedPersonSchoolId=null;
 let schoolReady=false,canonicalClassMode=false,standardEnrollmentMode=false,reconciliationRun=0,overviewRun=0;
@@ -1287,6 +1288,7 @@ function renderPersonInvitations(items){
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
 async function openPersonDetail(person){
   const run=++detailRun,dialog=get("pa-person-detail-dialog"),lease=picker.scope.lease();
+  get("pa-transfer-account-card").hidden=true;get("pa-transfer-account-form").reset();get("pa-transfer-account-result").replaceChildren();
   currentDetailPerson=null;legacyPlacementReview=null;legacyIdentityCandidate=null;recoveryPreview=null;recoveryCanonicalPersonId=null;++recoverySearchRun;
   for(const id of ["pa-account-recovery-card","pa-legacy-identity-card","pa-detail-placement-card"])get(id).hidden=true;
   get("pa-person-detail-account-readiness").textContent="Checking account readiness…";
@@ -1324,6 +1326,7 @@ async function openPersonDetail(person){
       recordsAction.style.display=p.kind==="student"?"inline-flex":"none";
       if(p.kind==="student")recordsAction.href="school-student-records.html?"+personQuery;
     }
+    get("pa-transfer-account-card").hidden=!(standardEnrollmentMode&&!picker.scope.current.platformOverride&&p.kind==="student"&&p.status==="active"&&!p.accountLinked&&p.personId===requestedPersonId&&directoryParams.get("schoolId")===lease.schoolId&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(transferRegistrationId));
     const recoveryCard=get("pa-account-recovery-card");
     recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
     recoveryPreview=null;recoveryCanonicalPersonId=recoveryCard.hidden?null:p.personId;
@@ -1862,6 +1865,24 @@ get("pa-person-search").addEventListener("input",()=>{
   peopleSearchTimer=setTimeout(()=>{after=null;void loadPeople(false);},250);
 });
 get("pa-person-search").addEventListener("change",()=>{after=null;void loadPeople(false);});
+get("pa-transfer-account-form").addEventListener("submit",event=>{
+  event.preventDefault();const form=event.currentTarget,p=currentDetailPerson;
+  if(pendingWrite||!p||get("pa-transfer-account-card").hidden||!form.reportValidity())return;
+  const lease=picker.scope.lease(),email=String(new FormData(form).get("email")||"").trim(),run=detailRun;
+  if(!confirm("Issue an invitation for this student’s original verified account? No access is granted until the student accepts."))return;
+  void (async()=>{
+    pendingWrite=true;const button=form.querySelector("button");button.disabled=true;
+    const host=get("pa-transfer-account-result");host.textContent="Checking transfer and account continuity…";
+    try{
+      const result=await perform("invite_transfer_student",{personId:p.personId,registrationId:transferRegistrationId,role:"student",email});
+      picker.scope.assertLease(lease);if(run!==detailRun||currentDetailPerson?.personId!==p.personId)return;
+      const url=new URL("join-school.html",location.href);url.searchParams.set("schoolId",lease.schoolId);url.searchParams.set("invitationId",result.invitationId);
+      const link=document.createElement("a");link.href=url.href;link.textContent=url.href;link.style.overflowWrap="anywhere";
+      host.replaceChildren(document.createTextNode("Pending invitation. Send only to the intended student: "),link);form.reset();
+    }catch(error){if(run===detailRun)host.textContent=error?.message||"Transfer invitation could not be confirmed.";}
+    finally{pendingWrite=false;button.disabled=false;}
+  })();
+});
 async function submitForm(form,action,details) {
   if(pendingWrite)return null;
   const button=form.querySelector('button[type="submit"]');

@@ -46,7 +46,20 @@
 
   <p id="sr-status" class="sr-notice" role="status" aria-live="polite">Checking Student Records access…</p>
 
-  <nav id="sr-workspace-nav" class="sr-file-tabs" aria-label="Registrar records workspace" hidden><button id="sr-mode-students" type="button" class="sr-btn secondary" aria-pressed="true">Student files</button><button id="sr-mode-requests" type="button" class="sr-btn secondary" aria-pressed="false">Document requests</button></nav>
+  <nav id="sr-workspace-nav" class="sr-file-tabs" aria-label="Registrar records workspace" hidden><button id="sr-mode-students" type="button" class="sr-btn secondary" aria-pressed="true">Student files</button><button id="sr-mode-requests" type="button" class="sr-btn secondary" aria-pressed="false">Document requests</button><button id="sr-mode-clearance" type="button" class="sr-btn secondary" aria-pressed="false">Clearance requests</button><button id="sr-mode-alumni" type="button" class="sr-btn secondary" aria-pressed="false">Alumni Records</button></nav>
+  <section id="sr-alumni-workspace" class="sr-card" hidden>
+    <div class="flex flex-wrap gap-2 items-start justify-between"><h2 class="text-lg font-extrabold">Alumni Records · Graduation history</h2><button id="sr-alumni-refresh" type="button" class="sr-btn secondary">Refresh</button></div>
+    <p class="sr-muted mt-2">Recorded graduation decisions from official SIS history. A learner may graduate from one program and enroll in another; this is not a unique alumni count or an account-access grant.</p>
+    <label class="text-sm font-bold block mt-3">Record source<select id="sr-alumni-source" class="sr-input mt-1"><option value="canonical">Canonical graduation decisions</option><option value="historical">Verified historical documentary evidence</option></select></label>
+    <div id="sr-alumni-batch-fields" class="grid sm:grid-cols-2 gap-2 mt-3" hidden><label class="text-sm font-bold">School year<input id="sr-alumni-batch-year" class="sr-input mt-1" placeholder="2018-2019" maxlength="9"></label><label class="text-sm font-bold">Education level<select id="sr-alumni-batch-level" class="sr-input mt-1"><option value="">All levels</option><option value="elementary">Elementary</option><option value="junior_high">Junior High School</option><option value="senior_high">Senior High School</option><option value="legacy_secondary">Historical secondary (pre-K–12)</option></select></label></div>
+    <label class="text-sm font-bold block mt-3">Filter loaded records<input id="sr-alumni-search" class="sr-input mt-1" type="search" placeholder="Name, student number, batch or program"></label>
+    <div id="sr-alumni-list" class="sr-list mt-3"></div><div class="sr-history-controls"><button id="sr-alumni-more" type="button" class="sr-btn secondary" hidden>Load more</button><span id="sr-alumni-status" class="sr-muted" aria-live="polite"></span></div>
+  </section>
+  <section id="sr-clearance-queue" class="sr-card" hidden>
+    <div class="flex flex-wrap gap-2 justify-between"><h2 class="text-lg font-extrabold">Student clearance requests</h2><button id="sr-clearance-queue-refresh" type="button" class="sr-btn secondary">Refresh</button></div>
+    <p class="sr-muted">Pending student requests. Open the official registration to review its current evidence.</p>
+    <div id="sr-clearance-queue-list" class="sr-list mt-3"></div><button id="sr-clearance-queue-more" type="button" class="sr-btn secondary" hidden>Load more</button><p id="sr-clearance-queue-status" class="sr-muted" role="status"></p>
+  </section>
   <section id="sr-requests-workspace" class="sr-card" hidden>
     <div class="flex flex-wrap gap-2 items-start justify-between"><h2 class="text-lg font-extrabold">Document request queue</h2><div class="flex flex-wrap gap-2"><button id="sr-certificate-settings" type="button" class="sr-btn secondary" hidden>Certificate settings</button><button id="sr-certificate-verify" type="button" class="sr-btn secondary">Verify reference</button><button id="sr-queue-refresh" type="button" class="sr-btn secondary">Refresh</button></div></div>
     <div class="grid sm:grid-cols-2 gap-2 mt-3"><label class="text-sm font-bold">Status<select id="sr-queue-filter" class="sr-input mt-1"><option value="open">Open requests</option><option value="requested">Requested</option><option value="in_review">In review</option><option value="ready">Ready</option><option value="released">Released</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></label><label class="text-sm font-bold">Find request<input id="sr-queue-search" class="sr-input mt-1" type="search" placeholder="Student, number or document"></label></div>
@@ -74,6 +87,7 @@
           </div>
           <div class="flex gap-2 flex-wrap">
             <a id="sr-open-people" hidden class="sr-btn secondary" href="people-access.html" style="display:inline-flex;align-items:center;text-decoration:none">Identity &amp; access</a>
+            <button id="sr-historical-alumni-open" type="button" class="sr-btn secondary" hidden>Historical graduation evidence</button>
             <a id="sr-open-enrollment" class="sr-btn secondary" href="school-enrollment.html" style="display:inline-flex;align-items:center;text-decoration:none">Enrollment</a>
           </div>
         </div>
@@ -273,6 +287,87 @@
       <button class="sr-btn" type="submit">Verify record</button><div id="sr-certificate-verify-result" class="sr-list" role="status"></div>
     </form>
   </dialog>
+  <dialog id="sr-historical-alumni-dialog" class="sr-dialog" aria-labelledby="sr-historical-alumni-title">
+    <div class="sr-card grid gap-3">
+      <div class="flex flex-wrap justify-between items-start gap-2"><div><h2 id="sr-historical-alumni-title" class="text-xl font-extrabold">Historical graduation evidence</h2><p id="sr-historical-alumni-target" class="sr-muted"></p></div><button id="sr-historical-alumni-close" class="sr-btn secondary" type="button">Close</button></div>
+      <p class="sr-muted">Use the school’s authentic records for this existing student identity. This is documentary evidence, not a recreated registration, grade, certificate or account grant. Verification requires an explicit Registrar review.</p>
+      <div id="sr-historical-alumni-list" class="sr-list"></div><button id="sr-historical-alumni-new" type="button" class="sr-btn secondary">New evidence</button>
+      <form id="sr-historical-alumni-form" class="grid gap-3">
+        <p id="sr-historical-alumni-selection" class="sr-muted"></p>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <label class="text-sm font-bold">Education level<select name="level" class="sr-input mt-1" required><option value="">Choose</option><option value="elementary">Elementary</option><option value="junior_high">Junior High School</option><option value="senior_high">Senior High School</option><option value="legacy_secondary">Historical secondary (pre-K–12)</option></select></label>
+          <label class="text-sm font-bold">School year<input name="schoolYear" class="sr-input mt-1" placeholder="2018-2019" maxlength="9" required></label>
+          <label class="text-sm font-bold">Recorded outcome<select name="outcome" class="sr-input mt-1" required><option value="">Choose</option><option value="graduation">Graduation</option><option value="completion">Completion</option></select></label>
+          <label class="text-sm font-bold">Recorded name<input name="recordedName" class="sr-input mt-1" maxlength="180" required></label>
+          <label class="text-sm font-bold">Program (optional)<input name="programName" class="sr-input mt-1" maxlength="120"></label>
+          <label class="text-sm font-bold">Section (optional)<input name="sectionName" class="sr-input mt-1" maxlength="120"></label>
+          <label class="text-sm font-bold">Authentic school source type<input name="sourceType" class="sr-input mt-1" placeholder="Graduation register" maxlength="100" required></label>
+          <label class="text-sm font-bold">Source reference<input name="sourceReference" class="sr-input mt-1" placeholder="Book and page or record number" maxlength="180" required></label>
+        </div>
+        <label class="text-sm font-bold">Institutional reason<textarea name="reason" class="sr-input mt-1" rows="2" minlength="12" maxlength="500" required></textarea></label>
+        <label id="sr-historical-alumni-source-confirm" class="text-sm font-bold flex items-start gap-2" hidden><input name="confirmSourceReviewed" type="checkbox"> I reviewed the authentic school source and confirmed this person’s identity.</label>
+        <div class="flex flex-wrap gap-2"><button id="sr-historical-alumni-save" class="sr-btn" type="submit">Save recorded evidence</button><button id="sr-historical-alumni-verify" class="sr-btn secondary" type="button" hidden>Verify source</button><button id="sr-historical-alumni-archive" class="sr-btn secondary" type="button" hidden>Archive evidence</button><button id="sr-historical-alumni-reopen" class="sr-btn secondary" type="button" hidden>Return to recorded</button></div>
+      </form>
+      <p id="sr-historical-alumni-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </div>
+  </dialog>
+  <dialog id="sr-clearance-dialog" class="sr-dialog" aria-labelledby="sr-clearance-title">
+    <form id="sr-clearance-form" class="sr-card grid gap-3">
+      <div class="flex flex-wrap gap-2 justify-between items-start"><div><h2 id="sr-clearance-title" class="text-xl font-extrabold">Registration clearance review</h2><p id="sr-clearance-target" class="sr-muted"></p></div><button id="sr-clearance-close" type="button" class="sr-btn secondary">Close</button></div>
+      <p class="sr-muted">Record office confirmations for this official registration. This does not certify clearance, change a balance or item loan, or block or approve graduation, transfer or enrollment. The school may require other offices.</p>
+      <div id="sr-clearance-list" class="sr-list"></div>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="text-sm font-bold">Office<select name="office" class="sr-input mt-1"><option value="registrar">Registrar</option><option value="finance">Finance</option><option value="library">Library</option><option value="property">Property / equipment</option></select></label>
+        <label class="text-sm font-bold">Evidence status<select name="state" class="sr-input mt-1"><option value="pending">Not reviewed / pending</option><option value="documented_clear">Documented clear</option><option value="documented_hold">Documented hold</option></select></label>
+      </div>
+      <label class="text-sm font-bold">Office reference only<input name="reference" class="sr-input mt-1" maxlength="120" autocomplete="off" placeholder="OFFICE-REFERENCE"><span class="sr-muted">No balances, health information, names, credentials or other private details.</span></label>
+      <label class="text-sm font-bold flex items-start gap-2"><input name="confirmOfficeEvidence" type="checkbox"> I reviewed the office's documented confirmation for this registration.</label>
+      <button id="sr-clearance-save" type="submit" class="sr-btn" disabled>Record office evidence</button>
+      <details id="sr-clearance-policy" hidden class="sr-card grid gap-2"><summary class="font-bold">School-wide clearance requirements</summary>
+        <p class="sr-muted">Only the School Administrator can change these requirements. Select none to disable final review. Changes apply across the school.</p>
+        <div class="grid sm:grid-cols-2 gap-2 mt-2">
+          <label><input type="checkbox" name="requiredOffice" value="registrar"> Registrar</label>
+          <label><input type="checkbox" name="requiredOffice" value="finance"> Finance</label>
+          <label><input type="checkbox" name="requiredOffice" value="library"> Library</label>
+          <label><input type="checkbox" name="requiredOffice" value="property"> Property / equipment</label>
+        </div>
+        <button id="sr-clearance-policy-save" type="button" class="sr-btn secondary mt-2" disabled>Save school requirements</button>
+      </details>
+      <div class="sr-card grid gap-2"><h3 class="font-bold">Final documentary review</h3><p id="sr-clearance-request-status" class="sr-muted"></p><p id="sr-clearance-review-summary" class="sr-muted" role="status"></p><button id="sr-clearance-review-save" type="button" class="sr-btn secondary" disabled>Confirm reviewed requirements</button></div>
+      <p id="sr-clearance-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
+  <dialog id="sr-departure-dialog" class="sr-dialog" aria-labelledby="sr-departure-title">
+    <form id="sr-departure-form" class="sr-card grid gap-3">
+      <div class="flex flex-wrap justify-between items-start gap-2"><div><h2 id="sr-departure-title" class="text-xl font-extrabold">Review graduate access</h2><p id="sr-departure-target" class="sr-muted"></p></div><button id="sr-departure-close" class="sr-btn secondary" type="button">Close</button></div>
+      <p class="sr-muted">Graduation alone does not end enrollment or account access. Retire student access only after confirming actual departure. The original login and historical records remain. Alumni self-service is not available yet, so this action also removes access to this school's historical student portal until limited alumni access is released.</p>
+      <div id="sr-departure-review" class="sr-list" role="status"></div>
+      <div id="sr-departure-fields" class="grid gap-3" hidden>
+        <label class="text-sm font-bold flex items-start gap-2"><input name="confirmSchoolDeparture" type="checkbox" required> I confirm the learner has left this school and is not continuing enrollment.</label>
+        <label class="text-sm font-bold">Institutional reason<textarea name="reason" class="sr-input mt-1" rows="3" minlength="12" maxlength="500" required></textarea></label>
+      </div>
+      <button id="sr-departure-submit" type="submit" class="sr-btn" disabled>Retire student school access</button>
+      <p id="sr-departure-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
+  <dialog id="sr-transfer-dialog" class="sr-dialog" aria-labelledby="sr-transfer-title">
+    <form id="sr-transfer-form" class="sr-card grid gap-3">
+      <div class="flex justify-between items-start gap-3"><div><h2 id="sr-transfer-title" class="text-xl font-extrabold">Institutional transfer handoff</h2><p id="sr-transfer-target" class="sr-muted"></p></div><button id="sr-transfer-close" class="sr-btn secondary" type="button">Close</button></div>
+      <p id="sr-transfer-state" class="sr-muted" role="status"></p>
+      <div id="sr-transfer-destination-fields" class="grid gap-3">
+        <p class="sr-muted">For active canonical schools only. Verify the receiving school's exact registry ID and documented student or guardian authorization. The reference expires in seven days and does not release records or grant account access.</p>
+        <label class="text-sm font-bold">Receiving school ID<input name="destinationSchoolId" class="sr-input mt-1" maxlength="64" autocomplete="off" pattern="[a-z][a-z0-9-]{1,63}"></label>
+        <label class="text-sm font-bold">Documented authorization reference<input name="consentReference" class="sr-input mt-1" maxlength="160" autocomplete="off"></label>
+      </div>
+      <div id="sr-transfer-incoming-fields" hidden>
+        <label class="text-sm font-bold">Institutional handoff reference<textarea name="code" class="sr-input mt-1" maxlength="105" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+      </div>
+      <label class="text-sm font-bold">Institutional reason<textarea name="reason" class="sr-input mt-1" rows="2" minlength="12" maxlength="300" required></textarea></label>
+      <div class="flex flex-wrap gap-2"><button id="sr-transfer-submit" class="sr-btn" type="submit">Confirm</button><button id="sr-transfer-revoke" class="sr-btn secondary" type="button" hidden>Revoke reference</button></div>
+      <div id="sr-transfer-result" hidden><label class="text-sm font-bold">Single-use reference (shown once)<textarea id="sr-transfer-code-result" class="sr-input mt-1" readonly rows="3" spellcheck="false"></textarea></label></div>
+      <p id="sr-transfer-status" class="sr-muted" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
   <dialog id="sr-request-dialog" class="sr-dialog" aria-labelledby="sr-request-title">
     <form id="sr-request-form" class="sr-card">
       <div class="flex justify-between items-start gap-3"><div><h2 id="sr-request-title" class="text-xl font-extrabold">New document request</h2><p id="sr-request-placement" class="sr-muted" hidden></p><p class="sr-muted mt-1">Institutional certificates or external record requests.</p></div><button id="sr-request-close" type="button" class="sr-btn secondary">Close</button></div>
@@ -299,7 +394,7 @@
 <script src="js/core/adminerva-loader.js"></script>
 <script defer src="js/core/adminerva-nav.js"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js"></script>
-<script type="module" src="js/school-admin/student-records.mjs?v=20261207-legal-name-review1"></script>
+<script type="module" src="js/school-admin/student-records.mjs?v=20261212-clearance5"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=f8de681b727a"></script>
 </body>
 </html>

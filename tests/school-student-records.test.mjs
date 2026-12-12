@@ -8,7 +8,7 @@ const {
   normalizeGuardianEmail,guardianContactIdForEmail,guardianRelationshipId
 }=require("../functions/school-guardian-identity.js");
 const {
-  REQUEST_TRANSITIONS,requestTypeLabel
+  REQUEST_TRANSITIONS,requestTypeLabel,transferRequestReview
 }=require("../functions/school-student-records.js");
 
 const service=readFileSync(new URL("../functions/school-student-records.js",import.meta.url),"utf8");
@@ -264,4 +264,379 @@ test("profile updates preserve omitted legal-name reviews and require a current 
   assert.match(service,/priorReview:prior.legalNameReview\|\|null,review:payload.legalNameReview/);
   assert.match(recordsUi,/if\(legalNameDirty\)profile.legalNameReview=/);
   assert.match(recordsUi,/result.schoolId!==schoolId\|\|result.personId!==personId/);
+});
+
+test("transfer certificate lookup is exact, preserves existing lifecycle, and fails closed for ambiguous history",()=>{
+ const scope={schoolId:"school",personId:"p",registrationId:"reg"};
+ const row={id:"one",schoolId:"school",personId:"p",type:"transfer_certificate",requestedRegistrationId:"reg",generationMode:"institutional",revision:2,status:"requested"};
+ assert.equal(transferRequestReview([],scope).state,"available");
+ assert.equal(transferRequestReview([{...row,requestedRegistrationId:"other"}],scope).state,"available");
+ for(const status of ["requested","in_review","ready","released","cancelled"]){
+   const result=transferRequestReview([{...row,status}],scope);
+   assert.equal(result.state,"existing");assert.equal(result.request.requestId,"one");assert.equal(result.request.status,status);
+ }
+ assert.equal(transferRequestReview([{...row,requestedRegistrationId:undefined,issuedCertificate:{registrationId:"reg"}}],scope).state,"existing");
+ assert.equal(transferRequestReview([{...row,requestedRegistrationId:undefined}],scope).state,"review");
+ assert.equal(transferRequestReview([row,{...row,id:"two"}],scope).state,"review");
+ assert.equal(transferRequestReview([{...row,schoolId:"other"}],scope).state,"conflict");
+ assert.equal(transferRequestReview([{...row,personId:"other"}],scope).state,"conflict");
+ assert.equal(transferRequestReview([{...row,certificateDraft:{registrationId:"other"}}],scope).state,"conflict");
+ assert.equal(transferRequestReview([{...row,status:"unknown"}],scope).state,"conflict");
+});
+
+test("transfer handoff matches exact recorded student identity without granting login access",()=>{
+ const {transferIdentityMatches,tokenMatches,recordId}=require("../functions/school-transfer-handoff.js");
+ const {createHash}=require("node:crypto");
+ const p={displayName:"Example Student",birthDate:"2010-04-01",accountResponsibility:"student",activationEmailHash:"a".repeat(64)};
+ assert.equal(transferIdentityMatches(p,{...p,displayName:" example  student "}),true);
+ for(const q of [{...p,displayName:"Different"},{...p,birthDate:"2010-04-02"},{...p,activationEmailHash:"b".repeat(64)},{...p,accountResponsibility:"guardian"},{...p,activationEmailHash:null}])assert.equal(transferIdentityMatches(p,q),false);
+ const secret="a".repeat(64),row={state:"issued",expiresAtMs:200,secretHash:createHash("sha256").update(secret).digest("hex")};
+ assert.equal(tokenMatches(row,secret,100),true);
+ assert.equal(tokenMatches(row,secret,200),false);
+ assert.equal(tokenMatches(row,"b".repeat(64),100),false);
+ assert.equal(tokenMatches({...row,state:"linked"},secret,100),false);
+ assert.equal(tokenMatches({...row,state:"revoked"},secret,100),false);
+ assert.notEqual(recordId("source","reg"),recordId("other","reg"));
+});
+
+
+async function transferTransactionChecks({registrarTransferHandoff,assert}){
+ const source="source-school",target="target-school",other="other-school",sourceRoot="schools/"+source+"/",targetRoot="schools/"+target+"/",otherRoot="schools/"+other+"/";
+ const school={state:"active",compatibilityMode:"v4_only",provisioningMode:"standard"};
+ const identity={kind:"student",status:"active",displayName:"Example Student",birthDate:"2010-04-01",accountResponsibility:"student",activationEmailHash:"a".repeat(64),revision:1};
+ const makeMember=schoolId=>({schoolId,status:"active",roles:["registrar"]});
+ function fixture(){
+   const rows=new Map(Object.entries({
+     ["platform_schools/"+source]:school,["platform_schools/"+target]:school,["platform_schools/"+other]:school,
+     [sourceRoot+"memberships/admin"]:makeMember(source),[targetRoot+"memberships/admin"]:makeMember(target),[otherRoot+"memberships/admin"]:makeMember(other),
+     [sourceRoot+"people/p1"]:{...identity,schoolId:source},[targetRoot+"people/p2"]:{...identity,schoolId:target},[otherRoot+"people/p2"]:{...identity,schoolId:other},
+     [sourceRoot+"student_registrations/r1"]:{schoolId:source,personId:"p1",status:"ended",endReasonType:"transfer_out",revision:2},
+     [targetRoot+"student_registrations/r2"]:{schoolId:target,personId:"p2",status:"active",applicationId:"a2",revision:1},
+     [otherRoot+"student_registrations/r2"]:{schoolId:other,personId:"p2",status:"active",applicationId:"a2",revision:1},
+     [targetRoot+"enrollment_applications/a2"]:{schoolId:target,personId:"p2",registrationId:"r2",status:"enrolled",applicationType:"transferee"},
+     [otherRoot+"enrollment_applications/a2"]:{schoolId:other,personId:"p2",registrationId:"r2",status:"enrolled",applicationType:"transferee"}
+   }));
+   let serial=0,writes=0,now=1000,sequence=0;
+   const ref=path=>({path,id:path.split("/").at(-1)});
+   const snap=r=>({id:r.id,ref:r,exists:rows.has(r.path),data:()=>rows.get(r.path)});
+   const db={doc:ref,collection:path=>({doc:()=>ref(path+"/audit"+(++serial))}),runTransaction:async fn=>{
+     const staged=[];let writeStarted=false;
+     const tx={get:async r=>{if(writeStarted)throw Error("read after write");return snap(r);},
+       set(r,v){writeStarted=true;staged.push([r.path,v]);},
+       create(r,v){writeStarted=true;if(rows.has(r.path))throw Error("duplicate");staged.push([r.path,v]);},
+       update(r,v){writeStarted=true;if(!rows.has(r.path))throw Error("missing");staged.push([r.path,{...rows.get(r.path),...v}]);}};
+     const result=await fn(tx);for(const [k,v] of staged){rows.set(k,v);writes++;}return result;
+   }};
+   const call=(schoolId,input,extra={})=>registrarTransferHandoff({db,ctx:{schoolId,uid:"admin",roles:["registrar"],...extra},input,clock:()=>now,random:()=>String(++sequence).padStart(64,"0")});
+   const issue=(extra={})=>call(source,{action:"issue_transfer_handoff",personId:"p1",registrationId:"r1",expectedRevision:0,destinationSchoolId:target,consentReference:"authorization 123",reason:"Reviewed institutional transfer",...extra});
+   const link=(code,schoolId=target,extra={})=>call(schoolId,{action:"link_transfer_handoff",personId:"p2",registrationId:"r2",expectedRegistrationRevision:1,reason:"Reviewed receiving transfer",code,...extra});
+   return {rows,call,issue,link,setNow:v=>now=v,writes:()=>writes};
+ }
+ const fx=fixture(),issued=await fx.issue();
+ assert.equal(issued.state,"issued");assert.equal(issued.code.length,105);
+ const stored=[...fx.rows].find(([k])=>k.startsWith("system_private/"))[1];
+ assert.equal(JSON.stringify(stored).includes(issued.code.split(".")[1]),false);
+ const read=await fx.call(source,{action:"get_transfer_handoff",personId:"p1",registrationId:"r1"});
+ assert.equal(read.code,undefined);assert.equal(read.state,"issued");
+ const before=fx.writes();
+ await assert.rejects(fx.link(issued.code,other),e=>e.code==="permission-denied");assert.equal(fx.writes(),before);
+ const linked=await fx.link(issued.code);
+ assert.equal(linked.state,"linked");assert.equal(fx.rows.get(targetRoot+"student_registrations/r2").revision,2);
+ assert.equal(fx.rows.get(sourceRoot+"student_registrations/r1").status,"ended");
+ assert.equal(fx.rows.get(targetRoot+"people/p2").authUid,undefined);
+ assert.equal([...fx.rows].filter(([k])=>k.startsWith("system_private/"))[0][1].secretHash,null);
+ const linkedWrites=fx.writes();await assert.rejects(fx.link(issued.code,target,{expectedRegistrationRevision:2}));assert.equal(fx.writes(),linkedWrites);
+ const rotated=fixture(),first=await rotated.issue(),second=await rotated.issue({expectedRevision:1});
+ await assert.rejects(rotated.link(first.code),e=>e.code==="permission-denied");
+ await rotated.call(source,{action:"revoke_transfer_handoff",personId:"p1",registrationId:"r1",expectedRevision:2,reason:"Withdraw institutional request"});
+ await assert.rejects(rotated.link(second.code),e=>e.code==="permission-denied");
+ for(const [label,change,code] of [
+   ["expired",x=>x.setNow(8*24*60*60*1000),"permission-denied"],
+   ["source restored",x=>x.rows.set(sourceRoot+"student_registrations/r1",{schoolId:source,personId:"p1",status:"active",revision:3}),"failed-precondition"],
+   ["source changed",x=>x.rows.set(sourceRoot+"people/p1",{...identity,schoolId:source,revision:2}),"failed-precondition"],
+   ["wrong identity",x=>x.rows.set(targetRoot+"people/p2",{...identity,schoolId:target,birthDate:"2010-04-02"}),"failed-precondition"],
+   ["not transferee",x=>x.rows.set(targetRoot+"enrollment_applications/a2",{schoolId:target,personId:"p2",registrationId:"r2",status:"enrolled",applicationType:"new"}),"failed-precondition"],
+   ["suspended registrar",x=>x.rows.set(targetRoot+"memberships/admin",{schoolId:target,status:"suspended",roles:["registrar"]}),"permission-denied"],
+   ["archived target",x=>x.rows.set(targetRoot+"people/p2",{...identity,schoolId:target,status:"archived"}),"failed-precondition"],
+   ["test target",x=>x.rows.set(targetRoot+"people/p2",{...identity,schoolId:target,testAccount:true}),"failed-precondition"]
+ ]){
+   const x=fixture(),receipt=await x.issue();change(x);const count=x.writes();
+   await assert.rejects(x.link(receipt.code),e=>e.code===code,label);assert.equal(x.writes(),count,label);
+ }
+ const noOverride=fixture();await assert.rejects(noOverride.call(source,{action:"get_transfer_handoff",personId:"p1",registrationId:"r1"},{platformOverride:true}),e=>e.code==="permission-denied");
+}
+
+test("inter-school handoff transaction preserves school boundaries, single use, and source history",async()=>{
+ const {registrarTransferHandoff}=require("../functions/school-transfer-handoff.js");
+ await transferTransactionChecks({registrarTransferHandoff,assert});
+});
+
+test("alumni graduation view derives only reviewed official decisions and distinguishes continuing enrollment",()=>{
+ const {alumniGraduationReview}=require("../functions/school-student-records.js");
+ const schoolId="school",registrationId="r",row={schoolId,personId:"p",status:"ended",endReasonType:"progression",progressionType:"graduation",graduated:true,yearId:"y",programId:"pr",termId:"t",sectionId:"s"};
+ const person={schoolId,kind:"student",status:"archived",authUid:"u"};
+ const event={schoolId,personId:"p",registrationId,action:"student_registration_progressed",progressionType:"graduation",fromYearId:"y",fromProgramId:"pr",fromTermId:"t",fromSectionId:"s"};
+ const input={schoolId,registrationId,row,person,registrations:[row],audits:[event]};
+ assert.equal(alumniGraduationReview(input).currentEnrollment,"no_active_registration");
+ assert.equal(alumniGraduationReview({...input,registrations:[row,{...row,status:"active"}]}).currentEnrollment,"active_registration");
+ for(const change of [{row:{...row,status:"active"}},{row:{...row,progressionType:"promotion"}},{row:{...row,progressedToRegistrationId:"next"}},{person:{...person,schoolId:"other"}},{audits:[]},{audits:[event,event]},{audits:[{...event,fromSectionId:"wrong"}]},{registrations:[{...row,schoolId:"other"}]}])assert.equal(alumniGraduationReview({...input,...change}).state,"review");
+ assert.equal(alumniGraduationReview({...input,person:{...person,testAccount:true}}).state,"excluded");
+ assert.equal(alumniGraduationReview({...input,testDesignation:{kind:"student",status:"retired"}}).state,"excluded");
+});
+
+test("reviewed transfer activation requires original school identity and ordinary student roles",()=>{
+ const {transferAccountIdentityEligible}=require("../functions/school-transfer-account.js");
+ const common={displayName:"Example Student",birthDate:"2010-04-01",kind:"student",status:"active",accountResponsibility:"student",activationEmailHash:"a".repeat(64)};
+ const input={schoolId:"target",personId:"p2",person:{...common,schoolId:"target"},registration:{schoolId:"target",personId:"p2",status:"active",accountResponsibility:"student",studentEmailRequired:true},sourcePerson:{...common,schoolId:"source",authUid:"u"},sourceMembership:{schoolId:"source",personId:"p1",status:"suspended",roles:["student"]},sourceSchoolId:"source",sourcePersonId:"p1",emailHash:"a".repeat(64),uid:"u"};
+ assert.equal(transferAccountIdentityEligible(input),true);
+ for(const change of [{uid:"other"},{emailHash:"b".repeat(64)},{person:{...input.person,testAccount:true}},{person:{...input.person,authUid:"other"}},{registration:{...input.registration,status:"ended"}},{registration:{...input.registration,studentEmailRequired:false}},{sourceMembership:{...input.sourceMembership,roles:["student","teacher"]}},{sourceMembership:{...input.sourceMembership,personId:"other"}},{sourcePerson:{...input.sourcePerson,authUid:"other"}}])assert.equal(transferAccountIdentityEligible({...input,...change}),false);
+});
+
+test("graduation departure blocks active study, unrelated roles, ambiguous identity and test accounts",()=>{
+ const {departureBlockers,eligibleAlumniReturn}=require("../functions/school-alumni-departure.js");
+ const schoolId="school",personId="p",person={schoolId,kind:"student",status:"active",authUid:"u",accountResponsibility:"student"},member={schoolId,personId,status:"active",roles:["student"],revision:1};
+ const ended={schoolId,personId,status:"ended"},input={schoolId,personId,person,member,index:{schoolId,status:"active",roles:["student"],revision:1},graduation:{state:"recorded"},registrations:[ended],enrollments:[ended],applications:[],uidMatches:[personId]};
+ assert.deepEqual(departureBlockers(input),[]);
+ for(const change of [{graduation:{state:"review"}},{registrations:[{...ended,status:"active"}]},{enrollments:[{...ended,status:"active"}]},{applications:[{...ended,status:"accepted"}]},{member:{...member,roles:["student","teacher"]}},{index:{...input.index,revision:2}},{uidMatches:[personId,"other"]},{designation:{kind:"student",status:"retired"}},{platform:{status:"active"}},{registrations:[{...ended,schoolId:"other"}]}])assert.ok(departureBlockers({...input,...change}).length);
+ const returning={schoolId,personId,person,member:{...member,status:"suspended"},registrations:[{schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true}]};
+ assert.equal(eligibleAlumniReturn(returning),true);
+ for(const change of [{registrations:[]},{registrations:[ended]},{person:{...person,accountResponsibility:"guardian"}},{member:{...returning.member,roles:["student","teacher"]}},{registrations:[{...returning.registrations[0],schoolId:"other"}]}])assert.equal(eligibleAlumniReturn({...returning,...change}),false);
+});
+
+
+async function alumniDepartureTransactionChecks({alumniDepartureAction,alumniGraduationReview,assert}){
+ const schoolId="pilot-school",personId="p",registrationId="r",root="schools/"+schoolId+"/",memberPath=root+"memberships/u",indexPath="platform_users/u/memberships/"+schoolId;
+ const grad={schoolId,personId,status:"ended",endReasonType:"progression",progressionType:"graduation",graduated:true,yearId:"y",programId:"pr",termId:"t",sectionId:"s",revision:2};
+ const event={schoolId,personId,registrationId,action:"student_registration_progressed",progressionType:"graduation",fromYearId:"y",fromProgramId:"pr",fromTermId:"t",fromSectionId:"s"};
+ function fixture(){
+  const rows=new Map(Object.entries({
+   ["platform_schools/"+schoolId]:{state:"active",compatibilityMode:"v4_only",provisioningMode:"standard"},
+   [root+"memberships/admin"]:{schoolId,status:"active",roles:["school_admin"]},
+   [root+"people/p"]:{schoolId,kind:"student",status:"active",authUid:"u",revision:2},
+   [memberPath]:{schoolId,personId,status:"active",roles:["student"],revision:3},
+   [indexPath]:{schoolId,status:"active",roles:["student"],revision:3},
+   [root+"student_registrations/r"]:grad,[root+"enrollments/e"]:{schoolId,personId,status:"ended",revision:2},
+   [root+"directory_audit/graduation"]:event,
+   "schools/other-school/memberships/u":{schoolId:"other-school",personId:"other",status:"active",roles:["student"],revision:1}
+  }));let serial=0,writes=0;
+  const ref=path=>({path,id:path.split("/").at(-1)}),snap=r=>({id:r.id,ref:r,exists:rows.has(r.path),data:()=>rows.get(r.path)});
+  function query(path,filters=[],limit=Infinity){return {where:(field,op,value)=>query(path,[...filters,[field,value]],limit),limit:n=>query(path,filters,n),doc:()=>ref(path+"/audit"+(++serial)),read:()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&k.split("/").length===path.split("/").length+1&&filters.every(([key,v])=>rows.get(k)[key]===v)).slice(0,limit).map(k=>snap(ref(k)));return {docs,size:docs.length};}};}
+  const db={doc:ref,collection:query,runTransaction:async fn=>{
+   const staged=[];let wrote=false;
+   const tx={get:async r=>{if(wrote)throw Error("read after write");return r.read?r.read():snap(r);},update(r,v){wrote=true;if(!rows.has(r.path))throw Error("missing");staged.push([r.path,{...rows.get(r.path),...v}]);},set(r,v){wrote=true;staged.push([r.path,v]);},create(r,v){wrote=true;if(rows.has(r.path))throw Error("duplicate");staged.push([r.path,v]);}};
+   const result=await fn(tx);for(const [k,v] of staged){rows.set(k,v);writes++;}return result;
+  }};
+  const call=(input,ctx={})=>alumniDepartureAction({db,ctx:{schoolId,uid:"admin",roles:["school_admin"],...ctx},input:{personId,registrationId,...input},reviewGraduation:alumniGraduationReview});
+  const preview=()=>call({action:"preview_alumni_departure"}),apply=token=>call({action:"confirm_alumni_departure",confirmSchoolDeparture:true,reason:"Confirmed permanent departure",expectedReviewToken:token});
+  return {rows,preview,apply,call,writes:()=>writes};
+ }
+ const x=fixture(),review=await x.preview();assert.equal(review.canApply,true);assert.equal(x.writes(),0);
+ assert.equal(review.uid,undefined);
+ const result=await x.apply(review.reviewToken);assert.equal(result.status,"suspended");assert.equal(x.writes(),3);
+ assert.equal(x.rows.get(memberPath).studentAccessEndReason,"graduation_departure");
+ assert.equal(x.rows.get(indexPath).status,"suspended");
+ assert.equal(x.rows.get("schools/other-school/memberships/u").status,"active");
+ assert.equal(x.rows.get(root+"people/p").authUid,"u");assert.equal(x.rows.get(root+"student_registrations/r").status,"ended");
+ await assert.rejects(x.apply(review.reviewToken),e=>e.code==="failed-precondition");assert.equal(x.writes(),3);
+ for(const [path,record] of [
+  [root+"student_registrations/next",{schoolId,personId,status:"active",revision:1}],
+  [root+"enrollments/club",{schoolId,personId,status:"active",revision:1}],
+  [root+"enrollment_applications/return",{schoolId,personId,status:"accepted",revision:1}],
+  [memberPath,{schoolId,personId,status:"active",roles:["student","teacher"],revision:3}],
+  ["platform_test_accounts/u",{kind:"student",status:"retired"}]
+ ]){const a=fixture(),p=await a.preview();a.rows.set(path,record);await assert.rejects(a.apply(p.reviewToken),e=>e.code==="failed-precondition");assert.equal(a.writes(),0);}
+ const stale=fixture(),p=await stale.preview();stale.rows.set(root+"enrollments/e",{schoolId,personId,status:"ended",revision:3});await assert.rejects(stale.apply(p.reviewToken),e=>e.code==="failed-precondition");assert.equal(stale.writes(),0);
+ const unauthorized=fixture();await assert.rejects(unauthorized.call({action:"preview_alumni_departure"},{roles:["registrar"]}),e=>e.code==="permission-denied");await assert.rejects(unauthorized.call({action:"preview_alumni_departure"},{platformOverride:true}),e=>e.code==="permission-denied");
+}
+
+test("alumni departure only retires reviewed school membership and preserves identity and history",async()=>{
+ const {alumniDepartureAction}=require("../functions/school-alumni-departure.js");
+ const {alumniGraduationReview}=require("../functions/school-student-records.js");
+ await alumniDepartureTransactionChecks({alumniDepartureAction,alumniGraduationReview,assert});
+});
+
+test("historical alumni evidence is documented, level-bound, reviewed and distinct from canonical graduation",()=>{
+ const {historicalDetails,historicalKey,conflictsWithCanonical,reviewState,personAllowed}=require("../functions/school-historical-alumni.js");
+ const d={level:"senior_high",schoolYear:"2018-2019",outcome:"graduation",programName:"ICT",sourceType:"Graduation register",sourceReference:"Book 3 p. 15",recordedName:"Example Student"};
+ assert.equal(historicalDetails(d,2026).schoolYear,"2018-2019");
+ for(const change of [{schoolYear:"2018-2020"},{schoolYear:"2027-2028"},{level:"unknown"},{sourceReference:""},{outcome:"unknown"},{recordedName:""}])assert.throws(()=>historicalDetails({...d,...change},2026));
+ assert.notEqual(historicalKey("a","senior_high"),historicalKey("b","senior_high"));
+ assert.notEqual(historicalKey("a","senior_high"),historicalKey("a","junior_high"));
+ assert.equal(conflictsWithCanonical([{graduated:true,gradeLevel:"12"}],"senior_high"),true);
+ assert.equal(conflictsWithCanonical([{graduated:true,gradeLevel:"10"}],"senior_high"),false);
+ assert.equal(conflictsWithCanonical([{graduated:true,gradeLevel:null}],"senior_high"),true);
+ assert.equal(conflictsWithCanonical([{status:"active",gradeLevel:"12"}],"senior_high"),false);
+ assert.equal(reviewState("recorded","verified",true),"verified");assert.throws(()=>reviewState("recorded","verified",false));assert.throws(()=>reviewState("archived","verified",true));
+ const p={schoolId:"s",kind:"student",status:"archived"};assert.equal(personAllowed(p,"s",null),true);assert.equal(personAllowed(p,"other",null),false);assert.equal(personAllowed({...p,testAccount:true},"s",null),false);assert.equal(personAllowed(p,"s",{kind:"student"}),false);
+});
+
+
+async function historicalAlumniTransactionChecks({historicalAlumniAction,historicalKey,assert}){
+ const schoolId="school",personId="p",root="schools/"+schoolId+"/",collection=root+"student_historical_alumni",key=historicalKey(personId,"senior_high"),path=collection+"/"+key;
+ const details={level:"senior_high",schoolYear:"2018-2019",outcome:"graduation",programName:"ICT",sectionName:"A",sourceType:"Graduation register",sourceReference:"Book 3 p. 15",recordedName:"Example Student"};
+ function fixture(){
+   const rows=new Map(Object.entries({[root+"people/p"]:{schoolId,kind:"student",status:"archived",displayName:"Example Student",authUid:"u"},[root+"student_registrations/old"]:{schoolId,personId,status:"ended",gradeLevel:"10",graduated:true},"schools/other/people/p":{schoolId:"other",kind:"student",status:"active"}}));
+   let writes=0,serial=0,allowed=true;
+   function ref(path){return {path,id:path.split("/").at(-1),get:async()=>snap(ref(path)),collection:name=>query(path+"/"+name)};}
+   const snap=r=>({id:r.id,ref:r,exists:rows.has(r.path),data:()=>rows.get(r.path)});
+   function query(path,filters=[],limit=Infinity,cursor=null){
+     const get=async()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&k.split("/").length===path.split("/").length+1&&filters.every(([field,value])=>rows.get(k)[field]===value)).sort().filter(k=>!cursor||k.split("/").at(-1)>cursor).slice(0,limit).map(k=>snap(ref(k)));return {docs,size:docs.length};};
+     return {get,where:(field,op,value)=>query(path,[...filters,[field,value]],limit,cursor),orderBy:()=>query(path,filters,limit,cursor),limit:n=>query(path,filters,n,cursor),startAfter:k=>query(path,filters,limit,k),doc:k=>ref(path+"/"+(k||"audit"+(++serial)))};
+   }
+   const db={doc:ref,collection:query,runTransaction:async fn=>{
+     const staged=[];let wrote=false;const tx={get:async r=>{if(wrote)throw Error("read after write");return r.get()},create(r,v){wrote=true;if(rows.has(r.path))throw Error("duplicate");staged.push([r.path,v]);},update(r,v){wrote=true;if(!rows.has(r.path))throw Error("missing");staged.push([r.path,{...rows.get(r.path),...v}]);}};
+     const result=await fn(tx);for(const [k,v] of staged){rows.set(k,v);writes++;}return result;
+   }};
+   const call=(input,extra={})=>historicalAlumniAction({db,ctx:{schoolId,uid:"registrar",roles:["registrar"],...extra},input,requireMembership:async()=>{if(!allowed)throw Error("membership revoked")}});
+   const save=(revision=0,extra={})=>call({action:"save_historical_alumni",personId,expectedRevision:revision,details,reason:"Reviewed school source",...extra});
+   const review=(revision,state,confirmed=true)=>call({action:"review_historical_alumni",personId,recordId:key,expectedRevision:revision,state,confirmSourceReviewed:confirmed,reason:"Reviewed authentic source"});
+   const list=(extra={})=>call({action:"list_historical_alumni",...extra});
+   return {rows,call,save,review,list,writes:()=>writes,revoke:()=>{allowed=false}};
+ }
+ const x=fixture(),saved=await x.save();assert.equal(saved.state,"recorded");assert.equal(x.writes(),3);assert.equal((await x.list()).items.length,0);
+ assert.equal((await x.call({action:"list_historical_alumni_for_person",personId})).items.length,1);
+ await assert.rejects(x.save(),e=>e.code==="failed-precondition");assert.equal(x.writes(),3);
+ await assert.rejects(x.review(1,"verified",false),e=>e.code==="invalid-argument");assert.equal(x.writes(),3);
+ assert.equal((await x.review(1,"verified")).state,"verified");
+ assert.equal((await x.list({schoolYear:"2018-2019",level:"senior_high"})).items.length,1);
+ assert.equal((await x.list({schoolYear:"2019-2020"})).items.length,0);
+ assert.equal((await x.save(2,{details:{...details,sourceReference:"Book 3 p. 16"}})).state,"recorded");
+ assert.equal((await x.list()).items.length,0);assert.equal(x.rows.get(path+"/revisions/2").state,"verified");
+ await x.review(3,"verified");await x.review(4,"archived");assert.equal((await x.list()).items.length,0);
+ await assert.rejects(x.save(5),e=>e.code==="failed-precondition");
+ await x.review(5,"recorded");assert.equal(x.rows.get(path).revision,6);
+ assert.equal(x.rows.get(root+"people/p").authUid,"u");assert.equal(x.rows.get(root+"student_registrations/old").gradeLevel,"10");
+ assert.equal([...x.rows.keys()].filter(k=>k.startsWith(root+"student_registrations/")).length,1);
+ assert.equal([...x.rows.keys()].filter(k=>k.startsWith(root+"memberships/")).length,0);
+ const overlap=fixture();await overlap.save();await overlap.review(1,"verified");overlap.rows.set(root+"student_registrations/new",{schoolId,personId,gradeLevel:"12",status:"ended",graduated:true});
+ assert.equal((await overlap.list()).items.length,0);
+ assert.equal((await overlap.call({action:"list_historical_alumni_for_person",personId})).items[0].canonicalConflict,true);
+ for(const [p,value] of [[root+"people/p",{schoolId:"other",kind:"student",status:"active"}],["platform_test_accounts/u",{kind:"student",status:"retired"}],[root+"student_registrations/new",{schoolId,personId,status:"ended",graduated:true,gradeLevel:"12"}]]){
+   const a=fixture();a.rows.set(p,value);await assert.rejects(a.save(),e=>e.code==="failed-precondition");assert.equal(a.writes(),0);
+ }
+ const unauthorized=fixture();await assert.rejects(unauthorized.call({action:"list_historical_alumni"},{platformOverride:true}),e=>e.code==="permission-denied");unauthorized.revoke();await assert.rejects(unauthorized.save());assert.equal(unauthorized.writes(),0);
+}
+
+test("historical alumni transaction preserves documentary revision history and never writes enrollment or access",async()=>{
+ const {historicalAlumniAction,historicalKey}=require("../functions/school-historical-alumni.js");
+ await historicalAlumniTransactionChecks({historicalAlumniAction,historicalKey,assert});
+});
+
+
+test("Registrar queue and alumni refresh clear stale records, retain errors and finish current loads",()=>{
+  const queue=recordsUi.slice(recordsUi.indexOf("async function loadRequestQueue("),recordsUi.indexOf("function renderAlumniControls("));
+  const alumni=recordsUi.slice(recordsUi.indexOf("async function loadAlumni("),recordsUi.indexOf('get("sr-mode-alumni").addEventListener'));
+  assert.match(queue,/queueBusy=true;queueError="";if\(!more\)\{queueRows=\[\];queueCursor=null;queueSkipped=0;\}renderRequestQueue/);
+  assert.match(queue,/finally\{if\(run===queueRun\)\{queueBusy=false;renderRequestQueue\(\);\}\}/);
+  assert.match(alumni,/if\(run!==alumniRun\)return;/);
+  assert.match(alumni,/if\(result.schoolId!==picker.scope.current\?\.schoolId\)throw new Error/);
+  assert.match(alumni,/finally\{if\(run===alumniRun\)\{alumniBusy=false;renderAlumni\(\);\}\}/);
+  assert.match(recordsUi,/queueBusy\?"Loading requests…":queueError\|\|rows.length/);
+  assert.match(recordsUi,/alumniBusy\?"Loading…":alumniError\|\|alumniRows.length/);
+  assert.match(recordsUi,/control.disabled=saving\|\|queueBusy\|\|Boolean\(queueError\)/);
+  assert.match(recordsUi,/control.disabled=saving\|\|alumniBusy\|\|Boolean\(alumniError\)/);
+  assert.match(recordsUi,/queueError=""\;recordsMode="students"/);
+  assert.match(recordsUi,/alumniError=""\;requestedAlumni=false/);
+});
+
+
+test("registration clearance evidence is independently revisioned and stale after placement change",()=>{
+ const {registrationBasis,clearanceInput,clearanceView}=require("../functions/school-registration-clearance.js");
+ const row={schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"sec",status:"active",revision:1};
+ const basis=registrationBasis(row),input={office:"finance",state:"documented_clear",reference:"FIN-123",expectedBasis:basis,expectedRevision:0,confirmOfficeEvidence:true};
+ assert.equal(clearanceInput(input).reference,"FIN-123");
+ for(const change of [{office:"clinic"},{state:"cleared"},{reference:""},{reference:"student balance 1500"},{confirmOfficeEvidence:false},{expectedRevision:-1},{expectedBasis:"wrong"}])assert.throws(()=>clearanceInput({...input,...change}));
+ assert.equal(clearanceInput({...input,state:"pending",reference:"",confirmOfficeEvidence:false}).state,"pending");
+ assert.throws(()=>clearanceInput({...input,state:"pending"}));
+ const evidence={state:"documented_clear",reference:"FIN-123",revision:1,registrationBasis:basis};
+ assert.equal(clearanceView(evidence,basis,"finance").state,"documented_clear");
+ for(const change of [{status:"ended"},{revision:2},{sectionId:"other"},{personId:"other"},{schoolId:"other"}]){
+  const result=clearanceView(evidence,registrationBasis({...row,...change}),"finance");
+  assert.equal(result.state,"pending");assert.equal(result.stale,true);assert.equal(result.revision,1);
+ }
+ assert.equal(clearanceView(null,basis,"library").revision,0);
+ assert.match(service,/REGISTRATION_CLEARANCE_ACTIONS.has\(input.action\).*registrationClearanceAction/);
+ assert.match(recordsHtml,/id="sr-clearance-dialog"/);
+ assert.match(recordsUi,/expectedBasis:state.data.basis/);
+});
+
+
+test("registration clearance transaction isolates school, preserves history and changes no official records",async()=>{
+ const {registrationClearanceAction}=require("../functions/school-registration-clearance.js");
+ const root="schools/s/",personPath=root+"people/p",regPath=root+"student_registrations/r",adminPath=root+"memberships/admin";
+ const store=new Map([
+  ["platform_schools/s",{state:"active",compatibilityMode:"v4_only"}],
+  [adminPath,{schoolId:"s",status:"active",roles:["registrar"]}],
+  [personPath,{schoolId:"s",kind:"student",status:"active"}],
+  [regPath,{schoolId:"s",personId:"p",yearId:"y",termId:"t",programId:"pr",sectionId:"sec",status:"active",revision:1}]
+ ]);
+ let seq=0;
+ const ref=path=>({path,collection:name=>({doc:id=>ref(path+"/"+name+"/"+id)})});
+ const db={doc:ref,collection:path=>({doc:()=>ref(path+"/audit"+(++seq))}),async runTransaction(fn){
+  const writes=[];
+  const tx={get:async ({path})=>({exists:store.has(path),data:()=>store.get(path)}),
+   create:(ref,data)=>writes.push({ref,data,create:true}),update:(ref,data)=>writes.push({ref,data,create:false})};
+  const result=await fn(tx);
+  for(const w of writes){if(w.create&&store.has(w.ref.path))throw Error("duplicate write");if(!w.create&&!store.has(w.ref.path))throw Error("missing write");}
+  for(const w of writes)store.set(w.ref.path,w.data);
+  return result;
+ }};
+ const ctx={schoolId:"s",uid:"admin",roles:["registrar"],platformOverride:false};
+ const requireMembership=async read=>{const member=await read(ref(adminPath));if(member.data()?.status!=="active")throw Error("membership revoked");};
+ const invoke=(input,context=ctx)=>registrationClearanceAction({db,ctx:context,requireMembership,input:{personId:"p",registrationId:"r",...input}});
+ const get=()=>invoke({action:"get_registration_clearance"});
+ const first=await get();assert.equal(first.items.length,4);assert.equal(store.size,4);
+ const save=(office,revision,basis=first.basis,extra={})=>invoke({action:"record_registration_clearance",office,state:"documented_clear",reference:"OFFICE-123",confirmOfficeEvidence:true,expectedRevision:revision,expectedBasis:basis,...extra});
+ const saved=await save("finance",0);assert.equal(saved.items.find(x=>x.office==="finance").revision,1);
+ assert.equal(saved.items.find(x=>x.office==="library").state,"pending");
+ const afterFirst=store.size;
+ await assert.rejects(save("finance",0),/changed/);assert.equal(store.size,afterFirst);
+ await save("library",0);
+ await assert.rejects(invoke({action:"get_registration_clearance"},{...ctx,platformOverride:true}),/Actual school/);
+ await assert.rejects(invoke({action:"get_registration_clearance",personId:"other"}),/not found/);
+ store.set(regPath,{...store.get(regPath),schoolId:"other"});
+ await assert.rejects(get(),/not found/);
+ store.set(regPath,{...store.get(regPath),schoolId:"s",revision:2});
+ const stale=await get();assert.equal(stale.items.find(x=>x.office==="finance").stale,true);
+ await assert.rejects(save("finance",1),/changed/);
+ await save("finance",1,stale.basis);
+ const revisions=[...store.keys()].filter(path=>path.includes("/registration_clearance_evidence/")&&path.includes("/revisions/"));
+ assert.equal(revisions.length,3);
+ const financeHistory=revisions.map(path=>store.get(path)).filter(row=>row.office==="finance").sort((a,b)=>a.revision-b.revision);
+ assert.equal(financeHistory[0].registrationBasis,first.basis);assert.equal(financeHistory[1].registrationBasis,stale.basis);
+ assert.equal(store.get(regPath).revision,2);assert.equal(store.get(personPath).kind,"student");
+ store.set(adminPath,{...store.get(adminPath),status:"suspended"});
+ const size=store.size;await assert.rejects(get(),/membership revoked/);assert.equal(store.size,size);
+ assert.ok([...store.keys()].filter(key=>![personPath,regPath,adminPath,"platform_schools/s"].includes(key)).every(key=>key.startsWith(root+"registration_clearance_evidence/")||key.startsWith(root+"student_records_audit/")));
+ store.set(adminPath,{...store.get(adminPath),status:"active"});
+ const admin={...ctx,roles:["school_admin"]};
+ const policyInput={action:"save_registration_clearance_policy",requiredOffices:["finance"],expectedPolicyRevision:0,confirmSchoolPolicy:true};
+ await assert.rejects(invoke(policyInput),/School Administrator/);
+ await assert.rejects(invoke(policyInput,admin),/School Administrator/);
+ store.set(adminPath,{...store.get(adminPath),roles:["school_admin","registrar"]});
+ const enabled=await invoke(policyInput,admin);assert.equal(enabled.policy.revision,1);assert.equal(enabled.review.state,"ready");
+ const confirm={action:"confirm_registration_clearance_review",expectedReviewToken:enabled.review.token,expectedReviewRevision:0,confirmReview:true};
+ const confirmed=await invoke(confirm);assert.equal(confirmed.review.state,"confirmed");assert.equal(confirmed.review.revision,1);
+ await assert.rejects(invoke(confirm),/reviewed/);
+ const changed=await invoke({...policyInput,requiredOffices:["finance","library"],expectedPolicyRevision:1},admin);
+ assert.equal(changed.review.state,"outdated");assert.equal(changed.review.ready,false);
+ await assert.rejects(invoke({...confirm,expectedReviewRevision:1,expectedReviewToken:changed.review.token}),/reviewed/);
+ await assert.rejects(invoke(policyInput,admin),/current policy/);
+ assert.equal(store.get(regPath).revision,2);
+ const refreshed=await save("library",1,stale.basis);
+ assert.equal(refreshed.review.ready,true);assert.equal(refreshed.review.state,"outdated");
+ const reconfirmed=await invoke({...confirm,expectedReviewRevision:1,expectedReviewToken:refreshed.review.token});
+ assert.equal(reconfirmed.review.revision,2);
+ assert.equal([...store.keys()].filter(key=>key.startsWith(root+"registration_clearance_reviews/")&&key.includes("/revisions/")).length,2);
+ const hold=await save("finance",2,stale.basis,{state:"documented_hold"});
+ assert.equal(hold.review.state,"outdated");assert.equal(hold.review.ready,false);
+});
+
+
+test("student clearance projection excludes internal references, token and optional offices",()=>{
+ const {studentProjection}=require("../functions/school-registration-clearance.js");
+ const args={schoolId:"s",registrationId:"r",policy:{requiredOffices:["finance"]},review:{state:"pending",token:"secret"},items:[{office:"finance",state:"documented_hold",reference:"private",revision:3},{office:"library",state:"documented_clear"}],request:"none"};
+ assert.deepEqual(studentProjection(args),{schoolId:"s",registrationId:"r",enabled:true,reviewState:"pending",items:[{office:"finance",state:"documented_hold"}],requestState:"none",canRequest:true});
+ assert.equal(studentProjection({...args,request:"pending"}).canRequest,false);
+ assert.equal(studentProjection({...args,review:{state:"confirmed"}}).canRequest,false);
 });
