@@ -19,6 +19,7 @@ let transferHandoff=null,transferRun=0;
 let departure=null,departureRun=0;
 let historicalAlumni=null,historicalAlumniRun=0;
 let registrationClearance=null,clearanceRun=0;
+let clearanceQueueRun=0,clearanceQueueCursor=null,clearanceQueueBusy=false;
 let requestedQueueStatus=(()=>{try{const url=new URL(location.href),value=url.searchParams.get("status");return url.searchParams.get("view")==="requests"&&["requested","in_review","ready","released","cancelled","open","all"].includes(value)?value:"";}catch{return "";}})();
 let recordsMode="students",queueRows=[],queueCursor=null,queueRun=0,queueBusy=false,queueSkipped=0,queueError="";
 let alumniRows=[],alumniCursor=null,alumniRun=0,alumniBusy=false,alumniReview=0,alumniExcluded=0,alumniError="";
@@ -1168,15 +1169,50 @@ get("sr-alumni-refresh").addEventListener("click",()=>void loadAlumni());
 get("sr-alumni-more").addEventListener("click",()=>void loadAlumni(true));
 get("sr-alumni-search").addEventListener("input",renderAlumni);
 for(const id of ["sr-alumni-source","sr-alumni-batch-year","sr-alumni-batch-level"])get(id).addEventListener("change",()=>{if(saving)return;++alumniRun;alumniBusy=false;alumniRows=[];alumniCursor=null;void loadAlumni();});
+function resetClearanceQueue(){
+ ++clearanceQueueRun;clearanceQueueCursor=null;clearanceQueueBusy=false;
+ get("sr-clearance-queue-list").replaceChildren();get("sr-clearance-queue-status").textContent="";get("sr-clearance-queue-more").hidden=true;
+}
+async function loadClearanceQueue(more=false){
+ if(saving||clearanceQueueBusy||(more&&!clearanceQueueCursor)||picker.scope.current?.platformOverride)return;
+ if(!more)resetClearanceQueue();
+ const run=++clearanceQueueRun,schoolId=picker.scope.current.schoolId;
+ clearanceQueueBusy=true;get("sr-clearance-queue-more").disabled=true;get("sr-clearance-queue-status").textContent="Loading requests…";
+ try{
+  const result=await perform("list_registration_clearance_requests",more?{cursor:clearanceQueueCursor}:{});
+  if(run!==clearanceQueueRun)return;
+  if(result.schoolId!==schoolId)throw Error("Clearance request school scope changed.");
+  const host=get("sr-clearance-queue-list");
+  for(const item of result.items||[]){
+   const row=document.createElement("article");row.className="sr-row";
+   row.append(textNode("strong",item.displayName),button("Review registration",{tone:"secondary",onClick:()=>void(async()=>{
+    if(saving||clearanceQueueBusy||!showRecordsMode("students"))return;
+    await openStudent(item.personId);
+    if(current?.person.personId!==item.personId)return;
+    const record=current.registrations?.find(r=>r.registrationId===item.registrationId);
+    if(record)await openRegistrationClearance(item.personId,record);
+    else status.textContent="Registration is outside the loaded history. Use registration history to locate it.";
+   })()}));host.append(row);
+  }
+  clearanceQueueCursor=result.nextCursor||null;
+  get("sr-clearance-queue-status").textContent=(host.childElementCount?host.childElementCount+" request(s) loaded.":"No requests in loaded pages.")+(result.skipped?" Some requests require identity review.":"")+(clearanceQueueCursor?" More available.":"");
+ }catch(error){if(run===clearanceQueueRun)get("sr-clearance-queue-status").textContent=error?.message||"Requests unavailable. Refresh to retry.";}
+ finally{if(run===clearanceQueueRun){clearanceQueueBusy=false;get("sr-clearance-queue-more").hidden=!clearanceQueueCursor;get("sr-clearance-queue-more").disabled=false;}}
+}
+get("sr-mode-clearance").addEventListener("click",()=>showRecordsMode("clearance"));
+get("sr-clearance-queue-refresh").addEventListener("click",()=>void loadClearanceQueue());
+get("sr-clearance-queue-more").addEventListener("click",()=>void loadClearanceQueue(true));
 function showRecordsMode(mode){
-  if(saving||!["students","requests","alumni"].includes(mode)||(mode==="alumni"&&picker.scope.current?.platformOverride))return false;
+  if(saving||!["students","requests","alumni","clearance"].includes(mode)||(["alumni","clearance"].includes(mode)&&picker.scope.current?.platformOverride))return false;
   if(mode!=="students"&&profileDirty&&!confirm("Discard unsaved profile changes?"))return false;
   if(mode!=="students"&&profileDirty)clearProfile();
   recordsMode=mode;workspace.hidden=mode!=="students";get("sr-requests-workspace").hidden=mode!=="requests";get("sr-alumni-workspace").hidden=mode!=="alumni";
+  get("sr-clearance-queue").hidden=mode!=="clearance";get("sr-mode-clearance").setAttribute("aria-pressed",String(mode==="clearance"));
   get("sr-mode-alumni").setAttribute("aria-pressed",String(mode==="alumni"));
   get("sr-mode-students").setAttribute("aria-pressed",String(mode==="students"));get("sr-mode-requests").setAttribute("aria-pressed",String(mode==="requests"));
   if(mode==="requests")void loadRequestQueue();
   if(mode==="alumni")void loadAlumni();
+  if(mode==="clearance")void loadClearanceQueue();
   return true;
 }
 get("sr-mode-students").addEventListener("click",()=>showRecordsMode("students"));
@@ -1202,6 +1238,7 @@ picker=createTenantSchoolPicker({
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
     directoryCursor=null;directoryQuery="";directoryBusy=false;get("sr-more").hidden=true;get("sr-search-progress").textContent="";
     ++alumniRun;alumniRows=[];alumniCursor=null;alumniBusy=false;alumniReview=0;alumniExcluded=0;alumniError="";requestedAlumni=false;get("sr-alumni-workspace").hidden=true;get("sr-alumni-list").replaceChildren();get("sr-alumni-search").value="";get("sr-alumni-source").value="canonical";get("sr-alumni-batch-year").value="";get("sr-alumni-batch-level").value="";get("sr-alumni-status").textContent="";
+    resetClearanceQueue();get("sr-clearance-queue").hidden=true;
     ++queueRun;queueRows=[];queueCursor=null;queueBusy=false;queueSkipped=0;queueError="";recordsMode="students";get("sr-requests-workspace").hidden=true;get("sr-workspace-nav").hidden=true;get("sr-queue-list").replaceChildren();get("sr-queue-search").value="";get("sr-queue-filter").value="open";get("sr-queue-status").textContent="";
     setUrlPerson("");get("sr-search").value="";get("sr-student-list").replaceChildren();fileHost.hidden=true;get("sr-empty-file").hidden=false;get("sr-open-people").hidden=true;workspace.hidden=true;
     for(const dialog of document.querySelectorAll("dialog"))if(dialog.open)dialog.close();
@@ -1211,7 +1248,7 @@ picker=createTenantSchoolPicker({
     if(!currentScope?.roles.some(role=>["school_admin","registrar"].includes(role))){
       workspace.hidden=true;get("sr-workspace-nav").hidden=true;get("sr-requests-workspace").hidden=true;status.textContent="School Administrator or Registrar access is required for Student Records.";return;
     }
-    get("sr-workspace-nav").hidden=false;get("sr-mode-alumni").hidden=currentScope.platformOverride===true;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students");status.textContent="Select a student.";
+    get("sr-workspace-nav").hidden=false;get("sr-mode-alumni").hidden=currentScope.platformOverride===true;get("sr-mode-clearance").hidden=currentScope.platformOverride===true;get("sr-certificate-settings").hidden=!currentScope.roles.includes("school_admin")||currentScope.platformOverride===true;showRecordsMode("students");status.textContent="Select a student.";
     const personId=requestedPersonId,queue=requestedQueueStatus;requestedPersonId="";requestedQueueStatus="";
     const alumni=requestedAlumni;requestedAlumni=false;
     if(alumni&&(!requestedSchoolId||requestedSchoolId===currentScope.schoolId)&&!currentScope.platformOverride)showRecordsMode("alumni");
