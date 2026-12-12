@@ -289,7 +289,7 @@ test("subject stream resolves exact enrolled offering and rejects foreign or con
   context.requestedOfferingId="";context.requestedSubjectId="";context.requestedSubjectName="";assert.equal(resolve().offeringId,"math-a");
   context.requestedSubjectName="Work Immersion";assert.equal(resolve().offeringId,"immersion-a");
   assert.match(source,/\.filter\(task=>task\.offeringId===current\.offeringId\)/);
-  assert.match(source,/scoped\(streamApi,"list",\{offeringId:current\.offeringId\}\)/);
+  assert.match(source,/scoped\(streamApi,"list",\{offeringId:current\.offeringId,pageVersion:1\}\)/);
 });
 test("exact school offering assignment views exclude historical flat programming records",()=>{
   const source=readFileSync(new URL("../js/student/assessments.js",import.meta.url),"utf8");
@@ -300,4 +300,31 @@ test("exact school offering assignment views exclude historical flat programming
   assert.equal(enabled("?subject=Work+Immersion"),false);
   assert.equal(enabled("?subjectId=computer-programming&legacy=1"),true);
   assert.equal(enabled(""),true);
+});
+
+
+import {appendClassroomPosts,prependClassroomComments,classroomPageCursor,classroomReadRevoked} from "../js/core/classroom-pagination.mjs";
+test("classroom pages retain loaded records, deduplicate and reject nonadvancing or unrelated cursors",()=>{
+  const a={postId:"a",body:"First observed"},b={postId:"b"},c={postId:"c"};
+  assert.deepEqual(appendClassroomPosts([a,b],[{...a,body:"Later duplicate"},c,c]),[a,b,c]);
+  assert.deepEqual(prependClassroomComments([{commentId:"new"}],[{commentId:"old"},{commentId:"new"},{commentId:"old"}]),[{commentId:"old"},{commentId:"new"}]);
+  const next={version:1,schoolId:"school-a",offeringId:"class-a",postId:"",id:"a",seconds:10,nanoseconds:1};
+  assert.equal(classroomPageCursor({pageVersion:1,offeringId:"class-a",nextPostCursor:next},"class-a"),next);
+  assert.equal(classroomPageCursor({offeringId:"class-a"},"class-a"),null);
+  assert.throws(()=>classroomPageCursor({offeringId:"class-b",pageVersion:1},"class-a"),/context changed/);
+  assert.throws(()=>classroomPageCursor({offeringId:"class-a",pageVersion:1,nextPostCursor:next},"class-a",next),/did not advance/);
+  assert.throws(()=>classroomPageCursor({offeringId:"class-a",postId:"p2"},"class-a",null,"p1"),/context changed/);
+  assert.equal(classroomReadRevoked({code:"functions/permission-denied"}),true);
+  assert.equal(classroomReadRevoked({code:"functions/unavailable"}),false);
+});
+test("student and teacher classroom expose explicit older post and comment loading",()=>{
+  for(const [controller,page,id] of [["../js/student/classroom-subject.mjs","../student-subject.html","subjectStreamOlder"],["../js/assessment/classroom-stream.mjs","../teacher-classroom.html","teacherClassroomOlder"]]){
+    const source=readFileSync(new URL(controller,import.meta.url),"utf8"),html=readFileSync(new URL(page,import.meta.url),"utf8");
+    assert.ok(html.includes('id="'+id+'"'));
+    assert.ok(source.includes("pageVersion:1"));
+    assert.ok(source.includes('postId?"list_comments":"list"'));
+    assert.ok(source.includes("prependClassroomComments("));
+    assert.ok(source.includes("appendClassroomPosts("));
+    assert.ok(source.includes("classroomReadRevoked(error)"));
+  }
 });
