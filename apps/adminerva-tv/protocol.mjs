@@ -91,6 +91,13 @@ export function publicServiceInfo(value,validUntil){
     !Number.isSafeInteger(value.statusUntil)||value.statusUntil<validUntil||value.statusUntil>8640000000000000)return null;
   return {hours:value.hours,instructions:value.instructions,status:value.status,statusUntil:value.statusUntil};
 }
+export function publicQueueInfo(value,validUntil,channelType){
+  if(!["registrar","finance","canteen","library","school_store","school_admin"].includes(channelType)||!value||typeof value!=="object"||
+    (value.current!==null&&(typeof value.current!=="string"||!/^Q(?!000)[0-9]{3}$/.test(value.current)))||
+    !Number.isSafeInteger(value.waitingCount)||value.waitingCount<0||value.waitingCount>50||
+    !Number.isSafeInteger(value.expiresAt)||value.expiresAt<validUntil||value.expiresAt>8640000000000000)return null;
+  return {current:value.current,waitingCount:value.waitingCount,expiresAt:value.expiresAt};
+}
 export function receivedLobbyFeed(reply,elapsedMs){
   if(!isInformationChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
     !plain(reply.schoolName,160)||!reply.schoolName.trim()||
@@ -119,7 +126,7 @@ export function receivedLobbyFeed(reply,elapsedMs){
   }
   // Explicit projection; no private metadata or classroom fields.
   return {channelType:reply.channelType,displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
-    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo),serviceInfo:publicServiceInfo(reply.serviceInfo,reply.validUntil)};
+    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo),serviceInfo:publicServiceInfo(reply.serviceInfo,reply.validUntil),queue:publicQueueInfo(reply.queue,reply.validUntil,reply.channelType)};
 }
 export function receivedFeed(reply, elapsedMs) {
   if(isInformationChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
