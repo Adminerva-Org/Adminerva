@@ -12,11 +12,14 @@ let noticePending=Boolean(requestedNotice),picker,mode="list",canManage=false,ro
 function say(message){status.textContent=message;}
 function selectedAudiences(){return platform?["all"]:[...form.querySelectorAll('input[name="audiences"]:checked')].map(input=>input.value);}
 function setAudiences(values){if(platform)return;for(const input of form.querySelectorAll('input[name="audiences"]'))input.checked=values.includes(input.value);}
+const displayLabels={all:"All public displays",lobby:"Lobby",faculty:"Faculty Room",registrar:"Registrar",finance:"Finance",canteen:"Canteen",library:"Library",school_store:"School Store",school_admin:"School Administration"};
+function displayTargets(){return [...form.querySelectorAll('input[name="displayTargets"]:checked')].map(input=>input.value);}
 function syncPublicDisplay(){
   if(platform)return;
   const display=selectedAudiences().includes("public_display");
   form.elements.title.maxLength=display?100:160;form.elements.body.maxLength=display?300:6000;
   form.elements.expiresAt.required=display;
+  el("display-targets").hidden=!display;el("display-targets").disabled=!display;
   el("public-event").hidden=!display;
   form.elements.eventEnabled.disabled=!display;
   if(!display)form.elements.eventEnabled.checked=false;
@@ -25,6 +28,7 @@ function syncPublicDisplay(){
   for(const name of ["eventStartsAt","eventEndsAt"]){form.elements[name].disabled=!enabled;form.elements[name].required=enabled;}
   for(const name of ["pinned","notify","tickerUntil"]){const field=form.elements[name];field.disabled=display;if(display){if(field.type==="checkbox")field.checked=false;else field.value="";}}
 }
+if(!platform)el("display-targets").addEventListener("change",event=>{if(event.target.name!=="displayTargets")return;const selected=event.target;if(selected.checked)for(const input of el("display-targets").querySelectorAll("input"))if(input!==selected&&(selected.value==="all"||input.value==="all"))input.checked=false;dirty=true;});
 if(!platform)form.elements.eventEnabled.addEventListener("change",()=>{syncPublicDisplay();dirty=true;});
 function clearForm(){form.reset();syncPublicDisplay();form.hidden=true;editing=null;dirty=false;createId=null;}
 function clear(){epoch++;rows=[];cursor=null;busy=false;mode="list";el("lifecycle").value="all";canManage=false;clearForm();list.replaceChildren();workspace.hidden=true;el("management").hidden=true;el("more").hidden=true;el("school").textContent="";controls();}
@@ -60,6 +64,7 @@ function render(){
     const time=row.publishedAt||row.updatedAt;
     const date=time?new Date(time).toLocaleString():"";
     card.append(heading,make("p",[row.pinned?"Pinned":"",mode==="manage"&&row.notify?"Notification Center":"",row.priority==="urgent"?"Urgent":row.priority==="important"?"Important":"",(row.audiences||[row.audience]).map(value=>labels[value]).filter(Boolean).join(", ")||"School",mode==="manage"?(row.status==="published"&&row.expiresAt!=null&&row.expiresAt<=now?"expired":row.status):"",date,row.scheduledAt&&mode==="manage"?"Scheduled for "+new Date(row.scheduledAt).toLocaleString():"",row.blockedReason||"",row.expiresAt?"Until "+new Date(row.expiresAt).toLocaleString():""].filter(Boolean).join(" · "),"sa-muted"),make("p",row.body,"sa-body"));
+    if(mode==="manage"&&row.audiences?.includes("public_display"))card.append(make("p","Displays: "+(row.publicDisplayTargets??["all"]).map(value=>displayLabels[value]||"Unrecognized destination").join(", "),"sa-muted"));
     if(row.publicEvent)card.append(make("p","Public event · "+new Date(row.publicEvent.startsAt).toLocaleString()+" – "+new Date(row.publicEvent.endsAt).toLocaleString(),"sa-muted"));
    if(mode==="manage"&&row.status!=="archived"){
       const actions=document.createElement("div");actions.className="sa-actions";
@@ -111,7 +116,7 @@ function openForm(row=null){
   form.elements.scheduledAt.value=localDate(row?.scheduledAt);
   form.elements.expiresAt.value=localDate(row?.expiresAt);
   form.elements.tickerUntil.value=localDate(row?.tickerUntil);
-  if(!platform){form.elements.eventEnabled.checked=Boolean(row?.publicEvent);form.elements.eventStartsAt.value=localDate(row?.publicEvent?.startsAt);form.elements.eventEndsAt.value=localDate(row?.publicEvent?.endsAt);}
+  if(!platform){for(const input of form.querySelectorAll('input[name="displayTargets"]'))input.checked=(row?.publicDisplayTargets??["all"]).includes(input.value);form.elements.eventEnabled.checked=Boolean(row?.publicEvent);form.elements.eventStartsAt.value=localDate(row?.publicEvent?.startsAt);form.elements.eventEndsAt.value=localDate(row?.publicEvent?.endsAt);}
   syncPublicDisplay();
   el("form-title").textContent=row?"Edit draft":"New announcement";form.hidden=false;form.elements.title.focus();
 }
@@ -153,6 +158,8 @@ form.addEventListener("submit",event=>{
     if(!Number.isSafeInteger(startsAt)||!Number.isSafeInteger(endsAt)||startsAt>=endsAt||!payload.expiresAt||payload.expiresAt>endsAt){say("Choose valid event dates and a display deadline no later than the event end.");return;}
     payload.publicEvent={startsAt,endsAt};
   }else payload.publicEvent=null;
+  payload.publicDisplayTargets=!platform&&audiences.includes("public_display")?displayTargets():null;
+  if(payload.publicDisplayTargets?.length===0){say("Select at least one public display destination.");return;}
   if(editing)payload.expectedRevision=editing.revision;else payload.publish=publish;
   void mutate(editing?(publish?"publish":"update"):"create",payload,publish?(payload.scheduledAt?"Announcement scheduled.":platform?"Platform announcement published.":"Announcement published in the school workspace."):"Draft saved.");
 });
