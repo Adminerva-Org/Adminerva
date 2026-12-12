@@ -1,0 +1,99 @@
+"use strict";
+
+// Lobby is the first non-classroom read-only channel. Reuse the global code
+// budget, per-channel budget, device collection, pool and lease primitives.
+const {lobbyTarget,sameLobbyScope}=require("./school-display-channel-types.js");
+const {lobbyProjection}=require("./school-display-channels.js");
+const {issueDevice,deviceAccepted,renewedDeviceExpiry}=require("./school-class-tv-pairing.js");
+const {MAX_ACTIVE_DEVICES,activeLeases,devicePoolRef,deviceRef,validDeviceId}=require("./school-class-tv-device-store.js");
+
+const unavailable=()=>({paired:false});
+const prefix=scope=>"schools/"+scope.schoolId+"/";
+async function activeLobby({db,tx,scope}){
+ const target=lobbyTarget(scope);
+ if(!target)return null;
+ const school=(await tx.get(db.doc("platform_schools/"+target.schoolId))).data();
+ if(!["active","pilot"].includes(school?.state))return null;
+ const config=(await tx.get(db.doc(prefix(target)+"display_channels/"+target.channelId))).data();
+ if(!lobbyProjection(config,target.schoolId,target.channelId)?.enabled||!sameLobbyScope(config,target))return null;
+ return {school,config};
+}
+function poolRecord(scope,config,leases){return {...scope,scopeId:scope.channelId,pinEpoch:config.pinEpoch,leases};}
+function audit(db,tx,scope,action,deviceId,pinEpoch,now){
+ tx.create(db.collection(prefix(scope)+"display_channel_audit").doc(),{...scope,action,deviceId,pinEpoch,createdAtMs:now});
+}
+// This function runs inside the canonical pairing transaction, AFTER its
+// global code budget and private registry lookup. Never accept caller scope.
+async function pairLobby({db,tx,target,lookup,secret,time,trustedSource,pairingBudget}){
+ const scope=lobbyTarget(target);
+ if(!scope)return unavailable();
+ const active=await activeLobby({db,tx,scope});
+ if(!active||active.config.accessCodeKey!==lookup||active.config.pinEpoch!==target.pinEpoch||
+    active.config.accessCodeFormat!==target.codeFormat)return unavailable();
+ const {config}=active;
+ const quotaRef=db.doc(prefix(scope)+"class_tv_pair_attempts/"+scope.channelId);
+ const previous=(await tx.get(quotaRef)).data();
+ if(previous&&(!sameLobbyScope(previous,scope)||previous.scopeId!==scope.channelId))return unavailable();
+ const budget=pairingBudget(previous,time,trustedSource);
+ if(!budget)return unavailable();
+ const poolRef=devicePoolRef(db,scope,scope.channelId);
+ const leases=activeLeases((await tx.get(poolRef)).data(),scope,scope.channelId,config.pinEpoch,time);
+ const device=leases&&leases.length<MAX_ACTIVE_DEVICES?issueDevice({scope,config,secret,now:time}):null;
+ tx.set(quotaRef,{...scope,scopeId:scope.channelId,...budget});
+ if(!device)return unavailable();
+ const {deviceId,expiresAtMs}=device.credential;
+ tx.set(poolRef,poolRecord(scope,config,[...leases,{deviceId,expiresAtMs}]));
+ tx.create(deviceRef(db,scope,deviceId),{...device.record,scopeId:scope.channelId});
+ audit(db,tx,scope,"display_device_paired",deviceId,config.pinEpoch,time);
+ return {paired:true,...scope,...device.credential};
+}
+async function authorizedLobby({db,tx,input,secret,now}){
+ const scope=lobbyTarget(input);
+ if(!scope||!validDeviceId(input.deviceId)||typeof input.token!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(input.token))return null;
+ const active=await activeLobby({db,tx,scope});
+ if(!active)return null;
+ const {config,school}=active;
+ const ref=deviceRef(db,scope,input.deviceId),record=(await tx.get(ref)).data();
+ if(record?.scopeId!==scope.channelId||!deviceAccepted({scope,config,record,secret,deviceId:input.deviceId,token:input.token,now}))return null;
+ const poolRef=devicePoolRef(db,scope,scope.channelId);
+ const leases=activeLeases((await tx.get(poolRef)).data(),scope,scope.channelId,config.pinEpoch,now);
+ if(!leases?.some(row=>row.deviceId===input.deviceId&&row.expiresAtMs===record.expiresAtMs))return null;
+ return {scope,config,school,ref,record,poolRef,leases};
+}
+const safeText=(value,max)=>typeof value==="string"?value.replace(/[\u0000-\u001f\u007f-\u009f]/g," ").trim().slice(0,max):"";
+async function lobbyFeed({db,tx,input,secret,now}){
+ const lease=await authorizedLobby({db,tx,input,secret,now});
+ if(!lease)return null;
+ const {scope,config,school,ref,record,poolRef,leases}=lease;
+ const profile=(await tx.get(db.doc(prefix(scope)+"configuration/profile"))).data();
+ // Only established institution display identity, channel label and time.
+ // Announcements are intentionally unavailable until the canonical public
+ // audience contract is integrated; never infer public visibility.
+ const schoolName=safeText(profile?.officialName,160)||safeText(school.displayName,160);
+ if(!schoolName)return null;
+ const timeZone=profile?.timezone||"Asia/Manila";
+ if(typeof timeZone!=="string"||timeZone.length>80)return null;
+ let date;
+ try{
+   const parts=Object.fromEntries(new Intl.DateTimeFormat("en",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now).map(({type,value})=>[type,value]));
+   date=parts.year+"-"+parts.month+"-"+parts.day;
+ }catch{return null;}
+ const renewed=renewedDeviceExpiry(record,now),expiresAtMs=renewed??record.expiresAtMs;
+ if(renewed){
+   tx.set(ref,{...record,expiresAtMs,renewedAtMs:now});
+   tx.set(poolRef,poolRecord(scope,config,leases.map(row=>row.deviceId===input.deviceId?{...row,expiresAtMs}:row)));
+   audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
+ }
+ return {channelType:scope.channelType,displayMode:scope.displayMode,label:config.name,schoolName,timeZone,date,
+   serverNow:now,validUntil:Math.min(now+30000,expiresAtMs),leaseExpiresAtMs:expiresAtMs,itemState:"unavailable",items:[]};
+}
+async function releaseLobby({db,tx,input,secret,now}){
+ const lease=await authorizedLobby({db,tx,input,secret,now});
+ if(!lease)return null;
+ const {scope,config,record,ref,poolRef,leases}=lease;
+ tx.set(ref,{...scope,scopeId:scope.channelId,deviceId:input.deviceId,pinEpoch:config.pinEpoch,state:"revoked",expiresAtMs:record.expiresAtMs,revokedAtMs:now});
+ tx.set(poolRef,poolRecord(scope,config,leases.filter(row=>row.deviceId!==input.deviceId)));
+ audit(db,tx,scope,"display_device_released",input.deviceId,config.pinEpoch,now);
+ return {released:true};
+}
+module.exports={pairLobby,lobbyFeed,releaseLobby};
