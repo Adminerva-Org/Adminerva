@@ -830,7 +830,7 @@ test("optional academic-year boundaries still enforce all configured valid dates
 test("persistent code is retrieved only by the configuring adviser and pairs without a locator",async()=>{
   const current=setup({pilot:"canonical-advisories"});
   const created=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
-  assert.match(created.code,/^[0-9]{12}$/);
+  assert.match(created.code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
   assert.equal(created.pin,undefined);
   assert.equal((await current.access("teacher",{action:"display_access_code"})).code,created.code);
   await assert.rejects(current.access("admin",{action:"display_access_code"}),denied);
@@ -846,9 +846,11 @@ test("persistent code is retrieved only by the configuring adviser and pairs wit
   current.rows[index]={...originalIndex,channelType:"finance",displayMode:"kiosk"};
   assert.deepEqual(await current.pairCode(created.code),{paired:false});
   assert.ok(current.readPaths.slice(before).every(path=>path.startsWith("system_private/")));
+  current.rows[index]={...originalIndex,channelId:"wrong-channel"};
+  assert.deepEqual(await current.pairCode(created.code),{paired:false});
   current.rows[index]=originalIndex;
-  delete current.rows[index].channelType;
-  delete current.rows[index].displayMode;
+  assert.equal(originalIndex.schemaVersion,2);
+  assert.equal(originalIndex.codeFormat,"base32_8_v2");
   const paired=await current.pairCode(created.code);
   assert.equal(paired.paired,true);
   assert.equal(paired.schoolId,scope.schoolId);
@@ -871,7 +873,7 @@ test("legacy PIN migration retains existing device authorization and returns one
   const device=await current.pair(old.pin);
   assert.equal(device.paired,true);
   const {code}=await current.access("teacher",{action:"display_access_code"});
-  assert.match(code,/^[0-9]{12}$/);
+  assert.match(code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
   assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
   assert.ok(await current.authorize(device));
   assert.equal((await current.pairCode(code)).paired,true);
@@ -879,7 +881,7 @@ test("legacy PIN migration retains existing device authorization and returns one
 
 test("unknown code attempts use one bounded private counter and never allocate arbitrary scope records",async()=>{
   const current=setup({pilot:"canonical-advisories"});
-  for(let i=0;i<101;i++)assert.deepEqual(await current.pairCode(String(i).padStart(12,"0")),{paired:false});
+  for(let i=0;i<101;i++)assert.deepEqual(await current.pairCode(i%2?String(i).padStart(12,"0"):String(i).padStart(8,"0")),{paired:false});
   assert.equal(current.writes.length,100);
   assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
 });
@@ -922,4 +924,27 @@ test("classroom device cannot resume or release a different channel even with ma
  assert.ok(await current.feed(device));
  assert.equal(await current.feed(device,{channelType:"clinic",displayMode:"information_tv"}),null);
  assert.ok(await current.release(device));
+});
+
+
+test("previously issued encrypted numeric code remains recoverable and pairable without rotation",async()=>{
+ const {createCipheriv,createHmac,randomBytes}=require("node:crypto");
+ const {codeKey}=require("../school-class-tv-access-code.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"), current=setup({pilot:"canonical-advisories",secret});
+ const legacy=await current.access("teacher",{action:"display_rotate_pin",expectedRevision:0});
+ const oldDevice=await current.pair(legacy.pin);
+ const code="001234567890",lookup=codeKey(secret,code);
+ const configPath=Object.keys(current.rows).find(p=>p.startsWith(prefix+"class_tv_display_configs/"));
+ const config=current.rows[configPath];
+ const key=createHmac("sha256",Buffer.from(secret,"base64url")).update("adminerva-tv-access-code-v1:encryption").digest();
+ const nonce=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,nonce);
+ cipher.setAAD(Buffer.from(JSON.stringify([scope.schoolId,scope.sectionId,scope.yearId,config.pinEpoch,lookup])));
+ const encrypted=Buffer.concat([nonce,cipher.update(code,"ascii"),cipher.final(),cipher.getAuthTag()]).toString("base64url");
+ delete config.channelId; delete config.channelType; delete config.displayMode;
+ Object.assign(config,{accessCodeKey:lookup,accessCodeCipher:encrypted});
+ current.rows["system_private/class_tv_codes/entries/"+lookup]={...scope,pinEpoch:config.pinEpoch};
+ assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
+ assert.ok(await current.authorize(oldDevice));
+ assert.equal((await current.pairCode(code)).paired,true);
+ assert.equal(config.pinEpoch,1);
 });
