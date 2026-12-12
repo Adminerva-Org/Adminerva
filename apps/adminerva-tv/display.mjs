@@ -132,7 +132,9 @@ function expireIfNeeded() {
 }
 
 async function api(action, data, controller) {
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  // Pairing may include a cold private-function start and a Firestore transaction.
+  // Allow the gateway to return its bounded result before aborting the browser request.
+  const timeout = setTimeout(() => controller.abort(), action === "pair" ? 17000 : 8000);
   try {
     const response = await fetch("/api/class-tv/" + action, {
       method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json"},
