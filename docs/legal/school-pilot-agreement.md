@@ -1,0 +1,17 @@
+# School pilot memorandum of agreement — proposed terms
+
+> WORKING DRAFT — 2026-12-12. Not approved, executed, published as policy, or a representation of legal compliance. Complete bracketed fields privately; obtain qualified legal, institutional and privacy review. Do not commit personal data, contracts, keys, private approvals or completed evidence to this public repository.
+
+Between [authorized institution legal name] and [verified platform contracting party]. Effective [prospective date] through [end date].
+
+1. Purpose: evaluate and use specified learning tools under school authority; no automatic authorization of other modules, research, commercialization or monitoring. Schedule A states approved classes, role groups, data categories, features, locations, accounts, duration, school owner and support contacts. No blanket student population admission.
+2. Institution confirms delegated teaching and IT authority and lawful basis; coordinates DPO review, appropriate notices and guardian involvement. Provider follows approved instructions and documents any independent purposes separately. Execute the processing agreement before expanding use. No shared school credentials or bypass of institutional account policies.
+3. Academic continuity: provide equivalent access and submission routes for learners unable to use the service; no compulsory optional testing, grade penalty or loss of educational opportunity. Preserve official evidence, grade integrity and auditability. Institution remains responsible for academic decisions.
+4. Existing data review: privately document earlier deployments, actual purposes, categories, authorization, notices, retention and recipients. Agree on restriction, migration, lawful retention, notification or deletion as appropriate. No retrospective approval fiction or erasure of required academic evidence.
+5. Prohibited until separately approved: real health/guidance, finance, biometric or device-monitoring data; experimental features affecting grades; optional product analytics on minors; research reuse; cross-school disclosure; advertising or secondary commercial use. Changes require written review and documented scope.
+6. IP and brand: use the ownership acknowledgment separately; pilot does not imply equity, exclusive rights, endorsement or assignment. School name/logo/publicity require separate permission. No fees or payment custody unless written commercial terms specify them.
+7. Confidentiality, access, security, breach response and rights requests follow the DPA and attached processing agreement. School can suspend affected access immediately for material risk. No irreversible data action without authorized record disposition.
+8. Support and termination: [hours, response, recovery, export format, migration timeline]. Return/export official records to designated school authority; delete or restrict residual copies under agreed schedule and legal holds. Revoke accounts and credentials; certify disposition privately. No vendor lock-in.
+9. Governance: [school head], [DPO], [IT lead], [platform contact], [research reviewer where applicable]. Periodic review [cadence]. Conflicts addressed through [escalation and lawful dispute procedure]. Applicable law [review]. Signatures [authorized parties, dates].
+
+Schedule A template: feature | purpose | eligible roles | record categories | lawful basis | notice | owner | period | risks | approved status. Schedule B: data processing agreement. Schedule C: support, accessibility and fallback. Schedule D: historical review (private).

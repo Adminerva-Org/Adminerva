@@ -1,0 +1,20 @@
+# Ownership, registration and contributor documents
+
+> WORKING DRAFT — 2026-12-12. Not approved, executed, published as policy, or a representation of legal compliance. Complete bracketed fields privately; obtain qualified legal, institutional and privacy review. Do not commit personal data, contracts, keys, private approvals or completed evidence to this public repository.
+
+## A. Ownership evidence worksheet (private completed copy)
+Identify each original author, creation dates, first publication, Git revision, employment status, actual assigned duties, resources, prior assignments, commissioned work, joint authorship, third-party licenses, branding and domain rights. Record supporting documents, not personal facts in Git. Preserve immutable versioned evidence; do not rewrite history. Review employment contract, job description, handbook, policies on works made during employment, outside interests and conflicts. Counsel resolves scope under RA 8293 §§172, 175, 178.3 and applicable amendments. A teacher title alone is not conclusive.
+
+## B. Proposed ownership acknowledgment (for negotiation)
+Parties [developer/rightsholder] and [institution] acknowledge that ownership of pre-existing software, newly commissioned work, school materials and research outputs is governed by applicable law and express written agreements. Schedule A identifies independently owned background IP and exclusions; Schedule B identifies commissioned or jointly developed deliverables and agreed allocation. No general transfer, exclusivity, source-code disclosure, endorsement, equity or joint venture is implied by a pilot or teaching use. Institution retains rights in its own materials; records and personal data remain governed by law, not treated as transferable developer assets. Any license is expressly scoped and non-exclusive unless separately negotiated. Disputed claims are reserved for written resolution; neither party warrants unverified title. Signed prospectively [date, signatories].
+
+## C. Registration preparation
+Copyright subsists without registration; optional IPOPHL registration/deposit can evidence a particular version, not settle employer claims or protect abstract ideas. Before filing identify proper author(s) and owner(s), secure assignments if needed, ask IPOPHL about source deposit options and confidentiality, and prepare a clean revision without third-party code claimed as original, credentials or student data. Record later major versions as advised. Conduct trademark clearance for Adminerva name/logo and appropriate goods/services, confirm applicant ownership, file separately if justified. Review existing public repository licensing status; absence of an identified license is not an invitation to use third-party code or proof of exclusive title. Inventory dependency licenses, notices, AI-assisted material and assets before distribution.
+
+## D. Contributor agreement template
+Contributor [party] identifies contribution and origin; confirms authority to contribute and discloses prior employment, third-party restrictions, dependencies and AI-generated material. Select expressly either non-exclusive license [scope, sublicensing, duration] or written assignment [scope, consideration, effective date], with moral rights handled lawfully. No school data or confidential material may be submitted. Retain provenance and notices; no blanket claims on unrelated inventions. Sign [date].
+
+## E. Brand and publications
+No use of institutional marks, endorsements, testimonials, student images or research results without appropriate permissions. Manuscript authorship is not software ownership. Separate licenses for curriculum material and publication rights; identify commercial conflicts and declare them to reviewers. Do not submit research or institutional records as copyright deposit evidence.
+
+Sources: https://www.ipophil.gov.ph/copyright/ ; https://www.ipophil.gov.ph/help-and-support/copyright/ ; https://lawphil.net/statutes/repacts/ra1997/ra_8293_1997.html
