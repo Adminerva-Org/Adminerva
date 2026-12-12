@@ -17,8 +17,8 @@ export function pairingInput(locator, pin) {
 
 export function accessCodeInput(value) {
   if(typeof value!=="string")return null;
-  const trimmed=value.trim();
-  if(!/^(?:[0-9]{12}|[0-9]{4}[- ][0-9]{4}[- ][0-9]{4})$/.test(trimmed))return null;
+  const trimmed=value.trim().toUpperCase();
+  if(!/^(?:[0-9]{12}|[0-9]{4}[- ][0-9]{4}[- ][0-9]{4}|[0-9A-HJKMNP-TV-Z]{8}|[0-9A-HJKMNP-TV-Z]{4}[- ][0-9A-HJKMNP-TV-Z]{4})$/.test(trimmed))return null;
   return {code:trimmed.replace(/[- ]/g,"")};
 }
 
