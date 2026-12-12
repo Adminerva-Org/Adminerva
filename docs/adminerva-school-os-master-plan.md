@@ -566,16 +566,16 @@ Future departments should join this same action-oriented model rather than addin
 - Keep account, school switching, settings, privacy, notification, help, search, favorites, recents and announcement ticker as shared utilities, not separate departmental workspaces. Action Center and calendar are Home summaries with deep links to canonical tasks; class/advisory attendance remain distinct; assessment design belongs to Teaching Resources while grading and Class Record belong to Classes.
 - Finance owns settlement and financial ledger; commerce owns outlet-scoped sales and product operations; HR owns employment, benefits and payroll preparation; Finance performs disbursement. Clinic, Guidance and Discipline require distinct authority domains; Campus Operations manages facilities/assets/procurement while Library and Transportation have scoped operations. Registrar owns student lifecycle, guardian relationships and credentials; family communications do not establish guardian authority. Platform administration never implies school administration.
 
-**Navigation Preview Mode — review contract**
+**Production planned navigation — availability contract (revised 2026-12-12)**
 
-- Off by default. User explicitly enables Preview planned navigation from Workspaces, with a visible preview indicator and Exit preview control. The setting is scoped to the verified account, selected school, role and platform assist/preview context in the current browser tab. Ordinary users do not acquire additional roles or operational routes. Existing normal disabled reserved entries remain distinguishable from available pages.
+- The user has superseded optional Navigation Preview Mode. Show the complete role-admitted planned domain/category/workspace/tool catalog in ordinary authenticated production navigation by default; remove the toggle, exit control, banner and stored preference. Planned items open informative pages marked Planned / In development; operational controls remain disabled. Do not expose unrelated role workspaces or invent future role grants. Platform school Assist/Preview authority is separate and unchanged.
 - Existing operational routes keep their current admission checks. Planned links resolve workspace and feature IDs against the admitted navigation model and use the single `future-workspace.html?workspace=...&feature=...` document. The page describes intended purpose, lists sibling functions and displays disabled illustrative actions. No student/personnel/financial/health records, fabricated personal data, forms that submit, writes, transactions, approval, messaging, privileged requests or arbitrary URL-derived labels. Invalid/unauthorized targets produce an unavailable state.
-- Preview pages never overwrite the last operational workspace; preserve verified school and class context only for permitted private destinations, never append school identifiers to public links. Guest/public browsing remains public; signed-in Home resource continuity uses the verified shared shell.
+- Planned informational pages never overwrite the last operational workspace; preserve verified school and class context only for permitted private destinations, never append school identifiers to public links. Guest/public browsing remains public; signed-in Home resource continuity uses the verified shared shell.
 - When an operational module is merged and released, substitute its canonical route and appropriate role checks; do not maintain the mockup as an alternative ordinary workflow. A branch or preview route is not a release claim. Existing role limitations and pending departmental appointment/permission models remain explicit.
 
 ### 8.2 Anticipated navigation catalog (existing roles)
 
-This inventory is derived from the expanded PR #502 model as of 2026-12-12. “Existing route” means a link in the branch model, not necessarily live, complete or operationally verified. “Planned / preview only” means a nonfunctional navigation prototype, not a new data source. Shared Home is listed once; advisory requires an actual verified adviser assignment; student class and grade routes vary by enrollment and legacy compatibility. Combined roles receive only the union of verified grants. The section order follows the current launcher; revise after user acceptance without changing authoritative domain boundaries. Stable workspace IDs are included for handoff, not for user-facing labels.
+This inventory is derived from the expanded PR #502 model as of 2026-12-12. “Existing route” means a link in the branch model, not necessarily live, complete or operationally verified. “Planned / in development” means a nonfunctional navigation prototype, not a new data source. Shared Home is listed once; advisory requires an actual verified adviser assignment; student class and grade routes vary by enrollment and legacy compatibility. Combined roles receive only the union of verified grants. The section order follows the current launcher; revise after user acceptance without changing authoritative domain boundaries. Stable workspace IDs are included for handoff, not for user-facing labels.
 
 #### Student
 
@@ -583,7 +583,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Home** (`home`) — Your dashboard, opportunities, platform news and applications.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Dashboard | Overview | — |
 | Discover | Opportunity Hunter; Adminerva Pulse | — |
@@ -594,26 +594,26 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Classes** (`classroom`) — Choose a subject, follow its stream and complete classwork.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | My Classes | My Classes; Class Stream | Calendar; My Timetable |
 | Classwork | Assignments | Materials; Feedback & Revisions |
 
 **My Progress** (`student-progress`) — Review released assessment results and final grades.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Academic Results | My Grades | Learning Progress |
 
 **Practice & Games** (`games`) — Practice challenges and subject learning games.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Practice | Programming Practice | Other Subject Games; Quiz Bee |
 
 **Studio & Labs** (`laboratory`) — Create programs and experiment in interactive laboratories.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Create & Experiment | My Projects; Adminerva Studio; XML Layout Lab (legacy) | Other Laboratories |
 
@@ -621,7 +621,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Student Services** (`student-services`) — Student information, requests, documents, finance and welfare services.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | My Record | Settings & Profile; Project & GitHub Settings | Attendance Record; Conduct Record; Documents & Certificates; Clearance |
 | Requests & Services | — | Document Requests; Forms & Requests; Guidance & Counseling; Appointments & Referrals |
@@ -631,7 +631,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Help & Support** (`student-other`) — Support, documentation and policies.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Support & Information | Bug Report; Help / Wiki; Terms, Conditions & Policy | — |
 
@@ -641,7 +641,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Academic Department** (`department`) — Faculty coordination, curriculum review and delegated academic tasks (planned).
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Communication | — | Announcements |
 | Compliance & Checklist | — | Curriculum Map Submission; Lesson Plan Submission; Advisory Attendance Submission; Class Record Monitoring |
@@ -649,7 +649,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Classes** (`classroom`) — Shared class spaces for communication, classwork, learners, grading and records.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | My Classes | Classrooms; Teaching Schedule | Subject Attendance; Class Materials |
 | Assessment & Grading | Submissions; Review & Grade; Class Record | — |
@@ -657,7 +657,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Advisory / Homeroom** (`advisory`) — Official advisory section, attendance and classroom display.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Overview | Advisory Overview | — |
 | Attendance | Attendance | — |
@@ -666,7 +666,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Teaching Resources** (`preparation`) — Reusable teaching plans, learning materials and assessment design before deployment to a class.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Plan & Prepare | Curriculum / Lesson Planner; Slides Editor; Reference Library | Scope and Sequence; Curriculum Maps; Lesson Plan Review |
 | Assessment Design | Assessment Studio; Repository Investigation (legacy); Commit Attribution (legacy) | — |
@@ -675,7 +675,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **My Personnel** (`personnel-self-service`) — Personal employment information, documents and staff self-service.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | My Personnel Record | Profile & Account | Employment Record; My Documents; Clearance; Attendance / DTR; Leave & Requests; Faculty Workload; My Requests |
 | Compensation & Development | — | Payslips / Payroll; Benefits; Performance Appraisal; Training & Professional Development |
@@ -684,7 +684,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Help & Support** (`staff-other`) — Staff support and reserved non-teaching modules.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Staff & Support | Bug Report / Support; Help / Wiki; Account & Integrations | Faculty / Staff Concerns |
 
@@ -694,7 +694,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Registrar & SIS** (`registrar`) — Student information, enrollment, records and credentials.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Student Information | Enrollment & Registration; Student Records / 201 Files; Parents / Guardians; Admissions | Student Tags / Statuses; Transfers & Withdrawals; Application Requirements |
 | Academic Records | Promotion / Retention / Graduation; Released Academic Results | Curriculum Assignment; Report Cards / Transcripts; Certificates & Credentials; Student Clearance; Alumni Records |
@@ -706,7 +706,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **My Personnel** (`personnel-self-service`) — Personal employment information, documents and staff self-service.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | My Personnel Record | Profile & Account | Employment Record; My Documents; Clearance; Attendance / DTR; Leave & Requests; Faculty Workload; My Requests |
 | Compensation & Development | — | Payslips / Payroll; Benefits; Performance Appraisal; Training & Professional Development |
@@ -715,7 +715,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Help & Support** (`staff-other`) — Staff support and reserved non-teaching modules.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Staff & Support | Bug Report / Support; Help / Wiki; Account & Integrations | Faculty / Staff Concerns |
 
@@ -723,7 +723,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **School Administration** (`school-admin`) — School operations and records.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Students | Student Directory; Admissions & Enrollment; Student Records / 201 Files | — |
 | Teachers & Access | Teachers & Staff; Roles & Accounts; Invitations; Roster Import | — |
@@ -735,7 +735,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Finance & Commerce** (`finance`) — Student accounts, cashiering, accounting and school commerce (planned).
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Student Finance | — | Fee Setup; Billing & Student Ledgers; Cashier / Payments; Official Receipts; Refunds / Adjustments; Scholarships / Discounts; Payment Reconciliation; Cashier Sessions |
 | Accounting & Budget | — | Budgeting; Expenses / Disbursements; Accounting / General Ledger; Collections; Financial Reports |
@@ -744,7 +744,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **HR & Personnel** (`hr`) — Employment records, documents and staff services.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Personnel | — | Staff Directory; Employment & Appointments; Personnel 201 Files; Contracts & Appointments; Personnel Documents; Staff Clearance |
 | Time & Performance | — | Attendance / DTR; Leave Management; Personnel Requests; Performance Appraisal; Training & Development |
@@ -755,14 +755,14 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Health & Student Services** (`health-services`) — Clinic, guidance, discipline and learner welfare.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Clinic | — | Clinic Dashboard; Health Records; Consultations / Visits; Medication Log; Accidents / Incidents; Medical Clearance; Clinic Appointments; Medication & Supplies |
 | Student Welfare | — | Guidance & Counseling; Discipline / Case Records; Learning Support / Special Needs; Emergency Contacts; Guidance Referrals; Conduct Interventions |
 
 **Campus Operations** (`operations`) — Facilities, procurement, assets, inventory and campus services.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Facilities | — | Rooms & Facilities; Facility Reservations; Maintenance Requests; Utilities |
 | Assets & Inventory | — | Inventory; Asset Management; Procurement / Purchasing; Suppliers; Purchase Requests; Stock Movements |
@@ -772,14 +772,14 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Communications** (`communications`) — School announcements, messaging, forms and community communications.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | School Communications | — | School Announcements; Class Bulletin Management; Messaging; Email / SMS Broadcast; Emergency Broadcast; Scheduled Publications; Audience & Delivery Review |
 | Engagement | — | Forms & Surveys; Events; Family Communications; School Website Content |
 
 **Documents & Compliance** (`documents-compliance`) — Institutional documents, governance, compliance and audit.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Documents | — | School Document Repository; Department Files; Document Templates; Letters / Memoranda; Document Approval / Routing; Institutional Requests |
 | Compliance | — | Permits / Accreditation; Government / Regulatory Reports; Data Privacy; Audit Trail / Compliance Review; Records Retention; Compliance Calendar |
@@ -790,7 +790,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Platform Administration** (`platform-admin`) — Institution registry, platform users, operational monitoring and releases.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Institutions & Access | School Registry; Platform Users | — |
 | Platform Operations | Runtime Lab; AI Agency Headquarters; User Action & System Logs; Monitoring & Maintenance; Updates & Releases; Operations Center | — |
@@ -799,14 +799,14 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Governance & Security** (`platform-governance`) — Platform roles, permissions, privacy, audit and compliance.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Access & Security | Platform Administrator Access; School Governance Roles | Security Events; Sessions / Access Review; Platform Audit Log; Access Review |
 | Governance | — | Privacy & Data Governance; Retention Policies; Compliance; Incident Management |
 
 **Integrations** (`platform-integrations`) — Platform services, connectors and external systems.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Core Integrations | — | Identity / SSO; GitHub; AI Providers; Email / SMS; Payment Gateways; Storage / Backup; API / Webhooks; Integration Health |
 
@@ -814,7 +814,7 @@ This inventory is derived from the expanded PR #502 model as of 2026-12-12. “E
 
 **Support** (`platform-support`) — Platform reports, documentation and support operations.
 
-| Function group | Existing route in the navigation model | Planned / preview only |
+| Function group | Existing route in the navigation model | Planned / in development |
 |---|---|---|
 | Support | Reports & Support; Help / Wiki | Knowledge Base Management; Support Queue |
 
@@ -846,7 +846,7 @@ Existing priority 9 public engagement/developer ecosystem, Innovation Exchange a
 | Priority | Scope | Current navigation status |
 |---|---|---|
 | P0 | Unified Home, authenticated public resource continuity, school/role/class context and legacy route consolidation | Home, resource continuity and selected-school/Resume improvements on #502; sitewide duplicate/legacy audit remains incomplete. |
-| P0 | Anticipated navigation catalog and opt-in role-scoped preview | Branch implemented; acceptance below pending. |
+| P0 | Full role-admitted planned catalog in normal production navigation | Previous optional mode superseded; default catalog and informational destinations implemented on focused frontend branch. Merge/release acceptance pending. |
 | P1 | Searchable workspace launcher, adaptive More menu, workspace/group/page breadcrumbs | Branch implemented; actual responsive and authenticated acceptance pending. |
 | P1 | Record-specific breadcrumbs, return/back navigation and filter retention | Extend existing controllers; do not expose identifiers or record names without authority. |
 | P1 | Announcement ticker and role-specific Action Center | Communications PR #478 owns publishing/ticker; Action Center reuses authorized operational queues and notifications. |
@@ -854,7 +854,9 @@ Existing priority 9 public engagement/developer ecosystem, Innovation Exchange a
 | P2 | Favorites and recent workspaces | Account/school/role scoped; exclude unauthorized/retired destinations and private preview history; native integration uses same model. |
 | P3 | Personalizable shortcuts and advanced launcher refinement | User preference only; never a role grant. |
 
-Acceptance for the preview and ordinary navigation: (1) discover a familiar school task as a first-time user using intuitive category and function names; (2) move across Home, launcher, group and page, including Back, without unnecessary redirects or repeated school/class selection; (3) inspect a planned page, identify its purpose and disabled actions, then exit preview without changing last operational history; (4) verify ordinary student, teacher, actual adviser, registrar, school admin, platform admin and legitimate combined roles see no unauthorized functions, including manually supplied preview IDs, school/account switches and signed-out visits; (5) check mobile 320 px upward, tablet and desktop including More overflow, keyboard/focus and long labels; (6) audit identical or misleading destinations, preserve legacy active paths until canonical replacement, and use direct authorized links for requests, records and tasks; (7) verify high-impact data/permission isolation rather than expanding unrelated tests. Collect user's qualitative feedback on beginner-friendliness, clicks, grouping, terminology, redundancy, responsiveness and workflow sequence; update this section and the model together.
+Acceptance for ordinary navigation including planned destinations: (1) discover a familiar school task as a first-time user using intuitive category and function names; (2) move across Home, launcher, group and page, including Back, without unnecessary redirects or repeated school/class selection; (3) inspect a planned page, identify its purpose and disabled actions, then return to the operational workspace without changing its history; (4) verify ordinary student, teacher, actual adviser, registrar, school admin, platform admin and legitimate combined roles see no unauthorized functions, including manually supplied planned destination IDs, school/account switches and signed-out visits; (5) check mobile 320 px upward, tablet and desktop including More overflow, keyboard/focus and long labels; (6) audit identical or misleading destinations, preserve legacy active paths until canonical replacement, and use direct authorized links for requests, records and tasks; (7) verify high-impact data/permission isolation rather than expanding unrelated tests. Collect user's qualitative feedback on beginner-friendliness, clicks, grouping, terminology, redundancy, responsiveness and workflow sequence; update this section and the model together.
+
+**Current decision:** Planned navigation is permanent ordinary navigation, not a separate mode. The following checkpoint records the earlier implementation history; do not interpret it as current UX direction.
 
 **Development/release checkpoint:** On 2026-12-12, preview revision `2101e368f6b48e1ea76abe7868f8b81ebbd48a10` passed Adminerva quality checks (48948414300), CodeQL (48948414325) and release packaging (48948414242), following 220 isolated planned-route checks across six role configurations. PR #502's final pre-merge revision `0599089ef12e8a2a009b61c9fae983ca19fb4473` passed quality (48949767356), CodeQL (48949767401) and packaging (48949767469); squash-merged to main on 2026-12-12 at `e3606bb33b0d9556421b3b00f2123cb0011cb7ab`. Main release source packaging (48950097732) and shared UI cache refresh (48950097788) succeeded. Main quality/release and authenticated desktop/mobile acceptance remain pending at this checkpoint; do not call the preview live until the frontend deployment is confirmed. Overlapping workstreams (#454, #407, #406, #491, #478, #475, #472 and #489 as applicable) must reconcile against the new canonical mainline before their own merges; no unfinished departmental PR was bundled into this release. No new backend or departmental role grants. The previous dated entries remain historical checkpoints; use this section for current navigation direction and status.
 
@@ -1148,7 +1150,7 @@ Closed-exam historical confirmation banner uses the same bounded verified UID hi
 
 **2026-12-12 — Workspace purpose, categories and domain audit (PR #502 branch):** Distinguish navigation categories (presentation), workspaces (task surfaces), functions (specific operations), and authority domains (server-verified permissions and ownership). Home is a role-specific overview, not a second operational system. Organize academic work under Academics & Teaching; personal employment under Personal & Employment; administrative and registrar work under School Administration & SIS; finance and institutional HR under Finance & Personnel Operations; clinic/welfare and facilities under Student Welfare & Campus Operations; communications and documents/compliance under Institutional Services. Platform administration remains separately scoped. Preserve stable workspace IDs and current role filtering. Rename the planned Department to Academic Department, personal Personnel to My Personnel, Facilities & Services to Campus Operations, and Finance to Finance & Commerce; align reserved-workspace copy. Move planned cafeteria/canteen and uniform/school-store commerce into Finance & Commerce (individual operator scopes still required). HR owns compensation, benefits and payroll preparation; Finance owns payroll settlement/disbursement and the shared transaction ledger. Keep family communications in Communications; future Guardian Portal is a relationship-scoped cross-functional personal service, not a communications authority domain. Clinic, guidance and discipline require distinct least-privilege scopes even if grouped together for discovery. No new role grants or operational departmental routes. Registrar duplicate destinations, shared public release history, full departmental authorization, separate commerce operators, guardian portal and record-specific deep links remain follow-up work; preserve existing workflows while consolidating. The earlier navigation CI failed due to a VM fixture binding shadowing the overflow helper; corrected the fixture alias and mobile breadcrumb indexing and added domain-placement regression assertions. Latest CI and browser verification pending. Branch only, not merged/deployed.
 
-**2026-12-12 — Anticipated navigation and safe prototype review (PR #502 branch):** User-approved optional Navigation Preview Mode allows evaluation of the anticipated School OS before individual operational modules ship. This is a presentation-only setting in the workspace launcher, off by default, scoped to the admitted account, school, role and platform preview/assist context in the current browser tab. Preserve normal navigation and existing operational links; expose additional planned groups/tools only in preview (existing reserved entries remain disabled in normal mode). Use one canonical navigation model and the existing `future-workspace.html?workspace=...&feature=...` document for all planned pages; resolve both identifiers against the admitted model, never arbitrary URL labels, live records, fake personal data or a second roadmap. Planned links open a labeled, responsive mockup with purpose, related workspace functions and disabled illustrative controls. Existing links retain ordinary access checks. Student/Registrar admission allows only the inert reserved document, not other roles' operational destinations. Reserved pages do not replace the last operational workspace. No backend changes, permissions, write actions or fabricated school records. Extend anticipated catalog across Home action/calendar, learning and student self-service, teacher preparation and class work, adviser services, academic department, registrar, school administration, finance/reconciliation/outlet commerce, HR, clinic and guidance, campus/procurement/library/transport, communications, compliance, platform governance and integrations. Keep separately scoped real implementations in their respective workstreams (#475 Finance, #472 Curriculum, #478 Communications and other active PRs); replace preview entries with canonical routes as those implementations become operational, not as duplicate systems. Future guardian and departmental operator roles require verified authority before their own role-specific previews are exposed; no simulated privilege switching introduced. Six admitted role configurations were checked across 220 planned route instances in isolated navigation-model validation; the previous taxonomy revision passed quality, CodeQL and packaging, focused new role/route and inert-page assertions committed. Latest CI, actual desktop/mobile interaction checks and release remain pending. Branch only, not merged/deployed.
+**2026-12-12 — Anticipated navigation and safe prototype review (PR #502 branch):** Historical, superseded by the normal production catalog: optional Navigation Preview Mode allows evaluation of the anticipated School OS before individual operational modules ship. This is a presentation-only setting in the workspace launcher, off by default, scoped to the admitted account, school, role and platform preview/assist context in the current browser tab. Preserve normal navigation and existing operational links; expose additional planned groups/tools only in preview (existing reserved entries remain disabled in normal mode). Use one canonical navigation model and the existing `future-workspace.html?workspace=...&feature=...` document for all planned pages; resolve both identifiers against the admitted model, never arbitrary URL labels, live records, fake personal data or a second roadmap. Planned links open a labeled, responsive mockup with purpose, related workspace functions and disabled illustrative controls. Existing links retain ordinary access checks. Student/Registrar admission allows only the inert reserved document, not other roles' operational destinations. Reserved pages do not replace the last operational workspace. No backend changes, permissions, write actions or fabricated school records. Extend anticipated catalog across Home action/calendar, learning and student self-service, teacher preparation and class work, adviser services, academic department, registrar, school administration, finance/reconciliation/outlet commerce, HR, clinic and guidance, campus/procurement/library/transport, communications, compliance, platform governance and integrations. Keep separately scoped real implementations in their respective workstreams (#475 Finance, #472 Curriculum, #478 Communications and other active PRs); replace preview entries with canonical routes as those implementations become operational, not as duplicate systems. Future guardian and departmental operator roles require verified authority before their own role-specific previews are exposed; no simulated privilege switching introduced. Six admitted role configurations were checked across 220 planned route instances in isolated navigation-model validation; the previous taxonomy revision passed quality, CodeQL and packaging, focused new role/route and inert-page assertions committed. Latest CI, actual desktop/mobile interaction checks and release remain pending. Branch only, not merged/deployed.
 
 **2026-12-12 — Multiple-choice assessment lifecycle (development branch):** Extend canonical Assessment Studio blueprints, official class deployments, enrolled-student response drafts and immutable submission versions, and the existing Gradebook. Initial single-answer format supports 1–20 questions, 2–6 distinct options, stable IDs and whole-point weights; derive the rubric and total from questions. Teachers author prompts, options, answer keys and points in the existing editor, deploy to assigned classes and publish on the existing schedule. Freeze student-visible question snapshots and server-only answer keys separately, enforce school membership/enrollment/window checks, preserve device/cloud draft conflict recovery, and retain immutable final answer receipts. Students select one option per item, see answered counts, and confirm their final submission; unanswered items score zero. Review & Grade offers deterministic single-submission and class-wide checking into private canonical grade drafts, including valid zeros and without overwriting existing grades; teacher review and explicit individual/bulk publication remain authoritative. Existing Class Record assessment-result projection is reused; no second ledger, AI grading, or automatic answer-key/grade release. Cache-safe entrypoints, focused contract tests and Firestore direct-access denial tests are added. Initial limits and final-only submission are deliberate; timed attempts, shuffle, question banks, multi-answer questions, richer student item review, regrading workflows and larger assessments remain later enhancements. Branch only: reconcile newer main and overlapping open changes, run CI, verify actual school/callable isolation, grade-to-Class Record read-through, 320px UI and authenticated teacher/student end-to-end flow before release. No production academic data changed. Do not mark deployed or operational until backend/frontend release and pilot acceptance are confirmed.
 
