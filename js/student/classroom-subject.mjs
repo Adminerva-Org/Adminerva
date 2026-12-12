@@ -1,3 +1,4 @@
+import {schoolAssignmentState,schoolAssignmentToneClass} from "./school-assignment-state.mjs?v=1.0.0";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
@@ -51,7 +52,8 @@ function discussionControls(){
   el("subjectPostForm").hidden=!discussionPermitted("canPost");
   el("subjectPostBody").disabled=!allowed;
   el("subjectPostForm").querySelector('button[type="submit"]').disabled=!allowed;
-  el("subjectOfferingSelect").disabled=discussionBusy;
+  el("subjectSwitchButton").disabled=busy||discussionBusy;
+  for(const button of el("subjectSwitchChoices").querySelectorAll("button"))button.disabled=busy||discussionBusy;
   for(const control of document.querySelectorAll("[data-discussion-control]"))control.disabled=!discussionAllowed("canComment");
   for(const control of document.querySelectorAll("[data-discussion-owner-action]"))control.disabled=!ownedDiscussionAllowed(control.dataset.discussionOwnerAction,control.dataset.postId,control.dataset.commentId);
   for(const control of document.querySelectorAll("[data-classroom-history]"))control.disabled=busy||discussionBusy;
@@ -214,26 +216,51 @@ function updateLinks(){
   const studio=el("subjectQuickStudio");
   studio.href=current?.offeringId&&!legacyMode?"student-playground.html"+subjectQuery():"student-playground.html";
 }
+// Display names are not routing identifiers. Disambiguate only duplicate
+// subject labels; the action always uses the verified offering ID.
+function classroomChoiceLabels(rows){
+  const names=rows.map(row=>String(row.subject||"Subject").trim()||"Subject");
+  const count=new Map();for(const name of names){const key=name.toLocaleLowerCase();count.set(key,(count.get(key)||0)+1);}
+  return rows.map((row,index)=>({row,label:count.get(names[index].toLocaleLowerCase())>1?
+    [names[index],courseLabel(row)].filter(Boolean).join(" — "):names[index]}));
+}
+function closeSubjectSwitch(){
+  const dialog=el("subjectSwitchDialog");if(dialog.open)dialog.close();
+}
+function chooseClassroom(offeringId){
+  if(busy||discussionBusy||!auth.currentUser)return;
+  const selected=(profile?.classes||[]).find(item=>item.offeringId===offeringId);
+  if(!selected||!selected.offeringId||!legacyMode&&!picker?.scope.current?.schoolId)return;
+  if(selected.offeringId===current?.offeringId){closeSubjectSwitch();return;}
+  const q=new URLSearchParams({subjectId:selected.subjectId||"",subject:selected.subject||"Subject",offeringId:selected.offeringId});
+  if(legacyMode)q.set("legacy","1");
+  else q.set("schoolId",picker.scope.current.schoolId);
+  closeSubjectSwitch();location.href="student-subject.html?"+q.toString();
+}
 function renderHeader(){
   el("subjectClassroomTitle").textContent=current?.subject||requestedSubjectName||"Subject";
   el("subjectClassroomMeta").textContent=current?(courseLabel(current)||"Active school classroom"):"No accessible class selected";
-  el("subjectClassroomEyebrow").textContent=(current?.section||"Classroom")+" · Student stream";
+  el("subjectClassroomEyebrow").textContent="Classroom";
   el("subjectLegacyNote").classList.toggle("hidden",!legacyMode||!current);
   if(legacyMode)el("subjectLegacyNote").innerHTML="<strong>Existing Adminerva programming classroom</strong><p class='mt-1'>This stream is using your current legacy class records, assignments, submissions and published feedback. Teacher announcements will appear here automatically after your verified school enrollment is linked.</p>";
+  closeSubjectSwitch();
   const same=(profile?.classes||[]).filter(item=>legacyMode?item.subjectId===current?.subjectId:Boolean(item.offeringId));
-  const wrap=el("subjectOfferingWrap"),select=el("subjectOfferingSelect");
-  select.replaceChildren();
-  for(const item of same)select.add(new Option([item.subject,courseLabel(item)].filter(Boolean).join(" — "),item.offeringId));
-  if(!current&&same.length){const placeholder=new Option("Choose an available classroom","");placeholder.disabled=true;select.add(placeholder,0);select.value="";}
-  wrap.classList.toggle("hidden",!same.length||(Boolean(current)&&same.length<2));
-  if(current?.offeringId)select.value=current.offeringId;
+  const wrap=el("subjectOfferingWrap"),choices=el("subjectSwitchChoices");
+  choices.replaceChildren();
+  for(const {row,label} of classroomChoiceLabels(same)){
+    const button=make("button","av-subject-choice",label);button.type="button";
+    if(row.offeringId===current?.offeringId){button.setAttribute("aria-current","true");button.append(make("span","av-subject-current","Current"));}
+    button.addEventListener("click",()=>chooseClassroom(row.offeringId));choices.append(button);
+  }
+  wrap.hidden=!same.length||(Boolean(current)&&same.length<2);
+  el("subjectStreamLink").disabled=!current;
   el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
   discussion=null;discussionControls();
   el("subjectParticipationNote").textContent=current?(legacyMode?"Class discussion is not available in this existing classroom.":"Checking discussion availability…"):"Choose an accessible class.";
   updateLinks();
 }
-function stateFor(task,submission,grade){
+function legacyStateFor(task,submission,grade){
   if(grade)return {label:"Graded",tone:"emerald",action:false};
   if(submission?.error)return {label:"Status unavailable",tone:"slate",action:false};
   if(submission?.status==="reopened")return Number(submission.revisionDueAt||0)>Date.now()?
@@ -249,13 +276,15 @@ function stateFor(task,submission,grade){
     return {label:"Late submission allowed",tone:"amber",action:true};
   return {label:"To do",tone:"indigo",action:true};
 }
+function stateFor(task,submission,grade,now=Date.now()){
+  if(task.legacy===true){
+    const state=legacyStateFor(task,submission,grade);
+    return {...state,unknown:Boolean(submission?.error),groups:state.action?"action":grade||submission?.submitted?"completed":task.windowStatus==="upcoming"?"waiting":""};
+  }
+  return schoolAssignmentState(task,submission,grade,now);
+}
 function badge(label,tone){
-  const classes={
-    emerald:"bg-emerald-100 text-emerald-800",amber:"bg-amber-100 text-amber-900",
-    blue:"bg-blue-100 text-blue-800",slate:"bg-slate-100 text-slate-700",
-    rose:"bg-rose-100 text-rose-800",indigo:"bg-indigo-100 text-indigo-800"
-  };
-  return make("span","rounded-full px-2.5 py-1 text-xs font-extrabold "+(classes[tone]||classes.slate),label);
+  return make("span","rounded-full px-2.5 py-1 text-xs font-extrabold "+schoolAssignmentToneClass(tone),label);
 }
 function summaryCard(value,label,detail){
   const card=make("div","p-4 bg-white");
@@ -265,9 +294,10 @@ function summaryCard(value,label,detail){
   return card;
 }
 function renderSummary(tasks,statuses,grades,posts,availability={}){
-  const unknown=tasks.some(task=>!grades.get(task.taskId)&&statuses.get(task.taskId)?.error);
-  const todo=tasks.filter(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).action).length;
-  const submitted=tasks.filter(task=>statuses.get(task.taskId)?.submitted&&!grades.get(task.taskId)).length;
+  const now=Date.now(),states=tasks.map(task=>({task,state:stateFor(task,statuses.get(task.taskId),grades.get(task.taskId),now)}));
+  const unknown=states.some(row=>row.state.unknown);
+  const todo=states.filter(row=>row.state.action).length;
+  const submitted=states.filter(({task,state})=>state.groups==="completed"&&statuses.get(task.taskId)?.submitted&&!grades.get(task.taskId)).length;
   const announcements=posts.filter(post=>post.kind==="announcement").length;
   const host=el("subjectSummary");host.replaceChildren(
     summaryCard(!current||unknown||availability.assignments===false?"—":todo,"Needs my action",unknown?"Some statuses unavailable":!current||availability.assignments===false?"Not loaded":todo?"Check due dates":"You’re caught up"),
@@ -360,12 +390,14 @@ function gradeCard(grade,task){
 }
 function renderUpcoming(tasks,statuses,grades,availability={}){
   const host=el("subjectUpcoming");host.replaceChildren();
-  const rows=tasks.filter(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).action||(!grades.has(task.taskId)&&task.windowStatus==="upcoming"))
-    .sort((a,b)=>(a.dueAt||Number.MAX_SAFE_INTEGER)-(b.dueAt||Number.MAX_SAFE_INTEGER)).slice(0,4);
-  if(!rows.length){const unknown=tasks.some(task=>statuses.get(task.taskId)?.error);host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600",!current||availability.assignments===false||unknown?"Pending work could not be confirmed. Refresh to retry.":"No pending work right now."));return;}
-  for(const task of rows){
+  const now=Date.now(),states=tasks.map(task=>{const submission=statuses.get(task.taskId),state=stateFor(task,submission,grades.get(task.taskId),now);const revision=state.label==="Revision requested"||state.label==="Revision window closed";return {task,state,due:revision?submission?.revisionDueAt:task.dueAt,revision};});
+  const unknown=states.some(row=>row.state.unknown);
+  const rows=states.filter(({state})=>state.action||state.groups==="waiting").sort((a,b)=>Number(b.state.action)-Number(a.state.action)||(a.due||Number.MAX_SAFE_INTEGER)-(b.due||Number.MAX_SAFE_INTEGER)).slice(0,4);
+  if(!current||availability.assignments===false||unknown)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600","Some pending work could not be confirmed. Open Classwork or refresh to check."));
+  else if(!rows.length)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600","No pending or upcoming work right now."));
+  for(const {task,state,due,revision} of rows){
     const row=make("a","block rounded-xl border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50");row.href=taskHref(task);
-    row.append(make("strong","block text-sm text-slate-900",task.title),make("span","block text-xs text-slate-500 mt-1","Due "+date(task.dueAt)));
+    row.append(make("strong","block text-sm text-slate-900",task.title),make("span","block text-xs text-slate-500 mt-1",(revision?"Revision due ":"Due ")+date(due)),badge(state.label,state.tone));
     host.append(row);
   }
 }
@@ -379,6 +411,12 @@ function paintStream(){
   const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore"),older=el("subjectStreamOlder");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;older.hidden=true;
   if(!streamData)return;
   const {posts,tasks,statuses,grades,availability}=streamData,filter=el("subjectStreamFilter").value,term=el("subjectStreamSearch").value.trim().toLowerCase();
+  for(const [id,selected] of [["subjectStreamLink",filter!=="material"],["subjectMaterialsLink",filter==="material"]]){
+    const link=el(id);link.setAttribute("aria-pressed",String(selected));
+    for(const cls of ["bg-white","text-slate-900","font-extrabold"])link.classList.toggle(cls,selected);
+    for(const cls of ["border","border-slate-600","hover:bg-slate-800","font-bold"])link.classList.toggle(cls,!selected);
+  }
+  el("streamHeading").textContent=filter==="material"?"Learning materials":"What’s happening";
   const matches=values=>!term||values.some(value=>String(value||"").toLowerCase().includes(term));
   const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade"].includes(filter));
   older.hidden=!historyAvailable;older.disabled=busy||discussionBusy;
@@ -436,10 +474,15 @@ el("subjectStreamOlder").addEventListener("click",()=>void loadHistory());
 el("subjectStreamSearch").addEventListener("input",()=>{streamLimit=20;paintStream();});
 el("subjectStreamFilter").addEventListener("change",()=>{streamLimit=20;paintStream();});
 el("subjectStreamMore").addEventListener("click",()=>{streamLimit+=20;paintStream();});
+el("subjectStreamLink").addEventListener("click",()=>{
+  if(!current||!streamData)return;
+  el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";streamLimit=20;paintStream();
+  el("streamHeading").scrollIntoView({block:"start"});el("streamHeading").focus({preventScroll:true});
+});
 el("subjectMaterialsLink").addEventListener("click",()=>{
   if(!current||!streamData)return;
   el("subjectStreamSearch").value="";el("subjectStreamFilter").value="material";
-  streamLimit=20;paintStream();el("subjectStreamFilter").focus();
+  streamLimit=20;paintStream();el("streamHeading").scrollIntoView({block:"start"});el("streamHeading").focus({preventScroll:true});
 });
 function renderClassContext(stream){
   const host=el("subjectClassroomSchedule");host.replaceChildren();
@@ -456,7 +499,7 @@ function renderClassContext(stream){
   discussionControls();
 }
 async function loadStatuses(tasks,grades=new Map()){
-  const map=new Map(),queue=tasks.filter(task=>!grades.has(task.taskId)&&task.windowStatus!=="upcoming");
+  const map=new Map(),queue=tasks; // A released grade does not rule out a subsequent revision request.
   let next=0;
   const worker=async()=>{while(next<queue.length){const task=queue[next++];
     try{
@@ -486,7 +529,7 @@ async function refreshLegacy(){
     setStatus(tasks.length||grades.size?"Existing programming classroom loaded. Announcements will join this stream after verified school access is linked.":"Your programming classroom is ready. No current assignments were found.");
   }catch(error){
     if(turn===epoch)setStatus(error?.message||"Your existing programming classroom could not be loaded.",true);
-  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;}}
+  }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
 }
 
 async function refresh(){
@@ -526,14 +569,13 @@ async function refresh(){
   }finally{if(turn===epoch){busy=false;el("subjectRefresh").disabled=false;discussionControls();}}
 }
 el("subjectPostForm").addEventListener("submit",event=>{event.preventDefault();void publishDiscussion("create",el("subjectPostBody").value);});
-el("subjectOfferingSelect").addEventListener("change",event=>{
-  if(discussionBusy){event.target.value=current?.offeringId||"";return;}
-  const selected=(profile?.classes||[]).find(item=>item.offeringId===event.target.value);
-  if(!selected)return;const q=new URLSearchParams();q.set("subjectId",selected.subjectId);q.set("subject",selected.subject);q.set("offeringId",selected.offeringId);
-  if(legacyMode)q.set("legacy","1");
-  else if(picker?.scope.current?.schoolId)q.set("schoolId",picker.scope.current.schoolId);
-  location.href="student-subject.html?"+q.toString();
+el("subjectSwitchButton").addEventListener("click",()=>{
+  const dialog=el("subjectSwitchDialog");
+  if(busy||discussionBusy||el("subjectOfferingWrap").hidden||dialog.open)return;
+  dialog.showModal();
+  (el("subjectSwitchChoices").querySelector('[aria-current="true"]')||el("subjectSwitchChoices").querySelector("button"))?.focus();
 });
+el("subjectSwitchClose").addEventListener("click",closeSubjectSwitch);
 el("subjectRefresh").addEventListener("click",()=>void (legacyMode?refreshLegacy():refresh()));
 
 picker=createTenantSchoolPicker({
