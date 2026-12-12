@@ -57,6 +57,9 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-prompt{min-height:104px;margin:.4rem 0 .65rem}
     #schoolAssessmentStudioHost .tl-choice-label{font-size:.8rem;font-weight:800;color:#334155}
     #schoolAssessmentStudioHost .tl-choice-question-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem}
+    #schoolAssessmentStudioHost .tl-choice-item-tools{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;min-width:0}
+    #schoolAssessmentStudioHost .tl-choice-item-tools .tl-action{min-height:44px;padding:.4rem .65rem;font-size:.75rem}
+    #schoolAssessmentStudioHost .tl-choice-item-tools .tl-action:disabled{opacity:.4;cursor:not-allowed}
     #schoolAssessmentStudioHost .tl-choice-points{display:flex;align-items:center;gap:.5rem;font-size:.8rem;font-weight:700}
     #schoolAssessmentStudioHost .tl-choice-points .tl-input{width:82px;margin:0;padding:.5rem}
     #schoolAssessmentStudioHost .tl-choice-options{display:grid;gap:.4rem;margin-top:.35rem}
@@ -448,5 +451,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-question-content");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-question-operations");
 }
