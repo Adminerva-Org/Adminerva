@@ -264,3 +264,21 @@ test("scheduled public display notices retain audience, expiry and publisher rev
  assert.deepEqual(rows.get(path+"/revisions/2").audiences,["public_display"]);
  assert.equal((await api(req("student","list"))).items.length,0);
 });
+
+
+test("public event dates use the canonical notice lifecycle and immutable revisions",async()=>{
+ const {api,rows,db}=fixture(),now=Date.now(),startsAt=now+120000,endsAt=now+3600000;
+ const payload={...fields,audiences:["public_display"],publish:true,scheduledAt:now+60000,expiresAt:endsAt,publicEvent:{startsAt,endsAt}};
+ for(const bad of [{audiences:["all"]},{publicEvent:{startsAt:endsAt,endsAt}},{publicEvent:{startsAt,endsAt,studentName:"private"}},{expiresAt:endsAt+1},{publicEvent:{startsAt,endsAt:startsAt+32*86400000}}])assert.throws(()=>content({...payload,...bad}));
+ await assert.rejects(api(req("teacher","create",payload)),/Only a School Administrator/);
+ await api(req("admin","create",payload));
+ assert.deepEqual(rows.get(path).publicEvent,{startsAt,endsAt});
+ assert.deepEqual(rows.get(path+"/revisions/1").publicEvent,{startsAt,endsAt});
+ assert.equal((await api(req("admin","create",payload))).replayed,true);
+ assert.equal(await activateScheduledNotice({db,ref:db.doc(path),now:now+60000,stamp:()=>({toMillis:()=>now+60000})}),"published");
+ assert.deepEqual(rows.get(path+"/revisions/2").publicEvent,{startsAt,endsAt});
+ assert.equal((await api(req("student","list"))).items.length,0);
+ const managed=await api(req("admin","manage"));assert.deepEqual(managed.items[0].publicEvent,{startsAt,endsAt});
+ await api(req("admin","archive",{announcementId:id,expectedRevision:2}));
+ assert.deepEqual(rows.get(path+"/revisions/3").publicEvent,{startsAt,endsAt});
+});
