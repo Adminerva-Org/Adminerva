@@ -80,6 +80,7 @@ function openAction(mode) {
 }
 byId("action-close").addEventListener("click",()=>actionDialog.close());
 actionDialog.addEventListener("close",()=>{
+  if(actionDialog.open) return;
   actionMode=null;
   byId("action-title").textContent="";
   byId("action-text").textContent="";
