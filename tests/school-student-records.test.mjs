@@ -402,3 +402,55 @@ test("graduation departure blocks active study, unrelated roles, ambiguous ident
  assert.equal(eligibleAlumniReturn(returning),true);
  for(const change of [{registrations:[]},{registrations:[ended]},{person:{...person,accountResponsibility:"guardian"}},{member:{...returning.member,roles:["student","teacher"]}},{registrations:[{...returning.registrations[0],schoolId:"other"}]}])assert.equal(eligibleAlumniReturn({...returning,...change}),false);
 });
+
+
+async function alumniDepartureTransactionChecks({alumniDepartureAction,alumniGraduationReview,assert}){
+ const schoolId="pilot-school",personId="p",registrationId="r",root="schools/"+schoolId+"/",memberPath=root+"memberships/u",indexPath="platform_users/u/memberships/"+schoolId;
+ const grad={schoolId,personId,status:"ended",endReasonType:"progression",progressionType:"graduation",graduated:true,yearId:"y",programId:"pr",termId:"t",sectionId:"s",revision:2};
+ const event={schoolId,personId,registrationId,action:"student_registration_progressed",progressionType:"graduation",fromYearId:"y",fromProgramId:"pr",fromTermId:"t",fromSectionId:"s"};
+ function fixture(){
+  const rows=new Map(Object.entries({
+   ["platform_schools/"+schoolId]:{state:"active",compatibilityMode:"v4_only",provisioningMode:"standard"},
+   [root+"memberships/admin"]:{schoolId,status:"active",roles:["school_admin"]},
+   [root+"people/p"]:{schoolId,kind:"student",status:"active",authUid:"u",revision:2},
+   [memberPath]:{schoolId,personId,status:"active",roles:["student"],revision:3},
+   [indexPath]:{schoolId,status:"active",roles:["student"],revision:3},
+   [root+"student_registrations/r"]:grad,[root+"enrollments/e"]:{schoolId,personId,status:"ended",revision:2},
+   [root+"directory_audit/graduation"]:event,
+   "schools/other-school/memberships/u":{schoolId:"other-school",personId:"other",status:"active",roles:["student"],revision:1}
+  }));let serial=0,writes=0;
+  const ref=path=>({path,id:path.split("/").at(-1)}),snap=r=>({id:r.id,ref:r,exists:rows.has(r.path),data:()=>rows.get(r.path)});
+  function query(path,filters=[],limit=Infinity){return {where:(field,op,value)=>query(path,[...filters,[field,value]],limit),limit:n=>query(path,filters,n),doc:()=>ref(path+"/audit"+(++serial)),read:()=>{const docs=[...rows.keys()].filter(k=>k.startsWith(path+"/")&&k.split("/").length===path.split("/").length+1&&filters.every(([key,v])=>rows.get(k)[key]===v)).slice(0,limit).map(k=>snap(ref(k)));return {docs,size:docs.length};}};}
+  const db={doc:ref,collection:query,runTransaction:async fn=>{
+   const staged=[];let wrote=false;
+   const tx={get:async r=>{if(wrote)throw Error("read after write");return r.read?r.read():snap(r);},update(r,v){wrote=true;if(!rows.has(r.path))throw Error("missing");staged.push([r.path,{...rows.get(r.path),...v}]);},set(r,v){wrote=true;staged.push([r.path,v]);},create(r,v){wrote=true;if(rows.has(r.path))throw Error("duplicate");staged.push([r.path,v]);}};
+   const result=await fn(tx);for(const [k,v] of staged){rows.set(k,v);writes++;}return result;
+  }};
+  const call=(input,ctx={})=>alumniDepartureAction({db,ctx:{schoolId,uid:"admin",roles:["school_admin"],...ctx},input:{personId,registrationId,...input},reviewGraduation:alumniGraduationReview});
+  const preview=()=>call({action:"preview_alumni_departure"}),apply=token=>call({action:"confirm_alumni_departure",confirmSchoolDeparture:true,reason:"Confirmed permanent departure",expectedReviewToken:token});
+  return {rows,preview,apply,call,writes:()=>writes};
+ }
+ const x=fixture(),review=await x.preview();assert.equal(review.canApply,true);assert.equal(x.writes(),0);
+ assert.equal(review.uid,undefined);
+ const result=await x.apply(review.reviewToken);assert.equal(result.status,"suspended");assert.equal(x.writes(),3);
+ assert.equal(x.rows.get(memberPath).studentAccessEndReason,"graduation_departure");
+ assert.equal(x.rows.get(indexPath).status,"suspended");
+ assert.equal(x.rows.get("schools/other-school/memberships/u").status,"active");
+ assert.equal(x.rows.get(root+"people/p").authUid,"u");assert.equal(x.rows.get(root+"student_registrations/r").status,"ended");
+ await assert.rejects(x.apply(review.reviewToken),e=>e.code==="failed-precondition");assert.equal(x.writes(),3);
+ for(const [path,record] of [
+  [root+"student_registrations/next",{schoolId,personId,status:"active",revision:1}],
+  [root+"enrollments/club",{schoolId,personId,status:"active",revision:1}],
+  [root+"enrollment_applications/return",{schoolId,personId,status:"accepted",revision:1}],
+  [memberPath,{schoolId,personId,status:"active",roles:["student","teacher"],revision:3}],
+  ["platform_test_accounts/u",{kind:"student",status:"retired"}]
+ ]){const a=fixture(),p=await a.preview();a.rows.set(path,record);await assert.rejects(a.apply(p.reviewToken),e=>e.code==="failed-precondition");assert.equal(a.writes(),0);}
+ const stale=fixture(),p=await stale.preview();stale.rows.set(root+"enrollments/e",{schoolId,personId,status:"ended",revision:3});await assert.rejects(stale.apply(p.reviewToken),e=>e.code==="failed-precondition");assert.equal(stale.writes(),0);
+ const unauthorized=fixture();await assert.rejects(unauthorized.call({action:"preview_alumni_departure"},{roles:["registrar"]}),e=>e.code==="permission-denied");await assert.rejects(unauthorized.call({action:"preview_alumni_departure"},{platformOverride:true}),e=>e.code==="permission-denied");
+}
+
+test("alumni departure only retires reviewed school membership and preserves identity and history",async()=>{
+ const {alumniDepartureAction}=require("../functions/school-alumni-departure.js");
+ const {alumniGraduationReview}=require("../functions/school-student-records.js");
+ await alumniDepartureTransactionChecks({alumniDepartureAction,alumniGraduationReview,assert});
+});
