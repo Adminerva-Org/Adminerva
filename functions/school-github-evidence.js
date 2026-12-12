@@ -1,4 +1,5 @@
 "use strict";
+const {singleSubmission}=require("./assessment-submission-policy.js");
 /**
  * V4 GitHub evidence state machine.
  * Stores repository identifiers and immutable commit selections only.
@@ -190,6 +191,7 @@ function createSchoolGithubEvidenceService({db}){
       if(prior.status==="submitted"&&prior.evidenceDigest===digest){
         receipt={evidenceId,version:prior.currentVersion,status:"submitted",alreadyExisted:true};return;
       }
+      if(singleSubmission(assessment))deny("failed-precondition","Quizzes and exams accept only one final submission.");
       if(prior.status!=="reopened")
         deny("failed-precondition","Evidence is already submitted. Your teacher must request a revision before changes.");
       version=prior.currentVersion+1;
@@ -351,6 +353,7 @@ function createSchoolGithubEvidenceService({db}){
   }
 
   if(input.action==="request_revision"){
+   if(singleSubmission(taskData))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
    const reason=String(input.reason||"").trim();
    if(reason.length>2000)deny("invalid-argument","Revision feedback is too long.");
    const extension=extensionTimestamp(input.extensionDueAt);
