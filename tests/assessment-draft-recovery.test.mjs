@@ -88,3 +88,27 @@ test("memory-only draft cannot be discarded by Close or Escape before cloud conf
   assert.match(client,/if\(generalBusy\|\|!mayCloseGeneralSubmission\(\)\)return/);
   assert.match(client,/if\(generalBusy\|\|!mayCloseGeneralSubmission\(\)\)\{event\.preventDefault\(\);return;\}/);
 });
+
+test("identification recovery preserves typed answers without exposing answer keys",()=>{
+ const idContext={...context,source:"identification"};
+ const original={answers:[{questionId:"q1",text:"  Hyper Text Markup Language  "},{questionId:"q2",text:" Pa "}]};
+ assert.deepEqual(draftPayload("identification",{answers:[...original.answers].reverse()}),original);
+ assert.equal(sameDraftPayload("identification",original,{answers:[{questionId:"q1",text:original.answers[0].text.trim()},original.answers[1]]}),false);
+ assert.throws(()=>draftPayload("identification",{answers:[original.answers[0],original.answers[0]]}));
+ assert.throws(()=>draftPayload("identification",{answers:[{questionId:"q1",text:"x".repeat(501)}]}));
+ const db=storage();
+ assert.equal(writeDeviceAssessmentDraft(db,idContext,{payload:original,pending:true,revision:2}),true);
+ assert.deepEqual(readDeviceAssessmentDraft(db,idContext).payload,original);
+ assert.equal(readDeviceAssessmentDraft(db,{...idContext,schoolId:"other"}),null);
+ assert.equal(readDeviceAssessmentDraft(db,{...idContext,source:"multiple_choice"}),null);
+ const saved=readDeviceAssessmentDraft(db,idContext);
+ assert.equal(preserveRecoveryAssessmentDraft(db,idContext,saved),true);
+ clearDeviceAssessmentDraft(db,idContext);
+ assert.deepEqual(readRecoveryAssessmentDraft(db,idContext).payload,original);
+ const service=readFileSync("functions/school-gradebook.js","utf8");
+ assert.match(service,/identification_review","identification_preview"/);
+ assert.match(service,/previewOnly:true/);
+ const student=readFileSync("js/student/v4-assessments.mjs","utf8");
+ assert.match(student,/expectedDraftRevision:session\.revision/);
+ assert.match(student,/data-identification-answer/);
+});
