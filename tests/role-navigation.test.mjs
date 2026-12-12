@@ -351,3 +351,21 @@ test("Home Resume does not read another school or an unscoped legacy key in mult
  assert.equal(homeResumeCandidate("u",scope),"");
  assert.equal(homeResumeCandidate("u",{verifiedSchoolId:"school-b"}),"");
 });
+
+
+test("workspace categories distinguish commerce, personnel and institutional services without granting departmental access",()=>{
+ const admin=nav("school-admin.html","","",{isSchoolAdmin:true});
+ const ids=id=>admin.workspaces.find(w=>w.id===id).groups.flatMap(g=>g.items.map(i=>i[0]));
+ assert.equal(admin.workspaces.find(w=>w.id==="department"),undefined);
+ assert.ok(ids("finance").includes("cafeteria"));assert.ok(ids("finance").includes("school-store"));
+ assert.ok(!ids("operations").includes("cafeteria"));
+ assert.ok(ids("hr").includes("compensation"));assert.ok(!ids("finance").includes("compensation"));
+ assert.deepEqual(admin.workspaceSections.find(s=>s.id==="business").items.map(w=>w.id),["finance","hr"]);
+ assert.deepEqual(admin.workspaceSections.find(s=>s.id==="institutional").items.map(w=>w.id),["communications","documents-compliance"]);
+ for(const ctx of [teacher,student,{isRegistrar:true}]){
+  assert.ok(!nav("teacher-home.html","","",ctx).workspaces.some(w=>["finance","hr","health-services","operations"].includes(w.id)));
+ }
+ for(const id of ["finance","hr","health-services","operations","communications","documents-compliance"]){
+  assert.ok(admin.workspaces.find(w=>w.id===id).groups.every(g=>g.items.every(i=>i[3].future)));
+ }
+});
