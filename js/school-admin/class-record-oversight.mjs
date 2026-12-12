@@ -3,7 +3,7 @@ import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
 
-import {createGradeApprovalPanel,pickerApprovalScope} from "./grade-approval-panel.mjs?v=20261213-1";
+import {createGradeApprovalPanel,pickerApprovalScope} from "./grade-approval-panel.mjs?v=20261213-2";
 const el=id=>document.getElementById(id);
 const approvalPanel=createGradeApprovalPanel(el("cro-grade-approval"),{allowPolicy:true});
 const api=observedAcademicCallable("schoolClassRecordAdmin",httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassRecordAdmin"));

@@ -1657,7 +1657,7 @@ function gradeApprovalStatus(preview){
   if(receipt){
     const base="Revision "+receipt.revision+" · ";
     if(receipt.state==="returned_for_correction"||receipt.state==="rejected")return base+(receipt.state==="rejected"?"Rejected":"Returned for correction")+(receipt.reason?" — "+receipt.reason:"")+". Review the Class Record and finalize a new revision.";
-    if(receipt.state==="approval_chain_complete")return base+"Approval chain complete. Official recording and release authorization are not yet enforced.";
+    if(receipt.state==="approval_chain_complete")return base+"Approval chain complete. Registrar can verify recording readiness. Official recording, locking and release authorization are not yet enforced.";
     if(receipt.currentStage)return base+"Awaiting "+stageLabel[receipt.currentStage]+" · "+receipt.completedStages+"/"+receipt.stages.length+" approved"+(receipt.late?" · submitted late":"")+". Submission does not release grades.";
     return base+"Submitted for review without a configured approval chain.";
   }
