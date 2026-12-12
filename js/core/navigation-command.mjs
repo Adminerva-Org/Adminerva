@@ -7,12 +7,13 @@ export function navigationPreferenceKey(dataset){
 }
 export function commandCatalog(ia){
   const entries=[],seen=new Map();
+  const categories=new Map((ia.workspaceSections||[]).flatMap(section=>section.items.map(workspace=>[workspace.id,section.label])));
   const add=(workspace,group,title,route,meta={},id="")=>{
     if(typeof route!=="string"||!/^[a-z0-9-]+\.html(?:[?#].*)?$/i.test(route) )return;
     if(meta.future&&!meta.preview)return;
     const preview=meta.preview===true||route.startsWith("future-workspace.html");
     if(preview&&!ia.navigationPreview)return;
-    const searchText=[title,workspace.label,group,meta.tip||"",workspace.description||""].join(" ").toLowerCase();
+    const searchText=[title,workspace.label,categories.get(workspace.id)||"",group,meta.tip||"",workspace.description||""].join(" ").toLowerCase();
     if(seen.has(route)){seen.get(route).searchText+=" "+searchText;return;}
     const entry={workspaceId:workspace.id,title,group,workspace:workspace.label,route,preview,id,searchText};seen.set(route,entry);entries.push(entry);
   };
