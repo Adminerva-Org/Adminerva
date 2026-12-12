@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
+import {schoolAssignmentState,schoolAssignmentToneClass} from "../js/student/school-assignment-state.mjs";
 import {assessmentStatus,assessmentTargetDetails,asDate} from "../js/student/assessment-state.mjs";
 
 test("Playground installs the global ZIP constructor before the editor's AMD loader",()=>{
@@ -113,7 +114,7 @@ test("student assignment views prioritize actionable work and retain historical 
   const source=readFileSync(new URL("../js/student/v4-assessments.mjs",import.meta.url),"utf8");
   const start=source.indexOf("  function assignmentState("),end=source.indexOf("  function appendDetails(",start);
   assert.ok(start>=0&&end>start);
-  const context=vm.createContext({Date});
+  const context=vm.createContext({Date,schoolAssignmentState,schoolAssignmentToneClass});
   vm.runInContext(source.slice(start,end),context);
   const now=1700000000000;
   const group=(task,submission={},grade=null)=>{Object.assign(context,{task,submission,grade,now});return vm.runInContext("filterGroups(task,submission,grade,now)",context);};
@@ -161,24 +162,49 @@ test("compact student workspaces retain official links and controls",()=>{
   assert.doesNotMatch(html("student-support.html"),/OLD Repository Settings/);
   assert.match(html("student-playground.html"),/id="studioSubmitAssessment"/);
 });
-test("classroom action summary respects locked exams and confirmed saved work",()=>{
+test("classroom and assignment cards share the same task state and preserve uncertain status",()=>{
   const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
-  const start=source.indexOf("function stateFor("),end=source.indexOf("function badge(",start);
+  const start=source.indexOf("function legacyStateFor("),end=source.indexOf("function badge(",start);
   assert.ok(start>=0&&end>start);
-  const context=vm.createContext({Date});
+  const context=vm.createContext({Date,schoolAssignmentState});
   vm.runInContext(source.slice(start,end),context);
-  const state=(task,submission,grade)=>{context.task=task;context.submission=submission;context.grade=grade;return vm.runInContext("stateFor(task,submission,grade)",context);};
-  assert.equal(state({windowStatus:"waiting_for_teacher"},null,null).action,false);
-  assert.equal(state({manualOpenRequired:true,manualAccessState:"closed"},null,null).label,"Closed by teacher");
-  assert.equal(state({manualOpenRequired:true,manualAccessState:"closed"},{canSubmitClosedExam:true,closedExamCheckpoint:{projectRevision:2}},null).action,true);
-  assert.equal(state({submissionDeadlinePassed:true},null,null).action,false);
-  assert.equal(state({windowStatus:"upcoming"},null,null).action,false);
-  assert.equal(state({}, {error:"offline"},null).action,false);
-  assert.equal(state({},null,{awarded:0}).label,"Graded");
-  assert.equal(state({windowStatus:"open"},null,null).action,true);
+  const now=1700000000000;
+  const cases=[
+    [{windowStatus:"waiting_for_teacher"},{},null],
+    [{manualOpenRequired:true,manualAccessState:"closed",submissionDeadlinePassed:false},{},null],
+    [{manualOpenRequired:true,manualAccessState:"closed",submissionDeadlinePassed:true},{},null],
+    [{manualOpenRequired:true,manualAccessState:"closed"},{canSubmitClosedExam:true,closedExamCheckpoint:{projectRevision:2}},null],
+    [{submissionDeadlinePassed:true},{},null],
+    [{windowStatus:"upcoming"},{},null],
+    [{windowStatus:"open",late:true},{},null],
+    [{windowStatus:"open"},{},null],
+    [{windowStatus:"open"},null,null],
+    [{},{error:"offline"},null],
+    [{},{},{awarded:0}],
+    [{},{status:"reopened",revisionDueAt:now+60000,submitted:true},{awarded:0}],
+    [{},{status:"reopened",revisionDueAt:now-1,submitted:true},null],
+    [{},{status:"reopened",submitted:true},null],
+    [{submissionSource:"studio"},{submitted:true,canResubmit:true},null]
+  ];
+  for(const [task,submission,grade] of cases){
+    Object.assign(context,{task,submission,grade,now});
+    const classroom=vm.runInContext("stateFor(task,submission,grade,now)",context),expected=schoolAssignmentState(task,submission,grade,now);
+    assert.equal(classroom.label,expected.label);assert.equal(classroom.groups,expected.groups);assert.equal(classroom.action,expected.action);assert.equal(classroom.unknown,expected.unknown);
+  }
+  assert.equal(schoolAssignmentState({windowStatus:"open"},null,null,now).action,false);
+  assert.equal(schoolAssignmentState({windowStatus:"open"},null,null,now).unknown,true);
+  assert.equal(schoolAssignmentState({},{},{awarded:0},now).label,"Graded");
+  assert.equal(schoolAssignmentState({},{status:"reopened",revisionDueAt:now+60000},{awarded:0},now).label,"Revision requested");
+  assert.equal(schoolAssignmentState({windowStatus:"open",late:true},{},null,now).groups,"action overdue");
   assert.ok(source.includes('el("subjectStreamFilter").value="material"'));
   assert.ok(source.includes('Boolean(item.offeringId)'));
   assert.ok(source.includes('profile=null;current=null;streamData=null'));
+  assert.ok(source.includes('queue=tasks; // A released grade'));
+  assert.ok(source.includes('revision?submission?.revisionDueAt:task.dueAt'));
+  const html=readFileSync(new URL("../student-subject.html",import.meta.url),"utf8");
+  assert.ok(html.includes('id="subjectStreamLink"'));
+  assert.ok(html.includes('order-1 lg:order-2'));
+  assert.ok(html.includes("Optional learning tools"));
 });
 test("student classroom discussion fails closed outside the exact verified context",()=>{
   const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
