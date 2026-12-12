@@ -7,6 +7,7 @@ import {initializeTestEnvironment} from "@firebase/rules-unit-testing";
 import {readFileSync} from "node:fs";
 import classroom from "../functions/school-classroom-stream.js";
 import academics from "../functions/school-academics.js";
+import schedules from "../functions/school-schedules.js";
 let app,db,env,service;
 const schoolId="classroom-page-school",prefix="schools/"+schoolId+"/",offeringId="work-immersion";
 const auth=uid=>({uid,token:{email_verified:true,email:uid+"@example.test"}});
@@ -73,4 +74,30 @@ test("page cursors never grant school, offering, post or revoked enrollment acce
  const ref=db.doc(prefix+"enrollments/"+academics.rowKey("person",offeringId));await ref.update({status:"ended"});
  try{await assert.rejects(call("student",{action:"list",pageVersion:1,postCursor:cursor}),{code:"permission-denied"});await assert.rejects(call("student",{action:"list_comments",postId:"p000",commentCursor}),{code:"permission-denied"});}
  finally{await ref.update({status:"active"});}
+});
+
+test("student weekly schedule exposes only currently enrolled active offerings and no teacher-private data",async()=>{
+ const invoke=(uid,data={})=>schedules.createSchoolScheduleService({db})({auth:auth(uid),data:{schoolId,action:"my_student_schedule",...data}});
+ const meeting={day:"mon",startTime:"08:00",endTime:"09:00",room:"Room 1",privateNote:"not projected"};
+ const scheduleRef=db.doc(prefix+"class_schedules/"+offeringId),enrollment=db.doc(prefix+"enrollments/"+academics.rowKey("person",offeringId));
+ await Promise.all([
+  db.doc(prefix+"configuration/profile").set({timezone:"Asia/Manila"}),
+  scheduleRef.set({schoolId,offeringId,status:"active",meetings:[meeting],privateNote:"teacher only"}),
+  db.doc(prefix+"class_schedules/programming").set({schoolId,offeringId:"programming",status:"active",meetings:[meeting]})
+ ]);
+ const expected={schoolId,timezone:"Asia/Manila",schedules:[{offeringId,meetings:[{day:"mon",startTime:"08:00",endTime:"09:00",room:"Room 1"}]}]};
+ assert.deepEqual(await invoke("student"),expected);
+ assert.deepEqual(await invoke("student",{offeringId:"programming",personId:"someone-else"}),expected);
+ await assert.rejects(invoke("teacher"),{code:"permission-denied"});
+ await assert.rejects(invoke("student",{schoolId:"other-school"}),{code:"permission-denied"});
+ await assert.rejects(invoke("student",{action:"my_official_schedule"}),{code:"permission-denied"});
+ await scheduleRef.update({status:"archived"});
+ assert.deepEqual((await invoke("student")).schedules,[{offeringId,meetings:[]}]);
+ await scheduleRef.update({status:"active",schoolId:"other-school"});
+ assert.deepEqual((await invoke("student")).schedules,[{offeringId,meetings:[]}]);
+ await scheduleRef.update({schoolId});
+ await enrollment.update({status:"ended"});
+ try{assert.deepEqual((await invoke("student")).schedules,[]);}finally{await enrollment.update({status:"active"});}
+ const person=db.doc(prefix+"people/person");await person.update({authUid:"other"});
+ try{await assert.rejects(invoke("student"),{code:"permission-denied"});}finally{await person.update({authUid:"student"});}
 });
