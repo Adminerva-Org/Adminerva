@@ -13,7 +13,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
-const {SOURCE:CHOICE_SOURCE,freezeQuestions,normalizeChoiceSettings,choicePresentation}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,freezeQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
@@ -794,7 +794,7 @@ function createSchoolAssessmentService({db}){
         unique.set(doc.id,doc);
     docs=[...unique.values()];
    }
-   return {choiceContentVersion:1,assessments:docs.map(doc=>({
+   return {choiceContentVersion:1,choiceLearningSupportVersion:1,assessments:docs.map(doc=>({
       taskId:doc.id,blueprintId:doc.data().blueprintId||null,
       blueprintRevision:doc.data().blueprintRevision||null,
       title:doc.data().title,description:doc.data().description||"",
@@ -899,6 +899,14 @@ function createSchoolAssessmentService({db}){
      const includeQuestions=choiceSettings&&(input.action==="student_task"||input.includeChoiceQuestions!==false)&&lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true);
      const presentation=choiceSettings&&(includeQuestions||choiceSettings.shuffleQuestions)?
        choicePresentation(task.multipleChoiceQuestions||[],choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions}):null;
+     // Only exact eligible open task requests may receive explicitly enabled hints.
+     // The private key and all answer feedback remain server-only.
+     if(includeQuestions&&input.action==="student_task"&&hintsAllowed(task)){
+      const privateSnapshot=await db.doc(prefix+"assessment_private/"+doc.id).get();
+      const key=privateSnapshot.data();
+      if(key&&key.schoolId===ctx.schoolId&&key.taskId===doc.id&&key.blueprintId===task.blueprintId&&key.blueprintRevision===task.blueprintRevision)
+       presentation.questions=projectChoiceHints(presentation.questions,key.multipleChoiceKey,task);
+     }
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",submissionPolicy:task.submissionPolicy||null,rubric:waiting?[]:task.rubric||[],
