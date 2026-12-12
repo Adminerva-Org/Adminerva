@@ -82,6 +82,15 @@ export function publicSchoolLogo(value){
    return {mime:"image/jpeg",base64:value.base64};
  }catch{return null;}
 }
+export function publicServiceInfo(value,validUntil){
+  if(value==null)return null;
+  if(typeof value!=="object"||Array.isArray(value)||!plain(value.hours,120)||!plain(value.instructions,180)||
+    /[\u0000-\u001f\u007f-\u009f]/.test(value.hours+value.instructions)||
+    !["information_only","open","limited","closed"].includes(value.status))return null;
+  if(value.status==="information_only"?value.statusUntil!==null||(!value.hours.trim()&&!value.instructions.trim()):
+    !Number.isSafeInteger(value.statusUntil)||value.statusUntil<validUntil||value.statusUntil>8640000000000000)return null;
+  return {hours:value.hours,instructions:value.instructions,status:value.status,statusUntil:value.statusUntil};
+}
 export function receivedLobbyFeed(reply,elapsedMs){
   if(!isInformationChannel(reply)||!plain(reply.label,100)||!reply.label.trim()||
     !plain(reply.schoolName,160)||!reply.schoolName.trim()||
@@ -99,11 +108,18 @@ export function receivedLobbyFeed(reply,elapsedMs){
   const items=[];
   for(const row of reply.items){
     if(!plain(row?.title,100)||!row.title.trim()||!plain(row.body,300)||!row.body.trim()||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<reply.validUntil)return null;
-    items.push({title:row.title,body:row.body,visibleUntil:row.visibleUntil});
+    let event=null;
+    if(row.event!=null){
+      const e=row.event;
+      if(!Number.isSafeInteger(e.startsAt)||e.startsAt<=0||!Number.isSafeInteger(e.endsAt)||e.endsAt>8640000000000000||
+         e.startsAt>=e.endsAt||e.endsAt-e.startsAt>31*86400000||e.endsAt<row.visibleUntil)return null;
+      event={startsAt:e.startsAt,endsAt:e.endsAt};
+    }
+    items.push({title:row.title,body:row.body,visibleUntil:row.visibleUntil,...(event?{event}:{})});
   }
   // Explicit projection; no private metadata or classroom fields.
   return {channelType:reply.channelType,displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
-    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo)};
+    timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo),serviceInfo:publicServiceInfo(reply.serviceInfo,reply.validUntil)};
 }
 export function receivedFeed(reply, elapsedMs) {
   if(isInformationChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
