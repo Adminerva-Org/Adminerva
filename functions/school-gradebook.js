@@ -145,6 +145,8 @@ function createSchoolGradebookService({db}){
       return {taskId,affectedResponses:preview.affectedResponses,pointsAdded:preview.pointsAdded,
        responses:answers.length,excluded:submissions.size-rows.length,previewOnly:true};
      }
+     if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)
+      deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
      return {taskId,...summary,excluded:submissions.size-rows.length};
     }
     return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
