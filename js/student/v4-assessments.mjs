@@ -137,7 +137,7 @@ if(panel&&list&&status&&schoolHost){
     }
     if(grade)return {label:"Graded",className:"bg-emerald-100 text-emerald-800"};
     if(submission?.submitted)return {
-      label:task.submissionSource==="studio"&&submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":
+      label:submission.canResubmit===true?"Submitted · Revision allowed":submission.status==="reviewed"?"Reviewed":
         submission.status==="approved"?"Evidence approved":"Submitted",
       className:"bg-blue-100 text-blue-800"
     };
@@ -294,10 +294,10 @@ if(panel&&list&&status&&schoolHost){
         }
         const actions=node("div","mt-4 flex flex-wrap gap-2");
         if(submission?.error)article.append(node("p","mt-3 text-sm text-amber-900","Submission status could not be confirmed. Refresh this page before starting a new submission."));
-        const canSubmit=!submission?.error&&(submission?.status==="reopened"?
+        const canSubmit=Boolean(submission&&!submission.error&&(submission.status==="reopened"?
           Number(submission.revisionDueAt||0)>Date.now():
-          !submission?.submitted&&!grade&&!task.submissionDeadlinePassed&&
-          !["upcoming","closed","waiting_for_teacher"].includes(task.windowStatus));
+          (!submission.submitted||submission.canResubmit===true)&&!grade&&!task.submissionDeadlinePassed&&
+          !["upcoming","closed","waiting_for_teacher"].includes(task.windowStatus)));
         if(task.submissionSource==="studio"&&task.manualOpenRequired===true&&task.manualAccessState!=="open"){
           article.append(node("p","mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-950",
             ["closed","closing","held"].includes(task.manualAccessState)
@@ -367,11 +367,12 @@ if(panel&&list&&status&&schoolHost){
           const canEdit=canSubmit&&(task.submissionSource!=="multiple_choice"||(task.choiceQuestionCount||task.multipleChoiceQuestions?.length||0)>0);
           const responseButton=node("button",
             "rounded-lg px-4 py-2.5 text-sm font-bold "+(canEdit?"bg-indigo-700 text-white":"border border-slate-300 text-slate-600"),
-            canEdit?(submission?.status==="reopened"?"Revise response":task.submissionSource==="multiple_choice"?"Answer assessment":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
+            canEdit?(submission?.status==="reopened"||submission?.canResubmit===true?"Revise response":task.submissionSource==="multiple_choice"?"Answer assessment":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
           responseButton.type="button";responseButton.disabled=!canEdit;
           if(canEdit)responseButton.addEventListener("click",()=>void (async()=>{
             if(task.submissionSource!=="multiple_choice"){openGeneralSubmission(task,submission);return;}
             if(responseButton.disabled)return;
+            const originalLabel=responseButton.textContent;
             const lease=scope.lease();responseButton.disabled=true;responseButton.textContent="Loading questions…";
             try{
               const detail=await scoped(scope,assessmentsApi,"student_task",{taskId:task.taskId});
@@ -381,7 +382,7 @@ if(panel&&list&&status&&schoolHost){
               openGeneralSubmission(detail.assignment,submission);
             }catch(error){
               if(generation===renderGeneration&&responseButton.isConnected)status.textContent=error?.message||"Questions unavailable. Refresh and retry.";
-            }finally{if(responseButton.isConnected){responseButton.disabled=false;responseButton.textContent="Answer assessment";}}
+            }finally{if(responseButton.isConnected){responseButton.disabled=false;responseButton.textContent=originalLabel;}}
           })());
           actions.append(responseButton);
         }
@@ -681,6 +682,12 @@ if(panel&&list&&status&&schoolHost){
       showDraftStatus(session,"This response was already submitted on another device. Refresh your assignments to view its official status.");
       return;
     }
+    if(Number(cloud.submissionVersion)!==session.submissionVersion){
+      session.loading=false;session.remoteVerified=false;session.conflict=true;
+      setDraftInputsEnabled(false);
+      showDraftStatus(session,"A newer submission was recorded. Close this editor and refresh assignments before revising.");
+      return;
+    }
     session.revision=Number(cloud?.revision||0);
     session.submissionVersion=Number(cloud?.submissionVersion||0);
     session.remoteVerified=true;session.loading=false;
@@ -753,7 +760,8 @@ if(panel&&list&&status&&schoolHost){
     generalDialog.classList.toggle("av-choice-response",isChoice);
     document.getElementById("v4GeneralSubmissionClose").setAttribute("aria-label",isChoice?"Close and keep draft":"Close response editor");
     document.getElementById("v4GeneralSubmissionCancel").textContent=isChoice?"Exit (keep draft)":"Cancel";
-    generalSubmitButton.textContent=isChoice?"Submit final answers":"Submit frozen response";
+    const repeatable=task.submissionPolicy?.version===1&&task.submissionPolicy.mode==="coursework";
+    generalSubmitButton.textContent=repeatable?"Submit response":isChoice?"Submit final answers":"Submit frozen response";
     generalDialog.querySelector(".overflow-y-auto").scrollTop=0;
     document.getElementById("v4LinkResponseFields").classList.toggle("hidden",!isLink);
     document.getElementById("v4TextResponse").value=current?.payload?.response||"";
@@ -766,7 +774,7 @@ if(panel&&list&&status&&schoolHost){
         (current.revisionDueAt?" · Extension deadline: "+date(current.revisionDueAt):""):"";
     generalStatus.textContent=current?.status==="reopened"?
       "Edit the prior frozen response and submit a new immutable version.":
-      isChoice?"Select one answer per question. Your final submission cannot be edited.":"Your response becomes read-only after submission unless your teacher requests a revision.";
+      repeatable?"You may submit an improved version while this task is open and before grading begins.":isChoice||task.submissionPolicy?.mode==="single"?"Your final submission cannot be edited.":"Your response becomes read-only after submission unless your teacher requests a revision.";
     detachGeneralDraft();
     const context=draftContext(task);
     if(!context){
@@ -812,9 +820,9 @@ if(panel&&list&&status&&schoolHost){
        generalDraft?.conflict||!generalDraft?.remoteVerified)return;
     const source=generalTask.submissionSource;
     const details=currentGeneralPayload(source);
-    const choiceNotice=source==="multiple_choice"?
-      "\n"+details.answers.length+" of "+(generalTask.multipleChoiceQuestions||[]).length+" answered. Unanswered questions earn zero. This submission is final.":
-      " Changes require a teacher revision request after submission.";
+    const repeatable=generalTask.submissionPolicy?.version===1&&generalTask.submissionPolicy.mode==="coursework";
+    const policyNotice=repeatable?" You may submit a new version before grading begins and while the task is open.":source==="multiple_choice"||generalTask.submissionPolicy?.mode==="single"?" This submission is final.":" Changes require a teacher revision request after submission.";
+    const choiceNotice=(source==="multiple_choice"?"\n"+details.answers.length+" of "+(generalTask.multipleChoiceQuestions||[]).length+" answered. Unanswered questions earn zero.":"")+policyNotice;
     if(!confirm("Submit this "+sourceLabel(source,generalTask).toLowerCase()+" for "+generalTask.title+"?"+choiceNotice))return;
     generalBusy=true;
     const submit=document.getElementById("v4GeneralSubmissionSubmit");
@@ -829,7 +837,7 @@ if(panel&&list&&status&&schoolHost){
         if(generalDraft!==session||session.conflict||!session.remoteVerified)
           throw Error("A newer cloud draft exists or the verified school changed. Reopen the editor before submitting.");
       }
-      const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId,...details,
+      const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId,...details,expectedSubmissionVersion:session.submissionVersion,
         ...(source==="multiple_choice"?{expectedDraftRevision:session.revision}:{})});
       generalStatus.textContent=receipt.alreadyExisted?
         "This exact response was already submitted. No duplicate version was created.":
