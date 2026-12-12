@@ -40,7 +40,7 @@ function resolveAccessCodeTarget(row,code){
  return {...department,pinEpoch:row.pinEpoch,codeFormat:format};
 }
 
-const {QUEUE_ACTIONS,eligible:queueEligible,manageQueue}=require("./school-display-queue.js");
+const {QUEUE_ACTIONS,eligible:queueEligible,manageQueue,closeOnDisable}=require("./school-display-queue.js");
 const ACTIONS=new Set([...QUEUE_ACTIONS,"display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel","display_channel_devices","revoke_display_channel_device","update_display_channel_presentation","update_display_channel_service_info"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const clean=(value,max,required=false)=>{
@@ -157,6 +157,7 @@ async function lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled,
    pinEpoch:disable?epoch:epoch+1,...(allocation?allocation.fields:{})};
  const result=informationProjection(next,schoolId,id);
  if(!result)deny("failed-precondition","Channel record needs review.");
+ if(disable)await closeOnDisable({db,tx,scope:target,uid,now});
  if(oldRef)tx.set(oldRef,retired);
  if(allocation)tx.create(allocation.ref,index);
  tx.set(ref,next);
