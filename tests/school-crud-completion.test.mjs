@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-ai-tools/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-learning-support/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -250,4 +250,17 @@ test("targeted authoring tools preserve unrelated fields and quality findings re
  assert.match(library,/fields\[index\+1\]\.accept\.checked/);
  assert.match(shell,/id="tl-ai-details"/);
  assert.match(shell,/id="tl-ai-quality"/);
+});
+
+test("learning support AI proposals do not change the key or enable hints automatically",async()=>{
+ const {learningSupportPayload,validateLearningSupportProposal,parseLearningSupportProposal}=await import("../js/assessment/question-ai-enhancement.mjs");
+ const p={hint:"Think of page structure",correctFeedback:"Correct",incorrectFeedback:"Review"};
+ const response={candidates:[{content:{parts:[{text:JSON.stringify(p)}]}}]};
+ assert.deepEqual(parseLearningSupportProposal(response),p);
+ assert.deepEqual(validateLearningSupportProposal({...p,hintEnabled:true,correctIndex:1}),p);
+ assert.throws(()=>validateLearningSupportProposal({...p,hint:"a".repeat(501)}));
+ assert.throws(()=>learningSupportPayload({prompt:"HTML",options:["a","b"],correctIndex:-1},{}));
+ assert.equal(learningSupportPayload({prompt:"HTML",options:["a","b"],correctIndex:0},{}).generationConfig.responseMimeType,"application/json");
+ assert.match(library,/choiceLearningSupportReady=result\.choiceLearningSupportVersion===1&&deployed\.choiceLearningSupportVersion===1/);
+ assert.match(library,/row\.readLearningSupport/);
 });
