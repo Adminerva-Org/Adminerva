@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {draftPayload,sameDraftPayload,assessmentDraftKey} from "../js/student/assessment-draft-recovery.mjs";
 const require=createRequire(import.meta.url);
-const {normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers}=require("../functions/multiple-choice-assessment.js");
+const {normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease}=require("../functions/multiple-choice-assessment.js");
 const {normalizePayload,digestSubmission}=require("../functions/school-assessment-submissions.js");
 const {reusableContent}=require("../functions/teacher-blueprints.js");
 const input=[
@@ -54,4 +54,16 @@ test("device choice drafts normalize selection order and remain isolated by scho
  const context={uid:"u1",schoolId:"s1",taskId:"t1",source:"multiple_choice"};
  assert.notEqual(assessmentDraftKey(context),assessmentDraftKey({...context,schoolId:"s2"}));
  assert.notEqual(assessmentDraftKey(context),assessmentDraftKey({...context,uid:"u2"}));
+});
+
+test("objective grades cannot be released while new submissions are permitted",()=>{
+ const base={submissionSource:"multiple_choice",lifecycle:"active",dueAt:{toMillis:()=>100}};
+ assert.equal(choiceReleaseAllowed(base,99),false);
+ assert.equal(choiceReleaseAllowed(base,100),false);
+ assert.equal(choiceReleaseAllowed(base,101),true);
+ assert.equal(choiceReleaseAllowed({...base,allowLateSubmissions:true},101),false);
+ assert.equal(choiceReleaseAllowed({...base,lifecycle:"closed",allowLateSubmissions:true},99),true);
+ assert.equal(choiceReleaseAllowed({...base,lifecycle:"archived"},101),false);
+ assert.throws(()=>assertChoiceRelease(base,99),{code:"failed-precondition"});
+ assert.equal(choiceReleaseAllowed({submissionSource:"studio"},99),true);
 });

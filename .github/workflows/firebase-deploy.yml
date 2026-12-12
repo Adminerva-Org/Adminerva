@@ -69,6 +69,8 @@ jobs:
               if grep -qxF "firestore.indexes.json" <<< "$changes"; then class_tv_indexes=true; fi
             elif [[ "$changes" == "functions/studio-browser-java-rollout.js" ]]; then
               scope=studio_browser_java
+            elif [[ "$changes" == "$(printf '%s\n' functions/multiple-choice-assessment.js functions/school-assessment-submissions.js functions/school-assessments.js functions/school-gradebook.js functions/teacher-blueprints.js)" ]]; then
+              scope=multiple_choice_lifecycle
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-projects.js)" ]]; then
               scope=studio_assignment_discovery
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-submissions.js)" ]]; then
@@ -222,6 +224,9 @@ jobs:
       - name: Deploy routine workflow changes
         if: steps.deploy_scope.outputs.scope == 'routine_actions'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:platformOperations,functions:platformPilotResearchOverview,functions:schoolPilotResearch,functions:pilotResearchRetention,functions:schoolAcademics,functions:schoolSchedules,functions:teacherBlueprints --non-interactive
+      - name: Deploy canonical objective assessment handlers
+        if: steps.deploy_scope.outputs.scope == 'multiple_choice_lifecycle'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:teacherBlueprints,functions:schoolAssessments,functions:schoolAssessmentSubmissions,functions:schoolGradebook --non-interactive
       - name: Deploy Functions and Firestore indexes
         if: steps.deploy_scope.outputs.scope == 'full'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only firestore:rules,firestore:indexes,functions --non-interactive
