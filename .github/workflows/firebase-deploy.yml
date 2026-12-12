@@ -72,6 +72,8 @@ jobs:
             elif grep -qxF 'functions/multiple-choice-assessment.js' <<< "$changes" &&
                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(multiple-choice-assessment|school-assessment-submissions|school-assessments|school-gradebook|teacher-blueprints)\.js$' || true)" ]]; then
               scope=multiple_choice_lifecycle
+            elif [[ "$changes" == "$(printf '%s\n' functions/school-assessment-workload.js functions/school-assessments.js)" ]] || [[ "$changes" == "functions/school-assessment-workload.js" ]]; then
+              scope=home_assessment_workload
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-projects.js)" ]]; then
               scope=studio_assignment_discovery
             elif [[ "$changes" == "$(printf '%s\n' functions/school-assessments.js functions/school-studio-submissions.js)" ]]; then
@@ -154,6 +156,9 @@ jobs:
       - name: Deploy classroom Java hotfix only
         if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
+      - name: Deploy read-only Home assessment workload
+        if: steps.deploy_scope.outputs.scope == 'home_assessment_workload'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAssessments --non-interactive
       - name: Deploy exact Studio project and assignment lookup
         if: steps.deploy_scope.outputs.scope == 'studio_assignment_discovery'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolStudioProjects,functions:schoolAssessments --non-interactive
