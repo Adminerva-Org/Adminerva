@@ -180,6 +180,24 @@ exports.schoolClassTvDisplay=onRequest({
 
 const {createSchoolAssessmentService}=require("./school-assessments.js");
 exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessmentService({db}),{diagnosticsService:"schoolAssessments"}));
+// Native sign-in stays fail-closed until signed-client and school acceptance.
+const {createNativeClientHandoffService}=require("./native-client-handoff.js");
+const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
+const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
+const nativePilot=nativePilotConfiguration();
+exports.nativeClientHandoff=onCall(
+ {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},
+ safeCallable(createNativeClientHandoffService({
+  db,auth:getAuth(),Timestamp,
+  enabled:nativePilot.enabled,
+  clientKindEnabled:nativePilot.clientKindEnabled,
+  pilotAccountAllowed:nativePilot.pilotAccountAllowed,
+  limiter:createNativeHandoffLimiter({
+   db,Timestamp,secret:nativePilot.rateSecret
+  })
+ }))
+);
+
 // Teacher Open/Close writes a durable outbox atomically with its exam state.
 // Delivery and roster capture must never block the teacher's callable.
 const {createSchoolStudioExamSessionFanout}=require("./school-studio-exam-fanout.js");
@@ -193,6 +211,11 @@ const {createSchoolStudentProfileService}=require("./school-student-profile.js")
 exports.schoolStudentProfile=onCall(callOptions,safeCallable(createSchoolStudentProfileService({db})));
 const {createSchoolStudentRecordsService}=require("./school-student-records.js");
 exports.schoolStudentRecords=onCall(callOptions,safeCallable(createSchoolStudentRecordsService({db})));
+const {createSchoolAnnouncementsService,createPlatformAnnouncementsService}=require("./school-announcements.js");
+exports.schoolAnnouncements=onCall(callOptions,safeCallable(createSchoolAnnouncementsService({db})));
+exports.platformAnnouncements=onCall(callOptions,safeCallable(createPlatformAnnouncementsService({db})));
+const {runScheduledAnnouncements}=require("./scheduled-announcements.js");
+exports.scheduledAnnouncements=onSchedule({region:"asia-southeast1",schedule:"every 5 minutes",timeZone:"Etc/UTC",timeoutSeconds:240,maxInstances:1,concurrency:1,retryCount:0},async()=>recordJob({db,name:"scheduledAnnouncements",run:()=>runScheduledAnnouncements({db})}));
 const {createSchoolClassroomStreamService}=require("./school-classroom-stream.js");
 exports.schoolClassroomStream=onCall(callOptions,safeCallable(createSchoolClassroomStreamService({db}),{diagnosticsService:"schoolClassroomStream"}));
 const {createSchoolStudioProjectService}=require("./school-studio-projects.js");

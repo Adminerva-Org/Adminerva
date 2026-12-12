@@ -1,3 +1,4 @@
+import {fetchNativeReleaseIndex} from "./native-release-index.mjs?v=20261130-1";
 import {detectDownloadPlatform,getInstallHint} from "./downloads-platform.mjs?v=20261123-1";
 const nav=navigator;
 const device=detectDownloadPlatform(nav.userAgent,nav.platform,nav.maxTouchPoints||0);
@@ -44,3 +45,35 @@ window.addEventListener("appinstalled",()=>{
  updateInstall();
 });
 updateInstall();
+
+async function renderOfficialDownloads(){
+ const status=document.getElementById("nativeReleaseStatus");
+ if(!status)return;
+ try{
+  const releases=await fetchNativeReleaseIndex();
+  for(const [platform,release] of Object.entries(releases)){
+   const slot=document.querySelector('[data-official-release="'+platform+'"]');
+   if(!slot)continue;
+   const heading=document.createElement("p");
+   heading.textContent="Official release · v"+release.version;
+   const children=[heading];
+   for(const asset of release.assets){
+    const a=document.createElement("a");
+    a.className="downloads-preview-link";
+    a.href=asset.url;
+    a.textContent="Download "+(platform==="macos"?(asset.arch==="arm64"?"Apple Silicon":"Intel"):platform==="windows"?"Windows x64":"Android APK");
+    a.rel="noopener noreferrer";
+    const details=document.createElement("details");
+    const summary=document.createElement("summary");summary.textContent="SHA-256 checksum";
+    const hash=document.createElement("p");hash.textContent=asset.sha256;hash.style.overflowWrap="anywhere";
+    details.append(summary,hash);
+    children.push(a,details);
+   }
+   slot.replaceChildren(...children);
+  }
+  status.textContent=Object.keys(releases).length?"Official downloads are listed above where available.":"No official native releases are listed yet.";
+ }catch{
+  status.textContent="Official download status is temporarily unavailable. Use the web version or try again later.";
+ }
+}
+void renderOfficialDownloads();

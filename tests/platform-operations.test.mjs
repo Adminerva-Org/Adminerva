@@ -159,3 +159,11 @@ test("scheduled invocation receipts distinguish skipped work, unknown and unavai
  const jobs=await readJobs(db,1000);assert.equal(jobs.find(row=>row.name==="pilotResearchRetention").status,"unavailable");assert.equal(jobs.find(row=>row.name==="pilotResearchRetention").consecutiveFailures,null);assert.equal(jobs.find(row=>row.name==="platformOperationsMonitoring").status,"skipped");assert.equal(jobs.find(row=>row.name==="monitoringMaintenance").status,"not_observed");
  const monitoring=await readMonitoring(db);assert.equal(monitoring.sources.digest,"unavailable");assert.equal(monitoring.policy.automatedChecks,false);
 });
+
+ test("scheduled announcement worker uses canonical five-minute operations receipts",async()=>{
+ const {JOBS,recordJob,readJobs}=require("../functions/platform-operations-insights.js");
+ assert.equal(JOBS.scheduledAnnouncements,5);
+ const docs=new Map(),db={doc:path=>({path,get:async()=>({data:()=>docs.get(path)})}),runTransaction:async fn=>fn({get:async ref=>({data:()=>docs.get(ref.path)}),set:(ref,row)=>docs.set(ref.path,row)})};
+ let runs=0;await recordJob({db,name:"scheduledAnnouncements",run:async()=>{runs++;return {published:1};},now:()=>1000});
+ assert.equal(runs,1);assert.equal((await readJobs(db,1000)).find(x=>x.name==="scheduledAnnouncements").status,"returned");
+ });
