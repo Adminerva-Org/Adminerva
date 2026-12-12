@@ -910,3 +910,16 @@ test("paired feed reads canonical same-day draft and published weekday prayer wi
  assert.deepEqual(publishedPrayers({schoolId:"other",status:"published",closing:{title:"wrong",text:"wrong"}},scope.schoolId,"thu"),{});
  assert.deepEqual(publishedPrayers({schoolId:scope.schoolId,status:"draft",closing:{title:"wrong",text:"wrong"}},scope.schoolId,"thu"),{});
 });
+
+
+test("classroom device cannot resume or release a different channel even with matching scope and token",async()=>{
+ const current=setup({overrides:canonicalFeedRows()}); const {pin}=await rotate(current); const device=await current.pair(pin);
+ const path=prefix+"class_tv_devices/"+device.deviceId, original={...current.rows[path]};
+ assert.equal(original.channelType,"classroom"); assert.equal(original.displayMode,"operational_tv");
+ current.rows[path]={...original,channelType:"finance",displayMode:"kiosk"};
+ assert.equal(await current.feed(device),null); assert.equal(await current.release(device),null);
+ current.rows[path]={...original}; delete current.rows[path].channelType; delete current.rows[path].displayMode;
+ assert.ok(await current.feed(device));
+ assert.equal(await current.feed(device,{channelType:"clinic",displayMode:"information_tv"}),null);
+ assert.ok(await current.release(device));
+});
