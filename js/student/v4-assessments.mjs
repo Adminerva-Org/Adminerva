@@ -9,8 +9,11 @@ import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
 import {
   draftPayload,sameDraftPayload,readDeviceAssessmentDraft,writeDeviceAssessmentDraft,
   preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,clearDeviceAssessmentDraft
-} from "./assessment-draft-recovery.mjs?v=20261212-long-choice";
+} from "./assessment-draft-recovery.mjs?v=20261213-identification";
 
+const isObjectiveSource=source=>["multiple_choice","identification"].includes(source);
+const objectiveQuestions=task=>task?.submissionSource==="identification"?task.identificationQuestions||[]:task?.multipleChoiceQuestions||[];
+const objectiveCount=task=>task.submissionSource==="identification"?task.identificationQuestionCount||objectiveQuestions(task).length:task.choiceQuestionCount||objectiveQuestions(task).length;
 const panel=document.getElementById("v4AssignmentsPanel");
 const list=document.getElementById("v4AssignmentsList");
 const status=document.getElementById("v4AssignmentsStatus");
@@ -29,7 +32,7 @@ function node(tag,className,text){
 }
 function date(value){return value?new Date(value).toLocaleString():"—";}
 function sourceLabel(source,task={}){
-  return ({multiple_choice:"Multiple choice",text:"Written response",link:"Submission link",studio:task.personalizedTask?.enabled===true?"Personalized Adminerva Studio":"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
+  return ({multiple_choice:"Multiple choice",identification:"Identification",text:"Written response",link:"Submission link",studio:task.personalizedTask?.enabled===true?"Personalized Adminerva Studio":"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
 }
 function submissionReceipt(submission,grade){
   if(!submission?.submitted||submission.status==="reopened")return null;
@@ -259,8 +262,8 @@ if(panel&&list&&status&&schoolHost){
         }
         if(task.description)article.append(node("p","text-sm text-slate-700 mt-3",task.description));
         appendDetails(article,"Instructions",task.instructions||"");
-        if(task.submissionSource==="multiple_choice"){
-          article.append(node("p","mt-3 text-sm font-semibold text-slate-700",(task.choiceQuestionCount||task.rubric?.length||0)+" questions · "+task.rubricMax+" points · One answer per question"));
+        if(isObjectiveSource(task.submissionSource)){
+          article.append(node("p","mt-3 text-sm font-semibold text-slate-700",(objectiveCount(task)||task.rubric?.length||0)+" questions · "+task.rubricMax+" points · One answer per question"));
         }else if(Array.isArray(task.rubric)&&task.rubric.length){
           const rubric=node("details","mt-2 text-sm");
           rubric.append(node("summary","font-bold cursor-pointer","Rubric · "+task.rubricMax+" pts"));
@@ -279,7 +282,7 @@ if(panel&&list&&status&&schoolHost){
           const result=node("div","mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950");
           result.append(node("strong","","Published grade: "+grade.awarded+" / "+grade.total));
           if(Array.isArray(grade.criteria)&&grade.criteria.length){
-            if(task.submissionSource==="multiple_choice"){
+            if(isObjectiveSource(task.submissionSource)){
               const items=node("details","mt-2"),summary=node("summary","cursor-pointer font-semibold","View item scores ("+grade.criteria.length+")");
               const breakdown=node("div","mt-2 grid grid-cols-2 sm:grid-cols-3 gap-2");
               const order=task.choiceDisplayOrder;
@@ -368,14 +371,14 @@ if(panel&&list&&status&&schoolHost){
             repoLink.href="https://github.com/"+submission.repository;repoLink.target="_blank";repoLink.rel="noopener noreferrer";
             actions.append(repoLink);
           }
-        }else if(["text","link","multiple_choice"].includes(task.submissionSource)){
-          const canEdit=canSubmit&&(task.submissionSource!=="multiple_choice"||(task.choiceQuestionCount||task.multipleChoiceQuestions?.length||0)>0);
+        }else if(["text","link","multiple_choice","identification"].includes(task.submissionSource)){
+          const canEdit=canSubmit&&(!isObjectiveSource(task.submissionSource)||objectiveCount(task)>0);
           const responseButton=node("button",
             "rounded-lg px-4 py-2.5 text-sm font-bold "+(canEdit?"bg-indigo-700 text-white":"border border-slate-300 text-slate-600"),
-            canEdit?(submission?.status==="reopened"||submission?.canResubmit===true?"Revise response":task.submissionSource==="multiple_choice"?"Answer assessment":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
+            canEdit?(submission?.status==="reopened"||submission?.canResubmit===true?"Revise response":isObjectiveSource(task.submissionSource)?"Answer assessment":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
           responseButton.type="button";responseButton.disabled=!canEdit;
           if(canEdit)responseButton.addEventListener("click",()=>void (async()=>{
-            if(task.submissionSource!=="multiple_choice"){openGeneralSubmission(task,submission);return;}
+            if(!isObjectiveSource(task.submissionSource)){openGeneralSubmission(task,submission);return;}
             if(responseButton.disabled)return;
             const originalLabel=responseButton.textContent;
             const lease=scope.lease();responseButton.disabled=true;responseButton.textContent="Loading questions…";
@@ -383,7 +386,7 @@ if(panel&&list&&status&&schoolHost){
               const detail=await scoped(scope,assessmentsApi,"student_task",{taskId:task.taskId});
               scope.assertLease(lease);
               if(generation!==renderGeneration||!responseButton.isConnected)return;
-              if(!detail.assignment?.multipleChoiceQuestions?.length)throw Error("This assessment is no longer open. Refresh assignments.");
+              if(!detail.assignment||!objectiveQuestions(detail.assignment).length)throw Error("This assessment is no longer open. Refresh assignments.");
               openGeneralSubmission(detail.assignment,submission);
             }catch(error){
               if(generation===renderGeneration&&responseButton.isConnected)status.textContent=error?.message||"Questions unavailable. Refresh and retry.";
@@ -436,22 +439,23 @@ if(panel&&list&&status&&schoolHost){
   choiceJump.type="button";choiceToolbar.append(choiceProgress,choiceJump);
   const choiceInstructions=node("p","whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 text-sm text-slate-700");
   choiceJump.addEventListener("click",()=>{
-    const next=[...choiceFields.querySelectorAll("fieldset")].find(field=>!field.querySelector('input[type="radio"]:checked'));
+    const next=[...choiceFields.querySelectorAll("fieldset")].find(field=>!objectiveFieldAnswered(field));
     if(next){next.scrollIntoView({block:"center"});next.querySelector("input")?.focus({preventScroll:true});}
     else choiceProgress.textContent="All questions answered. Review or submit when ready.";
   });
   choiceProgress.setAttribute("aria-live","polite");
   document.getElementById("v4TextResponseFields").after(choiceFields);
+  function objectiveFieldAnswered(field){const text=field.querySelector("[data-identification-answer]");return text?Boolean(text.value.trim()):Boolean(field.querySelector('input[type="radio"]:checked'));}
   function updateChoiceProgress(){
     const total=choiceFields.querySelectorAll("fieldset").length;
-    const answered=choiceFields.querySelectorAll('input[type="radio"]:checked').length;
+    const answered=[...choiceFields.querySelectorAll("fieldset")].filter(objectiveFieldAnswered).length;
     choiceProgress.textContent=answered+" of "+total+" answered";
   }
   function renderChoiceFields(task){
     choiceFields.replaceChildren(choiceToolbar);
-    choiceInstructions.textContent=task.instructions||"Select one answer for each question. You may save and return before the deadline.";
+    choiceInstructions.textContent=task.instructions||(task.submissionSource==="identification"?"Enter your answer for each question. Drafts are saved while the assessment is open.":"Select one answer for each question. You may save and return before the deadline.");
     choiceFields.append(choiceInstructions);
-    for(const [index,question] of (task.multipleChoiceQuestions||[]).entries()){
+    for(const [index,question] of objectiveQuestions(task).entries()){
       const field=node("fieldset","rounded-lg border border-slate-300 p-3 min-w-0 space-y-2");
       field.dataset.questionId=question.id;
       field.append(node("legend","font-bold text-sm break-words","Question "+(index+1)+" · "+question.points+" pts"));
@@ -459,6 +463,11 @@ if(panel&&list&&status&&schoolHost){
       if(typeof question.hint==="string"&&question.hint.trim()){
         const hint=node("details","rounded-lg bg-slate-50 p-2 text-sm");
         hint.append(node("summary","cursor-pointer font-semibold","Show hint"),node("p","mt-2 whitespace-pre-wrap break-words",question.hint));field.append(hint);
+      }
+      if(task.submissionSource==="identification"){
+        const label=node("label","block text-sm font-semibold","Your answer"),answer=node("input","mt-1 w-full min-w-0 rounded-lg border border-slate-300 p-3 text-sm");
+        answer.type="text";answer.maxLength=500;answer.autocomplete="off";answer.spellcheck=false;answer.dataset.identificationAnswer="";
+        answer.setAttribute("aria-label","Answer to question "+(index+1));label.append(answer);field.append(label);choiceFields.append(field);continue;
       }
       for(const option of question.options||[]){
         const label=node("label","flex min-h-11 gap-3 items-start rounded-lg border border-slate-200 p-3 cursor-pointer has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 focus-within:ring-2 focus-within:ring-indigo-500");
@@ -480,12 +489,14 @@ if(panel&&list&&status&&schoolHost){
   choiceFields.addEventListener("change",()=>{
     updateChoiceProgress();if(generalDraft)storeGeneralDraftFromInputs(generalDraft);
   });
+  choiceFields.addEventListener("input",event=>{if(event.target.hasAttribute("data-identification-answer")){updateChoiceProgress();if(generalDraft)storeGeneralDraftFromInputs(generalDraft);}});
   const generalSubmitButton=document.getElementById("v4GeneralSubmissionSubmit");
   const recoveryChoices=node("div","w-full flex flex-wrap gap-2");
   recoveryChoices.setAttribute("role","group");
   recoveryChoices.setAttribute("aria-label","Choose the assessment draft to recover");
   generalStatus.after(recoveryChoices);
   function currentGeneralPayload(source){
+    if(source==="identification"){const answers=[...choiceFields.querySelectorAll("[data-identification-answer]")].filter(field=>field.value!=="").map(field=>({questionId:field.closest("fieldset").dataset.questionId,text:field.value}));return draftPayload(source,{answers});}
     if(source==="multiple_choice"){
       const answers=[...choiceFields.querySelectorAll('input[type="radio"]:checked')].map(radio=>({
         questionId:radio.closest("fieldset").dataset.questionId,optionId:radio.value
@@ -498,6 +509,7 @@ if(panel&&list&&status&&schoolHost){
   function applyGeneralPayload(source,payload){
     const row=draftPayload(source,payload);
     if(source==="text")responseInput.value=row.response;
+    else if(source==="identification"){const selected=new Map(row.answers.map(answer=>[answer.questionId,answer.text]));choiceFields.querySelectorAll("[data-identification-answer]").forEach(field=>{field.value=selected.get(field.closest("fieldset").dataset.questionId)??"";});updateChoiceProgress();}
     else if(source==="multiple_choice"){
       const selected=new Map(row.answers.map(answer=>[answer.questionId,answer.optionId]));
       choiceFields.querySelectorAll('input[type="radio"]').forEach(radio=>{radio.checked=selected.get(radio.closest("fieldset").dataset.questionId)===radio.value;});
@@ -758,7 +770,7 @@ if(panel&&list&&status&&schoolHost){
 
   function openGeneralSubmission(task,current){
     generalTask=task;generalTaskStatus=current||null;
-    const isLink=task.submissionSource==="link",isChoice=task.submissionSource==="multiple_choice";
+    const isLink=task.submissionSource==="link",isChoice=isObjectiveSource(task.submissionSource);
     document.getElementById("v4GeneralSubmissionType").textContent=sourceLabel(task.submissionSource,task);
     document.getElementById("v4GeneralSubmissionTitle").textContent=task.title;
     document.getElementById("v4GeneralSubmissionMeta").textContent=
@@ -830,8 +842,8 @@ if(panel&&list&&status&&schoolHost){
     const source=generalTask.submissionSource;
     const details=currentGeneralPayload(source);
     const repeatable=generalTask.submissionPolicy?.version===1&&generalTask.submissionPolicy.mode==="coursework";
-    const policyNotice=repeatable?" You may submit a new version before grading begins and while the task is open.":source==="multiple_choice"||generalTask.submissionPolicy?.mode==="single"?" This submission is final.":" Changes require a teacher revision request after submission.";
-    const choiceNotice=(source==="multiple_choice"?"\n"+details.answers.length+" of "+(generalTask.multipleChoiceQuestions||[]).length+" answered. Unanswered questions earn zero.":"")+policyNotice;
+    const policyNotice=repeatable?" You may submit a new version before grading begins and while the task is open.":isObjectiveSource(source)||generalTask.submissionPolicy?.mode==="single"?" This submission is final.":" Changes require a teacher revision request after submission.";
+    const choiceNotice=(isObjectiveSource(source)?"\n"+details.answers.filter(a=>source!=="identification"||a.text.trim()).length+" of "+objectiveQuestions(generalTask).length+" answered. Unanswered questions earn zero.":"")+policyNotice;
     if(!confirm("Submit this "+sourceLabel(source,generalTask).toLowerCase()+" for "+generalTask.title+"?"+choiceNotice))return;
     generalBusy=true;
     const submit=document.getElementById("v4GeneralSubmissionSubmit");
@@ -839,7 +851,7 @@ if(panel&&list&&status&&schoolHost){
     submit.disabled=true;generalStatus.textContent="Freezing your assessment response…";
     try{
       const session=generalDraft,taskId=generalTask.taskId;
-      if(source==="multiple_choice"){
+      if(isObjectiveSource(source)){
         clearTimeout(session.timer);session.timer=null;
         if(session.inFlight)await session.inFlight;
         clearTimeout(session.timer);session.timer=null;
@@ -847,7 +859,7 @@ if(panel&&list&&status&&schoolHost){
           throw Error("A newer cloud draft exists or the verified school changed. Reopen the editor before submitting.");
       }
       const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId,...details,expectedSubmissionVersion:session.submissionVersion,
-        ...(source==="multiple_choice"?{expectedDraftRevision:session.revision}:{})});
+        ...(isObjectiveSource(source)?{expectedDraftRevision:session.revision}:{})});
       generalStatus.textContent=receipt.alreadyExisted?
         "This exact response was already submitted. No duplicate version was created.":
         "Response submitted as frozen version "+receipt.version+".";
@@ -859,7 +871,7 @@ if(panel&&list&&status&&schoolHost){
       generalDialog.close();generalTask=null;generalTaskStatus=null;
       await render(picker.scope);
     }catch(error){
-      if(source==="multiple_choice"&&generalDraft&&/newer cloud draft/i.test(String(error?.message||"")))generalDraft.conflict=true;
+      if(isObjectiveSource(source)&&generalDraft&&/newer cloud draft/i.test(String(error?.message||"")))generalDraft.conflict=true;
       generalStatus.textContent=error?.message||"Assessment response was not submitted.";
     }finally{
       generalBusy=false;editable.forEach(control=>control.disabled=false);
