@@ -2,7 +2,7 @@
 
 const {timingSafeEqual} = require("node:crypto");
 const {accessCodeFormat} = require("./school-class-tv-access-code.js");
-const {lobbyTarget}=require("./school-display-channel-types.js");
+const {informationTarget}=require("./school-display-channel-types.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -34,7 +34,7 @@ function payload(request, operation) {
   try { input = JSON.parse(request.rawBody.toString("utf8")); }
   catch { return null; }
   if(operation==="pair" && input && Object.getPrototypeOf(input)===Object.prototype && Object.keys(input).length===1 && accessCodeFormat(input.code))return input;
-  if(operation!=="pair"&&lobbyTarget(input)&&Object.getPrototypeOf(input)===Object.prototype){
+  if(operation!=="pair"&&informationTarget(input)&&Object.getPrototypeOf(input)===Object.prototype){
     const keys=["schoolId","channelId","channelType","displayMode","deviceId","token"];
     return Object.keys(input).length===keys.length&&keys.every(key=>Object.hasOwn(input,key))&&
       typeof input.deviceId==="string"&&DEVICE.test(input.deviceId)&&typeof input.token==="string"&&TOKEN.test(input.token)?input:null;
