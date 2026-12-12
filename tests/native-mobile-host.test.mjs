@@ -144,6 +144,8 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(cfg.appName,"Adminerva");
+  assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
   const entry=readFileSync(join(output,"www/school-entry.mjs"),"utf8");
   assert.match(entry,/mountMobileSignIn/);
@@ -173,7 +175,7 @@ test("Android private owner only redeems via the fixed HTTPS endpoint and reveal
  const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
  assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
  assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
- assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/publisher mismatch/);
+ assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/verify-android-publisher\.sh report/);
  assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
 });
 
@@ -309,7 +311,11 @@ test("signed Android initial installation does not require updater trust but pub
  assert.ok(wf.includes("inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || ''"));
  assert.match(wf,/Unexpected update trust in initial-install build/);
  assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
- assert.match(wf,/apksigner/);assert.match(wf,/Android pilot publisher mismatch/);
+ assert.match(wf,/apksigner/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/verify-android-publisher\.sh report/);
+ const verifier=readFileSync(new URL("../scripts/verify-android-publisher.sh",import.meta.url),"utf8");
+ assert.match(verifier,/Android publisher fingerprint mismatch/);
+ assert.match(verifier,/Expected exactly one APK signer/);
+ assert.match(wf,/tests\/native-android-publisher\.test\.mjs/);
 });
 
 test("native lifecycle emits only recovery outcomes and uses staged application version",()=>{

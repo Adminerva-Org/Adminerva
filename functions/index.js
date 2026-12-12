@@ -185,14 +185,14 @@ exports.schoolAssessments=onCall(callOptions,safeCallable(createSchoolAssessment
 const {createNativeClientHandoffService}=require("./native-client-handoff.js");
 const {createNativeHandoffLimiter}=require("./native-handoff-rate-limit.js");
 const {nativePilotConfiguration}=require("./native-pilot-configuration.js");
-const nativePilot=nativePilotConfiguration();
+const nativePilot=nativePilotConfiguration(process.env,{db});
 exports.nativeClientHandoff=onCall(
  {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},
  safeCallable(createNativeClientHandoffService({
   db,auth:getAuth(),Timestamp,
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
-  pilotAccountAllowed:nativePilot.pilotAccountAllowed,
+  nativeAccountAllowed:nativePilot.nativeAccountAllowed,
   limiter:createNativeHandoffLimiter({
    db,Timestamp,secret:nativePilot.rateSecret
   })
