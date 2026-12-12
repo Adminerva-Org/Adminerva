@@ -4,6 +4,7 @@ const {activeRoles} = require("./tenant-access.js");
 const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassTvDocuments} = require("./school-class-tv.js");
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
 const {codeKey,codeRef,accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
+const {resolveAccessCodeTarget}=require("./school-display-channels.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
 const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
 
@@ -83,11 +84,10 @@ function createClassTvPairingService({
         globalBudget=consumePairAttempt((await tx.get(globalRef)).data(),time,100);
         if(!globalBudget)return unavailable();
         index=(await tx.get(codeRef(db,lookup))).data();
-        scope=isClassroomChannel(index)?requestedTvScope(index,mode):null;
-        // Legacy numeric entries have no format/version; new codes require explicit metadata.
-        if(scope && (index.schemaVersion===undefined ? format!==FORMATS.numeric || index.codeFormat!==undefined || index.channelId!==undefined :
-          index.schemaVersion!==2 || index.codeFormat!==format || index.channelId!==canonicalKey(scope.yearId,scope.sectionId) ||
-          index.channelType!=="classroom" || index.displayMode!=="operational_tv"))scope=null;
+        const target=resolveAccessCodeTarget(index,input.code);
+        // Explicitly dispatch only the implemented classroom handler. Other
+        // classifications are known but cannot reach classroom data or leases.
+        scope=target?.channelType==="classroom"?requestedTvScope(target,mode):null;
       }
       function finish(result){
         if(globalBudget)tx.set(globalRef,globalBudget);
