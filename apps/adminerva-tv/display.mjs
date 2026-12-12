@@ -118,6 +118,7 @@ function clearBoard(preserveRotation = false) {
   lobbyNotices=[];lobbySettings=null;lobbyPageIndex=-1;
   delete lobbyBoard.dataset.theme;delete lobbyBoard.dataset.layout;
   byId("lobby-heading").textContent="Welcome";byId("lobby-page").textContent="";
+  const logo=byId("lobby-school-logo");logo.hidden=true;logo.removeAttribute("src");
   byId("lobby-school-name").textContent="";
   byId("lobby-school-short-name").textContent="";
   byId("lobby-school-short-name").hidden=true;
@@ -177,11 +178,14 @@ function renderLobbyPage(time){
   for(const item of page.items)listRow(list,item.title,"",item.body);
   byId("lobby-page").textContent=page.pages>1?(page.page+1)+" / "+page.pages:"";
 }
+byId("lobby-school-logo").addEventListener("error",event=>{event.currentTarget.hidden=true;event.currentTarget.removeAttribute("src");});
 function showLobby(feed){
   clearBoard();
   byId("display-title").textContent=feed.label;
   byId("school-date").textContent=feed.date;
   byId("lobby-school-name").textContent=feed.schoolName;
+  const logo=byId("lobby-school-logo");
+  if(feed.schoolLogo){logo.src="data:image/jpeg;base64,"+feed.schoolLogo.base64;logo.hidden=false;}
   const shortName=byId("lobby-school-short-name");
   shortName.textContent=feed.schoolShortName;
   shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
