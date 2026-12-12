@@ -6,10 +6,10 @@ const {createHash,randomBytes}=require("node:crypto");
 const {verifiedUid,checkedSchoolId,activeRoles,TenantAccessError}=require("./tenant-access.js");
 const {accessCodeFormat,FORMATS,allocateCode,recoverCode,codeRef,codeKey,codeIndexRecord,retiredCodeIndexRecord}=require("./school-class-tv-access-code.js");
 const {activeLeases,devicePoolRef,deviceRef,validDeviceId,MAX_ACTIVE_DEVICES}=require("./school-class-tv-device-store.js");
-const {sameLobbyScope}=require("./school-display-channel-types.js");
+const {sameInformationScope}=require("./school-display-channel-types.js");
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const CHANNEL_ID=/^[a-f0-9]{32}$|^[a-f0-9]{64}$/;
-const {validMode,channelCatalog,departmentalScope,lobbyTarget}=require("./school-display-channel-types.js");
+const {validMode,channelCatalog,departmentalScope,informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
 const key=(yearId,sectionId)=>createHash("sha256").update(JSON.stringify([yearId,sectionId])).digest("hex");
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 
@@ -65,15 +65,15 @@ function draftProjection(row,schoolId,id){
     row.schemaVersion!==1||!positive(row.revision)||!Number.isSafeInteger(row.createdAtMs)||row.createdAtMs<0||!Number.isSafeInteger(row.updatedAtMs)||row.updatedAtMs<row.createdAtMs||!["draft","archived"].includes(row.status)||row.enabled!==false||
     row.channelType==="classroom"||!validMode(row.channelType,row.displayMode)||
     typeof row.name!=="string"||!row.name.trim()||row.name.length>100||typeof row.location!=="string"||row.location.length>120||
-    (row.presentation!==undefined&&(!lobbyTarget(row)||!presentation(row.presentation))))return null;
+    (row.presentation!==undefined&&(!informationTarget(row)||!presentation(row.presentation))))return null;
  return {channelId:id,channelType:row.channelType,displayMode:row.displayMode,name:row.name,location:row.location,
-   locator:row.channelType.toUpperCase().replaceAll("_","-")+"-"+id.slice(0,8).toUpperCase(),revision:row.revision,status:row.status,enabled:false,...(lobbyTarget(row)?{presentation:presentation(row.presentation)}:{})};
+   locator:row.channelType.toUpperCase().replaceAll("_","-")+"-"+id.slice(0,8).toUpperCase(),revision:row.revision,status:row.status,enabled:false,...(informationTarget(row)?{presentation:presentation(row.presentation)}:{})};
 }
-// First activation slice: explicitly enabled, read-only lobby information TV.
+// Explicitly enabled, public-only information TV.
 // Disabled channels retain their stable identity and last generation.
 const LIFECYCLE_FIELDS=new Set([...DRAFT_FIELDS,"pinEpoch","accessCodeKey","accessCodeCipher","accessCodeFormat"]);
-function lobbyProjection(row,schoolId,id){
- const target=lobbyTarget(row);
+function informationProjection(row,schoolId,id){
+ const target=informationTarget(row);
  if(!target||target.schoolId!==schoolId||target.channelId!==id||!positive(row.pinEpoch)||
    Object.keys(row).some(field=>!LIFECYCLE_FIELDS.has(field))||!["active","disabled"].includes(row.status)||
    row.enabled!==(row.status==="active"))return null;
@@ -87,20 +87,21 @@ function lobbyProjection(row,schoolId,id){
    credentials.some(field=>Object.hasOwn(row,field)))return null;
  return {...projected,status:row.status,enabled:row.enabled,hasAccessCode:row.enabled};
 }
-function channelProjection(row,schoolId,id){return draftProjection(row,schoolId,id)||lobbyProjection(row,schoolId,id);}
-async function lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled}){
+function channelProjection(row,schoolId,id){return draftProjection(row,schoolId,id)||informationProjection(row,schoolId,id);}
+async function lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled,departmentActivationEnabled}){
  const action=input.action,activate=action==="activate_display_channel",rotate=action==="rotate_display_channel_code",
    reveal=action==="reveal_display_channel_code",disable=action==="disable_display_channel";
  // Allow an authorized admin to disable an existing display even after the
  // feature flag is turned off. No activation, reveal or rotation when off.
- if(!activationEnabled&&!disable)deny("failed-precondition","Lobby activation is not available yet.");
+ // Runtime policy is evaluated against the verified stored channel below.
  const allowed=new Set(["action","schoolId","platformMode","channelId","expectedRevision"]);
  if(Object.keys(input).some(field=>!allowed.has(field))||typeof input.channelId!=="string"||
    !/^[a-f0-9]{32}$/.test(input.channelId)||!positive(input.expectedRevision))deny("invalid-argument","Review the channel details.");
  const id=input.channelId,prefix="schools/"+schoolId+"/",ref=db.doc(prefix+"display_channels/"+id);
- const row=(await tx.get(ref)).data(),target=lobbyTarget(row),projection=channelProjection(row,schoolId,id);
+ const row=(await tx.get(ref)).data(),target=informationTarget(row),projection=channelProjection(row,schoolId,id);
  if(!target||!projection||projection.status==="archived"||row.revision!==input.expectedRevision||
    row.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Channel changed or is not eligible. Reload before continuing.");
+ if(!disable&&!informationRuntimeAllowed(target,activationEnabled,departmentActivationEnabled))deny("failed-precondition","Information display activation is not available yet.");
  if(activate?!["draft","disabled"].includes(row.status):row.status!=="active")deny("failed-precondition","Review channel status before continuing.");
  let oldRef,retired;
  if(row.status==="active"){
@@ -133,7 +134,7 @@ async function lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled}
  const base=Object.fromEntries(Object.entries(row).filter(([field])=>DRAFT_FIELDS.has(field)));
  const next={...base,revision:row.revision+1,updatedAtMs:now,status:disable?"disabled":"active",enabled:!disable,
    pinEpoch:disable?epoch:epoch+1,...(allocation?allocation.fields:{})};
- const result=lobbyProjection(next,schoolId,id);
+ const result=informationProjection(next,schoolId,id);
  if(!result)deny("failed-precondition","Channel record needs review.");
  if(oldRef)tx.set(oldRef,retired);
  if(allocation)tx.create(allocation.ref,index);
@@ -151,8 +152,8 @@ async function manageChannelDevices({db,tx,schoolId,uid,input,now}){
     !/^[a-f0-9]{32}$/.test(input.channelId)||!positive(input.expectedRevision)||
     (revoke&&!validDeviceId(input.deviceId)))deny("invalid-argument","Review the channel and device details.");
  const id=input.channelId,root="schools/"+schoolId+"/";
- const row=(await tx.get(db.doc(root+"display_channels/"+id))).data(),scope=lobbyTarget(row);
- const channel=lobbyProjection(row,schoolId,id);
+ const row=(await tx.get(db.doc(root+"display_channels/"+id))).data(),scope=informationTarget(row);
+ const channel=informationProjection(row,schoolId,id);
  if(!scope||!channel?.enabled||row.revision!==input.expectedRevision)
    deny("failed-precondition","Channel changed. Refresh before managing devices.");
  const poolRef=devicePoolRef(db,scope,id);
@@ -160,7 +161,7 @@ async function manageChannelDevices({db,tx,schoolId,uid,input,now}){
  if(!leases)deny("failed-precondition","Device list requires review.");
  const records=await Promise.all(leases.map(async lease=>({lease,ref:deviceRef(db,scope,lease.deviceId),
    record:(await tx.get(deviceRef(db,scope,lease.deviceId))).data()})));
- if(records.some(({lease,record})=>!sameLobbyScope(record,scope)||record.scopeId!==id||
+ if(records.some(({lease,record})=>!sameInformationScope(record,scope)||record.scopeId!==id||
     record.deviceId!==lease.deviceId||record.state!=="active"||record.pinEpoch!==row.pinEpoch||
     record.expiresAtMs!==lease.expiresAtMs||!Number.isSafeInteger(record.createdAtMs)||record.createdAtMs<0||record.createdAtMs>now))
    deny("failed-precondition","Device records require review.");
@@ -176,7 +177,7 @@ async function manageChannelDevices({db,tx,schoolId,uid,input,now}){
     deviceId:input.deviceId,pinEpoch:row.pinEpoch,createdAtMs:now});
  return {...result,devices:result.devices.filter(device=>device.deviceId!==input.deviceId)};
 }
-async function manageDisplayChannels({db,request,now,secret,activationEnabled=false}){
+async function manageDisplayChannels({db,request,now,secret,activationEnabled=false,departmentActivationEnabled=false}){
  const input=request.data,schoolId=checkedSchoolId(input.schoolId),uid=verifiedUid(request);
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(uid))deny("permission-denied","School administrator access required.");
  const prefix="schools/"+schoolId+"/";
@@ -193,7 +194,7 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    if(result.size>200)deny("resource-exhausted","The display directory needs review.");
    const channels=result.docs.map(doc=>channelProjection(doc.data(),schoolId,doc.id));
    if(channels.some(row=>!row))deny("failed-precondition","A channel record needs review.");
-   return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled};
+   return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled,departmentActivationAvailable:departmentActivationEnabled};
   }
   if(input.action==="update_display_channel_presentation"){
    const allowed=new Set(["action","schoolId","platformMode","channelId","expectedRevision","presentation"]);
@@ -202,7 +203,7 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    const settings=presentation(input.presentation);
    if(!settings)deny("invalid-argument","Choose valid presentation settings.");
    const ref=db.doc(collection+"/"+input.channelId),row=(await tx.get(ref)).data(),prior=channelProjection(row,schoolId,input.channelId);
-   if(!prior||!lobbyTarget(row)||!["draft","active","disabled"].includes(row.status)||row.revision!==input.expectedRevision||row.revision===Number.MAX_SAFE_INTEGER)
+   if(!prior||!informationTarget(row)||!["draft","active","disabled"].includes(row.status)||row.revision!==input.expectedRevision||row.revision===Number.MAX_SAFE_INTEGER)
      deny("failed-precondition","Channel changed. Reload before saving.");
    const next={...row,presentation:settings,revision:row.revision+1,updatedAtMs:now};
    const channel=channelProjection(next,schoolId,input.channelId);
@@ -214,7 +215,7 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
   if(["display_channel_devices","revoke_display_channel_device"].includes(input.action))
     return manageChannelDevices({db,tx,schoolId,uid,input,now});
   if(["activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel"].includes(input.action))
-    return lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled});
+    return lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled,departmentActivationEnabled});
   const create=input.action==="create_display_channel_draft";
   const archive=input.action==="archive_display_channel_draft";
   if(!create&&!archive&&input.action!=="update_display_channel_draft")deny("invalid-argument","Unsupported channel action.");
@@ -233,7 +234,7 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
    if(existing.size>=200)deny("resource-exhausted","Archive an unused draft before creating another.");
   }
   const revision=create?1:prior.revision+1;
-  const row={...(archive?prior:draftFields(input)),...(!archive&&prior?.presentation!==undefined&&lobbyTarget({...input,schoolId,channelId:id})?{presentation:prior.presentation}:{}),schoolId,channelId:id,schemaVersion:1,revision,
+  const row={...(archive?prior:draftFields(input)),...(!archive&&prior?.presentation!==undefined&&informationTarget({...input,schoolId,channelId:id})?{presentation:prior.presentation}:{}),schoolId,channelId:id,schemaVersion:1,revision,
     enabled:false,status:archive?"archived":"draft",createdAtMs:prior?.createdAtMs??now,updatedAtMs:now};
   const result=draftProjection(row,schoolId,id);
   if(!result)deny("failed-precondition","Channel record needs review.");
@@ -243,4 +244,4 @@ async function manageDisplayChannels({db,request,now,secret,activationEnabled=fa
   return {schoolId,channel:result};
  });
 }
-module.exports={ACTIONS,channelCatalog,resolveAccessCodeTarget,manageDisplayChannels,lobbyTarget,lobbyProjection,presentation};
+module.exports={ACTIONS,channelCatalog,resolveAccessCodeTarget,manageDisplayChannels,informationTarget,informationProjection,presentation};
