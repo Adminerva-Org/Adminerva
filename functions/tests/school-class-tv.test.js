@@ -860,12 +860,17 @@ test("persistent code is retrieved only by the configuring adviser and pairs wit
   assert.ok(await current.authorize(paired));
   const rotated=await current.access("teacher",{action:"display_rotate_code",expectedRevision:1});
   assert.notEqual(rotated.code,created.code);
-  assert.equal(current.rows[index],undefined);
+  assert.equal(current.rows[index].state,"retired");
+  assert.equal(current.rows[index].schoolId,scope.schoolId);
+  assert.equal(current.rows[index].retiredEpoch,1);
+  assert.equal(current.rows[index].pinEpoch,undefined);
+  assert.equal(current.rows[index].sectionId,undefined);
   assert.deepEqual(await current.pairCode(created.code),{paired:false});
   assert.equal(await current.authorize(paired),null);
   assert.equal((await current.pairCode(rotated.code)).paired,true);
   await current.access("teacher",{action:"display_disable",expectedRevision:2});
   assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
+  assert.equal(Object.values(current.rows).filter(row=>row.state==="retired").length,2);
 });
 
 test("legacy PIN migration retains existing device authorization and returns one stable code",async()=>{
@@ -1043,4 +1048,41 @@ test("rotation and disabling refuse a code pointer that belongs to another chann
  await assert.rejects(current.access("teacher",{action:"display_rotate_code",expectedRevision:1}),{code:"failed-precondition"});
  await assert.rejects(current.access("teacher",{action:"display_disable",expectedRevision:1}),{code:"failed-precondition"});
  assert.equal(current.rows[path].schoolId,"other");assert.equal(current.writes.length,before);
+});
+
+
+test("permanently retired global code keys block allocation across institutions and never resolve",async()=>{
+ const {allocateCode,codeKey,retiredCodeIndexRecord,FORMATS}=require("../school-class-tv-access-code.js");
+ const {resolveAccessCodeTarget}=require("../school-display-channels.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"), now=Date.UTC(2026,11,12);
+ const tombstone=retiredCodeIndexRecord({scope,epoch:1,format:FORMATS.alphanumeric,now});
+ assert.equal(tombstone.schoolId,scope.schoolId);
+ assert.equal(tombstone.state,"retired");
+ assert.equal(tombstone.pinEpoch,undefined);
+ assert.equal(resolveAccessCodeTarget(tombstone,"K7M4X9P2"),null);
+ const department={schoolId:"other-school",channelId:"b".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+ const reads=[],db={doc:path=>path};
+ const tx={get:async path=>{reads.push(path);return {exists:true,data:()=>tombstone};}};
+ assert.equal(await allocateCode({db,tx,scope:department,epoch:1,secret,format:FORMATS.alphanumeric}),null);
+ assert.equal(reads.length,8);
+ assert.ok(reads.every(path=>path.startsWith("system_private/class_tv_codes/entries/")));
+ let first;
+ const retry={get:async path=>{first??=path;return {exists:path===first,data:()=>path===first?tombstone:undefined};}};
+ const fresh=await allocateCode({db,tx:retry,scope:department,epoch:1,secret,format:FORMATS.alphanumeric});
+ assert.ok(fresh);assert.notEqual(fresh.ref,first);
+ const current=setup({pilot:"canonical-advisories"});
+ current.rows["system_private/class_tv_codes/entries/"+codeKey(secret,"K7M4X9P2")]=tombstone;
+ assert.deepEqual(await current.pairCode("K7M4X9P2"),{paired:false});
+ assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
+});
+
+test("rotation reserves a missing legacy registry pointer rather than allowing future reassignment",async()=>{
+ const current=setup({pilot:"canonical-advisories",issuanceFormat:"numeric12_v1"});
+ const {code}=await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+ const path=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
+ delete current.rows[path];
+ await current.access("teacher",{action:"display_disable",expectedRevision:1});
+ assert.equal(current.rows[path].state,"retired");
+ assert.equal(current.rows[path].codeFormat,"numeric12_v1");
+ assert.deepEqual(await current.pairCode(code),{paired:false});
 });
