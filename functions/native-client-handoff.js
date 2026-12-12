@@ -79,6 +79,9 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     refuse("unauthenticated","Sign in with a verified Adminerva account.");
    // A durable browser session alone must not approve an unrelated new device.
    await limiter(request,action,clock);
+   // Match the account explicitly displayed and approved by the browser UI.
+   if(typeof data.expectedUid!=="string"||data.expectedUid!==uid)
+    refuse("unauthenticated","The selected device approval account changed. Verify again.");
    const signedInAt=Number(token.auth_time)*1000;
    if(!Number.isFinite(signedInAt)||signedInAt>clock+30000||
       clock-signedInAt>5*60*1000)

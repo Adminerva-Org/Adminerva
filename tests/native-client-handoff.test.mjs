@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {validFlowId} from "../js/core/native-connect-model.mjs";
+import {validFlowId,recentProviderAuth,currentApprovalProof} from "../js/core/native-connect-model.mjs";
 const require=createRequire(import.meta.url);
 const {generatePairing}=require("../apps/desktop/native-auth-protocol.cjs");
 const {createNativeClientHandoffService}=require("../functions/native-client-handoff.js");
@@ -48,7 +48,7 @@ const enabled=()=>true;
 const signed={auth:{uid:"student-uid",token:{email_verified:true,email:"student@example.edu",auth_time:Math.floor(now/1000)}}};
 function service(db,flag=enabled,pilotAccountAllowed=uid=>uid==="student-uid"){return createNativeClientHandoffService({db,auth,Timestamp,now:clock,enabled:flag,limiter:async()=>true,pilotAccountAllowed});}
 function request(pairing,action,extra={},signedIn=false){
- return {data:{action,flowId:pairing.flowId,...extra},...(signedIn?signed:{})};
+ return {data:{action,flowId:pairing.flowId,...(action==="authorize"&&signedIn?{expectedUid:signed.auth.uid}:{}),...extra},...(signedIn?signed:{})};
 }
 test("native pairing keeps verifier and confirmation code out of the system-browser link",()=>{
  const p=generatePairing();
@@ -167,16 +167,47 @@ test("native sign-in refuses to run enabled without a server rate limiter",async
  assert.equal(db.data.size,0);
 });
 
-test("browser approval requires explicit recent OAuth reauthentication",()=>{
+test("browser approval uses separate in-memory Auth and explicit fresh OAuth verification",()=>{
  const js=readFileSync(new URL("../js/core/native-connect.mjs",import.meta.url),"utf8");
  const html=readFileSync(new URL("../native-connect.html",import.meta.url),"utf8");
- assert.match(js,/reauthenticateWithPopup\(existing,provider\)/);
+ const core=readFileSync(new URL("../js/core/firebase-core.js",import.meta.url),"utf8");
+ assert.match(js,/initializeApp\(firebaseConfig,"adminerva-device-approval"\)/);
+ assert.match(js,/initializeAuth\(app,\{persistence:inMemoryPersistence/);
+ assert.match(js,/signInWithPopup\(approvalAuth,provider\)/);
  assert.match(js,/getIdTokenResult\(true\)/);
  assert.match(js,/freshProof\(user\)/);
- assert.match(js,/user\.uid===reauthenticatedUid/);
- assert.doesNotMatch(js,/signOut\(auth\)/);
- assert.match(html,/separate browser profile or private window/);
- assert.doesNotMatch(js,/localStorage\.setItem|sessionStorage\.setItem|signInWithCustomToken/);
+ assert.match(js,/prompt:"select_account"/);
+ assert.match(js,/confirmationCode,expectedUid/);
+ assert.match(js,/signOut\(approvalAuth\)/);
+ assert.doesNotMatch(js,/firebase-core\.js|getAuth\(|signOut\(auth\)|localStorage\.setItem|sessionStorage\.setItem|signInWithCustomToken/);
+ assert.match(core,/import \{ firebaseConfig \} from "\.\/firebase-config\.mjs"/);
+ assert.match(html,/id="native-use-another"/);
+ assert.match(html,/does not sign out your existing Adminerva website account/);
+});
+test("device approval proof expires and rejects account or email changes",()=>{
+ const now=1700000000000,user={uid:"a",email:"a@example.edu",emailVerified:true};
+ const proof={uid:"a",email:user.email,verifiedAt:now};
+ const valid=(patch={})=>currentApprovalProof({user,currentUser:user,proof,now,...patch});
+ assert.equal(valid(),true);
+ assert.equal(valid({currentUser:{...user,uid:"b"}}),false);
+ assert.equal(valid({currentUser:{...user,email:"b@example.edu"}}),false);
+ assert.equal(valid({user:{...user,emailVerified:false}}),false);
+ assert.equal(valid({now:now+240000}),false);
+ assert.equal(valid({now:now-1}),false);
+ assert.equal(valid({proof:null}),false);
+ for(const [age,expected] of [[0,true],[239999,true],[240000,false],[-30001,false]])assert.equal(recentProviderAuth(new Date(now-age).toISOString(),now),expected);
+ assert.equal(recentProviderAuth("invalid",now),false);
+});
+test("approval must match the displayed UID before the code can consume an attempt",async()=>{
+ now=1700000000000;signed.auth.token.auth_time=Math.floor(now/1000);
+ const db=fakeDb(),h=service(db),p=generatePairing();
+ await h(request(p,"begin",{clientKind:"desktop",challenge:p.challenge,confirmationCode:p.confirmationCode}));
+ for(const expectedUid of [undefined,"other-account",["student-uid"]]){
+  await assert.rejects(h(request(p,"authorize",{confirmationCode:p.confirmationCode,expectedUid},true)),{code:"unauthenticated"});
+  const row=db.data.get("native_client_handoffs/"+p.flowId);
+  assert.equal(row.status,"waiting");assert.equal(row.attempts,0);assert.equal(row.authorizedUid,null);
+ }
+ assert.equal((await h(request(p,"authorize",{confirmationCode:p.confirmationCode},true))).state,"approved");
 });
 
 test("native pilot admission defaults to deny and removal prevents token issuance",async()=>{
