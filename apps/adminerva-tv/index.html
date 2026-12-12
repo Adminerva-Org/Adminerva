@@ -14,7 +14,7 @@
   <header class="display-header">
     <div class="identity"><img src="./tv-icon-192.png" alt="" class="section-emblem">
       <div><p class="brand">ADMINERVA TV</p>
-      <h1 id="display-title">Classroom display</h1>
+      <h1 id="display-title">Adminerva display</h1>
       <p id="current-event" class="current-event" hidden></p></div>
     </div>
     <div class="clock">
@@ -24,7 +24,7 @@
     <div id="school-feature" class="school-feature" hidden><p class="eyebrow">School events</p><p>School announcements not connected yet.</p></div>
   </header>
   <main>
-    <p id="status" role="status">Starting classroom display…</p>
+    <p id="status" role="status">Starting display…</p>
     <aside id="tv-update" role="region" aria-label="Application update" hidden>
       <p id="tv-update-message" role="status"></p>
       <button id="tv-update-now" type="button">Update now</button>
@@ -33,11 +33,17 @@
     <noscript><p>JavaScript is required to start Adminerva TV.</p></noscript>
     <form id="pair" method="post" autocomplete="off" hidden>
       <h2>Start this display</h2>
-      <p>Enter the reusable display access code issued by your adviser. Classroom TV is currently supported. No personal school account is needed.</p>
-      <label for="pin">Classroom access code</label>
+      <p>Enter the reusable access code issued by your school’s authorized display manager or adviser. No personal school account is needed.</p>
+      <label for="pin">Display access code</label>
       <input id="pin" type="password" inputmode="text" autocapitalize="characters" spellcheck="false" autocomplete="off" required maxlength="14" placeholder="XXXX-XXXX">
       <button type="submit">Start display</button>
     </form>
+    <section id="lobby-board" aria-labelledby="lobby-heading" hidden>
+      <div class="lobby-welcome"><p class="eyebrow">School information display</p>
+        <h2 id="lobby-heading">Welcome</h2><p id="lobby-school-name"></p></div>
+      <div class="lobby-information"><h2>School announcements &amp; events</h2>
+        <p id="lobby-items-state"></p></div>
+    </section>
     <div id="board" hidden>
       <aside id="announcement-strip" aria-label="Class announcements" hidden>
         <strong>Announcements</strong>
