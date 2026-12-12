@@ -4,7 +4,8 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");
 const {createClassTvPairingService, authorizeClassTvDevice, createClassTvReleaseService} = require("../school-class-tv-display.js");
-const {createClassTvFeedService} = require("../school-class-tv-feed.js");
+const {createClassTvFeedService, attendanceSummary, publishedPrayers} = require("../school-class-tv-feed.js");
+const {dayId} = require("../school-attendance.js");
 const {createSchoolClassTvService, readClassTvDocuments} = require("../school-class-tv.js");
 
 const scope = {schoolId: "fixture", yearId: "year-a", sectionId: "section-a"};
@@ -521,7 +522,7 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   const now = Date.UTC(2026, 11, 10);
   assert.deepEqual(await current.feed(device), {
     label: "Session room", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
-    timeZone: "Asia/Manila", date: "2026-12-10", schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
+    timeZone: "Asia/Manila", date: "2026-12-10", attendance:{state:"not_recorded"}, prayers:{}, schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
     items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
   });
   current.advanceBy(7000);
@@ -869,4 +870,31 @@ test("unknown code attempts use one bounded private counter and never allocate a
   for(let i=0;i<101;i++)assert.deepEqual(await current.pairCode(String(i).padStart(12,"0")),{paired:false});
   assert.equal(current.writes.length,100);
   assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
+});
+
+
+test("TV attendance is counts only, official overrides provisional and mismatched or closed data is withheld",()=>{
+ const date="2026-12-10", base={...scope,date,revision:1};
+ const draft={...base,status:"submitted",marks:{"private-person":"present","another-person":"late"},submittedByUid:"private-officer"};
+ const official={...base,status:"active",dayType:"instruction",entries:{"private-person":{status:"absent",note:"private note"},"another-person":{status:"unmarked"}}};
+ const project=(extra={})=>attendanceSummary({scope,date,draft,expectation:"expected",...extra});
+ assert.deepEqual(project(),{state:"provisional",total:2,present:1,late:1,absent:0,excused:0,unmarked:0});
+ assert.deepEqual(project({official}),{state:"official",total:2,present:0,late:0,absent:1,excused:0,unmarked:1});
+ assert.deepEqual(project({draft:{...draft,schoolId:"other"}}),{state:"unavailable"});
+ assert.deepEqual(project({draft:{...draft,date:"2026-12-09"}}),{state:"unavailable"});
+ assert.deepEqual(project({expectation:"closed"}),{state:"closed"});
+ assert.deepEqual(project({expectation:"closed",official}),{state:"unavailable"});
+ assert.deepEqual(project({expectation:"not_expected"}),{state:"not_scheduled"});
+ assert.deepEqual(project({draft:null}),{state:"not_recorded"});
+});
+
+test("paired feed reads canonical same-day draft and published weekday prayer without leaking identities",async()=>{
+ const date="2026-12-10", key=dayId(scope.yearId,scope.sectionId,date);
+ const current=setup({overrides:{...canonicalFeedRows(),[prefix+"attendance_drafts/"+key]:{...scope,date,status:"submitted",revision:1,marks:{"private-person":"present"},submittedByUid:"private-officer"},[prefix+"configuration/classroom_prayers"]:{schoolId:scope.schoolId,status:"published",openingByWeekday:{thu:{title:"Fixture prayer",text:"Fixture text",author:"private-author"},fri:{title:"Other day",text:"Not today"}}}}});
+ const {pin}=await rotate(current); const device=await current.pair(pin); const result=await current.feed(device);
+ assert.equal(result.attendance.state,"provisional"); assert.equal(result.attendance.present,1);
+ assert.deepEqual(result.prayers,{opening:{title:"Fixture prayer",text:"Fixture text"}});
+ assert.ok(!JSON.stringify(result).includes("private-person")); assert.ok(!JSON.stringify(result).includes("private-officer"));
+ assert.deepEqual(publishedPrayers({schoolId:"other",status:"published",closing:{title:"wrong",text:"wrong"}},scope.schoolId,"thu"),{});
+ assert.deepEqual(publishedPrayers({schoolId:scope.schoolId,status:"draft",closing:{title:"wrong",text:"wrong"}},scope.schoolId,"thu"),{});
 });
