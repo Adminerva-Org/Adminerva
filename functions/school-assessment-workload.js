@@ -13,6 +13,7 @@ const collectionFor=source=>source==="studio"?"studio_submissions":source==="git
  ["text","link","multiple_choice"].includes(source)?"assessment_submissions":null;
 const millis=value=>typeof value==="number"&&Number.isFinite(value)?value:value?.toMillis?.()||0;
 const positiveVersion=value=>Number.isInteger(value)&&value>0;
+const headDigest=(head,source)=>source==="studio"?head.contentDigest:source==="github"?head.evidenceDigest:head.submissionDigest;
 const readyHead=(head,source)=>positiveVersion(head.currentVersion)&&
  (source==="github"?["submitted","approved","reviewed"].includes(head.status)&&
    millis(head.submittedAt)>0&&Array.isArray(head.selectedCommitShas)&&head.selectedCommitShas.length>0:
@@ -31,11 +32,15 @@ const exactGrade=(doc,task,personId,schoolId,person,currentUid)=>{
   data.offeringId===task.offeringId&&data.personId===personId&&
   studentRecordUidAllowed(person,currentUid,data.studentUid)&&doc.id===hash(task.taskId,data.studentUid);
 };
-async function batchGet(db,refs){
+async function batchGet(db,refs,fieldMask){
  const rows=[];
- for(let offset=0;offset<refs.length;offset+=80)rows.push(...await db.getAll(...refs.slice(offset,offset+80)));
+ for(let offset=0;offset<refs.length;offset+=80){
+  const batch=refs.slice(offset,offset+80);
+  rows.push(...await db.getAll(...batch,...(fieldMask?[{fieldMask}]:[])));
+ }
  return rows;
 }
+const recordFields=["schoolId","taskId","offeringId","personId","studentUid","status","currentVersion","submissionVersion","submissionId","evidenceType","submissionDigest","contentDigest","evidenceDigest","revisionDueAt","submittedAt","selectedCommitShas"];
 function classifyStudentTask(task,heads,grades,now){
  if(heads.length>1||grades.length>1)return "unknown";
  const head=heads[0],grade=grades[0];
@@ -72,7 +77,7 @@ async function studentWorkload({db,ctx,prefix,personId,person,tasks,now=Date.now
   for(const uid of uids)refs.push(db.doc(prefix+"student_grades/"+hash(task.taskId,uid)));
   slots.push({task,offset});
  }
- const snapshots=await batchGet(db,refs);
+ const snapshots=await batchGet(db,refs,recordFields);
  let nextDeadline=null;
  for(const {task,offset} of slots){
   const heads=snapshots.slice(offset,offset+uids.length).filter(doc=>doc.exists);
@@ -93,12 +98,14 @@ async function studentWorkload({db,ctx,prefix,personId,person,tasks,now=Date.now
 }
 function classifyTeacherSubmission(task,head,grades){
  if(grades.length>1)return "unknown";
- if(head.status==="reopened")return positiveVersion(head.currentVersion)?"revisionRequested":"unknown";
+ if(head.status==="reopened")return positiveVersion(head.currentVersion)&&!grades.some(grade=>grade.status==="published")?"revisionRequested":"unknown";
  if(!readyHead(head,task.submissionSource))return "unknown";
  if(!grades.length)return "ungraded";
  const grade=grades[0];
+ const digest=headDigest(head,task.submissionSource);
  if(grade.studentUid!==head.studentUid||grade.submissionVersion!==head.currentVersion||
-    grade.evidenceType!==task.submissionSource)return "unknown";
+    grade.evidenceType!==task.submissionSource||grade.submissionId!==hash(head.schoolId,task.taskId,head.studentUid)||
+    !digest||grade.submissionDigest!==digest)return "unknown";
  return grade.status==="draft"?"draftGrades":grade.status==="published"?"published":"unknown";
 }
 async function teacherWorkload({db,ctx,prefix,tasks,assignmentKey,now=Date.now()}){
@@ -132,7 +139,7 @@ async function teacherWorkload({db,ctx,prefix,tasks,assignmentKey,now=Date.now()
  for(const [name,taskIds] of groups)for(let offset=0;offset<taskIds.length;offset+=20){
   const remaining=1800-read;
   if(remaining<=0)return limited(ctx,kind,now);
-  const snap=await db.collection(prefix+name).where("taskId","in",taskIds.slice(offset,offset+20)).limit(remaining+1).get();
+  const snap=await db.collection(prefix+name).where("taskId","in",taskIds.slice(offset,offset+20)).select(...recordFields).limit(remaining+1).get();
   if(snap.size>remaining)return limited(ctx,kind,now);
   read+=snap.size;
   const target=name==="student_grades"?gradeRows:headRows;
@@ -140,7 +147,7 @@ async function teacherWorkload({db,ctx,prefix,tasks,assignmentKey,now=Date.now()
  }
  const personIds=[...new Set(headRows.concat(gradeRows).map(({doc})=>doc.data().personId))];
  if(personIds.some(id=>!validId(id)))return limited(ctx,kind,now,"unavailable");
- const persons=await batchGet(db,personIds.map(id=>db.doc(prefix+"people/"+id)));
+ const persons=await batchGet(db,personIds.map(id=>db.doc(prefix+"people/"+id)),["schoolId","kind","authUid","previousAuthUids"]);
  const people=new Map(personIds.map((id,index)=>[id,persons[index]?.exists?persons[index].data():null]));
  const heads=new Map(),grades=new Map();
  for(const [rows,map] of [[headRows,heads],[gradeRows,grades]])for(const {doc,name} of rows){
