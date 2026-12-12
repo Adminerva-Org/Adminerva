@@ -93,7 +93,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const visible=(await assign(req(student,"student_task",{taskId}))).assignment;
   assert.equal(visible.multipleChoiceQuestions.length,100);
   const summary=await assign(req(student,"list_student",{includeChoiceQuestions:false}));
-  const card=summary.assessments.find(item=>item.taskId===taskId);
+  const card=summary.assignments.find(item=>item.taskId===taskId);
   assert.equal(card.choiceQuestionCount,100);assert.deepEqual(card.multipleChoiceQuestions,[]);
   assert.equal(JSON.stringify(visible).includes("correctOptionId"),false);
   assert.equal(JSON.stringify((await taskRef.get()).data()).includes("correctOptionId"),false);

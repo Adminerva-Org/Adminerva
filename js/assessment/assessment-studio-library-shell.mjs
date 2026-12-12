@@ -384,5 +384,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-multiple-choice");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-long-choice");
 }
