@@ -124,6 +124,8 @@ function clearBoard(preserveRotation = false) {
   byId("lobby-school-short-name").hidden=true;
   byId("lobby-items-state").textContent="";
   byId("lobby-items").replaceChildren();
+  byId("lobby-service").hidden=true;
+  for(const id of ["lobby-service-status","lobby-service-hours","lobby-service-instructions"])byId(id).textContent="";
   byId("class-actions").hidden=true;
   byId("school-feature").hidden=true;
   byId("current-event").hidden=true;
@@ -175,7 +177,11 @@ function renderLobbyPage(time){
   if(page.page===lobbyPageIndex)return;
   lobbyPageIndex=page.page;
   const list=byId("lobby-items");list.replaceChildren();
-  for(const item of page.items)listRow(list,item.title,"",item.body);
+  const dateFormat=new Intl.DateTimeFormat(undefined,{timeZone,dateStyle:"medium",timeStyle:"short"});
+  for(const item of page.items){
+    const eventTime=item.event?"Event · "+dateFormat.format(item.event.startsAt)+" – "+dateFormat.format(item.event.endsAt):"";
+    listRow(list,item.title,eventTime,item.body);
+  }
   byId("lobby-page").textContent=page.pages>1?(page.page+1)+" / "+page.pages:"";
 }
 byId("lobby-school-logo").addEventListener("error",event=>{event.currentTarget.hidden=true;event.currentTarget.removeAttribute("src");});
@@ -190,6 +196,13 @@ function showLobby(feed){
   shortName.textContent=feed.schoolShortName;
   shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
   lobbySettings=feed.presentation;lobbyNotices=feed.items;
+  if(feed.serviceInfo){
+    const info=feed.serviceInfo,labels={information_only:"",open:"Reported open",limited:"Reported limited service",closed:"Reported closed"};
+    byId("lobby-service-status").textContent=labels[info.status];
+    byId("lobby-service-hours").textContent=info.hours?"Hours: "+info.hours:"";
+    byId("lobby-service-instructions").textContent=info.instructions;
+    byId("lobby-service").hidden=false;
+  }
   lobbyBoard.dataset.theme=lobbySettings.theme;lobbyBoard.dataset.layout=lobbySettings.layout;
   byId("lobby-kind").textContent=INFORMATION_CHANNEL_LABELS[feed.channelType];
   byId("lobby-heading").textContent=lobbySettings.welcome;
