@@ -521,3 +521,20 @@ test("historical alumni transaction preserves documentary revision history and n
  const {historicalAlumniAction,historicalKey}=require("../functions/school-historical-alumni.js");
  await historicalAlumniTransactionChecks({historicalAlumniAction,historicalKey,assert});
 });
+
+
+test("Registrar queue and alumni refresh clear stale records, retain errors and finish current loads",()=>{
+  const queue=recordsUi.slice(recordsUi.indexOf("async function loadRequestQueue("),recordsUi.indexOf("function renderAlumniControls("));
+  const alumni=recordsUi.slice(recordsUi.indexOf("async function loadAlumni("),recordsUi.indexOf('get("sr-mode-alumni").addEventListener'));
+  assert.match(queue,/queueBusy=true;queueError="";if\(!more\)\{queueRows=\[\];queueCursor=null;queueSkipped=0;\}renderRequestQueue/);
+  assert.match(queue,/finally\{if\(run===queueRun\)\{queueBusy=false;renderRequestQueue\(\);\}\}/);
+  assert.match(alumni,/if\(run!==alumniRun\)return;/);
+  assert.match(alumni,/if\(result.schoolId!==picker.scope.current\?\.schoolId\)throw new Error/);
+  assert.match(alumni,/finally\{if\(run===alumniRun\)\{alumniBusy=false;renderAlumni\(\);\}\}/);
+  assert.match(recordsUi,/queueBusy\?"Loading requests…":queueError\|\|rows.length/);
+  assert.match(recordsUi,/alumniBusy\?"Loading…":alumniError\|\|alumniRows.length/);
+  assert.match(recordsUi,/control.disabled=saving\|\|queueBusy\|\|Boolean\(queueError\)/);
+  assert.match(recordsUi,/control.disabled=saving\|\|alumniBusy\|\|Boolean\(alumniError\)/);
+  assert.match(recordsUi,/queueError=""\;recordsMode="students"/);
+  assert.match(recordsUi,/alumniError=""\;requestedAlumni=false/);
+});
