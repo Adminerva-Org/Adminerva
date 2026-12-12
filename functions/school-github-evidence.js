@@ -362,7 +362,8 @@ function createSchoolGithubEvidenceService({db}){
    const auditRef=db.collection(prefix+"submission_audit").doc();
    let revisionStudentUid=null,revisionNotificationUid=null;
    await db.runTransaction(async tx=>{
-    await teacherWriteAuthority(tx);
+    const currentTask=await teacherWriteAuthority(tx);
+    if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
     const record=await tx.get(targetRef);
     if(!record.exists||record.data().schoolId!==ctx.schoolId||
        record.data().taskId!==taskId||record.data().offeringId!==offeringId||
