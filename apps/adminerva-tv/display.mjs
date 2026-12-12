@@ -1,5 +1,5 @@
 import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
@@ -117,7 +117,7 @@ function clearBoard(preserveRotation = false) {
   lobbyBoard.hidden=true;
   lobbyNotices=[];lobbySettings=null;lobbyPageIndex=-1;
   delete lobbyBoard.dataset.theme;delete lobbyBoard.dataset.layout;
-  byId("lobby-heading").textContent="Welcome";byId("lobby-page").textContent="";
+  byId("lobby-kind").textContent="";byId("lobby-heading").textContent="Welcome";byId("lobby-page").textContent="";
   const logo=byId("lobby-school-logo");logo.hidden=true;logo.removeAttribute("src");
   byId("lobby-school-name").textContent="";
   byId("lobby-school-short-name").textContent="";
@@ -191,6 +191,7 @@ function showLobby(feed){
   shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
   lobbySettings=feed.presentation;lobbyNotices=feed.items;
   lobbyBoard.dataset.theme=lobbySettings.theme;lobbyBoard.dataset.layout=lobbySettings.layout;
+  byId("lobby-kind").textContent=INFORMATION_CHANNEL_LABELS[feed.channelType];
   byId("lobby-heading").textContent=lobbySettings.welcome;
   byId("lobby-items-state").textContent=feed.itemState!=="ready"?"School announcements are temporarily unavailable.":feed.items.length?"":"No public announcements right now.";
   timeZone=feed.timeZone;
@@ -202,7 +203,7 @@ function showLobby(feed){
   expiryTimer=setTimeout(expireIfNeeded,feed.ttlMs);
 }
 function show(feed) {
-  if(feed.channelType==="lobby")return showLobby(feed);
+  if(isInformationChannel(feed))return showLobby(feed);
   clearBoard(!board.hidden);
   byId("display-title").textContent = feed.label;
   byId("school-date").textContent = feed.date;
