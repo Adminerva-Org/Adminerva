@@ -162,6 +162,39 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   for(const source of ["identification","text"]){
     await assert.rejects(assign(req(teacher,"deploy",{blueprintId:prepared.id,offeringId,requestKey:"id-draft-"+source,submissionSource:source,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})),{code:source==="identification"?"invalid-argument":"failed-precondition"});
   }
+  // Emulator-only issued identification fixture: the real deploy callable
+  // remains gated until acceptance and grade recalculation are implemented.
+  const idTask="identification-fixture",idTaskRef=db.doc(p+"assessments/"+idTask);
+  const {multipleChoiceQuestions,choiceSettings,...template}=frozenTask;
+  await idTaskRef.set({...template,blueprintId:prepared.id,blueprintRevision:1,title:idDraft.title,submissionSource:"identification",defaultSubmissionSource:"identification",assessmentType:"Quiz",published:true,lifecycle:"active",revision:1,
+   identificationQuestions:[{id:"id1",prompt:idDraft.identificationQuestions[0].prompt,points:2}],rubric:record.rubric,rubricMax:2,requestKey:"identification-fixture"});
+  await db.doc(p+"assessment_private/"+idTask).set({schoolId,taskId:idTask,blueprintId:prepared.id,blueprintRevision:1,ownerUid:teacher,reviewerUid:teacher,
+   identificationKey:[{questionId:"id1",matching:{version:1,ignoreCase:true,normalizeWhitespace:true},acceptedAnswers:["HyperText Markup Language"]}]});
+  const idVisible=(await assign(req(student,"student_task",{taskId:idTask}))).assignment;
+  assert.equal(idVisible.identificationQuestions.length,1);
+  assert.equal(JSON.stringify(idVisible).includes("acceptedAnswers"),false);
+  assert.deepEqual((await assign(req(student,"list_student",{includeChoiceQuestions:false}))).assignments.find(row=>row.taskId===idTask).identificationQuestions,[]);
+  assert.equal((await assign(req(outsider,"student_task",{taskId:idTask}))).assignment,null);
+  const otherAnswer=[{questionId:"id1",text:"  Hyper Text Markup Language  "}];
+  const idSaved=await respond(req(student,"save_draft",{taskId:idTask,answers:otherAnswer,expectedRevision:0,submissionVersion:0}));
+  assert.deepEqual((await respond(req(student,"get_draft",{taskId:idTask}))).payload.answers,otherAnswer);
+  await assert.rejects(respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:0})),{code:"failed-precondition"});
+  const idReceipt=await respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision,expectedSubmissionVersion:0}));
+  assert.equal(idReceipt.version,1);
+  const idGrade=(await grade(req(teacher,"get_draft",{taskId:idTask,studentUid:student}))).grade;
+  assert.equal(idGrade.awarded,0);assert.equal(idGrade.draftSource,"auto_checker");
+  await assert.rejects(grade(req(student,"identification_review",{taskId:idTask})),{code:"permission-denied"});
+  await assert.rejects(grade(req(teacher,"publish_task_drafts",{taskId:idTask})),{code:"failed-precondition"});
+  const grouped=await grade(req(teacher,"identification_review",{taskId:idTask}));
+  assert.equal(grouped.responses,1);
+  assert.deepEqual(grouped.items[0].unmatched[0].variants,[{text:otherAnswer[0].text,count:1}]);
+  const impact=await grade(req(teacher,"identification_preview",{taskId:idTask,selections:[{questionId:"id1",value:grouped.items[0].unmatched[0].value}]}));
+  assert.equal(impact.affectedResponses,1);assert.equal(impact.pointsAdded,2);assert.equal(impact.previewOnly,true);
+  assert.equal((await grade(req(teacher,"get_draft",{taskId:idTask,studentUid:student}))).grade.awarded,0);
+  assert.deepEqual((await db.doc(p+"assessment_private/"+idTask).get()).data().identificationKey[0].acceptedAnswers,["HyperText Markup Language"]);
+  const idRetry=await respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision}));
+  assert.equal(idRetry.alreadyExisted,true);
+  assert.equal((await db.collection(p+"assessment_submissions/"+idReceipt.submissionId+"/versions").get()).size,1);
   // New coursework uses the same canonical response head and immutable versions.
   const coursework=await create(req(teacher,"create",{blueprint:{title:"Practice quiz format",assessmentType:"Formative",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[second]}}));
   const practice=await assign(req(teacher,"deploy",{blueprintId:coursework.id,offeringId,requestKey:"practice-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
