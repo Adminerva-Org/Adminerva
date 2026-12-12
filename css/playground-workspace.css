@@ -2760,8 +2760,3 @@ body[data-playground-access="student"] #projectHome .code-project-hero{padding:1
 body[data-playground-access="student"] #projectHome .code-project-section-head{margin:12px 0 6px}
 body[data-playground-access="student"] #projectHome .code-project-card{padding:10px;gap:6px}
 body[data-playground-access="student"] #projectHome .code-project-card p{margin-block:3px 5px}
-@media(max-width:767px){
- body[data-playground-access="student"] .studio-mobile-toolbar .studio-primary-actions>button{min-height:44px}
- body[data-playground-access="student"] .studio-mobile-toolbar .studio-primary-actions{gap:4px}
- body[data-playground-access="student"] .studio-mobile-toolbar .studio-primary-actions #autoSaveIndicator{overflow-wrap:anywhere}
-}
