@@ -228,6 +228,7 @@ function renderHeader(){
   if(!current&&same.length){const placeholder=new Option("Choose an available classroom","");placeholder.disabled=true;select.add(placeholder,0);select.value="";}
   wrap.classList.toggle("hidden",!same.length||(Boolean(current)&&same.length<2));
   if(current?.offeringId)select.value=current.offeringId;
+  el("subjectStreamLink").disabled=!current;
   el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
   discussion=null;discussionControls();
@@ -385,6 +386,12 @@ function paintStream(){
   const pinnedHost=el("subjectPinnedPosts"),host=el("subjectStream"),more=el("subjectStreamMore"),older=el("subjectStreamOlder");pinnedHost.replaceChildren();host.replaceChildren();more.hidden=true;older.hidden=true;
   if(!streamData)return;
   const {posts,tasks,statuses,grades,availability}=streamData,filter=el("subjectStreamFilter").value,term=el("subjectStreamSearch").value.trim().toLowerCase();
+  for(const [id,selected] of [["subjectStreamLink",filter!=="material"],["subjectMaterialsLink",filter==="material"]]){
+    const link=el(id);link.setAttribute("aria-pressed",String(selected));
+    for(const cls of ["bg-white","text-slate-900","font-extrabold"])link.classList.toggle(cls,selected);
+    for(const cls of ["border","border-slate-600","hover:bg-slate-800","font-bold"])link.classList.toggle(cls,!selected);
+  }
+  el("streamHeading").textContent=filter==="material"?"Learning materials":"What’s happening";
   const matches=values=>!term||values.some(value=>String(value||"").toLowerCase().includes(term));
   const historyAvailable=Boolean(nextPostCursor&&!legacyMode&&current&&availability.posts!==false&&!["task","grade"].includes(filter));
   older.hidden=!historyAvailable;older.disabled=busy||discussionBusy;
@@ -442,10 +449,15 @@ el("subjectStreamOlder").addEventListener("click",()=>void loadHistory());
 el("subjectStreamSearch").addEventListener("input",()=>{streamLimit=20;paintStream();});
 el("subjectStreamFilter").addEventListener("change",()=>{streamLimit=20;paintStream();});
 el("subjectStreamMore").addEventListener("click",()=>{streamLimit+=20;paintStream();});
+el("subjectStreamLink").addEventListener("click",()=>{
+  if(!current||!streamData)return;
+  el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";streamLimit=20;paintStream();
+  el("streamHeading").scrollIntoView({block:"start"});el("streamHeading").focus({preventScroll:true});
+});
 el("subjectMaterialsLink").addEventListener("click",()=>{
   if(!current||!streamData)return;
   el("subjectStreamSearch").value="";el("subjectStreamFilter").value="material";
-  streamLimit=20;paintStream();el("subjectStreamFilter").focus();
+  streamLimit=20;paintStream();el("streamHeading").scrollIntoView({block:"start"});el("streamHeading").focus({preventScroll:true});
 });
 function renderClassContext(stream){
   const host=el("subjectClassroomSchedule");host.replaceChildren();
