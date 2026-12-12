@@ -1,0 +1,57 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {draftPayload,sameDraftPayload,assessmentDraftKey} from "../js/student/assessment-draft-recovery.mjs";
+const require=createRequire(import.meta.url);
+const {normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers}=require("../functions/multiple-choice-assessment.js");
+const {normalizePayload,digestSubmission}=require("../functions/school-assessment-submissions.js");
+const {reusableContent}=require("../functions/teacher-blueprints.js");
+const input=[
+ {id:"q1",prompt:"First question?",points:2,options:[{id:"a",text:"First"},{id:"b",text:"Second"}],correctOptionId:"a"},
+ {id:"q2",prompt:"Second question?",points:3,options:[{id:"a",text:"First"},{id:"b",text:"Second"}],correctOptionId:"b"}
+];
+test("freezes public questions separately from answer keys and derives exact rubric",()=>{
+ const {questions,key,rubric}=freezeQuestions(input);
+ assert.equal(JSON.stringify(questions).includes("correctOptionId"),false);
+ assert.deepEqual(key,[{questionId:"q1",correctOptionId:"a"},{questionId:"q2",correctOptionId:"b"}]);
+ assert.deepEqual(rubric,[{name:"Question 1",points:2},{name:"Question 2",points:3}]);
+ const blueprint=reusableContent({title:"Quiz",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:input});
+ assert.deepEqual(blueprint.rubric,rubric);
+ assert.throws(()=>reusableContent({title:"Quiz",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:input,personalization:{enabled:true}}));
+});
+test("canonical answer order and digest are stable; rejects duplicate or unknown responses",()=>{
+ const {questions}=freezeQuestions(input);
+ const answers=[{questionId:"q2",optionId:"a"},{questionId:"q1",optionId:"a"}];
+ const normalized=normalizeAnswers(questions,answers);
+ assert.deepEqual(normalized,answers.slice().reverse());
+ assert.equal(digestSubmission("multiple_choice",normalizePayload("multiple_choice",{answers},questions)),
+   digestSubmission("multiple_choice",normalizePayload("multiple_choice",{answers:normalized},questions)));
+ assert.throws(()=>normalizeAnswers(questions,[answers[0],answers[0]]));
+ assert.throws(()=>normalizeAnswers(questions,[{questionId:"q1",optionId:"other"}]));
+ assert.throws(()=>normalizeAnswers(questions,[{questionId:"other",optionId:"a"}]));
+});
+test("scores correct, wrong and unanswered responses without returning the key",()=>{
+ const {questions,key,rubric}=freezeQuestions(input);
+ assert.deepEqual(scoreAnswers(questions,key,[{questionId:"q1",optionId:"a"}],rubric),[
+ {awardedPoints:2,pendingPoints:0,comment:"Correct"},{awardedPoints:0,pendingPoints:0,comment:"Unanswered"}]);
+ assert.equal(scoreAnswers(questions,key,[{questionId:"q1",optionId:"b"}],rubric)[0].awardedPoints,0);
+ assert.equal(scoreAnswers(questions,key,[],rubric).reduce((sum,row)=>sum+row.awardedPoints,0),0);
+ assert.throws(()=>scoreAnswers(questions,key.slice().reverse(),[],rubric));
+ assert.throws(()=>scoreAnswers(questions,key,[],[{name:"Question 1",points:9},rubric[1]]));
+});
+test("rejects malformed and ambiguous authored questions",()=>{
+ assert.throws(()=>normalizeQuestions([]));
+ assert.throws(()=>normalizeQuestions([input[0],input[0]]));
+ assert.throws(()=>normalizeQuestions([{...input[0],correctOptionId:"missing"}]));
+ assert.throws(()=>normalizeQuestions([{...input[0],points:1.5}]));
+ assert.throws(()=>normalizeQuestions([{...input[0],options:[{id:"a",text:"same"},{id:"b",text:"Same"}]}]));
+});
+test("device choice drafts normalize selection order and remain isolated by school and user",()=>{
+ const answers=[{questionId:"q2",optionId:"a"},{questionId:"q1",optionId:"b"}];
+ assert.equal(sameDraftPayload("multiple_choice",{answers},{answers:answers.slice().reverse()}),true);
+ assert.deepEqual(draftPayload("multiple_choice",{}),{answers:[]});
+ assert.throws(()=>draftPayload("multiple_choice",{answers:[answers[0],answers[0]]}));
+ const context={uid:"u1",schoolId:"s1",taskId:"t1",source:"multiple_choice"};
+ assert.notEqual(assessmentDraftKey(context),assessmentDraftKey({...context,schoolId:"s2"}));
+ assert.notEqual(assessmentDraftKey(context),assessmentDraftKey({...context,uid:"u2"}));
+});
