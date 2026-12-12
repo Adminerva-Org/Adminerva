@@ -1,4 +1,4 @@
-import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection} from "../assessment/question-ai-enhancement.mjs?v=2";
+import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal} from "../assessment/question-ai-enhancement.mjs?v=3";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-tool-tabs";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -16,7 +16,7 @@ const requestedFilter=new URL(location.href).searchParams.get("view");
 let requestedDeployment=new URL(location.href).searchParams.get("task")||"";
 let items=[],archivedItems=[],archivedNextCursor=null,archivedLoading=false,archivedEpoch=0,deployments=[],legacyDeploymentHistory=[],legacyDeploymentWarning="",filter=["mine","shared","school","deployed","archived"].includes(requestedFilter)?requestedFilter:"mine",editing=null,sharing=null,deploying=null,
   lifecycleTask=null,lifecycleAction=null,blueprintLifecycle=null,deploymentSettingsTask=null,pendingWrite=false,personalizing=null,personalizationState=null,shareEpoch=0,deployEpoch=0,deployReady=false,recipientsReady=false,finalSaveRefreshTimer=null;
-let choiceContentReady=false,aiEditorEpoch=0;
+let choiceContentReady=false,choiceLearningSupportReady=false,aiEditorEpoch=0;
 const say=message=>status.textContent=message;
 function editorStatus(message=""){const target=el("tl-editor-status");target.textContent=message;target.hidden=!message;}
 
@@ -24,7 +24,7 @@ const picker=createTenantSchoolPicker({
   host:el("tl-school-switcher"),status,
   onBeforeChange:async()=>{
     if(pendingWrite)throw new Error("Finish saving this assessment before switching schools.");
-    clearAuthoringAI();choiceContentReady=false;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
+    clearAuthoringAI();choiceContentReady=false;choiceLearningSupportReady=false;++shareEpoch;++deployEpoch;deployReady=false;recipientsReady=false;items=[];archivedItems=[];archivedNextCursor=null;archivedEpoch++;archivedLoading=false;deployments=[];legacyDeploymentHistory=[];legacyDeploymentWarning="";editing=null;sharing=null;deploying=null;
     if(finalSaveRefreshTimer){clearTimeout(finalSaveRefreshTimer);finalSaveRefreshTimer=null;}
     deployOfferings=[];deploymentOfferingNames.clear();deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();
     bulkSettingsDialog?.close();bulkSettingsTasks=[];bulkSettingsSucceeded.clear();
@@ -158,7 +158,7 @@ function copyChoiceDraft(row){
   if(selected===line.dataset.optionId)correctOptionId=option.id;
   options.push(option);
  }
- return {id:choiceId(),prompt,points,options,correctOptionId,...row.readPromptContent()};
+ return {id:choiceId(),prompt,points,options,correctOptionId,...row.readPromptContent(),...(row.readLearningSupport?.()||{})};
 }
 function moveChoiceQuestion(row,direction){
  if(pendingWrite)return;
@@ -307,12 +307,72 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
   }catch(error){if(editorDialog.open&&row.isConnected)aiPanel.replaceChildren(choiceControl("p",{className:"text-sm text-amber-900",textContent:error?.message||"AI unavailable. Your draft was not changed."}));}
   finally{aiButton.disabled=false;}
  }
+ const supportPanel=choiceControl("details",{className:"rounded-lg border border-slate-200 p-3 mt-2",hidden:!choiceLearningSupportReady&&!question.learningSupport});
+ supportPanel.dataset.learningSupportPanel="";
+ const supportSummary=choiceControl("summary",{className:"cursor-pointer text-sm font-bold",textContent:"Hints & Feedback"});
+ const supportBody=choiceControl("div",{className:"space-y-2 mt-2"});
+ const supportInputs={},supportLabels={hint:"Hint",correctFeedback:"Correct-answer feedback",incorrectFeedback:"Incorrect-answer feedback"};
+ for(const [key,maxLength] of Object.entries(SUPPORT_FIELDS)){
+  const label=choiceControl("label",{className:"block text-sm font-semibold",textContent:supportLabels[key]});
+  const control=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:question.learningSupport?.[key]||""});
+  control.setAttribute("aria-label",supportLabels[key]);label.append(control);supportBody.append(label);supportInputs[key]=control;
+ }
+ const enabled=choiceControl("input",{type:"checkbox",checked:question.learningSupport?.hintEnabled===true});
+ const enableLabel=choiceControl("label",{className:"flex gap-2 items-center text-sm",textContent:"Allow students to reveal this hint when eligible"});enableLabel.prepend(enabled);
+ const hintNote=choiceControl("p",{className:"text-xs text-slate-600"});
+ function syncHintPolicy(){
+  const eligible=["formative","assignment","practice"].includes(form.elements.assessmentType.value.trim().toLowerCase());
+  enabled.disabled=!eligible||!choiceLearningSupportReady;
+  hintNote.textContent=eligible?"Hints are optional and do not change points. Feedback appears after grade release.":"Hints are unavailable for this assessment type. Feedback appears after grade release.";
+  supportPanel.hidden=!choiceLearningSupportReady&&!question.learningSupport;
+ }
+ row.syncHintPolicy=syncHintPolicy;syncHintPolicy();
+ const snapshotSupport=()=>({...Object.fromEntries(Object.keys(SUPPORT_FIELDS).map(k=>[k,supportInputs[k].value])),hintEnabled:enabled.checked});
+ row.readLearningSupport=()=>{
+  const draft=snapshotSupport(),support=Object.fromEntries(Object.keys(SUPPORT_FIELDS).filter(k=>draft[k].trim()).map(k=>[k,draft[k].trim()]));
+  if(support.hint&&draft.hintEnabled)support.hintEnabled=true;
+  return Object.keys(support).length?{learningSupport:support}:{};
+ };
+ const proposals=choiceControl("div",{className:"space-y-2 mt-2",hidden:true});
+ const generate=actionButton("Suggest hints & feedback with AI",()=>void (async()=>{
+  if(pendingWrite||generate.disabled||!editorDialog.open||!choiceLearningSupportReady)return;
+  const epoch=aiEditorEpoch;generate.disabled=true;
+  try{
+   const original=aiSnapshot(),before=snapshotSupport(),fingerprint=JSON.stringify([original,before]),lease=picker.scope.lease();
+   aiPanelStatus(proposals,"Preparing learning support suggestions…");
+   const response=await performScoped(schoolAIApi,"generate",{purpose:"assessment_learning_support",requestId:choiceId(),payload:learningSupportPayload(original,before)});
+   if(!aiActionCurrent(epoch,lease)||!row.isConnected)return;
+   if(JSON.stringify([aiSnapshot(),snapshotSupport()])!==fingerprint)throw Error("Question or feedback changed. Generate a fresh proposal.");
+   const suggested=parseLearningSupportProposal(response),fields=[];
+   aiPanelStatus(proposals,"Review and edit the proposed changes. Applying a hint does not enable it.");
+   for(const [key,maxLength] of Object.entries(SUPPORT_FIELDS)){
+    const changed=before[key]!==suggested[key],wrap=choiceControl("div",{className:"rounded-lg border p-2 space-y-1 "+(changed?"bg-amber-50 border-amber-300":"bg-white")});
+    const accept=choiceControl("input",{type:"checkbox",checked:changed}),label=choiceControl("label",{className:"flex gap-2 items-center font-bold text-xs",textContent:supportLabels[key]+" · apply suggestion"});label.prepend(accept);
+    const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:suggested[key]});value.setAttribute("aria-label",supportLabels[key]+" AI proposal");
+    value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
+    wrap.append(label,choiceControl("p",{className:"text-xs break-words",textContent:"Original: "+(before[key]||"(empty)")}),value);proposals.append(wrap);fields.push({key,accept,value});
+   }
+   const message=choiceControl("p",{className:"text-xs"});message.setAttribute("role","status");
+   const apply=actionButton("Apply selected support",()=>{
+    if(pendingWrite||!choiceLearningSupportReady)return;
+    try{
+     if(!aiActionCurrent(epoch,lease)||!row.isConnected||JSON.stringify([aiSnapshot(),snapshotSupport()])!==fingerprint)throw Error("Question or feedback changed. Generate a fresh proposal.");
+     const valid=validateLearningSupportProposal(Object.fromEntries(fields.map(f=>[f.key,f.accept.checked?f.value.value:before[f.key]])));
+     for(const f of fields)if(f.accept.checked)supportInputs[f.key].value=valid[f.key];
+     aiPanelStatus(proposals,"Selected support applied to the draft. Save to keep it.");
+    }catch(error){message.textContent=error.message;}
+   },true);
+   const actions=choiceControl("div",{className:"flex flex-wrap gap-2"});actions.append(apply,actionButton("Discard",()=>{proposals.hidden=true;proposals.replaceChildren();},true));proposals.append(message,actions);
+  }catch(error){if(epoch===aiEditorEpoch&&row.isConnected&&editorDialog.open)aiPanelStatus(proposals,error?.message||"AI unavailable. Original support retained.");}
+  finally{generate.disabled=false;}
+ })(),true);
+ supportBody.append(enableLabel,hintNote,generate,proposals);supportPanel.append(supportSummary,supportBody);
  tools.append(up,down,duplicate,aiMode,aiButton,remove);questionActions.append(pointsLabel,tools);
  questionPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Question"}),prompt,promptEditor.element,questionActions);
  const answerPane=choiceControl("div",{className:"tl-choice-answer-pane"});
  answerPane.append(choiceControl("p",{className:"tl-choice-label",textContent:"Answer options · select the correct answer"}),options,add);
  const error=choiceControl("p",{className:"tl-choice-error",hidden:true});error.setAttribute("role","alert");error.id="choice-error-"+row.dataset.questionId;
- layout.append(questionPane,answerPane);row.append(title,layout,aiPanel,error);
+ layout.append(questionPane,answerPane);row.append(title,layout,supportPanel,aiPanel,error);
  row.addEventListener("input",event=>{event.target.removeAttribute?.("aria-invalid");if(event.target.type==="radio")row.querySelector(".tl-choice-answer-pane").removeAttribute("aria-invalid");});
  if(afterRow?.parentElement===host)host.insertBefore(row,afterRow.nextElementSibling);else host.append(row);
  for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
@@ -352,7 +412,7 @@ function readChoiceQuestions(){
   row.classList.toggle("tl-invalid",errors.length>0);
   error.hidden=!errors.length;error.textContent=errors.length?"Question "+(index+1)+": "+errors.join(" "):"";
   if(errors.length){invalidCount++;continue;}
-  questions.push({id:row.dataset.questionId,prompt,points,options,correctOptionId:correct.closest("[data-option-id]").dataset.optionId,...metadata});
+  questions.push({id:row.dataset.questionId,prompt,points,options,correctOptionId:correct.closest("[data-option-id]").dataset.optionId,...metadata,...row.readLearningSupport()});
  }
  if(first){first.row.scrollIntoView({block:"center"});first.control?.focus({preventScroll:true});throw Error(invalidCount+" question"+(invalidCount===1?" needs":"s need")+" attention. Correct the highlighted fields before saving.");}
  const rubric=questions.map((q,index)=>({name:"Question "+(index+1),points:q.points}));
@@ -1190,6 +1250,8 @@ async function refresh(){
     filter==="archived"?perform("list_archived"):Promise.resolve(null)
   ]);
   choiceContentReady=result.choiceContentVersion===1&&deployed.choiceContentVersion===1;
+  choiceLearningSupportReady=result.choiceLearningSupportVersion===1&&deployed.choiceLearningSupportVersion===1;
+  for(const row of el("tl-choice-questions").children)row.syncHintPolicy?.();
   items=result.items||[];
   if(archiveFetchEpoch===archivedEpoch){
     archivedItems=archived?.items||[];
@@ -1239,6 +1301,7 @@ form.addEventListener("invalid",event=>{
   editorStatus(field.validationMessage||"Complete the required fields before saving.");
 },true);
 form.addEventListener("input",event=>event.target.removeAttribute?.("aria-invalid"));
+form.elements.assessmentType.addEventListener("change",()=>{for(const row of el("tl-choice-questions").children)row.syncHintPolicy?.();});
 form.addEventListener("submit",event=>{
   event.preventDefault();if(pendingWrite||!form.reportValidity())return;
   editorStatus();
@@ -1248,7 +1311,8 @@ form.addEventListener("submit",event=>{
   let criteria,choiceQuestions;
   const isChoice=data.get("defaultSubmissionSource")==="multiple_choice";
   try{choiceQuestions=isChoice?readChoiceQuestions():null;criteria=isChoice?[]:parseRubric(data.get("rubric"));
-    if(isChoice&&!choiceContentReady&&choiceQuestions.some(q=>q.contentFormat||q.image||q.options.some(o=>o.contentFormat||o.image)))throw Error("Formatting service is not available yet. Refresh and retry without losing your draft.");}
+    if(isChoice&&!choiceContentReady&&choiceQuestions.some(q=>q.contentFormat||q.image||q.options.some(o=>o.contentFormat||o.image)))throw Error("Formatting service is not available yet. Refresh and retry without losing your draft.");
+    if(isChoice&&!choiceLearningSupportReady&&choiceQuestions.some(q=>q.learningSupport))throw Error("Hint and feedback service is not available yet. Refresh and retry without losing your draft.");}
   catch(error){say(error.message);editorStatus(error.message);if(!isChoice)form.elements.rubric.focus();return;}
   const isPersonalized=String(data.get("personalizationMode")||"standard")==="personalized";
   const blueprint={
@@ -1258,7 +1322,7 @@ form.addEventListener("submit",event=>{
     defaultSubmissionSource:String(data.get("defaultSubmissionSource")||"text"),
     studioProjectProfile:String(data.get("studioProjectProfile")||"auto"),
     checkingInstructions:String(data.get("checkingInstructions")||""),rubric:criteria,
-    ...(isChoice?{multipleChoiceQuestions:choiceQuestions,choiceContentVersion:1,choiceSettings:{version:1,shuffleQuestions:data.has("shuffleQuestions"),shuffleChoices:data.has("shuffleChoices")}}:{}),
+    ...(isChoice?{multipleChoiceQuestions:choiceQuestions,choiceContentVersion:1,...(choiceLearningSupportReady?{choiceLearningSupportVersion:1}:{}),choiceSettings:{version:1,shuffleQuestions:data.has("shuffleQuestions"),shuffleChoices:data.has("shuffleChoices")}}:{}),
     personalization:isPersonalized?{
       enabled:true,mode:"ai_blueprint_pool_v1",
       variantTarget:editing?.personalization?.variantTarget||10,
@@ -1797,6 +1861,7 @@ function freezeBulkDeploymentSettings(){
 async function prepareDeployment(item){
   if(pendingWrite)return;
   if(!choiceContentReady&&item.defaultSubmissionSource==="multiple_choice"&&item.multipleChoiceQuestions?.some(q=>q.contentFormat||q.image||q.options?.some(o=>o.contentFormat||o.image))){say("Formatted assessment deployment is not available yet. Refresh and retry.");return;}
+  if(!choiceLearningSupportReady&&item.multipleChoiceQuestions?.some(q=>q.learningSupport)){say("Hint and feedback deployment is not available yet. Refresh and retry.");return;}
   const turn=++deployEpoch;deployReady=false;
   // Deployment settings come first; do not force the blueprint's old
   // variant target before knowing which new course offerings are selected.
