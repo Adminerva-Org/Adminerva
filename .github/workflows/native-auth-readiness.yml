@@ -1,0 +1,60 @@
+name: Native Android sign-in readiness
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/native-auth-readiness.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readiness:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe live native sign-in without creating a handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Invalid action is rejected before any database mutation even when enabled.
+          # The gate is checked first; do not submit credentials or a valid challenge.
+          body="$(mktemp)"
+          trap 'rm -f "$body"' EXIT
+          code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' -H 'Content-Type: application/json' --data '{"data":{"action":"readiness-probe"}}' https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff)"
+          echo "Callable HTTP status: $code"
+          jq -r 'if .error.message == "Native application sign-in is not enabled." then "RESULT: native global rollout gate is closed" elif .error.message == "Unsupported native sign-in action." then "RESULT: global rollout gate open; platform and account not verified" else "RESULT: unexpected callable response; inspect infrastructure" end' "$body"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --prefix functions
+      - name: Read deployed flags without exposing values or credentials
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient();
+            const {data}=await client.request({url:"https://cloudfunctions.googleapis.com/v2/projects/reporeview-e7ca4/locations/asia-southeast1/functions/nativeClientHandoff"});
+            const c=data.serviceConfig||{},e=c.environmentVariables||{},s=c.secretEnvironmentVariables||[];
+            const yes=k=>e[k]==="true";
+            const present=k=>typeof e[k]==="string"&&e[k].trim().length>0;
+            const key="ADMINERVA_NATIVE_HANDOFF_RATE_SECRET";
+            console.log(JSON.stringify({
+              functionState:data.state,
+              ingress:c.ingressSettings||"unspecified",
+              globalHandoffEnabled:yes("ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED"),
+              edgeControlsDeclaredVerified:yes("ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED"),
+              rateSecretConfigured:Buffer.byteLength(e[key]||"","utf8")>=32||s.some(row=>row.key===key),
+              androidReleaseEnabled:yes("ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED"),
+              androidReleaseSchoolsConfigured:present("ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS"),
+              androidOwnerPilotEnabled:yes("ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED"),
+              ownerAllowlistConfigured:present("ADMINERVA_NATIVE_PILOT_UIDS")
+            },null,2));
+          })().catch(error=>{console.error("Unable to inspect deployed configuration; HTTP status:",error.response?.status||"unavailable");process.exitCode=1;});
+          NODE
