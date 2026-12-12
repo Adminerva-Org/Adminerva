@@ -897,7 +897,10 @@ function createSchoolAssessmentService({db}){
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],
       rubricMax:waiting?0:task.rubricMax,offeringId:task.offeringId,
-      ...(task.submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true)?(task.multipleChoiceQuestions||[]):[]}:{}),
+      ...(task.submissionSource===CHOICE_SOURCE?{
+        choiceQuestionCount:(task.multipleChoiceQuestions||[]).length,
+        multipleChoiceQuestions:(input.action==="student_task"||input.includeChoiceQuestions!==false)&&lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true)?(task.multipleChoiceQuestions||[]):[]
+      }:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",
       personalizedTask:task.personalizedTask?.enabled===true?{

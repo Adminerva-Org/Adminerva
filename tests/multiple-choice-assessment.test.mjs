@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {draftPayload,sameDraftPayload,assessmentDraftKey} from "../js/student/assessment-draft-recovery.mjs";
 const require=createRequire(import.meta.url);
-const {normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease}=require("../functions/multiple-choice-assessment.js");
+const {normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity}=require("../functions/multiple-choice-assessment.js");
 const {normalizePayload,digestSubmission}=require("../functions/school-assessment-submissions.js");
 const {reusableContent}=require("../functions/teacher-blueprints.js");
 const input=[
@@ -66,4 +66,22 @@ test("objective grades cannot be released while new submissions are permitted",(
  assert.equal(choiceReleaseAllowed({...base,lifecycle:"archived"},101),false);
  assert.throws(()=>assertChoiceRelease(base,99),{code:"failed-precondition"});
  assert.equal(choiceReleaseAllowed({submissionSource:"studio"},99),true);
+});
+
+test("long exams use the same frozen rubric, answer normalization, scoring and device drafts",()=>{
+ const questions=Array.from({length:150},(_,i)=>({...input[0],id:"q"+i,prompt:"Item "+(i+1),points:1}));
+ assert.doesNotThrow(()=>assertChoiceAuthoringCapacity(questions));
+ const frozen=freezeQuestions(questions);
+ const answers=questions.map(q=>({questionId:q.id,optionId:"a"}));
+ assert.equal(normalizeAnswers(frozen.questions,answers.slice().reverse()).length,150);
+ assert.equal(draftPayload("multiple_choice",{answers}).answers.length,150);
+ assert.equal(sameDraftPayload("multiple_choice",{answers},{answers:answers.slice().reverse()}),true);
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,answers,frozen.rubric).reduce((sum,row)=>sum+row.awardedPoints,0),150);
+ assert.throws(()=>normalizeAnswers(frozen.questions,[...answers.slice(0,149),answers[0]]));
+ assert.throws(()=>assertChoiceAuthoringCapacity(questions.map(q=>({...q,points:100}))),/2,000-point/);
+ const long=questions.map(q=>({...q,prompt:"漢".repeat(1000)}));
+ assert.throws(()=>assertChoiceAuthoringCapacity(long),/storage budget/);
+ assert.throws(()=>assertChoiceGradeCapacity(questions.map(q=>({name:q.id,comment:"x".repeat(1000)}))),/combined item feedback/);
+ // Already issued snapshots are still readable even if new authoring would exceed the budget.
+ assert.equal(freezeQuestions(long).questions.length,150);
 });
