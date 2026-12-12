@@ -685,18 +685,18 @@ service cloud.firestore {
     // V2 assessment evidence is student-proposed until reviewed by staff.
     // Firestore cannot authenticate Git commits or prove push time. Never
     // interpret a student-written SHA as verified authorship or a final grade.
-    function shaAt(commits,offset) {
-      return commits.size() <= offset ||
-        (commits[offset] is string && commits[offset].matches("^[a-fA-F0-9]{40}$"));
+    // Validate the entire bounded SHA list with one RE2 match. The exact
+    // split round trip rejects embedded separators, coercion and non-string
+    // entries; uniqueness and the existing 20-commit cap are unchanged.
+    function validJoinedEvidenceCommits(commits) {
+      let joined = commits.join(",");
+      return joined.matches("^[a-fA-F0-9]{40}(,[a-fA-F0-9]{40}){0,19}$") &&
+        joined.split(",") == commits;
     }
     function validTeacherEvidenceCommits(commits) {
       return commits is list && commits.size() <= 20 &&
         commits.toSet().size() == commits.size() &&
-        shaAt(commits,0) && shaAt(commits,1) && shaAt(commits,2) && shaAt(commits,3) &&
-        shaAt(commits,4) && shaAt(commits,5) && shaAt(commits,6) && shaAt(commits,7) &&
-        shaAt(commits,8) && shaAt(commits,9) && shaAt(commits,10) && shaAt(commits,11) &&
-        shaAt(commits,12) && shaAt(commits,13) && shaAt(commits,14) && shaAt(commits,15) &&
-        shaAt(commits,16) && shaAt(commits,17) && shaAt(commits,18) && shaAt(commits,19);
+        (commits.size() == 0 || validJoinedEvidenceCommits(commits));
     }
     function validEvidenceCommits(commits) {
       return validTeacherEvidenceCommits(commits) && commits.size() > 0;

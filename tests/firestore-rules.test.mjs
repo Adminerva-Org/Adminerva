@@ -740,6 +740,9 @@ test('twenty selected commits can be submitted, audited and approved within rule
   await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),'students','alice'),{email:EMAIL_A,section:'11-A',repoUrl:repository}));
   const record={studentId:'alice',assessmentId:'v2',section:'11-A',repository,selectedCommits,
     checkpointSha:SHA,status:'submitted',submittedAt:serverTimestamp(),updatedAt:serverTimestamp()};
+  for(const malformed of [[SHA+','+'b'.repeat(40)],[SHA,123],[SHA,SHA],[SHA,''],[SHA,{sha:'b'.repeat(40)}],[]]){
+    await assertFails(setDoc(doc(alice,'assessment_evidence','alice_v2'),{...record,selectedCommits:malformed}));
+  }
   await assertSucceeds(setDoc(doc(alice,'assessment_evidence','alice_v2'),record));
   await assertSucceeds(auditedEvidence(alice,{submittedAt:serverTimestamp()}));
   await assertFails(auditedEvidence(alice,{selectedCommits:[...selectedCommits,'b'.repeat(40)],submittedAt:serverTimestamp()}));
@@ -771,7 +774,7 @@ test('discovered evidence requires verified staff access to both the student and
   for(const db of [unverified,client('alice',EMAIL_A),env.unauthenticatedContext().firestore()]){
     await assertFails(setDoc(doc(db,'assessment_evidence','alice_v2'),record));
   }
-  for(const selectedCommits of [[SHA,123],[SHA,'invalid'],[SHA,SHA],Array(21).fill(SHA)]){
+  for(const selectedCommits of [[SHA,123],[SHA,'invalid'],[SHA,SHA],[SHA+','+'b'.repeat(40)],[SHA,''],[SHA,{sha:'b'.repeat(40)}],Array(21).fill(SHA)]){
     await assertFails(setDoc(doc(limited,'assessment_evidence','alice_v2'),{...record,selectedCommits}));
   }
   await assertSucceeds(setDoc(doc(limited,'assessment_evidence','alice_v2'),record));
