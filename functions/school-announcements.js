@@ -24,6 +24,15 @@ function normalizeAudiences(input){
   if(values.includes("public_display")&&values.length!==1)fail("invalid-argument","Public Displays must be selected separately from internal audiences.");
   return values.includes("all")?["all"]:values;
 }
+function publicEvent(value,display,expiresAt,scheduledAt){
+  if(value==null)return null;
+  if(!display||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="endsAt,startsAt")
+    fail("invalid-argument","Event dates are available only for approved Public Displays.");
+  const startsAt=deadline(value.startsAt,"event start"),endsAt=deadline(value.endsAt,"event end");
+  if(startsAt===null||endsAt===null||startsAt>=endsAt||endsAt-startsAt>31*86400000||expiresAt===null||expiresAt>endsAt||(scheduledAt!==null&&scheduledAt>=endsAt))
+    fail("invalid-argument","Choose an event start and end (maximum 31 days), with a display deadline no later than the event end.");
+  return {startsAt,endsAt};
+}
 function content(input){
   const audiences=normalizeAudiences(input),priority=input.priority??"normal",pinned=input.pinned??false,notify=input.notify??false;
   if(!PRIORITIES.includes(priority)||typeof pinned!=="boolean"||typeof notify!=="boolean")fail("invalid-argument","Choose a valid priority and display setting.");
@@ -32,7 +41,7 @@ function content(input){
   if(expiresAt!==null&&tickerUntil!==null&&tickerUntil>expiresAt)fail("invalid-argument","Ticker end cannot be after the announcement deadline.");
   const display=audiences[0]==="public_display";
   if(display&&(expiresAt===null||notify||tickerUntil!==null||pinned))fail("invalid-argument","Public Displays require an announcement deadline and cannot use internal notification, ticker or pin settings.");
-  return {title:text(input.title,display?100:160,"Title"),body:text(input.body,display?300:6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt};
+  return {title:text(input.title,display?100:160,"Title"),body:text(input.body,display?300:6000,"Message"),audiences,expiresAt,tickerUntil,priority,pinned,notify,scheduledAt,publicEvent:publicEvent(input.publicEvent,display,expiresAt,scheduledAt)};
 }
 function rowAudiences(row){return Array.isArray(row?.audiences)?row.audiences:[row?.audience].filter(value=>AUDIENCES.has(value));}
 function audienceMatches(row,roles){return row?.status==="published"&&rowAudiences(row).some(value=>value!=="public_display"&&(value==="all"||roles.includes(value)));}
@@ -46,7 +55,7 @@ function project(doc,manage=false){
   const row=doc.data();
   return {announcementId:doc.id,title:row.title,body:row.body,audiences:rowAudiences(row),status:row.status,priority:row.priority||"normal",pinned:row.pinned===true,notify:row.notify===true,
     publishedAt:row.publishedAt?.toMillis?.()??null,expiresAt:row.expiresAt??null,tickerUntil:row.tickerUntil??null,
-    ...(manage?{scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
+    ...(manage?{publicEvent:row.publicEvent??null,scheduledAt:row.scheduledAt??null,blockedReason:row.blockedReason??null,revision:row.revision,updatedAt:row.updatedAt?.toMillis?.()??null}: {})};
 }
 function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimestamp(),now=Date.now,scope="school"}){
   return async request=>{
@@ -141,7 +150,7 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
           // A timed-out creation can be retried without making another bulletin.
           const original=await tx.get(ref.collection("revisions").doc("1"));
           const first=original.data();
-          if(first?.actorUid===ctx.uid&&first?.status===status&&Object.keys(fields).every(key=>key==="audiences"?JSON.stringify(rowAudiences(first))===JSON.stringify(fields[key]):first[key]===fields[key]))
+          if(first?.actorUid===ctx.uid&&first?.status===status&&Object.keys(fields).every(key=>key==="audiences"?JSON.stringify(rowAudiences(first))===JSON.stringify(fields[key]):key==="publicEvent"?JSON.stringify(first[key]??null)===JSON.stringify(fields[key]):first[key]===fields[key]))
             return {announcementId:ref.id,revision:row.revision,status:row.status,replayed:true};
           fail("already-exists","This announcement identifier is already in use.");
         }
@@ -173,11 +182,11 @@ function createSchoolAnnouncementsService({db,stamp=()=>FieldValue.serverTimesta
         next.revision=row.revision+1;next.updatedAt=stamp();next.updatedBy=ctx.uid;
       }
       const revision={scope,schoolId:ctx.schoolId,title:next.title,body:next.body,audiences:rowAudiences(next),status:next.status,
-        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
+        expiresAt:next.expiresAt??null,tickerUntil:next.tickerUntil??null,priority:next.priority||"normal",pinned:next.pinned===true,notify:next.notify===true,scheduledAt:next.scheduledAt??null,publicEvent:next.publicEvent??null,revision:next.revision,actorUid:ctx.uid,action,recordedAt:stamp()};
       tx.create(ref.collection("revisions").doc(String(next.revision)),revision);
       if(snap.exists)tx.set(ref,next);else tx.create(ref,next);
       return {announcementId:ref.id,revision:next.revision,status:next.status};
     });
   };
 }
-module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content,normalizeAudiences};
+module.exports={createSchoolAnnouncementsService,createPlatformAnnouncementsService:options=>createSchoolAnnouncementsService({...options,scope:"platform"}),canRead,content,normalizeAudiences,publicEvent};
