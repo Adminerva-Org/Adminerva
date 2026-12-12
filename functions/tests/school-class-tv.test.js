@@ -66,6 +66,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
   }, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
   const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
   return {
+    channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
@@ -947,4 +948,50 @@ test("previously issued encrypted numeric code remains recoverable and pairable 
  assert.ok(await current.authorize(oldDevice));
  assert.equal((await current.pairCode(code)).paired,true);
  assert.equal(config.pinEpoch,1);
+});
+
+
+test("channel catalog supports planned department drafts but never issues access or activates a channel",async()=>{
+ const current=setup({pilot:"canonical-advisories"});
+ const list={action:"display_channel_catalog"};
+ const create={action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"interactive_kiosk",name:"Main Cashier",location:"Finance Office"};
+ for(const uid of ["student","teacher","officer","registrar","platform-only"])await assert.rejects(current.channel(uid,list),denied);
+ await assert.rejects(current.channel("admin",{...list,schoolId:"foreign"}),denied);
+ await assert.rejects(current.channel("admin",create,{email_verified:false}),{code:"unauthenticated"});
+ await assert.rejects(current.channel("admin",{...create,enabled:true}),{code:"invalid-argument"});
+ await assert.rejects(current.channel("admin",{...create,channelType:"classroom"}),{code:"invalid-argument"});
+ assert.equal(current.writes.length,0);
+ const catalog=await current.channel("admin",list);
+ assert.equal(catalog.activationAvailable,false); assert.equal(catalog.channels.length,0);
+ assert.ok(catalog.types.some(row=>row.channelType==="finance"&&row.draftOnly===true));
+ const {channel}=await current.channel("admin",create);
+ assert.match(channel.channelId,/^[a-f0-9]{32}$/); assert.equal(channel.enabled,false);
+ assert.equal(channel.status,"draft");assert.equal(channel.revision,1);
+ assert.equal((await current.channel("admin",list)).channels[0].channelId,channel.channelId);
+ const update={...create,action:"update_display_channel_draft",channelId:channel.channelId,expectedRevision:1,name:"Cashier kiosk 1"};
+ const updated=(await current.channel("admin",update)).channel;
+ assert.equal(updated.channelId,channel.channelId);assert.equal(updated.revision,2);assert.equal(updated.name,"Cashier kiosk 1");
+ await assert.rejects(current.channel("admin",update),{code:"failed-precondition"});
+ await assert.rejects(current.channel("admin",{action:"archive_display_channel_draft",channelId:channel.channelId,expectedRevision:1}),{code:"failed-precondition"});
+ await current.channel("admin",{action:"archive_display_channel_draft",channelId:channel.channelId,expectedRevision:2});
+ assert.equal((await current.channel("admin",list)).channels.length,0);
+ assert.equal(current.rows[prefix+"display_channels/"+channel.channelId].status,"archived");
+ assert.ok(current.writes.every(w=>w.path.startsWith(prefix+"display_channel")));
+ assert.equal(current.reads().rosterReads,0);
+});
+
+test("universal target classifier identifies a typed departmental code but classroom pairing never dispatches it",async()=>{
+ const {resolveAccessCodeTarget}=require("../school-display-channels.js");
+ const {codeKey}=require("../school-class-tv-access-code.js");
+ const current=setup({pilot:"canonical-advisories"}), code="K7M4X9P2",secret=Buffer.alloc(32,41).toString("base64url");
+ const entry={schemaVersion:2,codeFormat:"base32_8_v2",channelId:"a".repeat(32),schoolId:scope.schoolId,channelType:"finance",displayMode:"interactive_kiosk",pinEpoch:1,issuedAtMs:Date.UTC(2026,11,10)};
+ assert.equal(resolveAccessCodeTarget(entry,code).channelType,"finance");
+ assert.equal(resolveAccessCodeTarget({...entry,sectionId:scope.sectionId},code),null);
+ assert.equal(resolveAccessCodeTarget({...entry,displayMode:"arbitrary"},code),null);
+ assert.equal(resolveAccessCodeTarget({...entry,schemaVersion:3},code),null);
+ assert.equal(resolveAccessCodeTarget({...entry,codeFormat:"numeric12_v1"},code),null);
+ current.rows["system_private/class_tv_codes/entries/"+codeKey(secret,code)]=entry;
+ assert.deepEqual(await current.pairCode(code),{paired:false});
+ assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
+ assert.ok(current.writes.every(w=>w.path==="system_private/class_tv_code_budget"));
 });
