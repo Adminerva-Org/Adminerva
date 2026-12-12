@@ -901,7 +901,7 @@ function createSchoolAssessmentService({db}){
        choicePresentation(task.multipleChoiceQuestions||[],choiceSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId},{includeQuestions}):null;
      // Only exact eligible open task requests may receive explicitly enabled hints.
      // The private key and all answer feedback remain server-only.
-     if(includeQuestions&&input.action==="student_task"&&hintsAllowed(task)){
+     if(includeQuestions&&input.action==="student_task"&&!task.choiceResultsReleasedAt&&hintsAllowed(task)){
       const privateSnapshot=await db.doc(prefix+"assessment_private/"+doc.id).get();
       const key=privateSnapshot.data();
       if(key&&key.schoolId===ctx.schoolId&&key.taskId===doc.id&&key.blueprintId===task.blueprintId&&key.blueprintRevision===task.blueprintRevision)
