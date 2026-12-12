@@ -5,7 +5,7 @@ const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassT
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
 const {codeKey,codeRef,accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
 const {resolveAccessCodeTarget}=require("./school-display-channels.js");
-const {lobbyTarget}=require("./school-display-channel-types.js");
+const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
 const {pairLobby,releaseLobby}=require("./school-class-tv-lobby.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
 const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
@@ -61,7 +61,7 @@ function pairingBudget(previous, time, trustedSource) {
 // transport. Never pass a request body or browser-provided IP into that slot.
 function createClassTvPairingService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, now = Date.now
 }) {
   return async (input, trustedSource) => {
     if (typeof trustedSource !== "string" || !SOURCE_KEY.test(trustedSource)) return unavailable();
@@ -87,7 +87,7 @@ function createClassTvPairingService({
         if(!globalBudget)return unavailable();
         index=(await tx.get(codeRef(db,lookup))).data();
         const target=resolveAccessCodeTarget(index,input.code);
-        if(lobbyEnabled()===true&&lobbyTarget(target)){
+        if(informationRuntimeAllowed(target,lobbyEnabled(),departmentEnabled())){
           const result=await pairLobby({db,tx,target,lookup,secret,time,trustedSource,pairingBudget});
           tx.set(globalRef,globalBudget);
           return result;
@@ -178,10 +178,10 @@ async function prepareClassTvRenewal(context) {
 
 function createClassTvReleaseService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, now = Date.now
 }) {
   return async input => {
-    if(lobbyTarget(input))return lobbyEnabled()===true&&configuredPilot()===CANONICAL_SCOPE_MODE?
+    if(informationTarget(input))return informationRuntimeAllowed(input,lobbyEnabled(),departmentEnabled())&&configuredPilot()===CANONICAL_SCOPE_MODE?
       db.runTransaction(tx=>releaseLobby({db,tx,input,secret:pairingSecret(),now:now()})):null;
     const scope = requestedTvScope(input, configuredPilot());
     const allowedPilot = scope ? [scope] : [];
