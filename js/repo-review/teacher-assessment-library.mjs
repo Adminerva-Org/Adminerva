@@ -521,6 +521,13 @@ function showPreview(item){
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
+  }else if(item.defaultSubmissionSource==="multiple_choice"){
+    for(const question of item.multipleChoiceQuestions||[]){
+      const li=document.createElement("li");li.className="mb-3 break-words";
+      const prompt=document.createElement("p");prompt.className="font-bold";prompt.textContent=question.prompt+" · "+question.points+" pt(s)";li.append(prompt);
+      for(const option of question.options){const line=document.createElement("p");line.textContent=(option.id===question.correctOptionId?"Correct · ":"Option · ")+option.text;li.append(line);}
+      rubric.append(li);
+    }
   }else for(const criterion of item.rubric){
     const li=document.createElement("li");li.textContent=criterion.name+" · "+criterion.points+" points";
     rubric.append(li);
@@ -557,7 +564,7 @@ function deploymentClassRow(task){
   meta.textContent=(task.published?"Published":"Private")+" · "+
     (lifecycle==="active"?"Active":lifecycle)+" · Due "+dueLabel+
     (task.manualOpenRequired?" · "+manualState:"")+
-    (task.allowLateSubmissions?" · Late allowed":"");
+    (task.allowLateSubmissions?" · Late allowed":"")+(task.choiceResultsReleased?" · Results released; responses final":"");
   info.append(name,meta);
   const quick=document.createElement("div");quick.className="tl-deploy-quick";
   if(lifecycle!=="cancelled"){
@@ -590,7 +597,7 @@ function deploymentClassRow(task){
         "class-record.html?"+new URLSearchParams({
           offering:task.offeringId,assessment:task.taskId,source:"school"
         }).toString()));
-    extra.append(actionButton("Deployment settings",()=>openDeploymentSettings(task),true));
+    if(!task.choiceResultsReleased)extra.append(actionButton("Deployment settings",()=>openDeploymentSettings(task),true));
   }
   if(task.submissionSource==="studio"&&Number(task.manualSessionEpoch||0)>0)
     extra.append(actionButton("Class save history",()=>void showExamCloseReport(task),true));
@@ -599,7 +606,7 @@ function deploymentClassRow(task){
     extra.append(actionButton("Archive",()=>openLifecycle(task,"archive"),true));
     extra.append(actionButton("Cancel assessment",()=>openLifecycle(task,"cancel"),true));
   }else if(lifecycle==="closed"){
-    extra.append(actionButton("Reopen assessment",()=>openLifecycle(task,"reopen"),true));
+    if(!task.choiceResultsReleased)extra.append(actionButton("Reopen assessment",()=>openLifecycle(task,"reopen"),true));
     extra.append(actionButton("Archive",()=>openLifecycle(task,"archive"),true));
     extra.append(actionButton("Cancel assessment",()=>openLifecycle(task,"cancel"),true));
   }else if(lifecycle==="archived"){

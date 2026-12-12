@@ -722,7 +722,16 @@ if(panel&&list&&status&&schoolHost){
     const editable=[...generalForm.querySelectorAll("input,textarea,button")].filter(control=>!control.disabled);editable.forEach(control=>control.disabled=true);
     submit.disabled=true;generalStatus.textContent="Freezing your assessment response…";
     try{
-      const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId:generalTask.taskId,...details});
+      const session=generalDraft,taskId=generalTask.taskId;
+      if(source==="multiple_choice"){
+        clearTimeout(session.timer);session.timer=null;
+        if(session.inFlight)await session.inFlight;
+        clearTimeout(session.timer);session.timer=null;
+        if(generalDraft!==session||session.conflict||!session.remoteVerified)
+          throw Error("A newer cloud draft exists or the verified school changed. Reopen the editor before submitting.");
+      }
+      const receipt=await scoped(picker.scope,generalSubmissionsApi,"submit",{taskId,...details,
+        ...(source==="multiple_choice"?{expectedDraftRevision:session.revision}:{})});
       generalStatus.textContent=receipt.alreadyExisted?
         "This exact response was already submitted. No duplicate version was created.":
         "Response submitted as frozen version "+receipt.version+".";
@@ -734,8 +743,12 @@ if(panel&&list&&status&&schoolHost){
       generalDialog.close();generalTask=null;generalTaskStatus=null;
       await render(picker.scope);
     }catch(error){
+      if(source==="multiple_choice"&&generalDraft&&/newer cloud draft/i.test(String(error?.message||"")))generalDraft.conflict=true;
       generalStatus.textContent=error?.message||"Assessment response was not submitted.";
-    }finally{generalBusy=false;editable.forEach(control=>control.disabled=false);submit.disabled=false;}
+    }finally{
+      generalBusy=false;editable.forEach(control=>control.disabled=false);
+      submit.disabled=Boolean(generalDraft?.conflict||generalDraft?.submitted||generalDraft?.loading||generalDraft&&!generalDraft.remoteVerified);
+    }
   })());
 
   const ghDialog=document.getElementById("v4GithubEvidenceDialog");

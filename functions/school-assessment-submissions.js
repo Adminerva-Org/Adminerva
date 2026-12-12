@@ -144,6 +144,7 @@ function createSchoolAssessmentSubmissionService({db}){
       deny("permission-denied","Stored submission belongs to a different school context.");
     return {taskId,submissionId:located.submissionId,submitted:true,status:data.status,version:data.currentVersion,
       currentVersion:data.currentVersion,submissionSource:source,payload:data.payload||{},
+      ...(source===CHOICE_SOURCE?{submittedAt:data.submittedAt?.toMillis?.()||null}:{}),
       requestMessage:data.status==="reopened"?data.revisionRequestMessage||"":"",
       revisionDueAt:data.status==="reopened"?data.revisionDueAt?.toMillis?.()||null:null};
   }
@@ -293,6 +294,19 @@ function createSchoolAssessmentSubmissionService({db}){
         receipt={submissionId,version:prior.currentVersion,status:prior.status,alreadyExisted:true};return;
        }
        if(assessment.choiceResultsReleasedAt)deny("failed-precondition","Results were released. This assessment is final.");
+       // Never freeze an older device's response over a newer cloud draft.
+       const expected=input.expectedDraftRevision;
+       if(!Number.isSafeInteger(expected)||expected<0)
+        deny("invalid-argument","Confirm the current cloud draft revision before submitting.");
+       const draft=await tx.get(db.doc(prefix+"assessment_response_drafts/"+hash(ctx.schoolId,taskId,personId)));
+       if(draft.exists){
+        const d=draft.data();
+        if(d.schoolId!==ctx.schoolId||d.taskId!==taskId||d.offeringId!==offeringId||
+           d.personId!==personId||d.submissionSource!==source||!studentRecordUidAllowed(person.data(),ctx.uid,d.studentUid))
+         deny("permission-denied","Stored draft does not belong to this response.");
+       }
+       if((draft.exists?draft.data().revision:0)!==expected)
+        deny("failed-precondition","A newer cloud draft exists. Reopen the response editor to compare copies before submitting.");
       }
       if(["archived","cancelled"].includes(lifecycle))
         deny("failed-precondition","This assessment is no longer accepting submissions.");

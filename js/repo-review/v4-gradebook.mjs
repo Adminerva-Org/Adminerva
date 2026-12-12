@@ -29,6 +29,11 @@ function make(tag,className,text){
 function sourceLabel(source){
   return ({multiple_choice:"Multiple choice",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||"Assessment response";
 }
+function choiceReleaseReady(task){
+  if(task?.submissionSource!=="multiple_choice")return true;
+  return task.lifecycle==="closed"||(!["archived","cancelled"].includes(task.lifecycle)&&
+    Number(task.dueAt)>0&&Date.now()>Number(task.dueAt)&&task.allowLateSubmissions!==true);
+}
 function sourceApi(source,{studio,general,github}){
   return source==="github"?github:source==="studio"?studio:general;
 }
@@ -363,8 +368,9 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     save.textContent=activityOnly?(published?"Save correction":"Save score"):"Save draft";save.hidden=gradeHistoryOnly;
     save.disabled=activityOnly?busy||!loaded||!dirty:busy||!loaded||!evidenceReady||published||reopened||legacyScalar;
     document.getElementById("gbV4Publish").hidden=activityOnly||gradeHistoryOnly;
+    document.getElementById("gbV4Publish").title=choice&&!choiceReleaseReady(currentTask)?"Close this assessment or wait for its submission window to end before releasing results.":"";
     document.getElementById("gbV4Publish").disabled=
-      activityOnly||gradeHistoryOnly||busy||!loaded||dirty||published||reopened||currentGrade?.status!=="draft"||legacyScalar||historicalScalar||Number(currentGrade?.pending||0)>0;
+      activityOnly||gradeHistoryOnly||busy||!loaded||dirty||published||reopened||!choiceReleaseReady(currentTask)||currentGrade?.status!=="draft"||legacyScalar||historicalScalar||Number(currentGrade?.pending||0)>0;
     document.getElementById("gbV4RequestRevision").disabled=
       busy||!loaded||published||reopened||readThrough||choice;
     document.getElementById("gbV4RevisionPanel").hidden=published||readThrough||choice;
@@ -651,10 +657,11 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const publishableDrafts=draftRows.filter(item=>!individualCheckpointIds.has(item.studentUid)&&typeof item.awarded==="number"&&Number.isFinite(item.awarded)&&item.awarded>=0&&Number(item.pending||0)===0).length;
       const zeroDrafts=draftRows.filter(item=>Number(item.awarded)===0).length;
       if(bulkPublish){
-        bulkPublish.dataset.ready=publishableDrafts?"true":"false";
-        bulkPublish.disabled=busy||!publishableDrafts;
+        const releaseReady=choiceReleaseReady(currentTask);
+        bulkPublish.dataset.ready=publishableDrafts&&releaseReady?"true":"false";
+        bulkPublish.disabled=busy||!publishableDrafts||!releaseReady;
         bulkPublish.textContent="Publish all drafts ("+publishableDrafts+")";
-        bulkPublish.title=zeroDrafts?zeroDrafts+" zero-score draft(s) — review suggested; complete valid zeros may be published.":"Publish every complete valid draft.";
+        bulkPublish.title=!releaseReady?"Close this assessment or wait until its submission window ends before publishing results.":zeroDrafts?zeroDrafts+" zero-score draft(s) — review suggested; complete valid zeros may be published.":"Publish every complete valid draft.";
       }
       bulkEvaluator?.onInbox({
         task:currentTask,rows,gradeMap,
@@ -1122,7 +1129,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   }
   gradeHistory.addEventListener("toggle",()=>{if(gradeHistory.open&&!historyLoaded)void loadGradeHistory();});
   historyRefresh.addEventListener("click",()=>void loadGradeHistory());
-  dialog.addEventListener("close",resetGradeHistory);
+  dialog.addEventListener("close",()=>{resetGradeHistory();if(currentTask?.submissionSource==="multiple_choice")refreshReviewControls();});
   function formFingerprint(){return gradeFormFingerprint([...document.querySelectorAll("#gbV4Rubric input,#gbV4Rubric textarea,#gbV4Feedback")].map(el=>el.value));}
   function isGradeDirty(){return savedForm!==null&&savedForm!==formFingerprint();}
   function rememberForm(){savedForm=formFingerprint();}
@@ -1337,7 +1344,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         historicalGithub&&currentGrade?.gradeSchema==="legacy_scalar_v1"?
           "This unpublished historical draft has no trustworthy rubric allocation. Enter a new reviewed criterion breakdown and save a revision of the original grade; no score changes are applied until you save.":
         currentSnapshot.checkpointOnly?"Grade the submitted source.":
-        currentGrade?.status==="draft"?"Draft loaded. Review before publishing.":
+        currentGrade?.status==="draft"?(choiceReleaseReady(currentTask)?"Draft loaded. Review before publishing.":"Private draft saved. Close the assessment or wait for the submission window to end before publishing."):
         "No grade draft yet. Scores remain private until you save and publish.";
     }catch(error){
       currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;renderConversation();
