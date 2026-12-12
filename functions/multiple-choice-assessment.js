@@ -73,6 +73,36 @@ function choicePresentation(questions,settings,identity,{includeQuestions=true}=
   options:(config.shuffleChoices?ranked(q.options,seed,["options",q.id]):q.options).map(publicOption)
  })):[],order:ordered.map(q=>canonicalIndex.get(q.id))};
 }
+// Teacher-authored support stays in the private frozen key, never publicQuestion.
+function normalizeLearningSupport(value){
+ if(value===undefined||value===null)return {};
+ if(typeof value!=="object"||Array.isArray(value))fail("Invalid question hints or feedback.");
+ const out={};
+ for(const name of ["hint","correctFeedback","incorrectFeedback"]){
+  if(value[name]===undefined)continue;
+  if(typeof value[name]!=="string"||value[name].length>500)fail("Question hints and feedback must be at most 500 characters each.");
+  if(value[name].trim())out[name]=value[name].trim();
+ }
+ if(value.hintEnabled!==undefined&&typeof value.hintEnabled!=="boolean")fail("Invalid hint setting.");
+ if(out.hint&&value.hintEnabled===true)out.hintEnabled=true;
+ return out;
+}
+function hasLearningSupport(questions){
+ return Array.isArray(questions)&&questions.some(q=>Object.keys(normalizeLearningSupport(q.learningSupport)).length);
+}
+function hintsAllowed(task){
+ // Fail closed for exams/quizzes, custom/unknown purposes and manual exams.
+ return task?.manualOpenRequired!==true&&["formative","assignment","practice"].includes(String(task?.assessmentType||"").trim().toLowerCase());
+}
+function projectChoiceHints(questions,key,task){
+ if(!hintsAllowed(task)||!Array.isArray(key)||key.length!==questions.length)return questions;
+ const byId=new Map(key.map(row=>[row.questionId,row]));
+ if(byId.size!==questions.length||questions.some(q=>!byId.has(q.id)))return questions;
+ return questions.map(q=>{
+  const support=normalizeLearningSupport(byId.get(q.id).learningSupport);
+  return support.hintEnabled&&support.hint?{...q,hint:support.hint}:q;
+ });
+}
 function normalizeQuestions(input){
  if(!Array.isArray(input)||input.length<1)fail("Add at least one multiple-choice question.");
  const questionIds=new Set();
@@ -93,8 +123,10 @@ function normalizeQuestions(input){
   if(!ids.has(question.correctOptionId))fail("Select exactly one correct answer for Question "+(index+1)+".");
   if(!Number.isSafeInteger(question.points)||question.points<1||question.points>100)
    fail("Question "+(index+1)+" must have 1–100 whole points.");
+  const learningSupport=normalizeLearningSupport(question.learningSupport);
   return {id:question.id,prompt:cleanText(question.prompt,2000,"Question "+(index+1)),options,
-   points:question.points,correctOptionId:question.correctOptionId,...normalizeChoiceContent(question,"Question "+(index+1))};
+   points:question.points,correctOptionId:question.correctOptionId,...normalizeChoiceContent(question,"Question "+(index+1)),
+   ...(Object.keys(learningSupport).length?{learningSupport}:{})};
  });
 }
 function assertChoiceAuthoringCapacity(questions){
@@ -114,7 +146,7 @@ function questionRubric(questions){
 function freezeQuestions(input){
  const questions=normalizeQuestions(input);
  return {questions:questions.map(publicQuestion),
-  key:questions.map(({id,correctOptionId})=>({questionId:id,correctOptionId})),
+  key:questions.map(({id,correctOptionId,learningSupport})=>({questionId:id,correctOptionId,...(learningSupport?{learningSupport}:{})})),
   rubric:questionRubric(questions)};
 }
 function normalizeAnswers(questions,input){
@@ -138,15 +170,18 @@ function scoreAnswers(questions,key,answers,rubric){
     !Array.isArray(rubric)||rubric.length!==questions.length)fail("Frozen question or answer key is unavailable.");
  const frozen=freezeQuestions(questions.map((question,index)=>{
   if(key[index]?.questionId!==question.id)fail("Frozen answer key does not match the question set.");
-  return {...question,correctOptionId:key[index].correctOptionId};
+  return {...question,correctOptionId:key[index].correctOptionId,learningSupport:key[index].learningSupport};
  }));
  if(JSON.stringify(frozen.rubric)!==JSON.stringify(rubric.map(({name,points})=>({name,points}))))
   fail("Frozen question points do not match the deployed rubric.");
  const selected=new Map(normalizeAnswers(frozen.questions,answers).map(answer=>[answer.questionId,answer.optionId]));
  return frozen.questions.map((question,index)=>{
   const option=selected.get(question.id),correct=option===frozen.key[index].correctOptionId;
+  const support=frozen.key[index].learningSupport||{};
+  const feedback=correct?support.correctFeedback:support.incorrectFeedback;
+  const outcome=option===undefined?"Unanswered":correct?"Correct":"Incorrect";
   return {awardedPoints:correct?question.points:0,pendingPoints:0,
-   comment:option===undefined?"Unanswered":correct?"Correct":"Incorrect"};
+   comment:feedback?outcome+" · "+feedback:outcome};
  });
 }
 // Shared normalized score breakdown for manual and submission-triggered checks.
@@ -192,4 +227,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,normalizeLearningSupport,hasLearningSupport,hintsAllowed,projectChoiceHints,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
