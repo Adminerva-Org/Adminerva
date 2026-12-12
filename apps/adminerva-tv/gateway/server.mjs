@@ -239,7 +239,7 @@ export function createGateway({
         const projected=receivedLobbyFeed(rawDisplay,0);
         if(!projected)return failure(response,503);
         const {channelType,displayMode,label,schoolName,schoolShortName,timeZone,date,serverNow,validUntil,itemState}=rawDisplay;
-        display={channelType,displayMode,label,schoolName,schoolShortName,timeZone,date,serverNow,validUntil,itemState,items:projected.items,presentation:projected.presentation,schoolLogo:projected.schoolLogo};
+        display={channelType,displayMode,label,schoolName,schoolShortName,timeZone,date,serverNow,validUntil,itemState,items:projected.items,presentation:projected.presentation,schoolLogo:projected.schoolLogo,serviceInfo:projected.serviceInfo};
       }
       // Older gateway fixtures/upstreams can serve a feed without extending a
       // cookie. New backend responses always include the server-owned expiry.
