@@ -19,7 +19,7 @@ function fixture(filename){
       setAttribute(){},replaceChildren(){this.innerHTML="";},insertAdjacentHTML(position,html){this.inserted+=html;},addEventListener(type,callback){this.listeners[type]=callback;}});
   }return fields.get(id);};
   const context=vm.createContext({document:{getElementById:field,addEventListener(){}},window:{addEventListener(){},beginLoading:()=>()=>{}},
-    auth:{currentUser:{uid:"alice",email:"alice@example.edu"}},db:{},onAuthStateChanged(){},
+    auth:{currentUser:{uid:"alice",email:"alice@example.edu"}},db:{},onAuthStateChanged(){},ensureStudentAccessProjection:async()=>({legacyRules:true,profiles:[]}),
     collection:(db,name)=>name,where:(...values)=>values,query:(...values)=>values,doc:(db,...values)=>values,
     getDocs:async query=>{reads.push(query);if(response instanceof Error)throw response;return response;},setDoc:async(...values)=>writes.push(values),
     localStorage:{getItem:()=>null},location:{search:""},assessmentStatus,assessmentTargetDetails,asDate,console,URL,URLSearchParams,cleanGradeFeedback:value=>value});
@@ -97,4 +97,18 @@ test("legacy assignment entry does not query or show old sections before scope a
   assert.equal(state.field("sectionSelectorAssessments").classList.contains("hidden"),false);
   vm.runInContext("setLegacyAssignmentScope(false)",state.context);
   assert.equal(state.field("sectionSelectorAssessments").classList.contains("hidden"),true);
+});
+
+test("authoritative empty access does not fall back to old email matches",async()=>{
+  const state=fixture("js/student/assessments.js");
+  state.context.ensureStudentAccessProjection=async()=>({profiles:[],sections:[],identitySource:"legacy_access_ineligible"});
+  vm.runInContext('legacyAssignmentUid="alice"',state.context);
+  await vm.runInContext("loadStudentAssignments()",state.context);
+  assert.equal(state.reads.length,0);
+  assert.match(state.field("assignmentsFeed").innerHTML,/No student class linked/);
+});
+test("server denial overrides a compatibility school selection",()=>{
+  const ctx={schoolId:"mcs-manila",roles:["student"],compatibilityMode:"legacy_allowed",legacyStudentCompatibilityAllowed:false};
+  assert.equal(legacyClassroomAllowed({state:"ready",context:ctx}),false);
+  assert.equal(legacyClassroomAllowed({state:"no_school",legacyCompatibilityAllowed:true,legacyStudentCompatibilityAllowed:false}),false);
 });

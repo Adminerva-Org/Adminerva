@@ -3,7 +3,7 @@ import {loadPublishedGrades} from "./published-grades.mjs?v=1.3.0";
 import { app, db, auth } from "../core/firebase-core.js?v=1.3.0";
 import { cleanGradeFeedback } from "../core/feedback-format.mjs?v=1.3.0";
 import {asDate,assessmentStatus,assessmentTargetDetails} from "./assessment-state.mjs?v=1.3.0";
-import {ensureStudentAccessProjection} from "./student-access.mjs?v=1ac0f47bf385";
+import {ensureStudentAccessProjection} from "./student-access.mjs?v=20261212-student-scope2";
 import {
   collection,
   getDocs,
@@ -145,16 +145,15 @@ async function loadStudentAssignments(user=auth.currentUser){
     // The server projection resolves canonical person -> legacyStudentIds first;
     // direct email lookup remains only for legacy-only/impersonated sessions.
     const ownEmail=String(user.email||"").toLowerCase().trim();
-    let projectedProfiles=[];
+    let projectedProfiles=[],allowEmailFallback=targetEmail.toLowerCase()!==ownEmail;
     if(targetEmail.toLowerCase()===ownEmail){
-      try{
+      {
         const projection=await ensureStudentAccessProjection();
+        allowEmailFallback=projection?.legacyRules===true;
         compatibilityIdentitySource=String(projection?.identitySource||"");
         projectedProfiles=Array.isArray(projection?.profiles)?projection.profiles.filter(profile=>
           profile&&typeof profile.id==="string"&&typeof profile.section==="string"&&profile.section.trim()
         ):[];
-      }catch(error){
-        console.warn("Canonical compatibility projection unavailable; trying legacy email lookup.",error?.code||error?.message||"unknown");
       }
     }
     if(version!==profileGeneration||auth.currentUser?.uid!==user.uid)return;
@@ -167,7 +166,7 @@ async function loadStudentAssignments(user=auth.currentUser){
         githubUsername:String(profile.githubUsername||""),
         accountUid:String(profile.accountUid||user.uid)
       }));
-    }else{
+    }else if(allowEmailFallback){
       const q = query(
         collection(db, "students"),
         where("email", "==", targetEmail.toLowerCase()),
