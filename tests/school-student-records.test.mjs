@@ -391,3 +391,14 @@ test("reviewed transfer activation requires original school identity and ordinar
  assert.equal(transferAccountIdentityEligible(input),true);
  for(const change of [{uid:"other"},{emailHash:"b".repeat(64)},{person:{...input.person,testAccount:true}},{person:{...input.person,authUid:"other"}},{registration:{...input.registration,status:"ended"}},{registration:{...input.registration,studentEmailRequired:false}},{sourceMembership:{...input.sourceMembership,roles:["student","teacher"]}},{sourceMembership:{...input.sourceMembership,personId:"other"}},{sourcePerson:{...input.sourcePerson,authUid:"other"}}])assert.equal(transferAccountIdentityEligible({...input,...change}),false);
 });
+
+test("graduation departure blocks active study, unrelated roles, ambiguous identity and test accounts",()=>{
+ const {departureBlockers,eligibleAlumniReturn}=require("../functions/school-alumni-departure.js");
+ const schoolId="school",personId="p",person={schoolId,kind:"student",status:"active",authUid:"u",accountResponsibility:"student"},member={schoolId,personId,status:"active",roles:["student"],revision:1};
+ const ended={schoolId,personId,status:"ended"},input={schoolId,personId,person,member,index:{schoolId,status:"active",roles:["student"],revision:1},graduation:{state:"recorded"},registrations:[ended],enrollments:[ended],applications:[],uidMatches:[personId]};
+ assert.deepEqual(departureBlockers(input),[]);
+ for(const change of [{graduation:{state:"review"}},{registrations:[{...ended,status:"active"}]},{enrollments:[{...ended,status:"active"}]},{applications:[{...ended,status:"accepted"}]},{member:{...member,roles:["student","teacher"]}},{index:{...input.index,revision:2}},{uidMatches:[personId,"other"]},{designation:{kind:"student",status:"retired"}},{platform:{status:"active"}},{registrations:[{...ended,schoolId:"other"}]}])assert.ok(departureBlockers({...input,...change}).length);
+ const returning={schoolId,personId,person,member:{...member,status:"suspended"},registrations:[{schoolId,personId,status:"active",accountResponsibility:"student",studentEmailRequired:true}]};
+ assert.equal(eligibleAlumniReturn(returning),true);
+ for(const change of [{registrations:[]},{registrations:[ended]},{person:{...person,accountResponsibility:"guardian"}},{member:{...returning.member,roles:["student","teacher"]}},{registrations:[{...returning.registrations[0],schoolId:"other"}]}])assert.equal(eligibleAlumniReturn({...returning,...change}),false);
+});

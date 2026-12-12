@@ -6,6 +6,7 @@ const {rosterEmailHash}=require("./school-roster-identity.js");
 const {validLegacyStudentId}=require("./legacy-student-identity.js");
 const {readAccountReadiness}=require("./student-account-readiness.js");
 const {reviewTransferAccount}=require("./school-transfer-account.js");
+const {eligibleAlumniReturn}=require("./school-alumni-departure.js");
 function invalid(message){throw new TenantAccessError("invalid-argument",message)}
 function field(value,max,label) {
   if(typeof value!=="string"||!value.trim()||value.trim().length>max)invalid(label+" is required and must be shorter.");
@@ -233,6 +234,7 @@ function createPeopleDirectoryService({db}) {
           blockers.push("The duplicate student already has "+label+". Manual identity reconciliation is required.");
       if(canonicalMember?.exists&&canonicalMember.data().schoolId!==ctx.schoolId)
         blockers.push("The canonical student's previous membership belongs to another school context.");
+      if(canonicalMember?.data?.()?.studentAccessEndReason==="graduation_departure")blockers.push("Graduation departure access must be reviewed through returning-student restoration before account replacement.");
       if(canonicalMember?.exists){
         const canonicalRoles=Array.isArray(canonicalMember.data().roles)?canonicalMember.data().roles:[];
         if(canonicalRoles.some(role=>role!=="student"))
@@ -937,12 +939,18 @@ function createPeopleDirectoryService({db}) {
              person.data().authUid!==targetUid)
             throw new TenantAccessError("failed-precondition","The linked person record must be active and bound to this account before access is restored.");
         }
+        if(current.data().studentAccessEndReason==="graduation_departure"){
+          if(ctx.platformOverride||ctx.enrollmentMode!=="canonical"||!current.data().personId)throw new TenantAccessError("permission-denied","Use actual canonical School Admin authority for returning-student access.");
+          const personId=id(current.data().personId),root="schools/"+ctx.schoolId+"/";
+          const [person,regs,designation,platform]=await Promise.all([tx.get(base.doc(personId)),tx.get(db.collection(root+"student_registrations").where("personId","==",personId).where("status","==","active").limit(101)),tx.get(db.doc("platform_test_accounts/"+targetUid)),tx.get(db.doc("platform_admins/"+targetUid))]);
+          if(regs.size===101||person.data()?.authUid!==targetUid||(designation.exists&&designation.data().kind==="student")||(platform.exists&&platform.data().status==="active")||!eligibleAlumniReturn({schoolId:ctx.schoolId,personId,person:person.data(),member:current.data(),registrations:regs.docs.map(doc=>doc.data())}))throw new TenantAccessError("failed-precondition","A reviewed eligible active re-enrollment is required before restoring graduated student access.");
+        }
         const roles=Array.isArray(current.data().roles)?current.data().roles:[];
         if(!roles.some(role=>["student","teacher","registrar"].includes(role)))
           throw new TenantAccessError("failed-precondition","This membership has no recoverable school role.");
         const now=FieldValue.serverTimestamp(),revision=currentRevision+1;
         tx.update(targetRef,{status:"active",revision,restoredAt:now,
-          restoredByUid:ctx.uid,restoreReason:reason,updatedAt:now,updatedByUid:ctx.uid});
+          restoredByUid:ctx.uid,restoreReason:reason,...(current.data().studentAccessEndReason==="graduation_departure"?{studentAccessEndReason:null}:{}),updatedAt:now,updatedByUid:ctx.uid});
         tx.set(indexRef,{schoolId:ctx.schoolId,status:"active",roles,revision,updatedAt:now});
         tx.create(auditRef,{schoolId:ctx.schoolId,actorUid:ctx.uid,targetUid,
           action:"school_membership_restored",reason,createdAt:now});
