@@ -75,3 +75,37 @@ test("student settings cannot save a missing profile and recover from a failed r
   state.context.auth.currentUser={uid:"bob",email:"bob@example.edu"};
   assert.equal(vm.runInContext("readyProfile(userProfiles[0])",state.context),false);assert.equal(state.writes.length,0);
 });
+
+test("compact grades keep released results discoverable and preserve unfiltered expansion",()=>{
+  function element(tag){
+    return {tag,children:[],dataset:{},textContent:"",value:"",open:false,hidden:false,isConnected:true,
+      append(...nodes){this.children.push(...nodes);},replaceChildren(){for(const child of this.children)child.isConnected=false;this.children=[];},
+      setAttribute(){},addEventListener(){},querySelectorAll(){return this.children.filter(child=>child.tag==="details");},querySelector(){return this.querySelectorAll()[0]||null;}};
+  }
+  const fields=new Map(),field=id=>{if(!fields.has(id))fields.set(id,element(id));return fields.get(id);};
+  const context=vm.createContext({document:{getElementById:field,createElement:element},location:{search:""},URLSearchParams,
+    app:{},getFunctions:()=>({}),httpsCallable:()=>async()=>({data:{}})});
+  const source=readFileSync(new URL("../js/student/class-record-grades.mjs",import.meta.url),"utf8")
+    .replace(/^import .*;\r?$/gm,"").split("await auth.authStateReady();")[0];
+  vm.runInContext(source,context);
+  field("student-grades-filter").value="all";
+  vm.runInContext('loaded=true;classes=[{offeringId:"a",subjectName:"Programming",scores:[{label:"Zero score",score:0,maxPoints:10,status:"normal",kind:"manual"},{label:"Pending",score:null,status:"normal"},{label:"Incomplete",score:null,status:"incomplete"}]},{offeringId:"b",subjectName:"Immersion",scores:[],finalGrade:{finalGrade:92,revision:2}}];renderFiltered();',context);
+  const list=field("student-grades-list"),flatten=node=>[node.textContent,...node.children.flatMap(flatten)].join(" ");
+  assert.equal(list.children.length,2);
+  assert.equal(list.children[0].open,true);
+  assert.equal(list.children[1].open,false);
+  assert.match(flatten(list.children[0]),/0 \/ 10/);
+  assert.match(flatten(list.children[0]),/Not yet graded/);
+  assert.match(flatten(list.children[0]),/INC · For completion/);
+  assert.match(flatten(list.children[1]),/Final grade: 92/);
+  vm.runInContext("setAllExpanded(false)",context);
+  field("student-grades-search").value="Immersion";vm.runInContext("renderFiltered()",context);
+  assert.equal(list.children.length,1);
+  assert.equal(list.children[0].open,true);
+  assert.match(flatten(list.children[0]),/Final grade: 92/);
+  field("student-grades-search").value="";vm.runInContext("renderFiltered()",context);
+  assert.equal(list.children[0].open,false);
+  field("student-grades-filter").value="graded";vm.runInContext("renderFiltered()",context);
+  assert.equal(list.children.length,1);assert.equal(list.children[0].open,true);
+  assert.match(flatten(list.children[0]),/0 \/ 10/);assert.doesNotMatch(flatten(list.children[0]),/Not yet graded|Incomplete/);
+});
