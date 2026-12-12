@@ -666,3 +666,13 @@ test("private original grade presence suppresses the fallback without disclosing
  assert.equal(diagnosticRows[0].status,"private_draft");
  assert.equal(diagnosticRows[0].awarded,undefined);
 });
+
+
+test("grade lifecycle audit adds academic scope and release transition without grade payloads or correction claims",()=>{
+ const {gradeLifecycleAuditContext}=require("../functions/school-class-record.js");
+ const value=gradeLifecycleAuditContext({yearId:"year",termId:"q3",programId:"shs",sectionId:"section",subjectId:"ict",studentName:"private",finalGrade:74},{previousReleasedRevision:2,releasedRevision:3});
+ assert.deepEqual(value,{auditSchemaVersion:1,workflow:"class_record_grade_lifecycle",yearId:"year",termId:"q3",programId:"shs",sectionId:"section",subjectId:"ict",actorAuthority:"primary_teacher",previousReleasedRevision:2,releasedRevision:3});
+ const withdrawal=gradeLifecycleAuditContext({yearId:"year",termId:"bad/path"},{previousReleasedRevision:3,releasedRevision:0,actorIsPlatform:true});
+ assert.equal(withdrawal.releasedRevision,0);assert.equal(withdrawal.actorAuthority,"platform_assist");assert.equal(Object.hasOwn(withdrawal,"termId"),false);
+ assert.equal(gradeLifecycleAuditContext({}, {previousReleasedRevision:-1,releasedRevision:NaN}).previousReleasedRevision,null);
+});

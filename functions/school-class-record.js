@@ -549,6 +549,20 @@ function cleanColumns(raw,assessmentMap,previousColumns=[]){
   });
 }
 
+// Additive, minimum-necessary context for existing authoritative audit events.
+// Lifecycle operations are not formal change-of-grade cases; never count a
+// re-finalization, release or withdrawal as an approved individual correction.
+function gradeLifecycleAuditContext(offering,{previousReleasedRevision=0,releasedRevision=0,actorIsPlatform=false}={}){
+ const ids={};
+ for(const field of ["yearId","termId","programId","sectionId","subjectId"]){
+  const value=offering?.[field];
+  if(typeof value==="string"&&/^[A-Za-z0-9_-]{1,330}$/.test(value))ids[field]=value;
+ }
+ const revision=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+ return {auditSchemaVersion:1,workflow:"class_record_grade_lifecycle",...ids,
+  actorAuthority:actorIsPlatform?"platform_assist":"primary_teacher",
+  previousReleasedRevision:revision(previousReleasedRevision),releasedRevision:revision(releasedRevision)};
+}
 function createSchoolClassRecordService({db,resolveUsers=null}){
   return async request=>{
     const input=request.data||{};
@@ -1794,6 +1808,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         }
         tx.create(auditRef,{schoolId:ctx.schoolId,offeringId,actorUid:ctx.uid,
           action:"class_record_period_finalized",revision,sheetRevision:expectedSheetRevision,
+          ...gradeLifecycleAuditContext(currentOffering.data(),{previousReleasedRevision:priorReleasedRevision,releasedRevision:priorReleasedRevision,actorIsPlatform:ctx.platformOverride===true}),
           sourceDigest:data.snapshot.sourceDigest,studentCount:data.snapshot.grades.length,
           createdAt:now});
       });
@@ -1837,6 +1852,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         });
         tx.create(auditRef,{schoolId:ctx.schoolId,offeringId,actorUid:ctx.uid,
           action:"class_record_final_grade_released",revision:expectedFinalizationRevision,
+          ...gradeLifecycleAuditContext(currentOffering.data(),{previousReleasedRevision:Number(current.data().releasedRevision)||0,releasedRevision:expectedFinalizationRevision,actorIsPlatform:ctx.platformOverride===true}),
           sourceDigest:data.snapshot.sourceDigest,createdAt:now});
       });
       return {offeringId,status:"released",releasedRevision:expectedFinalizationRevision};
@@ -1867,6 +1883,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         });
         tx.create(auditRef,{schoolId:ctx.schoolId,offeringId,actorUid:ctx.uid,
           action:"class_record_final_grade_withdrawn",revision:expectedReleasedRevision,
+          ...gradeLifecycleAuditContext(currentOffering.data(),{previousReleasedRevision:expectedReleasedRevision,releasedRevision:0,actorIsPlatform:ctx.platformOverride===true}),
           createdAt:now});
       });
       return {offeringId,status:"withdrawn",releasedRevision:0};
@@ -2182,7 +2199,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   };
 }
 module.exports={
-  createSchoolClassRecordService,cleanColumns,cleanSettings,
+  createSchoolClassRecordService,gradeLifecycleAuditContext,cleanColumns,cleanSettings,
   schemeMatchesOffering,schemeSpecificity,schemeScopesOverlap,
   matchesAssessmentTitle,canDiscloseAssessmentSource,exactAssessmentSearchId,exactCustodyCandidate,
   legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,
