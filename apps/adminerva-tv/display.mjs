@@ -210,7 +210,7 @@ function expireIfNeeded() {
 }
 
 async function api(action, data, controller) {
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), action === "pair" ? 17000 : 8000);
   try {
     const response = await fetch("/api/class-tv/" + action, {
       method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json"},
