@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
   <title>Adminerva TV</title>
   <link rel="stylesheet" href="./display.css">
   <script type="module" src="./display.mjs"></script>
@@ -40,7 +40,7 @@
     </form>
     <section id="lobby-board" aria-labelledby="lobby-heading" hidden>
       <div class="lobby-welcome"><p class="eyebrow">School information display</p>
-        <p id="lobby-school-short-name" class="lobby-school-short-name" hidden></p><h2 id="lobby-heading">Welcome</h2><p id="lobby-school-name"></p></div>
+        <img id="lobby-school-logo" alt="Official school logo" width="256" height="256" hidden><p id="lobby-school-short-name" class="lobby-school-short-name" hidden></p><h2 id="lobby-heading">Welcome</h2><p id="lobby-school-name"></p></div>
       <div class="lobby-information"><h2>School announcements &amp; events</h2>
         <p id="lobby-items-state"></p><ul id="lobby-items" aria-label="Published school notices"></ul><p id="lobby-page" class="lobby-page" aria-label="Notice page"></p></div>
     </section>
