@@ -2,9 +2,9 @@ import {staffRole} from "./staff-role.mjs?v=1.3.0";
 import {resolveStaffRole} from "./staff-session.mjs?v=1.3.0";
 /** Shared navigation, account access, reporting and release infrastructure: notifications. */
 import { auth, db } from "./firebase-core.js?v=1.3.0";
-import {notificationTarget,previewDestination} from "./notification-routing.mjs?v=1.3.8";
+import {notificationTarget,previewDestination,savedNotificationTarget} from "./notification-routing.mjs?v=57d3a74951f5";
 import {notificationVisible,unreadNotificationCount} from "./notification-visibility.mjs?v=1.4.19";
-import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=1.3.8";
+import {historyDocId,historyRecord,mergeNotificationHistory,NOTIFICATION_HISTORY_LIMIT} from "./notification-history.mjs?v=20261212-exact-routes";
 import {loadPublicReleases,releaseNotifications} from "./patch-history.mjs?v=1.4.19";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc, setDoc, serverTimestamp } from "./teaching-firestore.mjs?v=1.3.2";
@@ -49,7 +49,7 @@ function collectionItems(){
   for(const n of state.notifications){
     if(!n.title || !visibleForRole(n))continue;
     if(n.sourceId)stored.add(n.sourceId);
-    rows.push({...n,key:"saved:"+n.id,at:timeOf(n.createdAt),target:targetUrl(n.target),saved:true});
+    rows.push({...n,key:"saved:"+n.id,at:timeOf(n.createdAt),target:savedNotificationTarget(n),saved:true});
   }
   for(const issue of state.issues){
     if(stored.has(issue.id) || !visibleForRole({
