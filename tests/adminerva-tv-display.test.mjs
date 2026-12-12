@@ -488,3 +488,13 @@ test("lobby appearance presets and rotation are validated and deterministic",asy
  for(const bad of [{theme:"url(https://example.test)"},{layout:"custom"},{rotationSeconds:9},{welcome:""}])assert.equal(lobbyPresentation({...settings,...bad}),null);
  const items=[1,2,3,4];assert.deepEqual(lobbyPage(items,settings,0),{items:[1],page:0,pages:4});assert.deepEqual(lobbyPage(items,settings,10000),{items:[2],page:1,pages:4});assert.deepEqual(lobbyPage(items,{...settings,layout:"board"},10000),{items:[4],page:1,pages:2});
 });
+
+
+test("public school logo protocol allows bounded JPEG only and strips private metadata",async()=>{
+ const {publicSchoolLogo}=await import("../apps/adminerva-tv/protocol.mjs");
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAIF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AmICmcAAAAAA//9k="};
+ assert.deepEqual(publicSchoolLogo({...logo,actorUid:"private"}),logo);
+ assert.equal(publicSchoolLogo({...logo,mime:"image/svg+xml"}),null);
+ assert.equal(publicSchoolLogo({url:"https://example.invalid"}),null);
+ assert.equal(publicSchoolLogo({...logo,base64:"A".repeat(22000)}),null);
+});
