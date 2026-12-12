@@ -92,7 +92,12 @@ async function checkAccess(user){
   if(accessGate)accessGate.querySelector("[data-recovery-retry]").disabled=true;
   try{if (user?.uid) activateConnectionOwner(user.uid);else clearConnectionPreferences();}catch{}
   if(admittedUid!==undefined&&admittedUid!==(user?.uid||null)){
-    if(publicHomeShell){const target=new URL(location.href);target.searchParams.delete("workspace");window.location.replace(target.href);}
+    if(publicHomeShell){
+      const navigation=document.getElementById("adminerva-nav");
+      if(navigation){navigation.hidden=true;delete navigation.dataset.verifiedRole;delete navigation.dataset.verifiedAccountUid;}
+      document.getElementById("adminerva-public-nav")?.removeAttribute("hidden");
+      const target=new URL(location.href);target.searchParams.delete("workspace");window.location.replace(target.href);
+    }
     else window.location.replace("login.html?error=account-changed");checkingAccess=false;return;
   }
   admittedUid=user?.uid||null;
