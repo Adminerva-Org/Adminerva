@@ -15,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2"} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false,lobbyDeviceEnabled=false,departmentEnabled=false,departmentDeviceEnabled=false,queueEnabled=false} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -40,8 +40,8 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
       if (typeof path === "string") { readPaths.push(path); return {exists:Object.hasOwn(rows,path),data: () => rows[path]}; }
       const docs = Object.entries(rows).filter(([key, row]) => key.startsWith(path.path + "/") &&
         key.slice(path.path.length + 1).includes("/") === false && path.filters.every(([field, op, value]) =>
-          op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "in" && value.includes(row[field])
-        )).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
+          op === "==" ? row[field] === value : op === ">" ? row[field] > value : op === "array-contains-any" ? Array.isArray(row[field])&&row[field].some(item=>value.includes(item)) : op === "in" && value.includes(row[field])
+        )).sort((a,b)=>path.orderField?(a[1][path.orderField]-b[1][path.orderField]):0).slice(0, path.max).map(([key, row]) => ({id: key.split("/").at(-1), data: () => row}));
       return {docs, size: docs.length};
     },
     set(path, row) {writes.push({path, row}); rows[path] = row;},
@@ -53,9 +53,10 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     doc: () => path + "/audit-" + writes.length,
     where(...filter) {return query(path, [filter]);}
   });
-  const query = (path, filters) => ({
-    where(...filter) {return query(path, [...filters, filter]);},
-    limit(max) {return {path, filters, max};}
+  const query = (path, filters, orderField=null) => ({
+    where(...filter) {return query(path, [...filters, filter],orderField);},
+    orderBy(field,direction) {assert.equal(direction,"asc");return query(path,filters,field);},
+    limit(max) {return {path, filters, max,orderField};}
   });
   const db = {doc: path => path, collection, runTransaction: fn => {transactions++; return fn(tx);}};
   const service = createSchoolClassTvService({db, resolveRoster: async input => {
@@ -63,13 +64,15 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, now: () => time});
-  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, lobbyEnabled:()=>lobbyEnabled,departmentEnabled:()=>departmentEnabled,queueEnabled:()=>queueEnabled, now: () => time});
+  const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled, now: () => time});
   return {
     channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
     access: (uid, data = {}, auth = {}) => service({
       data: {action: "access", ...scope, ...data}, auth: {uid, token: {email_verified: true, ...auth}}
     }),
+    lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,queueEnabled:()=>queueEnabled,now:()=>time})(input),
+    lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
@@ -1085,4 +1088,274 @@ test("rotation reserves a missing legacy registry pointer rather than allowing f
  assert.equal(current.rows[path].state,"retired");
  assert.equal(current.rows[path].codeFormat,"numeric12_v1");
  assert.deepEqual(await current.pairCode(code),{paired:false});
+});
+
+
+test("lobby activation is disabled by default and requires compatible alphanumeric rollout",async()=>{
+ for(const options of [{},{lobbyEnabled:true,issuanceFormat:"numeric12_v1"}]){
+   const current=setup({pilot:"canonical-advisories",...options});
+   const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Entrance"});
+   await assert.rejects(current.channel("admin",{action:"activate_display_channel",channelId:channel.channelId,expectedRevision:1}),{code:"failed-precondition"});
+   assert.equal((await current.channel("admin",{action:"display_channel_catalog"})).activationAvailable,false);
+   assert.ok(!Object.keys(current.rows).some(path=>path.startsWith("system_private/class_tv_codes/entries/")));
+ }
+});
+
+test("lobby lifecycle issues and retires globally reserved codes without authorizing classroom or kiosk access",async()=>{
+ const current=setup({pilot:"canonical-advisories",lobbyEnabled:true});
+ const create={action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Entrance",location:"Main entrance"};
+ const {channel}=await current.channel("admin",create),id=channel.channelId;
+ const action=(action,expectedRevision)=>({action,channelId:id,expectedRevision});
+ for(const uid of ["student","teacher","officer","registrar","platform-only"])await assert.rejects(current.channel(uid,action("activate_display_channel",1)),denied);
+ await assert.rejects(current.channel("admin",{...action("activate_display_channel",1),schoolId:"other-school"}),denied);
+ const finance=await current.channel("admin",{...create,channelType:"finance",displayMode:"interactive_kiosk"});
+ await assert.rejects(current.channel("admin",{...action("activate_display_channel",1),channelId:finance.channel.channelId}),{code:"failed-precondition"});
+ const enabled=await current.channel("admin",action("activate_display_channel",1));
+ assert.match(enabled.code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
+ assert.equal(enabled.channel.status,"active");assert.equal(enabled.channel.revision,2);assert.equal(enabled.channel.channelId,id);
+ const catalog=await current.channel("admin",{action:"display_channel_catalog"});
+ assert.equal(catalog.activationAvailable,true);assert.ok(catalog.channels.some(row=>row.channelId===id&&row.enabled));
+ assert.ok(!JSON.stringify(catalog).includes(enabled.code));assert.ok(!JSON.stringify(catalog).includes("accessCodeCipher"));
+ const {codeKey}=require("../school-class-tv-access-code.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"),path="system_private/class_tv_codes/entries/"+codeKey(secret,enabled.code);
+ const original={...current.rows[path]};
+ assert.equal(original.schoolId,scope.schoolId);assert.equal(original.channelId,id);assert.equal(original.channelType,"lobby");
+ assert.equal((await current.channel("admin",action("reveal_display_channel_code",2))).code,enabled.code);
+ await assert.rejects(current.channel("admin",action("rotate_display_channel_code",1)),{code:"failed-precondition"});
+ assert.deepEqual(await current.pairCode(enabled.code),{paired:false});
+ current.rows[path]={...original,schoolId:"foreign"};
+ await assert.rejects(current.channel("admin",action("disable_display_channel",2)),{code:"failed-precondition"});
+ current.rows[path]=original;
+ const rotated=await current.channel("admin",action("rotate_display_channel_code",2));
+ assert.notEqual(rotated.code,enabled.code);assert.equal(current.rows[path].state,"retired");
+ assert.equal(rotated.channel.revision,3);
+ const disabled=await current.channel("admin",action("disable_display_channel",3));
+ assert.equal(disabled.channel.status,"disabled");assert.equal(disabled.channel.hasAccessCode,false);
+ assert.equal(disabled.channel.channelId,id);
+ await assert.rejects(current.channel("admin",action("reveal_display_channel_code",4)),{code:"failed-precondition"});
+ const restarted=await current.channel("admin",action("activate_display_channel",4));
+ assert.equal(restarted.channel.channelId,id);assert.equal(restarted.channel.revision,5);
+ assert.notEqual(restarted.code,enabled.code);assert.notEqual(restarted.code,rotated.code);
+ assert.equal(current.rows[prefix+"display_channels/"+id].pinEpoch,3);
+ assert.ok(!current.writes.some(w=>w.path.startsWith(prefix+"class_tv_devices/")));
+ assert.equal(current.reads().rosterReads,0);
+});
+
+
+test("typed lobby devices reuse the global pairing budget and bounded persistent leases without classroom data",async()=>{
+ const current=setup({pilot:"canonical-advisories",lobbyEnabled:true,lobbyDeviceEnabled:true,
+   overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"},
+     [prefix+"configuration/profile"]:{schoolId:scope.schoolId,officialName:"Fixture institution",shortName:"FI",timezone:"Asia/Manila",privateContact:"never-project"}}});
+ const create=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Main entrance"});
+ const id=create.channel.channelId;
+ const activated=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(activated.code);
+ assert.equal(device.paired,true);assert.equal(device.channelId,id);assert.equal(device.schoolId,scope.schoolId);
+ assert.equal(device.sectionId,undefined);assert.equal(device.yearId,undefined);
+ const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const before=current.readPaths.length,feed=await current.lobbyFeed(input);
+ assert.equal(feed.schoolName,"Fixture institution");assert.equal(feed.schoolShortName,"FI");assert.equal(feed.label,"Main entrance");assert.equal(feed.itemState,"ready");assert.deepEqual(feed.items,[]);
+ assert.ok(!JSON.stringify(feed).includes("never-project"));assert.ok(!JSON.stringify(feed).includes(device.token));
+ assert.ok(current.readPaths.slice(before).every(path=>path==="platform_schools/fixture"||path.startsWith(prefix+"display_channels/")||path.startsWith(prefix+"class_tv_devices/")||path.startsWith(prefix+"class_tv_device_pools/")||path===prefix+"configuration/profile"||path===prefix+"configuration/branding"));
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ current.rows[prefix+"configuration/branding"]={schoolId:scope.schoolId,revision:1,logo,updatedByUid:"private-admin"};
+ assert.deepEqual((await current.lobbyFeed(input)).schoolLogo,logo);
+ current.rows[prefix+"configuration/branding"].schoolId="foreign";
+ assert.equal((await current.lobbyFeed(input)).schoolLogo,null);
+ current.rows[prefix+"configuration/branding"]={schoolId:scope.schoolId,revision:2,logo:null};
+ assert.equal((await current.lobbyFeed(input)).schoolLogo,null);
+ current.rows[prefix+"configuration/profile"].schoolId="foreign";
+ assert.equal(await current.lobbyFeed(input),null);
+ current.rows[prefix+"configuration/profile"].schoolId=scope.schoolId;
+ assert.equal(current.reads().rosterReads,0);
+ for(const bad of [{...input,schoolId:"other"},{...input,channelId:"a".repeat(32)},{...input,channelType:"finance"},{...input,displayMode:"interactive_kiosk"},{...input,token:"b".repeat(43)},{...input,sectionId:"section-a",yearId:"year-a"}]){
+   assert.equal(await current.lobbyFeed(bad),null);
+   assert.equal(await current.lobbyRelease(bad),null);
+ }
+ const other=await current.pairCode(activated.code),third=await current.pairCode(activated.code);
+ assert.ok(other.paired&&third.paired);assert.deepEqual(await current.pairCode(activated.code),{paired:false});
+ current.advanceBy(24*24*60*60*1000);
+ const renewed=await current.lobbyFeed(input);
+ assert.ok(renewed.leaseExpiresAtMs>device.expiresAtMs);
+ assert.deepEqual(await current.lobbyRelease(input),{released:true});assert.equal(await current.lobbyFeed(input),null);
+ const listed=await current.channel("admin",{action:"display_channel_devices",channelId:id,expectedRevision:2});
+ assert.equal(listed.devices.length,2);assert.equal(listed.maxDevices,3);
+ assert.ok(listed.devices.every(row=>Object.keys(row).sort().join(",")==="deviceId,expiresAtMs,pairedAtMs"));
+ const revoke={action:"revoke_display_channel_device",channelId:id,expectedRevision:2,deviceId:third.deviceId};
+ await assert.rejects(current.channel("teacher",revoke),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...revoke,schoolId:"foreign"}),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...revoke,expectedRevision:1}),{code:"failed-precondition"});
+ const revoked=await current.channel("admin",revoke);assert.equal(revoked.devices.length,1);
+ assert.equal(await current.lobbyFeed({...input,deviceId:third.deviceId,token:third.token}),null);
+ assert.ok(await current.lobbyFeed({...input,deviceId:other.deviceId,token:other.token}));
+ const rotated=await current.channel("admin",{action:"rotate_display_channel_code",channelId:id,expectedRevision:2});
+ assert.deepEqual(await current.pairCode(activated.code),{paired:false});
+ const oldInput={...input,deviceId:other.deviceId,token:other.token};
+ assert.equal(await current.lobbyFeed(oldInput),null);
+ const fresh=await current.pairCode(rotated.code);assert.ok(fresh.paired);
+ const freshInput={...input,deviceId:fresh.deviceId,token:fresh.token};
+ current.rows["platform_schools/fixture"].state="suspended";
+ assert.equal(await current.lobbyFeed(freshInput),null);
+ current.rows["platform_schools/fixture"].state="active";
+ await current.channel("admin",{action:"disable_display_channel",channelId:id,expectedRevision:3});
+ assert.equal(await current.lobbyFeed(freshInput),null);
+ assert.deepEqual(await current.pairCode(rotated.code),{paired:false});
+});
+
+test("lobby runtime gate is explicit, shared and independent of new code issuance",()=>{
+ const {lobbyRuntimeEnabled}=require("../school-class-tv-policy.js");
+ for(const env of [{},{ADMINERVA_CLASS_TV_ENABLED:"true"},{ADMINERVA_TV_LOBBY_ENABLED:"true"},{ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"TRUE"},{ADMINERVA_CLASS_TV_ENABLED:"false",ADMINERVA_TV_LOBBY_ENABLED:"true"}])assert.equal(lobbyRuntimeEnabled(env),false);
+ const enabled={ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"true"};
+ assert.equal(lobbyRuntimeEnabled(enabled),true);
+ assert.equal(lobbyRuntimeEnabled({...enabled,ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED:"false"}),true);
+ const source=require("node:fs").readFileSync(require("node:path").join(__dirname,"../index.js"),"utf8");
+ assert.match(source,/const classTvCore=\{[^\n]*lobbyEnabled:\(\)=>lobbyRuntimeEnabled\(\),departmentEnabled:\(\)=>departmentRuntimeEnabled\(\),queueEnabled:\(\)=>queueRuntimeEnabled\(\)\}/);
+ assert.match(source,/createSchoolClassTvService\(\{\.\.\.classTvCore,resolveRoster:resolveAdvisoryRoster\}\)/);
+ for(const factory of ["createClassTvPairingService","createClassTvFeedService","createClassTvReleaseService"])assert.ok(source.includes(factory+"(classTvCore)"));
+});
+
+
+test("lobby announcement projection reads only bounded, live, explicitly public notices from the authorized school",async()=>{
+ const {publicDisplayNotices}=require("../school-class-tv-lobby.js");
+ const now=Date.UTC(2026,11,10),base={scope:"school",schoolId:"fixture",status:"published",audiences:["public_display"],title:"Open house",body:"Welcome visitors.",publishedAt:{toMillis:()=>now-1},expiresAt:now+5000,scheduledAt:null,notify:false,pinned:false,tickerUntil:null,actorUid:"private"};
+ const event={startsAt:now+1000,endsAt:now+6000};
+ const rows=[base,{...base,title:"Public event",publicEvent:event},{...base,publicEvent:{...event,endsAt:now+100}},{...base,publicEvent:{...event,privateName:"private"}},{...base,schoolId:"other"},{...base,audiences:["all"]},{...base,audiences:["public_display","teacher"]},{...base,status:"archived"},{...base,status:"scheduled"},{...base,expiresAt:now},{...base,publishedAt:{toMillis:()=>now+1}},{...base,scheduledAt:now+1},{...base,scope:"platform"},{...base,notify:true},{...base,body:"x".repeat(301)}];
+ const filters=[];let path,limit;
+ const query={where(...f){filters.push(f);return this;},orderBy(...f){assert.deepEqual(f,["expiresAt","asc"]);return this;},limit(n){limit=n;return this;}};
+ const items=await publicDisplayNotices({db:{collection(p){path=p;return query;}},tx:{get:async()=>({docs:rows.map(row=>({data:()=>row}))})},scope,now});
+ assert.equal(path,"schools/fixture/school_announcements");assert.equal(limit,48);
+ assert.deepEqual(filters,[["status","==","published"],["audiences","array-contains-any",["public_display"]],["expiresAt",">",now]]);
+ assert.deepEqual(items,[{title:"Open house",body:"Welcome visitors.",visibleUntil:now+5000},{title:"Public event",body:"Welcome visitors.",visibleUntil:now+5000,event}]);
+});
+
+
+test("lobby appearance changes retain stable access code and device lease",async()=>{
+ const current=setup({pilot:"canonical-advisories",lobbyEnabled:true,lobbyDeviceEnabled:true,overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}});
+ const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Entrance"});
+ const id=channel.channelId,enabled=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(enabled.code);assert.equal(device.paired,true);
+ const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const request={action:"update_display_channel_presentation",channelId:id,expectedRevision:2,presentation:{welcome:"Welcome visitors",theme:"forest",layout:"spotlight",rotationSeconds:20}};
+ await assert.rejects(current.channel("teacher",request),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...request,expectedRevision:1}),{code:"failed-precondition"});
+ await assert.rejects(current.channel("admin",{...request,presentation:{...request.presentation,theme:"arbitrary"}}),{code:"invalid-argument"});
+ const saved=await current.channel("admin",request);assert.equal(saved.channel.revision,3);assert.equal(saved.channel.enabled,true);assert.deepEqual(saved.channel.presentation,request.presentation);
+ assert.equal((await current.channel("admin",{action:"reveal_display_channel_code",channelId:id,expectedRevision:3})).code,enabled.code);
+ const feed=await current.lobbyFeed(input);assert.deepEqual(feed.presentation,request.presentation);assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
+});
+
+
+test("institution logo validation rejects arbitrary URLs, metadata and foreign scope",()=>{
+ const {schoolLogo,brandingProjection}=require("../school-branding.js");
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ assert.deepEqual(schoolLogo(logo),logo);
+ assert.equal(schoolLogo({...logo,mime:"image/svg+xml"}),null);
+ assert.equal(schoolLogo({...logo,url:"https://example.invalid"}),null);
+ assert.equal(schoolLogo({...logo,base64:"A".repeat(22000)}),null);
+ const bytes=Buffer.from(logo.base64,"base64");const exif=Buffer.concat([bytes.subarray(0,2),Buffer.from([255,225,0,4,0,0]),bytes.subarray(2)]);
+ assert.equal(schoolLogo({...logo,base64:exif.toString("base64")}),null);
+ assert.equal(brandingProjection({schoolId:"other",revision:1,logo},"fixture"),null);
+ assert.deepEqual(brandingProjection({schoolId:"fixture",revision:1,logo,updatedByUid:"private"},"fixture"),{revision:1,logo});
+});
+
+
+test("public departmental information channels use separate rollout and exact school/type/device scope",async()=>{
+ const base={pilot:"canonical-advisories",overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}};
+ const blocked=setup({...base,lobbyEnabled:true,lobbyDeviceEnabled:true});
+ const draft=(channelType,displayMode="information_tv")=>({action:"create_display_channel_draft",expectedRevision:0,channelType,displayMode,name:channelType+" display"});
+ const activate=channel=>({action:"activate_display_channel",channelId:channel.channelId,expectedRevision:channel.revision});
+ const {channel:finance}=await blocked.channel("admin",draft("finance"));
+ await assert.rejects(blocked.channel("admin",activate(finance)),{code:"failed-precondition"});
+ const current=setup({...base,departmentEnabled:true,departmentDeviceEnabled:true});
+ assert.equal((await current.channel("admin",{action:"display_channel_catalog"})).departmentActivationAvailable,true);
+ for(const type of ["lobby","clinic","guidance","custom"]){
+   const {channel}=await current.channel("admin",draft(type));
+   await assert.rejects(current.channel("admin",activate(channel)),{code:"failed-precondition"});
+ }
+ for(const mode of ["operational_tv","interactive_kiosk"]){
+   const {channel}=await current.channel("admin",draft("finance",mode));
+   await assert.rejects(current.channel("admin",activate(channel)),{code:"failed-precondition"});
+ }
+ for(const type of ["faculty","registrar","finance","canteen","library","school_store","school_admin"]){
+   const {channel}=await current.channel("admin",draft(type));
+   await assert.rejects(current.channel("teacher",activate(channel)),{code:"permission-denied"});
+   const enabled=await current.channel("admin",activate(channel));
+   const device=await current.pairCode(enabled.code);assert.equal(device.paired,true);assert.equal(device.channelType,type);
+   const input={schoolId:device.schoolId,channelId:channel.channelId,channelType:type,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+   const feed=await current.lobbyFeed(input);assert.equal(feed.channelType,type);assert.equal(feed.schoolName,"Fixture school");assert.deepEqual(feed.items,[]);
+   assert.equal(await current.lobbyFeed({...input,channelType:type==="finance"?"registrar":"finance"}),null);
+   assert.equal(await current.lobbyFeed({...input,schoolId:"other"}),null);
+   assert.equal(await current.lobbyFeed({...input,displayMode:"interactive_kiosk"}),null);
+   assert.equal(await current.lobbyFeed({...input,sectionId:"section-a"}),null);
+   assert.deepEqual(await current.lobbyRelease(input),{released:true});
+ }
+ assert.equal(current.reads().rosterReads,0);
+});
+
+test("department information runtime gate is independently default-off",()=>{
+ const {departmentRuntimeEnabled,lobbyRuntimeEnabled}=require("../school-class-tv-policy.js");
+ const env={ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"};
+ assert.equal(departmentRuntimeEnabled(env),true);assert.equal(lobbyRuntimeEnabled(env),false);
+ for(const bad of [{},{ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"},{ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_LOBBY_ENABLED:"true"},{...env,ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"TRUE"}])assert.equal(departmentRuntimeEnabled(bad),false);
+});
+
+
+test("public service information expires independently of channel credentials and static instructions",async()=>{
+ const current=setup({pilot:"canonical-advisories",departmentEnabled:true,departmentDeviceEnabled:true,overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}});
+ const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"information_tv",name:"Cashier"});
+ const id=channel.channelId,enabled=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(enabled.code);assert.equal(device.paired,true);
+ const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const first=await current.lobbyFeed(input),deadline=first.serverNow+5000;
+ const serviceInfo={hours:"Mon–Fri 8 AM–4 PM",instructions:"Proceed to the cashier.",status:"open",statusUntil:deadline};
+ const req={action:"update_display_channel_service_info",channelId:id,expectedRevision:2,serviceInfo};
+ await assert.rejects(current.channel("teacher",req),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...req,expectedRevision:1}),{code:"failed-precondition"});
+ for(const bad of [{...serviceInfo,statusUntil:first.serverNow-1},{...serviceInfo,statusUntil:first.serverNow+86400001},{...serviceInfo,studentBalance:100},{...serviceInfo,status:"unknown"},{...serviceInfo,hours:"x".repeat(121)}])await assert.rejects(current.channel("admin",{...req,serviceInfo:bad}),{code:"invalid-argument"});
+ const saved=await current.channel("admin",req);assert.deepEqual(saved.channel.serviceInfo,serviceInfo);
+ const feed=await current.lobbyFeed(input);assert.deepEqual(feed.serviceInfo,serviceInfo);assert.equal(feed.validUntil,deadline);assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
+ current.advanceBy(6000);assert.deepEqual((await current.lobbyFeed(input)).serviceInfo,{...serviceInfo,status:"information_only",statusUntil:null});
+ assert.equal((await current.channel("admin",{action:"reveal_display_channel_code",channelId:id,expectedRevision:3})).code,enabled.code);
+ await current.channel("admin",{...req,expectedRevision:3,serviceInfo:null});assert.equal((await current.lobbyFeed(input)).serviceInfo,null);
+});
+
+
+test("department targeting preserves legacy all-public notices and excludes wrong or invalid destinations",async()=>{
+ const {publicDisplayNotices}=require("../school-class-tv-lobby.js"),now=Date.UTC(2026,11,10);
+ const base={scope:"school",schoolId:"fixture",status:"published",audiences:["public_display"],title:"Notice",body:"Visitors welcome.",publishedAt:{toMillis:()=>now-1},expiresAt:now+5000,scheduledAt:null,notify:false,pinned:false,tickerUntil:null};
+ const rows=[base,...[["all"],["finance"],["registrar"],["finance","registrar"],["all","finance"],[],["clinic"],["finance","finance"]].map((target,i)=>({...base,title:"Target "+i,publicDisplayTargets:target}))];
+ const query={where(){return this;},orderBy(){return this;},limit(){return this;}};
+ const result=await publicDisplayNotices({db:{collection:()=>query},tx:{get:async()=>({docs:rows.map(row=>({data:()=>row}))})},scope:{schoolId:"fixture",channelType:"finance"},now});
+ assert.deepEqual(result.map(item=>item.title),["Notice","Target 0","Target 1","Target 3"]);
+ assert.ok(result.every(item=>!Object.hasOwn(item,"publicDisplayTargets")));
+});
+test("anonymous queue is default-off, authorized, FIFO, revisioned, expiring and public-safe",async()=>{
+ const base={pilot:"canonical-advisories",departmentEnabled:true,departmentDeviceEnabled:true,overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}};
+ const current=setup({...base,queueEnabled:true}),create=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"information_tv",name:"Cashier"});
+ const id=create.channel.channelId,enabled=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(enabled.code),input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const req=(action,extra={})=>({action,channelId:id,...extra}),get=async()=>current.channel("admin",req("display_queue_get"));
+ const initial=await get(),expiresAtMs=initial.serverNow+60000;
+ assert.equal(initial.queue.state,"not_started");assert.equal((await current.lobbyFeed(input)).queue,null);
+ await assert.rejects(current.channel("registrar",req("display_queue_get")),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",req("display_queue_open",{expectedRevision:0,expiresAtMs,name:"Private person"})),{code:"invalid-argument"});
+ const open=await current.channel("admin",req("display_queue_open",{expectedRevision:0,expiresAtMs}));assert.equal(open.queue.revision,1);
+ const one=await current.channel("admin",req("display_queue_issue",{expectedRevision:1}));assert.equal(one.issued,1);
+ await assert.rejects(current.channel("admin",req("display_queue_issue",{expectedRevision:1})),{code:"failed-precondition"});
+ const two=await current.channel("admin",req("display_queue_issue",{expectedRevision:2}));assert.equal(two.issued,2);
+ const called=await current.channel("admin",req("display_queue_next",{expectedRevision:3}));assert.equal(called.queue.current,1);
+ const feed=await current.lobbyFeed(input);assert.deepEqual(feed.queue,{current:"Q001",waitingCount:1,expiresAt:expiresAtMs});assert.ok(!Object.hasOwn(feed.queue,"sessionId"));
+ await assert.rejects(current.channel("admin",req("display_queue_next",{expectedRevision:4})),{code:"failed-precondition"});
+ await current.channel("admin",req("display_queue_finish",{expectedRevision:4}));
+ const second=await current.channel("admin",req("display_queue_next",{expectedRevision:5}));assert.equal(second.queue.current,2);
+ current.advanceBy(60001);assert.equal((await current.lobbyFeed(input)).queue,null);assert.equal((await get()).queue.state,"expired");
+ await assert.rejects(current.channel("admin",req("display_queue_issue",{expectedRevision:6})),{code:"failed-precondition"});
+ const closed=await current.channel("admin",req("display_queue_close",{expectedRevision:6}));assert.equal(closed.queue.state,"closed");
+ const reopened=await current.channel("admin",req("display_queue_open",{expectedRevision:7,expiresAtMs:initial.serverNow+120000}));assert.equal(reopened.queue.lastTicket,0);
+ await current.channel("admin",{action:"disable_display_channel",channelId:id,expectedRevision:2});assert.equal(current.rows[prefix+"display_queues/"+id].state,"closed");
+ const {queueRuntimeEnabled}=require("../school-class-tv-policy.js");assert.equal(queueRuntimeEnabled({ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true"}),false);
+ assert.equal(queueRuntimeEnabled({ADMINERVA_CLASS_TV_ENABLED:"true",ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED:"true",ADMINERVA_TV_QUEUE_ENABLED:"true"}),true);
+ const off=setup(base),draft=await off.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"information_tv",name:"Cashier"});
+ await off.channel("admin",{action:"activate_display_channel",channelId:draft.channel.channelId,expectedRevision:1});
+ await assert.rejects(off.channel("admin",{action:"display_queue_get",channelId:draft.channel.channelId}),{code:"failed-precondition"});
 });
