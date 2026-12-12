@@ -33,12 +33,12 @@ test("public downloads visibly separates real unsigned QA artifacts from unavail
  const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
  const css=readFileSync(new URL("../css/downloads.css",import.meta.url),"utf8");
  const workflow="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml";
- assert.equal(html.split('href="'+workflow+'"').length-1,3);
- for(const label of ["Get Windows test build","Get macOS test build","Get Android test build"])
+ assert.equal(html.split('href="'+workflow+'"').length-1,2);
+ for(const label of ["Get Windows test build","Get macOS test build"])
   assert.match(html,new RegExp(label));
  assert.match(html,/GitHub sign-in may be required/);
  assert.match(html,/builds expire after seven days/);
- assert.match(html,/School accounts, Studio exams and Companion are not enabled/);
+ assert.match(html,/Windows and macOS developer previews are public-only and unsigned/);
  assert.match(html,/iOS test installation requires Apple signing/);
  assert.match(css,/downloads-preview-link/);
  assert.doesNotMatch(html,/href="[^"]+\.(exe|dmg|apk|ipa)"/i);
@@ -51,4 +51,18 @@ test("downloads explains unified native Companion without promising monitoring a
  assert.match(html,/Native exam monitoring is not released/);
  assert.match(html,/Installing Adminerva or its website does not enable monitoring/);
  assert.doesNotMatch(html,/href="[^"]*companion[^"]*\.(exe|dmg|msi|apk|ipa)"/i);
+});
+
+test("Android points to the verified signed release artifact rather than the unsigned preview",()=>{
+ const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
+ const js=readFileSync(new URL("../js/core/downloads-page.mjs",import.meta.url),"utf8");
+ const android=html.match(/<article[^>]+id="android"[\s\S]*?<\/article>/)?.[0];
+ assert.ok(android);
+ assert.match(android,/Download signed Android APK/);
+ assert.match(android,/actions\/runs\/49003933550\/artifacts\/16629218567/);
+ assert.match(android,/data-expires="2026-12-19T17:29:42Z"/);
+ assert.match(android,/School sign-in readiness is not yet verified/);
+ assert.doesNotMatch(android,/Get Android test build|native-public-preview-builds/);
+ assert.match(js,/Date\.now\(\)>=expires/);
+ assert.match(js,/signedAndroidArtifact\.removeAttribute\("href"\)/);
 });

@@ -41,7 +41,7 @@
 <section class="downloads-section" id="platforms" aria-labelledby="platforms-title">
   <div class="downloads-section-heading">
     <div><p class="downloads-section-kicker">CHOOSE YOUR PLATFORM</p><h2 id="platforms-title">Choose your device.</h2></div>
-    <p>Test builds are public-only and unsigned. School accounts, Studio exams and Companion are not enabled.</p>
+    <p>Android has a signed release APK available for owner installation. Windows and macOS developer previews are public-only and unsigned.</p>
   </div>
   <div class="downloads-platform-grid">
     <article class="downloads-platform" id="windows" data-platform="windows" aria-labelledby="windows-title">
@@ -59,8 +59,8 @@
     <article class="downloads-platform" id="android" data-platform="android" aria-labelledby="android-title">
       <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">A</span><span class="downloads-availability">Mobile app</span></div>
       <h3 id="android-title">Android</h3>
-      <p>Android application and separate public-only test builds.</p>
-      <div class="downloads-platform-bottom"><a class="downloads-preview-link" href="https://github.com/Adminerva-Org/Adminerva/actions/workflows/native-public-preview-builds.yml" target="_blank" rel="noopener noreferrer" aria-label="View Android development preview installer artifacts on GitHub Actions">Get Android test build <span aria-hidden="true">↗</span></a><p class="downloads-preview-note">Unsigned · public-only · for testers</p><div data-official-release="android"><p>Google Play / APK release: <strong>Not available yet</strong></p><p>Google Play and direct APK releases require separate signing and distribution verification.</p></div></div>
+      <p>Install the signed Adminerva Android application. This is the release-mode APK, not the unsigned developer preview.</p>
+      <div class="downloads-platform-bottom"><div data-official-release="android"><p><strong>Signed Android release APK</strong></p><a class="downloads-preview-link" id="signedAndroidArtifact" href="https://github.com/Adminerva-Org/Adminerva/actions/runs/49003933550/artifacts/16629218567" target="_blank" rel="noopener noreferrer" data-expires="2026-12-19T17:29:42Z">Download signed Android APK <span aria-hidden="true">↗</span></a><p class="downloads-preview-note" id="signedAndroidArtifactNote">Publisher verified · ZIP containing APK · GitHub sign-in required · expires December 20, 2026, 1:29 AM PHT.</p><p>For owner installation and device acceptance. Extract the ZIP, then open the APK. School sign-in readiness is not yet verified; student distribution and permanent official download are pending.</p><p>Google Play release: <strong>Not available yet</strong></p></div></div>
     </article>
     <article class="downloads-platform" id="ios" data-platform="ios" aria-labelledby="ios-title">
       <div class="downloads-platform-top"><span class="downloads-platform-icon" aria-hidden="true">iOS</span><span class="downloads-availability">Mobile app</span></div>
@@ -70,7 +70,7 @@
     </article>
   </div>
   <p id="nativeReleaseStatus" class="downloads-install-status" role="status" aria-live="polite">Checking official native downloads…</p>
-  <div class="downloads-preview-guide" role="note"><strong>Installing a test build?</strong> Open the GitHub Actions build, select a successful run, then download the Windows, macOS or Android ZIP under <strong>Artifacts</strong>. Extract the installer. GitHub sign-in may be required. These builds expire after seven days and are not approved for real student work.</div>
+  <div class="downloads-preview-guide" role="note"><strong>Installing a test build?</strong> Open the GitHub Actions build, select a successful run, then download the Windows or macOS ZIP under <strong>Artifacts</strong>. Extract the installer. GitHub sign-in may be required. These builds expire after seven days and are not approved for real student work.</div>
 </section>
 
 <section class="downloads-section" id="classroom-tv" aria-labelledby="classroom-tv-title">
@@ -134,14 +134,14 @@
 <section class="downloads-faq" aria-labelledby="downloads-faq-title">
   <h2 id="downloads-faq-title">Good to know</h2>
   <details><summary>Do I need an account to visit this page?</summary><p>No. This page is public. School records, assessments and staff tools still require the appropriate verified Adminerva account.</p></details>
-  <details><summary>Can I download a Windows, Mac, Android or iOS app today?</summary><p>Check the platform cards above for official native availability. Developer previews are not school applications. The web version remains available.</p></details>
+  <details><summary>Can I download a Windows, Mac, Android or iOS app today?</summary><p>Check the platform cards above for official native availability. The signed Android APK is separate from the developer previews. School sign-in and permanent release availability are confirmed separately. The web version remains available.</p></details>
   <details><summary>Do I need a separate Companion application for exams?</summary><p>No separate Companion installer is planned. Companion is being developed as an internal examination module of Adminerva for Windows, macOS, Android and iPhone/iPad. Native exam monitoring is not released. Installing Adminerva or its website does not enable monitoring. Any future observation must be separately authorized for an exam, visibly disclosed and limited to the supported platform and permissions.</p></details>
   <details><summary>Will the native app update itself?</summary><p>The unsigned developer previews can check the preview version listing but cannot install updates automatically. Windows and macOS production apps will use verified, signed in-app updates; Android and iPhone/iPad releases will update through their approved stores. No update may interrupt an active examination or unconfirmed Studio cloud save. Do not uninstall Android previews simply to switch builds, because signing keys can differ and local data could be lost.</p></details>
   <details><summary>Will my saved work move between devices?</summary><p>Use your verified school account and Adminerva's supported cloud-save workflows. Device-only drafts or unsynchronized work do not automatically appear on other devices.</p></details>
 </section>
 </main>
 <script type="module" src="js/core/public-shell.mjs?v=a56d7baa3fe2"></script>
-<script type="module" src="js/core/downloads-page.mjs?v=20261130-release-index-1"></script>
+<script type="module" src="js/core/downloads-page.mjs?v=20261213-signed-android-1"></script>
 <script src="js/core/adminerva-loader.js?v=a56d7baa3fe2"></script>
 <script defer src="js/core/release-footer.js?v=a56d7baa3fe2"></script>
 </body>

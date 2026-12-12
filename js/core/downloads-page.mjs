@@ -46,6 +46,16 @@ window.addEventListener("appinstalled",()=>{
 });
 updateInstall();
 
+const signedAndroidArtifact=document.getElementById("signedAndroidArtifact");
+if(signedAndroidArtifact){
+ const expires=Date.parse(signedAndroidArtifact.dataset.expires);
+ if(!Number.isFinite(expires)||Date.now()>=expires){
+  signedAndroidArtifact.removeAttribute("href");
+  signedAndroidArtifact.textContent="Signed APK package expired";
+  document.getElementById("signedAndroidArtifactNote").textContent="The temporary GitHub artifact is no longer available. Use the web version until a verified release is listed.";
+ }
+}
+
 async function renderOfficialDownloads(){
  const status=document.getElementById("nativeReleaseStatus");
  if(!status)return;
@@ -71,7 +81,7 @@ async function renderOfficialDownloads(){
    }
    slot.replaceChildren(...children);
   }
-  status.textContent=Object.keys(releases).length?"Official downloads are listed above where available.":"No official native releases are listed yet.";
+  status.textContent=Object.keys(releases).length?"Official downloads are listed above where available.":"Permanent official downloads are not yet listed. Signed Android availability is shown on its platform card.";
  }catch{
   status.textContent="Official download status is temporarily unavailable. Use the web version or try again later.";
  }
