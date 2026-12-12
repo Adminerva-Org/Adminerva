@@ -1,0 +1,18 @@
+# Data processing / outsourcing agreement — draft
+
+> WORKING DRAFT — 2026-12-12. Not approved, executed, published as policy, or a representation of legal compliance. Complete bracketed fields privately; obtain qualified legal, institutional and privacy review. Do not commit personal data, contracts, keys, private approvals or completed evidence to this public repository.
+
+Parties [school PIC] and [provider PIP] where the facts support these roles; document any separate PIC purposes. Personal information is not a commodity or transferred IP. No processing beyond documented instructions except as legally required; alert controller if instructions appear unlawful.
+
+## Processing schedule
+For each purpose list affected subjects, personal/sensitive data categories, authority under DPA §§12/13 as applicable, collection source, recipients, location and cross-border transfers, retention/disposal, subprocessors and role permissions. Begin with minimum necessary teaching data. Explicitly exclude unapproved health, financial, monitoring, research and secondary commercial uses. Annex [school-specific approved inventory] maintained privately. Authentication identity is distinct from school membership, registration and academic records.
+
+## Obligations
+- Controller establishes lawful basis, transparent notices and rights processes, oversees processor and approves changes. Provider documents instructions, limits access to authorized personnel under confidentiality, enforces tenant/role separation, protects data in transit and storage as actually verified, maintains access audit, backups and recovery, and supports reasonable audits and impact assessments.
+- Provider engages only approved subprocessors with equivalent written protections; maintain actual vendor/service, region, data, purpose and retention inventory. Verify Firebase/Google Cloud, OAuth providers and any GitHub, AI, analytics, email/push or file/export destinations rather than assume a region or permission. Notify proposed changes and obtain required approval. No data selling, targeted advertising or training unrelated models with school data.
+- Incident: notify controller without undue delay [contractual target, e.g. 24 hours], preserve evidence, contain and provide facts, affected categories, mitigation and contact. Controller evaluates NPC and affected-person notice including applicable 72-hour requirement; provider assists. No concealment, unsupported assurances or automatic destruction.
+- Rights: route access/correction/objection/deletion/portability requests promptly to controller where appropriate; verify identity, protect other learners, honor lawful retention and provide reasons for restricted deletion. Separate platform account closure from mandatory academic records. No broad destructive access by operator.
+- End of service: return or securely export as authorized, revoke access, delete or restrict remaining copies including backup expiry; retain only required legal holds with documented basis. Confirm completion privately. No reuse of records for unrelated development.
+- Review DPO designation, applicable NPC registration, cross-border accountability and automated decision-making obligations; review annually and on material changes. Audit access, remedies, liability, insurance and dispute provisions [negotiated, counsel-reviewed].
+
+Sign [parties, authority, date]. Sources: https://privacy.gov.ph/DATA-PRIVACY-ACT/ ; https://privacy.gov.ph/implementing-rules-regulations-data-privacy-act-2012/ ; https://privacy.gov.ph/reminder-on-mandatory-data-protection-officer-and-data-processing-system-registration/
