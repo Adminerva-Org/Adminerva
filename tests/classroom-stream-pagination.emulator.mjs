@@ -3,8 +3,7 @@ import test,{before,after} from "node:test";
 import assert from "node:assert/strict";
 import {initializeApp,deleteApp} from "firebase-admin/app";
 import {getFirestore,Timestamp} from "firebase-admin/firestore";
-import {initializeTestEnvironment,assertFails} from "@firebase/rules-unit-testing";
-import {doc,getDoc} from "firebase/firestore";
+import {initializeTestEnvironment} from "@firebase/rules-unit-testing";
 import {readFileSync} from "node:fs";
 import classroom from "../functions/school-classroom-stream.js";
 import academics from "../functions/school-academics.js";
@@ -12,7 +11,7 @@ let app,db,env,service;
 const schoolId="classroom-page-school",prefix="schools/"+schoolId+"/",offeringId="work-immersion";
 const auth=uid=>({uid,token:{email_verified:true,email:uid+"@example.test"}});
 const call=(uid,data)=>service({auth:auth(uid),data:{schoolId,offeringId,...data}});
-const time=i=>new Timestamp(1700000000+Math.floor(i/3),(i%3)*1000);
+const time=i=>new Timestamp(1700000000+Math.floor(i/4),Math.floor((i%4)/2)*1000);
 const p=(i)=>"p"+String(i).padStart(3,"0");
 const c=(i)=>"c"+String(i).padStart(3,"0");
 before(async()=>{
