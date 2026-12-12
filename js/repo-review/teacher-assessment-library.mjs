@@ -1,4 +1,4 @@
-import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
+import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-tool-tabs";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
@@ -191,7 +191,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
   line.dataset.optionId=option.id||choiceId();
   const correct=choiceControl("input",{type:"radio",name:"key_"+row.dataset.questionId,checked:question.correctOptionId===line.dataset.optionId});
   correct.setAttribute("aria-label","Mark this option as the single correct answer");
-  const correctLabel=choiceControl("label",{title:"Mark as correct answer"});correctLabel.append(correct);
+  const correctLabel=choiceControl("label",{className:"tl-choice-key-target",title:"Mark as correct answer"});correctLabel.append(correct);
   const text=choiceControl("input",{type:"text",className:"tl-input min-w-0 flex-1",maxLength:500,placeholder:"Answer option",value:option.text||""});
   text.setAttribute("aria-label","Answer option text");
   const optionEditor=createAssessmentContentEditor(text,option,()=>choiceContentReady&&!pendingWrite);line.readOptionContent=optionEditor.read;
