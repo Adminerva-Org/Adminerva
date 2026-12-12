@@ -1215,7 +1215,23 @@ test("lobby announcement projection reads only bounded, live, explicitly public 
  const filters=[];let path,limit;
  const query={where(...f){filters.push(f);return this;},orderBy(...f){assert.deepEqual(f,["expiresAt","asc"]);return this;},limit(n){limit=n;return this;}};
  const items=await publicDisplayNotices({db:{collection(p){path=p;return query;}},tx:{get:async()=>({docs:rows.map(row=>({data:()=>row}))})},scope,now});
- assert.equal(path,"schools/fixture/school_announcements");assert.equal(limit,3);
+ assert.equal(path,"schools/fixture/school_announcements");assert.equal(limit,12);
  assert.deepEqual(filters,[["status","==","published"],["audiences","array-contains-any",["public_display"]],["expiresAt",">",now]]);
  assert.deepEqual(items,[{title:"Open house",body:"Welcome visitors.",visibleUntil:now+5000}]);
+});
+
+
+test("lobby appearance changes retain stable access code and device lease",async()=>{
+ const current=setup({pilot:"canonical-advisories",lobbyEnabled:true,lobbyDeviceEnabled:true,overrides:{"platform_schools/fixture":{state:"active",displayName:"Fixture school"}}});
+ const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Entrance"});
+ const id=channel.channelId,enabled=await current.channel("admin",{action:"activate_display_channel",channelId:id,expectedRevision:1});
+ const device=await current.pairCode(enabled.code);assert.equal(device.paired,true);
+ const input={schoolId:device.schoolId,channelId:id,channelType:device.channelType,displayMode:device.displayMode,deviceId:device.deviceId,token:device.token};
+ const request={action:"update_display_channel_presentation",channelId:id,expectedRevision:2,presentation:{welcome:"Welcome visitors",theme:"forest",layout:"spotlight",rotationSeconds:20}};
+ await assert.rejects(current.channel("teacher",request),{code:"permission-denied"});
+ await assert.rejects(current.channel("admin",{...request,expectedRevision:1}),{code:"failed-precondition"});
+ await assert.rejects(current.channel("admin",{...request,presentation:{...request.presentation,theme:"arbitrary"}}),{code:"invalid-argument"});
+ const saved=await current.channel("admin",request);assert.equal(saved.channel.revision,3);assert.equal(saved.channel.enabled,true);assert.deepEqual(saved.channel.presentation,request.presentation);
+ assert.equal((await current.channel("admin",{action:"reveal_display_channel_code",channelId:id,expectedRevision:3})).code,enabled.code);
+ const feed=await current.lobbyFeed(input);assert.deepEqual(feed.presentation,request.presentation);assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
 });
