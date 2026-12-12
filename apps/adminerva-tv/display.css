@@ -149,3 +149,16 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; gap:.6rem; }
 #lobby-items li {border-top:1px solid #344d65;padding-top:.65rem;overflow-wrap:anywhere;min-width:0;}
 #lobby-items li b {font-size:clamp(1rem,1.6vw,1.8rem);color:var(--accent);}
 #lobby-items li p {margin:.4rem 0 0;font-size:clamp(.95rem,1.3vw,1.4rem);line-height:1.4;white-space:pre-wrap;}
+
+/* Fixed contrast-checked palette presets; no arbitrary CSS or remote assets. */
+#lobby-board[data-theme="ocean"] {--panel:#123a55;--accent:#a5eaff;--dim:#d6eaf5;color:#f4fbff;}
+#lobby-board[data-theme="forest"] {--panel:#183f35;--accent:#bef7cf;--dim:#d7f1e2;color:#f4fff8;}
+#lobby-board[data-theme="burgundy"] {--panel:#50273d;--accent:#ffd4b5;--dim:#f5d9e4;color:#fff8fb;}
+#lobby-board[data-theme="light"] {--panel:#f2f6fb;--accent:#194c6a;--dim:#405368;color:#15283d;}
+#lobby-board[data-theme]:not([data-theme="midnight"]) .lobby-welcome {background:var(--panel);}
+#lobby-board[data-layout="spotlight"] {grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);}
+#lobby-board[data-layout="spotlight"] #lobby-items li b {font-size:clamp(1.5rem,3vw,3.5rem);}
+#lobby-board[data-layout="spotlight"] #lobby-items li p {font-size:clamp(1.1rem,2vw,2.4rem);}
+.lobby-page {color:var(--dim);font-variant-numeric:tabular-nums;font-size:1rem;margin:.75rem 0 0;}
+.lobby-page:empty {display:none;}
+@media(max-width:65rem){#lobby-board[data-layout="spotlight"]{grid-template-columns:minmax(0,1fr);}}
