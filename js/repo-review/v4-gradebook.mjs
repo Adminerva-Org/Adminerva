@@ -1,3 +1,4 @@
+import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {queueMatches,nextUngradedRow,gradeFormFingerprint,initialAssessmentTask,assessmentClassLabel} from "./services/review-queue.mjs?v=20261130-cross-section";
 import {observedAcademicCallable} from "../core/academic-callable-diagnostics.mjs?v=20261128-academic-trace";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
@@ -918,8 +919,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       for(const [index,question] of (currentTask.multipleChoiceQuestions||[]).entries()){
         const answer=question.options.find(option=>option.id===selected.get(question.id));
         const section=make("div","rounded-lg border border-slate-200 p-3 mb-2 whitespace-normal");
-        section.append(make("p","font-bold break-words",(index+1)+". "+question.prompt),
-          make("p","mt-1 text-sm break-words",answer?"Selected: "+answer.text:"Unanswered"));
+        const prompt=make("div","font-bold break-words",(index+1)+". ");renderAssessmentContent(prompt,question.prompt,question);
+        const response=make("div","mt-1 text-sm break-words",answer?"Selected: ":"Unanswered");if(answer)renderAssessmentContent(response,answer.text,answer);section.append(prompt,response);
         body.append(section);
       }
     }

@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-choice-layout-shuffle/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-question-content/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -123,4 +123,16 @@ test("objective editor has a responsive two-pane layout and independent shuffle 
  assert.match(library,/tl-choice-remove-option",textContent:"×"/);
  assert.match(library,/tl-choice-add-option",textContent:"\+ Add answer option"/);
  assert.match(library,/layout\.append\(questionPane,answerPane\)/);
+});
+
+
+test("objective editor surfaces per-question field errors and renders formatted content in all views",()=>{
+ const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+ assert.match(library,/Select a correct answer/);
+ assert.match(library,/aria-invalid/);
+ assert.match(library,/tl-choice-error/);
+ assert.match(library,/choiceContentVersion===1/);
+ assert.match(library,/createAssessmentContentEditor/);
+ for(const path of ["js/student/v4-assessments.mjs","js/repo-review/v4-gradebook.mjs"])assert.match(read(path),/renderAssessmentContent/);
+ assert.doesNotMatch(read("js/assessment/question-content.mjs"),/\.innerHTML\s*=/);
 });

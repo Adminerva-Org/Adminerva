@@ -1,3 +1,4 @@
+import {renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-question-content";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {GithubAuthProvider,linkWithPopup,reauthenticateWithPopup} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -389,12 +390,13 @@ if(panel&&list&&status&&schoolHost){
     for(const [index,question] of (task.multipleChoiceQuestions||[]).entries()){
       const field=node("fieldset","rounded-lg border border-slate-300 p-3 min-w-0 space-y-2");
       field.dataset.questionId=question.id;
-      field.append(node("legend","font-bold text-sm break-words",(index+1)+". "+question.prompt+" ("+question.points+" pts)"));
+      field.append(node("legend","font-bold text-sm break-words","Question "+(index+1)+" · "+question.points+" pts"));
+      const prompt=node("div","font-semibold text-sm break-words");renderAssessmentContent(prompt,question.prompt,question);field.append(prompt);
       for(const option of question.options||[]){
         const label=node("label","flex min-h-11 gap-3 items-start rounded-lg border border-slate-200 p-3 cursor-pointer has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 focus-within:ring-2 focus-within:ring-indigo-500");
         const radio=node("input","mt-1 shrink-0");
         radio.type="radio";radio.name="v4Choice_"+question.id;radio.value=option.id;
-        label.append(radio,node("span","min-w-0 break-words text-sm",option.text));
+        const optionContent=node("span","min-w-0 break-words text-sm");renderAssessmentContent(optionContent,option.text,option);label.append(radio,optionContent);
         field.append(label);
       }
       const clear=node("button","min-h-11 px-2 text-sm font-semibold text-slate-600 underline","Clear selection");

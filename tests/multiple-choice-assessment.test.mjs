@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {draftPayload,sameDraftPayload,assessmentDraftKey} from "../js/student/assessment-draft-recovery.mjs";
 const require=createRequire(import.meta.url);
-const {normalizeChoiceSettings,choicePresentation,normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity}=require("../functions/multiple-choice-assessment.js");
+const {normalizeChoiceContent,hasChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity}=require("../functions/multiple-choice-assessment.js");
 const {normalizePayload,digestSubmission}=require("../functions/school-assessment-submissions.js");
 const {reusableContent}=require("../functions/teacher-blueprints.js");
 const input=[
@@ -110,4 +110,29 @@ test("independent deterministic shuffle uses stable school person identity and n
  assert.throws(()=>normalizeChoiceSettings({shuffleQuestions:"true"}));
  assert.throws(()=>normalizeChoiceSettings({version:2}));
  assert.deepEqual(reusableContent({title:"Shuffle",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:authored,choiceSettings:{shuffleChoices:true}}).choiceSettings,{version:1,shuffleQuestions:false,shuffleChoices:true});
+});
+
+
+test("formatted content freezes, shuffles and scores without changing key or legacy plain text",()=>{
+ const formatted=[{...input[0],prompt:"[[b:Evaluate]] [[math:x^{2}]]",contentFormat:"formatted_v1",
+  options:input[0].options.map((o,i)=>i?o:{...o,text:"[[math:\u0031]]",contentFormat:"formatted_v1"})}];
+ const frozen=freezeQuestions(formatted),shown=choicePresentation(frozen.questions,{shuffleChoices:true},{schoolId:"s",taskId:"t",personId:"p"});
+ assert.equal(shown.questions[0].contentFormat,"formatted_v1");
+ assert.equal(shown.questions[0].options.find(o=>o.id==="a").contentFormat,"formatted_v1");
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,[{questionId:"q1",optionId:"a"}],frozen.rubric)[0].awardedPoints,2);
+ assert.equal(JSON.stringify(shown).includes("correctOptionId"),false);
+ assert.equal(hasChoiceContent(formatted),true);assert.equal(hasChoiceContent(input),false);
+ assert.throws(()=>normalizeChoiceContent({contentFormat:"html"},"Question"));
+ assert.throws(()=>normalizeChoiceContent({image:{mime:"image/svg+xml",base64:"AAAA",alt:"x"}},"Question"));
+ assert.throws(()=>normalizeChoiceContent({image:{mime:"image/jpeg",base64:"AAAA",alt:"x"}},"Question"));
+ assert.throws(()=>normalizeQuestions([{...input[0],correctOptionId:""}]),/Question 1/);
+});
+test("safe formatted text and bounded equation grammar",async()=>{
+ const {formattedTokens,parseEquation}=await import("../js/assessment/question-content.mjs");
+ assert.deepEqual(formattedTokens("[[b:literal]]","plain"),[{kind:"text",text:"[[b:literal]]"}]);
+ assert.deepEqual(formattedTokens("[[b:<script>]]","formatted_v1"),[{kind:"b",text:"<script>"}]);
+ assert.equal(parseEquation("\\frac{x^{2}}{\\sqrt{y}}").children[0].kind,"mfrac");
+ assert.equal(parseEquation("x_{1}^{2}").children[0].kind,"msubsup");
+ assert.equal(parseEquation("\\href{evil}{x}"),null);
+ assert.equal(parseEquation("\\frac{a}"),null);
 });
