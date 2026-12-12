@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 
 import {clearDeviceCookie, issueDeviceCookie, readDeviceCookie} from "./device-session.mjs";
-import {isClassroomChannel, accessCodeInput} from "../protocol.mjs";
+import {isClassroomChannel, isLobbyChannel, lobbyScope, receivedLobbyFeed, accessCodeInput} from "../protocol.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -194,7 +194,8 @@ export function createGateway({
         if (body.toString("utf8")!=="{}") return failure(response,400);
         if (!current) return failure(response,403,cleared);
         const {expiresAtMs:_expiresAtMs,channelType:_channelType,displayMode:_displayMode,...credential}=current;
-        body=Buffer.from(JSON.stringify(credential));
+        const {expiresAtMs:_expiry,...typedCredential}=current;
+        body=Buffer.from(JSON.stringify(lobbyScope(current)?typedCredential:credential));
       }
       if (direct && pairing && !admitPair()) return failure(response,429,{"Retry-After":"60"});
       stage="identity";
@@ -220,7 +221,7 @@ export function createGateway({
       if (pairing) {
         const data=JSON.parse(result.toString("utf8"));
         if (data?.paired===false) return respond(response,200,"application/json; charset=utf-8",'{"paired":false}');
-        const cookie=data?.paired===true&&isClassroomChannel(data)?issueDeviceCookie({...data,...pairingScope},config,now()):null;
+        const cookie=data?.paired===true&&((pairingScope===null&&lobbyScope(data))||isClassroomChannel(data))?issueDeviceCookie({...data,...pairingScope},config,now()):null;
         if (!cookie) {console.warn("class-tv invalid pairing credential");return failure(response,503);}
         return respond(response,200,"application/json; charset=utf-8",'{"paired":true}',{"Set-Cookie":cookie});
       }
@@ -229,8 +230,16 @@ export function createGateway({
         return respond(response,200,"application/json; charset=utf-8",'{"released":true}',cleared);
       }
       const data=JSON.parse(result.toString("utf8"));
-      if (!data || typeof data !== "object" || Array.isArray(data) || !isClassroomChannel(data)) return failure(response,503);
-      const {leaseExpiresAtMs,...display}=data;
+      if (!data || typeof data !== "object" || Array.isArray(data)) return failure(response,503);
+      const lobby=Boolean(lobbyScope(current));
+      if(lobby?!isLobbyChannel(data):!isClassroomChannel(data))return failure(response,503);
+      const {leaseExpiresAtMs,...rawDisplay}=data;
+      let display=rawDisplay;
+      if(lobby){
+        if(!receivedLobbyFeed(rawDisplay,0))return failure(response,503);
+        const {channelType,displayMode,label,schoolName,timeZone,date,serverNow,validUntil,itemState,items}=rawDisplay;
+        display={channelType,displayMode,label,schoolName,timeZone,date,serverNow,validUntil,itemState,items};
+      }
       // Older gateway fixtures/upstreams can serve a feed without extending a
       // cookie. New backend responses always include the server-owned expiry.
       if (leaseExpiresAtMs !== undefined) {
