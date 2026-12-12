@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-question-content/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-question-operations/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -135,4 +135,37 @@ test("objective editor surfaces per-question field errors and renders formatted 
  assert.match(library,/createAssessmentContentEditor/);
  for(const path of ["js/student/v4-assessments.mjs","js/repo-review/v4-gradebook.mjs"])assert.match(read(path),/renderAssessmentContent/);
  assert.doesNotMatch(read("js/assessment/question-content.mjs"),/\.innerHTML\s*=/);
+});
+
+test("objective question duplication uses current draft content and new answer IDs",()=>{
+ const start=library.indexOf("function copyChoiceDraft(row){"),end=library.indexOf("function moveChoiceQuestion",start);
+ assert.ok(start>=0&&end>start);
+ let n=0;
+ const copy=new Function("choiceId",library.slice(start,end)+";return copyChoiceDraft;")(()=> "copy"+(++n));
+ const image={mime:"image/jpeg",base64:"fixture",alt:"Diagram"};
+ const lines=[{dataset:{optionId:"old-a"},querySelector:()=>({value:"A"}),readOptionContent:()=>({contentFormat:"formatted_v1"})},{dataset:{optionId:"old-b"},querySelector:()=>({value:"B"}),readOptionContent:()=>({image})}];
+ let selected=true;
+ const row={querySelector:s=>s.includes("radio")?(selected?{closest:()=>lines[1]}:null):{value:s.includes("points")?"3":"Edited prompt"},querySelectorAll:()=>lines,readPromptContent:()=>({contentFormat:"formatted_v1"})};
+ const result=copy(row);
+ assert.equal(result.prompt,"Edited prompt");assert.equal(result.points,"3");
+ assert.equal(result.correctOptionId,result.options[1].id);
+ assert.equal(result.options[1].image,image);assert.equal(result.contentFormat,"formatted_v1");
+ assert.notEqual(result.options[1].id,"old-b");assert.notEqual(result.id,result.options[0].id);
+ selected=false;assert.equal(copy(row).correctOptionId,undefined);
+ assert.equal(lines[1].dataset.optionId,"old-b");
+ row.readPromptContent=()=>{throw Error("Incomplete image");};assert.throws(()=>copy(row),/Incomplete image/);
+});
+test("objective question ordering retains existing DOM rows and IDs",()=>{
+ const start=library.indexOf("function moveChoiceQuestion"),end=library.indexOf("function appendChoiceQuestion",start);
+ assert.ok(start>=0&&end>start);
+ const rows=["a","b","c"].map(id=>({id,querySelector:()=>({focus(){}}),scrollIntoView(){}}));
+ const host={insertBefore(item,target){rows.splice(rows.indexOf(item),1);rows.splice(rows.indexOf(target),0,item);}};
+ for(const row of rows)Object.defineProperties(row,{parentElement:{value:host},previousElementSibling:{get:()=>rows[rows.indexOf(row)-1]},nextElementSibling:{get:()=>rows[rows.indexOf(row)+1]}});
+ let updates=0;
+ const move=new Function("pendingWrite","updateChoiceTotal",library.slice(start,end)+";return moveChoiceQuestion;")(false,()=>updates++);
+ const first=rows[0];move(first,-1);assert.equal(updates,0);
+ move(first,1);assert.deepEqual(rows.map(r=>r.id),["b","a","c"]);
+ move(first,-1);assert.deepEqual(rows.map(r=>r.id),["a","b","c"]);assert.equal(updates,2);
+ assert.match(library,/up\.disabled=index===0;down\.disabled=index===rows\.length-1/);
+ assert.match(shell,/tl-choice-item-tools\{display:flex;flex-wrap:wrap/);
 });
