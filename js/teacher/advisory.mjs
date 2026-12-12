@@ -4,7 +4,7 @@ import {buildTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
 import {captureSchoolDocumentExport,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.1";
 
-import {createAdvisoryClassTv} from "./advisory-class-tv.mjs?v=20261211-4";
+import {createAdvisoryClassTv} from "./advisory-class-tv.mjs?v=20261212-code5";
 
 const el=id=>document.getElementById(id);
 const functions=getFunctions(app,"asia-southeast1");

@@ -5,7 +5,7 @@ export function buildNavigationIA(ctx){
   const old=(id,label,route,tip="Older Adminerva workflow retained because it is still in use.")=>
     [id,label,route,{future:false,tip,status:"needs_work",old:true}];
   const future=(id,label,tip="Future development")=>[id,label,null,{future:true,tip,status:"future"}];
-  const planned=(id,label,tip,actions=[])=>[id,label,null,{future:true,previewOnly:true,tip,status:"future",actions}];
+  const planned=(id,label,tip,actions=[])=>[id,label,null,{future:true,catalogOnly:true,tip,status:"future",actions}];
   const group=(name,items)=>({name,items});
   const ws=(id,label,route,description,groups)=>({id,label,route,description,groups});
 
@@ -412,12 +412,13 @@ export function buildNavigationIA(ctx){
   const workspaces=systemDefault?system():studentView?student(modelCtx):
     registrarOnly?[registrarWorkspace()]:teacher(modelCtx).filter(w=>
       !schoolAdminView||ctx.hasSchoolTeacher||viewRole==="teacher"||!["department","classroom","advisory","preparation"].includes(w.id));
-  // Preview is a presentation mode only; the workspace/role set is unchanged.
-  const navigationPreview=ctx.navigationPreview===true&&Boolean(ctx.verifiedRole);
+  // Show the full planned catalog in ordinary verified navigation. This
+  // exposes informational destinations only; the admitted role set is unchanged.
+  const plannedCatalog=Boolean(ctx.verifiedRole);
   for(const workspace of workspaces){
-    if(!navigationPreview){
+    if(!plannedCatalog){
       const quiet=studentView||["classroom","preparation","personnel-self-service","staff-other"].includes(workspace.id);
-      workspace.groups=workspace.groups.map(g=>({...g,items:g.items.filter(item=>!item[3]?.previewOnly&&(!quiet||!item[3]?.future))})).filter(g=>g.items.length);
+      workspace.groups=workspace.groups.map(g=>({...g,items:g.items.filter(item=>!item[3]?.catalogOnly&&(!quiet||!item[3]?.future))})).filter(g=>g.items.length);
     }
   }
   const route=(location.pathname.split("/").pop()||"").toLowerCase();
@@ -459,11 +460,11 @@ export function buildNavigationIA(ctx){
       live("home-updates","What's New","patch-notes.html?workspace=home")
     ])
   ]);
-  if(navigationPreview){
+  if(plannedCatalog){
     home.groups.push(group("My Day",[planned("home-action-center","Action Center","Bring assigned tasks, deadlines and approvals into one place.",["Review tasks","Open next action"]),planned("home-calendar","School Calendar","Review relevant events, deadlines and scheduled activities.",["View today","View calendar"])]));
     for(const workspace of [home,...workspaces])for(const g of workspace.groups)for(const item of g.items)if(item[3]?.future){
       item[2]="future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]);
-      item[3]={...item[3],preview:true};
+      item[3]={...item[3],plannedPage:true};
     }
   }
   workspaces.unshift(home);
@@ -473,7 +474,7 @@ export function buildNavigationIA(ctx){
   const adminWorkspace=schoolAdminView&&adminRoutes.has(route)?workspaces.find(w=>w.id==="school-admin"):null;
   const requestedFeature=new URLSearchParams(location.search).get("feature")||"";
   const reservedWorkspace=route==="future-workspace.html"?workspaces.find(w=>w.id===requestedWorkspace):null;
-  const reservedFeature=navigationPreview&&reservedWorkspace&&requestedFeature?reservedWorkspace.groups.flatMap(g=>g.items).find(i=>i[0]===requestedFeature&&i[3]?.future):null;
+  const reservedFeature=plannedCatalog&&reservedWorkspace&&requestedFeature?reservedWorkspace.groups.flatMap(g=>g.items).find(i=>i[0]===requestedFeature&&i[3]?.future):null;
   const activeWorkspace=route==="future-workspace.html"?(reservedWorkspace&&(!requestedFeature||reservedFeature)?reservedWorkspace:null):isHome?home:(adminWorkspace||workspaces.find(w=>w.id===requestedWorkspace&&workspaceMatches(w))||
     workspaces.find(w=>w.id!=="home"&&workspaceMatches(w))||
     (route!==routePath(landingRoute)&&workspaceMatches(home)?home:null));
@@ -547,9 +548,9 @@ export function buildNavigationIA(ctx){
 
   return {
     workspaces,workspaceSections,activeWorkspaceId:activeWorkspace?.id||null,groups,currentItem,
-    currentPage,currentArea,breadcrumbs,navigationPreview,
-    previewWorkspace:route==="future-workspace.html"&&activeWorkspace?activeWorkspace:null,
-    previewFeature:reservedFeature||null,
+    currentPage,currentArea,breadcrumbs,plannedCatalog,
+    plannedWorkspace:route==="future-workspace.html"&&activeWorkspace?activeWorkspace:null,
+    plannedFeature:reservedFeature||null,
     currentRoute:isHome?homeRoute:(currentItem?.[2]||activeWorkspace?.route||null),
     workspaceRoute:activeWorkspace?.route||null,
     homeRoute,

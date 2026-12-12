@@ -904,7 +904,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   function renderGeneralEvidence(snapshot){
     const isLink=currentTask?.submissionSource==="link",isChoice=currentTask?.submissionSource==="multiple_choice";
     const payload=snapshot?.payload||{};
-    document.getElementById("gbV4GeneralHeading").textContent=isChoice?"Frozen multiple-choice answers":isLink?"Frozen submission link":"Frozen written response";
+    document.getElementById("gbV4GeneralHeading").textContent=isChoice?"Frozen multiple-choice answers · original teacher order":isLink?"Frozen submission link":"Frozen written response";
     document.getElementById("gbV4GeneralMeta").textContent=
       "Version "+(snapshot?.version||"—")+" · "+(snapshot?.status||"submitted");
     const link=document.getElementById("gbV4GeneralLink");

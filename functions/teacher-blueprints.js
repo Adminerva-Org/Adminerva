@@ -4,7 +4,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
-const {SOURCE:CHOICE_SOURCE,normalizeQuestions,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,normalizeQuestions,normalizeChoiceSettings,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
 function documentId(value) {
   if(typeof value!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(value))deny("invalid-argument","Invalid assessment identifier.");
   return value;
@@ -53,7 +53,7 @@ function reusableContent(input) {
     const multipleChoiceQuestions=normalizeQuestions(input.multipleChoiceQuestions);
     return {title,description,instructions,subject,assessmentType,defaultSubmissionSource,
       studioProjectProfile:"auto",rubric:questionRubric(multipleChoiceQuestions),
-      personalization:personalizationContent(),multipleChoiceQuestions};
+      personalization:personalizationContent(),multipleChoiceQuestions,choiceSettings:normalizeChoiceSettings(input.choiceSettings)};
   }
   const rubric=Array.isArray(input.rubric)?input.rubric:[];
   if(rubric.length>20)deny("invalid-argument","Limit the assessment rubric to 20 criteria.");
@@ -116,7 +116,7 @@ function serialize(doc,access) {
     title:data.title,description:data.description,instructions:data.instructions,
     subject:data.subject||"General",assessmentType:data.assessmentType||"Assessment",
     defaultSubmissionSource:data.defaultSubmissionSource||"text",
-    ...(data.defaultSubmissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:normalizeQuestions(data.multipleChoiceQuestions)}:{}),
+    ...(data.defaultSubmissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:normalizeQuestions(data.multipleChoiceQuestions),choiceSettings:normalizeChoiceSettings(data.choiceSettings)}:{}),
     studioProjectProfile:studioProjectProfile(data.studioProjectProfile||"auto"),
     rubric:data.rubric,personalization:personalizationContent(data.personalization),
     checkingInstructions:(access.uid===data.ownerUid||access.platformOverride===true)?String(data.checkingInstructions||""):"",
@@ -338,6 +338,9 @@ function createTeacherBlueprintService({db}) {
           deny("failed-precondition","This assessment has changed. Reload it before saving.");
         if(fields&&((original.data().defaultSubmissionSource===CHOICE_SOURCE)!==(fields.defaultSubmissionSource===CHOICE_SOURCE)))
           deny("failed-precondition","Create a separate blueprint to change between multiple-choice and other response formats.");
+        // Older cached clients omit shuffle settings; retain the existing policy.
+        if(fields?.defaultSubmissionSource===CHOICE_SOURCE&&input.blueprint.choiceSettings===undefined)
+          fields.choiceSettings=normalizeChoiceSettings(original.data().choiceSettings);
         const now=FieldValue.serverTimestamp();
         tx.update(ref,fields?{...fields,checkingInstructions,contentRevision:expectedRevision+1,updatedAt:now}
           :{status:"archived",contentRevision:expectedRevision+1,

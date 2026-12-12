@@ -90,7 +90,7 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       if (turn !== generation || !dialog.open) return;
       await load(turn, message);
       if (actionName === "display_rotate_code" && turn === generation && dialog.open && !document.hidden &&
-          typeof result?.code === "string" && /^[0-9]{12}$/.test(result.code)) {
+          typeof result?.code === "string" && /^(?:[0-9]{12}|[0-9A-HJKMNP-TV-Z]{8})$/.test(result.code)) {
         pinOutput.textContent = result.code.match(/.{4}/g).join("-");
         pinOutput.hidden = false;
       }
@@ -123,14 +123,14 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       try{
         const result=await call(scope,"display_access_code");
         if(turn!==generation||!dialog.open||document.hidden)return;
-        if(typeof result?.code!=="string"||!(/^[0-9]{12}$/).test(result.code))throw Error("Invalid code");
+        if(typeof result?.code!=="string"||!(/^(?:[0-9]{12}|[0-9A-HJKMNP-TV-Z]{8})$/).test(result.code))throw Error("Invalid code");
         if(!settings.hasAccessCode)await load(turn,"Access code ready. Existing devices are unchanged.");
         if(turn!==generation||!dialog.open||document.hidden)return;
         pinOutput.textContent=result.code.match(/.{4}/g).join("-");
         pinOutput.hidden=false;
         if(copy){
           try{await navigator.clipboard.writeText(result.code);status.textContent="Access code copied.";}
-          catch{status.textContent="Access code shown. Copy the digits manually.";}
+          catch{status.textContent="Access code shown. Copy the code manually.";}
         }else status.textContent="Your existing classroom access code.";
       }catch{if(turn===generation&&dialog.open)status.textContent="Could not retrieve access code. Try again; do not rotate it for a connection error.";}
       finally{if(turn===generation)setBusy(false);}

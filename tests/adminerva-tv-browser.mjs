@@ -16,7 +16,7 @@ const cert = join(tmp, "cert");
 const upstream = "https://class-tv-fixture.run.app";
 const cookieName = "__Host-AdminervaTv";
 const scope = {schoolId:"fixture-school", sectionId:"fixture-section", yearId:"fixture-year"};
-const pin = "001234567890";
+const pin = "K7M4X9P2";
 const token = Buffer.alloc(32, 4).toString("base64url");
 const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
@@ -78,6 +78,8 @@ try {
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
+      attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
+      prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
@@ -105,13 +107,25 @@ try {
     await pressStart("000000000000");
     await page.getByText("Could not pair this display.",{exact:false}).waitFor();
     assert.equal(await page.getByLabel("Classroom access code").inputValue(),"");
-    await pressStart(pin);
+    await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
     await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
     await page.getByText(literalNotice,{exact:true}).waitFor();
     assert.equal(await board.locator("#items strong, #announcement-text em").count(),0,"Classroom notices render as literal text");
     await page.locator("#announcement-text").getByText("First announcement — <em>First notice</em>",{exact:true}).waitFor();
+    await page.getByText("Officer submission", {exact:false}).waitFor();
+    assert.equal(await page.locator("#count-present").textContent(),"2");
+    await page.getByRole("button",{name:"Opening prayer"}).click();
+    await page.getByRole("dialog").getByRole("heading",{name:"Fixture opening prayer"}).waitFor();
+    await page.getByRole("button",{name:"Close classroom action"}).click();
+    await page.getByRole("button",{name:"Recitation picker"}).click();
+    assert.match(await page.locator("#action-text").textContent(),/^Number [1-3]/);
+    const picked=await page.locator("#action-text").textContent();
+    await page.getByRole("button",{name:"Pick again"}).click();
+    assert.notEqual(await page.locator("#action-text").textContent(),picked);
+    await page.getByRole("button",{name:"Close classroom action"}).click();
+    assert.equal(await page.getByRole("link",{name:"Open browser"}).getAttribute("href"),"https://www.google.com/");
     const pause = page.locator("#announcement-pause");
     await pause.click();
     assert.equal(await pause.getAttribute("aria-pressed"),"true");
@@ -131,9 +145,13 @@ try {
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     const feedsBeforeOffline = feedCalls;
+    await page.getByRole("button",{name:"Opening prayer"}).click();
     await context.setOffline(true);
     await page.getByText("Offline. Classroom content is hidden.",{exact:true}).waitFor();
     assert.equal(await board.isHidden(),true);
+    assert.equal(await page.locator("#class-action").isVisible(),false);
+    assert.equal(await page.locator("#action-text").textContent(),"");
+    assert.equal(await page.locator("#attendance-counts").isHidden(),true);
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
@@ -159,11 +177,11 @@ try {
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),false);
 
-    await pressStart(pin);
+    await pressStart("k7m4-x9p2");
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     const before = releaseCalls;
     failRelease = true;
-    await page.getByRole("button",{name:"Disconnect this screen"}).click();
+    await page.getByRole("button",{name:"Switch channel"}).click();
     await page.getByText("Screen cleared. Reconnect to the network",{exact:false}).waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal((await context.cookies(origin)).some(cookie => cookie.name === cookieName),true);
