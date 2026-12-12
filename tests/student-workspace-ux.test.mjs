@@ -248,3 +248,56 @@ test("student post edit checks revision, archive uses explicit confirmation, and
   fail=false;await run('changeOwnedDiscussion("update","p","",{revision:2,body:"Updated"})');assert.equal(drafts.has("p"),false);
   confirm=true;await run('changeOwnedDiscussion("archive","p")');assert.equal(writes.length,3);assert.equal(writes[2].action,"archive");
 });
+
+test("student classroom lists each enrolled offering without subject-name priority or merged counts",()=>{
+  const source=readFileSync(new URL("../js/student/classroom.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function groupSubjects("),end=source.indexOf("function say(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({
+    profile:{classes:[
+      {offeringId:"programming-a",subjectId:"programming",subject:"Computer Programming 4",section:"A",term:"2"},
+      {offeringId:"immersion-a",subjectId:"immersion",subject:"Work Immersion",section:"A",term:"2"},
+      {offeringId:"immersion-b",subjectId:"immersion",subject:"Work Immersion",section:"B",term:"2"},
+      {offeringId:"math-a",subjectId:"math",subject:"Applied Mathematics",section:"A",term:"2"},
+      {subjectId:"missing",subject:"No offering"},
+      {offeringId:"immersion-a",subjectId:"immersion",subject:"Work Immersion"}
+    ]},
+    tasks:[{taskId:"p1",offeringId:"programming-a"},{taskId:"w1",offeringId:"immersion-a"},{taskId:"w2",offeringId:"immersion-a"},{taskId:"w3",offeringId:"immersion-b"},{taskId:"w3",offeringId:"immersion-b"},{taskId:"x",offeringId:"not-enrolled"}]
+  });
+  vm.runInContext(source.slice(start,end),context);
+  const rows=vm.runInContext("groupSubjects(profile,tasks)",context);
+  assert.deepEqual(Array.from(rows,x=>x.offeringIds[0]),["math-a","programming-a","immersion-a","immersion-b"]);
+  assert.deepEqual(Array.from(rows,x=>x.assignmentCount),[0,1,2,1]);
+  assert.deepEqual(Array.from(vm.runInContext("groupSubjects(profile,null)",context),x=>x.assignmentCount),[null,null,null,null]);
+  assert.match(source,/params\.set\("schoolId",picker\.scope\.current\.schoolId\)/);
+  assert.doesNotMatch(source,/Computer Programming stays the default|programmingSubject\(/);
+});
+test("subject stream resolves exact enrolled offering and rejects foreign or conflicting offering IDs",()=>{
+  const source=readFileSync(new URL("../js/student/classroom-subject.mjs",import.meta.url),"utf8");
+  const start=source.indexOf("function resolveClass("),end=source.indexOf("function courseLabel(",start);
+  assert.ok(start>=0&&end>start);
+  const context=vm.createContext({legacyMode:false,requestedOfferingId:"immersion-a",requestedSubjectId:"immersion",requestedSubjectName:"Old title",classes:[
+    {offeringId:"programming-a",subjectId:"programming",subject:"Computer Programming 4"},
+    {offeringId:"immersion-a",subjectId:"immersion",subject:"Work Immersion"},
+    {offeringId:"math-a",subjectId:"math",subject:"Applied Mathematics"}
+  ]});
+  vm.runInContext(source.slice(start,end),context);
+  const resolve=()=>vm.runInContext("resolveClass(classes)",context);
+  assert.equal(resolve().offeringId,"immersion-a");
+  context.requestedOfferingId="foreign";assert.equal(resolve(),null);
+  context.requestedOfferingId="programming-a";assert.equal(resolve(),null);
+  context.requestedOfferingId="";context.requestedSubjectId="";context.requestedSubjectName="";assert.equal(resolve().offeringId,"math-a");
+  context.requestedSubjectName="Work Immersion";assert.equal(resolve().offeringId,"immersion-a");
+  assert.match(source,/\.filter\(task=>task\.offeringId===current\.offeringId\)/);
+  assert.match(source,/scoped\(streamApi,"list",\{offeringId:current\.offeringId\}\)/);
+});
+test("exact school offering assignment views exclude historical flat programming records",()=>{
+  const source=readFileSync(new URL("../js/student/assessments.js",import.meta.url),"utf8");
+  const start=source.indexOf("const selectedSubjectName="),end=source.indexOf("const subjectLabel=",start);
+  const enabled=query=>vm.runInNewContext(source.slice(start,end)+"\nlegacySubjectEnabled;",{assignmentParams:new URLSearchParams(query)});
+  assert.equal(enabled("?offeringId=immersion-a&subject=Work+Immersion"),false);
+  assert.equal(enabled("?offeringId=programming-a&subject=Computer+Programming"),false);
+  assert.equal(enabled("?subject=Work+Immersion"),false);
+  assert.equal(enabled("?subjectId=computer-programming&legacy=1"),true);
+  assert.equal(enabled(""),true);
+});
