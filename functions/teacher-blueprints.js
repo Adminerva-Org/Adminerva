@@ -4,7 +4,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
-const {SOURCE:CHOICE_SOURCE,normalizeQuestions,questionRubric}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,normalizeQuestions,assertChoiceAuthoringCapacity,questionRubric}=require("./multiple-choice-assessment.js");
 function documentId(value) {
   if(typeof value!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(value))deny("invalid-argument","Invalid assessment identifier.");
   return value;
@@ -259,6 +259,7 @@ function createTeacherBlueprintService({db}) {
     }
     if(action==="create") {
       const fields=reusableContent(input.blueprint),checkingInstructions=privateCheckingContent(input.blueprint);
+      if(fields.defaultSubmissionSource===CHOICE_SOURCE)assertChoiceAuthoringCapacity(fields.multipleChoiceQuestions);
       const ref=collection.doc();
       const now=FieldValue.serverTimestamp();
       await db.runTransaction(async tx=>{
@@ -317,6 +318,7 @@ function createTeacherBlueprintService({db}) {
       if(!Number.isInteger(expectedRevision)||expectedRevision<1)
         deny("invalid-argument","The current assessment revision is required.");
       const fields=action==="update"?reusableContent(input.blueprint):null;
+      if(fields?.defaultSubmissionSource===CHOICE_SOURCE)assertChoiceAuthoringCapacity(fields.multipleChoiceQuestions);
       const checkingInstructions=action==="update"?privateCheckingContent(input.blueprint):null;
       // Private draft lifecycle preserves all academic evidence. Record the
       // action automatically; an optional teacher note adds context, not permission.

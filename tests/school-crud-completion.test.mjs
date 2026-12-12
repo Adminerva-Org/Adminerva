@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-multiple-choice/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261212-choice-ux/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -81,4 +81,34 @@ test("school campus lifecycle disallows updating archived records until reviewed
   assert.match(update,/currentRevision!==expectedRevision/);
   assert.match(campus,/if\(restoring&&row\.status!=="archived"\)/);
   assert.match(campus,/if\(!restoring&&row\.status!=="active"\)/);
+});
+
+
+test("objective assessment routes preserve exact deployed task and existing workspace destinations",()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const nav=read("js/core/navigation-ia.mjs"),student=read("js/student/v4-assessments.mjs"),subject=read("js/student/classroom-subject.mjs"),review=read("js/repo-review/v4-gradebook.mjs");
+  for(const path of ["assessment-studio.html","school-gradebook.html","student-assessments.html","student-subject.html","class-record.html"])assert.ok(read(path).length>0);
+  assert.match(nav,/needs\("assessment-library","Assessment Studio","assessment-studio\.html"/);
+  assert.match(nav,/needs\("assessment-review","Review & Grade","school-gradebook\.html\?view=review"/);
+  assert.match(library,/school-gradebook\.html\?view=review&task=/);
+  assert.match(review,/new URLSearchParams\(\{view:"deployed",task:task\.taskId\}\)/);
+  assert.match(library,/row\.dataset\.deploymentTask===requestedDeployment/);
+  assert.match(subject,/return "student-assessments\.html"\+q\+"#"\+encodeURIComponent\(task\.taskId\)/);
+  assert.match(student,/item\.dataset\.taskId===targetId/);
+  assert.match(subject,/list_student",\{includeChoiceQuestions:false\}/);
+});
+
+test("objective authoring and response feedback are inside persistent modal controls",()=>{
+  const read=path=>readFileSync(new URL("../"+path,import.meta.url),"utf8");
+  const student=read("js/student/v4-assessments.mjs"),studentPage=read("student-assessments.html"),review=read("js/repo-review/v4-gradebook.mjs"),reviewPage=read("school-gradebook.html");
+  assert.match(shell,/<footer class="tl-dialog-footer">\s*<p id="tl-editor-status"/);
+  assert.match(shell,/id="tl-choice-jump"/);
+  assert.match(library,/editorStatus\(error\.message\)/);
+  assert.match(library,/if\(pendingWrite\)event\.preventDefault\(\)/);
+  assert.match(studentPage,/<footer[^>]+>\s*<p id="v4GeneralSubmissionStatus"/);
+  assert.match(student,/choiceInstructions\.textContent=task\.instructions/);
+  assert.match(student,/Submit final answers/);
+  assert.match(student,/View item scores/);
+  assert.match(reviewPage,/id="gbV4ChoiceGuide"/);
+  assert.match(review,/bulkEvaluator\?\.reset\(\);document\.getElementById\("gbV4BulkPanel"\)\.hidden=true/);
 });

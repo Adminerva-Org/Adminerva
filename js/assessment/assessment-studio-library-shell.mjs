@@ -49,6 +49,22 @@ if(host){
     }
     #schoolAssessmentStudioHost .tl-section{border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:1rem}
     #schoolAssessmentStudioHost .tl-section+.tl-section{margin-top:.85rem}
+    #schoolAssessmentStudioHost .tl-choice-row{min-width:0;border:1px solid #cbd5e1;border-radius:12px;padding:.8rem;background:#f8fafc}
+    #schoolAssessmentStudioHost .tl-choice-row legend{max-width:100%;padding:0 .35rem;color:#334155}
+    #schoolAssessmentStudioHost .tl-choice-option{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:.35rem}
+    #schoolAssessmentStudioHost .tl-choice-option .tl-input{margin:.15rem 0;min-width:0}
+    #schoolAssessmentStudioHost .tl-choice-option input[type=radio]{width:1.15rem;height:1.15rem;accent-color:#2563eb;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-choice-option label{display:flex;align-items:center;justify-content:center;min-height:44px;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-choice-row :is(button,input,textarea):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+    #schoolAssessmentStudioHost .tl-choice-option:focus-within{border-radius:8px;background:#eaf2ff}
+    #schoolAssessmentStudioHost .tl-choice-row:focus-within{border-color:#93c5fd}
+    #schoolAssessmentStudioHost .tl-deploy-class:focus{outline:2px solid #2563eb;outline-offset:-2px;background:#eff6ff}
+    #schoolAssessmentStudioHost .tl-dialog-footer{z-index:5}
+    @media(max-width:400px){#schoolAssessmentStudioHost .tl-choice-option{grid-template-columns:36px minmax(0,1fr) auto;gap:.2rem}
+      #schoolAssessmentStudioHost .tl-choice-option button{padding:.4rem;font-size:.72rem}
+      #schoolAssessmentStudioHost .tl-choice-row{padding:.55rem}
+      #schoolAssessmentStudioHost #tl-editor-dialog .tl-section{padding:.65rem}
+    }
     #schoolAssessmentStudioHost .tl-actions{display:flex;flex-wrap:wrap;gap:.5rem}
     #schoolAssessmentStudioHost [hidden]{display:none!important}
     #schoolAssessmentStudioHost #tl-list:has(.tl-deploy-overview){display:flex;flex-direction:column;gap:.85rem}
@@ -128,7 +144,7 @@ if(host){
         <header class="bg-slate-800 px-5 py-5 text-white">
           <p class="text-[10px] font-extrabold uppercase tracking-[.18em] text-cyan-300">Assessment Studio</p>
           <h2 id="tl-editor-heading" class="mt-1 text-xl font-extrabold">Create Assessment</h2>
-          <p class="mt-1 text-xs leading-5 text-slate-300">Define the academic task and rubric here. Submission method, class and schedule are chosen when you deploy.</p>
+          <p class="mt-1 text-xs leading-5 text-slate-300">Choose a response format and prepare the assessment. Class and schedule are selected when you deploy.</p>
         </header>
         <div class="tl-dialog-body">
           <section class="tl-section">
@@ -152,7 +168,7 @@ if(host){
                   <option value="Quiz">Quiz</option>
                 </select>
               </label>
-              <label class="text-sm font-bold text-slate-700">Default response *
+              <label class="text-sm font-bold text-slate-700">Response format *
                 <select name="defaultSubmissionSource" class="tl-input">
                   <option value="text">Written response</option>
                   <option value="multiple_choice">Multiple choice</option>
@@ -186,7 +202,8 @@ if(host){
 
           <section class="tl-section" id="tl-choice-editor" hidden>
             <h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3>
-            <p class="mt-1 mb-3 text-xs text-slate-600">Add 1–20 questions. Select one correct option per question. Question points automatically determine the rubric and maximum. The key is private to authorized teachers.</p>
+            <p class="mt-1 mb-3 text-xs text-slate-600">Choose the correct answer using the radio button beside each option. Item points determine the total automatically. The answer key is private to authorized teachers.</p>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><label class="text-sm font-bold text-slate-700" for="tl-choice-jump">Go to question</label><select id="tl-choice-jump" class="tl-input" aria-label="Go to question"></select></div>
             <div id="tl-choice-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-choice-add">Add question</button>
             <p id="tl-choice-total" class="mt-2 text-sm font-bold" aria-live="polite"></p>
@@ -224,6 +241,8 @@ if(host){
           </details>
         </div>
         <footer class="tl-dialog-footer">
+          <p id="tl-editor-status" class="w-full text-sm text-slate-700 break-words" role="status" aria-live="polite" hidden></p>
+          <p id="tl-choice-footer-total" class="w-full text-xs font-bold text-slate-600" hidden></p>
           <button type="button" id="tl-editor-cancel" class="tl-action alt">Cancel</button>
           <button class="tl-action" type="submit">Save Assessment</button>
         </footer>
@@ -257,7 +276,7 @@ if(host){
         <header class="bg-slate-800 px-5 py-5 text-white"><h2 id="tl-preview-heading" class="text-xl font-extrabold"></h2><p id="tl-preview-meta" class="mt-1 text-xs text-slate-300"></p></header>
         <div class="tl-dialog-body">
           <section class="tl-section"><h3 class="font-extrabold">Student view details</h3><p id="tl-preview-description" class="mt-2 whitespace-pre-wrap text-sm text-slate-700"></p><p id="tl-preview-instructions" class="mt-3 whitespace-pre-wrap text-sm text-slate-700"></p></section>
-          <section class="tl-section"><h3 class="font-extrabold">Rubric</h3><ul id="tl-preview-rubric" class="mt-2 list-disc pl-5 text-sm text-slate-700"></ul></section>
+          <section class="tl-section"><h3 id="tl-preview-rubric-title" class="font-extrabold">Rubric</h3><ul id="tl-preview-rubric" class="mt-2 list-disc pl-5 text-sm text-slate-700"></ul></section>
           <p id="tl-preview-personalization" class="mt-3 text-xs text-slate-500"></p>
         </div>
         <footer class="tl-dialog-footer"><button type="button" id="tl-preview-close" class="tl-action alt">Close</button></footer>
@@ -384,5 +403,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-multiple-choice");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-choice-ux");
 }

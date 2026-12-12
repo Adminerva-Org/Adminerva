@@ -168,7 +168,7 @@
         <p id="v4GeneralSubmissionMeta" class="text-xs text-slate-300 mt-1"></p></div>
       <button id="v4GeneralSubmissionClose" type="button" class="rounded-lg border border-slate-600 px-3 py-2">Close</button>
     </header>
-    <div class="overflow-y-auto p-4 sm:p-5 space-y-4">
+    <div class="overflow-y-auto min-h-0 p-3 sm:p-5 space-y-4">
       <section id="v4TextResponseFields">
         <label class="block text-sm font-bold text-slate-700">Your written response
           <textarea id="v4TextResponse" rows="12" maxlength="50000" class="mt-1 w-full border border-slate-300 rounded-lg p-3" placeholder="Write your response here…"></textarea>
@@ -185,9 +185,9 @@
         <p class="text-xs text-slate-500">Adminerva freezes the submitted URL and note. The linked external content itself may still change outside Adminerva.</p>
       </section>
       <div id="v4GeneralRevisionNotice" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"></div>
-      <p id="v4GeneralSubmissionStatus" class="text-sm text-slate-600" role="status" aria-live="polite"></p>
     </div>
-    <footer class="border-t p-4 sm:p-5 flex flex-wrap justify-end gap-2">
+    <footer class="shrink-0 border-t bg-white p-3 sm:p-4 flex flex-wrap justify-end gap-2">
+      <p id="v4GeneralSubmissionStatus" class="w-full text-sm text-slate-600 break-words" role="status" aria-live="polite"></p>
       <button id="v4GeneralSubmissionCancel" type="button" class="rounded-lg border border-slate-300 bg-white text-slate-700 font-bold px-4 py-2.5">Cancel</button>
       <button id="v4GeneralSubmissionSubmit" type="submit" class="rounded-lg bg-indigo-700 text-white font-bold px-4 py-2.5">Submit frozen response</button>
     </footer>
@@ -377,7 +377,7 @@
     <script defer src="js/core/release-footer.js?v=e3606bb33b0d"></script>
 <script src="js/core/adminerva-loader.js?v=e3606bb33b0d"></script>
     <script type="module" src="js/core/auth-guard-v4-pilot.js?v=e3606bb33b0d"></script>
-    <script type="module" src="js/student/v4-assessments.mjs?v=20261212-multiple-choice"></script>
+    <script type="module" src="js/student/v4-assessments.mjs?v=20261212-choice-ux"></script>
     <script type="module" src="js/student/assessments.js?v=e3606bb33b0d"></script>
     <script type="module" src="js/student/submission-receipts.mjs?v=e3606bb33b0d"></script>
     <script type="module" src="js/student/assessment-evidence.mjs?v=e3606bb33b0d"></script>

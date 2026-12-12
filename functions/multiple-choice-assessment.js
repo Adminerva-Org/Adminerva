@@ -1,6 +1,11 @@
 "use strict";
 const {TenantAccessError}=require("./tenant-access.js");
 const SOURCE="multiple_choice";
+// Capacity is measured in encoded content, not question count. Leave room for
+// Firestore record metadata, rubric, revisions, and existing catalog responses.
+const CHOICE_CONTENT_BUDGET_BYTES=96*1024;
+const CHOICE_GRADE_BUDGET_BYTES=128*1024;
+const MAX_DEPLOYMENT_POINTS=2000;
 const fail=message=>{throw new TenantAccessError("invalid-argument",message);};
 const validId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(value);
 function cleanText(value,max,label){
@@ -8,7 +13,7 @@ function cleanText(value,max,label){
  return value.trim();
 }
 function normalizeQuestions(input){
- if(!Array.isArray(input)||input.length<1||input.length>20)fail("Add 1–20 multiple-choice questions.");
+ if(!Array.isArray(input)||input.length<1)fail("Add at least one multiple-choice question.");
  const questionIds=new Set();
  return input.map((question,index)=>{
   if(!question||!validId(question.id)||questionIds.has(question.id))fail("Question IDs must be valid and unique.");
@@ -30,6 +35,17 @@ function normalizeQuestions(input){
    points:question.points,correctOptionId:question.correctOptionId};
  });
 }
+function assertChoiceAuthoringCapacity(questions){
+ const rubric=questionRubric(questions);
+ if(rubric.reduce((sum,row)=>sum+row.points,0)>MAX_DEPLOYMENT_POINTS)
+  fail("Total question points exceed the existing 2,000-point assessment maximum. Adjust item weights before saving.");
+ if(Buffer.byteLength(JSON.stringify({questions,rubric}),"utf8")>CHOICE_CONTENT_BUDGET_BYTES)
+  fail("This assessment exceeds its content storage budget. Shorten prompts/options or divide it into separate assessments.");
+}
+function assertChoiceGradeCapacity(criteria){
+ if(Buffer.byteLength(JSON.stringify(criteria),"utf8")>CHOICE_GRADE_BUDGET_BYTES)
+  fail("The combined item feedback is too large to save safely. Shorten criterion comments.");
+}
 function questionRubric(questions){
  return questions.map((question,index)=>({name:"Question "+(index+1),points:question.points}));
 }
@@ -40,7 +56,7 @@ function freezeQuestions(input){
   rubric:questionRubric(questions)};
 }
 function normalizeAnswers(questions,input){
- if(!Array.isArray(questions)||!questions.length||questions.length>20||
+ if(!Array.isArray(questions)||!questions.length||
     !Array.isArray(input)||input.length>questions.length)fail("Invalid multiple-choice response.");
  const byId=new Map(questions.map(question=>[question.id,question]));
  if(byId.size!==questions.length)fail("The frozen question set is invalid.");
@@ -84,4 +100,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease};
+module.exports={SOURCE,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
