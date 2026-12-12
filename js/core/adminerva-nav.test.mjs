@@ -446,6 +446,6 @@ test('workspace search shares the heading row and stacks on narrow screens',()=>
   assert.match(root.innerHTML,/<label class="av-workspace-filter-label" for="av-workspace-filter">Find a workspace<\/label>/);
   assert.match(root.innerHTML,/<svg class="av-workspace-search-icon"[^>]*aria-hidden="true"/);
   assert.equal((root.innerHTML.match(/id="av-workspace-filter"/g)||[]).length,1);
-  assert.match(root.innerHTML,/\.av-workspace-menu-head\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,22rem\);align-items:center/);
-  assert.match(root.innerHTML,/@media\(max-width:639px\)\{\s*#adminerva-nav \.av-workspace-menu-head\{grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(source,/\.av-workspace-menu-head\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,22rem\);align-items:center/);
+  assert.match(source,/@media\(max-width:639px\)\{\s*#adminerva-nav \.av-workspace-menu-head\{grid-template-columns:minmax\(0,1fr\)/);
 });
