@@ -11,6 +11,7 @@ import {
 
 const currentPath = window.location.pathname.toLowerCase();
 const isLoginPage = currentPath.includes("login.html");
+const isReservedNavigationPage=currentPath.endsWith("/future-workspace.html");
 // Only these four public documents may opt into a verified navigation shell.
 // This is presentation-only, never a bypass for protected page admission.
 const publicHomeShell=/\/(downloads|opportunities|pulse|patch-notes)\.html$/.test(currentPath)&&new URLSearchParams(location.search).get("workspace")==="home";
@@ -246,7 +247,7 @@ async function checkAccess(user){
      !/\/(teacher-home|school-admin|school-pilot|people-access|school-enrollment|school-student-records|school-classes|school-profile|school-attendance|school-grading-schemes|school-class-records|school-academic-configuration|school-academic-structure|future-workspace|class-record|reclaim-inbox|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-admin.html");return;
   }
-  if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&
+  if(actualRole==="registrar"&&!access.schoolAdmin&&!access.schoolTeacher&&!isReservedNavigationPage&&
      !/\/(school-enrollment|school-student-records|settings|issues|join-school|wiki)\.html$/.test(currentPath)){
     replacePage("school-enrollment.html");return;
   }
@@ -269,7 +270,7 @@ async function checkAccess(user){
       ...(access.platformAdmin?["agency-headquarters.html","platform-runtime-lab.html"]:[]),
       "issues.html","join-school.html","wiki.html"
     ]);
-    if(!allowed.has(page)){replacePage("student-home.html");return;}
+    if(!allowed.has(page)&&!isReservedNavigationPage){replacePage("student-home.html");return;}
   }
   if(v4OnlyTeacher){
     const page=currentPath.split("/").pop();
@@ -295,6 +296,7 @@ async function checkAccess(user){
     !currentPath.includes("student-") &&
     !isLoginPage &&
     !isIssuesPage &&
+    !isReservedNavigationPage &&
     !currentPath.endsWith("/wiki.html") &&
     !currentPath.endsWith("/join-school.html")
   ) {
@@ -364,7 +366,7 @@ async function checkAccess(user){
   if(access.schoolStudent&&activeRole==="student")
     document.querySelectorAll("[data-school-student-only]").forEach(el=>el.classList.remove("hidden"));
   // 5. Security cleared: Display the UI
-  dismissAccessRecovery();if(!publicHomeShell&&!platformSchoolView)rememberWorkspace(user.uid,workspaceStorageSchoolId);
+  dismissAccessRecovery();if(!publicHomeShell&&!platformSchoolView&&!isReservedNavigationPage)rememberWorkspace(user.uid,workspaceStorageSchoolId);
   const pageBody = document.getElementById("pageBody");
   if (pageBody) pageBody.classList.remove("hidden");
   if(platformSchoolView){
