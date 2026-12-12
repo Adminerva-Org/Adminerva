@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 const require=createRequire(import.meta.url);
 const {rowKey}=require("../functions/school-academics.js");
-const {createExamIntegrityStatusService}=require("../functions/school-exam-integrity.js");
+const {createExamIntegrityStatusService,pilotConnectionAllowed,schoolConnectionPilotEnabled}=require("../functions/school-exam-integrity.js");
 const schoolId="school-a",offeringId="offering-a",taskId="task-a",uid="learner-a",personId="person-a",teacher="teacher-a";
 const prefix="schools/"+schoolId+"/";
 function fixture(options={}){
@@ -237,4 +237,30 @@ test("teacher readiness summarizes only current unexpired enrolled grants, never
  clock=160000;assert.equal((await check()).releaseReadiness.connectionGrantSummary.unexpiredGrants,0);
  await x.call("teacher",teacher,{action:"exam_companion_stop_session",expectedSessionEpoch:3});
  assert.equal((await check()).releaseReadiness.connectionGrantSummary,undefined);
+});
+
+test("Companion rollout requires verified edge controls, school, account and explicit platform",()=>{
+ const env={
+  ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED:"true",
+  ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED:"true",
+  ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"true",
+  ADMINERVA_EXAM_COMPANION_PILOT_SCHOOLS:schoolId,
+  ADMINERVA_NATIVE_PILOT_UIDS:uid,
+  ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED:"true"
+ };
+ const android={schoolId,uid,kind:"android"};
+ assert.equal(schoolConnectionPilotEnabled(schoolId,env),true);
+ assert.equal(pilotConnectionAllowed(android,env),true);
+ for(const flag of ["ADMINERVA_EXAM_COMPANION_CONNECTION_ENABLED","ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED","ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED","ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED"]){
+  assert.equal(pilotConnectionAllowed(android,{...env,[flag]:"false"}),false,flag);
+  assert.equal(pilotConnectionAllowed(android,{...env,[flag]:"TRUE"}),false,flag);
+ }
+ assert.equal(pilotConnectionAllowed({...android,schoolId:"school-b"},env),false);
+ assert.equal(pilotConnectionAllowed({...android,uid:"other-account"},env),false);
+ for(const [kind,flag] of [["desktop","ADMINERVA_NATIVE_DESKTOP_PILOT_ENABLED"],["ios","ADMINERVA_NATIVE_IOS_PILOT_ENABLED"]]){
+  assert.equal(pilotConnectionAllowed({...android,kind},env),false);
+  assert.equal(pilotConnectionAllowed({...android,kind},{...env,[flag]:"true"}),true);
+ }
+ assert.equal(pilotConnectionAllowed({...android,kind:"web"},env),false);
+ assert.equal(schoolConnectionPilotEnabled(schoolId,{...env,ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED:"false"}),false);
 });
