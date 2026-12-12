@@ -64,6 +64,27 @@ if(panel&&list&&status&&schoolHost){
   const githubEvidenceApi=observedAcademicCallable("schoolGithubEvidence",httpsCallable(functions,"schoolGithubEvidence"));
   const reclaimsApi=httpsCallable(functions,"schoolReclaims");
   let renderGeneration=0,picker=null,githubTask=null,githubTaskStatus=null;
+  const filters=document.getElementById("v4AssignmentFilters"),taskSearch=document.getElementById("v4AssignmentSearch"),taskStateFilter=document.getElementById("v4AssignmentStateFilter"),filterCount=document.getElementById("v4AssignmentFilterCount"),noMatches=document.getElementById("v4AssignmentNoMatches");
+  function resetTaskFilters(clear=false){
+    if(filters)filters.hidden=true;
+    if(noMatches)noMatches.hidden=true;
+    if(filterCount)filterCount.textContent="";
+    if(clear){if(taskSearch)taskSearch.value="";if(taskStateFilter)taskStateFilter.value="all";}
+  }
+  function applyTaskFilters(){
+    const rows=[...list.querySelectorAll("[data-task-id]")];
+    const term=String(taskSearch?.value||"").trim().toLowerCase(),mode=taskStateFilter?.value||"all";
+    let shown=0;
+    for(const row of rows){
+      const groups=String(row.dataset.filterGroups||"").split(" ");
+      row.hidden=Boolean((term&&!String(row.dataset.searchText||"").includes(term))||(mode!=="all"&&!groups.includes(mode)));
+      if(!row.hidden)shown++;
+    }
+    if(filterCount)filterCount.textContent=shown+" of "+rows.length+" tasks";
+    if(noMatches)noMatches.hidden=shown!==0||rows.length===0;
+  }
+  taskSearch?.addEventListener("input",applyTaskFilters);
+  taskStateFilter?.addEventListener("change",applyTaskFilters);
   let githubCommits=[],githubSelected=new Set(),githubCheckpoint="",githubBusy=false,reclaimTarget=null,githubSessionToken="";
   let githubClaims=new Map(),historyRepository="",githubTokenOwner="";
   async function scoped(scope,api,action,details={}){
@@ -126,6 +147,27 @@ if(panel&&list&&status&&schoolHost){
     if(task.late===true)return {label:"Late submission allowed",className:"bg-amber-100 text-amber-900"};
     return {label:"Ready to work",className:"bg-indigo-100 text-indigo-800"};
   }
+  // Filter existing presentation state; never grant submission authority.
+  function filterGroups(state){
+    switch(state.label){
+      case "Graded":return "graded";
+      case "Status unavailable":return "unknown";
+      case "Revision requested":return "action revision";
+      case "Revision window closed":return "overdue";
+      case "Submitted · Revision allowed":return "submitted action";
+      case "Reviewed":
+      case "Evidence approved":
+      case "Submitted":return "submitted";
+      case "Closed by teacher":return "overdue";
+      case "Waiting for teacher":
+      case "Upcoming":return "waiting";
+      case "Class open · Submission past due":
+      case "Past due":return "overdue";
+      case "Late submission allowed":return "action overdue";
+      case "Ready to work":return "action";
+      default:return "unknown";
+    }
+  }
   function appendDetails(article,title,body){
     if(!body)return;
     const details=node("details","mt-3 text-sm");
@@ -137,7 +179,7 @@ if(panel&&list&&status&&schoolHost){
     const generation=++renderGeneration;
     panel.classList.remove("hidden");
     status.textContent="Loading verified school assignments…";
-    list.replaceChildren();
+    resetTaskFilters();list.replaceChildren();
     try{
       const results=await Promise.all([
         scoped(scope,assessmentsApi,"list_student",{includeChoiceQuestions:false}),
@@ -183,6 +225,8 @@ if(panel&&list&&status&&schoolHost){
         const state=assignmentState(task,submission,grade);
         const article=node("article","rounded-xl border border-slate-200 bg-white p-4 shadow-sm");
         article.dataset.taskId=task.taskId;article.tabIndex=-1;
+        article.dataset.filterGroups=filterGroups(state);
+        article.dataset.searchText=[task.title,classes.find(item=>item.offeringId===task.offeringId)?.subject,task.assessmentType].filter(Boolean).join(" ").toLowerCase();
         const top=node("div","flex flex-col sm:flex-row sm:justify-between gap-3");
         const identity=node("div","min-w-0");
         identity.append(
@@ -334,16 +378,20 @@ if(panel&&list&&status&&schoolHost){
         if(actions.children.length)article.append(actions);
         list.append(article);
       }
+      if(filters)filters.hidden=false;
+      applyTaskFilters();
       let targetId=(location.hash||"").replace(/^#/,"");try{targetId=decodeURIComponent(targetId);}catch{}
       if(targetId){
         const target=[...list.querySelectorAll("[data-task-id]")].find(item=>item.dataset.taskId===targetId);
         if(target){
+          if(target.hidden){if(taskSearch)taskSearch.value="";if(taskStateFilter)taskStateFilter.value="all";applyTaskFilters();}
           target.classList.add("ring-2","ring-indigo-400");
           requestAnimationFrame(()=>{target.scrollIntoView({behavior:"smooth",block:"center"});target.focus({preventScroll:true});});
         }
       }
     }catch(error){
       if(generation!==renderGeneration)return;
+      resetTaskFilters();
       status.textContent="Verified school assignments are temporarily unavailable: "+(error?.message||"retry later");
       list.append(node("p","text-xs text-slate-500",
         "No school assignment data was changed. Retry when the verified-school service is available."));
@@ -1041,7 +1089,7 @@ if(panel&&list&&status&&schoolHost){
       onReady:scope=>void render(scope),
       onBeforeChange:async()=>{
         if(githubBusy||generalBusy||ghDialog.open||generalDialog.open)throw Error("Close the open assessment editor before switching schools.");
-        renderGeneration++;list.replaceChildren();
+        renderGeneration++;resetTaskFilters(true);list.replaceChildren();
         status.textContent="Switching verified school…";
       }
     });
