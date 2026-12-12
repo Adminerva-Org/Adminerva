@@ -144,11 +144,11 @@ function publishedPrayers(row,schoolId,day) {
 
 function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
-  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, now = Date.now
+  pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, queueEnabled=()=>false, now = Date.now
 }) {
   return async input => {
     if(informationTarget(input))return informationRuntimeAllowed(input,lobbyEnabled(),departmentEnabled())&&configuredPilot()===CANONICAL_SCOPE_MODE?
-      db.runTransaction(tx=>lobbyFeed({db,tx,input,secret:pairingSecret(),now:now()})):null;
+      db.runTransaction(tx=>lobbyFeed({db,tx,input,secret:pairingSecret(),now:now(),queueEnabled:queueEnabled()===true&&departmentEnabled()===true})):null;
     const scope = requestedTvScope(input, configuredPilot());
     const allowedPilot = scope ? [scope] : [];
     if (!scope) return null;
