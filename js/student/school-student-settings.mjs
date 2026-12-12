@@ -1,12 +1,13 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
-import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=5e269280ddbf";
+import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=f8de681b727a";
 
 import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload,getIdToken} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentProfile");
 const el=id=>document.getElementById(id);
 let busy=false,epoch=0,profile=null,profileUid=null;
+let clearanceEpoch=0,clearanceBusy=false,clearanceData=null;
 
 function say(message,error=false){
   el("studentSettingsStatus").textContent=message;
@@ -27,6 +28,7 @@ function setBusy(value){
     control.disabled=value;
   const github=el("studentSettingsGithubConnect");if(github)github.disabled=value;
   if(!value)renderPasswordAvailability();
+  renderClearanceControls();
 }
 function classLabel(item){return [item.section,item.subject,item.term,item.year].filter(Boolean).join(" · ");}
 function providerLabel(providerId){
@@ -196,6 +198,53 @@ el("studentPasswordSetup").addEventListener("submit",async event=>{
 el("studentSettingsGithubConnect")?.addEventListener("click",()=>void connectGithub());
 document.addEventListener("adminerva:github-session",()=>{renderAccount();render();});
 
+const clearanceOfficeLabels={registrar:"Registrar",finance:"Finance",library:"Library",property:"Property / equipment"};
+const clearanceStatusLabels={pending:"Pending review",documented_clear:"Documented clear",documented_hold:"Contact the office"};
+function renderClearanceControls(){
+ const panel=el("clearance"),scope=picker?.scope.current;
+ const allowed=scope?.enrollmentMode==="canonical"&&!scope?.platformOverride;
+ panel.hidden=!allowed;
+ el("studentClearanceLoad").disabled=busy||clearanceBusy||!allowed;
+ el("studentClearanceRegistration").disabled=busy||clearanceBusy||!el("studentClearanceRegistration").options.length;
+ el("studentClearanceRequest").disabled=busy||clearanceBusy||!clearanceData?.canRequest;
+}
+function resetClearance(){
+ ++clearanceEpoch;clearanceBusy=false;clearanceData=null;el("studentClearanceRegistration").replaceChildren();el("studentClearanceItems").replaceChildren();el("studentClearanceStatus").textContent="";
+ renderClearanceControls();
+}
+function renderClearance(data){
+ clearanceData=data;const host=el("studentClearanceItems");host.replaceChildren();
+ for(const item of data.items||[])host.append(make("p","av-settings-card", (clearanceOfficeLabels[item.office]||"Office")+" · "+(clearanceStatusLabels[item.state]||"Pending review")));
+ const summary={pending:"Required evidence is incomplete.",ready:"Ready for Registrar review.",confirmed:"Documentary review confirmed.",outdated:"Previous review needs updating."};
+ const request={pending:" Review requested.",resolved:" Previous request resolved.",outdated:" Previous request is outdated."};
+ el("studentClearanceStatus").textContent=data.enabled?(summary[data.reviewState]||"Review unavailable.")+(request[data.requestState]||""):"Your school has not configured required clearance offices.";
+ renderClearanceControls();
+}
+async function loadClearance(action){
+ if(busy||clearanceBusy)return;
+ const seq=++clearanceEpoch,uid=auth.currentUser?.uid,schoolId=picker.scope.current?.schoolId,registrationId=el("studentClearanceRegistration").value;
+ clearanceData=null;clearanceBusy=true;el("studentClearanceItems").replaceChildren();el("studentClearanceStatus").textContent="Loading clearance…";renderClearanceControls();
+ if(action==="list_my_clearance_registrations")el("studentClearanceRegistration").replaceChildren();
+ try{
+  const result=await call(action,action==="list_my_clearance_registrations"?{}:{registrationId});
+  if(seq!==clearanceEpoch||auth.currentUser?.uid!==uid||schoolId!==picker.scope.current?.schoolId)return;
+  if(result.schoolId!==schoolId)throw Error("Clearance school scope changed.");
+  if(action==="list_my_clearance_registrations"){
+   const select=el("studentClearanceRegistration");
+   for(const item of result.items||[]){const option=make("option","",item.label+" · "+item.status);option.value=item.registrationId;select.append(option);}
+   el("studentClearanceStatus").textContent=select.options.length?"Select a registration.":"No official registrations available.";
+   if(select.options.length){clearanceBusy=false;await loadClearance("get_my_registration_clearance");}
+  }else{
+   if(result.registrationId!==registrationId)throw Error("Clearance registration scope changed.");
+   renderClearance(result);
+  }
+ }catch(error){if(seq===clearanceEpoch)el("studentClearanceStatus").textContent=error?.message||"Clearance unavailable. Load registrations to retry.";}
+ finally{if(seq===clearanceEpoch){clearanceBusy=false;renderClearanceControls();}}
+}
+el("studentClearanceLoad").addEventListener("click",()=>void loadClearance("list_my_clearance_registrations"));
+el("studentClearanceRegistration").addEventListener("change",()=>void loadClearance("get_my_registration_clearance"));
+el("studentClearanceRequest").addEventListener("click",()=>{if(clearanceData?.canRequest)void loadClearance("request_my_registration_clearance");});
+
 const settingsLinks=[...document.querySelectorAll('#studentSettingsWorkspace .av-settings-nav a[href^="#"]')];
 function setCurrentSettingsLink(id){
   for(const link of settingsLinks)link.toggleAttribute("aria-current",link.hash==="#"+id);
@@ -217,7 +266,7 @@ const picker=createTenantSchoolPicker({
   host:el("studentSettingsSchoolSwitcher"),status:el("studentSettingsStatus"),
   onBeforeChange:async()=>{
     if(busy)throw new Error("Finish the current save before switching schools.");
-    ++epoch;profile=null;profileUid=null;el("studentPasswordSetup").reset();el("studentPasswordStatus").textContent="";el("studentSettingsWorkspace").hidden=true;
+    ++epoch;resetClearance();profile=null;profileUid=null;el("studentPasswordSetup").reset();el("studentPasswordStatus").textContent="";el("studentSettingsWorkspace").hidden=true;
   },
   onReady:scope=>{if(scope.current)void refresh();}
 });

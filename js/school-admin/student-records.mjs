@@ -746,6 +746,7 @@ function renderRegistrationClearance(){
  for(const box of get("sr-clearance-policy").querySelectorAll('input[name="requiredOffice"]'))box.disabled=saving||!policy;
  get("sr-clearance-policy-save").disabled=saving||!policy||!admin;
  get("sr-clearance-review-save").disabled=saving||!review?.ready||review.state==="confirmed";
+ get("sr-clearance-request-status").textContent=data?.requestState==="pending"?"Student review requested.":data?.requestState==="outdated"?"Previous student request is outdated.":"";
  get("sr-clearance-review-summary").textContent=!policy?"":!policy.requiredOffices.length?"No required offices configured. Final review is unavailable.":({pending:"Required evidence is incomplete.",ready:"Required evidence is current. Confirm documentary review.",confirmed:"Documentary review confirmed.",outdated:"Previous review is outdated. Recheck current requirements."}[review?.state]||"Review unavailable.");
 }
 function syncClearancePolicy(){

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Settings &amp; profile · Adminerva</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=5e269280ddbf">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=f8de681b727a">
 </head>
 <body id="pageBody" data-settings-surface="student" class="hidden av-settings-body min-h-screen text-slate-900 flex flex-col">
 <div id="adminerva-nav" data-module="student" data-page="school-student-settings"></div>
@@ -32,6 +32,7 @@
       <a href="#account-access" class="sidebar-btn"><span class="av-settings-nav-copy"><strong>Sign-in &amp; access</strong><small>Email and login methods</small></span></a>
       <div>Services</div>
       <a href="#connected-services" class="sidebar-btn"><span class="av-settings-nav-copy"><strong>Connected services</strong><small>GitHub and class repositories</small></span></a>
+      <a href="#clearance" class="sidebar-btn"><span class="av-settings-nav-copy"><strong>Clearance</strong><small>Registration clearance status</small></span></a>
       <div>Preferences</div>
       <a href="#preferences" class="sidebar-btn"><span class="av-settings-nav-copy"><strong>Notifications &amp; privacy</strong><small>Display, alerts and local data</small></span></a>
     </aside>
@@ -105,16 +106,24 @@
         </div>
       </section>
 
+      <section id="clearance" class="av-settings-panel">
+        <div class="av-settings-section-head"><div><p class="av-eyebrow">My record</p><h2>Clearance</h2><p>View your required office statuses and ask the Registrar to review them. This does not issue an official certificate.</p></div></div>
+        <button id="studentClearanceLoad" type="button" class="av-secondary-button">Load my registrations</button>
+        <label class="block text-sm font-semibold mt-3">Official registration<select id="studentClearanceRegistration" disabled class="block mt-1 w-full rounded-lg border border-slate-300 p-2"></select></label>
+        <div id="studentClearanceItems" class="grid gap-2 mt-3"></div>
+        <p id="studentClearanceStatus" class="av-settings-muted mt-3" role="status" aria-live="polite"></p>
+        <button id="studentClearanceRequest" type="button" class="av-primary-button mt-3" disabled>Request Registrar review</button>
+      </section>
       <section id="preferences" class="av-settings-panel" data-account-preferences="student"></section>
     </div>
   </div>
 </main>
 
-<script defer src="js/core/release-footer.js?v=5e269280ddbf"></script>
-<script src="js/core/adminerva-loader.js?v=5e269280ddbf"></script>
-<script src="js/core/adminerva-nav.js?v=5e269280ddbf"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=5e269280ddbf"></script>
-<script type="module" src="js/student/school-student-settings.mjs?v=5e269280ddbf"></script>
-<script type="module" src="js/settings/account-preferences.mjs?v=5e269280ddbf"></script>
+<script defer src="js/core/release-footer.js?v=f8de681b727a"></script>
+<script src="js/core/adminerva-loader.js?v=f8de681b727a"></script>
+<script src="js/core/adminerva-nav.js?v=f8de681b727a"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=f8de681b727a"></script>
+<script type="module" src="js/student/school-student-settings.mjs?v=20261212-clearance4"></script>
+<script type="module" src="js/settings/account-preferences.mjs?v=f8de681b727a"></script>
 </body>
 </html>
