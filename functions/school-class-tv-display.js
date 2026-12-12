@@ -5,7 +5,7 @@ const {canonicalKey, loadActiveClassTvScope, isCurrentClassTvAdviser, readClassT
 const {displayConfigRef} = require("./school-class-tv-display-admin.js");
 const {codeKey,codeRef}=require("./school-class-tv-access-code.js");
 const {consumePairAttempt, pinAccepted, issueDevice, deviceAccepted, renewedDeviceExpiry} = require("./school-class-tv-pairing.js");
-const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require("./school-class-tv-policy.js");
+const {sameScope, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
 
 const {MAX_ACTIVE_DEVICES, activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const ADVISER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -82,7 +82,7 @@ function createClassTvPairingService({
         globalBudget=consumePairAttempt((await tx.get(globalRef)).data(),time,100);
         if(!globalBudget)return unavailable();
         index=(await tx.get(codeRef(db,lookup))).data();
-        scope=requestedTvScope(index,mode);
+        scope=isClassroomChannel(index)?requestedTvScope(index,mode):null;
       }
       function finish(result){
         if(globalBudget)tx.set(globalRef,globalBudget);
@@ -116,7 +116,7 @@ function createClassTvPairingService({
       tx.create(db.collection(prefix + "class_tv_audit").doc(), {
         ...scope, action: "display_device_paired", deviceId, pinEpoch: config.pinEpoch, createdAtMs: time
       });
-      return finish({paired: true, ...device.credential, ...(codeOnly?scope:{})});
+      return finish({paired: true, ...device.credential, ...(codeOnly?{...scope,...CLASSROOM_CHANNEL}:{})});
     });
   };
 }
