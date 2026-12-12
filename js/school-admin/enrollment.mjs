@@ -5,6 +5,21 @@ import {downloadTabularXlsx} from "../core/tabular-xlsx.mjs?v=20261207-1";
 import {rosterReviewLabel,preparationLabel,attendanceComparisonLabel,movementLabels,appendCandidatePage,attachReverseReview,reverseReviewLabel,registerWorkingRows} from "./register-working-report.mjs?v=20261207-3";
 
 const get=id=>document.getElementById(id);
+function bindHomeQueuePanels(context=null){
+  for(const id of ["en-action-queues"]){
+    const panel=get(id);if(!panel)continue;
+    if(context?.uid&&context?.schoolId&&!context.platformOverride){
+      panel.dataset.homeActionSourceUid=context.uid;
+      panel.dataset.homeActionSourceSchool=context.schoolId;
+      panel.dataset.homeActionSourceRole=context.roles.includes("school_admin")?"schooladmin":"registrar";
+    }else{
+      delete panel.dataset.homeActionSourceUid;
+      delete panel.dataset.homeActionSourceSchool;
+      delete panel.dataset.homeActionSourceRole;
+    }
+  }
+  document.dispatchEvent(new Event("adminerva:action-source-changed"));
+}
 const accountReadinessLabel=value=>({school_access_active:"Active school membership (login not verified)",school_access_inactive:"Inactive school access",person_inactive:"Inactive person record",identity_review:"Identity / membership review required",compatibility_identity_review:"Compatibility account review required",registration_required:"Official registration required",guardian_managed:"Guardian-managed; student login not required",registration_review:"Registration account policy needs review",activation_not_enabled:"Roster activation not enabled",email_review_required:"Roster email review required",verified_email_activation_pending:"Verified email activation pending",unavailable:"Account readiness unavailable"})[value]||"Account readiness unavailable";
 
 const endTypeLabel=value=>({
@@ -1985,7 +2000,7 @@ picker=createTenantSchoolPicker({
     if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();clearHistoricalRoster();get("en-historical-roster-section").replaceChildren();get("en-historical-roster-date").value="";
     if(get("en-template-dialog").open&&!confirm("Discard the open template editor?"))throw new Error("Finish the template edit before switching schools.");
     closeTemplateEditor();get("en-template-open").hidden=true;closeClearance();closeClearancePolicy();get("en-clearance-policy-open").hidden=true;
-    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;requestedEnrollmentView="overview";activeEnrollmentView="overview";clearOverview();
+    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;requestedEnrollmentView="overview";activeEnrollmentView="overview";clearOverview();bindHomeQueuePanels();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
     loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];
     ++progressionPreviewRun;++historyRun;++cohortRun;
@@ -2004,10 +2019,10 @@ picker=createTenantSchoolPicker({
   onReady:scope=>{
     const current=scope.current;
     if(!current?.roles.some(role=>["school_admin","registrar"].includes(role))){
-      workspace.hidden=true;status.textContent="School Administrator or Registrar access is required for Enrollment.";return;
+      bindHomeQueuePanels();workspace.hidden=true;status.textContent="School Administrator or Registrar access is required for Enrollment.";return;
     }
     if(current.enrollmentMode!=="canonical"){
-      workspace.hidden=true;
+      bindHomeQueuePanels();workspace.hidden=true;
       status.textContent=current.roles.includes("school_admin")
         ?"Compatibility enrollment: use People & Access for existing class relationships."
         :"Compatibility enrollment: contact your School Administrator for placement.";
@@ -2018,7 +2033,7 @@ picker=createTenantSchoolPicker({
     const initialView=(!requestedSchoolId||requestedSchoolId===current.schoolId)?requestedEnrollmentView:"overview";
     if(requestedEnrollmentView!==null){requestedEnrollmentView=null;activeEnrollmentView=initialView||"overview";}
     showEnrollmentView(activeEnrollmentView);
-    renderActivation(current.schoolId);workspace.hidden=false;
+    renderActivation(current.schoolId);workspace.hidden=false;bindHomeQueuePanels(current);
     void refreshAll().catch(error=>{status.textContent=error?.message||"Enrollment data could not be loaded.";});
   }
 });
