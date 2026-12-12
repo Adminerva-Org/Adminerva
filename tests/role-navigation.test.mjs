@@ -296,7 +296,7 @@ test("explicit Home public resources have the same contextual navigation for all
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/const publicHomeShell=.*downloads\|opportunities\|pulse\|patch-notes/);
  assert.match(guard,/if \(!isLoginPage&&!publicHomeShell\)/);
- assert.match(guard,/if\(!publicHomeShell&&!platformSchoolView\)rememberWorkspace/);
+ assert.match(guard,/if\(!publicHomeShell&&!platformSchoolView&&!isReservedNavigationPage\)rememberWorkspace/);
  const navSource=readFileSync("js/core/adminerva-nav.js","utf8");
  assert.match(navSource,/root\.dataset\.publicHomeShell==="true"&&root\.dataset\.verifiedRole/);
  assert.match(navSource,/id="av-workspace-filter"/);
@@ -368,4 +368,52 @@ test("workspace categories distinguish commerce, personnel and institutional ser
  for(const id of ["finance","hr","health-services","operations","communications","documents-compliance"]){
   assert.ok(admin.workspaces.find(w=>w.id===id).groups.every(g=>g.items.every(i=>i[3].future)));
  }
+});
+
+
+test("opt-in navigation preview reveals planned pages within the same verified role model",()=>{
+ const cases=[
+  ["student",{...student},"student-home.html"],
+  ["teacher",teacher,"teacher-home.html"],
+  ["teacher",adviser,"teacher-home.html"],
+  ["registrar",{isRegistrar:true},"school-enrollment.html"],
+  ["schooladmin",{isSchoolAdmin:true},"school-admin.html"],
+  ["platformowner",{isPlatformOwner:true},"owner-schools.html"]
+ ];
+ let checked=0;
+ for(const [role,context,path] of cases){
+  const ctx={...context,verifiedRole:role},mode={...ctx,navigationPreview:true};
+  const normal=nav(path,"","",ctx),preview=nav(path,"","",mode);
+  assert.deepEqual(preview.workspaces.map(w=>w.id),normal.workspaces.map(w=>w.id));
+  assert.equal(nav(path,"","",{...context,navigationPreview:true}).navigationPreview,false);
+  for(const workspace of normal.workspaces)for(const group of workspace.groups)for(const item of group.items)if(item[3].future)assert.equal(item[2],null);
+  for(const workspace of preview.workspaces){
+   const ids=new Set();
+   for(const group of workspace.groups)for(const item of group.items){
+    assert.ok(!ids.has(item[0]),workspace.id+" duplicate feature "+item[0]);ids.add(item[0]);
+    if(!item[3].future)continue;
+    assert.equal(item[3].preview,true);
+    assert.equal(item[2],"future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]));
+    const query=item[2].slice(item[2].indexOf("?"));
+    const detail=nav("future-workspace.html",query,"",mode);
+    assert.equal(detail.previewWorkspace.id,workspace.id);
+    assert.equal(detail.previewFeature[0],item[0]);assert.equal(detail.currentPage,item[1]);
+    assert.equal(nav("future-workspace.html",query,"",ctx).previewFeature,null);
+    checked++;
+   }
+  }
+ }
+ assert.ok(checked>=200);
+ const studentPreview={...student,verifiedRole:"student",navigationPreview:true};
+ assert.equal(nav("future-workspace.html","?workspace=finance&feature=cashier","",studentPreview).previewWorkspace,null);
+ assert.equal(nav("future-workspace.html","?workspace=classroom&feature=unknown","",studentPreview).previewWorkspace,null);
+ assert.equal(nav("future-workspace.html","?workspace=classroom&feature=assignments","",studentPreview).previewFeature,null);
+ const page=readFileSync("future-workspace.html","utf8");
+ assert.match(page,/id="fw-content"/);
+ assert.doesNotMatch(page,/<form\b|<input\b|httpsCallable|fetch\(/);
+ const shell=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(shell,/button\.disabled=true;button\.textContent=label/);
+ assert.match(shell,/verifiedAccountUid/);
+ const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
+ assert.match(guard,/const isReservedNavigationPage=currentPath\.endsWith\("\/future-workspace\.html"\)/);
 });
