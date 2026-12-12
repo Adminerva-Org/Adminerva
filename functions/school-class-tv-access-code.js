@@ -40,6 +40,15 @@ function codeIndexRecord({scope,epoch,format,now}){
    (!classroom&&(!department||format!==FORMATS.alphanumeric)))return null;
  return {...(classroom||department),schemaVersion:2,codeFormat:format,pinEpoch:epoch,issuedAtMs:now};
 }
+// Retired entries reserve the same global HMAC key forever. Omit active
+// generation and classroom routing fields so older readers cannot pair them.
+function retiredCodeIndexRecord({scope,epoch,format,now}){
+ const active=codeIndexRecord({scope,epoch,format,now});
+ if(!active)return null;
+ const {schoolId,channelId,channelType,displayMode,codeFormat}=active;
+ return {schemaVersion:2,state:"retired",schoolId,channelId,channelType,displayMode,codeFormat,
+   retiredEpoch:epoch,retiredAtMs:now};
+}
 function binding(scope,epoch,key){
  if(!Number.isSafeInteger(epoch)||epoch<1)return null;
  const classroom=classroomScope(scope);
@@ -55,7 +64,9 @@ async function allocateCode({db,tx,scope,epoch,secret,format=FORMATS.numeric}){
   for(let i=0;i<8;i++){
     const code=format===FORMATS.alphanumeric?randomCode():String(randomInt(1_000_000_000_000)).padStart(12,"0");
     const lookup=codeKey(secret,code),ref=codeRef(db,lookup);
-    if((await tx.get(ref)).data())continue;
+    // Active entries and permanent retired reservations block allocation.
+    const snapshot=await tx.get(ref);
+    if(snapshot.exists===true||snapshot.data()!==undefined)continue;
     const nonce=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,nonce);
     const aad=binding(scope,epoch,lookup);
     if(!aad)return null;
@@ -83,4 +94,4 @@ function recoverCode({scope,config,secret}){
     return accessCodeFormat(code)===format&&codeKey(secret,code)===config.accessCodeKey?code:null;
   }catch{return null;}
 }
-module.exports={codeKey,codeRef,allocateCode,recoverCode,accessCodeFormat,codeIndexRecord,FORMATS};
+module.exports={codeKey,codeRef,allocateCode,recoverCode,accessCodeFormat,codeIndexRecord,retiredCodeIndexRecord,FORMATS};
