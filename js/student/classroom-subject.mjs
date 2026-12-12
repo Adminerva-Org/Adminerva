@@ -1,3 +1,4 @@
+import {schoolAssignmentState,schoolAssignmentToneClass} from "./school-assignment-state.mjs?v=1.0.0";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
@@ -233,7 +234,7 @@ function renderHeader(){
   el("subjectParticipationNote").textContent=current?(legacyMode?"Class discussion is not available in this existing classroom.":"Checking discussion availability…"):"Choose an accessible class.";
   updateLinks();
 }
-function stateFor(task,submission,grade){
+function legacyStateFor(task,submission,grade){
   if(grade)return {label:"Graded",tone:"emerald",action:false};
   if(submission?.error)return {label:"Status unavailable",tone:"slate",action:false};
   if(submission?.status==="reopened")return Number(submission.revisionDueAt||0)>Date.now()?
@@ -249,13 +250,15 @@ function stateFor(task,submission,grade){
     return {label:"Late submission allowed",tone:"amber",action:true};
   return {label:"To do",tone:"indigo",action:true};
 }
+function stateFor(task,submission,grade,now=Date.now()){
+  if(task.legacy===true){
+    const state=legacyStateFor(task,submission,grade);
+    return {...state,unknown:Boolean(submission?.error),groups:state.action?"action":grade||submission?.submitted?"completed":task.windowStatus==="upcoming"?"waiting":""};
+  }
+  return schoolAssignmentState(task,submission,grade,now);
+}
 function badge(label,tone){
-  const classes={
-    emerald:"bg-emerald-100 text-emerald-800",amber:"bg-amber-100 text-amber-900",
-    blue:"bg-blue-100 text-blue-800",slate:"bg-slate-100 text-slate-700",
-    rose:"bg-rose-100 text-rose-800",indigo:"bg-indigo-100 text-indigo-800"
-  };
-  return make("span","rounded-full px-2.5 py-1 text-xs font-extrabold "+(classes[tone]||classes.slate),label);
+  return make("span","rounded-full px-2.5 py-1 text-xs font-extrabold "+schoolAssignmentToneClass(tone),label);
 }
 function summaryCard(value,label,detail){
   const card=make("div","p-4 bg-white");
@@ -265,9 +268,10 @@ function summaryCard(value,label,detail){
   return card;
 }
 function renderSummary(tasks,statuses,grades,posts,availability={}){
-  const unknown=tasks.some(task=>!grades.get(task.taskId)&&statuses.get(task.taskId)?.error);
-  const todo=tasks.filter(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).action).length;
-  const submitted=tasks.filter(task=>statuses.get(task.taskId)?.submitted&&!grades.get(task.taskId)).length;
+  const now=Date.now(),states=tasks.map(task=>({task,state:stateFor(task,statuses.get(task.taskId),grades.get(task.taskId),now)}));
+  const unknown=states.some(row=>row.state.unknown);
+  const todo=states.filter(row=>row.state.action).length;
+  const submitted=states.filter(({task,state})=>state.groups==="completed"&&statuses.get(task.taskId)?.submitted&&!grades.get(task.taskId)).length;
   const announcements=posts.filter(post=>post.kind==="announcement").length;
   const host=el("subjectSummary");host.replaceChildren(
     summaryCard(!current||unknown||availability.assignments===false?"—":todo,"Needs my action",unknown?"Some statuses unavailable":!current||availability.assignments===false?"Not loaded":todo?"Check due dates":"You’re caught up"),
@@ -360,12 +364,14 @@ function gradeCard(grade,task){
 }
 function renderUpcoming(tasks,statuses,grades,availability={}){
   const host=el("subjectUpcoming");host.replaceChildren();
-  const rows=tasks.filter(task=>stateFor(task,statuses.get(task.taskId),grades.get(task.taskId)).action||(!grades.has(task.taskId)&&task.windowStatus==="upcoming"))
-    .sort((a,b)=>(a.dueAt||Number.MAX_SAFE_INTEGER)-(b.dueAt||Number.MAX_SAFE_INTEGER)).slice(0,4);
-  if(!rows.length){const unknown=tasks.some(task=>statuses.get(task.taskId)?.error);host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600",!current||availability.assignments===false||unknown?"Pending work could not be confirmed. Refresh to retry.":"No pending work right now."));return;}
-  for(const task of rows){
+  const now=Date.now(),states=tasks.map(task=>{const submission=statuses.get(task.taskId),state=stateFor(task,submission,grades.get(task.taskId),now);const revision=state.label==="Revision requested"||state.label==="Revision window closed";return {task,state,due:revision?submission?.revisionDueAt:task.dueAt,revision};});
+  const unknown=states.some(row=>row.state.unknown);
+  const rows=states.filter(({state})=>state.action||state.groups==="waiting").sort((a,b)=>Number(b.state.action)-Number(a.state.action)||(a.due||Number.MAX_SAFE_INTEGER)-(b.due||Number.MAX_SAFE_INTEGER)).slice(0,4);
+  if(!current||availability.assignments===false||unknown)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600","Some pending work could not be confirmed. Open Classwork or refresh to check."));
+  else if(!rows.length)host.append(make("p","rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 text-sm text-slate-600","No pending or upcoming work right now."));
+  for(const {task,state,due,revision} of rows){
     const row=make("a","block rounded-xl border border-slate-200 p-3 hover:border-indigo-300 hover:bg-indigo-50");row.href=taskHref(task);
-    row.append(make("strong","block text-sm text-slate-900",task.title),make("span","block text-xs text-slate-500 mt-1","Due "+date(task.dueAt)));
+    row.append(make("strong","block text-sm text-slate-900",task.title),make("span","block text-xs text-slate-500 mt-1",(revision?"Revision due ":"Due ")+date(due)),badge(state.label,state.tone));
     host.append(row);
   }
 }
@@ -456,7 +462,7 @@ function renderClassContext(stream){
   discussionControls();
 }
 async function loadStatuses(tasks,grades=new Map()){
-  const map=new Map(),queue=tasks.filter(task=>!grades.has(task.taskId)&&task.windowStatus!=="upcoming");
+  const map=new Map(),queue=tasks; // A released grade does not rule out a subsequent revision request.
   let next=0;
   const worker=async()=>{while(next<queue.length){const task=queue[next++];
     try{
