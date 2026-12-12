@@ -45,7 +45,7 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   function clear(){
     ++generation;++reviewRun;++policyTurn;context=null;busy=false;review=null;cursor=null;terms=[];verifiedSelection=null;
     queue.replaceChildren();detail.replaceChildren();detail.hidden=true;more.hidden=true;status.textContent="";policyStatus.textContent="";
-    program.replaceChildren();term.replaceChildren();form.reset();form.hidden=true;policy.open=false;policy.hidden=true;host.hidden=true;load.disabled=false;catalogLoad.disabled=false;save.disabled=false;
+    program.replaceChildren();term.replaceChildren();form.reset();form.querySelectorAll("input,select,textarea").forEach(x=>x.disabled=false);form.hidden=true;policy.open=false;policy.hidden=true;host.hidden=true;load.disabled=false;catalogLoad.disabled=false;save.disabled=false;
   }
   function setScope(c){
     clear();if(!c||!c.roles?.some(r=>["teacher","registrar","school_admin"].includes(r))||c.platformOverride)return;

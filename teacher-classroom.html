@@ -145,6 +145,7 @@
       </div>
       <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-end gap-3"><label class="flex-1 min-w-[160px] text-xs font-bold">Search posts<input id="teacherClassroomSearch" type="search" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Title, message or teacher"></label><label class="text-xs font-bold">Type<select id="teacherClassroomFilter" class="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm"><option value="all">All posts</option><option value="announcement">Announcements</option><option value="material">Materials</option><option value="post">Class updates</option></select></label><p id="teacherClassroomPostCount" class="w-full text-xs text-slate-500" role="status"></p><p class="w-full text-xs text-slate-500">Teachers can moderate student posts and comments. Students may remove their own contributions when participation is enabled.</p></div>
       <div id="teacherClassroomPosts" class="space-y-3" aria-live="polite"></div>
+      <button id="teacherClassroomOlder" type="button" hidden class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold">Load older classroom posts</button>
     </section>
   </div>
 </main>
@@ -152,6 +153,6 @@
 <script src="js/core/adminerva-loader.js?v=3e369f68b2b5"></script>
 <script src="js/core/adminerva-nav.js?v=3e369f68b2b5"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=3e369f68b2b5"></script>
-<script type="module" src="js/assessment/classroom-stream.mjs?v=20261207-classroom-continuity"></script>
+<script type="module" src="js/assessment/classroom-stream.mjs?v=ba1472e01685"></script>
 </body>
 </html>

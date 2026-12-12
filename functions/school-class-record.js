@@ -651,7 +651,7 @@ async function listGradeApprovalQueue({db,tx,ctx,prefix,member,person,input}){
       (stage==="sac"&&subject.status!=="active")||(stage==="shs_coordinator"&&program.status!=="active"))continue;
     const stale=!validApprovalPolicy(policy,ctx.schoolId,row.programId,row.termId)||policy.revision!==row.approval.policyRevision||
       policy.requiresShsCoordinator!==row.approval.requiresShsCoordinator||head?.schoolId!==ctx.schoolId||head.revision!==row.finalizationRevision||
-      head.sourceDigest!==row.sourceDigest||Boolean(head.releasedRevision)||sheet?.schoolId!==ctx.schoolId||sheet.revision!==row.sheetRevision;
+      head.status!=="finalized"||head.sourceDigest!==row.sourceDigest||Boolean(head.releasedRevision)||sheet?.schoolId!==ctx.schoolId||sheet.revision!==row.sheetRevision;
     const label=d=>String(d.name||"Unnamed").slice(0,160);
     rows.push({offeringId:row.offeringId,finalizationRevision:row.finalizationRevision,stage,subjectName:label(subject),sectionName:label(section),programName:label(program),termName:label(term),
       submittedAt:millis(row.submittedAt),late:row.approval.late===true,stale});

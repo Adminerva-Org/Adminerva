@@ -18,9 +18,10 @@ mkdirSync(path.join(root,"www"),{recursive:true});
 const pkg={name:school?"adminerva-mobile-school-pilot":"adminerva-mobile-engineering-pilot",version:"0.2.0",private:true,type:"module",dependencies:{...base.dependencies,"@capacitor/app":"8.1.0"},devDependencies:base.devDependencies,engines:base.engines};
 writeFileSync(path.join(root,"package.json"),JSON.stringify(pkg,null,2)+"\n");
 writeFileSync(path.join(root,"adminerva-pilot-build.json"),JSON.stringify({channel},null,2)+"\n");
-writeFileSync(path.join(root,"capacitor.config.json"),JSON.stringify({appId:school?"io.adminerva.mobile.schoolpilot":"io.adminerva.mobilepilot",appName:school?"Adminerva School Pilot":"Adminerva Mobile Engineering Pilot",webDir:"www"},null,2)+"\n");
+writeFileSync(path.join(root,"capacitor.config.json"),JSON.stringify({appId:school?"io.adminerva.mobile.schoolpilot":"io.adminerva.mobilepilot",appName:channel==="school-android"?"Adminerva":school?"Adminerva School Pilot":"Adminerva Mobile Engineering Pilot",webDir:"www"},null,2)+"\n");
 if(school){
- copyFileSync(path.join(here,"school-index.html"),path.join(root,"www/index.html"));
+ const shell=readFileSync(path.join(here,"school-index.html"),"utf8");
+ writeFileSync(path.join(root,"www/index.html"),channel==="school-android"?shell.replace("<title>Adminerva School Pilot</title>","<title>Adminerva</title>"):shell);
  copyFileSync(path.join(here,"school-entry.mjs"),path.join(root,"www/school-entry.mjs"));
  for(const file of ["mobile-pairing.mjs","mobile-signin-controller.mjs","mobile-signin-view.mjs"])copyFileSync(path.join(here,"..",file),path.join(root,"www",file));
 }else for(const file of ["index.html","pilot-entry.mjs","mobile-host.mjs"])copyFileSync(path.join(here,file),path.join(root,"www",file));
