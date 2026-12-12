@@ -76,6 +76,6 @@ export function mountHelp() {
   syncSettingsLink();
   document.addEventListener("adminerva:role-ready",event=>syncSettingsLink(event.detail||{}));
   if (privatePage && window.self === window.top) {
-    import("./activity-preferences.mjs?v=7897006681cd").then(module => module.mountActivityPreferences()).catch(() => {});
+    import("./activity-preferences.mjs?v=3e369f68b2b5").then(module => module.mountActivityPreferences()).catch(() => {});
   }
 }
