@@ -186,7 +186,7 @@ test("objective content tool panels are exclusive, collapsible and preserve cont
   setRangeText(value,start,end){this.value=this.value.slice(0,start)+value+this.value.slice(end);this.selectionStart=this.selectionEnd=start+value.length;}
  }
  const doc={createElement:tag=>new Node(tag,doc),createElementNS:(_,tag)=>new Node(tag,doc),createTextNode:text=>({textContent:text})};
- const implementation=source.replace(/export function /g,"function ");
+ const implementation=source.replace(/export (async )?function /g,"$1function ");
  let id=0;
  const create=new Function("globalThis","Event",implementation+";return createAssessmentContentEditor;")({crypto:{randomUUID:()=>String(++id)}},class {constructor(type){this.type=type;}});
  const input=doc.createElement("textarea");input.value="Example";input.selectionStart=0;input.selectionEnd=7;
