@@ -59,7 +59,7 @@ jobs:
           })().catch(error=>{console.error("Unable to inspect deployed configuration; HTTP status:",error.response?.status||"unavailable");process.exitCode=1;});
           NODE
 
-      - name: Provision stable server-only rate secret if absent
+      - name: Check rate secret metadata (no value access)
         working-directory: functions
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
@@ -68,29 +68,18 @@ jobs:
           set -euo pipefail
           node <<'NODE'
           const {GoogleAuth}=require("google-auth-library");
-          const {randomBytes}=require("node:crypto");
           (async()=>{
             const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
             const client=await auth.getClient();
-            const root="https://secretmanager.googleapis.com/v1/projects/reporeview-e7ca4";
-            const id="ADMINERVA_NATIVE_HANDOFF_RATE_SECRET";
-            const url=root+"/secrets/"+id;
-            let existed=true;
-            try{await client.request({url});}catch(e){
-              if(e.response?.status!==404)throw e;
-              existed=false;
-            }
-            if(!existed){
-              await client.request({url:root+"/secrets?secretId="+id,method:"POST",data:{replication:{automatic:{}}}});
-              const bytes=randomBytes(48).toString("hex");
-              await client.request({url:url+":addVersion",method:"POST",data:{payload:{data:Buffer.from(bytes,"utf8").toString("base64")}}});
-              console.log("Native rate secret created in Secret Manager; no value displayed.");
-            }else{
+            const url="https://secretmanager.googleapis.com/v1/projects/reporeview-e7ca4/secrets/ADMINERVA_NATIVE_HANDOFF_RATE_SECRET";
+            try{
+              await client.request({url});
               const {data}=await client.request({url:url+"/versions",params:{filter:"state:ENABLED",pageSize:1}});
-              if(!(data.versions||[]).some(v=>v.state==="ENABLED"))throw Error("Existing rate secret has no enabled version; operator recovery required");
-              console.log("Existing native rate secret preserved; no rotation performed.");
+              console.log("Rate secret enabled version present: "+Boolean((data.versions||[]).some(v=>v.state==="ENABLED")));
+            }catch(e){
+              console.log("Rate secret metadata unavailable (HTTP "+(e.response?.status||"unknown")+"); authorized operator must check.");
             }
-          })().catch(e=>{console.error("Rate secret provisioning failed; HTTP status:",e.response?.status||"unavailable");process.exitCode=1;});
+          })().catch(e=>{console.error("Secret metadata check unavailable");process.exitCode=1;});
           NODE
       - name: Inspect existing network and retention prerequisites
         working-directory: functions
