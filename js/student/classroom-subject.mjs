@@ -17,7 +17,8 @@ const requestedOfferingId=params.get("offeringId")||"";
 const requestedSubjectId=params.get("subjectId")||"";
 const requestedSubjectName=params.get("subject")||"";
 const forceLegacy=params.get("legacy")==="1";
-let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,streamData=null,streamLimit=20;
+const requestedSchoolId=params.get("schoolId")||"";
+let picker=null,profile=null,current=null,busy=false,epoch=0,legacyMode=false,legacyAllowed=false,streamData=null,streamLimit=20;
 let discussion=null,discussionBusy=false,draftContext="";
 const commentDrafts=new Map(),openDiscussions=new Set(),postEditDrafts=new Map();
 function discussionPermitted(kind){
@@ -169,7 +170,7 @@ function subjectQuery(item=current){
   if(!legacyMode&&picker?.scope.current?.schoolId)q.set("schoolId",picker.scope.current.schoolId);
   return q.toString()?"?"+q.toString():"";
 }
-function isProgramming(item=current){return /computer\s*programming|programming/i.test(String(item?.subject||""));}
+
 function setStatus(message,error=false){
   el("subjectClassroomStatus").textContent=message;
   el("subjectClassroomStatus").className="text-sm "+(error?"text-rose-700":"text-slate-600");
@@ -180,17 +181,18 @@ async function scoped(api,action,details={}){
   picker.scope.assertLease(lease);return result;
 }
 function resolveClass(classes){
-  let rows=classes||[];
-  if(requestedSubjectId)rows=rows.filter(item=>item.subjectId===requestedSubjectId);
-  else if(requestedSubjectName)rows=rows.filter(item=>String(item.subject||"").toLowerCase()===requestedSubjectName.toLowerCase());
+  const rows=(classes||[]).filter(item=>legacyMode?Boolean(item.subjectId):Boolean(item.offeringId));
+  // A verified offering ID is authoritative; names are display labels and
+  // can change. Conflicting stable IDs must not silently choose another class.
   if(requestedOfferingId){
-    const exact=(classes||[]).find(item=>item.offeringId===requestedOfferingId);
-    if(exact&&rows.includes(exact))return exact;
-    return null;
+    const exact=rows.find(item=>item.offeringId===requestedOfferingId);
+    return exact&&(!requestedSubjectId||exact.subjectId===requestedSubjectId)?exact:null;
   }
-  if(rows.length)return rows[0];
-  if(requestedSubjectId||requestedSubjectName)return null;
-  return (classes||[]).find(item=>/computer\s*programming|programming/i.test(String(item.subject||"")))||(classes||[])[0]||null;
+  const candidates=rows.filter(item=>requestedSubjectId?item.subjectId===requestedSubjectId:
+    !requestedSubjectName||String(item.subject||"").toLowerCase()===requestedSubjectName.toLowerCase());
+  return [...candidates].sort((a,b)=>String(a.subject||"").localeCompare(String(b.subject||""))||
+    String(a.section||"").localeCompare(String(b.section||""))||
+    String(a.offeringId||"").localeCompare(String(b.offeringId||"")))[0]||null;
 }
 function courseLabel(item){return [item?.section,item?.term,item?.year].filter(Boolean).join(" · ");}
 function updateLinks(){
@@ -211,13 +213,14 @@ function renderHeader(){
   el("subjectClassroomTitle").textContent=current?.subject||requestedSubjectName||"Subject";
   el("subjectClassroomMeta").textContent=current?(courseLabel(current)||"Active school classroom"):"No accessible class selected";
   el("subjectClassroomEyebrow").textContent=(current?.section||"Classroom")+" · Student stream";
-  el("subjectLegacyNote").classList.toggle("hidden",!isProgramming());
+  el("subjectLegacyNote").classList.toggle("hidden",!legacyMode||!current);
   if(legacyMode)el("subjectLegacyNote").innerHTML="<strong>Existing Adminerva programming classroom</strong><p class='mt-1'>This stream is using your current legacy class records, assignments, submissions and published feedback. Teacher announcements will appear here automatically after your verified school enrollment is linked.</p>";
-  const same=current?(profile?.classes||[]).filter(item=>legacyMode?item.subjectId===current.subjectId:Boolean(item.offeringId)):[];
+  const same=(profile?.classes||[]).filter(item=>legacyMode?item.subjectId===current?.subjectId:Boolean(item.offeringId));
   const wrap=el("subjectOfferingWrap"),select=el("subjectOfferingSelect");
   select.replaceChildren();
   for(const item of same)select.add(new Option([item.subject,courseLabel(item)].filter(Boolean).join(" — "),item.offeringId));
-  wrap.classList.toggle("hidden",same.length<2);
+  if(!current&&same.length){const placeholder=new Option("Choose an available classroom","");placeholder.disabled=true;select.add(placeholder,0);select.value="";}
+  wrap.classList.toggle("hidden",!same.length||(Boolean(current)&&same.length<2));
   if(current?.offeringId)select.value=current.offeringId;
   el("subjectMaterialsLink").disabled=true;
   el("subjectClassroomSchedule").replaceChildren();
@@ -420,7 +423,7 @@ async function loadStatuses(tasks,grades=new Map()){
   return map;
 }
 async function refreshLegacy(){
-  if(busy)return;
+  if(busy||!legacyAllowed)return;
   clearDiscussion();
   const turn=++epoch;busy=true;legacyMode=true;el("subjectRefresh").disabled=true;setStatus("Loading your existing Computer Programming classroom…");
   try{
@@ -447,7 +450,7 @@ async function refresh(){
   current=null;profile=null;renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());
   try{
     profile=await scoped(profileApi,"my_profile");if(turn!==epoch)return;
-    current=resolveClass(profile.classes||[]);
+    current=requestedSchoolId&&requestedSchoolId!==picker.scope.current?.schoolId?null:resolveClass(profile.classes||[]);
     const nextDraftContext=JSON.stringify([auth.currentUser?.uid,picker.scope.current?.schoolId,current?.offeringId]);
     if(nextDraftContext!==draftContext){clearDiscussion();draftContext=nextDraftContext;}
     if(!current){renderHeader();renderSummary([],new Map(),new Map(),[]);renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());setStatus("The requested class is not available in this school. Return to All subjects to choose an active class.",true);return;}
@@ -492,26 +495,36 @@ picker=createTenantSchoolPicker({
   onBeforeChange:async()=>{
     if(busy||discussionBusy)throw new Error("Finish loading or publishing before switching schools.");
     clearDiscussion();
-    ++epoch;profile=null;current=null;streamData=null;legacyMode=false;
+    ++epoch;profile=null;current=null;streamData=null;legacyMode=false;legacyAllowed=false;
     el("subjectStreamSearch").value="";el("subjectStreamFilter").value="all";
     renderHeader();renderSummary([],new Map(),new Map(),[]);
     renderUpcoming([],new Map(),new Map());renderStream([],[],new Map(),new Map());
     setStatus("Switching verified school…");
   },
-  onReady:scope=>{if(scope.current)void refresh();}
+  onReady:scope=>{
+    const context=scope.current;
+    // Flat programming records belong to the historical compatibility
+    // tenant, not to any arbitrary school's canonical classroom.
+    legacyAllowed=Boolean(forceLegacy&&!requestedOfferingId&&!requestedSchoolId&&context?.schoolId==="mcs-manila"&&
+      context.compatibilityMode==="legacy_allowed"&&context.legacyStudentCompatibilityAllowed!==false&&
+      context.platformOverride!==true&&context.roles?.includes("student"));
+    if(legacyAllowed)void refreshLegacy();else if(context)void refresh();
+  }
 });
+renderHeader();
 await auth.authStateReady();
 try{
-  if(forceLegacy){
-    if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
-    else await refreshLegacy();
-  }else{
-    const state=await picker.load();
-    if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
-    else if(state?.state==="no_school")await refreshLegacy();
-    else if(state?.state==="choose_school")setStatus("Choose your active school to load this subject. Your existing programming classroom remains available from All subjects.");
-  }
+  const state=await picker.load();
+  if(!auth.currentUser)setStatus("Sign in with your student account to open this classroom.",true);
+  else if(state?.state==="no_school"){
+    const nav=el("adminerva-nav");
+    legacyAllowed=!requestedSchoolId&&!requestedOfferingId&&state.legacyCompatibilityAllowed!==false&&
+      nav?.dataset.v4OnlyStudent!=="true"&&nav?.dataset.schoolStudent!=="true"&&
+      (forceLegacy||(!requestedSubjectId&&!requestedSubjectName)||requestedSubjectId==="computer-programming");
+    if(legacyAllowed)await refreshLegacy();
+    else setStatus("No verified school enrollment for this classroom. Ask your school administrator to check access.",true);
+  }else if(state?.state==="choose_school")setStatus("Choose your active school to load this classroom.");
 }catch(error){
-  if(auth.currentUser&&isProgramming({subject:requestedSubjectName||"Computer Programming"}))await refreshLegacy();
-  else setStatus(error?.message||"Verified school classroom access is unavailable.",true);
+  legacyAllowed=false;legacyMode=false;
+  setStatus(error?.message||"Verified school classroom access is unavailable.",true);
 }
