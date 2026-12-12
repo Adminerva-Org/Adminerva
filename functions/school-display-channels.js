@@ -4,7 +4,7 @@
 // classroom access codes; no public department routes are enabled in this slice.
 const {createHash,randomBytes}=require("node:crypto");
 const {verifiedUid,checkedSchoolId,activeRoles,TenantAccessError}=require("./tenant-access.js");
-const {accessCodeFormat,FORMATS}=require("./school-class-tv-access-code.js");
+const {accessCodeFormat,FORMATS,allocateCode,recoverCode,codeRef,codeKey,codeIndexRecord,retiredCodeIndexRecord}=require("./school-class-tv-access-code.js");
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const CHANNEL_ID=/^[a-f0-9]{32}$|^[a-f0-9]{64}$/;
 const {validMode,channelCatalog,departmentalScope}=require("./school-display-channel-types.js");
@@ -38,7 +38,7 @@ function resolveAccessCodeTarget(row,code){
  return {...department,pinEpoch:row.pinEpoch,codeFormat:format};
 }
 
-const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft"]);
+const ACTIONS=new Set(["display_channel_catalog","create_display_channel_draft","update_display_channel_draft","archive_display_channel_draft","activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel"]);
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const clean=(value,max,required=false)=>{
  if(typeof value!=="string"||/[\u0000-\u001f\u007f]/.test(value)||value.trim().length>max||(required&&!value.trim()))deny("invalid-argument","Enter valid channel details.");
@@ -57,7 +57,81 @@ function draftProjection(row,schoolId,id){
  return {channelId:id,channelType:row.channelType,displayMode:row.displayMode,name:row.name,location:row.location,
    locator:row.channelType.toUpperCase().replaceAll("_","-")+"-"+id.slice(0,8).toUpperCase(),revision:row.revision,status:row.status,enabled:false};
 }
-async function manageDisplayChannels({db,request,now}){
+// First activation slice: explicitly enabled, read-only lobby information TV.
+// Disabled channels retain their stable identity and last generation.
+const lobbyTarget=row=>{const target=departmentalScope(row);return target?.channelType==="lobby"&&target.displayMode==="information_tv"?target:null;};
+const LIFECYCLE_FIELDS=new Set([...DRAFT_FIELDS,"pinEpoch","accessCodeKey","accessCodeCipher","accessCodeFormat"]);
+function lobbyProjection(row,schoolId,id){
+ const target=lobbyTarget(row);
+ if(!target||target.schoolId!==schoolId||target.channelId!==id||!positive(row.pinEpoch)||
+   Object.keys(row).some(field=>!LIFECYCLE_FIELDS.has(field))||!["active","disabled"].includes(row.status)||
+   row.enabled!==(row.status==="active"))return null;
+ const base=Object.fromEntries(Object.entries(row).filter(([field])=>DRAFT_FIELDS.has(field)));
+ const projected=draftProjection({...base,enabled:false,status:"draft"},schoolId,id);
+ if(!projected)return null;
+ const credentials=["accessCodeKey","accessCodeCipher","accessCodeFormat"];
+ if(row.enabled?row.accessCodeFormat!==FORMATS.alphanumeric||
+   typeof row.accessCodeKey!=="string"||! /^[A-Za-z0-9_-]{43}$/.test(row.accessCodeKey)||
+   typeof row.accessCodeCipher!=="string"||! /^[A-Za-z0-9_-]{48}$/.test(row.accessCodeCipher):
+   credentials.some(field=>Object.hasOwn(row,field)))return null;
+ return {...projected,status:row.status,enabled:row.enabled,hasAccessCode:row.enabled};
+}
+function channelProjection(row,schoolId,id){return draftProjection(row,schoolId,id)||lobbyProjection(row,schoolId,id);}
+async function lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled}){
+ const action=input.action,activate=action==="activate_display_channel",rotate=action==="rotate_display_channel_code",
+   reveal=action==="reveal_display_channel_code",disable=action==="disable_display_channel";
+ // Allow an authorized admin to disable an existing display even after the
+ // feature flag is turned off. No activation, reveal or rotation when off.
+ if(!activationEnabled&&!disable)deny("failed-precondition","Lobby activation is not available yet.");
+ const allowed=new Set(["action","schoolId","platformMode","channelId","expectedRevision"]);
+ if(Object.keys(input).some(field=>!allowed.has(field))||typeof input.channelId!=="string"||
+   !/^[a-f0-9]{32}$/.test(input.channelId)||!positive(input.expectedRevision))deny("invalid-argument","Review the channel details.");
+ const id=input.channelId,prefix="schools/"+schoolId+"/",ref=db.doc(prefix+"display_channels/"+id);
+ const row=(await tx.get(ref)).data(),target=lobbyTarget(row),projection=channelProjection(row,schoolId,id);
+ if(!target||!projection||projection.status==="archived"||row.revision!==input.expectedRevision||
+   row.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Channel changed or is not eligible. Reload before continuing.");
+ if(activate?!["draft","disabled"].includes(row.status):row.status!=="active")deny("failed-precondition","Review channel status before continuing.");
+ let oldRef,retired;
+ if(row.status==="active"){
+   oldRef=codeRef(db,row.accessCodeKey);
+   const index=(await tx.get(oldRef)).data();
+   // Do not replace a reservation belonging to another institution or generation.
+   if(index){
+     const expected=codeIndexRecord({scope:target,epoch:row.pinEpoch,format:FORMATS.alphanumeric,now:index.issuedAtMs});
+     if(!expected||(index.state!==undefined&&index.state!=="active")||
+       Object.entries(expected).some(([field,value])=>index[field]!==value)||
+       index.sectionId!==undefined||index.yearId!==undefined)deny("failed-precondition","Channel credential needs review.");
+   }
+   if(reveal){
+     const code=recoverCode({scope:target,config:row,secret});
+     if(!index||!code||codeKey(secret,code)!==row.accessCodeKey)deny("failed-precondition","Channel credential needs review.");
+     return {schoolId,channel:projection,code};
+   }
+   retired=retiredCodeIndexRecord({scope:target,epoch:row.pinEpoch,format:FORMATS.alphanumeric,now});
+   if(!retired)deny("failed-precondition","Channel credential needs review.");
+ }
+ const epoch=row.pinEpoch??0;
+ if(epoch===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Channel credential generation exhausted.");
+ let allocation,index;
+ if(activate||rotate){
+   allocation=await allocateCode({db,tx,scope:target,epoch:epoch+1,secret,format:FORMATS.alphanumeric});
+   if(!allocation)deny("unavailable","Could not allocate display access code.");
+   index=codeIndexRecord({scope:target,epoch:epoch+1,format:FORMATS.alphanumeric,now});
+   if(!index)deny("failed-precondition","Channel credential needs review.");
+ }
+ const base=Object.fromEntries(Object.entries(row).filter(([field])=>DRAFT_FIELDS.has(field)));
+ const next={...base,revision:row.revision+1,updatedAtMs:now,status:disable?"disabled":"active",enabled:!disable,
+   pinEpoch:disable?epoch:epoch+1,...(allocation?allocation.fields:{})};
+ const result=lobbyProjection(next,schoolId,id);
+ if(!result)deny("failed-precondition","Channel record needs review.");
+ if(oldRef)tx.set(oldRef,retired);
+ if(allocation)tx.create(allocation.ref,index);
+ tx.set(ref,next);
+ tx.create(db.collection(prefix+"display_channel_audit").doc(),{schoolId,channelId:id,actorUid:uid,
+   action,revision:next.revision,pinEpoch:next.pinEpoch,createdAtMs:now});
+ return {schoolId,channel:result,...(allocation?{code:allocation.code}:{})};
+}
+async function manageDisplayChannels({db,request,now,secret,activationEnabled=false}){
  const input=request.data,schoolId=checkedSchoolId(input.schoolId),uid=verifiedUid(request);
  if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(uid))deny("permission-denied","School administrator access required.");
  const prefix="schools/"+schoolId+"/";
@@ -70,12 +144,14 @@ async function manageDisplayChannels({db,request,now}){
   if(!["active","pilot"].includes(school?.state)||member?.schoolId!==schoolId||!activeRoles(member).includes("school_admin"))
     deny("permission-denied","School administrator access required.");
   if(input.action==="display_channel_catalog"){
-   const result=await tx.get(db.collection(collection).where("status","==","draft").limit(201));
+   const result=await tx.get(db.collection(collection).where("status","in",["draft","active","disabled"]).limit(201));
    if(result.size>200)deny("resource-exhausted","The display directory needs review.");
-   const channels=result.docs.map(doc=>draftProjection(doc.data(),schoolId,doc.id));
+   const channels=result.docs.map(doc=>channelProjection(doc.data(),schoolId,doc.id));
    if(channels.some(row=>!row))deny("failed-precondition","A channel record needs review.");
-   return {schoolId,types:channelCatalog(),channels:channels.filter(row=>row.status==="draft"),activationAvailable:false};
+   return {schoolId,types:channelCatalog(),channels,activationAvailable:activationEnabled};
   }
+  if(["activate_display_channel","rotate_display_channel_code","reveal_display_channel_code","disable_display_channel"].includes(input.action))
+    return lifecycle({db,tx,schoolId,uid,input,now,secret,activationEnabled});
   const create=input.action==="create_display_channel_draft";
   const archive=input.action==="archive_display_channel_draft";
   if(!create&&!archive&&input.action!=="update_display_channel_draft")deny("invalid-argument","Unsupported channel action.");
@@ -90,7 +166,7 @@ async function manageDisplayChannels({db,request,now}){
     prior.revision!==input.expectedRevision||prior.revision===Number.MAX_SAFE_INTEGER)
     deny("failed-precondition","Channel changed. Reload before saving.");
   if(create){
-   const existing=await tx.get(db.collection(collection).where("status","==","draft").limit(200));
+   const existing=await tx.get(db.collection(collection).where("status","in",["draft","active","disabled"]).limit(200));
    if(existing.size>=200)deny("resource-exhausted","Archive an unused draft before creating another.");
   }
   const revision=create?1:prior.revision+1;
@@ -104,4 +180,4 @@ async function manageDisplayChannels({db,request,now}){
   return {schoolId,channel:result};
  });
 }
-module.exports={ACTIONS,channelCatalog,resolveAccessCodeTarget,manageDisplayChannels};
+module.exports={ACTIONS,channelCatalog,resolveAccessCodeTarget,manageDisplayChannels,lobbyTarget,lobbyProjection};
