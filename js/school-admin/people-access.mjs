@@ -1304,7 +1304,7 @@ async function openPersonDetail(person){
     const p=result.person;if(result.schoolId!==lease.schoolId||p?.personId!==person.personId)throw Error("Person scope could not be verified.");currentDetailPerson=p;
     get("pa-person-detail-account-readiness").textContent=p.kind==="student"?accountReadinessLabel(p.accountReadiness)+". School membership does not verify Firebase password or sign-in availability.":"Account setup and recovery depend on the staff membership and verified sign-in.";
     const personQuery=new URLSearchParams({schoolId:lease.schoolId,personId:p.personId});
-    get("pa-person-detail-title").textContent=p.displayName;
+    get("pa-person-detail-title").textContent=p.displayName+(p.testAccount?" (TEST)":"");
     get("pa-person-detail-meta").textContent=p.kind+" · "+p.status+" · directory revision "+p.revision+
       (p.accountLinked?" · account reference linked":" · no account reference linked");
     get("pa-person-detail-access").textContent=result.membership?
@@ -1312,7 +1312,7 @@ async function openPersonDetail(person){
     get("pa-person-detail-relationships").textContent=String(result.relationships?.length||0);
     const classesAction=get("pa-person-detail-classes-action"),enrollmentAction=get("pa-person-detail-enrollment-action"),
       recordsAction=get("pa-person-detail-records-action");
-    if(p.kind==="student"&&standardEnrollmentMode){
+    if(p.kind==="student"&&standardEnrollmentMode&&!p.testAccount){
       classesAction.hidden=true;
       enrollmentAction.href="school-enrollment.html?"+personQuery;
       enrollmentAction.style.display="inline-flex";
@@ -1325,7 +1325,7 @@ async function openPersonDetail(person){
       if(p.kind==="student")recordsAction.href="school-student-records.html?"+personQuery;
     }
     const recoveryCard=get("pa-account-recovery-card");
-    recoveryCard.hidden=p.kind!=="student"||p.status!=="active";
+    recoveryCard.hidden=p.kind!=="student"||p.status!=="active"||p.testAccount===true;
     recoveryPreview=null;recoveryCanonicalPersonId=recoveryCard.hidden?null:p.personId;
     if(!recoveryCard.hidden){
       const recoveryForm=get("pa-account-recovery-form");
@@ -1340,7 +1340,7 @@ async function openPersonDetail(person){
       get("pa-account-recovery-confirm").disabled=true;
     }
     const legacyCard=get("pa-legacy-identity-card");
-    legacyCard.hidden=p.kind!=="student"||p.status!=="active";
+    legacyCard.hidden=p.kind!=="student"||p.status!=="active"||p.testAccount===true||picker.scope.current?.compatibilityMode==="v4_only";
     legacyIdentityCandidate=null;
     if(!legacyCard.hidden){
       const legacyForm=get("pa-legacy-identity-form");
@@ -1355,7 +1355,9 @@ async function openPersonDetail(person){
       get("pa-legacy-identity-link").disabled=true;
     }
     const placementCard=get("pa-detail-placement-card");
-    placementCard.hidden=p.kind!=="student"||standardEnrollmentMode;
+    placementCard.hidden=p.kind!=="student"||(standardEnrollmentMode&&!p.testAccount);
+    get("pa-detail-placement-heading").textContent=p.testAccount?"Production test placement":"Section placement & class roster";
+    get("pa-detail-placement-description").textContent=p.testAccount?"Assign actual classroom access for this controlled test student. No official registration is created. Test submissions and other reporting remain subject to rollout safeguards.":"Assign this existing student to an active section and academic period. The section’s active subject rosters update together; the account and earlier work are preserved.";
     legacyPlacementReview=null;
     if(!placementCard.hidden){
       directoryPlacementCatalog=null;
@@ -1629,6 +1631,11 @@ function renderDetailPlacementState(){
     form.hidden=true;return;
   }
   form.hidden=false;
+  if(currentDetailPerson?.testAccount){
+    const valid=legacy.every(row=>row.testEnrollment===true&&!row.registrationId);
+    box.hidden=!legacy.length;summary.textContent=valid?legacy.length+" active test class relationship(s). End test placement before switching sections.":"Unclassified prior enrollment: administrative reconciliation required.";
+    endButton.hidden=!legacy.length||!valid;endReason.parentElement.hidden=endButton.hidden;endReason.value="";form.hidden=!valid||legacy.length>0;return;
+  }
   if(!legacy.length){
     box.hidden=true;endButton.hidden=false;endReason.parentElement.hidden=false;endReason.value="";
     return;
@@ -1655,7 +1662,7 @@ function updateDetailPlacementPicker(stage="year"){
     for(const row of rows)control.add(new Option(row.name,row.id));
     if(rows.some(row=>row.id===previous))control.value=previous;
   };
-  const legacy=legacyPlacementReview?.activeLegacyEnrollments||[],moving=legacy.length>0;
+  const legacy=legacyPlacementReview?.activeLegacyEnrollments||[],testPlacement=currentDetailPerson?.testAccount===true,moving=!testPlacement&&legacy.length>0;
   const official=Boolean(legacyPlacementReview?.activeRegistrations?.length);
   if(stage==="year"){
     select(form.elements.yearId,catalog.years.filter(row=>!moving||legacy.some(item=>item.yearId===row.id)),"Choose academic year");
@@ -1668,16 +1675,16 @@ function updateDetailPlacementPicker(stage="year"){
     select(form.elements.sectionId,catalog.sections.filter(row=>term&&row.programId===term.programId&&(!moving||review&&row.id!==review.sourceSection.id&&String(row.gradeLevel)===String(review.sourceSection.gradeLevel))),"Choose section");
   }
   const {yearId,termId,sectionId}=form.elements,review=reviewedMove(yearId.value,termId.value);
-  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&(!moving||row.rosterMode!=="selective"));
+  const offerings=catalog.offerings.filter(row=>row.yearId===yearId.value&&row.termId===termId.value&&row.sectionId===sectionId.value&&(!(moving||testPlacement)||row.rosterMode!=="selective"));
   const unavailable=!legacyPlacementReview||Boolean(legacyPlacementReview.unavailable)||official;
-  const ready=!unavailable&&Boolean(offerings.length)&&(!moving||Boolean(review));
+  const ready=!unavailable&&Boolean(offerings.length)&&(!moving||Boolean(review))&&(!testPlacement||!legacy.length);
   const reasonWrap=get("pa-detail-placement-reason-wrap"),reason=form.elements.moveReason;
   reasonWrap.hidden=!moving;reason.required=moving;reason.disabled=!moving;
   get("pa-detail-placement-preview").textContent=unavailable?"Current placement could not be verified or is official. Review before changing placement.":
     moving&&!review?"Choose a reviewed period with one unambiguous automatic section placement.":
     offerings.length?(moving?review.source.length+" old class enrollment(s) will end only if all "+offerings.length+" destination classes are assigned. Selective classes and history are preserved.":offerings.length+" active subject offering(s) will be added."):
     "Choose a section with active subjects in the selected academic year and period.";
-  const button=form.querySelector('button[type="submit"]');button.textContent=moving?"Move to section":"Assign section";button.disabled=!ready;
+  const button=form.querySelector('button[type="submit"]');button.textContent=testPlacement?"Assign test access":moving?"Move to section":"Assign section";button.disabled=!ready;
 }
 get("pa-detail-placement-end")?.addEventListener("click",()=>{
   if(pendingWrite||!legacyPlacementReview?.person?.personId)return;
@@ -1690,15 +1697,16 @@ get("pa-detail-placement-end")?.addEventListener("click",()=>{
   if(legacy.some(row=>Boolean(row.registrationId))){
     get("pa-detail-placement-status").textContent="This placement is linked to registration history. Use Enrollment & Registration instead.";return;
   }
-  if(!confirm("End this student's current pre-canonical section placement? Enrollment history will be preserved."))return;
+  const testPlacement=currentDetailPerson?.testAccount===true;
+  if(!confirm(testPlacement?"End current test classroom access? Test enrollment history will be preserved.":"End this student's current pre-canonical section placement? Enrollment history will be preserved."))return;
   const button=get("pa-detail-placement-end"),personId=legacyPlacementReview.person.personId;
   pendingWrite=true;button.disabled=true;
   get("pa-detail-placement-status").textContent="Ending current placement while preserving enrollment history…";
-  void performAcademic("end_student_section_placement",{
+  void performAcademic(testPlacement?"end_test_section":"end_student_section_placement",{
     personId,reason,
     enrollments:legacy.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:Number(row.expectedRevision)||1}))
   }).then(async result=>{
-    get("pa-detail-placement-status").textContent="Ended · "+result.courseCount+" legacy class enrollment"+
+    get("pa-detail-placement-status").textContent="Ended · "+result.courseCount+(testPlacement?" test class enrollment":" legacy class enrollment")+
       (result.courseCount===1?"":"s")+" preserved in history. You can now assign a new section or continue account recovery.";
     legacyPlacementReview=await performAcademic("review_student_section_placement",{personId});
     renderDetailPlacementState();updateDetailPlacementPicker();
@@ -1715,19 +1723,22 @@ get("pa-detail-placement-form")?.addEventListener("submit",event=>{
   const form=event.currentTarget,d=new FormData(form);
   const data={...Object.fromEntries(["personId","yearId","termId","sectionId"].map(name=>[name,String(d.get(name)||"").trim()])),reason:"Official section placement assigned"};
   if(!form.reportValidity()||pendingWrite||!legacyPlacementReview||legacyPlacementReview.unavailable||legacyPlacementReview.activeRegistrations?.length||legacyPlacementReview.person?.personId!==data.personId||currentDetailPerson?.personId!==data.personId)return;
-  const moving=Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),review=reviewedMove(data.yearId,data.termId);
+  const testPlacement=currentDetailPerson?.testAccount===true;
+  if(testPlacement&&legacyPlacementReview.activeLegacyEnrollments?.length)return;
+  if(testPlacement)data.reason="Controlled production student POV verification";
+  const moving=!testPlacement&&Boolean(legacyPlacementReview?.activeLegacyEnrollments?.length),review=reviewedMove(data.yearId,data.termId);
   if(moving){
     if(!review||review.sourceSection.id===data.sectionId)return;
     data.sourceSectionId=review.sourceSection.id;data.enrollments=review.source.map(row=>({enrollmentId:row.enrollmentId,expectedRevision:row.expectedRevision}));
     data.targetOfferingIds=directoryPlacementCatalog.offerings.filter(row=>row.yearId===data.yearId&&row.termId===data.termId&&row.sectionId===data.sectionId&&row.rosterMode!=="selective").map(row=>row.offeringId);
     data.reason=String(d.get("moveReason")||"").trim();if(data.reason.length<12||!data.targetOfferingIds.length)return;
   }
-  if(!confirm(moving?"Move the student and update the reviewed class enrollments together? Prior academic history is retained.":"Assign this existing student to the selected section and enroll the matching active subjects?"))return;
+  if(!confirm(testPlacement?"Assign controlled test access to the active automatic subjects? No official registration will be created.":moving?"Move the student and update the reviewed class enrollments together? Prior academic history is retained.":"Assign this existing student to the selected section and enroll the matching active subjects?"))return;
   const button=form.querySelector('button[type="submit"]');
   pendingWrite=true;button.disabled=true;
   get("pa-detail-placement-status").textContent="Saving section and subject enrollments…";
-  void performAcademic(moving?"move_student_section_placement":"enroll_student_section",data).then(async result=>{
-    say(moving?"Moved · "+result.ended+" old class enrollments ended; "+result.created+" destination classes added.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.");
+  void performAcademic(testPlacement?"assign_test_section":moving?"move_student_section_placement":"enroll_student_section",data).then(async result=>{
+    say(testPlacement?"Test placement saved · "+(result.created+result.restored+result.alreadyActive)+" active subjects.":moving?"Moved · "+result.ended+" old class enrollments ended; "+result.created+" destination classes added.":"Saved · "+result.created+" subjects added; "+result.alreadyActive+" already enrolled.");
     ++detailRun;
     get("pa-person-detail-dialog").close();
     await Promise.allSettled([loadPeople(false),loadOverview()]);
