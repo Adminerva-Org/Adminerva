@@ -545,3 +545,38 @@ test("Home notice summary excludes other schools, unscoped, read, muted and non-
  assert.doesNotMatch(home,/onSnapshot|httpsCallable|fetch\(/);
  assert.match(home,/Unread notices are not outstanding-task counts/);
 });
+
+
+test("Action Center reuses existing queue panels only in their verified account, school and role",async()=>{
+ const {actionSourceMatches}=await import("../js/core/home-action-center.mjs");
+ const scope={uid:"staff-a",schoolId:"school-a",role:"registrar"};
+ const source={homeActionSourceUid:"staff-a",homeActionSourceSchool:"school-a",homeActionSourceRole:"registrar"};
+ assert.equal(actionSourceMatches(source,scope),true);
+ for(const altered of [
+  {...scope,uid:"staff-b"},{...scope,schoolId:"school-b"},{...scope,role:"teacher"},
+  {...scope,schoolId:""},{...scope,uid:""},null
+ ])assert.equal(actionSourceMatches(source,altered),false);
+ assert.equal(actionSourceMatches({},scope),false);
+ assert.equal(actionSourceMatches({...source,homeActionSourceSchool:""},{...scope,schoolId:""}),true);
+ const home=readFileSync("js/core/home-action-center.mjs","utf8");
+ assert.match(home,/source\.before\(marker\);adopted\.set\(source,marker\);slot\.append\(source\)/);
+ assert.match(home,/marker\.replaceWith\(node\)/);
+ assert.doesNotMatch(home,/cloneNode|onSnapshot|httpsCallable|fetch\(/);
+ for(const [html,controller,ids] of [
+  ["school-enrollment.html","js/school-admin/enrollment.mjs",["en-action-queues"]],
+  ["school-admin.html","js/school-admin/dashboard.mjs",["adminSourceFailures","adminNextAction","admin-action-queues"]]
+ ]){
+  const markup=readFileSync(html,"utf8"),code=readFileSync(controller,"utf8");
+  for(const id of ids)assert.match(markup,new RegExp('id="'+id+'" data-home-action-source'));
+  assert.match(code,/panel\.dataset\.homeActionSourceUid=context\.uid/);
+  assert.match(code,/panel\.dataset\.homeActionSourceSchool=context\.schoolId/);
+  assert.match(code,/delete panel\.dataset\.homeActionSourceSchool/);
+ }
+ const pulse=readFileSync("js/core/home-pulse.mjs","utf8");
+ assert.match(pulse,/nav\.dataset\.verifiedAccountUid!==uid/);
+ assert.match(pulse,/verifiedContext\(\)\?\.key===context\.key/);
+ assert.match(pulse,/const preferred=context\.schoolId\|\|null/);
+ assert.match(pulse,/includeChoiceQuestions:false/);
+ assert.match(pulse,/Currently open, including any already submitted/);
+ assert.match(pulse,/if\(readyContext&&verifiedContext\(\)\?\.key!==readyContext\)invalidate\(\)/);
+});
