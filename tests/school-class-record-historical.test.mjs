@@ -746,3 +746,48 @@ test("official recording readiness requires exact independent approval history",
   assert.equal(queueStage(row,"school","registrar"),"recording");
   assert.equal(queueStage(row,"school","principal"),null);
 });
+
+async function recordingEvidenceFixture({verify,compute}){
+  const scope={schoolId:"school",offeringId:"class",yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject"};
+  const offering={...scope,status:"active"},prefix="schools/school/",base={schoolId:"school",status:"active"};
+  const columns=[{columnId:"c",label:"Quiz",category:"Written",kind:"assessment",taskId:"quiz",assessmentSource:"school",maxPoints:10,archived:false}];
+  const settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}]};
+  const roster=[{personId:"student",name:"Student"}],publishedGrades=[{sourceType:"school",taskId:"quiz",personId:"student",awarded:8,total:10,revision:1,publishedAt:100}];
+  const snapshot=compute({columns,settings,roster,manualScores:[],publishedGrades,cellStates:[]});
+  if(!snapshot.ready)throw Error("Fixture finalization is not ready");
+  const records=new Map([
+    ["terms/term",{...base,yearId:"year",programId:"program",periodType:"quarter"}],["sections/section",{...base,programId:"program"}],
+    ["academic_programs/program",base],["subjects/subject",base],["academic_years/year",base],["people/student",{...base,kind:"student",displayName:"Student"}],
+    ["assessments/quiz",{...scope,status:"deployed"}]
+  ]);
+  const grade={...scope,status:"published",...publishedGrades[0]};
+  const queries=new Map([["enrollments",[{id:"enrollment",data:{...scope,status:"active",personId:"student"}}]],["student_grades",[{id:"grade",data:grade}]],["class_record_scores",[]],["class_record_cell_states",[]],
+    ["grading_schemes",[{id:"scheme",data:{...base,name:"Scheme",revision:1,settings,applicability:{}}}]]]);
+  const doc=(id,value)=>({id,exists:value!==undefined,data:()=>value});
+  const db={doc:path=>({path}),collection:path=>({where:()=>({limit:()=>({query:path})}),limit:()=>({query:path})})};
+  let reads=0;
+  const tx={get:async target=>{reads++;if(target.path){const key=target.path.slice(prefix.length);return doc(key,records.get(key));}
+    const rows=queries.get(target.query.slice(prefix.length))||[];return {size:rows.length,docs:rows.map(x=>doc(x.id,x.data))};}};
+  const args={db,tx,schoolId:"school",prefix,offeringId:"class",offering,sheet:{columns},header:{sourceDigest:snapshot.sourceDigest,appliedSchemeId:"scheme",appliedSchemeRevision:1},grades:snapshot.grades};
+  const run=()=>verify(args);
+  let checks=0;
+  const ok=value=>{if(!value)throw Error("Recording evidence check failed");checks++;};
+  const rejects=async fn=>{let rejected=false;try{await fn();}catch{rejected=true;}ok(rejected);};
+  ok(await run()===snapshot.sourceDigest);
+  ok(reads>0);
+  grade.awarded=7;await rejects(run);grade.awarded=8;
+  grade.revision=2;await rejects(run);grade.revision=1;
+  grade.schoolId="foreign";await rejects(run);grade.schoolId="school";
+  queries.get("student_grades").push({id:"duplicate",data:{...grade}});await rejects(run);queries.get("student_grades").pop();
+  records.set("people/student",{...base,kind:"staff"});await rejects(run);records.set("people/student",{...base,kind:"student",displayName:"Student"});
+  queries.get("enrollments")[0].data.status="withdrawn";await rejects(run);queries.get("enrollments")[0].data.status="active";
+  queries.get("grading_schemes")[0].data.revision=2;await rejects(run);queries.get("grading_schemes")[0].data.revision=1;
+  columns[0].assessmentSource="historical";await rejects(run);columns[0].assessmentSource="school";
+  ok(await run()===snapshot.sourceDigest);
+  return checks;
+}
+
+test("canonical recording readiness revalidates live source evidence and rejects drift",async()=>{
+  const {verifyCanonicalOfficialSources:verify,computePeriodSnapshot:compute}=require("../functions/school-class-record.js");
+  assert.equal(await recordingEvidenceFixture({verify,compute}),11);
+});
