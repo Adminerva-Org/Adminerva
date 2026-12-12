@@ -1,4 +1,4 @@
-/** Public-safe Adminerva header. Never reads school, role or private account data. */
+/** Public-safe header; an explicit Home link may request the verified shared shell. */
 const root=document.getElementById("adminerva-public-nav");
 if(root){
   const page=root.dataset.page||"home";
@@ -52,4 +52,50 @@ if(root){
       mobile.addEventListener("click",()=>desktop.click());
     }
   }
+}
+
+// Public URLs stay public by default, including in standalone/native previews.
+// Only a same-origin Home resource visit opts into the existing auth guard.
+const homeResources=new Set(["downloads.html","opportunities.html","pulse.html","patch-notes.html"]);
+const resourcePath=location.pathname.split("/").pop();
+if(root&&homeResources.has(resourcePath)&&new URLSearchParams(location.search).get("workspace")==="home"){
+  const verifiedNav=document.createElement("div");
+  verifiedNav.id="adminerva-nav";verifiedNav.hidden=true;
+  verifiedNav.dataset.publicHomeShell="true";verifiedNav.dataset.module="global";
+  verifiedNav.dataset.page=root.dataset.page||"";
+  root.after(verifiedNav);
+  let mounting=false;
+  const mountVerifiedShell=async()=>{
+    if(mounting||!verifiedNav.dataset.verifiedRole)return;
+    mounting=true;
+    try{
+      // Most public pages deliberately omit Tailwind. Use the same utility
+      // stylesheet as authenticated pages, only on verified Home visits.
+      if(!document.querySelector('script[src="https://cdn.tailwindcss.com"]')){
+        await new Promise((resolve,reject)=>{
+          const script=document.createElement("script");
+          script.src="https://cdn.tailwindcss.com";
+          script.onload=resolve;script.onerror=reject;document.head.append(script);
+        });
+      }
+      await import("./adminerva-nav.js?v=20261212-home-continuity");
+    }catch{
+      // Never hide the public header if shared navigation cannot load.
+      mounting=false;
+    }
+  };
+  document.addEventListener("adminerva:role-ready",mountVerifiedShell);
+  // Preserve Home context for links between the same four public resources,
+  // but never add school identifiers or forward it to external URLs.
+  document.addEventListener("click",event=>{
+    if(verifiedNav.hidden)return;
+    const link=event.target.closest?.("a[href]");if(!link)return;
+    try{
+      const target=new URL(link.href,location.href),base=new URL(".",location.href);
+      const page=target.pathname.slice(base.pathname.length);
+      if(target.origin!==base.origin||!target.pathname.startsWith(base.pathname)||!homeResources.has(page))return;
+      target.searchParams.set("workspace","home");link.href=target.href;
+    }catch{}
+  },true);
+  import("./auth-guard-v4-pilot.js?v=20261212-home-continuity").catch(()=>{});
 }
