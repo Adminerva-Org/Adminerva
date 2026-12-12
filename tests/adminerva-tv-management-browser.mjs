@@ -72,7 +72,8 @@ const manager=createDisplayChannelManager({
      return {schoolId,channel:row,maxDevices:3,devices};
    }
    if(action==="reveal_display_channel_code")return {schoolId,channel:row,code:"K7M4X9P2"};
-   if(action==="update_display_channel_presentation"){Object.assign(row,{presentation:data.presentation,revision:row.revision+1});return {schoolId,channel:row};}
+   if(action==="update_display_channel_service_info"){Object.assign(row,{serviceInfo:data.serviceInfo,revision:row.revision+1});return {schoolId,channel:row};}
+    if(action==="update_display_channel_presentation"){Object.assign(row,{presentation:data.presentation,revision:row.revision+1});return {schoolId,channel:row};}
    const nextStatus=action==="archive_display_channel_draft"?"archived":action==="activate_display_channel"||action==="rotate_display_channel_code"?"active":action==="disable_display_channel"?"disabled":"draft";
    Object.assign(row,data,{revision:row.revision+1,status:nextStatus,enabled:nextStatus==="active"});
  }
@@ -284,6 +285,13 @@ try {
   page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Activate information TV"}).click();
   await cashier.getByText("Active — access code assigned").waitFor();
   await cashier.getByRole("button",{name:"Display appearance",exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Service information",exact:true}).click();
+  await cashier.getByLabel("Published operating hours").fill("Weekdays, 8 AM–4 PM");
+  await cashier.getByLabel("Public service instructions").fill("Ask at the counter.");
+  page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Save service information",exact:true}).click();
+  await page.getByText("Service information saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
+  await cashier.getByRole("button",{name:"Service information",exact:true}).click();
+  assert.equal(await cashier.getByLabel("Published operating hours").inputValue(),"Weekdays, 8 AM–4 PM");
   console.log("Class TV and gated information channel management fixture passed");
 } finally {
   await browser?.close();
