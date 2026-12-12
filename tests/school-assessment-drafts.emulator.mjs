@@ -23,3 +23,25 @@ test("school assessment drafts cannot be read or modified directly by other stud
     await assertFails(deleteDoc(ref));
   }
 });
+
+test("objective answer keys, blueprints, answers and grade drafts are callable-only across school roles",async()=>{
+ const paths=[
+  ["schools","school-one","assessment_private","choice-task"],
+  ["schools","school-one","assessment_blueprints","choice-blueprint"],
+  ["schools","school-one","assessments","choice-task"],
+  ["schools","school-one","assessment_submissions","choice-submission"],
+  ["schools","school-one","student_grades","choice-grade"]
+ ];
+ await env.withSecurityRulesDisabled(async context=>{
+  const db=context.firestore();
+  for(const path of paths)await setDoc(doc(db,...path),{schoolId:"school-one",studentUid:"student-alice",correctOptionId:"a"});
+ });
+ for(const uid of ["student-alice","student-bob","teacher-uid","school-admin"]){
+  const db=env.authenticatedContext(uid,{email:uid+"@example.edu"}).firestore();
+  for(const path of paths){
+   const ref=doc(db,...path);
+   await assertFails(getDoc(ref));
+   await assertFails(setDoc(ref,{schoolId:"school-two",correctOptionId:"b"}));
+  }
+ }
+});
