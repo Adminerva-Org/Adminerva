@@ -207,3 +207,28 @@ test("optional question learning support stays private and hints are purpose-sco
  assert.throws(()=>normalizeLearningSupport({hint:"a".repeat(501)}));assert.throws(()=>normalizeLearningSupport({hintEnabled:"true"}));
  assert.deepEqual(normalizeLearningSupport({hint:" ",hintEnabled:true}),{});
 });
+
+test("identification matching preserves raw evidence and requires explicit acceptance of other answers",()=>{
+ const {freezeObjectiveQuestions,normalizeObjectiveAnswers,checkedObjectiveScores,identificationResponseSummary,previewIdentificationAcceptance,identificationMatchValue,choiceReleaseAllowed}=require("../functions/multiple-choice-assessment.js");
+ const q={id:"q1",prompt:"Meaning of HTML?",points:2,acceptedAnswers:["HyperText Markup Language"]},q2={id:"q2",prompt:"Pressure symbol",points:1,acceptedAnswers:["Pa"],matching:{ignoreCase:false,normalizeWhitespace:false}};
+ const f=freezeObjectiveQuestions("identification",[q,q2]);
+ assert.equal(f.questions.some(q=>q.acceptedAnswers||q.matching),false);
+ const raw=[{questionId:"q1",text:"  hypertext  markup language "},{questionId:"q2",text:"Pa"}];
+ assert.deepEqual(normalizeObjectiveAnswers("identification",f.questions,[...raw].reverse()),raw);
+ assert.equal(checkedObjectiveScores("identification",f.questions,f.key,raw,f.rubric).awarded,3);
+ assert.equal(identificationMatchValue("C++",{}),"c++");assert.equal(identificationMatchValue("café",{}),"café");
+ const responses=[raw,[{questionId:"q1",text:"Hyper Text Markup Language"},{questionId:"q2",text:"pa"}],[{questionId:"q1",text:"  hyper text markup language  "}],[{questionId:"q1",text:"Hyperlink Markup Language"}],[]];
+ const summary=identificationResponseSummary(f.questions,f.key,f.rubric,responses);
+ assert.equal(summary.items[0].correct,1);assert.equal(summary.items[0].unanswered,1);assert.deepEqual(summary.items[0].unmatched.map(g=>g.count),[2,1]);
+ const original=JSON.stringify(f.key),selection={questionId:"q1",value:"hyper text markup language"};
+ const preview=previewIdentificationAcceptance(f.questions,f.key,f.rubric,responses,[selection]);
+ assert.equal(preview.affectedResponses,2);assert.equal(preview.pointsAdded,4);assert.equal(JSON.stringify(f.key),original);
+ assert.deepEqual(preview.key[1],f.key[1]);
+ assert.throws(()=>previewIdentificationAcceptance(f.questions,f.key,f.rubric,responses,[selection,selection]));
+ assert.throws(()=>previewIdentificationAcceptance(f.questions,f.key,f.rubric,responses,[{questionId:"q2",value:"random"}]));
+ assert.throws(()=>freezeObjectiveQuestions("identification",[{...q,acceptedAnswers:["HTML"," html "]}]));
+ assert.throws(()=>normalizeObjectiveAnswers("identification",f.questions,[{questionId:"q1",text:"HTML",awardedPoints:2}]));
+ assert.throws(()=>normalizeObjectiveAnswers("identification",f.questions,[raw[0],raw[0]]));
+ assert.equal(choiceReleaseAllowed({submissionSource:"identification",lifecycle:"active",dueAt:{toMillis:()=>100}},99),false);
+ assert.equal(choiceReleaseAllowed({submissionSource:"identification",lifecycle:"closed"}),true);
+});
