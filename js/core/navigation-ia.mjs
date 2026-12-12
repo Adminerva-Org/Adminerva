@@ -469,8 +469,11 @@ export function buildNavigationIA(ctx){
       live("home-updates","What's New","patch-notes.html?workspace=home")
     ])
   ]);
+  home.groups.push(group("My Day",[
+    live("home-action-center","Action Center",homeRoute+"#action-center","Open your authorized work queues and recent school action notices."),
+    ...(navigationPreview?[planned("home-task-queue","Unified Task & Deadline Queue","Future verified cross-domain outstanding tasks, deadlines and approvals.",["Review tasks","Open next action"]),planned("home-calendar","School Calendar","Review relevant events, deadlines and scheduled activities.",["View today","View calendar"])]:[])
+  ]));
   if(navigationPreview){
-    home.groups.push(group("My Day",[planned("home-action-center","Action Center","Bring assigned tasks, deadlines and approvals into one place.",["Review tasks","Open next action"]),planned("home-calendar","School Calendar","Review relevant events, deadlines and scheduled activities.",["View today","View calendar"])]));
     for(const workspace of [home,...workspaces])for(const g of workspace.groups)for(const item of g.items)if(item[3]?.future){
       item[2]="future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]);
       item[3]={...item[3],preview:true};
@@ -553,7 +556,8 @@ export function buildNavigationIA(ctx){
       for(const group of workspace.groups)for(const item of group.items){if(item[2])item[2]=schoolScopedRoute(item[2],schoolId);}
     }
   }
-  const currentPage=isHome?"Overview":currentItem?.[1]||activeWorkspace?.label||"Adminerva";
+  const onActionCenter=isHome&&hash==="#action-center";
+  const currentPage=isHome?(onActionCenter?"Action Center":"Overview"):currentItem?.[1]||activeWorkspace?.label||"Adminerva";
   const currentArea=isHome?"Home":activeWorkspace?.label||"Adminerva";
   const currentGroup=groups.find(group=>group.items.includes(currentItem));
   const breadcrumbs=activeWorkspace?[{label:currentArea,route:activeWorkspace.route},
@@ -565,7 +569,7 @@ export function buildNavigationIA(ctx){
     currentPage,currentArea,breadcrumbs,navigationPreview,
     previewWorkspace:route==="future-workspace.html"&&activeWorkspace?activeWorkspace:null,
     previewFeature:reservedFeature||null,
-    currentRoute:isHome?homeRoute:(currentItem?.[2]||activeWorkspace?.route||null),
+    currentRoute:isHome?(onActionCenter?homeRoute+"#action-center":homeRoute):(currentItem?.[2]||activeWorkspace?.route||null),
     workspaceRoute:activeWorkspace?.route||null,
     homeRoute,
     homeLabel:"Home",
