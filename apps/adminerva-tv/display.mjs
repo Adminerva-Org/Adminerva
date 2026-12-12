@@ -2,7 +2,8 @@ import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApp
 import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
-const form = byId("pair"), board = byId("board"), status = byId("status");
+const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
+const hasVisibleFeed=()=>!board.hidden||!lobbyBoard.hidden;
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
@@ -112,11 +113,14 @@ function clearBoard(preserveRotation = false) {
     clearAction(); attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
+  lobbyBoard.hidden=true;
+  byId("lobby-school-name").textContent="";
+  byId("lobby-items-state").textContent="";
   byId("class-actions").hidden=true;
   byId("school-feature").hidden=true;
   byId("current-event").hidden=true;
   byId("current-event").textContent="";
-  byId("display-title").textContent = "Classroom display";
+  byId("display-title").textContent = "Adminerva display";
   byId("school-date").textContent = "";
   byId("schedule").replaceChildren();
   byId("items").replaceChildren();
@@ -157,8 +161,23 @@ function listRow(list, label, title, body, marker = null) {
   list.append(row);
 }
 
+function showLobby(feed){
+  clearBoard();
+  byId("display-title").textContent=feed.label;
+  byId("school-date").textContent=feed.date;
+  byId("lobby-school-name").textContent=feed.schoolName;
+  byId("lobby-items-state").textContent="School announcements are not connected yet.";
+  timeZone=feed.timeZone;
+  schoolTimeAnchor={server:feed.displayTimeMs,monotonic:performance.now()};
+  expiresAt={wall:Date.now()+feed.ttlMs,monotonic:performance.now()+feed.ttlMs};
+  lobbyBoard.hidden=false;
+  clock();
+  status.textContent="Display connected";
+  expiryTimer=setTimeout(expireIfNeeded,feed.ttlMs);
+}
 function show(feed) {
-  clearBoard(true);
+  if(feed.channelType==="lobby")return showLobby(feed);
+  clearBoard(!board.hidden);
   byId("display-title").textContent = feed.label;
   byId("school-date").textContent = feed.date;
   timeZone = feed.timeZone;
@@ -206,7 +225,7 @@ function expireIfNeeded() {
     return;
   }
   clearBoard();
-  if (connected) status.textContent = "Waiting for an updated classroom feed.";
+  if (connected) status.textContent = "Waiting for an updated display feed.";
 }
 
 async function api(action, data, controller) {
@@ -240,11 +259,11 @@ async function refresh() {
   try {
     const result = await api("feed", {}, controller);
     if (version !== requestVersion || document.hidden || navigator.onLine === false) return;
-    if (result === null) return reset("Enter your classroom access code.");
+    if (result === null) return reset("Enter your display access code.");
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
       clearBoard();
-      status.textContent = "Waiting for a verified classroom feed.";
+      status.textContent = "Waiting for a verified display feed.";
       return;
     }
     show(feed);
@@ -252,7 +271,7 @@ async function refresh() {
   } catch {
     if (version !== requestVersion) return;
     expireIfNeeded();
-    status.textContent = board.hidden ? "Reconnecting. Classroom content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
+    status.textContent = !hasVisibleFeed() ? "Reconnecting. Display content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
   } finally {
     if (version === requestVersion) {
       pending = null;
@@ -273,13 +292,13 @@ form.addEventListener("submit", async event => {
   const controller = new AbortController();
   pending = controller;
   start.disabled = true;
-  status.textContent = "Connecting to your classroom…";
+  status.textContent = "Connecting to your display…";
   try {
     const reply = await api("pair", input, controller);
     if (version !== requestVersion) return;
     if (reply?.paired !== true) {
       byId("pin").value = "";
-      status.textContent = "Could not pair this display. Check the access code or ask your adviser.";
+      status.textContent = "Could not pair this display. Check the access code or ask your display manager.";
       return;
     }
     byId("pin").value = "";
@@ -287,7 +306,7 @@ form.addEventListener("submit", async event => {
     form.hidden = true;
     disconnect.textContent = "Switch channel";
     disconnect.hidden = false;
-    status.textContent = "Loading classroom timetable and notices…";
+    status.textContent = "Loading your display…";
     disconnect.focus();
   } catch (error) {
     if(version===requestVersion && error.message==="already-paired"){connected=true;form.hidden=true;disconnect.hidden=false;}
@@ -304,7 +323,7 @@ form.addEventListener("submit", async event => {
 async function finishDisconnect() {
   if (!ready || (pending && releasePending)) return;
   rememberRelease(true);
-  reset("Disconnecting this classroom display…");
+  reset("Disconnecting this display…");
   const version = requestVersion;
   const controller = new AbortController();
   pending = controller;
@@ -314,11 +333,11 @@ async function finishDisconnect() {
     if (version !== requestVersion) return;
     if (result !== null && result?.released !== true) throw new Error("Disconnect not confirmed");
     rememberRelease(false);
-    reset("Disconnected from this classroom.");
+    reset("Disconnected from this channel.");
     if (!document.hidden) byId("pin").focus();
   } catch {
     if (version !== requestVersion) return;
-    status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your adviser to revoke this device.";
+    status.textContent = "Screen cleared. Reconnect to the network and retry disconnect, or ask your display manager to revoke this device.";
   } finally {
     if (version === requestVersion) {
       pending = null;
@@ -341,7 +360,7 @@ window.addEventListener("storage", event => {
     disconnect.hidden = false;
   } else if (releasePending && !pending) {
     releasePending = false;
-    reset("Disconnected from this classroom.");
+    reset("Disconnected from this channel.");
   }
 });
 fullscreen.addEventListener("click", async () => {
@@ -366,14 +385,14 @@ window.addEventListener("offline", () => {
   pending = null;
   clearTimeout(refreshTimer);
   clearBoard();
-  status.textContent = "Offline. Classroom content is hidden.";
+  status.textContent = "Offline. Display content is hidden.";
 });
 window.addEventListener("online", () => {
   if (releasePending) void finishDisconnect();
   else void refresh();
   if (ready) void checkForUpdate();
 });
-window.addEventListener("pagehide", () => reset("This classroom display is disconnected."));
+window.addEventListener("pagehide", () => reset("This display is disconnected."));
 
 function renderAnnouncement() {
   const strip = byId("announcement-strip"), pause = byId("announcement-pause");
@@ -485,7 +504,7 @@ function clock() {
 function resume() {
   disconnect.textContent = "Switch channel";
   if (awaitingRelease()) return void finishDisconnect();
-  reset("Checking for a paired classroom display…");
+  reset("Checking for a paired display…");
   connected = true;
   form.hidden = true;
   disconnect.hidden = false;
