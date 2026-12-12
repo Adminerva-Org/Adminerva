@@ -32,9 +32,19 @@ let requestedRegistrationId=(()=>{try{const value=new URL(location.href).searchP
 let requestedTransfer=(()=>{try{return new URL(location.href).searchParams.get("intent")==="transfer_out";}catch{return false;}})();
 let requestedHistory=(()=>{try{return new URL(location.href).searchParams.get("intent")==="history";}catch{return false;}})();
 const enrollmentViews={overview:["en-overview"],registrations:["en-registrations","en-legacy-reconciliation-card","en-admin-tools"],applications:["en-applications"],register:["en-register"],progression:["en-progression"],activation:["en-activation"],reports:["en-reports"]};
+let requestedEnrollmentView=(()=>{try{const view=new URL(location.href).searchParams.get("view");return Object.hasOwn(enrollmentViews,view)?view:"overview";}catch{return "overview";}})();
+function syncEnrollmentView(view){
+  if(!picker?.scope.current?.schoolId)return;
+  try{
+    const url=new URL(location.href);url.searchParams.set("view",view);
+    if(view!=="overview"&&url.searchParams.get("workspace")==="home")url.searchParams.delete("workspace");
+    if(url.href!==location.href){history.replaceState(history.state,"",url);document.dispatchEvent(new Event("adminerva:navigation-context-changed"));}
+  }catch{}
+}
 function showEnrollmentView(view){
   if(!Object.hasOwn(enrollmentViews,view))return;
   activeEnrollmentView=view;
+  syncEnrollmentView(view);
   for(const [key,ids] of Object.entries(enrollmentViews))for(const id of ids){
     get(id).hidden=key!==view||(id==="en-admin-tools"&&!picker?.scope.current?.roles.includes("school_admin"));
   }
@@ -1975,7 +1985,7 @@ picker=createTenantSchoolPicker({
     if(bulkReview)closeBulk();selectedApplications.clear();clearReport();get("en-report-year").replaceChildren();get("en-report-term").replaceChildren();clearHistoricalRoster();get("en-historical-roster-section").replaceChildren();get("en-historical-roster-date").value="";
     if(get("en-template-dialog").open&&!confirm("Discard the open template editor?"))throw new Error("Finish the template edit before switching schools.");
     closeTemplateEditor();get("en-template-open").hidden=true;closeClearance();closeClearancePolicy();get("en-clearance-policy-open").hidden=true;
-    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;activeEnrollmentView="overview";clearOverview();
+    ++refreshVersion;requestedPersonId="";requestedRegistrationId="";requestedTransfer=false;requestedHistory=false;requestedEnrollmentView="overview";activeEnrollmentView="overview";clearOverview();
     for(const source of Object.keys(requestVersions))++requestVersions[source];
     loadedApplication=null;loadedPerson=null;registrationChange=null;progressionChange=null;cohortPreview=null;draftDirty=false;registrations=[];legacyRegistrations=[];
     ++progressionPreviewRun;++historyRun;++cohortRun;
@@ -2005,6 +2015,8 @@ picker=createTenantSchoolPicker({
     }
     get("en-template-open").hidden=!current.roles.includes("school_admin")||current.platformOverride===true;get("en-clearance-policy-open").hidden=get("en-template-open").hidden;get("en-historical-roster-review").hidden=current.platformOverride===true;
     get("en-find-existing").href="school-student-records.html?schoolId="+encodeURIComponent(current.schoolId);
+    const initialView=(!requestedSchoolId||requestedSchoolId===current.schoolId)?requestedEnrollmentView:"overview";
+    if(requestedEnrollmentView!==null){requestedEnrollmentView=null;activeEnrollmentView=initialView||"overview";}
     showEnrollmentView(activeEnrollmentView);
     renderActivation(current.schoolId);workspace.hidden=false;
     void refreshAll().catch(error=>{status.textContent=error?.message||"Enrollment data could not be loaded.";});
