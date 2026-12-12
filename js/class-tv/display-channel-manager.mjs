@@ -118,7 +118,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
      const devices=element("div","","space-y-2 border-t pt-2");devices.hidden=true;devices.dataset.devicePanel="";
      control("Authorized devices",()=>{if(busy||!ready)return;if(!devices.hidden){devices.replaceChildren();devices.hidden=true;return;}void showDevices(row,devices);});
      card.append(devices);
-     control(row.channelType==="lobby"?"Disable lobby TV":"Disable information TV",()=>{if(!busy&&ready&&window.confirm("Disable this information display and permanently retire its access code?"))void change("disable_display_channel",data);});
+     control(row.channelType==="lobby"?"Disable lobby TV":"Disable information TV",()=>{if(!busy&&ready&&window.confirm("Disable this information display, close any open queue, and permanently retire its access code?"))void change("disable_display_channel",data);});
    }
    card.append(actions);list.append(card);
   }
@@ -151,7 +151,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    }else{
      const label=element("label","Session duration","block text-sm font-semibold"),duration=element("select","","block rounded border min-h-[44px]");
      for(const h of [1,2,4,8,12])duration.append(new Option(h+" hour"+(h===1?"":"s"),String(h)));duration.value="4";label.append(duration);panel.append(label);
-     btn("Open queue",()=>{if(window.confirm("Open an anonymous queue for this display? Ticket numbering starts at Q001."))invoke("display_queue_open",{expiresAtMs:Date.now()+Number(duration.value)*3600000});});
+     btn("Open queue",()=>{if(window.confirm("Open an anonymous queue for this display? Ticket numbering starts at Q001."))invoke("display_queue_open",{expiresAtMs:(Number.isSafeInteger(result.serverNow)?result.serverNow:Date.now())+Number(duration.value)*3600000});});
    }
    message(action==="display_queue_issue"?"Ticket issued. Give the displayed number to the visitor.":"Queue updated.");
   }catch{if(current(s,g)){panel.replaceChildren(element("p","Queue state could not be confirmed. Refresh before issuing another ticket.","text-sm"));const retry=element("button","Refresh queue",buttonClass);retry.type="button";retry.onclick=()=>void queueAction(row,panel);panel.append(retry);message("Queue update could not be confirmed.");}}
