@@ -151,6 +151,17 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal(ledger.docs[0].data().personId,personId);
   assert.equal(ledger.docs[0].data().offeringId,offeringId);
   await assert.rejects(assign(req(teacher,"reopen",{taskId,expectedRevision:closed.revision,reason:"Try reopening after release"})),{code:"failed-precondition"});
+  // Identification is private preparation only until coordinated release.
+  const idDraft={title:"Identification preparation",assessmentType:"Quiz",defaultSubmissionSource:"identification",identificationDraftVersion:1,identificationQuestions:[{id:"id1",prompt:"What does HTML stand for?",points:2,acceptedAnswers:["HyperText Markup Language"]}]};
+  const prepared=await create(req(teacher,"create",{blueprint:idDraft}));
+  const record=(await db.doc(p+"assessment_blueprints/"+prepared.id).get()).data();
+  assert.equal(record.defaultSubmissionSource,"identification");
+  assert.deepEqual(record.rubric,[{name:"Question 1",points:2}]);
+  await assert.rejects(create(req(teacher,"update",{resourceId:prepared.id,expectedRevision:1,blueprint:{...idDraft,identificationDraftVersion:0}})),{code:"failed-precondition"});
+  await assert.rejects(create(req(teacher,"update",{resourceId:prepared.id,expectedRevision:1,blueprint:{title:"Wrong format",defaultSubmissionSource:"text",rubric:[{name:"Work",points:2}]}})),{code:"failed-precondition"});
+  for(const source of ["identification","text"]){
+    await assert.rejects(assign(req(teacher,"deploy",{blueprintId:prepared.id,offeringId,requestKey:"id-draft-"+source,submissionSource:source,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})),{code:source==="identification"?"invalid-argument":"failed-precondition"});
+  }
   // New coursework uses the same canonical response head and immutable versions.
   const coursework=await create(req(teacher,"create",{blueprint:{title:"Practice quiz format",assessmentType:"Formative",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[second]}}));
   const practice=await assign(req(teacher,"deploy",{blueprintId:coursework.id,offeringId,requestKey:"practice-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
