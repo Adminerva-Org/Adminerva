@@ -370,10 +370,11 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
  const config=gatewayConfig(gatewayEnv);
  const scope={schoolId:"fixture",sectionId:"anselm",yearId:"year-a"};
  const forwarded=[];
- let channel={channelType:"classroom",displayMode:"operational_tv"};
+ let channel={channelType:"classroom",displayMode:"operational_tv"}, failPair=false;
  const server=createServer(createGateway({config,now:()=>start,invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url,options)=>{
    forwarded.push(JSON.parse(options.body.toString("utf8")));
+   if(failPair) throw new DOMException("fixture private detail","TimeoutError");
    return Response.json(url.endsWith("/pair")?{paired:true,...scope,...deviceFixture,...channel}:{...feed,...channel});
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -386,6 +387,12 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
   });req.on("error",reject);req.end(body);
  });
  try{
+   failPair=true;
+   const failed=await send("/api/class-tv/pair",{code:"001234567890"});
+   assert.equal(failed.status,503);
+   assert.equal(failed.headers["set-cookie"],undefined);
+   assert.deepEqual(JSON.parse(failed.data),{error:"Display unavailable"});
+   failPair=false;
    channel={channelType:"finance",displayMode:"kiosk"};
    const denied=await send("/api/class-tv/pair",{code:"001234567890"});
    assert.equal(denied.status,503);
@@ -396,6 +403,9 @@ test("gateway uses only the private upstream resolved scope for code-only pairin
    assert.deepEqual(JSON.parse(paired.data),{paired:true});
    const cookie=paired.headers["set-cookie"][0].split(";")[0];
    assert.deepEqual(readDeviceCookie(cookie,config,start),{...scope,deviceId:deviceFixture.deviceId,token:deviceFixture.token});
+   assert.equal(readDeviceCookie(cookie,config,start,true).channelType,"classroom");
+   assert.equal(readDeviceCookie(cookie,config,start,true).displayMode,"operational_tv");
+   assert.equal(issueDeviceCookie({...scope,...deviceFixture,channelType:"finance",displayMode:"kiosk"},config,start),null);
    assert.equal((await send("/api/class-tv/feed",{},cookie)).status,200);
    assert.deepEqual(forwarded[0],{code:"001234567890"});
    channel={channelType:"clinic",displayMode:"information_tv"};
