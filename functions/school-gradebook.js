@@ -11,7 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,scoreAnswers,assertChoiceRelease}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,scoreAnswers,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -370,6 +370,7 @@ function createSchoolGradebookService({db}){
      criteria=scoreAnswers(task.multipleChoiceQuestions,key.multipleChoiceKey,snapshot.data().payload.answers,task.rubric);
     }
     const scores=validateScores(criteria,task.rubric);
+    if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
     if(grade.exists&&grade.data().status!=="draft")
      deny("failed-precondition","Only an unpublished draft may be revised.");
@@ -485,6 +486,7 @@ function createSchoolGradebookService({db}){
      deny("failed-precondition","The student's current verified account is unavailable for grade correction.");
     notificationUid=studentPerson.data().authUid;
     const scores=validateScores(input.criteria,task.rubric);
+    if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
     if(scores.pending>0)
      deny("failed-precondition","Published-grade corrections cannot leave pending rubric points.");
     const now=FieldValue.serverTimestamp(),revision=previous.revision+1;

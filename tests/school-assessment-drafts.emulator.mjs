@@ -71,6 +71,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    options:[{id:"a",text:"2"},{id:"b",text:"3"}],correctOptionId:"a"};
   const second={id:"q2",prompt:"Which number is odd?",points:2,
    options:[{id:"a",text:"2"},{id:"b",text:"3"}],correctOptionId:"b"};
+  const extra=Array.from({length:98},(_,i)=>({...question,id:"extra"+i,prompt:"Extra question "+(i+1),points:1}));
   const rows=[
    ["platform_schools/"+schoolId,{state:"active",compatibilityMode:"v4_only"}],
    ["platform_schools/"+other,{state:"active",compatibilityMode:"v4_only"}],
@@ -84,13 +85,16 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    [p+"enrollments/"+academics.rowKey(personId,offeringId),{schoolId,personId,offeringId,status:"active"}]
   ];
   await Promise.all(rows.map(([path,data])=>db.doc(path).set(data)));
-  const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second]}}));
+  const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[question,second,...extra]}}));
   const task=await assign(req(teacher,"deploy",{blueprintId:resource.id,offeringId,requestKey:"objective-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
   const taskId=task.taskId,taskRef=db.doc(p+"assessments/"+taskId);
   assert.equal((await assign(req(student,"student_task",{taskId}))).assignment,null);
   const published=await assign(req(teacher,"publish",{taskId,expectedRevision:1}));
   const visible=(await assign(req(student,"student_task",{taskId}))).assignment;
-  assert.equal(visible.multipleChoiceQuestions.length,2);
+  assert.equal(visible.multipleChoiceQuestions.length,100);
+  const summary=await assign(req(student,"list_student",{includeChoiceQuestions:false}));
+  const card=summary.assignments.find(item=>item.taskId===taskId);
+  assert.equal(card.choiceQuestionCount,100);assert.deepEqual(card.multipleChoiceQuestions,[]);
   assert.equal(JSON.stringify(visible).includes("correctOptionId"),false);
   assert.equal(JSON.stringify((await taskRef.get()).data()).includes("correctOptionId"),false);
   assert.equal((await assign(req(outsider,"student_task",{taskId}))).assignment,null);
@@ -98,8 +102,8 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await assert.rejects(respond(req(student,"my_status",{taskId},other)),{code:"permission-denied"});
   await assert.rejects(respond(req(outsider,"submit",{taskId,answers:[],expectedDraftRevision:0})),{code:"permission-denied"});
   // Editing the original blueprint cannot silently change an issued answer key.
-  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{title:"Objective quiz edited",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[{...question,correctOptionId:"b"},second]}}));
-  const answers=[{questionId:"q1",optionId:"a"}];
+  await create(req(teacher,"update",{resourceId:resource.id,expectedRevision:1,blueprint:{title:"Objective quiz edited",defaultSubmissionSource:"multiple_choice",multipleChoiceQuestions:[{...question,correctOptionId:"b"},second,...extra]}}));
+  const answers=[{questionId:"q1",optionId:"a"},...extra.map(q=>({questionId:q.id,optionId:"a"}))];
   const draft=await respond(req(student,"save_draft",{taskId,answers,expectedRevision:0,submissionVersion:0}));
   assert.equal(draft.revision,1);
   await assert.rejects(respond(req(student,"submit",{taskId,answers:[],expectedDraftRevision:0})),{code:"failed-precondition"});
@@ -110,7 +114,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await assert.rejects(grade(req(student,"auto_check",{taskId,studentUid:student,submissionVersion:1})),{code:"permission-denied"});
   await grade(req(teacher,"auto_check",{taskId,studentUid:student,submissionVersion:1,expectedGradeRevision:0}));
   const checked=(await grade(req(teacher,"get_draft",{taskId,studentUid:student}))).grade;
-  assert.equal(checked.awarded,3);assert.equal(checked.total,5);assert.equal(checked.status,"draft");
+  assert.equal(checked.awarded,101);assert.equal(checked.total,103);assert.equal(checked.status,"draft");
   assert.equal((await grade(req(student,"my_published"))).grades.length,0);
   await assert.rejects(grade(req(teacher,"auto_check",{taskId,studentUid:student,submissionVersion:1})),{code:"failed-precondition"});
   await assert.rejects(grade(req(teacher,"publish",{taskId,studentUid:student,expectedGradeRevision:1})),{code:"failed-precondition"});
@@ -119,7 +123,7 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const release=await grade(req(teacher,"publish_task_drafts",{taskId}));
   assert.equal(release.published,1);
   const final=(await grade(req(student,"my_published"))).grades;
-  assert.equal(final.length,1);assert.equal(final[0].awarded,3);assert.equal(final[0].total,5);
+  assert.equal(final.length,1);assert.equal(final[0].awarded,101);assert.equal(final[0].total,103);
   const retry=await respond(req(student,"submit",{taskId,answers,expectedDraftRevision:1}));
   assert.equal(retry.alreadyExisted,true);assert.equal(retry.version,1);
   const versions=await db.collection(p+"assessment_submissions/"+receipt.submissionId+"/versions").get();

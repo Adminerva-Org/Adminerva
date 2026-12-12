@@ -186,7 +186,7 @@ if(host){
 
           <section class="tl-section" id="tl-choice-editor" hidden>
             <h3 class="font-extrabold text-slate-900">2. Questions &amp; answer key</h3>
-            <p class="mt-1 mb-3 text-xs text-slate-600">Add 1–20 questions. Select one correct option per question. Question points automatically determine the rubric and maximum. The key is private to authorized teachers.</p>
+            <p class="mt-1 mb-3 text-xs text-slate-600">Add as many questions as needed within the assessment content and points budget. Select one correct option per question. Question points automatically determine the rubric and maximum. The key is private to authorized teachers.</p>
             <div id="tl-choice-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-choice-add">Add question</button>
             <p id="tl-choice-total" class="mt-2 text-sm font-bold" aria-live="polite"></p>
@@ -384,5 +384,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-multiple-choice");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-long-choice");
 }

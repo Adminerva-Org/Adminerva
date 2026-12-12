@@ -8,7 +8,7 @@ import {activateConnectionOwner} from "../core/connection-cache.mjs?v=1.3.0";
 import {
   draftPayload,sameDraftPayload,readDeviceAssessmentDraft,writeDeviceAssessmentDraft,
   preserveRecoveryAssessmentDraft,readRecoveryAssessmentDraft,clearDeviceAssessmentDraft
-} from "./assessment-draft-recovery.mjs?v=20261212-multiple-choice";
+} from "./assessment-draft-recovery.mjs?v=20261212-long-choice";
 
 const panel=document.getElementById("v4AssignmentsPanel");
 const list=document.getElementById("v4AssignmentsList");
@@ -139,7 +139,7 @@ if(panel&&list&&status&&schoolHost){
     list.replaceChildren();
     try{
       const results=await Promise.all([
-        scoped(scope,assessmentsApi,"list_student"),
+        scoped(scope,assessmentsApi,"list_student",{includeChoiceQuestions:false}),
         scoped(scope,gradebookApi,"my_published").catch(error=>({grades:[],error:error?.message||"Grades unavailable"})),
         scoped(scope,profileApi,"my_profile")
       ]);
@@ -299,12 +299,25 @@ if(panel&&list&&status&&schoolHost){
             actions.append(repoLink);
           }
         }else if(["text","link","multiple_choice"].includes(task.submissionSource)){
-          const canEdit=canSubmit&&(task.submissionSource!=="multiple_choice"||task.multipleChoiceQuestions?.length>0);
+          const canEdit=canSubmit&&(task.submissionSource!=="multiple_choice"||(task.choiceQuestionCount||task.multipleChoiceQuestions?.length||0)>0);
           const responseButton=node("button",
             "rounded-lg px-4 py-2.5 text-sm font-bold "+(canEdit?"bg-indigo-700 text-white":"border border-slate-300 text-slate-600"),
             canEdit?(submission?.status==="reopened"?"Revise response":task.submissionSource==="multiple_choice"?"Answer assessment":"Open response editor"):submission?.submitted?"✓ Response submitted":"Response unavailable for submission");
           responseButton.type="button";responseButton.disabled=!canEdit;
-          if(canEdit)responseButton.addEventListener("click",()=>openGeneralSubmission(task,submission));
+          if(canEdit)responseButton.addEventListener("click",()=>void (async()=>{
+            if(task.submissionSource!=="multiple_choice"){openGeneralSubmission(task,submission);return;}
+            if(responseButton.disabled)return;
+            const lease=scope.lease();responseButton.disabled=true;responseButton.textContent="Loading questions…";
+            try{
+              const detail=await scoped(scope,assessmentsApi,"student_task",{taskId:task.taskId});
+              scope.assertLease(lease);
+              if(generation!==renderGeneration||!responseButton.isConnected)return;
+              if(!detail.assignment?.multipleChoiceQuestions?.length)throw Error("This assessment is no longer open. Refresh assignments.");
+              openGeneralSubmission(detail.assignment,submission);
+            }catch(error){
+              if(generation===renderGeneration&&responseButton.isConnected)status.textContent=error?.message||"Questions unavailable. Refresh and retry.";
+            }finally{if(responseButton.isConnected){responseButton.disabled=false;responseButton.textContent="Answer assessment";}}
+          })());
           actions.append(responseButton);
         }
         if(actions.children.length)article.append(actions);
@@ -343,6 +356,14 @@ if(panel&&list&&status&&schoolHost){
   const responseFields=[responseInput,linkInput,noteInput];
   const choiceFields=node("div","space-y-3 hidden");
   const choiceProgress=node("p","text-sm font-bold text-slate-700");
+  const choiceToolbar=node("div","sticky top-0 z-10 bg-white border-b border-slate-200 py-2 flex flex-wrap items-center justify-between gap-2");
+  const choiceJump=node("button","text-sm font-semibold text-indigo-700 underline","Next unanswered");
+  choiceJump.type="button";choiceToolbar.append(choiceProgress,choiceJump);
+  choiceJump.addEventListener("click",()=>{
+    const next=[...choiceFields.querySelectorAll("fieldset")].find(field=>!field.querySelector('input[type="radio"]:checked'));
+    if(next){next.scrollIntoView({block:"center"});next.querySelector("input")?.focus({preventScroll:true});}
+    else choiceProgress.textContent="All questions answered. Review or submit when ready.";
+  });
   choiceProgress.setAttribute("aria-live","polite");
   document.getElementById("v4TextResponseFields").after(choiceFields);
   function updateChoiceProgress(){
@@ -351,7 +372,7 @@ if(panel&&list&&status&&schoolHost){
     choiceProgress.textContent=answered+" of "+total+" answered";
   }
   function renderChoiceFields(task){
-    choiceFields.replaceChildren(choiceProgress);
+    choiceFields.replaceChildren(choiceToolbar);
     for(const [index,question] of (task.multipleChoiceQuestions||[]).entries()){
       const field=node("fieldset","rounded-lg border border-slate-300 p-3 min-w-0 space-y-2");
       field.dataset.questionId=question.id;
