@@ -169,3 +169,45 @@ test("objective question ordering retains existing DOM rows and IDs",()=>{
  assert.match(library,/up\.disabled=index===0;down\.disabled=index===rows\.length-1/);
  assert.match(shell,/tl-choice-item-tools\{display:flex;flex-wrap:wrap/);
 });
+
+test("objective content tool panels are exclusive, collapsible and preserve content",()=>{
+ const source=readFileSync(new URL("../js/assessment/question-content.mjs",import.meta.url),"utf8");
+ // Minimal DOM double exercises the actual editor implementation, not a duplicate state machine.
+ class Node {
+  constructor(tag,doc){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.attrs={};this.events={};this.style={};this.value="";this.maxLength=2000;this.hidden=false;this.classes=new Set();this.classList={toggle:(key,on)=>on?this.classes.add(key):this.classes.delete(key)};}
+  append(...nodes){this.children.push(...nodes);}
+  replaceChildren(...nodes){this.children=nodes;}
+  setAttribute(key,value){this.attrs[key]=String(value);}
+  removeAttribute(key){delete this.attrs[key];}
+  addEventListener(key,fn){(this.events[key]??=[]).push(fn);}
+  dispatchEvent(event){for(const fn of this.events[event.type]||[])fn(event);}
+  click(){this.dispatchEvent({type:"click"});}
+  focus(){this.focused=true;}
+  setRangeText(value,start,end){this.value=this.value.slice(0,start)+value+this.value.slice(end);this.selectionStart=this.selectionEnd=start+value.length;}
+ }
+ const doc={createElement:tag=>new Node(tag,doc),createElementNS:(_,tag)=>new Node(tag,doc),createTextNode:text=>({textContent:text})};
+ const implementation=source.replace(/export function /g,"function ");
+ let id=0;
+ const create=new Function("globalThis","Event",implementation+";return createAssessmentContentEditor;")({crypto:{randomUUID:()=>String(++id)}},class {constructor(type){this.type=type;}});
+ const input=doc.createElement("textarea");input.value="Example";input.selectionStart=0;input.selectionEnd=7;
+ const editor=create(input),[strip,format,equation,image,status,preview]=editor.element.children;
+ const [formatTab,equationTab,imageTab]=strip.children;
+ const state=()=>[format.hidden,equation.hidden,image.hidden];
+ assert.deepEqual(state(),[true,true,true]);
+ assert.equal(preview.hidden,true);
+ formatTab.click();assert.deepEqual(state(),[false,true,true]);assert.equal(formatTab.attrs["aria-expanded"],"true");
+ format.children[0].children[0].click();assert.equal(input.value,"[[b:Example]]");assert.equal(editor.read().contentFormat,"formatted_v1");
+ equationTab.click();assert.deepEqual(state(),[true,false,true]);assert.equal(formatTab.attrs["aria-expanded"],"false");
+ equation.children[1].children[0].click();assert.equal(equation.children[0].value,"\\frac{a}{b}");
+ equation.children[1].children.at(-1).click();assert.match(input.value,/\[\[math:/);
+ imageTab.click();assert.deepEqual(state(),[true,true,false]);assert.equal(imageTab.attrs["aria-controls"],image.id);
+ imageTab.click();assert.deepEqual(state(),[true,true,true]);assert.equal(preview.hidden,true);assert.equal(editor.read().contentFormat,"formatted_v1");
+ const another=create(doc.createElement("input"),{image:{mime:"image/jpeg",base64:"AAAA",alt:""}});
+ assert.notEqual(another.element.children[1].id,format.id);
+ assert.throws(()=>another.read(),/description/);assert.equal(another.element.children[3].hidden,false);
+ const alt=another.element.children[3].children.at(-1);alt.value="Diagram";assert.equal(another.read().image.alt,"Diagram");
+ another.element.children[3].children[0].children[1].click();assert.equal(another.read().image,undefined);
+ assert.match(shell,/input\[type=radio\]\{[^}]*min-width:20px!important;min-height:20px!important;max-width:20px!important;max-height:20px!important/);
+ assert.match(shell,/\.tl-choice-option\{[^}]*align-items:start/);
+ assert.match(shell,/\.tl-content-tools \[hidden\]\{display:none!important\}/);
+});
