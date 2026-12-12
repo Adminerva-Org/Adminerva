@@ -144,3 +144,8 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; gap:.6rem; }
 #lobby-items-state { font-size:clamp(1rem,1.5vw,1.8rem); color:var(--dim); }
 @media(max-width:65rem){#lobby-board {grid-template-columns:minmax(0,1fr);}}
 .lobby-school-short-name { font-weight:800; letter-spacing:.08em; color:var(--accent); font-size:clamp(1rem,2vw,2.2rem); overflow-wrap:anywhere; margin:1rem 0 .7rem; }
+
+#lobby-items {list-style:none;padding:0;margin:0;display:grid;gap:clamp(.65rem,1.1vw,1.2rem);}
+#lobby-items li {border-top:1px solid #344d65;padding-top:.65rem;overflow-wrap:anywhere;min-width:0;}
+#lobby-items li b {font-size:clamp(1rem,1.6vw,1.8rem);color:var(--accent);}
+#lobby-items li p {margin:.4rem 0 0;font-size:clamp(.95rem,1.3vw,1.4rem);line-height:1.4;white-space:pre-wrap;}
