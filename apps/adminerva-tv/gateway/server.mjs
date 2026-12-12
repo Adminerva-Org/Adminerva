@@ -5,6 +5,7 @@ import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 
 import {clearDeviceCookie, issueDeviceCookie, readDeviceCookie} from "./device-session.mjs";
+import {isClassroomChannel} from "../protocol.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -216,7 +217,7 @@ export function createGateway({
       if (pairing) {
         const data=JSON.parse(result.toString("utf8"));
         if (data?.paired===false) return respond(response,200,"application/json; charset=utf-8",'{"paired":false}');
-        const cookie=data?.paired===true?issueDeviceCookie({...data,...pairingScope},config,now()):null;
+        const cookie=data?.paired===true&&isClassroomChannel(data)?issueDeviceCookie({...data,...pairingScope},config,now()):null;
         if (!cookie) {console.warn("class-tv invalid pairing credential");return failure(response,503);}
         return respond(response,200,"application/json; charset=utf-8",'{"paired":true}',{"Set-Cookie":cookie});
       }
@@ -225,7 +226,7 @@ export function createGateway({
         return respond(response,200,"application/json; charset=utf-8",'{"released":true}',cleared);
       }
       const data=JSON.parse(result.toString("utf8"));
-      if (!data || typeof data !== "object" || Array.isArray(data)) return failure(response,503);
+      if (!data || typeof data !== "object" || Array.isArray(data) || !isClassroomChannel(data)) return failure(response,503);
       const {leaseExpiresAtMs,...display}=data;
       // Older gateway fixtures/upstreams can serve a feed without extending a
       // cookie. New backend responses always include the server-owned expiry.
