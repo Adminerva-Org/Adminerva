@@ -7,7 +7,7 @@ const {verifiedUid,checkedSchoolId,activeRoles,TenantAccessError}=require("./ten
 const {accessCodeFormat,FORMATS,allocateCode,recoverCode,codeRef,codeKey,codeIndexRecord,retiredCodeIndexRecord}=require("./school-class-tv-access-code.js");
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const CHANNEL_ID=/^[a-f0-9]{32}$|^[a-f0-9]{64}$/;
-const {validMode,channelCatalog,departmentalScope}=require("./school-display-channel-types.js");
+const {validMode,channelCatalog,departmentalScope,lobbyTarget}=require("./school-display-channel-types.js");
 const key=(yearId,sectionId)=>createHash("sha256").update(JSON.stringify([yearId,sectionId])).digest("hex");
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 
@@ -59,7 +59,6 @@ function draftProjection(row,schoolId,id){
 }
 // First activation slice: explicitly enabled, read-only lobby information TV.
 // Disabled channels retain their stable identity and last generation.
-const lobbyTarget=row=>{const target=departmentalScope(row);return target?.channelType==="lobby"&&target.displayMode==="information_tv"?target:null;};
 const LIFECYCLE_FIELDS=new Set([...DRAFT_FIELDS,"pinEpoch","accessCodeKey","accessCodeCipher","accessCodeFormat"]);
 function lobbyProjection(row,schoolId,id){
  const target=lobbyTarget(row);
