@@ -1,4 +1,5 @@
 "use strict";
+const {lobbyTarget,sameLobbyScope}=require("./school-display-channel-types.js");
 
 // Canonical mode validates exact identifiers; the service must still verify
 // the school, year, section, active adviser and per-device or user authority.
@@ -38,6 +39,11 @@ const CLASSROOM_CHANNEL = Object.freeze({channelType:"classroom",displayMode:"op
 function isClassroomChannel(row) {
   return Boolean(row && ((!Object.hasOwn(row,"channelType") && !Object.hasOwn(row,"displayMode")) ||
     (row.channelType===CLASSROOM_CHANNEL.channelType && row.displayMode===CLASSROOM_CHANNEL.displayMode)));
+}
+
+function sameDisplayScope(record,scope){
+  if(lobbyTarget(scope))return sameLobbyScope(record,scope);
+  return isClassroomChannel(record)&&isClassroomChannel(scope)&&sameScope(record,scope);
 }
 
 function requestedTvScope(input, mode) {
@@ -80,4 +86,4 @@ function displayProjection({scope, pilot, section, schedule = [], publications =
   return {label, validUntil, schedule: slots, items};
 }
 
-module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel};
+module.exports = {pilotScope, pilotScopes, sameScope, displayProjection, CANONICAL_SCOPE_MODE, requestedTvScope, CLASSROOM_CHANNEL, isClassroomChannel, sameDisplayScope};
