@@ -80,7 +80,7 @@ try {
     if (failNextFeed) return json({},503);
     const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
-    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"unavailable",items:[]});
+    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"unavailable",items:[]});
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
@@ -207,6 +207,7 @@ try {
     await pressStart("r8t3-w6n5");
     await page.getByRole("heading",{name:"Fixture lobby"}).waitFor();
     await page.getByText("Fixture institution",{exact:true}).waitFor();
+    await page.locator("#lobby-school-short-name").getByText("FI",{exact:true}).waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal(await page.locator("#class-actions").isHidden(),true);
     assert.equal(await page.locator("#lobby-board").isVisible(),true);
@@ -217,6 +218,7 @@ try {
     await page.getByText("Offline. Display content is hidden.",{exact:true}).waitFor();
     assert.equal(await page.locator("#lobby-board").isHidden(),true);
     assert.equal(await page.locator("#lobby-school-name").textContent(),"");
+    assert.equal(await page.locator("#lobby-school-short-name").textContent(),"");
     await context.setOffline(false);
     await page.getByText("Fixture institution",{exact:true}).waitFor();
     await page.getByRole("button",{name:"Switch channel"}).click();
