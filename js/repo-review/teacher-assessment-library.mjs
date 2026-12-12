@@ -25,7 +25,7 @@ const picker=createTenantSchoolPicker({
     lifecycleTask=null;lifecycleAction=null;blueprintLifecycle=null;deploymentSettingsTask=null;personalizing=null;personalizationState=null;list.replaceChildren();workspace.hidden=true;
     shareDialog.close?.();previewDialog.close?.();personalizationDialog.close?.();legacyDialog?.close?.();editorDialog?.close?.();
     el("tl-deploy-dialog").close?.();el("tl-lifecycle-dialog").close?.();el("tl-deployment-settings-dialog").close?.();
-    form.reset();togglePersonalizationFields();
+    form.reset();loadChoiceQuestions();toggleStudioProjectProfile();togglePersonalizationFields();
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("teacher")){
@@ -91,7 +91,7 @@ async function write(action,details,success) {
   }
 }
 function sourceLabel(source){
-  return ({text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||source||"Assessment response";
+  return ({multiple_choice:"Multiple choice",text:"Written response",link:"Submission link",studio:"Adminerva Studio",github:"GitHub / repository evidence"})[source]||source||"Assessment response";
 }
 function studioProfileLabel(profile){
   return ({
@@ -112,11 +112,94 @@ function actionButton(text,handler,alternate=false) {
   return button;
 }
 const personalized=item=>item?.personalization?.enabled===true;
+function choiceId(){return crypto.randomUUID().replaceAll("-","");}
+function choiceControl(tag,attributes={}){
+ const control=document.createElement(tag);
+ for(const [key,value] of Object.entries(attributes))control[key]=value;
+ return control;
+}
+function updateChoiceTotal(){
+ const host=el("tl-choice-questions");
+ if(!host)return;
+ const rows=[...host.children];
+ const total=rows.reduce((sum,row)=>sum+Number(row.querySelector("[data-choice-points]").value||0),0);
+ el("tl-choice-total").textContent=rows.length+" question(s) · "+total+" points";
+ el("tl-choice-add").disabled=rows.length>=20;
+ rows.forEach((row,index)=>{row.querySelector("[data-choice-heading]").textContent="Question "+(index+1);});
+}
+function appendChoiceQuestion(question={}){
+ const host=el("tl-choice-questions");
+ if(host.children.length>=20)return;
+ const row=choiceControl("fieldset",{className:"rounded-lg border border-slate-300 p-3 space-y-2"});
+ row.dataset.questionId=question.id||choiceId();
+ const title=choiceControl("legend",{className:"font-bold text-sm"});
+ title.dataset.choiceHeading="";
+ const prompt=choiceControl("textarea",{className:"tl-input",rows:2,maxLength:2000,placeholder:"Question prompt",value:question.prompt||""});
+ prompt.dataset.choicePrompt="";prompt.setAttribute("aria-label","Question prompt");
+ const points=choiceControl("input",{className:"tl-input",type:"number",min:"1",max:"100",step:"1",value:String(question.points||1)});
+ points.dataset.choicePoints="";points.setAttribute("aria-label","Question points");
+ points.addEventListener("input",updateChoiceTotal);
+ const options=choiceControl("div",{className:"space-y-2"});
+ const add=actionButton("Add option",()=>appendOption({}),true);
+ const remove=actionButton("Remove question",()=>{row.remove();updateChoiceTotal();},true);
+ function appendOption(option={}){
+  if(options.children.length>=6)return;
+  const line=choiceControl("div",{className:"flex items-center gap-2 min-w-0"});
+  line.dataset.optionId=option.id||choiceId();
+  const correct=choiceControl("input",{type:"radio",name:"key_"+row.dataset.questionId,checked:question.correctOptionId===line.dataset.optionId});
+  correct.setAttribute("aria-label","Mark this option correct");
+  const text=choiceControl("input",{type:"text",className:"tl-input min-w-0 flex-1",maxLength:500,placeholder:"Answer option",value:option.text||""});
+  text.setAttribute("aria-label","Answer option text");
+  const del=actionButton("Remove",()=>{if(options.children.length>2){line.remove();refreshOptions();}},true);
+  line.append(correct,text,del);options.append(line);refreshOptions();
+ }
+ function refreshOptions(){
+  add.disabled=options.children.length>=6;
+  [...options.children].forEach(line=>{line.querySelector("button").disabled=options.children.length<=2;});
+ }
+ row.append(title,prompt,choiceControl("span",{textContent:"Points",className:"text-xs font-bold"}),points,options,add,remove);
+ host.append(row);
+ for(const option of (question.options?.length?question.options:[{},{},{},{}]))appendOption(option);
+ updateChoiceTotal();
+}
+function loadChoiceQuestions(questions=[]){
+ const host=el("tl-choice-questions");
+ if(!host)return;
+ host.replaceChildren();questions.forEach(appendChoiceQuestion);updateChoiceTotal();
+}
+function readChoiceQuestions(){
+ const rows=[...el("tl-choice-questions").children];
+ if(!rows.length)throw Error("Add at least one multiple-choice question.");
+ return rows.map((row,index)=>{
+  const options=[...row.querySelectorAll("[data-option-id]")].map(line=>({
+   id:line.dataset.optionId,text:line.querySelector('input[type="text"]').value.trim()
+  }));
+  const correct=row.querySelector('input[type="radio"]:checked');
+  const prompt=row.querySelector("[data-choice-prompt]").value.trim();
+  const points=Number(row.querySelector("[data-choice-points]").value);
+  if(!prompt||!correct||options.some(option=>!option.text)||!Number.isInteger(points)||points<1||points>100)
+   throw Error("Complete the prompt, options, correct answer and whole points for question "+(index+1)+".");
+  return {id:row.dataset.questionId,prompt,points,options,correctOptionId:correct.closest("[data-option-id]").dataset.optionId};
+ });
+}
+function toggleChoiceEditor(){
+ const choice=form.elements.defaultSubmissionSource.value==="multiple_choice";
+ const host=el("tl-choice-editor");if(!host)return;
+ host.hidden=!choice;el("tl-rubric-section").hidden=choice;el("tl-assessment-mode-section").hidden=choice;
+ // Hidden numeric controls must not block the ordinary form's validation.
+ host.querySelectorAll("input,textarea").forEach(control=>{control.disabled=!choice;});
+ if(choice){
+  form.elements.personalizationMode.value="standard";
+  togglePersonalizationFields();
+  if(!el("tl-choice-questions").children.length)appendChoiceQuestion();
+ }
+}
 function toggleStudioProjectProfile(){
   const active=form.elements.defaultSubmissionSource?.value==="studio";
   const wrap=el("tl-studio-project-profile-wrap");
   if(wrap)wrap.hidden=!active;
   if(form.elements.studioProjectProfile)form.elements.studioProjectProfile.disabled=!active;
+  toggleChoiceEditor();
 }
 function toggleManualOpening(){
   const deployForm=el("tl-deploy-form"),control=deployForm.elements.manualOpenRequired;
@@ -438,6 +521,13 @@ function showPreview(item){
   const rubric=el("tl-preview-rubric");rubric.replaceChildren();
   if(!item.rubric?.length){
     const li=document.createElement("li");li.textContent="No rubric criteria in this blueprint.";rubric.append(li);
+  }else if(item.defaultSubmissionSource==="multiple_choice"){
+    for(const question of item.multipleChoiceQuestions||[]){
+      const li=document.createElement("li");li.className="mb-3 break-words";
+      const prompt=document.createElement("p");prompt.className="font-bold";prompt.textContent=question.prompt+" · "+question.points+" pt(s)";li.append(prompt);
+      for(const option of question.options){const line=document.createElement("p");line.textContent=(option.id===question.correctOptionId?"Correct · ":"Option · ")+option.text;li.append(line);}
+      rubric.append(li);
+    }
   }else for(const criterion of item.rubric){
     const li=document.createElement("li");li.textContent=criterion.name+" · "+criterion.points+" points";
     rubric.append(li);
@@ -474,7 +564,7 @@ function deploymentClassRow(task){
   meta.textContent=(task.published?"Published":"Private")+" · "+
     (lifecycle==="active"?"Active":lifecycle)+" · Due "+dueLabel+
     (task.manualOpenRequired?" · "+manualState:"")+
-    (task.allowLateSubmissions?" · Late allowed":"");
+    (task.allowLateSubmissions?" · Late allowed":"")+(task.choiceResultsReleased?" · Results released; responses final":"");
   info.append(name,meta);
   const quick=document.createElement("div");quick.className="tl-deploy-quick";
   if(lifecycle!=="cancelled"){
@@ -507,7 +597,7 @@ function deploymentClassRow(task){
         "class-record.html?"+new URLSearchParams({
           offering:task.offeringId,assessment:task.taskId,source:"school"
         }).toString()));
-    extra.append(actionButton("Deployment settings",()=>openDeploymentSettings(task),true));
+    if(!task.choiceResultsReleased)extra.append(actionButton("Deployment settings",()=>openDeploymentSettings(task),true));
   }
   if(task.submissionSource==="studio"&&Number(task.manualSessionEpoch||0)>0)
     extra.append(actionButton("Class save history",()=>void showExamCloseReport(task),true));
@@ -516,7 +606,7 @@ function deploymentClassRow(task){
     extra.append(actionButton("Archive",()=>openLifecycle(task,"archive"),true));
     extra.append(actionButton("Cancel assessment",()=>openLifecycle(task,"cancel"),true));
   }else if(lifecycle==="closed"){
-    extra.append(actionButton("Reopen assessment",()=>openLifecycle(task,"reopen"),true));
+    if(!task.choiceResultsReleased)extra.append(actionButton("Reopen assessment",()=>openLifecycle(task,"reopen"),true));
     extra.append(actionButton("Archive",()=>openLifecycle(task,"archive"),true));
     extra.append(actionButton("Cancel assessment",()=>openLifecycle(task,"cancel"),true));
   }else if(lifecycle==="archived"){
@@ -812,6 +902,7 @@ function edit(item){
   form.elements.subject.value=item.subject||"General";
   form.elements.assessmentType.value=item.assessmentType||"Assessment";
   form.elements.defaultSubmissionSource.value=item.defaultSubmissionSource||"text";
+  loadChoiceQuestions(item.multipleChoiceQuestions||[]);
   form.elements.studioProjectProfile.value=item.studioProjectProfile||"auto";
   toggleStudioProjectProfile();
   form.elements.checkingInstructions.value=item.checkingInstructions||"";
@@ -825,7 +916,7 @@ function edit(item){
   form.elements.title.focus();
 }
 function resetEditor({close=true}={}){
-  editing=null;form.reset();
+  editing=null;form.reset();loadChoiceQuestions();
   if(form.elements.studioProjectProfile)form.elements.studioProjectProfile.value="auto";
   toggleStudioProjectProfile();togglePersonalizationFields();
   form.querySelector("h2").textContent="New private blueprint";
@@ -924,9 +1015,10 @@ el("tl-refresh").addEventListener("click",()=>void refresh().catch(error=>say(er
 form.addEventListener("submit",event=>{
   event.preventDefault();if(!form.reportValidity())return;
   const data=new FormData(form);
-  let criteria;
-  try{criteria=parseRubric(data.get("rubric"));}
-  catch(error){say(error.message);form.elements.rubric.focus();return;}
+  let criteria,choiceQuestions;
+  const isChoice=data.get("defaultSubmissionSource")==="multiple_choice";
+  try{choiceQuestions=isChoice?readChoiceQuestions():null;criteria=isChoice?[]:parseRubric(data.get("rubric"));}
+  catch(error){say(error.message);if(!isChoice)form.elements.rubric.focus();return;}
   const isPersonalized=String(data.get("personalizationMode")||"standard")==="personalized";
   const blueprint={
     title:String(data.get("title")||""),description:String(data.get("description")||""),
@@ -935,6 +1027,7 @@ form.addEventListener("submit",event=>{
     defaultSubmissionSource:String(data.get("defaultSubmissionSource")||"text"),
     studioProjectProfile:String(data.get("studioProjectProfile")||"auto"),
     checkingInstructions:String(data.get("checkingInstructions")||""),rubric:criteria,
+    ...(isChoice?{multipleChoiceQuestions:choiceQuestions}:{}),
     personalization:isPersonalized?{
       enabled:true,mode:"ai_blueprint_pool_v1",
       variantTarget:editing?.personalization?.variantTarget||10,
@@ -1475,7 +1568,8 @@ async function prepareDeployment(item){
   deployVariantReview=null;deployVariantLoading=false;
   el("tl-deploy-title").textContent=item.title;
   const form=el("tl-deploy-form");form.reset();
-  form.elements.submissionSource.disabled=personalized(item);
+  form.elements.submissionSource.disabled=personalized(item)||item.defaultSubmissionSource==="multiple_choice";
+  form.elements.submissionSource.querySelector('option[value="multiple_choice"]').disabled=item.defaultSubmissionSource!=="multiple_choice";
   form.elements.submissionSource.value=personalized(item)?"studio":(item.defaultSubmissionSource||"text");
   for(const name of ["manualOpenRequired","opensAt","dueAt","allowLateSubmissions"])
     form.elements[name].disabled=false;
@@ -1727,6 +1821,7 @@ el("tl-deploy-form").addEventListener("submit",event=>{
 });
 form.elements.personalizationMode.addEventListener("change",togglePersonalizationFields);
 form.elements.defaultSubmissionSource.addEventListener("change",toggleStudioProjectProfile);
+el("tl-choice-add").addEventListener("click",()=>appendChoiceQuestion());
 el("tl-personalization-close").addEventListener("click",()=>{if(!pendingWrite)personalizationDialog.close();});
 personalizationDialog.addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
 personalizationDialog.addEventListener("close",()=>{

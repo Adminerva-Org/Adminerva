@@ -13,6 +13,7 @@ const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-hi
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require("./teacher-blueprints.js");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
+const {SOURCE:CHOICE_SOURCE,freezeQuestions}=require("./multiple-choice-assessment.js");
 const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
@@ -75,7 +76,7 @@ function createSchoolAssessmentService({db}){
    const offeringId=checkId(input.offeringId,"Course offering ID",330);
    const key=checkId(input.requestKey,"Request key",100);
    const source=input.submissionSource;
-   if(!["studio","github","text","link"].includes(source))
+   if(!["studio","github","text","link",CHOICE_SOURCE].includes(source))
     deny("invalid-argument","Choose a supported assessment submission method.");
    const manualOpenRequired=input.manualOpenRequired===true;
    if(manualOpenRequired&&source!=="studio")
@@ -128,6 +129,9 @@ function createSchoolAssessmentService({db}){
     }
     // Only non-confidential blueprint fields; copy by value, never reference mutable
     // private answer keys or share grants in a student-visible deployment.
+    if((source===CHOICE_SOURCE)!==(original.defaultSubmissionSource===CHOICE_SOURCE))
+      deny("failed-precondition","Multiple-choice deployment requires a multiple-choice blueprint and response method.");
+    const choice=source===CHOICE_SOURCE?freezeQuestions(original.multipleChoiceQuestions):null;
     const personalization=personalizationContent(original.personalization);
     if(personalization.enabled&&source!=="studio")
       deny("failed-precondition","Personalized assessments currently require Adminerva Studio submission.");
@@ -165,9 +169,10 @@ function createSchoolAssessmentService({db}){
      assessmentType:original.assessmentType||"Assessment",
      defaultSubmissionSource:original.defaultSubmissionSource||source,
      studioProjectProfile:String(original.studioProjectProfile||"auto"),
-     rubric:Array.isArray(original.rubric)?original.rubric:[],
-     rubricMax:Array.isArray(original.rubric)?
-       original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0
+     rubric:choice?choice.rubric:Array.isArray(original.rubric)?original.rubric:[],
+     rubricMax:choice?choice.rubric.reduce((sum,row)=>sum+row.points,0):Array.isArray(original.rubric)?
+       original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0,
+     ...(choice?{multipleChoiceQuestions:choice.questions}:{})
     };
     if(!frozen.title||!frozen.rubric.length||frozen.rubricMax<=0||frozen.rubricMax>2000)
       deny("failed-precondition","The blueprint must have a valid title and rubric.");
@@ -185,6 +190,7 @@ function createSchoolAssessmentService({db}){
     tx.create(privateTaskRef,{
      schoolId:ctx.schoolId,taskId,blueprintId,ownerUid:ctx.uid,reviewerUid:ctx.uid,
      checkingInstructions:String(original.checkingInstructions||"").slice(0,8000),
+     ...(choice?{multipleChoiceKey:choice.key}:{}),
      blueprintRevision:original.contentRevision,createdAt:now,updatedAt:now
     });
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,actorUid:ctx.uid,
@@ -555,6 +561,9 @@ function createSchoolAssessmentService({db}){
       deny("failed-precondition","This assessment changed. Reload it before saving deployment settings.");
     if(["archived","cancelled"].includes(lifecycle))
       deny("failed-precondition","Restore this assessment before editing its deployment settings.");
+    if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt&&
+       (start.toMillis()!==data.opensAt.toMillis()||end.toMillis()!==data.dueAt.toMillis()||allowLateSubmissions!==(data.allowLateSubmissions===true)))
+      deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
     if(manualOpenRequired&&data.submissionSource!=="studio")
       deny("invalid-argument","Teacher-controlled opening requires an Adminerva Studio deployment.");
     if(data.manualOpenRequired===true&&!manualOpenRequired&&
@@ -623,6 +632,8 @@ function createSchoolAssessmentService({db}){
       if(lifecycle!=="active")deny("failed-precondition","Only an active assessment can be closed.");
       next="closed";
     }else if(input.action==="reopen"){
+      if(data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt)
+       deny("failed-precondition","Results have been released. Create a new assessment for another attempt window.");
       if(lifecycle!=="closed")deny("failed-precondition","Only a closed assessment can be reopened.");
       if(data.dueAt.toMillis()<=Date.now()&&!newDueAt)
        deny("failed-precondition","The original deadline passed. Set a new deadline before reopening.");
@@ -634,7 +645,8 @@ function createSchoolAssessmentService({db}){
     }else if(input.action==="restore_archive"){
       if(lifecycle!=="archived")
        deny("failed-precondition","Only an archived assessment can be restored.");
-      next=["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
+      next=data.submissionSource===CHOICE_SOURCE&&data.choiceResultsReleasedAt?"closed":
+       ["active","closed"].includes(data.preArchiveLifecycle)?data.preArchiveLifecycle:"closed";
       extra.preArchiveLifecycle=FieldValue.delete();
     }else if(input.action==="cancel"){
       if(!["active","closed"].includes(lifecycle))
@@ -792,6 +804,7 @@ function createSchoolAssessmentService({db}){
       instructions:doc.data().instructions||"",subject:doc.data().subject||doc.data().subjectId||"General",
       assessmentType:doc.data().assessmentType||"Assessment",
       rubric:doc.data().rubric||[],
+      ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
       subjectId:doc.data().subjectId,sectionId:doc.data().sectionId,
@@ -889,6 +902,7 @@ function createSchoolAssessmentService({db}){
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",rubric:waiting?[]:task.rubric||[],
       rubricMax:waiting?0:task.rubricMax,offeringId:task.offeringId,
+      ...(task.submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:lifecycle!=="closed"&&now>=open&&(now<=due||task.allowLateSubmissions===true)?(task.multipleChoiceQuestions||[]):[]}:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",
       personalizedTask:task.personalizedTask?.enabled===true?{

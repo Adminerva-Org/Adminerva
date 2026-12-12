@@ -4,6 +4,7 @@ const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message)};
+const {SOURCE:CHOICE_SOURCE,normalizeQuestions,questionRubric}=require("./multiple-choice-assessment.js");
 function documentId(value) {
   if(typeof value!=="string"||!/^[a-zA-Z0-9_-]{1,128}$/.test(value))deny("invalid-argument","Invalid assessment identifier.");
   return value;
@@ -44,8 +45,16 @@ function reusableContent(input) {
   const subject=cleanText(input.subject||"General",120,"Subject",{required:true});
   const assessmentType=cleanText(input.assessmentType||"Assessment",80,"Assessment type",{required:true});
   const defaultSubmissionSource=String(input.defaultSubmissionSource||"text");
-  if(!["text","link","studio","github"].includes(defaultSubmissionSource))
+  if(!["text","link","studio","github",CHOICE_SOURCE].includes(defaultSubmissionSource))
     deny("invalid-argument","Choose a supported default submission method.");
+  if(defaultSubmissionSource===CHOICE_SOURCE){
+    if(personalizationContent(input.personalization).enabled)
+      deny("invalid-argument","Multiple-choice assessments do not support personalized Studio variants.");
+    const multipleChoiceQuestions=normalizeQuestions(input.multipleChoiceQuestions);
+    return {title,description,instructions,subject,assessmentType,defaultSubmissionSource,
+      studioProjectProfile:"auto",rubric:questionRubric(multipleChoiceQuestions),
+      personalization:personalizationContent(),multipleChoiceQuestions};
+  }
   const rubric=Array.isArray(input.rubric)?input.rubric:[];
   if(rubric.length>20)deny("invalid-argument","Limit the assessment rubric to 20 criteria.");
   const criteria=rubric.map(item=>{
@@ -107,6 +116,7 @@ function serialize(doc,access) {
     title:data.title,description:data.description,instructions:data.instructions,
     subject:data.subject||"General",assessmentType:data.assessmentType||"Assessment",
     defaultSubmissionSource:data.defaultSubmissionSource||"text",
+    ...(data.defaultSubmissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:normalizeQuestions(data.multipleChoiceQuestions)}:{}),
     studioProjectProfile:studioProjectProfile(data.studioProjectProfile||"auto"),
     rubric:data.rubric,personalization:personalizationContent(data.personalization),
     checkingInstructions:(access.uid===data.ownerUid||access.platformOverride===true)?String(data.checkingInstructions||""):"",
@@ -324,6 +334,8 @@ function createTeacherBlueprintService({db}) {
           deny("failed-precondition","Only an undeployed draft blueprint may be changed.");
         if(original.data().contentRevision!==expectedRevision)
           deny("failed-precondition","This assessment has changed. Reload it before saving.");
+        if(fields&&((original.data().defaultSubmissionSource===CHOICE_SOURCE)!==(fields.defaultSubmissionSource===CHOICE_SOURCE)))
+          deny("failed-precondition","Create a separate blueprint to change between multiple-choice and other response formats.");
         const now=FieldValue.serverTimestamp();
         tx.update(ref,fields?{...fields,checkingInstructions,contentRevision:expectedRevision+1,updatedAt:now}
           :{status:"archived",contentRevision:expectedRevision+1,
