@@ -417,3 +417,41 @@ test("opt-in navigation preview reveals planned pages within the same verified r
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/const isReservedNavigationPage=currentPath\.endsWith\("\/future-workspace\.html"\)/);
 });
+
+
+test("shared command finder indexes only current role destinations and labels preview entries",async()=>{
+ const {commandCatalog,searchCommands,shortcutWorkspaces}=await import("../js/core/navigation-command.mjs");
+ const studentContext={...student,verifiedRole:"student"};
+ const ordinary=nav("student-home.html","","",studentContext);
+ const entries=commandCatalog(ordinary);
+ assert.ok(entries.length);
+ assert.ok(!entries.some(i=>i.preview||/finance|school-admin|owner-schools/.test(i.route)));
+ assert.equal(new Set(entries.map(i=>i.route)).size,entries.length);
+ assert.ok(searchCommands(entries,"assignments").some(i=>i.route.startsWith("student-assessments.html")));
+ const expanded=nav("student-home.html","","",{...studentContext,navigationPreview:true});
+ const preview=commandCatalog(expanded);
+ assert.ok(preview.some(i=>i.preview&&i.title==="My Fees & Balance"));
+ assert.ok(!preview.some(i=>i.route.includes("workspace=finance")));
+ assert.ok(searchCommands(preview,"fees balance").some(i=>i.preview&&i.title==="My Fees & Balance"));
+ const admin=nav("school-admin.html","","",{isSchoolAdmin:true,verifiedRole:"schooladmin",navigationPreview:true});
+ assert.ok(commandCatalog(admin).some(i=>i.preview&&i.title==="Payment Reconciliation"));
+ assert.ok(!shortcutWorkspaces(admin).some(w=>w.id==="finance"||w.route.startsWith("future-workspace.html")));
+ const shell=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(shell,/data-navigation-command/);assert.match(shell,/updateNavigationFinder\(root,ia\)/);
+ const home=readFileSync("js/core/home-experience.mjs","utf8");
+ assert.match(home,/protectedShell&&protectedShell\.dataset\.publicHomeShell/);
+});
+
+test("workspace shortcuts use account school role and platform context keys, never saved record routes",async()=>{
+ const {navigationPreferenceKey,normalizeShortcuts,recordWorkspace,shortcutWorkspaces}=await import("../js/core/navigation-command.mjs");
+ const identity={verifiedAccountUid:"account",verifiedSchoolId:"school-a",verifiedRole:"teacher"};
+ assert.ok(navigationPreferenceKey(identity));
+ for(const delta of [{verifiedAccountUid:"other"},{verifiedSchoolId:"school-b"},{verifiedRole:"student"},{platformTestMode:"true"},{platformAssistMode:"true"}])assert.notEqual(navigationPreferenceKey(identity),navigationPreferenceKey({...identity,...delta}));
+ assert.equal(navigationPreferenceKey({verifiedRole:"teacher"}),"");
+ const workspaces=shortcutWorkspaces(nav("teacher-home.html","","",{...teacher,verifiedRole:"teacher"}));
+ const first=normalizeShortcuts({favorites:["classroom","finance","classroom","teacher-classroom.html?personId=private"],recent:["preparation","advisory","home"]},workspaces);
+ assert.deepEqual(first,{favorites:["classroom"],recent:["preparation"]});
+ assert.deepEqual(recordWorkspace(first,workspaces,"classroom").recent,["classroom","preparation"]);
+ assert.deepEqual(recordWorkspace(first,workspaces,"finance"),first);
+ const result=recordWorkspace(first,workspaces,"preparation");assert.deepEqual(result.recent,["preparation"]);
+});
