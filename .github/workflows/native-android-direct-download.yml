@@ -1,0 +1,78 @@
+name: Publish signed Android direct-install asset
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/native-android-direct-download.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: android-direct-install-0.2.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: android-school-pilot
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: "49003933550"
+      ARTIFACT_ID: "16629218567"
+      SOURCE_SHA: e10f463ecb4c1e7de73e31b0d4c1363069eb5976
+      VERSION: "0.2.0"
+      TAG: android-install-v0.2.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Retrieve exact successful signed build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .workflow_id == 451260386 and .run_attempt == 1 and .conclusion == "success"' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" | jq -e --arg sha "$SOURCE_SHA" --argjson run "$RUN_ID" '.expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .name == "Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE" and .digest == "sha256:0e4fed863107420452b5944a28143e1326b8f0fe39cc64cc2daa1727c94c8be7"' >/dev/null
+          mkdir -p "$RUNNER_TEMP/android-download"
+          gh run download "$RUN_ID" --name Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE --dir "$RUNNER_TEMP/android-download"
+      - name: Verify exact APK, independently pinned publisher and package
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+          dir="$RUNNER_TEMP/android-download"
+          apk="$dir/Adminerva-School-Pilot-$VERSION-android.apk"
+          node scripts/create-native-candidate-receipt.mjs verify "$dir" android "$VERSION" "$expected" "$SOURCE_SHA" "$RUN_ID" 1 false >/dev/null
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          [[ -x "$signer" ]]
+          "$signer" verify "$apk"
+          [[ "$(java --class-path "$(dirname "$signer")/lib/apksigner.jar" scripts/VerifyAndroidApk.java "$apk" "$expected")" == "$expected" ]]
+          "$(dirname "$signer")/zipalign" -c -p 4 "$apk"
+          bash scripts/verify-android-pilot-apk.sh "$(dirname "$signer")/aapt" "$apk" "$VERSION" false
+          mkdir -p "$RUNNER_TEMP/android-public"
+          cp "$apk" "$RUNNER_TEMP/android-public/Adminerva-$VERSION-android-universal.apk"
+          (cd "$RUNNER_TEMP/android-public" && sha256sum ./*.apk > SHA256SUMS.txt)
+      - name: Publish immutable direct-install asset without changing school admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/android-public"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Never overwrite an existing version; verify it is the exact same binary.
+            existing="$(mktemp -d)"
+            gh release download "$TAG" --pattern "Adminerva-$VERSION-android-universal.apk" --dir "$existing"
+            cmp "$dir/Adminerva-$VERSION-android-universal.apk" "$existing/Adminerva-$VERSION-android-universal.apk"
+            gh release view "$TAG" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == true' >/dev/null
+          else
+            gh release create "$TAG" "$dir/Adminerva-$VERSION-android-universal.apk" "$dir/SHA256SUMS.txt" --target "$SOURCE_SHA" --title "Adminerva Android $VERSION — signed direct install" --prerelease --latest=false --notes "Production-mode APK signed with the existing Adminerva publisher. Owner installation and device acceptance; school sign-in and student rollout remain independently restricted. No automatic updater or exam monitoring enabled. Source $SOURCE_SHA; signed run $RUN_ID."
+          fi
+          gh release view "$TAG" --json url,assets
