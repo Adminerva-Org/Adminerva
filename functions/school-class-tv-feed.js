@@ -4,7 +4,7 @@ const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
 const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
-const {displayProjection, requestedTvScope, sameScope} = require("./school-class-tv-policy.js");
+const {displayProjection, requestedTvScope, sameScope, CLASSROOM_CHANNEL} = require("./school-class-tv-policy.js");
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -180,7 +180,7 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
+      return {...projected, ...CLASSROOM_CHANNEL, leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
         prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};
     });
