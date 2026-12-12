@@ -78,24 +78,12 @@ if(root&&homeResources.has(resourcePath)&&new URLSearchParams(location.search).g
           script.onload=resolve;script.onerror=reject;document.head.append(script);
         });
       }
-      await import("./adminerva-nav.js?v=20261212-home-continuity");
+      if(verifiedNav.dataset.verifiedRole)await import("./adminerva-nav.js?v=20261212-home-continuity");
     }catch{
       // Never hide the public header if shared navigation cannot load.
       mounting=false;
     }
   };
   document.addEventListener("adminerva:role-ready",mountVerifiedShell);
-  // Preserve Home context for links between the same four public resources,
-  // but never add school identifiers or forward it to external URLs.
-  document.addEventListener("click",event=>{
-    if(verifiedNav.hidden)return;
-    const link=event.target.closest?.("a[href]");if(!link)return;
-    try{
-      const target=new URL(link.href,location.href),base=new URL(".",location.href);
-      const page=target.pathname.slice(base.pathname.length);
-      if(target.origin!==base.origin||!target.pathname.startsWith(base.pathname)||!homeResources.has(page))return;
-      target.searchParams.set("workspace","home");link.href=target.href;
-    }catch{}
-  },true);
   import("./auth-guard-v4-pilot.js?v=20261212-home-continuity").catch(()=>{});
 }
