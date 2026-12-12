@@ -575,7 +575,7 @@ const initializeNavigation = () => {
     import("./notifications.mjs?v=20261212-action1").then(module => {homeNoticeInput=module.homeActionNoticeInput;module.mountNotificationCenter();document.dispatchEvent(new Event("adminerva:action-notices-changed"));})
       .catch(error => console.warn("Notification center unavailable:", error));
   }
-  import("./account-context-switcher.mjs?v=5e269280ddbf")
+  import("./account-context-switcher.mjs?v=f8de681b727a")
     .then(module=>module.mountAccountContextSwitcher(root))
     .catch(error=>console.warn("Account context switcher unavailable:",error));
   };
