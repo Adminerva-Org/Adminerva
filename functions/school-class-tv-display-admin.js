@@ -98,8 +98,8 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     if(existing.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Display settings require review.");
     const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret});
     if(!allocated)deny("unavailable","Could not allocate classroom access code.");
-    tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,pinEpoch:existing.pinEpoch});
-    tx.set(ref,{...existing,...CLASSROOM_CHANNEL,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
+    tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,channelId:scopeId,schemaVersion:2,codeFormat:allocated.fields.accessCodeFormat,pinEpoch:existing.pinEpoch,issuedAtMs:now});
+    tx.set(ref,{...existing,...CLASSROOM_CHANNEL,channelId:scopeId,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
     tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
       ...scope,action:"display_code_migrated",actorUid:uid,pinEpoch:existing.pinEpoch,createdAtMs:now
     });
@@ -117,7 +117,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     const prepared = preparePin({scope, secret, previousEpoch: existing?.pinEpoch ?? 0, now});
     if (!prepared) deny("failed-precondition", "Secure Class TV pairing is not configured.");
     pin = prepared.pin;
-    next = {...prepared.record, ...CLASSROOM_CHANNEL, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
+    next = {...prepared.record, ...CLASSROOM_CHANNEL, channelId:scopeId, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
       revision: revision + 1};
     if(codeAction){
       allocated=await allocateCode({db,tx,scope,epoch:next.pinEpoch,secret});
@@ -127,13 +127,13 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   } else {
     // Enabling again requires a new rotation. Do not retain a disabled PIN verifier.
     next = {
-      ...scope, ...CLASSROOM_CHANNEL, scopeId, enabled: false, pinEpoch: existing.pinEpoch,
+      ...scope, ...CLASSROOM_CHANNEL, channelId:scopeId, scopeId, enabled: false, pinEpoch: existing.pinEpoch,
       adviserUid: existing.adviserUid, adviserRevision: existing.adviserRevision,
       revision: revision + 1, updatedAtMs: now
     };
   }
   if(existing?.accessCodeKey && /^[A-Za-z0-9_-]{43}$/.test(existing.accessCodeKey)) tx.delete(codeRef(db,existing.accessCodeKey));
-  if(allocated)tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,pinEpoch:next.pinEpoch});
+  if(allocated)tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,channelId:scopeId,schemaVersion:2,codeFormat:allocated.fields.accessCodeFormat,pinEpoch:next.pinEpoch,issuedAtMs:now});
   tx.set(ref, next);
   tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
     ...scope, action: rotate ? "display_pin_rotated" : "display_disabled",
