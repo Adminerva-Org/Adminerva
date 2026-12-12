@@ -66,7 +66,7 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
   return {revoked: true};
 }
 
-async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, context, secret}) {
+async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, context, secret, codeFormat}) {
   const {adviser, schoolAdmin} = context.permissions;
   const codeAction = input.action === "display_access_code" || input.action === "display_rotate_code";
   const rotate = input.action === "display_rotate_pin" || input.action === "display_rotate_code";
@@ -96,7 +96,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     }
     // Migrate in place: retain the legacy verifier, epoch, devices and revision history.
     if(existing.revision===Number.MAX_SAFE_INTEGER)deny("failed-precondition","Display settings require review.");
-    const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret});
+    const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret,format:codeFormat});
     if(!allocated)deny("unavailable","Could not allocate classroom access code.");
     tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,channelId:scopeId,schemaVersion:2,codeFormat:allocated.fields.accessCodeFormat,pinEpoch:existing.pinEpoch,issuedAtMs:now});
     tx.set(ref,{...existing,...CLASSROOM_CHANNEL,channelId:scopeId,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
@@ -120,7 +120,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     next = {...prepared.record, ...CLASSROOM_CHANNEL, channelId:scopeId, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
       revision: revision + 1};
     if(codeAction){
-      allocated=await allocateCode({db,tx,scope,epoch:next.pinEpoch,secret});
+      allocated=await allocateCode({db,tx,scope,epoch:next.pinEpoch,secret,format:codeFormat});
       if(!allocated)deny("unavailable","Could not allocate classroom access code.");
       Object.assign(next,allocated.fields);
     }
