@@ -124,6 +124,8 @@ function clearBoard(preserveRotation = false) {
   byId("lobby-school-short-name").hidden=true;
   byId("lobby-items-state").textContent="";
   byId("lobby-items").replaceChildren();
+  byId("lobby-queue").hidden=true;
+  byId("lobby-queue-current").textContent="";byId("lobby-queue-waiting").textContent="";
   byId("lobby-service").hidden=true;
   for(const id of ["lobby-service-status","lobby-service-hours","lobby-service-instructions"])byId(id).textContent="";
   byId("class-actions").hidden=true;
@@ -196,6 +198,11 @@ function showLobby(feed){
   shortName.textContent=feed.schoolShortName;
   shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
   lobbySettings=feed.presentation;lobbyNotices=feed.items;
+  if(feed.queue){
+    byId("lobby-queue-current").textContent=feed.queue.current??"—";
+    byId("lobby-queue-waiting").textContent=feed.queue.waitingCount+" waiting";
+    byId("lobby-queue").hidden=false;
+  }
   if(feed.serviceInfo){
     const info=feed.serviceInfo,labels={information_only:"",open:"Reported open",limited:"Reported limited service",closed:"Reported closed"};
     byId("lobby-service-status").textContent=labels[info.status];
