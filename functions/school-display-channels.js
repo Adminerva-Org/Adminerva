@@ -60,9 +60,10 @@ function draftFields(input){
  if(!validMode(input.channelType,input.displayMode)||input.channelType==="classroom")deny("invalid-argument","Choose a planned departmental display type and mode.");
  return {channelType:input.channelType,displayMode:input.displayMode,name:clean(input.name,100,true),location:clean(input.location??"",120)};
 }
+const DRAFT_FIELDS=new Set(["schoolId","channelId","schemaVersion","revision","status","enabled","channelType","displayMode","name","location","createdAtMs","updatedAtMs"]);
 function draftProjection(row,schoolId,id){
- if(!row||row.schoolId!==schoolId||row.channelId!==id||typeof id!=="string"||! /^[a-f0-9]{32}$/.test(id)||
-    row.schemaVersion!==1||!positive(row.revision)||!["draft","archived"].includes(row.status)||row.enabled!==false||
+ if(!row||Object.keys(row).some(field=>!DRAFT_FIELDS.has(field))||row.schoolId!==schoolId||row.channelId!==id||typeof id!=="string"||! /^[a-f0-9]{32}$/.test(id)||
+    row.schemaVersion!==1||!positive(row.revision)||!Number.isSafeInteger(row.createdAtMs)||row.createdAtMs<0||!Number.isSafeInteger(row.updatedAtMs)||row.updatedAtMs<row.createdAtMs||!["draft","archived"].includes(row.status)||row.enabled!==false||
     row.channelType==="classroom"||!validMode(row.channelType,row.displayMode)||
     typeof row.name!=="string"||!row.name.trim()||row.name.length>100||typeof row.location!=="string"||row.location.length>120)return null;
  return {channelId:id,channelType:row.channelType,displayMode:row.displayMode,name:row.name,location:row.location,
@@ -81,7 +82,7 @@ async function manageDisplayChannels({db,request,now}){
   if(!["active","pilot"].includes(school?.state)||member?.schoolId!==schoolId||!activeRoles(member).includes("school_admin"))
     deny("permission-denied","School administrator access required.");
   if(input.action==="display_channel_catalog"){
-   const result=await tx.get(db.collection(collection).where("schoolId","==",schoolId).limit(201));
+   const result=await tx.get(db.collection(collection).where("status","==","draft").limit(201));
    if(result.size>200)deny("resource-exhausted","The display directory needs review.");
    const channels=result.docs.map(doc=>draftProjection(doc.data(),schoolId,doc.id));
    if(channels.some(row=>!row))deny("failed-precondition","A channel record needs review.");
@@ -100,6 +101,10 @@ async function manageDisplayChannels({db,request,now}){
   if(create?Boolean(prior):!draftProjection(prior,schoolId,id)||prior.status!=="draft"||
     prior.revision!==input.expectedRevision||prior.revision===Number.MAX_SAFE_INTEGER)
     deny("failed-precondition","Channel changed. Reload before saving.");
+  if(create){
+   const existing=await tx.get(db.collection(collection).where("status","==","draft").limit(200));
+   if(existing.size>=200)deny("resource-exhausted","Archive an unused draft before creating another.");
+  }
   const revision=create?1:prior.revision+1;
   const row={...(archive?prior:draftFields(input)),schoolId,channelId:id,schemaVersion:1,revision,
     enabled:false,status:archive?"archived":"draft",createdAtMs:prior?.createdAtMs??now,updatedAtMs:now};
