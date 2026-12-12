@@ -111,14 +111,17 @@ jobs:
           align="$(dirname "$signer")/zipalign"
           source="$RUNNER_TEMP/adminerva-school-android/android/app/build/outputs/apk/release/app-release-unsigned.apk"
           [[ -f "$source" ]]
+          bash tests/verify-android-signature-fixture.sh "$signer" "$source"
           "$align" -p -f 4 "$source" "$keydir/aligned.apk"
           out="$RUNNER_TEMP/adminerva-signed-pilot"
           mkdir -p "$out"
           version="$(node -p "require('$RUNNER_TEMP/adminerva-school-android/package.json').version")"
           apk="$out/Adminerva-School-Pilot-$version-android.apk"
           "$signer" sign --ks "$keydir/publisher.p12" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$keydir/aligned.apk"
-          "$signer" verify --verbose --print-certs "$apk" > "$keydir/signature-report.txt"
-          actual="$(bash scripts/verify-android-publisher.sh report "$keydir/signature-report.txt" "$expected")"
+          "$signer" verify "$apk"
+          jar="$(dirname "$signer")/lib/apksigner.jar"
+          [[ -f "$jar" ]] || { echo "Android SDK signature verifier library unavailable"; exit 1; }
+          actual="$(java --class-path "$jar" scripts/VerifyAndroidApk.java "$apk" "$expected")"
           "$align" -c -p 4 "$apk"
           aapt="$(dirname "$signer")/aapt"
           [[ -x "$aapt" ]] || { echo "Android package identity tools unavailable"; exit 1; }
