@@ -242,7 +242,7 @@ try {
   page.once("dialog",dialog=>dialog.accept());
   await page.getByRole("button",{name:"Activate lobby TV"}).click();
   await page.getByText("Active — access code assigned").waitFor();
-  await page.getByRole("button",{name:"Display appearance"}).click();
+  await page.getByRole("button",{name:"Display appearance",exact:true}).click();
   await page.getByLabel("Public welcome message").fill("Welcome visitors");
   await page.getByLabel("Color theme").selectOption("forest");
   await page.getByLabel("Announcement layout").selectOption("spotlight");
@@ -250,10 +250,10 @@ try {
   page.once("dialog",dialog=>dialog.accept());
   await page.getByRole("button",{name:"Save display appearance"}).click();
   await page.getByText("Display appearance saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
-  await page.getByRole("button",{name:"Display appearance"}).click();
+  await page.getByRole("button",{name:"Display appearance",exact:true}).click();
   assert.equal(await page.getByLabel("Public welcome message").inputValue(),"Welcome visitors");
   assert.equal(await page.getByLabel("Color theme").inputValue(),"forest");
-  await page.getByRole("button",{name:"Display appearance"}).click();
+  await page.getByRole("button",{name:"Display appearance",exact:true}).click();
   assert.equal(await page.getByText("K7M4-X9P2",{exact:true}).count(),0);
   await page.getByRole("button",{name:"Show / hide access code"}).click();
   await page.getByText("K7M4-X9P2",{exact:true}).waitFor();
@@ -283,7 +283,7 @@ try {
   await cashier.getByRole("button",{name:"Activate information TV"}).waitFor();
   page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Activate information TV"}).click();
   await cashier.getByText("Active — access code assigned").waitFor();
-  await cashier.getByRole("button",{name:"Display appearance"}).waitFor();
+  await cashier.getByRole("button",{name:"Display appearance",exact:true}).waitFor();
   console.log("Class TV and gated information channel management fixture passed");
 } finally {
   await browser?.close();
