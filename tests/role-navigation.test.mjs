@@ -371,7 +371,7 @@ test("workspace categories distinguish commerce, personnel and institutional ser
 });
 
 
-test("opt-in navigation preview reveals planned pages within the same verified role model",()=>{
+test("normal verified navigation includes planned destinations without a preview setting",()=>{
  const cases=[
   ["student",{...student},"student-home.html"],
   ["teacher",teacher,"teacher-home.html"],
@@ -382,38 +382,39 @@ test("opt-in navigation preview reveals planned pages within the same verified r
  ];
  let checked=0;
  for(const [role,context,path] of cases){
-  const ctx={...context,verifiedRole:role},mode={...ctx,navigationPreview:true};
-  const normal=nav(path,"","",ctx),preview=nav(path,"","",mode);
-  assert.deepEqual(preview.workspaces.map(w=>w.id),normal.workspaces.map(w=>w.id));
-  assert.equal(nav(path,"","",{...context,navigationPreview:true}).navigationPreview,false);
-  for(const workspace of normal.workspaces)for(const group of workspace.groups)for(const item of group.items)if(item[3].future)assert.equal(item[2],null);
-  for(const workspace of preview.workspaces){
+  const ctx={...context,verifiedRole:role};
+  const normal=nav(path,"","",ctx),unverified=nav(path,"","",context);
+  assert.deepEqual(normal.workspaces.map(w=>w.id),unverified.workspaces.map(w=>w.id));
+  assert.equal(normal.plannedCatalog,true);assert.equal(unverified.plannedCatalog,false);
+  for(const workspace of unverified.workspaces)for(const group of workspace.groups)for(const item of group.items)if(item[3].future)assert.equal(item[2],null);
+  for(const workspace of normal.workspaces){
    const ids=new Set();
    for(const group of workspace.groups)for(const item of group.items){
     assert.ok(!ids.has(item[0]),workspace.id+" duplicate feature "+item[0]);ids.add(item[0]);
     if(!item[3].future)continue;
-    assert.equal(item[3].preview,true);
+    assert.equal(item[3].plannedPage,true);
     assert.equal(item[2],"future-workspace.html?workspace="+encodeURIComponent(workspace.id)+"&feature="+encodeURIComponent(item[0]));
     const query=item[2].slice(item[2].indexOf("?"));
-    const detail=nav("future-workspace.html",query,"",mode);
-    assert.equal(detail.previewWorkspace.id,workspace.id);
-    assert.equal(detail.previewFeature[0],item[0]);assert.equal(detail.currentPage,item[1]);
-    assert.equal(nav("future-workspace.html",query,"",ctx).previewFeature,null);
+    const detail=nav("future-workspace.html",query,"",ctx);
+    assert.equal(detail.plannedWorkspace.id,workspace.id);
+    assert.equal(detail.plannedFeature[0],item[0]);assert.equal(detail.currentPage,item[1]);
+    assert.equal(nav("future-workspace.html",query,"",context).plannedFeature,null);
     checked++;
    }
   }
  }
  assert.ok(checked>=200);
- const studentPreview={...student,verifiedRole:"student",navigationPreview:true};
- assert.equal(nav("future-workspace.html","?workspace=finance&feature=cashier","",studentPreview).previewWorkspace,null);
- assert.equal(nav("future-workspace.html","?workspace=classroom&feature=unknown","",studentPreview).previewWorkspace,null);
- assert.equal(nav("future-workspace.html","?workspace=classroom&feature=assignments","",studentPreview).previewFeature,null);
+ const studentContext={...student,verifiedRole:"student"};
+ assert.equal(nav("future-workspace.html","?workspace=finance&feature=cashier","",studentContext).plannedWorkspace,null);
+ assert.equal(nav("future-workspace.html","?workspace=classroom&feature=unknown","",studentContext).plannedWorkspace,null);
+ assert.equal(nav("future-workspace.html","?workspace=classroom&feature=assignments","",studentContext).plannedFeature,null);
  const page=readFileSync("future-workspace.html","utf8");
  assert.match(page,/id="fw-content"/);
  assert.doesNotMatch(page,/<form\b|<input\b|httpsCallable|fetch\(/);
  const shell=readFileSync("js/core/adminerva-nav.js","utf8");
  assert.match(shell,/button\.disabled=true;button\.textContent=label/);
  assert.match(shell,/verifiedAccountUid/);
+ assert.doesNotMatch(shell,/Preview planned navigation|Exit navigation preview|Adminerva_navigation_preview/);
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/const isReservedNavigationPage=currentPath\.endsWith\("\/future-workspace\.html"\)/);
 });
