@@ -80,7 +80,7 @@ try {
     if (failNextFeed) return json({},503);
     const serverNow = Date.UTC(2026,11,10,0,30);
     const validUntil = serverNow + (shortFeed ? 1800 : 30000);
-    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil}]});
+    if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAIF/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AmICmcAAAAAA//9k="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil}]});
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
@@ -210,6 +210,7 @@ try {
     await page.getByText("Visitor notice",{exact:true}).waitFor();
     await page.getByText("Welcome to our school.",{exact:true}).waitFor();
     await page.locator("#lobby-school-short-name").waitFor({state:"visible"});
+    await page.waitForFunction(()=>document.querySelector("#lobby-school-logo").naturalWidth===32);
     assert.equal(await page.locator("#lobby-school-short-name").textContent(),"FI");
     assert.equal(await board.isHidden(),true);
     assert.equal(await page.locator("#class-actions").isHidden(),true);
@@ -223,6 +224,7 @@ try {
     assert.equal(await page.locator("#lobby-school-name").textContent(),"");
     assert.equal(await page.locator("#lobby-school-short-name").textContent(),"");
     assert.equal(await page.locator("#lobby-items").textContent(),"");
+    assert.equal(await page.locator("#lobby-school-logo").getAttribute("src"),null);
     await context.setOffline(false);
     await page.getByText("Fixture institution",{exact:true}).waitFor();
     await page.getByRole("button",{name:"Switch channel"}).click();
