@@ -14,7 +14,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
   dialog.setAttribute("aria-busy",String(value));
   reload.disabled=value;close.disabled=value;cancel.disabled=value;
   for(const control of form.elements)control.disabled=value||!ready;
-  for(const button of list.querySelectorAll("button"))button.disabled=value||!ready;
+  for(const control of list.querySelectorAll("button,input,select"))control.disabled=value||!ready;
  }
  function resetEditor(row=null){
   editing=row;name.value=row?.name||"";location.value=row?.location||"";
@@ -57,6 +57,23 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    if(row.status==="draft")actions.append(edit,archive);
    const data={channelId:row.channelId,expectedRevision:row.revision};
    const control=(text,handler)=>{const button=element("button",text,buttonClass);button.type="button";button.onclick=handler;actions.append(button);return button;};
+   if(eligible(row)){
+     const panel=element("form","","grid gap-2 border-t pt-3");panel.hidden=true;
+     const settings=row.presentation||{welcome:"Welcome",theme:"midnight",layout:"board",rotationSeconds:15};
+     const field=(label,input)=>{const wrap=element("label",label,"block text-sm font-semibold");input.className="block w-full min-w-0 rounded border px-2 min-h-[44px] text-base";wrap.append(input);panel.append(wrap);return input;};
+     const welcome=field("Public welcome message",document.createElement("input"));welcome.required=true;welcome.maxLength=100;welcome.value=settings.welcome;
+     const theme=field("Color theme",document.createElement("select"));
+     for(const [key,label] of [["midnight","Midnight"],["ocean","Ocean"],["forest","Forest"],["burgundy","Burgundy"],["light","Light"]])theme.append(new Option(label,key));
+     theme.value=settings.theme;
+     const layout=field("Announcement layout",document.createElement("select"));
+     layout.append(new Option("Board — three notices per page","board"),new Option("Spotlight — one large notice","spotlight"));layout.value=settings.layout;
+     const rotation=field("Seconds per notice page",document.createElement("input"));rotation.type="number";rotation.required=true;rotation.min="10";rotation.max="60";rotation.step="1";rotation.value=String(settings.rotationSeconds);
+     const submit=element("button","Save display appearance",buttonClass);submit.type="submit";
+     panel.append(element("p","Changes apply on the next feed refresh. The access code and paired devices stay the same. Use public-safe text only.","text-xs text-slate-600"),submit);
+     panel.onsubmit=event=>{event.preventDefault();if(busy||!ready||!panel.reportValidity())return;if(!window.confirm("Save this public-facing display appearance?"))return;void change("update_display_channel_presentation",{...data,presentation:{welcome:welcome.value.trim(),theme:theme.value,layout:layout.value,rotationSeconds:Number(rotation.value)}});};
+     control("Display appearance",()=>{if(busy||!ready)return;panel.hidden=!panel.hidden;if(!panel.hidden)welcome.focus();});
+     card.append(panel);
+   }
    if(eligible(row)&&activationAvailable&&["draft","disabled"].includes(row.status)){
      control("Activate lobby TV",()=>{if(!busy&&ready&&window.confirm("Activate this public information display and generate its access code?"))void change("activate_display_channel",data);});
    }
@@ -140,7 +157,7 @@ export function createDisplayChannelManager({host,launch,dialog,status,list,form
    if(!current(s,g))return;
    if(result?.schoolId!==s||typeof result.channel?.enabled!=="boolean")throw Error("Unexpected save response");
    state(false);await load();
-   if(current(s,g)&&ready)message(result.channel.enabled?"Channel saved. Use Show / hide access code when needed.":result.channel.status==="disabled"?"Channel disabled. Previous access code retired.":"Channel draft saved. No display access has been enabled.");
+   if(current(s,g)&&ready)message(action==="update_display_channel_presentation"?"Display appearance saved. Existing access code and devices are unchanged.":result.channel.enabled?"Channel saved. Use Show / hide access code when needed.":result.channel.status==="disabled"?"Channel disabled. Previous access code retired.":"Channel draft saved. No display access has been enabled.");
   }catch(error){
    if(current(s,g)){
     ready=false;
