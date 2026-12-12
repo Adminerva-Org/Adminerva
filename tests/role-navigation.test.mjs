@@ -455,3 +455,44 @@ test("workspace shortcuts use account school role and platform context keys, nev
  assert.deepEqual(recordWorkspace(first,workspaces,"finance"),first);
  const result=recordWorkspace(first,workspaces,"preparation");assert.deepEqual(result.recent,["preparation"]);
 });
+
+
+test("Registrar deep links select existing views, with the most specific request filter winning",()=>{
+ for(const ctx of [{isRegistrar:true},{isSchoolAdmin:true}]){
+  for(const [path,query,id] of [
+   ["school-enrollment.html","?view=applications","admissions"],
+   ["school-enrollment.html","?view=registrations","registrations"],
+   ["school-enrollment.html","?view=progression","promotion"],
+   ["school-enrollment.html","?view=reports","registrar-reports"],
+   ["school-student-records.html","?view=requests","registrar-requests"],
+   ["school-student-records.html","?view=requests&status=ready","records-release"],
+   ["school-student-records.html","?view=requests&status=released","registrar-requests"],
+   ["school-student-records.html","?personId=unverified-name&fileView=guardians","student-records"]
+  ]){
+   const model=nav(path,query,"",{...ctx,verifiedSchoolId:"school-a"});
+   assert.equal(model.currentItem[0],id);
+   assert.equal(model.activeWorkspaceId,ctx.isRegistrar?"registrar":"school-admin");
+   assert.ok(model.currentRoute.includes("schoolId=school-a"));
+   assert.ok(!JSON.stringify(model.breadcrumbs).includes("unverified-name"));
+   assert.ok(!model.currentRoute.includes("personId"));
+  }
+ }
+ for(const [view,id] of [["register","new-enrollment"],["activation","roster-activation"]]){
+  assert.equal(nav("school-enrollment.html","?view="+view,"",{isRegistrar:true}).currentItem[0],id);
+ }
+ assert.equal(nav("school-enrollment.html","?view=not-a-view","",{isRegistrar:true}).currentItem[0],"enrollment");
+ assert.equal(nav("school-student-records.html","?view=requests&status=ready","",student).activeWorkspaceId,null);
+ const enrollment=readFileSync("js/school-admin/enrollment.mjs","utf8");
+ assert.match(enrollment,/Object\.hasOwn\(enrollmentViews,view\)/);
+ assert.match(enrollment,/requestedSchoolId===current\.schoolId/);
+ assert.match(enrollment,/showEnrollmentView\(activeEnrollmentView\)/);
+ const records=readFileSync("js/school-admin/student-records.mjs","utf8");
+ assert.match(records,/queueStatuses\.includes\(value\)\?value:"open"/);
+ assert.match(records,/data\.person\?\.personId!==personId/);
+ assert.match(records,/openStudent\(personId,\{initialView\}\)/);
+ const shell=readFileSync("js/core/adminerva-nav.js","utf8");
+ assert.match(shell,/recordContext\.uid===root\.dataset\.verifiedAccountUid/);
+ assert.match(shell,/recordContext\.schoolId===root\.dataset\.verifiedSchoolId/);
+ assert.match(shell,/recordContext\.personId===recordQuery\.get\("personId"\)/);
+ assert.match(shell,/recordQuery\.get\("view"\)!=="requests"/);
+});
