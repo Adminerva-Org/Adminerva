@@ -14,6 +14,7 @@ test("platform guidance recognizes desktop, Android, iOS and iPadOS",()=>{
  assert.match(getInstallHint("windows",{installPrompt:true}),/Install web app/);
  assert.match(getInstallHint("windows",{standalone:true}),/already open/);
 });
+const signedAndroidUrl="https://github.com/Adminerva-Org/Adminerva/releases/download/android-install-v0.2.0/Adminerva-0.2.0-android-universal.apk";
 test("public downloads page is navigable and never fabricates native release links",()=>{
  const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
  const shell=readFileSync(new URL("../js/core/public-shell.mjs",import.meta.url),"utf8");
@@ -23,7 +24,7 @@ test("public downloads page is navigable and never fabricates native release lin
  assert.match(html,/id="web-install"/);
  for(const platform of ["windows","macos","android","ios"])assert.match(html,new RegExp('data-platform="'+platform+'"'));
  assert.match(html,/Not available yet/);
- assert.doesNotMatch(html,/href="[^"]+\.(exe|dmg|msi|apk|ipa)"/i);
+ assert.doesNotMatch(html.replace(`href="${signedAndroidUrl}"`,""),/href="[^"]+\.(exe|dmg|msi|apk|ipa)"/i);
  assert.doesNotMatch(html,/href="https:\/\/(apps\.apple\.com|play\.google\.com)/i);
  assert.match(shell,/\["downloads","Download","downloads\.html"\]/);
  assert.match(home,/href="downloads\.html"/);
@@ -41,7 +42,7 @@ test("public downloads visibly separates real unsigned QA artifacts from unavail
  assert.match(html,/Windows and macOS developer previews are public-only and unsigned/);
  assert.match(html,/iOS test installation requires Apple signing/);
  assert.match(css,/downloads-preview-link/);
- assert.doesNotMatch(html,/href="[^"]+\.(exe|dmg|apk|ipa)"/i);
+ assert.doesNotMatch(html.replace(`href="${signedAndroidUrl}"`,""),/href="[^"]+\.(exe|dmg|apk|ipa)"/i);
 });
 
 test("downloads explains unified native Companion without promising monitoring availability",()=>{
@@ -53,16 +54,13 @@ test("downloads explains unified native Companion without promising monitoring a
  assert.doesNotMatch(html,/href="[^"]*companion[^"]*\.(exe|dmg|msi|apk|ipa)"/i);
 });
 
-test("Android points to the verified signed release artifact rather than the unsigned preview",()=>{
+test("Android directly downloads the published signed APK without Actions or account requirements",()=>{
  const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
- const js=readFileSync(new URL("../js/core/downloads-page.mjs",import.meta.url),"utf8");
  const android=html.match(/<article[^>]+id="android"[\s\S]*?<\/article>/)?.[0];
  assert.ok(android);
- assert.match(android,/Download signed Android APK/);
- assert.match(android,/actions\/runs\/49003933550\/artifacts\/16629218567/);
- assert.match(android,/data-expires="2026-12-19T17:29:42Z"/);
+ assert.match(android,/Download Adminerva for Android/);
+ assert.ok(android.includes('href="'+signedAndroidUrl+'"'));
+ assert.match(android,/No GitHub account required/);
  assert.match(android,/School sign-in readiness is not yet verified/);
- assert.doesNotMatch(android,/Get Android test build|native-public-preview-builds/);
- assert.match(js,/Date\.now\(\)>=expires/);
- assert.match(js,/signedAndroidArtifact\.removeAttribute\("href"\)/);
+ assert.doesNotMatch(android,/Get Android test build|\/actions\/|target="_blank"|data-expires|Extract the ZIP/);
 });
