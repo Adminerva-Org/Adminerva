@@ -72,3 +72,10 @@
  .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog)>:first-child{max-height:100dvh}
  .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) :is(textarea,input){font-size:16px;min-width:0;max-width:100%}
 }
+
+/* Compact assignment views; grouping is presentation-only. */
+.av-student-assessments #v4AssignmentViews{order:-1;flex:1 0 100%;min-width:0}
+.av-student-assessments #v4AssignmentViews button{min-height:40px;padding:.4rem .7rem;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#334155;font-size:.8rem;font-weight:700;white-space:nowrap;cursor:pointer}
+.av-student-assessments #v4AssignmentViews button[aria-pressed=true]{background:#4338ca;color:#fff;border-color:#4338ca}
+.av-student-assessments #v4AssignmentViews button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+@media(pointer:coarse){.av-student-assessments #v4AssignmentViews button{min-height:44px}}
