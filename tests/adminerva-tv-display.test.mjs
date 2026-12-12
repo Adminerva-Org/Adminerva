@@ -511,3 +511,14 @@ test("department information sessions retain exact type and reject private opera
  const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[],balance:12345,studentName:"private"};
  const projected=receivedLobbyFeed(reply,0);assert.equal(projected.channelType,"finance");assert.equal(projected.balance,undefined);assert.equal(projected.studentName,undefined);
 });
+
+
+test("public event and service projection strips private fields and bounds status freshness",()=>{
+ const event={startsAt:start+10000,endsAt:start+40000};
+ const item={title:"Public event",body:"Visitors welcome",visibleUntil:start+30000,event:{...event,ownerUid:"private"}};
+ const serviceInfo={hours:"Weekdays",instructions:"Visit counter",status:"open",statusUntil:start+20000};
+ const reply={channelType:"finance",displayMode:"information_tv",label:"Cashier",schoolName:"Fixture school",date:"2026-12-10",timeZone:"Asia/Manila",serverNow:start,validUntil:start+20000,itemState:"ready",items:[item],serviceInfo:{...serviceInfo,accountId:"private"}};
+ const result=receivedFeed(reply,0);assert.deepEqual(result.items,[{...item,event}]);assert.deepEqual(result.serviceInfo,serviceInfo);
+ assert.equal(receivedFeed({...reply,serviceInfo:{...serviceInfo,statusUntil:start+1000}},0).serviceInfo,null);
+ assert.equal(receivedFeed({...reply,items:[{...item,event:{...event,endsAt:start+1000}}]},0),null);
+});
