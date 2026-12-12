@@ -158,6 +158,26 @@ function checkedChoiceScores(questions,key,answers,rubric){
  return {criteria,awarded:criteria.reduce((sum,item)=>sum+item.awardedPoints,0),
   pending:0,total:criteria.reduce((sum,item)=>sum+item.maximum,0)};
 }
+// Read-only analysis of latest verified responses, in original question order.
+function summarizeChoiceResponses(questions,key,rubric,responses){
+ const items=questions.map((q,i)=>({questionId:q.id,number:i+1,points:q.points,
+  options:q.options.map(o=>({optionId:o.id,count:0,correct:o.id===key[i]?.correctOptionId})),unanswered:0,correct:0}));
+ let total=0,min=null,max=null;const distribution=new Map();
+ for(const answers of responses){
+  const score=checkedChoiceScores(questions,key,answers,rubric).awarded;
+  total+=score;min=min===null?score:Math.min(min,score);max=max===null?score:Math.max(max,score);
+  distribution.set(score,(distribution.get(score)||0)+1);
+  const selected=new Map(answers.map(a=>[a.questionId,a.optionId]));
+  for(const item of items){
+   const option=item.options.find(o=>o.optionId===selected.get(item.questionId));
+   if(!option)item.unanswered++;
+   else{option.count++;if(option.correct)item.correct++;}
+  }
+ }
+ return {responses:responses.length,maximum:rubric.reduce((sum,r)=>sum+Number(r.points),0),
+  mean:responses.length?total/responses.length:null,min,max,
+  distribution:[...distribution].sort((a,b)=>a[0]-b[0]).map(([score,count])=>({score,count})),items};
+}
 // A teacher may check private drafts at any time, but releasing results must
 // not reveal item correctness to learners who can still submit in this class.
 function choiceReleaseAllowed(task,now=Date.now()){
@@ -171,4 +191,4 @@ function assertChoiceRelease(task,now=Date.now()){
  if(!choiceReleaseAllowed(task,now))
   throw new TenantAccessError("failed-precondition","Close the multiple-choice assessment or wait until its submission window ends before publishing grades.");
 }
-module.exports={SOURCE,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
+module.exports={SOURCE,hasChoiceContent,normalizeChoiceContent,normalizeChoiceSettings,choicePresentation,normalizeQuestions,questionRubric,freezeQuestions,normalizeAnswers,scoreAnswers,checkedChoiceScores,summarizeChoiceResponses,choiceReleaseAllowed,assertChoiceRelease,assertChoiceAuthoringCapacity,assertChoiceGradeCapacity,CHOICE_CONTENT_BUDGET_BYTES,MAX_DEPLOYMENT_POINTS};
