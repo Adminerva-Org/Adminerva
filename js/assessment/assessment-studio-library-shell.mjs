@@ -83,6 +83,16 @@ if(host){
     #schoolAssessmentStudioHost .tl-choice-row :is(button,input,textarea):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
     #schoolAssessmentStudioHost .tl-choice-option:focus-within{border-radius:8px;background:#eaf2ff}
     #schoolAssessmentStudioHost .tl-choice-row:focus-within{border-color:#93c5fd}
+    #schoolAssessmentStudioHost .tl-choice-row.tl-invalid{border-color:#dc2626;background:#fff7f7}
+    #schoolAssessmentStudioHost .tl-choice-row [aria-invalid=true]{outline:2px solid #dc2626;outline-offset:1px;border-radius:6px}
+    #schoolAssessmentStudioHost .tl-choice-error{color:#991b1b;font-size:.82rem;font-weight:700;margin-top:.5rem;overflow-wrap:anywhere}
+    #schoolAssessmentStudioHost .tl-content-tools{min-width:0;margin:.15rem 0 .5rem}
+    #schoolAssessmentStudioHost .tl-content-tools summary{cursor:pointer;color:#475569;font-size:.75rem;font-weight:700;padding:.3rem 0}
+    #schoolAssessmentStudioHost .tl-content-toolbar{display:flex;flex-wrap:wrap;gap:.25rem;margin:.35rem 0}
+    #schoolAssessmentStudioHost .tl-content-button{background:white;border:1px solid #cbd5e1;border-radius:6px;padding:.3rem .5rem;min-height:34px;color:#334155;font-weight:700;font-size:.72rem;cursor:pointer}
+    #schoolAssessmentStudioHost .tl-content-tools .tl-input{margin:.25rem 0;font-size:.82rem}
+    #schoolAssessmentStudioHost .tl-content-preview{padding:.6rem;border:1px solid #cbd5e1;border-radius:8px;background:white;font-size:.9rem}
+    #schoolAssessmentStudioHost .tl-content-message{font-size:.72rem;color:#475569;overflow-wrap:anywhere}
     #schoolAssessmentStudioHost .tl-deploy-class:focus{outline:2px solid #2563eb;outline-offset:-2px;background:#eff6ff}
     #schoolAssessmentStudioHost .tl-dialog-footer{z-index:5}
     @media(max-width:400px){#schoolAssessmentStudioHost .tl-choice-option{grid-template-columns:28px minmax(0,1fr) 36px;gap:.2rem}
@@ -438,5 +448,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-choice-layout-shuffle");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261212-question-content");
 }
