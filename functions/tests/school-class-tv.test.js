@@ -1004,3 +1004,43 @@ test("numeric issuance remains compatible during staged release",async()=>{
  assert.equal((await current.access("teacher",{action:"display_access_code"})).code,code);
  assert.equal((await current.pairCode(code)).paired,true);
 });
+
+
+test("departmental credential primitives share the code index and bind recovery to the exact school, channel, mode and generation",async()=>{
+ const {allocateCode,recoverCode,codeIndexRecord,codeKey,FORMATS}=require("../school-class-tv-access-code.js");
+ const {resolveAccessCodeTarget}=require("../school-display-channels.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"),now=Date.UTC(2026,11,12);
+ const lobby={schoolId:scope.schoolId,channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
+ const reads=[],db={doc:path=>path},tx={get:async path=>{reads.push(path);return {data:()=>undefined};}};
+ const allocated=await allocateCode({db,tx,scope:lobby,epoch:1,secret,format:FORMATS.alphanumeric});
+ assert.match(allocated.code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
+ assert.equal(allocated.ref,"system_private/class_tv_codes/entries/"+codeKey(secret,allocated.code));
+ const row=codeIndexRecord({scope:lobby,epoch:1,format:FORMATS.alphanumeric,now});
+ assert.deepEqual(resolveAccessCodeTarget(row,allocated.code),{...lobby,pinEpoch:1,codeFormat:FORMATS.alphanumeric});
+ const config={...allocated.fields,pinEpoch:1};
+ assert.equal(recoverCode({scope:lobby,config,secret}),allocated.code);
+ for(const changed of [{...lobby,schoolId:"other"},{...lobby,channelId:"b".repeat(32)},
+   {...lobby,channelType:"finance"},{...lobby,displayMode:"interactive_kiosk"},{...lobby,sectionId:"section-a"},scope]){
+   assert.equal(recoverCode({scope:changed,config,secret}),null);
+ }
+ assert.equal(recoverCode({scope:lobby,config:{...config,pinEpoch:2},secret}),null);
+ assert.equal(await allocateCode({db,tx,scope:lobby,epoch:1,secret,format:FORMATS.numeric}),null);
+ assert.equal(await allocateCode({db,tx,scope:{...lobby,displayMode:"invalid"},epoch:1,secret,format:FORMATS.alphanumeric}),null);
+ assert.ok(reads.every(path=>path.startsWith("system_private/class_tv_codes/entries/")));
+ // Allocating a future code does not publish the index or authorize a device.
+ const current=setup({pilot:"canonical-advisories"});
+ current.rows[allocated.ref]=row;
+ assert.deepEqual(await current.pairCode(allocated.code),{paired:false});
+ assert.ok(current.readPaths.every(path=>path.startsWith("system_private/")));
+});
+
+test("rotation and disabling refuse a code pointer that belongs to another channel",async()=>{
+ const current=setup({pilot:"canonical-advisories"});
+ await current.access("teacher",{action:"display_rotate_code",expectedRevision:0});
+ const path=Object.keys(current.rows).find(p=>p.startsWith("system_private/class_tv_codes/entries/"));
+ current.rows[path]={...current.rows[path],schoolId:"other"};
+ const before=current.writes.length;
+ await assert.rejects(current.access("teacher",{action:"display_rotate_code",expectedRevision:1}),{code:"failed-precondition"});
+ await assert.rejects(current.access("teacher",{action:"display_disable",expectedRevision:1}),{code:"failed-precondition"});
+ assert.equal(current.rows[path].schoolId,"other");assert.equal(current.writes.length,before);
+});
