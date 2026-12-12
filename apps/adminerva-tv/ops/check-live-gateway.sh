@@ -45,6 +45,35 @@ if len(versions) != 1 or not re.fullmatch("[0-9a-f]{64}", versions[0]):
 if ('name="adminerva-tv-release" content="' + versions[0] + '"') not in open(sys.argv[3], encoding="utf-8").read():
     raise SystemExit("FAIL: shell release fingerprint mismatch")
 print("PASS: dedicated origin and shell release identity")
+# A matching fingerprint alone can describe an older, internally consistent
+# gateway revision. Verify the current code-only setup contract as well.
+from html.parser import HTMLParser
+class PairForm(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.in_pair = False
+        self.forms = 0
+        self.inputs = []
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form" and attrs.get("id") == "pair":
+            self.in_pair = True
+            self.forms += 1
+        elif self.in_pair and tag == "input":
+            self.inputs.append(attrs)
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.in_pair = False
+form = PairForm()
+form.feed(open(sys.argv[3], encoding="utf-8").read())
+if form.forms != 1 or len(form.inputs) != 1 or any(
+    form.inputs[0].get(k) != v for k, v in {
+        "id": "pin", "type": "password", "inputmode": "numeric",
+        "maxlength": "14", "autocomplete": "off"
+    }.items()
+):
+    raise SystemExit("FAIL: gateway does not serve the single classroom access code form; verify the deployed image")
+print("PASS: single classroom access code setup")
 PY
 request 200 "Independent TV manifest" /tv.webmanifest
 python3 - "$tmp/body" <<'PY'
