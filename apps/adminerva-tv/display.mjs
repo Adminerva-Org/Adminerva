@@ -1,5 +1,5 @@
 import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
@@ -8,6 +8,7 @@ const start = form.querySelector("button"), disconnect = byId("disconnect"), ful
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
 let schoolTimeAnchor = null, scheduleRows = [];
+let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1;
 let ready = false;
 let verifiedSchedule = false, availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
 const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
@@ -114,6 +115,9 @@ function clearBoard(preserveRotation = false) {
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
+  lobbyNotices=[];lobbySettings=null;lobbyPageIndex=-1;
+  delete lobbyBoard.dataset.theme;delete lobbyBoard.dataset.layout;
+  byId("lobby-heading").textContent="Welcome";byId("lobby-page").textContent="";
   byId("lobby-school-name").textContent="";
   byId("lobby-school-short-name").textContent="";
   byId("lobby-school-short-name").hidden=true;
@@ -164,6 +168,15 @@ function listRow(list, label, title, body, marker = null) {
   list.append(row);
 }
 
+function renderLobbyPage(time){
+  if(lobbyBoard.hidden||!lobbySettings)return;
+  const page=lobbyPage(lobbyNotices,lobbySettings,time);
+  if(page.page===lobbyPageIndex)return;
+  lobbyPageIndex=page.page;
+  const list=byId("lobby-items");list.replaceChildren();
+  for(const item of page.items)listRow(list,item.title,"",item.body);
+  byId("lobby-page").textContent=page.pages>1?(page.page+1)+" / "+page.pages:"";
+}
 function showLobby(feed){
   clearBoard();
   byId("display-title").textContent=feed.label;
@@ -172,8 +185,9 @@ function showLobby(feed){
   const shortName=byId("lobby-school-short-name");
   shortName.textContent=feed.schoolShortName;
   shortName.hidden=!feed.schoolShortName||feed.schoolShortName===feed.schoolName;
-  const items=byId("lobby-items");
-  for(const item of feed.items)listRow(items,item.title,"",item.body);
+  lobbySettings=feed.presentation;lobbyNotices=feed.items;
+  lobbyBoard.dataset.theme=lobbySettings.theme;lobbyBoard.dataset.layout=lobbySettings.layout;
+  byId("lobby-heading").textContent=lobbySettings.welcome;
   byId("lobby-items-state").textContent=feed.itemState!=="ready"?"School announcements are temporarily unavailable.":feed.items.length?"":"No public announcements right now.";
   timeZone=feed.timeZone;
   schoolTimeAnchor={server:feed.displayTimeMs,monotonic:performance.now()};
@@ -484,6 +498,7 @@ function clock() {
   maybeApplyUpdate();
   const time = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
+  if(schoolTimeAnchor&&!lobbyBoard.hidden)renderLobbyPage(time);
   if (schoolTimeAnchor && !board.hidden) {
     const markers = scheduleMarkers(scheduleRows,time,timeZone);
     const active=scheduleRows.filter((_,i)=>markers[i]==="Now"), next=scheduleRows.filter((_,i)=>markers[i]==="Next");
