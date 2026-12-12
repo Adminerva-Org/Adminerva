@@ -4,7 +4,7 @@ import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {buildNavigationIA,contextualGroupLimit} from "../js/core/navigation-ia.mjs";
+import {buildNavigationIA,contextualGroupLimit,schoolScopedRoute} from "../js/core/navigation-ia.mjs";
 import {actualSchoolChoices,chooseSchool,schoolHome,scopeMultiSchoolAccess} from "../js/core/school-navigation-context.mjs";
 
 function nav(path,search="",hash="",ctx={hasSchoolTeacher:true}){
@@ -296,7 +296,7 @@ test("explicit Home public resources have the same contextual navigation for all
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/const publicHomeShell=.*downloads\|opportunities\|pulse\|patch-notes/);
  assert.match(guard,/if \(!isLoginPage&&!publicHomeShell\)/);
- assert.match(guard,/if\(!publicHomeShell\)rememberWorkspace/);
+ assert.match(guard,/if\(!publicHomeShell&&!platformSchoolView\)rememberWorkspace/);
  const navSource=readFileSync("js/core/adminerva-nav.js","utf8");
  assert.match(navSource,/root\.dataset\.publicHomeShell==="true"&&root\.dataset\.verifiedRole/);
  assert.match(navSource,/id="av-workspace-filter"/);
@@ -317,4 +317,37 @@ test("contextual overflow reserves More only when required",()=>{
  assert.equal(contextualGroupLimit([100,100,100],200,60,4),1);
  assert.equal(contextualGroupLimit([100,100],80,60,4),0);
  assert.equal(contextualGroupLimit([],0,60,4),0);
+});
+
+
+test("navigation preserves verified school on known private routes without forwarding private parameters",()=>{
+ assert.equal(schoolScopedRoute("school-gradebook.html?view=review#results","school-a"),"school-gradebook.html?view=review&schoolId=school-a#results");
+ assert.equal(schoolScopedRoute("school-gradebook.html?schoolId=other&view=review","school-a"),"school-gradebook.html?schoolId=school-a&view=review");
+ for(const route of ["downloads.html?workspace=home","pulse.html?workspace=home","https://external.test/school-admin.html","login.html","wiki.html#privacy"])assert.equal(schoolScopedRoute(route,"school-a"),route);
+ assert.equal(schoolScopedRoute("school-admin.html","../bad"),"school-admin.html");
+ const ia=nav("school-gradebook.html","?view=review&schoolId=unverified","",{...teacher,verifiedSchoolId:"school-a"});
+ assert.equal(ia.activeWorkspaceId,"classroom");
+ assert.equal(ia.currentRoute,"school-gradebook.html?view=review&schoolId=school-a");
+ assert.equal(ia.homeRoute,"teacher-home.html?schoolId=school-a");
+ assert.equal(ia.breadcrumbs[0].route,ia.workspaceRoute);
+ assert.equal(ia.breadcrumbs.at(-1).label,ia.currentPage);
+ const home=nav("downloads.html","?workspace=home","",{...student,verifiedSchoolId:"school-a"});
+ assert.equal(home.currentRoute,"downloads.html?workspace=home");
+ assert.equal(home.homeRoute,"student-home.html?schoolId=school-a");
+ const system=nav("owner-schools.html","","",{isPlatformOwner:true,verifiedSchoolId:"school-a"});
+ assert.equal(system.homeRoute,"owner-schools.html?workspace=home");
+});
+
+test("Home Resume does not read another school or an unscoped legacy key in multi-school context",async()=>{
+ const {homeResumeCandidate}=await import("../js/core/session-destination-v4-pilot.mjs");
+ const values=new Map([["Adminerva_last_workspace_u","teacher-classroom.html?schoolId=school-a"],["Adminerva_last_workspace_u_school-b","student-classroom.html?schoolId=school-b"]]);
+ globalThis.location={href:"https://example.test/student-home.html"};
+ globalThis.sessionStorage={getItem:key=>values.get(key)||null};
+ const scope={storageSchoolId:"school-b",verifiedSchoolId:"school-b"};
+ assert.equal(homeResumeCandidate("u",scope),"student-classroom.html?schoolId=school-b");
+ values.set("Adminerva_last_workspace_u_school-b","student-classroom.html?schoolId=school-a");
+ assert.equal(homeResumeCandidate("u",scope),"");
+ values.delete("Adminerva_last_workspace_u_school-b");
+ assert.equal(homeResumeCandidate("u",scope),"");
+ assert.equal(homeResumeCandidate("u",{verifiedSchoolId:"school-b"}),"");
 });
