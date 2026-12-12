@@ -43,6 +43,14 @@
   <header class="sa-head"><div><p class="sa-muted">Communications</p><h1>School Announcements</h1><p id="sa-school" class="sa-muted"></p></div><div id="sa-picker" hidden></div></header>
   <p id="sa-status" role="status" aria-live="polite" class="sa-muted">Verifying school access…</p>
   <div class="sa-actions"><button id="sa-refresh" type="button" class="sa-btn">Refresh</button></div>
+  <section id="sa-display-operations" class="sa-card" hidden>
+    <div class="sa-head"><div><h2>Department display operations</h2><p class="sa-muted">Manage public information and anonymous service queues for your assigned departments.</p></div><button id="sa-display-open" type="button" class="sa-btn">Manage assigned displays</button></div>
+    <dialog id="sa-display-dialog" aria-labelledby="sa-display-title" class="w-[min(94vw,760px)] max-h-[85vh] overflow-auto rounded-xl border p-4 space-y-4">
+      <header class="sa-head"><h2 id="sa-display-title">Assigned displays</h2><div class="sa-actions"><button id="sa-display-reload" type="button" class="sa-btn">Refresh</button><button id="sa-display-close" type="button" class="sa-btn">Close</button></div></header>
+      <p id="sa-display-status" role="status" class="sa-muted"></p>
+      <div id="sa-display-list" class="space-y-3"></div>
+    </dialog>
+  </section>
   <section id="sa-workspace" hidden>
     <div class="sa-actions" id="sa-management" hidden style="margin-bottom:.8rem">
       <button id="sa-read" class="sa-btn" type="button" aria-pressed="true">Received</button>
@@ -118,6 +126,6 @@
 <script src="js/core/adminerva-loader.js?v=7897006681cd"></script>
 <script defer src="js/core/adminerva-nav.js?v=7897006681cd"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=7897006681cd"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261212-public-targets1"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261213-delegated-displays1"></script>
 </body>
 </html>

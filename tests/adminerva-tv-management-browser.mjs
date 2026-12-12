@@ -97,7 +97,28 @@ const manager=createDisplayChannelManager({
  }});
 window.fixtureChannelSchool=school=>manager.setScope(school);manager.setScope("fixture-school");
 `;
+const schoolAnnouncementsHtml=await readFile(new URL("../school-announcements.html",import.meta.url),"utf8");
+const operatorMarkup=schoolAnnouncementsHtml.slice(schoolAnnouncementsHtml.indexOf('<section id="sa-display-operations"'),schoolAnnouncementsHtml.indexOf('<section id="sa-workspace"'));
+assert.ok(operatorMarkup.includes('id="sa-display-dialog"'));
+const operatorFixture='<!doctype html><html lang="en"><meta charset="utf-8"><title>Delegated display operations</title>'+operatorMarkup+'<script type="module" src="/operator-fixture.mjs"></script></html>';
+const operatorHarness=`
+import {createDisplayChannelManager} from "/display-channel-manager.mjs";
+const el=id=>document.getElementById("sa-display-"+id);
+let permitted=true;window.fixtureRevoke=()=>{permitted=false;};
+let row={channelId:"a".repeat(32),channelType:"finance",displayMode:"information_tv",revision:2,enabled:true,status:"active",name:"Finance counter",locator:"FINANCE-A",location:"Office"};
+window.fixtureOperatorCalls=[];
+const manager=createDisplayChannelManager({host:el("operations"),launch:el("open"),dialog:el("dialog"),status:el("status"),list:el("list"),reload:el("reload"),close:el("close"),operatorOnly:true,call:async(schoolId,action,data)=>{
+  window.fixtureOperatorCalls.push({schoolId,action,data});
+  if(!permitted)throw Object.assign(Error("Revoked"),{code:"functions/permission-denied"});
+  if(action==="display_channel_catalog")return {schoolId,access:"department_operator",types:[{channelType:"finance",label:"Finance",modes:["information_tv"]}],channels:[row],activationAvailable:false,departmentActivationAvailable:false,departmentOperationsAvailable:true,queueAvailable:true};
+  if(action==="update_display_channel_service_info"){row={...row,serviceInfo:data.serviceInfo,revision:row.revision+1};return {schoolId,channel:row};}
+  if(action==="display_queue_get")return {schoolId,channelId:row.channelId,queue:{revision:0,state:"not_started",current:null,waiting:[],lastTicket:0,expiresAtMs:null},serverNow:Date.now()};
+  throw Error("Unexpected delegated action");
+}});manager.setScope("fixture-school");window.fixtureOperatorSchool=school=>manager.setScope(school);
+`;
 const assets = new Map([
+  ["/operator",["text/html; charset=utf-8",operatorFixture]],
+  ["/operator-fixture.mjs",["text/javascript; charset=utf-8",operatorHarness]],
   ["/channels",["text/html; charset=utf-8",channelFixture]],
   ["/channel-fixture.mjs",["text/javascript; charset=utf-8",channelHarness]],
   ["/display-channel-manager.mjs",["text/javascript; charset=utf-8",channelSource]],
@@ -319,6 +340,23 @@ try {
   await cashier.getByText("Now serving: — · 0 waiting",{exact:true}).waitFor();
   page.once("dialog",dialog=>dialog.accept());await cashier.getByRole("button",{name:"Close queue",exact:true}).click();
   await cashier.getByText("Queue not open.",{exact:true}).waitFor();
+  await page.goto("http://127.0.0.1:"+server.address().port+"/operator");
+  await page.getByRole("button",{name:"Manage assigned displays"}).click();
+  await page.getByRole("heading",{name:"Finance counter"}).waitFor();
+  assert.equal(await page.getByRole("button",{name:/Create draft|Activate|Edit draft|Archive draft|Rotate access code|Show \/ hide access code|Authorized devices|Disable information TV/}).count(),0);
+  await page.getByRole("button",{name:"Service information",exact:true}).click();
+  await page.getByLabel("Published operating hours").fill("Weekdays");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Save service information"}).click();
+  await page.getByText("Service information saved. Existing access code and devices are unchanged.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Anonymous queue",exact:true}).click();
+  await page.getByRole("button",{name:"Open queue",exact:true}).waitFor();
+  await page.evaluate(()=>window.fixtureRevoke());
+  await page.getByRole("button",{name:"Refresh queue",exact:true}).click();
+  await page.getByText("Display access changed. Refresh to verify your assignment.").waitFor();
+  assert.equal(await page.getByRole("heading",{name:"Finance counter"}).count(),0);
+  await page.evaluate(()=>window.fixtureOperatorSchool("other-school"));
+  assert.equal(await page.locator("#sa-display-dialog").isVisible(),false);
   console.log("Class TV and gated information channel management fixture passed");
 } finally {
   await browser?.close();
