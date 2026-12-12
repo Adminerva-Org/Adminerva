@@ -1,5 +1,19 @@
 {
   "schemaVersion": 1,
   "channel": "weekly-pulse",
-  "items": []
+  "items": [
+    {
+      "id": "weekend-xml-layout-lab-2026-12-13",
+      "status": "published",
+      "publishedAt": "2026-12-13T01:00:00+08:00",
+      "expiresAt": "2026-12-27T23:59:59+08:00",
+      "title": "Try it this week: build a two-element Android screen",
+      "summary": "Open the public XML Layout Lab and try a screen with a heading and a button. Select a component to inspect it, adjust its padding, then update the device preview. Export the XML if you want to continue in Android Studio. The browser preview is a learning aid, not a full Android emulator.",
+      "audience": [
+        "all"
+      ],
+      "url": "guest-xml-lab.html",
+      "sourceUrl": "https://adminerva-org.github.io/Adminerva/guest-xml-lab.html"
+    }
+  ]
 }
