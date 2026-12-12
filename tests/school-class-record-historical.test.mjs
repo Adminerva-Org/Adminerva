@@ -687,3 +687,30 @@ test("grade submission requires complete matching immutable grade evidence",()=>
  assert.equal(gradeSubmissionEvidenceMatches(args),true);
  for(const change of [{grades:grades.slice(0,1)},{grades:[grades[1],grades[0]]},{head:{...header,revision:3}},{header:{...header,personIds:["a","a"]}},{grades:[{...grades[0],finalGrade:null},grades[1]]},{grades:[{...grades[0],schoolId:"other"},grades[1]]},{grades:[{...grades[0],sourceDigest:"wrong"},grades[1]]}])assert.equal(gradeSubmissionEvidenceMatches({...args,...change}),false);
 });
+
+const {gradeApprovalStages,nextGradeApproval,validApprovalPolicy}=require("../functions/school-class-record.js");
+test("configured approval stages are explicit and preserve independent reviewers",()=>{
+  assert.deepEqual(gradeApprovalStages(false),["sac","principal","registrar"]);
+  assert.deepEqual(gradeApprovalStages(true),["sac","shs_coordinator","principal","registrar"]);
+  assert.throws(()=>gradeApprovalStages("true"));
+  const base={teacherPersonId:"teacher",state:"submitted_for_review",revision:1,approval:{requiresShsCoordinator:true,stageIndex:0,reviewers:[]}};
+  assert.throws(()=>nextGradeApproval(base,"teacher","approve",""));
+  let row={...base,...nextGradeApproval(base,"sac","approve","")};
+  assert.equal(row.approval.stageIndex,1);
+  assert.throws(()=>nextGradeApproval(row,"sac","approve",""));
+  assert.throws(()=>nextGradeApproval(row,"coordinator","return","short"));
+  const returned=nextGradeApproval(row,"coordinator","return","Correct the evidence.");
+  assert.equal(returned.state,"returned_for_correction");
+  assert.throws(()=>nextGradeApproval({...row,...returned},"principal","approve",""));
+  for(const actor of ["coordinator","principal","registrar"])row={...row,...nextGradeApproval(row,actor,"approve","")};
+  assert.equal(row.state,"approval_chain_complete");
+  assert.equal(row.revision,5);
+  assert.throws(()=>nextGradeApproval(row,"other","approve",""));
+});
+test("approval policies cannot cross school, program or academic period",()=>{
+  const policy={schoolId:"a",programId:"p",termId:"t",revision:1,requiresShsCoordinator:false,opensAt:1,dueAt:2};
+  assert.equal(validApprovalPolicy(policy,"a","p","t"),true);
+  for(const scope of [["b","p","t"],["a","q","t"],["a","p","u"]])assert.equal(validApprovalPolicy(policy,...scope),false);
+  assert.equal(validApprovalPolicy({...policy,requiresShsCoordinator:"false"},"a","p","t"),false);
+  assert.equal(validApprovalPolicy({...policy,dueAt:1},"a","p","t"),false);
+});
