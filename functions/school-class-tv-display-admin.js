@@ -1,7 +1,7 @@
 "use strict";
 
 const {TenantAccessError} = require("./tenant-access.js");
-const {sameScope, CLASSROOM_CHANNEL} = require("./school-class-tv-policy.js");
+const {sameScope, CLASSROOM_CHANNEL, isClassroomChannel} = require("./school-class-tv-policy.js");
 const {activeLeases, devicePoolRef, deviceRef, validDeviceId} = require("./school-class-tv-device-store.js");
 const {preparePin} = require("./school-class-tv-pairing.js");
 const {allocateCode,recoverCode,codeRef}=require("./school-class-tv-access-code.js");
@@ -76,7 +76,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   }
   const ref = displayConfigRef(db, scope, scopeId);
   const existing = (await tx.get(ref)).data();
-  if (existing && (!sameScope(existing, scope) || existing.scopeId !== scopeId ||
+  if (existing && (!isClassroomChannel(existing) || !sameScope(existing, scope) || existing.scopeId !== scopeId ||
       !Number.isSafeInteger(existing.revision) || existing.revision < 1 ||
       !Number.isSafeInteger(existing.pinEpoch) || existing.pinEpoch < 1 ||
       typeof existing.enabled !== "boolean" || typeof existing.adviserUid !== "string" ||
@@ -99,7 +99,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     const allocated=await allocateCode({db,tx,scope,epoch:existing.pinEpoch,secret});
     if(!allocated)deny("unavailable","Could not allocate classroom access code.");
     tx.create(allocated.ref,{...scope,...CLASSROOM_CHANNEL,pinEpoch:existing.pinEpoch});
-    tx.set(ref,{...existing,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
+    tx.set(ref,{...existing,...CLASSROOM_CHANNEL,...allocated.fields,revision:existing.revision+1,updatedAtMs:now});
     tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
       ...scope,action:"display_code_migrated",actorUid:uid,pinEpoch:existing.pinEpoch,createdAtMs:now
     });
@@ -117,7 +117,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     const prepared = preparePin({scope, secret, previousEpoch: existing?.pinEpoch ?? 0, now});
     if (!prepared) deny("failed-precondition", "Secure Class TV pairing is not configured.");
     pin = prepared.pin;
-    next = {...prepared.record, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
+    next = {...prepared.record, ...CLASSROOM_CHANNEL, scopeId, adviserUid: uid, adviserRevision: context.adviserRevision,
       revision: revision + 1};
     if(codeAction){
       allocated=await allocateCode({db,tx,scope,epoch:next.pinEpoch,secret});
@@ -127,7 +127,7 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   } else {
     // Enabling again requires a new rotation. Do not retain a disabled PIN verifier.
     next = {
-      ...scope, scopeId, enabled: false, pinEpoch: existing.pinEpoch,
+      ...scope, ...CLASSROOM_CHANNEL, scopeId, enabled: false, pinEpoch: existing.pinEpoch,
       adviserUid: existing.adviserUid, adviserRevision: existing.adviserRevision,
       revision: revision + 1, updatedAtMs: now
     };
