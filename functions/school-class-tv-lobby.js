@@ -66,6 +66,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
  if(!lease)return null;
  const {scope,config,school,ref,record,poolRef,leases}=lease;
  const profile=(await tx.get(db.doc(prefix(scope)+"configuration/profile"))).data();
+ if(profile&&profile.schoolId!==scope.schoolId)return null;
  // Only established institution display identity, channel label and time.
  // Announcements are intentionally unavailable until the canonical public
  // audience contract is integrated; never infer public visibility.
@@ -84,7 +85,7 @@ async function lobbyFeed({db,tx,input,secret,now}){
    tx.set(poolRef,poolRecord(scope,config,leases.map(row=>row.deviceId===input.deviceId?{...row,expiresAtMs}:row)));
    audit(db,tx,scope,"display_device_renewed",input.deviceId,config.pinEpoch,now);
  }
- return {channelType:scope.channelType,displayMode:scope.displayMode,label:config.name,schoolName,timeZone,date,
+ return {channelType:scope.channelType,displayMode:scope.displayMode,label:safeText(config.name,100),schoolName,timeZone,date,
    serverNow:now,validUntil:Math.min(now+30000,expiresAtMs),leaseExpiresAtMs:expiresAtMs,itemState:"unavailable",items:[]};
 }
 async function releaseLobby({db,tx,input,secret,now}){
