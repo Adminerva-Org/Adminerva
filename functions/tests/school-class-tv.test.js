@@ -15,7 +15,7 @@ const adviserPath = prefix + "section_advisers/" + key("teacher");
 const officerPath = prefix + "class_tv_officers/" + key("officer");
 const grant = {...scope, status: "active", studentUid: "officer", personId: "person-a",
   adviserUid: "teacher", adviserRevision: 2, revision: 1, permission: "class_tv_content"};
-function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2"} = {}) {
+function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture Student", accountLinked: true}], pilot = "fixture/section-a/year-a", secret = Buffer.alloc(32, 41).toString("base64url"), issuanceFormat="base32_8_v2", lobbyEnabled=false} = {}) {
   const membership = (...roles) => ({schoolId: "fixture", status: "active", roles});
   const rows = {
     "platform_schools/fixture": {state: "active"},
@@ -63,7 +63,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     assert.equal(input.tx, tx);
     assert.equal(input.sectionId, scope.sectionId);
     return roster;
-  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, now: () => time});
+  }, configuredPilot: () => pilot, pairingSecret: () => secret, issuanceFormat:()=>issuanceFormat, lobbyEnabled:()=>lobbyEnabled, now: () => time});
   const pair = createClassTvPairingService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time});
   return {
     channel: (uid,data={},auth={})=>service({data:{schoolId:scope.schoolId,...data},auth:{uid,token:{email_verified:true,...auth}}}),
@@ -1085,4 +1085,55 @@ test("rotation reserves a missing legacy registry pointer rather than allowing f
  assert.equal(current.rows[path].state,"retired");
  assert.equal(current.rows[path].codeFormat,"numeric12_v1");
  assert.deepEqual(await current.pairCode(code),{paired:false});
+});
+
+
+test("lobby activation is disabled by default and requires compatible alphanumeric rollout",async()=>{
+ for(const options of [{},{lobbyEnabled:true,issuanceFormat:"numeric12_v1"}]){
+   const current=setup({pilot:"canonical-advisories",...options});
+   const {channel}=await current.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Entrance"});
+   await assert.rejects(current.channel("admin",{action:"activate_display_channel",channelId:channel.channelId,expectedRevision:1}),{code:"failed-precondition"});
+   assert.equal((await current.channel("admin",{action:"display_channel_catalog"})).activationAvailable,false);
+   assert.ok(!Object.keys(current.rows).some(path=>path.startsWith("system_private/class_tv_codes/entries/")));
+ }
+});
+
+test("lobby lifecycle issues and retires globally reserved codes without authorizing classroom or kiosk access",async()=>{
+ const current=setup({pilot:"canonical-advisories",lobbyEnabled:true});
+ const create={action:"create_display_channel_draft",expectedRevision:0,channelType:"lobby",displayMode:"information_tv",name:"Entrance",location:"Main entrance"};
+ const {channel}=await current.channel("admin",create),id=channel.channelId;
+ const action=(action,expectedRevision)=>({action,channelId:id,expectedRevision});
+ for(const uid of ["student","teacher","officer","registrar","platform-only"])await assert.rejects(current.channel(uid,action("activate_display_channel",1)),denied);
+ await assert.rejects(current.channel("admin",{...action("activate_display_channel",1),schoolId:"other-school"}),denied);
+ const finance=await current.channel("admin",{...create,channelType:"finance",displayMode:"interactive_kiosk"});
+ await assert.rejects(current.channel("admin",{...action("activate_display_channel",1),channelId:finance.channel.channelId}),{code:"failed-precondition"});
+ const enabled=await current.channel("admin",action("activate_display_channel",1));
+ assert.match(enabled.code,/^[0-9A-HJKMNP-TV-Z]{8}$/);
+ assert.equal(enabled.channel.status,"active");assert.equal(enabled.channel.revision,2);assert.equal(enabled.channel.channelId,id);
+ const catalog=await current.channel("admin",{action:"display_channel_catalog"});
+ assert.equal(catalog.activationAvailable,true);assert.ok(catalog.channels.some(row=>row.channelId===id&&row.enabled));
+ assert.ok(!JSON.stringify(catalog).includes(enabled.code));assert.ok(!JSON.stringify(catalog).includes("accessCodeCipher"));
+ const {codeKey}=require("../school-class-tv-access-code.js");
+ const secret=Buffer.alloc(32,41).toString("base64url"),path="system_private/class_tv_codes/entries/"+codeKey(secret,enabled.code);
+ const original={...current.rows[path]};
+ assert.equal(original.schoolId,scope.schoolId);assert.equal(original.channelId,id);assert.equal(original.channelType,"lobby");
+ assert.equal((await current.channel("admin",action("reveal_display_channel_code",2))).code,enabled.code);
+ await assert.rejects(current.channel("admin",action("rotate_display_channel_code",1)),{code:"failed-precondition"});
+ assert.deepEqual(await current.pairCode(enabled.code),{paired:false});
+ current.rows[path]={...original,schoolId:"foreign"};
+ await assert.rejects(current.channel("admin",action("disable_display_channel",2)),{code:"failed-precondition"});
+ current.rows[path]=original;
+ const rotated=await current.channel("admin",action("rotate_display_channel_code",2));
+ assert.notEqual(rotated.code,enabled.code);assert.equal(current.rows[path].state,"retired");
+ assert.equal(rotated.channel.revision,3);
+ const disabled=await current.channel("admin",action("disable_display_channel",3));
+ assert.equal(disabled.channel.status,"disabled");assert.equal(disabled.channel.hasAccessCode,false);
+ assert.equal(disabled.channel.channelId,id);
+ await assert.rejects(current.channel("admin",action("reveal_display_channel_code",4)),{code:"failed-precondition"});
+ const restarted=await current.channel("admin",action("activate_display_channel",4));
+ assert.equal(restarted.channel.channelId,id);assert.equal(restarted.channel.revision,5);
+ assert.notEqual(restarted.code,enabled.code);assert.notEqual(restarted.code,rotated.code);
+ assert.equal(current.rows[prefix+"display_channels/"+id].pinEpoch,3);
+ assert.ok(!current.writes.some(w=>w.path.startsWith(prefix+"class_tv_devices/")));
+ assert.equal(current.reads().rosterReads,0);
 });
