@@ -80,6 +80,7 @@ The long-term product should support:
 - Student records / 201 files
 - Credentials, report cards, transcripts and certificates
 - Registrar requests, verification and records release
+- Student institutional clearance (optional; separate from personnel and admissions clearance)
 
 ### Academics / LMS
 
@@ -108,6 +109,7 @@ The long-term product should support:
 - Payroll and benefits
 - Performance and professional development
 - Recruitment, onboarding and offboarding
+- Personnel institutional clearance (all teaching and non-teaching staff; especially year-end and offboarding; distinct from student clearance)
 
 ### Finance and Commerce
 
@@ -332,6 +334,7 @@ Required additions:
 - Student records and credentials — the Student Records / 201-file aggregation and document-request lifecycle are implemented on PR #215; actual report-card/transcript/certificate generation, templates, verification and controlled file release remain.
 - Document/certificate requests — request/in-review/ready/released/cancelled workflow with audited release reference is implemented on PR #215; self-service requester intake, fee integration where applicable and generated document delivery remain.
 - Registrar reporting
+- Student institutional clearance — documentary evidence, revisioned school requirements, student self-service and Registrar requests are implemented on PR #509, not released. Preserve the foundation; defer additional clearance engineering and rollout until office services and delegated authority are ready. Prioritize official registration, placement/progression, historical records, credentials and Registrar reporting first. See the common clearance workflow under Priority 8.
 
 #### Enrollment-to-account activation and email/password sign-in (Planned)
 
@@ -467,6 +470,17 @@ Build a shared catalog/inventory/POS foundation, then support:
 - Security/visitor workflows
 - Institutional reports/accreditation
 - Document approvals and retention
+- Personnel clearance (separate from SIS; shared office approval principles, distinct HR-owned cases, employee self-service and reporting).
+
+#### Institutional clearance — student and personnel (planned; departmental integration deferred)
+
+**Product direction (2026-12-12):** Schools may configure institutional clearances, particularly year-end, without making every student or staff member perform unnecessary signature collection. Keep Student Clearance in SIS and Personnel Clearance in HR as distinct workflows, audiences, case types, permissions, records and reports; reuse common clearance primitives where suitable rather than duplicate office services. This is separate from enrollment/application clearance and medical clearance.
+
+- **School policy and cycles:** School Admin configures opt-in clearance periods, purpose, dates, applicable populations, participating offices and approved requirement rules. Support student year-end, completion/graduation, transfer-out and withdrawal; personnel year-end, separation/retirement, transfer/reassignment or end-of-appointment when applicable. The default is not a mandatory clearance or a blanket hold. Student cases reference the exact official registration or reviewed lifecycle event; personnel cases reference the canonical school person and applicable staff appointment(s)/clearance period. Include all teaching and non-teaching personnel, including administrators and departmental staff, without conflating their employment with student registrations. For multiple appointments, avoid duplicate institutional cases for the same person and cycle; retain appointment-specific obligations where necessary.
+- **Office-owned status and search:** Within its authorized workspace, each participating office can search/filter eligible students or personnel by minimum necessary school identity, period, cohort/department and current clearance status. Separate Students and Personnel queues and filters. The office can mark an individual cleared or not cleared (outstanding requirement/hold), record a pending or not-applicable outcome under policy, and find the person later to clear the hold when requirements are completed. Office staff can manage only their own office requirements/decisions; changes to school-wide required offices or applicable populations remain School Admin-controlled. Provide preview-first bounded bulk clearance/holds with per-person outcomes, reasons and explicit confirmation; no broad default hold, uncontrolled mass update, or silent override of another office. Use current authorized school/department appointment, not job title, email domain or platform override. Prohibit self-approval and route own/conflicting cases to an authorized alternative reviewer.
+- **Automatic reconciliation and exceptions:** Prefer authoritative signals from Finance, Library, Property/Inventory, HR, IT and other participating services when available; no copied balances, loans, health records, payroll or equipment ledgers. Auto-clear only when current verified source data and configured rules establish no outstanding obligation. Missing/unavailable/stale data is pending, not cleared. Manual hold or clearance requires office authority, a minimal non-sensitive reason/reference, audited revision and current source review; authoritative unresolved obligations cannot be silently overridden. Record exception/waiver authority separately where school policy permits it. Notify the affected person of actionable outstanding requirements without revealing confidential records or third-party data.
+- **Completion and self-service:** Student sees only own student clearance under My Record; employee sees only own personnel clearance under My Personnel Record. Registrar coordinates student final review; HR coordinates personnel final review; authorized office officers do not gain general SIS/HR access. Show which offices are pending, cleared, on hold, not applicable, or need re-review; one request/queue per case, with direct office handoff and no need for a person to visit every office if records suffice. Explicit final review bound to current cycle, scope, requirements and evidence revisions; changes invalidate current completion without erasing historical decisions. Preserve append-only audit, actor/office, timestamps, reason, source evidence references, policy version, and approved exception history. Official certificates/print/export are later controlled, verifiable artifacts distinct from status.
+- **Release gates and limitations:** Do not automatically block grades, credentials, enrollment, transfer, graduation, salary, benefits, final pay or employment actions based on clearance. Any future linkage requires explicit institutional policy, applicable legal review, appropriate authority and separate high-impact safeguards. Never deny access to statutory records by default. Keep sensitive details in owning departments, school-scoped server authorization, transaction/revision checks, actor separation and school-switch cleanup. Validate tenant/office/subject isolation, employee/student separation, self-approval denial, active appointment authority, idempotency, stale data, bounded bulk actions, histories, mobile operation and real authenticated acceptance before release. Student documentary foundation PR #509 passed observed CI at 8ebe087 but is not merged/deployed/operationally verified; it is registration-scoped and not yet cycle-aware or department-authoritative. Personnel clearance has not been implemented. Defer both additional clearance engineering and production enablement while SIS core records/credentials and departmental foundations advance; no new personnel role, data migration or production action is authorized by this entry.
 
 ### Priority 9 — Post–School OS completion: Public engagement and developer ecosystem (Planned; deferred)
 
