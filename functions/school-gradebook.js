@@ -11,7 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,checkedChoiceScores,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,checkedChoiceScores,summarizeChoiceResponses,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -90,6 +90,56 @@ function createSchoolGradebookService({db}){
      !["studio","github","text","link",CHOICE_SOURCE].includes(task.data().submissionSource))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
+  if(input.action==="choice_summary"){
+   if(source!==CHOICE_SOURCE)deny("invalid-argument","Choose a multiple-choice assessment.");
+   const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
+   // Consistent, read-only snapshot. Same teacher authority as Gradebook.
+   return db.runTransaction(async tx=>{
+    const [school,member,grant,current,keyDoc,submissions]=await Promise.all([
+     tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef),
+     tx.get(db.doc(prefix+"assessment_private/"+taskId)),
+     tx.get(db.collection(prefix+"assessment_submissions").where("taskId","==",taskId).limit(101))
+    ]);
+    const task=current.data(),key=keyDoc.data();
+    if(!school.exists||!["active","pilot"].includes(school.data().state)||!task||
+       task.schoolId!==ctx.schoolId||task.offeringId!==offeringId||task.submissionSource!==source||
+       (!ctx.platformOverride&&(!member.exists||member.data().schoolId!==ctx.schoolId||
+        member.data().status!=="active"||!member.data().roles?.includes("teacher")||
+        !grant.exists||grant.data().schoolId!==ctx.schoolId||grant.data().teacherUid!==ctx.uid||
+        grant.data().offeringId!==offeringId||grant.data().status!=="active"||
+        (task.reviewerUid||task.ownerUid)!==ctx.uid)))
+     deny("permission-denied","Your assigned assessment access changed.");
+    if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
+       key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
+     deny("failed-precondition","The frozen teacher answer key is unavailable.");
+    if(submissions.size===101)deny("resource-exhausted","Response analysis requires pagination for this class.");
+    // Do not silently count invalid or ambiguous recovered records.
+    const rows=submissions.docs.filter(doc=>["submitted","reviewed"].includes(doc.data().status));
+    const persons=new Set();
+    const answers=[];
+    for(const doc of rows){
+     const head=doc.data();
+     if(head.schoolId!==ctx.schoolId||head.taskId!==taskId||head.offeringId!==offeringId||
+        head.submissionSource!==source||!head.personId||persons.has(head.personId)||
+        !Number.isSafeInteger(head.currentVersion)||head.currentVersion<1)
+      deny("failed-precondition","A response requires identity or version reconciliation before analysis.");
+     persons.add(head.personId);
+     const [snapshot,person]=await Promise.all([tx.get(doc.ref.collection("versions").doc(String(head.currentVersion))),
+      tx.get(db.doc(prefix+"people/"+checkId(head.personId,"Person ID",128)))]);
+     const row=snapshot.data(),identity=person.data();
+     if(!identity||identity.schoolId!==ctx.schoolId||identity.kind!=="student"||
+        !studentRecordUidAllowed(identity,identity.authUid,head.studentUid)||
+        !row||row.schoolId!==ctx.schoolId||row.taskId!==taskId||row.offeringId!==offeringId||
+        row.studentUid!==head.studentUid||row.personId!==head.personId||row.version!==head.currentVersion||
+        row.submissionSource!==source||row.submissionDigest!==head.submissionDigest||
+        row.submissionDigest!==digestSubmission(source,row.payload))
+      deny("failed-precondition","An immutable response could not be verified.");
+     answers.push(row.payload.answers);
+    }
+    return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
+     excluded:submissions.size-rows.length};
+   });
+  }
   if(input.action==="list_task_results"){
     const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
     if(!ctx.platformOverride){
