@@ -285,7 +285,12 @@ if(panel&&list&&status&&schoolHost){
               const order=task.choiceDisplayOrder;
               const validOrder=Array.isArray(order)&&order.length===grade.criteria.length&&new Set(order).size===order.length&&order.every(index=>Number.isInteger(index)&&index>=0&&index<grade.criteria.length);
               const ordered=validOrder?order.map(index=>grade.criteria[index]):grade.criteria;
-              for(const [index,item] of ordered.entries())breakdown.append(node("p","rounded border border-emerald-200 bg-white px-2 py-1 text-xs break-words",(validOrder?"Question "+(index+1):item.name)+": "+item.awardedPoints+"/"+item.maximum));
+              for(const [index,item] of ordered.entries()){
+                const card=node("div","rounded border border-emerald-200 bg-white px-2 py-1 text-xs break-words");
+                card.append(node("p","font-semibold",(validOrder?"Question "+(index+1):item.name)+": "+item.awardedPoints+"/"+item.maximum));
+                if(item.comment)card.append(node("p","mt-1 whitespace-pre-wrap",item.comment));
+                breakdown.append(card);
+              }
               items.append(summary,breakdown);result.append(items);
             }else result.append(node("p","text-xs mt-1",grade.criteria.map(item=>item.name+": "+item.awardedPoints+"/"+item.maximum).join(" · ")));
           }
@@ -451,6 +456,10 @@ if(panel&&list&&status&&schoolHost){
       field.dataset.questionId=question.id;
       field.append(node("legend","font-bold text-sm break-words","Question "+(index+1)+" · "+question.points+" pts"));
       const prompt=node("div","font-semibold text-sm break-words");renderAssessmentContent(prompt,question.prompt,question);field.append(prompt);
+      if(typeof question.hint==="string"&&question.hint.trim()){
+        const hint=node("details","rounded-lg bg-slate-50 p-2 text-sm");
+        hint.append(node("summary","cursor-pointer font-semibold","Show hint"),node("p","mt-2 whitespace-pre-wrap break-words",question.hint));field.append(hint);
+      }
       for(const option of question.options||[]){
         const label=node("label","flex min-h-11 gap-3 items-start rounded-lg border border-slate-200 p-3 cursor-pointer has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 focus-within:ring-2 focus-within:ring-indigo-500");
         const radio=node("input","mt-1 shrink-0");
