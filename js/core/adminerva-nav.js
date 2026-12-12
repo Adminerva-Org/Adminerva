@@ -88,7 +88,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const v4OnlyTeacher = root.dataset.v4OnlyTeacher === "true";
   const v4OnlyStudent = root.dataset.v4OnlyStudent === "true";
   const platformTestMode = root.dataset.platformTestMode === "true";
-  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=1ac0f47bf385");
+  const {buildNavigationIA}=await import("./navigation-ia.mjs?v=20261212-home-workspace");
   if(turn!==navigationEpoch)return;
   const ia=buildNavigationIA({
     isStudent,isSuperAdmin,isSchoolAdmin,isRegistrar,isPlatformOwner,
@@ -154,9 +154,6 @@ document.addEventListener("DOMContentLoaded", () => {
     </details>`;
   }).join("");
 
-  const publicResourceMarkup=ia.publicResources.map(item=>
-    `<a class="av-public-resource-link" href="${escapeHTML(item.route)}">${escapeHTML(item.label)}</a>`).join("");
-
   if(!document.getElementById("av-nav-hierarchy-style")){
     const style=document.createElement("style");style.id="av-nav-hierarchy-style";
     style.textContent=`
@@ -186,11 +183,6 @@ document.addEventListener("DOMContentLoaded", () => {
       #adminerva-nav .av-nav-task-link{overflow-wrap:anywhere}
       #adminerva-nav .av-module-label{min-height:44px}
       #adminerva-nav .av-workspace-menu{overscroll-behavior:contain}
-      #adminerva-nav .av-public-resources{border-block:1px solid #334155;padding:.65rem 0;margin:.25rem 0 .65rem}
-      #adminerva-nav .av-public-resource-list{display:flex;flex-wrap:wrap;gap:.4rem}
-      #adminerva-nav .av-public-resource-link{display:inline-flex;align-items:center;min-height:44px;padding:.4rem .7rem;border:1px solid #475569;border-radius:.55rem;color:#e2e8f0;font-size:.82rem;font-weight:650;text-decoration:none}
-      #adminerva-nav .av-public-resource-link:hover,#adminerva-nav .av-public-resource-link:focus-visible{background:#164e63;color:white;outline:2px solid #22d3ee;outline-offset:1px}
-      @media(max-width:767px){#adminerva-nav .av-public-resource-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#adminerva-nav .av-public-resource-link{white-space:normal;overflow-wrap:anywhere}}
       @media(max-width:767px){
         #adminerva-nav .av-workspace-card-main{min-height:48px;padding:.6rem .7rem}
         #adminerva-nav .av-workspace-card-description{-webkit-line-clamp:2}
@@ -232,10 +224,10 @@ document.addEventListener("DOMContentLoaded", () => {
       <div class="max-w-screen-2xl mx-auto">
         <div class="av-nav-top flex justify-between items-center min-h-14 px-4 sm:px-6 lg:px-8">
           <div class="av-nav-brand flex items-center gap-3 min-w-0">
-            <a href="${homeRoute}" class="av-nav-home flex items-center gap-2 min-h-10 rounded-lg" aria-label="Adminerva · ${homeLabel}"${activePage === "home" ? ' aria-current="page"' : ""}>
+            <a href="${homeRoute}" class="av-nav-home flex items-center gap-2 min-h-10 rounded-lg" aria-label="Adminerva · ${homeLabel}"${activeWorkspaceId === "home" && currentPage === "Overview" ? ' aria-current="page"' : ""}>
               <span class="av-brand-mark"><img src="assets/adminerva-brand-badge-192.png" alt="" width="32" height="32" class="h-8 w-8 object-contain"></span>
               <span class="av-nav-wordmark hidden sm:inline font-extrabold tracking-wide">ADMINERVA</span>
-              <span class="av-nav-home-label text-sm font-semibold text-cyan-100">${escapeHTML(homeLabel)}</span>
+              <span class="sr-only">${escapeHTML(homeLabel)}</span>
             </a>
             <details class="av-module-switcher relative group">
               <summary class="av-module-label flex items-center gap-2 list-none cursor-pointer rounded-lg px-3 py-2 min-h-10 text-sm font-bold text-cyan-100 border border-slate-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400" aria-label="Switch workspace">
@@ -248,10 +240,6 @@ document.addEventListener("DOMContentLoaded", () => {
                     <p class="av-workspace-menu-caption">Choose a major Adminerva area.</p>
                   </div>
                 </div>
-                <section class="av-public-resources" aria-label="Apps and public resources">
-                  <p class="av-workspace-menu-eyebrow">Apps &amp; public resources</p>
-                  <div class="av-public-resource-list">${publicResourceMarkup}</div>
-                </section>
                 <div class="av-workspace-grid-view">
                   ${workspaceGridMarkup}
                 </div>
