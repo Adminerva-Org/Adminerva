@@ -13,6 +13,9 @@ const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]
 let announcements = [], announcementSignature = "", announcementSince = 0, announcementPaused = false, announcementIndex = 0;
 const DISCONNECT_PENDING = "adminerva-tv:disconnect-pending";
 let releasePending = false;
+let attendance = {state:"unavailable"}, prayers = {}, actionMode = null, picked = null, pickedNumbers = new Set();
+const actionDialog=byId("class-action");
+const attendanceKeys=["present","late","absent","excused","unmarked"];
 
 function rememberRelease(pendingRelease) {
   releasePending = pendingRelease;
@@ -27,6 +30,64 @@ function awaitingRelease() {
   if (releasePending) return true;
   try { return localStorage.getItem(DISCONNECT_PENDING) === "1"; }
   catch { return true; } // Without persistence, do not automatically resume on startup.
+}
+
+function clearAction() {
+  actionMode=null; picked=null; pickedNumbers.clear();
+  if (actionDialog.open) actionDialog.close();
+  byId("action-title").textContent="";
+  byId("action-text").textContent="";
+  byId("action-next").hidden=true;
+}
+function renderAttendance() {
+  const labels={official:"Official attendance",provisional:"Officer submission • awaiting adviser confirmation",
+    closed:"No instruction today",not_scheduled:"No scheduled attendance today",not_recorded:"Not recorded yet",unavailable:"Attendance unavailable"};
+  const counted=["official","provisional"].includes(attendance.state);
+  byId("attendance-state").textContent=labels[attendance.state]||labels.unavailable;
+  byId("attendance-counts").hidden=!counted;
+  for (const key of attendanceKeys) byId("count-"+key).textContent=counted?String(attendance[key]):"—";
+}
+function pickNumber() {
+  if (!attendance.total) return;
+  if (pickedNumbers.size>=attendance.total) pickedNumbers.clear();
+  const choices=Array.from({length:attendance.total},(_,i)=>i+1).filter(i=>!pickedNumbers.has(i));
+  picked=choices[Math.floor(Math.random()*choices.length)];
+  pickedNumbers.add(picked);
+}
+const actionNames={opening:"Opening prayer",closing:"Closing prayer",beforeMeals:"Prayer before meals",afterMeals:"Prayer after meals"};
+function renderAction() {
+  if (!actionMode || !actionDialog.open) return;
+  const title=byId("action-title"), text=byId("action-text"), next=byId("action-next");
+  next.hidden=true;
+  actionDialog.classList.toggle("picker",actionMode==="recitation");
+  if (actionMode==="recitation") {
+    title.textContent="Class recitation picker";
+    text.textContent=attendance.total && picked ? "Number "+picked+"\nUse your classroom’s assigned numbering." :
+      "A recorded attendance total is needed to draw a classroom number.";
+    next.hidden=!attendance.total;
+  } else {
+    const prayer=prayers[actionMode];
+    title.textContent=prayer?.title||actionNames[actionMode];
+    text.textContent=prayer?.text||"This prayer has not yet been published by the school.";
+  }
+}
+function openAction(mode) {
+  if (board.hidden || !connected) return;
+  actionMode=mode;
+  if (mode==="recitation") pickNumber();
+  if (!actionDialog.open) actionDialog.showModal();
+  renderAction();
+}
+byId("action-close").addEventListener("click",()=>actionDialog.close());
+actionDialog.addEventListener("close",()=>{
+  actionMode=null;
+  byId("action-title").textContent="";
+  byId("action-text").textContent="";
+  byId("action-next").hidden=true;
+});
+byId("action-next").addEventListener("click",()=>{if(actionMode==="recitation"&&!board.hidden){pickNumber();renderAction();}});
+for (const [id,mode] of [["recitation","recitation"],["opening-prayer","opening"],["closing-prayer","closing"],["before-meals","beforeMeals"],["after-meals","afterMeals"]]) {
+  byId(id).addEventListener("click",()=>openAction(mode));
 }
 
 function clearBoard(preserveRotation = false) {
@@ -46,11 +107,19 @@ function clearBoard(preserveRotation = false) {
     byId("announcement-pause").setAttribute("aria-pressed", "false");
   }
   byId("schedule-countdown").textContent = "";
+  if (!preserveRotation) {
+    clearAction(); attendance={state:"unavailable"}; prayers={}; renderAttendance();
+  }
   board.hidden = true;
+  byId("class-actions").hidden=true;
+  byId("school-feature").hidden=true;
+  byId("current-event").hidden=true;
+  byId("current-event").textContent="";
   byId("display-title").textContent = "Classroom display";
   byId("school-date").textContent = "";
   byId("schedule").replaceChildren();
   byId("items").replaceChildren();
+  byId("reminders").replaceChildren();
 }
 
 function reset(message) {
@@ -93,13 +162,16 @@ function show(feed) {
   byId("school-date").textContent = feed.date;
   timeZone = feed.timeZone;
   schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};
-  const schedule = byId("schedule"), items = byId("items");
+  const schedule = byId("schedule"), items = byId("items"), reminders=byId("reminders");
+  if (attendance.total!==feed.attendance.total) {picked=null;pickedNumbers.clear();}
+  attendance=feed.attendance; prayers=feed.prayers;
+  renderAttendance();
   scheduleRows = feed.schedule;
   verifiedSchedule = feed.scheduleState === "ready";
   for (const row of scheduleRows) {
     listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
   }
-  for (const item of feed.items) listRow(items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
+  for (const item of feed.items) listRow(item.kind==="reminder"?reminders:items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
     item.title, item.body);
   announcements = feed.items.filter(item => item.kind === "announcement");
   const signature = JSON.stringify(announcements);
@@ -110,10 +182,15 @@ function show(feed) {
   }
   byId("schedule-empty").textContent = feed.schedule.length ? "" :
     feed.scheduleState === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
-  byId("items-empty").textContent = feed.items.length ? "" :
+  byId("reminders-empty").textContent=reminders.children.length?"":feed.itemState==="ready"?"No approved class reminders.":"Reminders are temporarily unavailable.";
+  byId("items-empty").textContent = items.children.length ? "" :
     feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
   expiresAt = {wall: Date.now() + feed.ttlMs, monotonic: performance.now() + feed.ttlMs};
   board.hidden = false;
+  byId("class-actions").hidden=false;
+  byId("school-feature").hidden=false;
+  byId("current-event").hidden=false;
+  renderAction();
   clock();
   status.textContent = "Display connected";
   expiryTimer = setTimeout(expireIfNeeded, feed.ttlMs);
@@ -207,7 +284,7 @@ form.addEventListener("submit", async event => {
     byId("pin").value = "";
     connected = true;  // The gateway holds a protected display-only cookie.
     form.hidden = true;
-    disconnect.textContent = "Disconnect this screen";
+    disconnect.textContent = "Switch channel";
     disconnect.hidden = false;
     status.textContent = "Loading classroom timetable and notices…";
     disconnect.focus();
@@ -352,7 +429,7 @@ function maybeApplyUpdate(manual = false) {
     !scheduleMarkers(scheduleRows,schoolTime,timeZone).includes("Now") &&
     (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
   const guard = currentReloadGuard();
-  const busy = !!pending || releasePending;
+  const busy = !!pending || releasePending || actionDialog.open;
   const idle = !connected && !form.hidden && !byId("pin").value;
   byId("tv-update-now").disabled = busy;
   if (!shouldApplyDisplayUpdate({critical:availableUpdate.critical,manual,busy,
@@ -381,6 +458,8 @@ function clock() {
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : Date.now();
   if (schoolTimeAnchor && !board.hidden) {
     const markers = scheduleMarkers(scheduleRows,time,timeZone);
+    const active=scheduleRows.filter((_,i)=>markers[i]==="Now"), next=scheduleRows.filter((_,i)=>markers[i]==="Next");
+    byId("current-event").textContent=!verifiedSchedule?"Timetable unavailable":active.length===1?"Now · "+active[0].subject:active.length>1?"Overlapping scheduled classes":next.length?"Next · "+next.map(row=>row.subject).join(" / "):scheduleRows.length?"Scheduled classes finished":"No official classes today";
     for (const [index,row] of [...byId("schedule").children].entries()) {
       const marker = markers[index];
       let badge = row.querySelector(".schedule-marker");
@@ -403,7 +482,7 @@ function clock() {
     ...(timeZone ? {timeZone} : {})}).format(time);
 }
 function resume() {
-  disconnect.textContent = "Disconnect this screen";
+  disconnect.textContent = "Switch channel";
   if (awaitingRelease()) return void finishDisconnect();
   reset("Checking for a paired classroom display…");
   connected = true;
