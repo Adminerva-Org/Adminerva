@@ -11,7 +11,7 @@ const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
 const {digestSubmission}=require("./school-assessment-submissions.js");
-const {SOURCE:CHOICE_SOURCE,scoreAnswers,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
+const {SOURCE:CHOICE_SOURCE,checkedChoiceScores,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
@@ -360,16 +360,15 @@ function createSchoolGradebookService({db}){
     const snapshot=await tx.get(submissionRef.collection("versions").doc(String(submissionVersion)));
     if(!verifyFrozenBinding(snapshot,submission,submissionVersion))
      deny("failed-precondition","The frozen assessment evidence changed, is missing, or belongs to another submission context.");
-    let criteria=input.criteria;
+    let scores;
     if(autoCheck){
      const privateTask=await tx.get(db.doc(prefix+"assessment_private/"+taskId));
      const key=privateTask.exists?privateTask.data():null;
      if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
         key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
       deny("failed-precondition","The frozen teacher answer key is unavailable.");
-     criteria=scoreAnswers(task.multipleChoiceQuestions,key.multipleChoiceKey,snapshot.data().payload.answers,task.rubric);
-    }
-    const scores=validateScores(criteria,task.rubric);
+     scores=checkedChoiceScores(task.multipleChoiceQuestions,key.multipleChoiceKey,snapshot.data().payload.answers,task.rubric);
+    }else scores=validateScores(input.criteria,task.rubric);
     if(source===CHOICE_SOURCE)assertChoiceGradeCapacity(scores.criteria);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
     if(grade.exists&&grade.data().status!=="draft")
