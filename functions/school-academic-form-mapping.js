@@ -68,7 +68,7 @@ function mappingProjection({scope,policy,terms,subjects,requiredTermIds,required
   reviewedForCurrentPacket:issues.length===0,issues,officialFormMappingVerified:false};
 }
 async function readMapping({db,read,schoolId,mode,group,rows,registrations,terms}){
- if(levelFamily(group.gradeLevel)==="review_required")return null;
+ if(!/^(?:[1-9]|1[0-2])$/.test(String(group.gradeLevel||"")))return null;
  const scope=mappingScope({mode,...group}),root="schools/"+schoolId+"/";
  const ref=db.doc(root+"academic_form_mappings/"+scopeId(scope)),policy=storedMapping(await read(ref),schoolId,scope);
  const regIds=new Set(registrations.filter(row=>row.yearId===scope.yearId&&row.programId===scope.programId&&String(row.gradeLevel||"").trim()===scope.gradeLevel).map(row=>row.registrationId));
