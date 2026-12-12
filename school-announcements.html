@@ -74,6 +74,21 @@
         <label class="sa-pin"><input type="checkbox" name="notify"> Show in Notification Center</label>
         <p class="sa-muted">The bell shows a live announcement link while you are eligible to read it. This does not send a device push, email or SMS.</p>
         <p class="sa-muted">Priority controls ticker order and appearance. Pinning keeps this notice above ordinary notices until it is unpinned, archived or expires.</p>
+        <fieldset id="sa-display-targets" hidden>
+          <legend>Public display destinations</legend>
+          <div class="sa-audiences">
+            <label><input type="checkbox" name="displayTargets" value="all" checked> All public information displays</label>
+            <label><input type="checkbox" name="displayTargets" value="lobby"> Lobby</label>
+            <label><input type="checkbox" name="displayTargets" value="faculty"> Faculty Room</label>
+            <label><input type="checkbox" name="displayTargets" value="registrar"> Registrar</label>
+            <label><input type="checkbox" name="displayTargets" value="finance"> Finance</label>
+            <label><input type="checkbox" name="displayTargets" value="canteen"> Canteen</label>
+            <label><input type="checkbox" name="displayTargets" value="library"> Library</label>
+            <label><input type="checkbox" name="displayTargets" value="school_store"> School Store</label>
+            <label><input type="checkbox" name="displayTargets" value="school_admin"> School Administration</label>
+          </div>
+          <p class="sa-muted">Every information display in the selected department can show this notice. These are public destinations, not staff-only audiences.</p>
+        </fieldset>
         <div id="sa-public-event" hidden>
           <label><input type="checkbox" name="eventEnabled"> Include in public event calendar</label>
           <p class="sa-muted">Enter the event's actual start and end in your device time. The display uses the school's time zone. Publication and removal remain controlled by the announcement deadline.</p>
@@ -103,6 +118,6 @@
 <script src="js/core/adminerva-loader.js?v=ceb10af702f2"></script>
 <script defer src="js/core/adminerva-nav.js?v=ceb10af702f2"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=20261207-comms6"></script>
-<script type="module" src="js/core/school-announcements.mjs?v=20261212-public-events1"></script>
+<script type="module" src="js/core/school-announcements.mjs?v=20261212-public-targets1"></script>
 </body>
 </html>
