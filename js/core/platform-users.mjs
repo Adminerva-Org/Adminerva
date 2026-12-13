@@ -61,19 +61,18 @@ function render(){
     return;
   }
   for(const item of rows){
-    const row=node("article","py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3");
+    const row=node("article","pu-account-row");
     const info=node("div","min-w-0");
     info.append(
       node("strong","block break-words",item.displayName||item.email||"Unnamed account"),
       node("p","text-xs text-slate-600 mt-1 break-words",
         [item.email||"No email",accountState(item),
           item.platformAdminStatus==="active"?"Platform Admin":
-          item.platformAdminStatus==="archived"?"Platform Admin retired":"Standard user"].join(" · ")),
-      node("p","text-[11px] text-slate-400 mt-1 break-all","Account ID: "+item.uid)
+          item.platformAdminStatus==="archived"?"Platform Admin retired":"Standard user"].join(" · "))
     );
     const actions=node("div","flex items-center gap-2 shrink-0");
-    if(item.platformAdmin)actions.append(node("span","pu-chip border-blue-200 bg-blue-50 text-blue-800","Platform Admin"));
-    const open=node("button","pu-btn primary","View & manage");open.type="button";
+
+    const open=node("button","pu-btn","Manage");open.type="button";
     open.addEventListener("click",()=>void openDetail(item));
     actions.append(open);row.append(info,actions);list.append(row);
   }
