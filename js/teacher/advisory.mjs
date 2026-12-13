@@ -104,7 +104,7 @@ function updateDayType(){
  if(expectedDraftRevision!==undefined&&next!=="instruction"){
   if(attendanceDirty){el("advisoryAttendanceStatus").textContent="Undo your attendance edits before replacing the draft with a non-instruction day.";renderAttendanceSummary();return;}
   undoStack.push({type:dayType,draftRevision:expectedDraftRevision,rows:[...attendanceRows].map(([id,row])=>[id,{...row}]),exceptionsOnly});
-  expectedDraftRevision=undefined;exceptionsOnly=false;attendanceRows=new Map(loadedAttendance.students.map(row=>[row.personId,{status:row.status||"unmarked",note:row.note||""}]));
+  expectedDraftRevision=undefined;exceptionsOnly=false;attendanceRows=new Map(loadedAttendance.students.map(row=>[row.personId,{status:row.status||"unmarked",note:row.note||"",excusal:row.excusal??null}]));
   dayType=next;editing=true;attendanceDirty=true;renderAttendanceRows();setBusy(false);return;
  }
  if(next!=="instruction"&&[...attendanceRows.values()].some(row=>!["present","unmarked"].includes(row.status)||row.note)||next!=="instruction"&&attendanceRevision&&originalType==="instruction"&&loadedAttendance.students.some(row=>row.status!=="unmarked"||row.note)){
@@ -129,17 +129,19 @@ function cycleStatus(status){return ({present:"absent",unmarked:"absent",absent:
 function setCell(personId,button){
  if(busy||!editing||!canEdit()||dayType!=="instruction"||loadedAttendance.date>schoolToday)return;
  const row=attendanceRows.get(personId);if(!row)return;
- undoStack.push({personId,previous:{...row}});row.status=cycleStatus(row.status);attendanceDirty=true;
+ undoStack.push({personId,previous:{...row}});row.status=cycleStatus(row.status);row.excusal=null;attendanceDirty=true;
  // Keep the same DOM target and focus across repeated taps; do not rebuild the register.
  paintCell(button,row,loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student",loadedAttendance.date);
+ // The classification control is conditional on the current mark. Refresh only the row header.
+ const header=button.closest("tr")?.querySelector("th");if(header){const old=header.querySelector("select");if(!["absent","late"].includes(row.status)){old?.remove();}else if(!old){renderAttendanceRows();}else old.value="";}
  renderAttendanceSummary();renderSf2Preparation();setBusy(false);
 }
 function paintCell(button,entry,name,date){
  const value=({present:"□",unmarked:attendanceRevision?"?":"□",absent:"A",late:"T",excused:"E"})[entry.status]||"?";
  button.textContent=value;button.className="w-full min-h-[44px] min-w-[44px] font-bold focus-visible:outline focus-visible:outline-2 "+({A:"bg-rose-100 text-rose-800",T:"bg-amber-100 text-amber-900",E:"bg-blue-100 text-blue-800"}[value]||"");
- const original=loadedAttendance?.students.find(s=>s.personId===button.dataset.personId),baseline=expectedDraftRevision!==undefined?loadedAttendance?.draftMarks?.[button.dataset.personId]:original?.status,changed=original&&(baseline!==entry.status||(original.note||"")!==(entry.note||""));
+ const original=loadedAttendance?.students.find(s=>s.personId===button.dataset.personId),baseline=expectedDraftRevision!==undefined?loadedAttendance?.draftMarks?.[button.dataset.personId]:original?.status,changed=original&&(baseline!==entry.status||(original.note||"")!==(entry.note||"")||(original.excusal??null)!==(entry.excusal??null));
  if(changed)button.className+=" ring-2 ring-inset ring-slate-600";
- button.setAttribute("aria-label",name+" "+date+" "+(value==="□"?"present on save":attendanceLabels[entry.status])+(changed?" · unsaved change":""));button.title=[entry.note,changed?"Unsaved change":""].filter(Boolean).join(" · ");
+ button.setAttribute("aria-label",name+" "+date+" "+(value==="□"?"present on save":attendanceLabels[entry.status])+(changed?" · unsaved change":""));button.title=[entry.excusal,entry.note,changed?"Unsaved change":""].filter(Boolean).join(" · ");
 }
 function bindTap(button,handler){
  let gesture=null,blocked=false;
@@ -431,6 +433,15 @@ function renderAttendanceRows(){
    const note=make("button","inline-flex ml-1 items-center justify-center min-w-[44px] min-h-[44px] text-slate-600",attendanceRows.get(student.personId).note?"●":"✎");
    note.type="button";note.setAttribute("aria-label","Attendance note for "+student.name);note.title=attendanceRows.get(student.personId).note?"Edit note":"Add note";bindTap(note,()=>editNote(student.personId));name.append(note);
   }
+  const activeEntry=attendanceRows.get(student.personId);
+  if(loadedAttendance&&activeEntry&&["absent","late"].includes(activeEntry.status)&&dayType==="instruction"){
+   if(editing&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
+    const classification=make("select","block w-full max-w-full rounded border p-1 text-xs mt-1");
+    for(const [value,label] of [["","Excusal unknown"],["excused","Excused"],["unexcused","Unexcused"]])classification.add(new Option(label,value));
+    classification.value=activeEntry.excusal||"";classification.setAttribute("aria-label","Excusal classification for "+student.name);classification.disabled=busy;
+    classification.addEventListener("change",()=>{if(busy||!editing||!canEdit())return;undoStack.push({personId:student.personId,previous:{...activeEntry}});activeEntry.excusal=classification.value||null;attendanceDirty=true;renderAttendanceSummary();setBusy(false);});name.append(classification);
+   }else name.append(make("span","block text-xs text-slate-500",activeEntry.excusal||"Excusal unknown"));
+  }
   row.append(name);
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
@@ -490,7 +501,7 @@ async function loadAttendance({discard=false}={}){
   monthData.calendar??={};if(result.calendarType)monthData.calendar[date]=result.calendarType;else delete monthData.calendar[date];
   monthData.specialDays=(monthData.specialDays||[]).filter(d=>d!==date);if(result.specialInstruction)monthData.specialDays.push(date);
   monthData.expectations??={};monthData.expectations[date]=result.expectation||"unknown";
-  attendanceRows=new Map(result.students.map(row=>[row.personId,{status:row.status||"unmarked",note:row.note||""}]));
+  attendanceRows=new Map(result.students.map(row=>[row.personId,{status:row.status||"unmarked",note:row.note||"",excusal:row.excusal??null}]));
   // Refresh the selected day's snapshot so the grid never displays an older revision.
   monthData.days=monthData.days.filter(d=>d.date!==date);
   if(attendanceRevision)monthData.days.push({date,revision:attendanceRevision,dayType:result.dayType||"instruction",students:result.students,rosterChanged:Boolean(result.rosterChanged||result.rosterUnavailable)});
@@ -505,7 +516,7 @@ async function saveAttendance(){
  if(loadedAttendance.date!==el("advisoryAttendanceDate").value||loadedAttendance.sectionId!==current.sectionId||loadedAttendance.yearId!==current.yearId)return;
  const date=loadedAttendance.date,entries=loadedAttendance.students.map(student=>{
   const row=attendanceRows.get(student.personId)||{status:"unmarked",note:""};
-  return {personId:student.personId,status:dayType!=="instruction"?"unmarked":row.status==="unmarked"?"present":row.status,note:dayType==="instruction"?row.note||"":""};
+  return {personId:student.personId,status:dayType!=="instruction"?"unmarked":row.status==="unmarked"?"present":row.status,note:dayType==="instruction"?row.note||"":"",...(dayType==="instruction"&&["absent","late"].includes(row.status)?{excusal:row.excusal??null}:{})};
  });
  const cautions=[];
  const superseding=!attendanceRevision&&loadedAttendance.studentDraftPending&&expectedDraftRevision===undefined;
@@ -519,7 +530,7 @@ async function saveAttendance(){
   if(result.date!==date||result.sectionId!==current.sectionId||result.yearId!==current.yearId||result.dayType!==dayType)throw Error("Save response could not be verified.");
   expectedDraftRevision=undefined;exceptionsOnly=false;loadedAttendance.studentDraftPending=false;loadedAttendance.draftPendingRevision=0;attendanceRevision=Number(result.revision);attendanceDirty=false;originalType=dayType;editing=false;undoStack=[];
   const students=loadedAttendance.students.map(student=>({...student,...entries.find(e=>e.personId===student.personId)}));loadedAttendance.students=students;
-  attendanceRows=new Map(students.map(row=>[row.personId,{status:row.status,note:row.note}]));
+  attendanceRows=new Map(students.map(row=>[row.personId,{status:row.status,note:row.note,excusal:row.excusal??null}]));
   monthData.days=monthData.days.filter(d=>d.date!==date);monthData.days.push({date,revision:attendanceRevision,dayType,students});
   renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent="Saved "+date+" · revision "+attendanceRevision+".";
  }catch(error){const code=String(error?.code||"").split("/").pop(),retryable=["unavailable","deadline-exceeded","internal","unknown","cancelled"].includes(code)||!code;loadedAttendance.readOnly=!retryable;renderAttendanceRows();setBusy(false);el("advisoryAttendanceStatus").textContent=retryable?"Save could not be confirmed. Your marks remain here; retry Save or reload if a newer revision exists.":(error?.message||"Save could not be confirmed.")+" Reload before retrying; local edits remain visible.";}
@@ -554,7 +565,7 @@ function applySubmittedDraft(draft){
  if(!draft||!canEdit()||attendanceRevision||dayType!=="instruction"||loadedAttendance.date>schoolToday)return false;
  const {marks,revision}=draft;
  if(!Number.isInteger(revision)||revision<1||revision!==loadedAttendance.draftPendingRevision||!marks||Object.keys(marks).length!==attendanceRows.size||[...attendanceRows.keys()].some(id=>!Object.hasOwn(marks,id)||!["present","absent","late","excused"].includes(marks[id])))return false;
- for(const [id,row] of attendanceRows)row.status=marks[id];
+ for(const [id,row] of attendanceRows){row.status=marks[id];row.excusal=null;}
  loadedAttendance.draftMarks=marks;expectedDraftRevision=revision;editing=false;attendanceDirty=false;undoStack=[];dailyView=true;exceptionsOnly=true;
  return true;
 }
