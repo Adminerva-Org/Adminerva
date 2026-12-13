@@ -307,6 +307,6 @@ test("visual metrics preserve unavailable sources, partial buckets and zero obse
  assert.equal(visualMetrics({sources:{trends:"available"},trends:{...trends,activity:undefined}}).actions[1].value,null);
  const ops=read("platform-operations.html"),client=read("js/core/platform-operations.mjs");
  assert.match(ops,/id="opc-visuals"/);assert.match(ops,/id="opc-detail-content" hidden/);
- assert.match(client,/Concurrent signed-in users/);assert.match(client,/Not connected/);
+ assert.match(client,/Concurrent signed-in users/);assert.match(client,/not connected/i);assert.match(client,/recentBrowserAccounts15m/);assert.match(client,/infrastructure_metrics/);
  assert.match(client,/view:"details",windowHours/);
 });
