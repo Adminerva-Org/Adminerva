@@ -1,5 +1,5 @@
 import {configureDisplayPwa, checkDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
-import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
+import {accessCodeInput, receivedFeed, classroomTimetable, classroomScheduleStatus, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
 const form = byId("pair"), board = byId("board"), lobbyBoard=byId("lobby-board"), status = byId("status");
@@ -22,10 +22,10 @@ function feedFailureDelay() {
   consecutiveFailures = Math.min(3, consecutiveFailures+1);
   return Math.min(30000,10000 * 2 ** (consecutiveFailures-1));
 }
-let schoolTimeAnchor = null, scheduleRows = [];
+let schoolTimeAnchor = null, timetable = {state:"unavailable",rows:[]};
 let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1;
 let ready = false;
-let verifiedSchedule = false, availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
+let availableUpdate = null, updateCheck = false, deferredUntil = 0, reloading = false;
 const currentRelease = document.querySelector('meta[name="adminerva-tv-release"]')?.content;
 let announcements=[], announcementSignature="", tickerAnimation=null, announcementPaused=matchMedia("(prefers-reduced-motion: reduce)").matches;
 let schoolNotices=[],schoolNoticeState="unavailable",schoolNoticeIndex=-1;
@@ -126,8 +126,7 @@ function clearBoard(preserveRotation = false) {
   expiresAt = null;
   timeZone = "";
   schoolTimeAnchor = null;
-  scheduleRows = [];
-  verifiedSchedule = false;
+  timetable = {state:"unavailable",rows:[]};
   announcements=[];
   if(!preserveRotation){
     tickerAnimation?.cancel();tickerAnimation=null;announcementSignature="";
@@ -265,9 +264,8 @@ function show(feed) {
   if (attendance.total!==feed.attendance.total) {picked=null;pickedNumbers.clear();}
   attendance=feed.attendance; prayers=feed.prayers;
   renderAttendance();
-  scheduleRows = feed.schedule;
-  verifiedSchedule = feed.scheduleState === "ready";
-  for (const row of scheduleRows) {
+  timetable = classroomTimetable(feed);
+  for (const row of timetable.rows) {
     listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
   }
   for (const item of feed.items) listRow(item.kind==="reminder"?reminders:items, ({announcement: "Announcement", reminder: "Reminder", event: "Event"})[item.kind],
@@ -276,8 +274,8 @@ function show(feed) {
   schoolNotices=feed.schoolNotices||[];
   schoolNoticeState=feed.schoolNoticeState||"unavailable";
   schoolNoticeIndex=-1;
-  byId("schedule-empty").textContent = feed.schedule.length ? "" :
-    feed.scheduleState === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
+  byId("schedule-empty").textContent = timetable.rows.length ? "" :
+    timetable.state === "closed" ? "No instruction today." : timetable.state === "ready" ? "No official classes listed for today." : "Today’s timetable could not be verified.";
   byId("reminders-empty").textContent=reminders.children.length?"":feed.itemState==="ready"?"No approved class reminders.":"Reminders are temporarily unavailable.";
   byId("items-empty").textContent = items.children.length ? "" :
     feed.itemState === "ready" ? "No approved notices right now." : "Notices are temporarily unavailable.";
@@ -551,10 +549,9 @@ function maybeApplyUpdate(manual = false) {
   expireIfNeeded();
   const schoolTime = schoolTimeAnchor ?
     schoolTimeAnchor.server + Math.max(0,performance.now() - schoolTimeAnchor.monotonic) : null;
-  const countdown = schoolTime === null ? null : scheduleCountdown(scheduleRows,schoolTime,timeZone);
-  const verifiedGap = !board.hidden && verifiedSchedule && schoolTime !== null &&
-    !scheduleMarkers(scheduleRows,schoolTime,timeZone).includes("Now") &&
-    (!countdown || (countdown.kind === "starts" && countdown.remainingSeconds >= 120));
+  const schedule = schoolTime === null ? null : classroomScheduleStatus(timetable,schoolTime,timeZone);
+  const verifiedGap = !board.hidden && schedule && ["before","gap","finished","empty","closed"].includes(schedule.kind) &&
+    (!schedule.countdown || (schedule.countdown.kind === "starts" && schedule.countdown.remainingSeconds >= 120));
   const guard = currentReloadGuard();
   const busy = !!pending || releasePending || actionDialog.open;
   const idle = !connected && !form.hidden && !byId("pin").value;
@@ -587,9 +584,10 @@ function clock() {
   if(schoolTimeAnchor&&!lobbyBoard.hidden)renderLobbyPage(time);
   if (schoolTimeAnchor && !board.hidden) {
     renderSchoolFeature(time);
-    const markers = scheduleMarkers(scheduleRows,time,timeZone);
-    const active=scheduleRows.filter((_,i)=>markers[i]==="Now"), next=scheduleRows.filter((_,i)=>markers[i]==="Next");
-    byId("current-event").textContent=!verifiedSchedule?"Timetable unavailable":active.length===1?"Now · "+active[0].subject:active.length>1?"Overlapping scheduled classes":next.length?"Next · "+next.map(row=>row.subject).join(" / "):scheduleRows.length?"Scheduled classes finished":"No official classes today";
+    const schedule = classroomScheduleStatus(timetable,time,timeZone);
+    const {markers,current,next,countdown}=schedule;
+    const nextLabel = next.map(row=>row.subject).join(" / ");
+    byId("current-event").textContent = ({closed:"No instruction today",unavailable:"Timetable unavailable",empty:"No official classes today",finished:"Scheduled classes finished",overlap:"Overlapping scheduled classes",instruction:current.length?"Now · "+current[0].subject:"",before:"Before classes · Next: "+nextLabel,gap:"Between classes · Next: "+nextLabel})[schedule.kind];
     for (const [index,row] of [...byId("schedule").children].entries()) {
       const marker = markers[index];
       let badge = row.querySelector(".schedule-marker");
@@ -602,7 +600,6 @@ function clock() {
       if (badge.textContent !== marker) badge.textContent = marker;
       row.dataset.schedule = marker.toLowerCase();
     }
-    const countdown = scheduleCountdown(scheduleRows,time,timeZone);
     const seconds = countdown?.remainingSeconds ?? 0;
     const duration = Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0");
     byId("schedule-countdown").textContent = countdown ?
