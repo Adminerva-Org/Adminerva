@@ -1,4 +1,4 @@
-import {configureDisplayPwa, verifyDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
+import {configureDisplayPwa, checkDisplayOrigin, checkDisplayRelease, shouldApplyDisplayUpdate, currentReloadGuard} from "./pwa.mjs";
 import {accessCodeInput, receivedFeed, scheduleMarkers, scheduleCountdown, lobbyPage, isInformationChannel, INFORMATION_CHANNEL_LABELS} from "./protocol.mjs";
 
 const byId = id => document.getElementById(id);
@@ -588,19 +588,51 @@ function resume() {
   disconnect.hidden = false;
   void refresh();
 }
-window.addEventListener("pageshow", event => {
-  if (event.persisted && ready) resume();
-});
-
-if (await verifyDisplayOrigin({location, fetch})) {
-  ready = true;
-  fullscreen.hidden = !document.fullscreenEnabled;
-  resume();
-  clock();
-  setInterval(clock, 1000);
-  void configureDisplayPwa({location, navigator, document, fetch});
-  void checkForUpdate();
-  setInterval(checkForUpdate, 30 * 60 * 1000);
-} else {
-  reset("Open Adminerva TV on the school’s dedicated secure display site.");
+let startupTimer = 0, startupPending = false, startupRejected = false;
+async function startDisplay() {
+  if (ready || startupPending || startupRejected) return;
+  clearTimeout(startupTimer);
+  if (navigator.onLine === false) {
+    status.textContent = "Offline. Waiting to verify the secure display site.";
+    return;
+  }
+  if (document.hidden) return;
+  startupPending = true;
+  status.textContent = "Verifying the secure display site…";
+  try {
+    const proof = await checkDisplayOrigin({location, fetch});
+    if (proof === "rejected") {
+      startupRejected = true;
+      reset("Open Adminerva TV on the school’s dedicated secure display site.");
+      return;
+    }
+    if (proof !== "verified" || navigator.onLine === false) {
+      status.textContent = "Display site unavailable. Retrying secure connection…";
+      if (!document.hidden && navigator.onLine !== false)
+        startupTimer = setTimeout(startDisplay, 10000);
+      return;
+    }
+    ready = true;
+    fullscreen.hidden = !document.fullscreenEnabled;
+    resume();
+    clock();
+    setInterval(clock, 1000);
+    void configureDisplayPwa({location, navigator, document, fetch});
+    void checkForUpdate();
+    setInterval(checkForUpdate, 30 * 60 * 1000);
+  } finally {
+    startupPending = false;
+  }
 }
+window.addEventListener("pageshow", event => {
+  if (!event.persisted) return;
+  if (ready) resume();
+  else void startDisplay();
+});
+window.addEventListener("online", () => { if (!ready) void startDisplay(); });
+document.addEventListener("visibilitychange", () => {
+  if (!ready && !document.hidden) void startDisplay();
+  else if (!ready) clearTimeout(startupTimer);
+});
+window.addEventListener("pagehide", () => clearTimeout(startupTimer));
+void startDisplay();
