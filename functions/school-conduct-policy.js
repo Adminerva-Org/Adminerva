@@ -5,10 +5,12 @@ const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {normalizeNumericConductRubric,calculateNumericConduct}=require("./school-numeric-conduct-rubric.js");
+const {validAttendanceEvidence}=require("./school-conduct-attendance-evidence.js");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const countBasedEnabled=environment=>environment.ADMINERVA_ENABLE_COUNT_BASED_CONDUCT==="true";
 const actions=new Set(["get_conduct_policy","save_conduct_policy_draft","approve_conduct_policy"]);
 const policyRef=(db,prefix,programId,termId)=>db.doc(prefix+"conduct_policies/"+hash(programId,termId));
 function canonical(v){return Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}
@@ -61,7 +63,7 @@ async function conductPolicyOperation({db,ctx,prefix,input,environment=process.e
   const draft=head?(await tx.get(ref.collection("revisions").doc(String(head.draftRevision)))).data():null;
   if(head&&!validRevision(draft,scope,head.draftRevision))deny("data-loss","Conduct draft requires reconciliation.");
   const active=head?.activeRevision==null?null:await readPinnedPolicy({db,tx,prefix,scope,revision:head.activeRevision});
-  if(input.action==="get_conduct_policy")return {...scope,revision:head?.revision||0,draft:draft?{revision:draft.revision,...normalizePolicy(draft)}:null,active};
+  if(input.action==="get_conduct_policy")return {...scope,countBasedApprovalAvailable:countBasedEnabled(environment),revision:head?.revision||0,draft:draft?{revision:draft.revision,...normalizePolicy(draft)}:null,active};
   const reason=typeof input.reason==="string"?input.reason.trim():"";
   if(input.expectedRevision!==(head?.revision||0)||input.confirmReviewed!==true||reason.length<8||reason.length>500)deny("failed-precondition","Review the exact policy revision and document the decision.");
   const revision=(head?.revision||0)+1,stamp=FieldValue.serverTimestamp();
@@ -74,9 +76,7 @@ async function conductPolicyOperation({db,ctx,prefix,input,environment=process.e
   }else if(input.action==="approve_conduct_policy"){
    if(!head||input.expectedDraftRevision!==head.draftRevision||head.activeRevision===head.draftRevision)deny("failed-precondition","Select an unapproved current draft.");
    const policy=normalizePolicy(draft);
-   // Until the canonical attendance schema supports explicit excusal classification,
-   // count-based rubrics must remain drafts. No speculative mapping or manual bypass.
-   if(policy.rubric.criteria.some(c=>c.kind==="verified_count"))deny("failed-precondition","Count-based conduct policy requires the verified attendance classification adapter before approval.");
+   if(policy.rubric.criteria.some(c=>c.kind==="verified_count")&&(!countBasedEnabled(environment)||policy.zeroCountRule!=="zero_unexcused"))deny("failed-precondition","Count-based conduct rollout and explicit zero-unexcused policy approval are required; perfect-attendance rules remain draft-only.");
    tx.create(ref.collection("approvals").doc(String(head.draftRevision)),{...scope,policyRevision:head.draftRevision,approvalRevision:revision,approvedByPersonId:member.personId,policyDigest:hash(canonical(policy)),reason,createdAt:stamp});
    tx.update(ref,{revision,activeRevision:head.draftRevision,updatedAt:stamp});
    eventAction="conduct_policy_approved";
@@ -85,16 +85,19 @@ async function conductPolicyOperation({db,ctx,prefix,input,environment=process.e
   return {...scope,revision,state:eventAction};
  });
 }
-function numericResult(policy,marks,observed){
- if(!policy||policy.rubric.criteria.some(c=>c.kind==="verified_count"))deny("failed-precondition","Verified attendance classification is required.");
- if(!marks||typeof marks!=="object"||Array.isArray(marks)||Object.keys(marks).length!==policy.rubric.criteria.length)deny("invalid-argument","Review every configured conduct criterion.");
- if(policy.rubric.criteria.some(c=>!observed.some(o=>o.value===c.label&&["observed_strength","needs_support"].includes(o.observation))))deny("failed-precondition","Every criterion requires documented observation evidence.");
- const result=calculateNumericConduct(policy.rubric,{observations:marks});
+function numericResult(policy,marks,observed,evidence=null){
+ if(!policy)deny("failed-precondition","Approved numeric conduct policy required.");
+ const behavioral=policy.rubric.criteria.filter(c=>c.kind==="observed_indicators"),countBased=policy.rubric.criteria.some(c=>c.kind==="verified_count");
+ if(countBased&&(!evidence||!validAttendanceEvidence(evidence,{schoolId:evidence.schoolId,yearId:evidence.yearId,programId:evidence.programId,termId:evidence.termId,sectionId:evidence.sectionId},evidence.personId,evidence.registrationId,policy)))deny("failed-precondition","Verified attendance classification is required.");
+ if(!countBased&&evidence)deny("invalid-argument","Unexpected attendance evidence.");
+ if(!marks||typeof marks!=="object"||Array.isArray(marks)||Object.keys(marks).length!==behavioral.length||behavioral.some(c=>!Object.hasOwn(marks,c.id)))deny("invalid-argument","Review every configured behavioral criterion.");
+ if(behavioral.some(c=>!observed.some(o=>o.value===c.label&&["observed_strength","needs_support"].includes(o.observation))))deny("failed-precondition","Every behavioral criterion requires documented observation evidence.");
+ const result=calculateNumericConduct(policy.rubric,{observations:marks,counts:evidence?.counts||{}});
  if(!result.complete)deny("failed-precondition","Every observable indicator must be reviewed; unknown evidence cannot be scored.");
- return {policyRevision:policy.revision,marks,result,ratings:[{value:"Overall conduct",rating:result.letter}]};
+ return {policyRevision:policy.revision,marks,result,...(evidence?{attendanceEvidence:evidence}:{}),ratings:[{value:"Overall conduct",rating:result.letter}]};
 }
-function numericCurrent(row,policy,observationDigest,observed){
+function numericCurrent(row,policy,observationDigest,observed,evidence=null){
  if(!row||!policy||row.policyRevision!==policy.revision||row.observationDigest!==observationDigest||!positive(row.revision)||!id(row.adviserPersonId)||!["submitted","approved","returned"].includes(row.state)||row.state==="approved"&&(!id(row.approvedByPersonId)||row.approvedByPersonId===row.adviserPersonId))return false;
- try{const calculated=numericResult(policy,row.marks,observed);return equal(calculated.result,row.result)&&equal(calculated.ratings,row.ratings);}catch{return false;}
+ try{const calculated=numericResult(policy,row.marks,observed,evidence);return equal(calculated.result,row.result)&&equal(calculated.ratings,row.ratings)&&equal(calculated.attendanceEvidence||null,row.attendanceEvidence||null); }catch{return false;}
 }
-module.exports={actions,policyRef,normalizePolicy,validRevision,validHead,readPinnedPolicy,conductPolicyOperation,equal,numericResult,numericCurrent};
+module.exports={actions,countBasedEnabled,policyRef,normalizePolicy,validRevision,validHead,readPinnedPolicy,conductPolicyOperation,equal,numericResult,numericCurrent};
