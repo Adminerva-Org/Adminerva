@@ -111,6 +111,36 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    await assert.rejects(assign(req(teacher,"deploy",{blueprintId:matching.id,offeringId,requestKey:"matching-"+submissionSource,submissionSource,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})));
   }
   assert.equal((await db.collection(p+"assessments").where("blueprintId","==",matching.id).get()).size,0);
+  // Test-only preparation uses the actual offering, private key and deployment transaction.
+  const prepareMatching=assessments.createSchoolAssessmentService({db,matchingPreparationEnabled:scope=>scope===schoolId});
+  const prepareWrongSchool=assessments.createSchoolAssessmentService({db,matchingPreparationEnabled:scope=>scope===other});
+  const matchingSettings={blueprintId:matching.id,expectedBlueprintRevision:2,offeringId,requestKey:"matching-canonical",submissionSource:"matching",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()};
+  await assert.rejects(assign(req(teacher,"deploy",{...matchingSettings,matchingPreparationEnabled:true})),{code:"invalid-argument"});
+  await assert.rejects(prepareWrongSchool(req(teacher,"deploy",matchingSettings)),{code:"invalid-argument"});
+  await assert.rejects(prepareMatching(req(student,"deploy",matchingSettings)),{code:"permission-denied"});
+  await assert.rejects(prepareMatching(req(anotherTeacher,"deploy",matchingSettings)),{code:"permission-denied"});
+  await assert.rejects(prepareMatching(req(teacher,"deploy",{...matchingSettings,expectedBlueprintRevision:undefined})),{code:"invalid-argument"});
+  await assert.rejects(prepareMatching(req(teacher,"deploy",{...matchingSettings,expectedBlueprintRevision:1})),{code:"failed-precondition"});
+  await assert.rejects(prepareMatching(req(teacher,"deploy",{...matchingSettings,submissionSource:"text"})),{code:"failed-precondition"});
+  const matchingDeployment=await prepareMatching(req(teacher,"deploy",matchingSettings));
+  const matchingTask=matchingDeployment.taskId;
+  const matchingFrozen=(await db.doc(p+"assessments/"+matchingTask).get()).data();
+  const matchingPrivate=(await db.doc(p+"assessment_private/"+matchingTask).get()).data();
+  assert.equal(matchingFrozen.published,false);
+  assert.equal(matchingFrozen.rubricMax,3);
+  assert.equal(matchingFrozen.offeringId,offeringId);
+  assert.equal(matchingFrozen.blueprintRevision,2);
+  assert.equal(JSON.stringify(matchingFrozen).includes("correctOptionId"),false);
+  assert.equal(JSON.stringify(matchingFrozen).includes("matchingKey"),false);
+  assert.deepEqual(matchingPrivate.matchingKey,[{questionId:"p1",correctOptionId:"a"},{questionId:"p2",correctOptionId:"b"}]);
+  assert.equal(matchingPrivate.schoolId,schoolId);
+  assert.equal(matchingPrivate.blueprintRevision,2);
+  assert.equal((await prepareMatching(req(teacher,"deploy",matchingSettings))).alreadyExisted,true);
+  await assert.rejects(prepareMatching(req(teacher,"deploy",{...matchingSettings,expectedBlueprintRevision:1})),{code:"already-exists"});
+  await assert.rejects(prepareMatching(req(teacher,"publish",{taskId:matchingTask,expectedRevision:1})),{code:"failed-precondition"});
+  assert.equal((await prepareMatching(req(student,"student_task",{taskId:matchingTask}))).assignment,null);
+  assert.equal((await db.doc(p+"assessments/"+matchingTask).get()).data().published,false);
+
 
   // School governance protects a fresh Studio exam opening without preventing
   // safe closure or a read-only retry of an already applied transition.
