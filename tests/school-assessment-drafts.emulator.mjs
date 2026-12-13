@@ -86,6 +86,26 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    [p+"enrollments/"+academics.rowKey(personId,offeringId),{schoolId,personId,offeringId,status:"active"}]
   ];
   await Promise.all(rows.map(([path,data])=>db.doc(path).set(data)));
+  // School governance protects a fresh Studio exam opening without preventing
+  // safe closure or a read-only retry of an already applied transition.
+  const examId="governance-exam",examRef=db.doc(p+"assessments/"+examId),governanceRef=db.doc(p+"class_record_finalizations/"+offeringId);
+  const lockedHead={schoolId,offeringId,revision:1,sourceDigest:"exam-evidence",submissionFreeze:{schoolId,offeringId,submissionId:"b".repeat(64),finalizationRevision:1,sourceDigest:"exam-evidence",subjectAssignmentRevision:1,state:"locked"}};
+  await examRef.set({schoolId,offeringId,ownerUid:teacher,reviewerUid:teacher,title:"Studio governance fixture",submissionSource:"studio",manualOpenRequired:true,manualAccessState:"waiting",manualSessionEpoch:0,published:true,lifecycle:"active",revision:1,dueAt:new Date(Date.now()+600000)});
+  await governanceRef.set(lockedHead);
+  await assert.rejects(assign(req(teacher,"open_exam",{taskId:examId,expectedRevision:1})),{code:"failed-precondition"});
+  assert.equal((await examRef.get()).data().revision,1);
+  assert.equal((await db.doc(p+"studio_exam_session_events/opened_"+examId+"_1").get()).exists,false);
+  await governanceRef.set({...lockedHead,submissionFreeze:{...lockedHead.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"reviewer"}});
+  const opened=await assign(req(teacher,"open_exam",{taskId:examId,expectedRevision:1}));
+  assert.equal(opened.manualAccessState,"open");
+  await governanceRef.set({...lockedHead,officialRecording:{}});
+  const replayOpen=await assign(req(teacher,"open_exam",{taskId:examId,expectedRevision:opened.revision}));
+  assert.equal(replayOpen.alreadyCurrent,true);
+  const closed=await assign(req(teacher,"close_exam",{taskId:examId,expectedRevision:opened.revision}));
+  assert.equal(closed.manualAccessState,"closed");
+  await governanceRef.delete();
+  await examRef.delete();
+
   const resource=await create(req(teacher,"create",{blueprint:{title:"Objective quiz",assessmentType:"Quiz",defaultSubmissionSource:"multiple_choice",choiceSettings:{shuffleQuestions:true,shuffleChoices:true},multipleChoiceQuestions:[question,second,...extra]}}));
   const task=await assign(req(teacher,"deploy",{blueprintId:resource.id,offeringId,requestKey:"objective-request",submissionSource:"multiple_choice",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()}));
   const taskId=task.taskId,taskRef=db.doc(p+"assessments/"+taskId);

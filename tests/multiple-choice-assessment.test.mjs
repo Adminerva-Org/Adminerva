@@ -325,3 +325,30 @@ test("matching freezes private mappings and scores each prompt independently",()
  assert.throws(()=>freezeMatchingQuestions([...draft,{...draft[0],id:"g2"}]));
  assert.throws(()=>freezeMatchingQuestions([{...draft[0],pairs:[{...draft[0].pairs[0],correctOptionId:"foreign"},draft[0].pairs[1]]}]));
 });
+
+
+test("matching bank reuse is explicit and frozen; presentation is stable and key-free",()=>{
+ const {freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores,matchingPresentation}=require("../functions/matching-assessment.js");
+ const group={id:"group",prompt:"Match the terms",allowReuse:false,options:[{id:"a",text:"Alpha"},{id:"b",text:"Beta"},{id:"c",text:"Gamma"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]};
+ const frozen=freezeMatchingQuestions([group]),identity={schoolId:"school",taskId:"task",personId:"person"};
+ assert.equal(frozen.questions[0].allowReuse,false);
+ const repeated=[{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"a"}];
+ assert.throws(()=>normalizeMatchingAnswers(frozen.questions,repeated),{code:"invalid-argument"});
+ assert.throws(()=>checkedMatchingScores(frozen.questions,frozen.key,repeated,frozen.rubric),{code:"invalid-argument"});
+ assert.throws(()=>freezeMatchingQuestions([{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:"a"}))}]),{code:"invalid-argument"});
+ assert.throws(()=>freezeMatchingQuestions([{...group,allowReuse:"false"}]),{code:"invalid-argument"});
+ const settings={shuffleQuestions:true,shuffleChoices:true},before=JSON.stringify(frozen);
+ const display=matchingPresentation(frozen.questions,settings,identity);
+ assert.deepEqual(display,matchingPresentation(frozen.questions,settings,identity));
+ assert.equal(JSON.stringify(frozen),before);
+ assert.equal(JSON.stringify(display).includes("correctOptionId"),false);
+ assert.deepEqual(display[0].options.map(o=>o.id).sort(),["a","b","c"]);
+ assert.deepEqual(display[0].pairs.map(p=>p.id).sort(),["p1","p2"]);
+ assert.throws(()=>matchingPresentation(frozen.questions,settings,{...identity,schoolId:""}),{code:"invalid-argument"});
+ assert.throws(()=>normalizeMatchingAnswers([{...frozen.questions[0],options:[null,{id:"b",text:"Beta"}]}],[]),{code:"invalid-argument"});
+ assert.throws(()=>normalizeMatchingAnswers([{...frozen.questions[0],options:[{id:"a",text:"Alpha"},{id:"a",text:"Duplicate"}]}],[]),{code:"invalid-argument"});
+ const responses=display[0].pairs.map(p=>({questionId:p.id,optionId:p.id==="p1"?"a":"b"}));
+ assert.equal(checkedMatchingScores(frozen.questions,frozen.key,responses,frozen.rubric).awarded,3);
+ const reusable=freezeMatchingQuestions([{...group,allowReuse:true}]);
+ assert.equal(normalizeMatchingAnswers(reusable.questions,repeated).length,2);
+});

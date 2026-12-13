@@ -10,7 +10,7 @@ const {pilotScopes, sameScope, CANONICAL_SCOPE_MODE, requestedTvScope} = require
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const DISPLAY_ACTIONS = new Set(["display_settings", "display_rotate_pin", "display_access_code", "display_rotate_code", "display_disable",
-  "display_device_list", "display_device_revoke"]);
+  "display_device_list", "display_device_revoke", "display_classroom_theme"]);
 const CONTENT_ACTIONS = new Set(["content_list", "content_draft", "content_publish", "content_withdraw"]);
 const ADMIN_ACTIONS = new Set(["admin_notices", "admin_display_view", "admin_display_disable"]);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -299,7 +299,7 @@ function createSchoolClassTvService({
         }
         const settings = await manageDisplayConfig({...args, input: {action: "display_settings"}});
         const devices = await manageDisplayConfig({...args, input: {action: "display_device_list"}});
-        return {...settings, leaseCount: devices.devices.length};
+        return {...settings, leaseCount: devices.devices.length, devices:devices.devices};
       }
       if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,
