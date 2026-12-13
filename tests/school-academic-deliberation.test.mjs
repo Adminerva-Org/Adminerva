@@ -96,3 +96,39 @@ test("attendance context, configured conduct observations, academic award confir
  const {projectAttendance}=require("../functions/school-deliberation-attendance.js");
  assert.equal(contextChecks({...deps,projectAttendance}),23);
 });
+
+function outcomeChecks({conductScale,normalizeConsolidation,conductCurrent,conductDecision,correctionOutcome,nextFollowUp,closedBinding,releaseMatches}){
+ let n=0;const ck=v=>{assert.ok(v);n++;},reject=fn=>{assert.throws(fn);n++;};
+ const criteria={conductValues:["Respect","Responsibility"],conductScale:conductScale(["Consistent","Developing"],["Respect","Responsibility"])};
+ ck(criteria.conductScale.length===2);reject(()=>conductScale(["One"],["Respect"]));reject(()=>conductScale(["Good"," good "],["Respect"]));reject(()=>conductScale(["Good","Fair"],[]));
+ const observations=[{value:"Respect",observation:"observed_strength"},{value:"Responsibility",observation:"needs_support"}];
+ const payload={ratings:[{value:"Respect",rating:"Consistent"},{value:"Responsibility",rating:"Developing"}],reason:"Reviewed documented observations."};
+ const consolidation=normalizeConsolidation(payload,criteria,observations);ck(consolidation.ratings.length===2);
+ reject(()=>normalizeConsolidation(payload,criteria,[observations[0]]));reject(()=>normalizeConsolidation({...payload,ratings:[payload.ratings[0],payload.ratings[0]]},criteria,observations));
+ reject(()=>normalizeConsolidation({...payload,ratings:[{value:"Respect",rating:"Unknown"},payload.ratings[1]]},criteria,observations));
+ const submitted={...consolidation,revision:3,state:"submitted",adviserPersonId:"adviser",observationDigest:"obs"};
+ ck(conductCurrent(submitted,"obs",criteria));ck(!conductCurrent(submitted,"changed",criteria));
+ reject(()=>conductDecision(submitted,"adviser","approve","Reviewed evidence.","obs",criteria));
+ reject(()=>conductDecision(submitted,"leader","approve","Reviewed evidence.","changed",criteria));
+ const approved={...submitted,...conductDecision(submitted,"leader","approve","Reviewed evidence.","obs",criteria)};ck(approved.state==="approved"&&conductCurrent(approved,"obs",criteria));ck(!conductCurrent({...approved,approvedByPersonId:"adviser"},"obs",criteria));
+ ck(conductDecision(submitted,"leader","return","Review more evidence.","obs",criteria).state==="returned");
+ const scope={schoolId:"school",yearId:"year",programId:"program",termId:"term",sectionId:"section"},review={...scope,personId:"student",revision:4,decision:"correction_referral",followUp:{ownerPersonId:"teacher",offeringId:"class",officialRevision:1}};
+ const caseRow={...scope,personId:"student",offeringId:"class",officialRevision:1,caseId:"case",state:"applied",revision:5,appliedRevision:2};
+ const outcome=correctionOutcome(caseRow,scope,review);ck(outcome.appliedRevision===2);
+ ck(!correctionOutcome({...caseRow,schoolId:"foreign"},scope,review));ck(!correctionOutcome({...caseRow,state:"submitted_for_review"},scope,review));ck(!correctionOutcome({...caseRow,appliedRevision:1},scope,review));
+ const base={review,leader:"leader",actor:"teacher",action:"report_follow_up",reason:"Formal case was resolved.",caseOutcome:outcome,now:1000};
+ const reported=nextFollowUp(base);ck(reported.state==="reported");
+ reject(()=>nextFollowUp({...base,actor:"leader"}));reject(()=>nextFollowUp({...base,caseOutcome:null}));
+ const verify={...base,actor:"leader",action:"verify_follow_up",prior:reported};ck(nextFollowUp(verify).state==="resolved");
+ reject(()=>nextFollowUp({...verify,actor:"teacher"}));reject(()=>nextFollowUp({...verify,caseOutcome:{...outcome,caseRevision:6}}));ck(nextFollowUp({...verify,action:"return_follow_up"}).state==="returned");
+ const binding={personId:"student",registrationId:"reg",reviewRevision:4,contextDigest:"context",conductRevision:3,gradeBindings:[{offeringId:"class",subjectId:"subject",revision:1,sourceDigest:"digest"}]};
+ const closure={...scope,sessionId:"session",revision:8,studentBindings:[binding]};
+ ck(closedBinding(closure,scope,"student","reg","session",8)===binding);ck(!closedBinding(closure,scope,"student","wrong","session",8));ck(!closedBinding({...closure,studentBindings:[binding,binding]},scope,"student","reg","session",8));
+ const g=binding.gradeBindings[0],head={schoolId:"school",offeringId:"class",revision:1,releasedRevision:1,sourceDigest:"digest",officialRecording:{schoolId:"school",offeringId:"class",finalizationRevision:1,sourceDigest:"digest"}},grade={...scope,personId:"student",offeringId:"class",subjectId:"subject",finalizationRevision:1,sourceDigest:"digest",status:"finalized",finalGrade:90};
+ ck(releaseMatches(head,grade,g,scope,"student"));ck(!releaseMatches({...head,releasedRevision:0},grade,g,scope,"student"));ck(!releaseMatches({...head,academicRecordReview:{state:"pending"}},grade,g,scope,"student"));ck(!releaseMatches(head,{...grade,personId:"other"},g,scope,"student"));ck(!releaseMatches(head,grade,{...g,sourceDigest:"different"},scope,"student"));
+ return n;
+}
+test("independent conduct approval, follow-up verification and closed Registrar evidence bindings",()=>{
+ const outcomes=require("../functions/school-deliberation-outcomes.js"),context=require("../functions/school-deliberation-record-context.js");
+ assert.equal(outcomeChecks({...outcomes,...context}),34);
+});
