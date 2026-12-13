@@ -374,42 +374,48 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
     blockerCount++;
     if(blockers.length<30)blockers.push({type,message,...extra});
   };
-  const categories=[],categoryKeys=new Set();
+  const categories=[],categoryKeys=new Set(),columnIds=new Set(),linkedKeys=new Set();
+  if(!["raw_weighted","deped_60_100"].includes(settings.gradeComputation))block("unsupported_computation","The grading computation requires reconciliation.");
+  const rosterIds=new Set();
+  for(const row of roster||[]){if(!row.personId||rosterIds.has(row.personId))block("duplicate_roster","The class roster contains a missing or duplicated student identity.");rosterIds.add(row.personId);}
   for(const column of active){
+    if(!column.columnId||columnIds.has(column.columnId))block("duplicate_column","A Class Record column identity is missing or duplicated.");
+    columnIds.add(column.columnId);
+    if(!["manual","assessment"].includes(column.kind)||typeof column.maxPoints!=="number"||!Number.isFinite(column.maxPoints)||column.maxPoints<=0)block("invalid_column","A Class Record column has an invalid type or maximum.",{columnId:column.columnId});
+    if(column.kind==="assessment"){const key=(column.assessmentSource||SCHOOL_SOURCE)+"::"+column.taskId;if(!column.taskId||linkedKeys.has(key))block("duplicate_assessment","An assessment is missing or linked more than once.",{columnId:column.columnId});linkedKeys.add(key);}
     const category=String(column.category||"").trim(),key=category.toLocaleLowerCase("en");
     if(!category){block("uncategorized_column",column.label+" has no grading category.",{columnId:column.columnId});continue;}
     if(!categoryKeys.has(key)){categoryKeys.add(key);categories.push(category);}
   }
   if(!active.length)block("no_active_columns","Add or restore at least one active Class Record column.");
-  const weights=new Map((settings.categoryWeights||[]).map(row=>[
-    String(row.category||"").toLocaleLowerCase("en"),Number(row.weight)||0
-  ]));
+  const weights=new Map();
+  for(const row of settings.categoryWeights||[]){const key=String(row.category||"").trim().toLocaleLowerCase("en"),weight=row.weight;
+    if(!key||weights.has(key)||typeof weight!=="number"||!Number.isFinite(weight)||weight<0||weight>100||Math.abs(weight*1000-Math.round(weight*1000))>1e-7){block("invalid_category_weight","A grading category has a duplicated or invalid weight.");continue;}weights.set(key,weight);}
   let activeWeightTotal=0;
   for(const category of categories){
     const key=category.toLocaleLowerCase("en");
     if(!weights.has(key))block("missing_category_weight","No weight is configured for "+category+".",{category});
-    activeWeightTotal+=weights.get(key)||0;
+    activeWeightTotal+=Math.round((weights.get(key)||0)*1000);
   }
-  if(categories.length&&Math.abs(activeWeightTotal-100)>0.001)
-    block("invalid_weight_total","Active category weights total "+roundGrade(activeWeightTotal)+"%, not 100%.");
-  const manualMap=new Map((manualScores||[]).map(row=>[row.columnId+"::"+row.personId,row]));
-  const gradeMap=new Map((publishedGrades||[]).map(row=>[
-    (row.sourceType||SCHOOL_SOURCE)+"::"+row.taskId+"::"+row.personId,row
-  ]));
-  const stateMap=new Map((cellStates||[]).map(row=>[
-    row.columnId+"::"+row.personId,{...row,status:cleanCellStatus(row.status)}
-  ]));
+  if(categories.length&&activeWeightTotal!==100000)
+    block("invalid_weight_total","Active category weights total "+(activeWeightTotal/1000)+"%, not 100%.");
+  const manualIds=new Set(active.filter(c=>c.kind==="manual").map(c=>c.columnId));
+  const uniqueRows=(rows,key,eligible)=>{const map=new Map();for(const row of rows||[]){if(!rosterIds.has(row.personId)||!eligible(row))continue;const k=key(row);if(map.has(k))block("duplicate_source","Duplicate grade evidence requires reconciliation.",{personId:row.personId});else map.set(k,row);}return map;};
+  const cellKey=row=>JSON.stringify([row.columnId,row.personId]),gradeKey=row=>JSON.stringify([row.sourceType||SCHOOL_SOURCE,row.taskId,row.personId]);
+  const manualMap=uniqueRows(manualScores,cellKey,row=>manualIds.has(row.columnId));
+  const gradeMap=uniqueRows(publishedGrades,gradeKey,row=>linkedKeys.has((row.sourceType||SCHOOL_SOURCE)+"::"+row.taskId));
+  const stateMap=uniqueRows(cellStates,cellKey,row=>columnIds.has(row.columnId));
   const grades=[];
   for(const student of roster||[]){
     const byCategory=new Map(categories.map(category=>[category,{earned:0,max:0,complete:true}]));
     const studentCellStatuses=[];
     let studentReady=true;
     for(const column of active){
-      const category=String(column.category||"").trim();
-      if(!category){studentReady=false;continue;}
-      const bucket=byCategory.get(category)||{earned:0,max:0,complete:true};
-      const state=stateMap.get(column.columnId+"::"+student.personId);
-      const status=state?.status||"normal";
+      const rawCategory=String(column.category||"").trim(),category=categories.find(c=>c.toLocaleLowerCase("en")===rawCategory.toLocaleLowerCase("en"));
+      if(!category||typeof column.maxPoints!=="number"||!Number.isFinite(column.maxPoints)||column.maxPoints<=0||!["manual","assessment"].includes(column.kind)){studentReady=false;continue;}
+      const bucket=byCategory.get(category);
+      const state=stateMap.get(JSON.stringify([column.columnId,student.personId]));
+      const status=state?cleanCellStatus(state.status):"normal";
       if(status!=="normal"){
         studentCellStatuses.push({columnId:column.columnId,status});
         if(status==="exempt"||status==="not_applicable"){
@@ -426,13 +432,13 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
       }
       let score=null;
       if(column.kind==="manual"){
-        const row=manualMap.get(column.columnId+"::"+student.personId);
-        if(row&&row.score!==null&&row.score!==undefined)score=Number(row.score);
+        const row=manualMap.get(JSON.stringify([column.columnId,student.personId]));
+        if(row&&typeof row.score==="number")score=row.score;
       }else{
         const source=column.assessmentSource||SCHOOL_SOURCE;
-        const row=gradeMap.get(source+"::"+column.taskId+"::"+student.personId);
+        const row=gradeMap.get(JSON.stringify([source,column.taskId,student.personId]));
         if(row){
-          if(Math.abs(Number(row.total)-Number(column.maxPoints))>0.000001){
+          if(typeof row.total!=="number"||!Number.isFinite(row.total)||row.total<=0||Math.abs(row.total-column.maxPoints)>0.000001){
             block("assessment_max_changed",student.name+" · "+column.label+
               " published maximum no longer matches this Class Record column.",{
                 personId:student.personId,columnId:column.columnId
@@ -440,7 +446,7 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
             studentReady=false;bucket.complete=false;bucket.max+=Number(column.maxPoints)||0;
             byCategory.set(category,bucket);continue;
           }
-          score=Number(row.awarded);
+          if(typeof row.awarded==="number")score=row.awarded;
         }
       }
       bucket.max+=Number(column.maxPoints)||0;
@@ -449,7 +455,7 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
           personId:student.personId,columnId:column.columnId
         });
         bucket.complete=false;studentReady=false;
-      }else if(score<0||score>Number(column.maxPoints)+0.000001){
+      }else if(score<0||score>column.maxPoints){
         block("invalid_score",student.name+" · "+column.label+" is outside its allowed score range.",{
           personId:student.personId,columnId:column.columnId
         });
@@ -738,10 +744,16 @@ async function readCanonicalOfficialSources({db,tx,schoolId,prefix,offeringId,of
   const inputs={columns,settings,roster,manualScores,publishedGrades,cellStates};
   return {inputs,snapshot:computePeriodSnapshot(inputs),gradingPolicy:resolvedPolicy.policy};
 }
+function computedGradeMatches(a,b){
+  if(!a||!b||a.personId!==b.personId)return false;
+  const key=v=>Array.isArray(v)?v.map(key):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,key(v[k])])):v;
+  const values=g=>[g.initialGrade,g.periodGrade,g.finalGrade,g.categoryScores,g.cellStatuses];
+  return JSON.stringify(key(values(a)))===JSON.stringify(key(values(b)));
+}
 async function verifyCanonicalOfficialSources(args){
   const {snapshot}=await readCanonicalOfficialSources(args),{header,grades}=args;
   if(!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==grades.length||
-    snapshot.grades.some(g=>!grades.some(prior=>prior.personId===g.personId&&prior.finalGrade===g.finalGrade)))
+    snapshot.grades.some(g=>!grades.some(prior=>computedGradeMatches(g,prior))))
     deny("failed-precondition","Live grade evidence changed. Finalize and submit a new revision before recording.");
   return snapshot.sourceDigest;
 }
@@ -1419,7 +1431,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         schoolTaskIds.has(data.taskId)&&personIds.has(data.personId)
       ).map(data=>({
         sourceType:SCHOOL_SOURCE,taskId:data.taskId,personId:data.personId,
-        awarded:Number(data.awarded)||0,total:Number(data.total)||0,
+        awarded:typeof data.awarded==="number"&&Number.isFinite(data.awarded)?data.awarded:null,total:typeof data.total==="number"&&Number.isFinite(data.total)?data.total:null,
         revision:Number(data.revision)||1,publishedAt:millis(data.publishedAt)
       }));
       const historicalGradeDiagnostics=[];
@@ -1460,7 +1472,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         data.schoolId===ctx.schoolId&&manualIds.has(data.columnId)&&personIds.has(data.personId)
       ).map(data=>({
         columnId:data.columnId,personId:data.personId,
-        score:data.score===null?null:Number(data.score),revision:Number(data.revision)||1,
+        score:typeof data.score==="number"&&Number.isFinite(data.score)?data.score:null,revision:Number(data.revision)||1,
         previousScore:data.previousScore===null||data.previousScore===undefined?null:Number(data.previousScore),
         hasPreviousScore:Object.prototype.hasOwnProperty.call(data,"previousScore"),
         updatedAt:millis(data.updatedAt),updatedByUid:data.updatedByUid||null
@@ -2090,7 +2102,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
         if(policy?.submissionFreezeEnabled===true){
           if(!submissionFreezeEnabled(policy))deny("failed-precondition","Submission freeze rollout is disabled.");
           const {snapshot,gradingPolicy}=await readCanonicalOfficialSources({db,tx,schoolId:ctx.schoolId,prefix,offeringId,offering,sheet:currentSheet.data(),header});
-          if(!gradingPolicy?.subjectAssignmentRevision||!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==gradeDocs.length||snapshot.grades.some(g=>!gradeDocs.some(d=>d.data().personId===g.personId&&d.data().finalGrade===g.finalGrade)))deny("failed-precondition","A verified assigned subject grading policy and exact canonical score evidence are required.");
+          if(!gradingPolicy?.subjectAssignmentRevision||!snapshot.ready||snapshot.sourceDigest!==header.sourceDigest||snapshot.grades.length!==gradeDocs.length||snapshot.grades.some(g=>!gradeDocs.some(d=>computedGradeMatches(g,d.data()))))deny("failed-precondition","A verified assigned subject grading policy and exact canonical score evidence are required.");
           submissionFreeze={schoolId:ctx.schoolId,offeringId,submissionId,finalizationRevision:revision,sourceDigest:header.sourceDigest,subjectAssignmentRevision:gradingPolicy.subjectAssignmentRevision,schemeId:gradingPolicy.schemeId,schemeRevision:gradingPolicy.revision,state:"locked"};
         }
         const now=FieldValue.serverTimestamp(),payload={schoolId:ctx.schoolId,offeringId,yearId:offering.yearId,termId:offering.termId,programId:offering.programId,sectionId:offering.sectionId,subjectId:offering.subjectId,
@@ -2589,7 +2601,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   };
 }
 module.exports={
-  createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
+  createSchoolClassRecordService,gradeLifecycleAuditContext,gradeSubmissionEvidenceMatches,gradeApprovalStages,nextGradeApproval,validApprovalPolicy,gradeApprovalProjection,queueStage,officialApprovalHistoryMatches,verifyCanonicalOfficialSources,computePeriodSnapshot,computedGradeMatches,officialRecordingEnabled,assertGradeUnlocked,officialRecordingMatches,cleanColumns,cleanSettings,
   schemeMatchesOffering,schemeSpecificity,schemeScopesOverlap,
   matchesAssessmentTitle,canDiscloseAssessmentSource,exactAssessmentSearchId,exactCustodyCandidate,
   legacyRepositoryDeploymentSections,legacyRepositoryMetadataCandidate,
