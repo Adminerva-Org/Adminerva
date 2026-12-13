@@ -13,6 +13,7 @@
  */
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
+const {actions:exactSchemeActions,exactSchemeOperation}=require("./school-exact-grading-policy.js");
 const {normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage}=require("./school-academic-transmutation.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
@@ -907,6 +908,7 @@ function createSchoolClassRecordService({db,resolveUsers=null}){
   return async request=>{
     const input=request.data||{};
     const ctx=await getSchoolContext({db,request,schoolId:input.schoolId});
+    if(exactSchemeActions.has(input.action))return exactSchemeOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",cleanSettings});
     if(deliberationActions.has(input.action))return deliberationOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,gradeSubmissionEvidenceMatches});
     if(["get_subject_grading_policy","preview_subject_grading_policy","assign_subject_grading_policy"].includes(input.action))return subjectPolicyOperation({db,ctx,prefix:"schools/"+ctx.schoolId+"/",input,cleanSettings,resolveSchoolGradingPolicy,settingsCoreKey});
     if(["list_grade_corrections","get_grade_correction","submit_grade_correction","withdraw_grade_correction","review_grade_correction","decide_grade_correction","apply_grade_correction"].includes(input.action))return correctionOperation({db,ctx,input,prefix:"schools/"+ctx.schoolId+"/",officialRecordingMatches,validApprovalPolicy,gradeApprovalStages,readCanonicalOfficialSources,computePeriodSnapshot,gradeSubmissionEvidenceMatches});
