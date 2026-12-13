@@ -677,6 +677,11 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "display_media_bytes",
+      "fieldPath": "image",
+      "indexes": []
+    },
+    {
       "collectionGroup": "native_client_handoff_rate_limits",
       "fieldPath": "expiresAt",
       "ttl": true,

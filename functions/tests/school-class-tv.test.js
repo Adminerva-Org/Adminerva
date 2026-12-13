@@ -1510,3 +1510,51 @@ test("scheduled notice timezone is scoped to the verified school and checked on 
  current.rows[path]={schoolId:scope.schoolId,timezone:"Asia/Manila"};
  assert.equal((await current.access("teacher",scheduled)).status,"published");
 });
+
+
+test("school display media intake accepts bounded baseline JPEG and rejects unsafe structure",()=>{
+ const {posterImage,MAX_BYTES}=require("../school-display-media.js");
+ const image={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},parsed=posterImage(image);
+ assert.ok(parsed);assert.equal(parsed.width,32);assert.equal(parsed.height,32);
+ assert.match(parsed.assetId,/^[a-f0-9]{64}$/);
+ assert.equal(posterImage({...image,mime:"image/svg+xml"}),null);
+ assert.equal(posterImage({...image,url:"https://example.invalid"}),null);
+ assert.equal(posterImage({...image,base64:Buffer.alloc(MAX_BYTES+1).toString("base64")}),null);
+ const bytes=Buffer.from(image.base64,"base64");
+ const exif=Buffer.concat([bytes.subarray(0,2),Buffer.from([255,225,0,4,0,0]),bytes.subarray(2)]);
+ assert.equal(posterImage({...image,base64:exif.toString("base64")}),null);
+ const trailing=Buffer.concat([bytes,Buffer.from([1,2,255,217])]);
+ assert.equal(posterImage({...image,base64:trailing.toString("base64")}),null);
+ const tooWide=Buffer.from(bytes),sof=tooWide.indexOf(Buffer.from([255,192]));
+ assert.ok(sof>0);tooWide.writeUInt16BE(1921,sof+7);
+ assert.equal(posterImage({...image,base64:tooWide.toString("base64")}),null);
+});
+
+test("school media registry retains immutable drafts and requires exact review revisions",async()=>{
+ const {manageSchoolDisplayMedia}=require("../school-display-media.js");
+ const image={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ const rows=new Map(),writes=[];
+ const db={doc:path=>path,collection:path=>({doc:()=>path+"/audit-"+writes.length})};
+ const tx={get:async path=>({data:()=>rows.get(path)}),set:(path,row)=>{writes.push(path);rows.set(path,row);},create:(path,row)=>{assert.ok(!rows.has(path));writes.push(path);rows.set(path,row);}};
+ const invoke=(input,schoolId="fixture")=>manageSchoolDisplayMedia({db,tx,schoolId,uid:"school-admin",input,now:1000});
+ assert.deepEqual(await invoke({action:"display_media_list"}),{schoolId:"fixture",revision:0,assets:[],limit:30});
+ const draft=await invoke({action:"display_media_create",expectedRevision:0,title:"Poster",image});
+ assert.equal(draft.asset.status,"draft");assert.equal(draft.revision,1);
+ const assetId=draft.asset.assetId;
+ assert.equal((await invoke({action:"display_media_list"})).assets[0].image,undefined);
+ assert.deepEqual((await invoke({action:"display_media_get",assetId})).image,image);
+ assert.equal((await invoke({action:"display_media_list"},"other")).assets.length,0);
+ await assert.rejects(invoke({action:"display_media_get",assetId},"other"),{code:"not-found"});
+ await assert.rejects(invoke({action:"display_media_create",expectedRevision:1,title:"Duplicate",image}),{code:"already-exists"});
+ await assert.rejects(invoke({action:"display_media_review",expectedRevision:0,assetId,screenSafe:true}),{code:"failed-precondition"});
+ await assert.rejects(invoke({action:"display_media_review",expectedRevision:1,assetId,screenSafe:false}),{code:"failed-precondition"});
+ const path="schools/fixture/display_media_bytes/"+assetId,blob=rows.get(path);
+ rows.set(path,{...blob,schoolId:"other"});
+ await assert.rejects(invoke({action:"display_media_review",expectedRevision:1,assetId,screenSafe:true}),{code:"failed-precondition"});
+ rows.set(path,blob);
+ const review=await invoke({action:"display_media_review",expectedRevision:1,assetId,screenSafe:true});
+ assert.equal(review.asset.status,"reviewed");assert.equal(review.revision,2);
+ assert.equal((await invoke({action:"display_media_retire",expectedRevision:2,assetId})).asset.status,"retired");
+ assert.deepEqual(rows.get(path),blob);
+ await assert.rejects(invoke({action:"display_media_review",expectedRevision:3,assetId,screenSafe:true}),{code:"failed-precondition"});
+});
