@@ -232,3 +232,29 @@ test("identification matching preserves raw evidence and requires explicit accep
  assert.equal(choiceReleaseAllowed({submissionSource:"identification",lifecycle:"active",dueAt:{toMillis:()=>100}},99),false);
  assert.equal(choiceReleaseAllowed({submissionSource:"identification",lifecycle:"closed"}),true);
 });
+
+test("identification alternative acceptance updates only untouched automatic private grade drafts",()=>{
+ const {freezeIdentificationQuestions,checkedIdentificationScores,previewIdentificationAcceptance}=require("../functions/multiple-choice-assessment.js");
+ const {planIdentificationGradeUpdates}=require("../functions/identification-review.js");
+ const context={schoolId:"school",taskId:"task",offeringId:"offering"};
+ const frozen=freezeIdentificationQuestions([{id:"q1",prompt:"Meaning of HTML?",points:2,acceptedAnswers:["HyperText Markup Language"]},{id:"q2",prompt:"Meaning of CSS?",points:1,acceptedAnswers:["Cascading Style Sheets"]}]);
+ const answers=Array.from({length:5},()=>[{questionId:"q1",text:"Hyper Text Markup Language"},{questionId:"q2",text:"Cascading Style Sheets"}]);
+ const bindings=answers.map((_,i)=>({submissionId:"submission"+i,head:{personId:"person"+i,currentVersion:1,submissionDigest:"digest"+i,studentUid:"student"+i},identity:{authUid:"student"+i}}));
+ const scores=checkedIdentificationScores(frozen.questions,frozen.key,answers[0],frozen.rubric);
+ const records=bindings.slice(0,4).map((binding,i)=>({id:"grade"+i,data:{...context,personId:binding.head.personId,studentUid:binding.head.studentUid,submissionId:binding.submissionId,submissionVersion:1,submissionDigest:binding.head.submissionDigest,gradeSchema:"rubric_v1",evidenceType:"identification",status:"draft",draftSource:"auto_checker",revision:1,feedback:"",...scores}}));
+ records[1].data.draftSource="teacher";records[2].data.feedback="Teacher note";records[3].data.status="published";
+ const preview=previewIdentificationAcceptance(frozen.questions,frozen.key,frozen.rubric,answers,[{questionId:"q1",value:"hyper text markup language"}]);
+ const args={context,...frozen,answers,bindings,records,preview},before=JSON.stringify(args);
+ const plan=planIdentificationGradeUpdates(args);
+ assert.equal(plan.updates.length,1);assert.equal(plan.updates[0].id,"grade0");
+ assert.equal(plan.updates[0].scores.awarded,3);assert.equal(plan.updates[0].previous.awarded,1);
+ assert.equal(plan.manualPreserved,3);assert.equal(plan.missingGrades,1);assert.equal(plan.pointsAdded,2);
+ assert.ok(plan.writeBytes>0);assert.equal(JSON.stringify(args),before);
+ for(const changes of [{schoolId:"foreign"},{submissionVersion:2},{studentUid:"foreign"}]){
+  assert.throws(()=>planIdentificationGradeUpdates({...args,records:[{...records[0],data:{...records[0].data,...changes}}]}),{code:"failed-precondition"});
+ }
+ assert.throws(()=>planIdentificationGradeUpdates({...args,records:[...records,records[0]]}),{code:"failed-precondition"});
+ const adjusted={...records[0].data,criteria:scores.criteria.map((item,i)=>i===0?{...item,comment:"Teacher adjustment"}:item)};
+ const preserved=planIdentificationGradeUpdates({...args,records:[{...records[0],data:adjusted}]});
+ assert.equal(preserved.updates.length,0);assert.equal(preserved.manualPreserved,1);assert.equal(preserved.missingGrades,4);
+});
