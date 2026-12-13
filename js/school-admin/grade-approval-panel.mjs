@@ -100,7 +100,8 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
         node("p",data.reasonCategory.replaceAll("_"," ")+": "+data.reason,"text-sm break-words"),
         node("p","Supporting evidence: "+data.evidence.label+(data.evidence.kind==="official_grade"?" · Official grade "+data.evidence.finalGrade:" · "+data.evidence.score+"/"+data.evidence.maxPoints)+" · Source revision "+data.evidence.sourceRevision,"text-sm break-words"),
         node("p",data.evidenceNote,"text-sm break-words"));
-      if(data.applicationProposal)detail.append(node("p","Corrected manual score: "+data.applicationProposal.proposedManualScore+" / "+data.evidence.maxPoints+" · Recomputed final grade: "+data.proposedFinalGrade,"text-sm font-bold"));
+      if(data.applicationProposal?.kind==="manual")detail.append(node("p","Corrected manual score: "+data.applicationProposal.proposedManualScore+" / "+data.evidence.maxPoints+" · Recomputed final grade: "+data.proposedFinalGrade,"text-sm font-bold"));
+      if(data.applicationProposal?.kind==="encoding")detail.append(node("p","Verified recomputed final grade: "+data.applicationProposal.verifiedFinalGrade+" · No raw score changes.","text-sm font-bold"));
       if(result.stale)detail.append(node("p","Source evidence changed. Application or approval is blocked.","text-sm font-bold"));
       if(data.currentStage==="application"&&!result.applicationEnabled){detail.append(node("p","Application is disabled or this proposal requires further source reconciliation. Official grades remain unchanged.","text-sm"));return;}
       const blockedApproval=result.stale||(data.currentStage==="registrar"&&!result.applicationSupported);
