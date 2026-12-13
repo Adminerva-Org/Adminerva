@@ -14,7 +14,7 @@ test("platform guidance recognizes desktop, Android, iOS and iPadOS",()=>{
  assert.match(getInstallHint("windows",{installPrompt:true}),/Install web app/);
  assert.match(getInstallHint("windows",{standalone:true}),/already open/);
 });
-const signedAndroidUrl="https://github.com/Adminerva-Org/Adminerva/releases/download/android-install-v0.2.0/Adminerva-0.2.0-android-universal.apk";
+const signedAndroidUrl="https://github.com/Adminerva-Org/Adminerva/releases/download/android-install-v0.2.1/Adminerva-0.2.1-android-universal.apk";
 test("public downloads page is navigable and never fabricates native release links",()=>{
  const html=readFileSync(new URL("../downloads.html",import.meta.url),"utf8");
  const shell=readFileSync(new URL("../js/core/public-shell.mjs",import.meta.url),"utf8");
