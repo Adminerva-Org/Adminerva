@@ -31,12 +31,17 @@ export function createTenantSchoolPicker({host,status,onBeforeChange=async()=>{}
       if(state.context){
         remember(state.context.uid,state.context.schoolId);
         document.documentElement.dataset.adminervaSchoolRoles=(state.context.roles||[]).join(",");
-        document.dispatchEvent(new CustomEvent("adminerva:school-ready",{detail:{
+        const detail={
           schoolId:state.context.schoolId,roles:state.context.roles,
           compatibilityMode:state.context.compatibilityMode,enrollmentMode:state.context.enrollmentMode,generation:state.generation
-        }}));
+        };
+        document.documentElement.dataset.adminervaSchoolContext=JSON.stringify(detail);
+        document.dispatchEvent(new CustomEvent("adminerva:school-ready",{detail}));
       }
-      if(!state.context)delete document.documentElement.dataset.adminervaSchoolRoles;
+      if(!state.context){
+        delete document.documentElement.dataset.adminervaSchoolContext;
+        delete document.documentElement.dataset.adminervaSchoolRoles;
+      }
       renderSchoolSwitcher(host,{
         options:state.options||[],schoolId:state.context?.schoolId||null,
         onSelect:async schoolId=>{
