@@ -499,6 +499,9 @@ const initializeNavigation = () => {
       workspaceButton.setAttribute("aria-controls",panel.id);
       const sync=()=>workspaceButton.setAttribute("aria-expanded",String(switcher.open));
       switcher.addEventListener("toggle",sync);sync();
+      workspaceButton.addEventListener("click",()=>{
+        if(switcher.open&&close.getClientRects().length)close.focus({preventScroll:true});
+      });
       close.addEventListener("click",event=>{
         event.stopPropagation();switcher.open=false;
         (workspaceButton.getClientRects().length?workspaceButton:summary)?.focus({preventScroll:true});

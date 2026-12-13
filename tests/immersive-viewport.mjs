@@ -435,6 +435,7 @@ try{
           await dock.getByRole("button",{name:"Workspaces"}).click();
           assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),"");
           const sheet=page.locator(".av-workspace-menu"),sheetBox=await sheet.boundingBox();
+          assert.equal(await sheet.getByRole("button",{name:"Close workspace selector"}).evaluate(n=>document.activeElement===n),true);
           assert.ok(sheetBox&&sheetBox.x>=-1&&sheetBox.x+sheetBox.width<=viewport.width+1);
           assert.ok(sheetBox.y>=-1&&Math.abs(sheetBox.y+sheetBox.height-viewport.height)<=3,"Sheet anchored to bottom");
           await sheet.getByRole("button",{name:"Close workspace selector"}).click();

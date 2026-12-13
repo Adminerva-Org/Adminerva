@@ -14,7 +14,7 @@ test("phone Home dock reuses admitted navigation and has no parallel data routes
  assert.match(dock,/root.scrollIntoView/);assert.doesNotMatch(dock,/fetch\(|httpsCallable\(|collection\(/);
  assert.match(css,/\.av-phone-dock\{display:none\}/);assert.match(css,/max-width:767px/);
  assert.match(css,/safe-area-inset-bottom/);assert.match(css,/body:has\(dialog\[open\]\)/);
- for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home1/);
+ for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home2/);
 });
 
 test("school-only native sign-in shell stages local accessible visual assets on both platforms",()=>{
