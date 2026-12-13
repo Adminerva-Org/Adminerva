@@ -1,4 +1,4 @@
-import {visualMetrics} from "./platform-operations-visuals.mjs?v=20261213-visual3";
+import {visualMetrics} from "./platform-operations-visuals.mjs?v=20261213-activity5";
 import {operationsAttention} from "./platform-operations-attention.mjs?v=20261213-action2";
 import {app,auth} from "./firebase-core.js?v=1.3.0";
 import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
@@ -141,7 +141,12 @@ function renderVisuals(data){
  const accounts=metricCard(host,"Observed account activity","Distinct browser-reporting accounts in each available lookback window; windows overlap and are not additive.",logsHref());
  if(model.accountWindows.length){
   for(const row of model.accountWindows){const line=node("div","","opc-visual-bar-label");line.append(node("span",row.hours===.25?"15 minutes":row.hours===1?"1 hour":row.hours===24?"24 hours":row.hours===168?"7 days":"30 days"),node("strong",row.accounts.toLocaleString()+(row.capped?"+":"")));accounts.append(line);}
-  accounts.append(node("p","Capped values are lower bounds; all values exclude unreported activity.","opc-visual-caption"));
+  if(model.series.some(row=>row.browserAccounts!==null&&row.coverage!=="uncovered")){
+   const plot=node("div","","opc-visual-plot"),max=Math.max(1,...model.series.map(row=>row.browserAccounts??0));
+   for(const row of model.series){const col=node("div","","opc-visual-column");col.dataset.coverage=row.browserAccounts===null?"uncovered":row.coverage;col.title=when(row.at)+" · "+(row.browserAccounts===null||row.coverage==="uncovered"?"Not covered":row.browserAccounts+" observed accounts ("+row.coverage+")");col.setAttribute("role","img");col.setAttribute("aria-label",col.title);const bar=node("div","","opc-visual-latency");if(row.browserAccounts!==null&&row.coverage!=="uncovered")bar.style.height=(row.browserAccounts/max*100)+"%";col.append(bar);plot.append(col);}
+   accounts.append(plot);
+  }
+  accounts.append(node("p","Capped values are lower bounds; all values exclude unreported activity. Per-bucket accounts may repeat across buckets.","opc-visual-caption"));
  }else accounts.append(node("p","Account-window evidence unavailable.","opc-muted"));
  const authCard=metricCard(host,"Authentication & session events","Recorded authentication-module outcomes and browser session reports; not all login attempts or unique sessions.",logsHref());barRows(authCard,model.authentication);
  const devices=metricCard(host,"Device distribution","Share of recorded browser events, not unique devices.",logsHref());distributionDonut(devices,model.distributions.devices);
