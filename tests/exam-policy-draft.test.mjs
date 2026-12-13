@@ -70,3 +70,20 @@ test("proposed in-app observation scope is revisioned and remains separate from 
  assert.equal(record.informationalOnly,true);assert.equal(record.observationProfile,undefined);
  assert.equal(record.enabled,false);
 });
+
+test("policy reference metadata is validated, school-scoped and preserved in immutable revisions",async()=>{
+ const {call,rows,path,prefix}=fixture();
+ const provenance={source:"School examination manual",edition:"2026",section:"Assessment notices",reason:"Annual review",proposedEffectiveDate:"2027-01-10"};
+ const input={notice:"Exam notice",retentionDays:7,expectedRevision:0,provenance};
+ await assert.rejects(call("exam_policy_draft_save",{...input,provenance:{...provenance,proposedEffectiveDate:"2027-02-30"}}),{code:"invalid-argument"});
+ await assert.rejects(call("exam_policy_draft_save",{...input,provenance:{...provenance,schoolId:"school-b"}}),{code:"invalid-argument"});
+ const saved=await call("exam_policy_draft_save",input);assert.deepEqual(saved.provenance,provenance);
+ assert.equal(rows.get(path+"/revisions/1").schoolId,"school-a");
+ await assert.rejects(call("exam_policy_draft_save",{notice:"Changed",retentionDays:7,expectedRevision:1}),{code:"failed-precondition"});
+ await call("exam_policy_notice_approve",{expectedRevision:1,expectedApprovedRevision:0,confirmInformationalOnly:true});
+ assert.deepEqual(rows.get(prefix+"exam_integrity_config/approved_notice/revisions/1").provenance,provenance);
+ await call("exam_policy_draft_save",{...input,expectedRevision:1,provenance:{...provenance,edition:"2027"}});
+ assert.deepEqual(rows.get(path+"/revisions/1").provenance,provenance);
+ assert.equal(rows.get(path).provenance.edition,"2027");
+ assert.equal(rows.get(path).enabled,false);
+});
