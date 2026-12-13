@@ -173,15 +173,17 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await assignOtherSchoolOnly(req(teacher,"list_teacher"))).identificationDeploymentVersion,0);
   assert.equal((await assignIdentification(req(teacher,"list_teacher"))).identificationDeploymentVersion,1);
   await assert.rejects(assignIdentification(req(student,"list_teacher")),{code:"permission-denied"});
-  const idSettings={blueprintId:prepared.id,offeringId,requestKey:"id-real-deployment",submissionSource:"identification",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()};
+  const idSettings={blueprintId:prepared.id,expectedBlueprintRevision:1,offeringId,requestKey:"id-real-deployment",submissionSource:"identification",opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()};
   await assert.rejects(assign(req(teacher,"deploy",{...idSettings,identificationDeploymentEnabled:true})),{code:"invalid-argument"});
   await assert.rejects(assignIdentification(req(student,"deploy",idSettings)),{code:"permission-denied"});
   await assert.rejects(assignIdentification(req(teacher,"deploy",{...idSettings,submissionSource:"text"})),{code:"failed-precondition"});
   await assert.rejects(assignIdentification(req(teacher,"deploy",{...idSettings,blueprintId:resource.id})),{code:"failed-precondition"});
+  await assert.rejects(assignIdentification(req(teacher,"deploy",{...idSettings,expectedBlueprintRevision:2})),{code:"failed-precondition"});
   const idDeployment=await assignIdentification(req(teacher,"deploy",idSettings));
   const idTask=idDeployment.taskId,idTaskRef=db.doc(p+"assessments/"+idTask);
   const idDeploymentRetry=await assignIdentification(req(teacher,"deploy",idSettings));
   assert.equal(idDeploymentRetry.taskId,idTask);assert.equal(idDeploymentRetry.alreadyExisted,true);
+  await assert.rejects(assignIdentification(req(teacher,"deploy",{...idSettings,expectedBlueprintRevision:2})),{code:"already-exists"});
   const idFrozen=(await idTaskRef.get()).data();
   assert.equal(idFrozen.published,false);assert.equal(idFrozen.rubricMax,3);
   assert.deepEqual(idFrozen.rubric,record.rubric);

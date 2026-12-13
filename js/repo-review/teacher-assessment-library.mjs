@@ -1910,7 +1910,7 @@ async function setExamOpening(task,opening){
 const MAX_BULK_DEPLOYMENTS=20;
 let deployOfferings=[],deploySelectedOfferings=new Set(),deploySucceededOfferings=new Set(),
   deployRequestKeys=new Map(),deployDatePicker=null,deployTimesEdited=false,deployAttempted=false,deployRangePending=false,
-  deployVariantReview=null,deployVariantLoading=false;
+  deployVariantReview=null,deployVariantLoading=false,deployRun=null;
 function deploySelectionKey(){return [...deploySelectedOfferings].sort().join("|");}
 function syncDeploymentPersonalizationReview(){
   if(!deploying||!personalized(deploying)||!personalizationState?.calculated||
@@ -2007,8 +2007,8 @@ function renderDeploymentOfferings(){
     label.textContent=deploymentOfferingLabel(offering);
     const remove=document.createElement("button");remove.type="button";remove.className="rounded-full px-1 text-blue-800 hover:bg-blue-100";
     remove.setAttribute("aria-label","Remove "+deploymentOfferingLabel(offering));
-    remove.textContent="×";remove.disabled=pendingWrite;
-    remove.addEventListener("click",()=>{deploySelectedOfferings.delete(id);deployRequestKeys.delete(id);renderDeploymentOfferings();});
+    remove.textContent="×";remove.disabled=pendingWrite||deployAttempted;
+    remove.addEventListener("click",()=>{if(deployAttempted||pendingWrite)return;deploySelectedOfferings.delete(id);deployRequestKeys.delete(id);renderDeploymentOfferings();});
     chip.append(label,remove);selected.append(chip);
   }
   for(const offering of visible){
@@ -2019,8 +2019,9 @@ function renderDeploymentOfferings(){
     const checkbox=document.createElement("input");checkbox.type="checkbox";
     checkbox.className="mt-1 h-4 w-4 shrink-0";
     checkbox.checked=deploySelectedOfferings.has(offering.offeringId);
-    checkbox.disabled=already||pendingWrite;
+    checkbox.disabled=already||pendingWrite||deployAttempted;
     checkbox.addEventListener("change",()=>{
+      if(deployAttempted||pendingWrite)return;
       if(checkbox.checked){
         if(deploySelectedOfferings.size>=MAX_BULK_DEPLOYMENTS){
           checkbox.checked=false;el("tl-deploy-feedback").textContent="Select no more than "+MAX_BULK_DEPLOYMENTS+" classes at a time.";return;
@@ -2048,8 +2049,8 @@ function renderDeploymentOfferings(){
     ?"Continue · check variants"
     :"Deploy to "+deploySelectedOfferings.size+" class"+(deploySelectedOfferings.size===1?"":"es");
   updateDeploymentVariantMessage();
-  el("tl-deploy-select-visible").disabled=!deployReady||pendingWrite;
-  el("tl-deploy-clear").disabled=!deploySelectedOfferings.size||pendingWrite;
+  el("tl-deploy-select-visible").disabled=!deployReady||pendingWrite||deployAttempted;
+  el("tl-deploy-clear").disabled=!deploySelectedOfferings.size||pendingWrite||deployAttempted;
 }
 function calendarDateStamp(date){
   return [date.getFullYear(),String(date.getMonth()+1).padStart(2,"0"),String(date.getDate()).padStart(2,"0")].join("-");
@@ -2114,7 +2115,7 @@ async function prepareDeployment(item){
   // Deployment settings come first; do not force the blueprint's old
   // variant target before knowing which new course offerings are selected.
   deploying=item;deployOfferings=[];deploySelectedOfferings.clear();deploySucceededOfferings.clear();
-  deployRequestKeys.clear();deployAttempted=false;deployTimesEdited=false;deployRangePending=false;
+  deployRequestKeys.clear();deployRun=null;deployAttempted=false;deployTimesEdited=false;deployRangePending=false;
   deployVariantReview=null;deployVariantLoading=false;
   el("tl-deploy-title").textContent=item.title;
   const shuffleSummary=el("tl-deploy-choice-settings");shuffleSummary.hidden=item.defaultSubmissionSource!=="multiple_choice";shuffleSummary.textContent=choiceSettingsLabel(item.choiceSettings)+". This order policy is frozen for the class deployment.";
@@ -2237,15 +2238,22 @@ el("tl-lifecycle-form").addEventListener("submit",event=>{
     finally{pendingWrite=false;[...form.elements].forEach(control=>control.disabled=false);}
   })();
 });
-el("tl-cancel-deploy").addEventListener("click",()=>{if(!pendingWrite)el("tl-deploy-dialog").close();});
-el("tl-deploy-dialog").addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
+function canCloseDeployment(){
+  if(pendingWrite)return false;
+  if(deployAttempted&&deployRun&&deploySucceededOfferings.size<deployRun.ids.length)
+    return window.confirm("Some deployment requests have not been confirmed. Closing discards the in-session retry keys. Refresh the deployed list before starting another operation; do not repeat uncertain class deployments. Close anyway?");
+  return true;
+}
+el("tl-cancel-deploy").addEventListener("click",()=>{if(canCloseDeployment())el("tl-deploy-dialog").close();});
+el("tl-deploy-dialog").addEventListener("cancel",event=>{if(!canCloseDeployment())event.preventDefault();});
 el("tl-deploy-dialog").addEventListener("close",()=>{
   ++deployEpoch;deployReady=false;deploying=null;deployOfferings=[];
-  deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();deployAttempted=false;deployRangePending=false;
+  deploySelectedOfferings.clear();deploySucceededOfferings.clear();deployRequestKeys.clear();deployRun=null;deployAttempted=false;deployRangePending=false;
   deployVariantReview=null;deployVariantLoading=false;
 });
 el("tl-deploy-offering-search").addEventListener("input",renderDeploymentOfferings);
 el("tl-deploy-select-visible").addEventListener("click",()=>{
+  if(deployAttempted||pendingWrite)return;
   const existing=previouslyDeployedOfferingIds();
   for(const offering of matchingDeployOfferings()){
     if(existing.has(offering.offeringId)||deploySucceededOfferings.has(offering.offeringId))continue;
@@ -2255,6 +2263,7 @@ el("tl-deploy-select-visible").addEventListener("click",()=>{
   renderDeploymentOfferings();
 });
 el("tl-deploy-clear").addEventListener("click",()=>{
+  if(deployAttempted||pendingWrite)return;
   for(const id of deploySelectedOfferings)deployRequestKeys.delete(id);
   deploySelectedOfferings.clear();renderDeploymentOfferings();
 });
@@ -2325,28 +2334,40 @@ el("tl-deploy-form").addEventListener("submit",event=>{
     }
   }
   const resource=deploying,settings={
-    blueprintId:resource.id,
+    blueprintId:resource.id,expectedBlueprintRevision:resource.contentRevision,
     submissionSource:personalized(resource)?"studio":form.elements.submissionSource.value,
     opensAt:opensAt.toISOString(),dueAt:dueAt.toISOString(),
     allowLateSubmissions:form.elements.allowLateSubmissions.checked===true,
     manualOpenRequired:form.elements.manualOpenRequired.checked===true
   };
+  // Pin the original actor/school and immutable settings across partial retries.
+  if(!deployRun){
+    const lease=picker.scope.lease();
+    if(auth.currentUser?.uid!==lease.uid){el("tl-deploy-feedback").textContent="Your signed-in account changed. Reload before deploying.";return;}
+    if(!Number.isInteger(settings.expectedBlueprintRevision)||settings.expectedBlueprintRevision<1){el("tl-deploy-feedback").textContent="Reload to verify the assessment revision before deploying.";return;}
+    deployRun={lease,settings:Object.freeze({...settings}),ids:Object.freeze([...ids])};
+    for(const offeringId of ids)deployRequestKeys.set(offeringId,crypto.randomUUID());
+  }
+  const run=deployRun;
   void (async()=>{
     pendingWrite=true;deployAttempted=true;
     const controls=[...form.elements].filter(control=>!control.disabled);
     controls.forEach(control=>control.disabled=true);
     const failures=[];let completed=0;
     try{
-      for(const offeringId of ids){
+      for(const offeringId of run.ids){
         if(deploySucceededOfferings.has(offeringId))continue;
         const offering=deployOfferings.find(entry=>entry.offeringId===offeringId);
         const name=offering?deploymentOfferingLabel(offering):offeringId;
-        const requestKey=deployRequestKeys.get(offeringId)||crypto.randomUUID();
-        deployRequestKeys.set(offeringId,requestKey);
-        const status="Preparing "+(completed+failures.length+1)+" of "+ids.length+" classes: "+name+"…";
+        const requestKey=deployRequestKeys.get(offeringId);
+        const status="Preparing "+(deploySucceededOfferings.size+failures.length+1)+" of "+run.ids.length+" classes: "+name+"…";
         say(status);el("tl-deploy-feedback").textContent=status;
         try{
-          await performScoped(scopedAssessmentApi,"deploy",{...settings,offeringId,requestKey});
+          picker.scope.assertLease(run.lease);
+          if(auth.currentUser?.uid!==run.lease.uid||!requestKey)throw Error("Your verified account or deployment request changed. Reload before retrying.");
+          const receipt=(await scopedAssessmentApi({action:"deploy",schoolId:run.lease.schoolId,...run.settings,offeringId,requestKey})).data;
+          picker.scope.assertLease(run.lease);
+          if(auth.currentUser?.uid!==run.lease.uid||!receipt?.taskId)throw Error("Deployment acknowledgement is uncertain. Verify the original account and retry the same request.");
           deploySucceededOfferings.add(offeringId);
           deploySelectedOfferings.delete(offeringId);
           completed++;
@@ -2356,14 +2377,14 @@ el("tl-deploy-form").addEventListener("submit",event=>{
       }
       if(!failures.length){
         el("tl-deploy-dialog").close();
-        await refreshAfterWrite("Prepared "+completed+" independent class deployment"+(completed===1?"":"s")+
+        await refreshAfterWrite("Prepared "+run.ids.length+" independent class deployment"+(run.ids.length===1?"":"s")+
           ". Each remains private until published individually.");
       }else{
-        const summary="Prepared "+completed+" of "+ids.length+" selected class"+(ids.length===1?"":"es")+
-          ". "+failures.length+" could not be prepared. Retry reuses each class's request ID. "+
+        const summary="Confirmed "+deploySucceededOfferings.size+" of "+run.ids.length+" selected class"+(run.ids.length===1?"":"es")+
+          ". "+failures.length+" request(s) failed or have uncertain acknowledgement. Retry uses the original class, revision, settings and request ID. "+
           failures.join(" | ");
         el("tl-deploy-feedback").textContent=summary;say(summary);
-        if(completed)try{await refresh();}catch{/* successful writes are retained */}
+        try{picker.scope.assertLease(run.lease);if(auth.currentUser?.uid===run.lease.uid)await refresh();}catch{/* preserve exact retry state */}
       }
     }finally{
       pendingWrite=false;controls.forEach(control=>control.disabled=false);

@@ -78,6 +78,9 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
    const blueprintId=checkId(input.blueprintId,"Blueprint ID",128);
    const offeringId=checkId(input.offeringId,"Course offering ID",330);
    const key=checkId(input.requestKey,"Request key",100);
+   const expectedBlueprintRevision=input.expectedBlueprintRevision;
+   if(expectedBlueprintRevision!==undefined&&(!Number.isInteger(expectedBlueprintRevision)||expectedBlueprintRevision<1))
+    deny("invalid-argument","The selected blueprint revision is invalid.");
    const source=input.submissionSource;
    if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
       !(source===IDENTIFICATION_SOURCE&&identificationDeployReady))
@@ -125,12 +128,15 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       if(prior.schoolId===ctx.schoolId&&prior.ownerUid===ctx.uid&&
         prior.blueprintId===blueprintId&&prior.offeringId===offeringId&&
         prior.requestKey===key&&prior.submissionSource===source&&
+        (expectedBlueprintRevision===undefined||prior.blueprintRevision===expectedBlueprintRevision)&&
         prior.opensAt.toMillis()===start.toMillis()&&prior.dueAt.toMillis()===end.toMillis()&&
         Boolean(prior.allowLateSubmissions)===allowLateSubmissions&&
         Boolean(prior.manualOpenRequired)===manualOpenRequired)
        {result={taskId,status:"deployed",published:prior.published===true,alreadyExisted:true};return;}
       deny("already-exists","This deployment request was already used with different details.");
     }
+    if(expectedBlueprintRevision!==undefined&&original.contentRevision!==expectedBlueprintRevision)
+      deny("failed-precondition","The private assessment changed. Reload and review before preparing new class deployments.");
     // Only non-confidential blueprint fields; copy by value, never reference mutable
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. The production

@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-identification-deploy/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-deployment-retry/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -300,4 +300,14 @@ test("identification AI proposals are bounded, mode-specific and preserve matchi
  assert.match(source,/identificationEnhancementPayload\(original,mode\)/);
  assert.match(source,/Existing answers are retained/);
  assert.match(source,/JSON\.stringify\(snapshot\(\)\)===fingerprint/);
+});
+
+test("class deployment retries pin actor, revision, settings and request identity",()=>{
+  assert.match(library,/expectedBlueprintRevision:resource\.contentRevision/);
+  assert.match(library,/deployRun=\{lease,settings:Object\.freeze\(\{\.\.\.settings\}\),ids:Object\.freeze\(\[\.\.\.ids\]\)\}/);
+  assert.match(library,/for\(const offeringId of run\.ids\)/);
+  assert.match(library,/picker\.scope\.assertLease\(run\.lease\)/);
+  assert.match(library,/schoolId:run\.lease\.schoolId,\.\.\.run\.settings,offeringId,requestKey/);
+  assert.match(library,/checkbox\.disabled=already\|\|pendingWrite\|\|deployAttempted/);
+  assert.match(library,/canCloseDeployment/);
 });
