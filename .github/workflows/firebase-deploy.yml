@@ -85,6 +85,10 @@ jobs:
             elif [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
                tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
               scope=school_class_tv
+            elif grep -qxF "functions/school-announcements.js" <<< "$changes" &&
+               grep -Eq '^functions/school-class-tv-(feed|lobby)\.js$' <<< "$changes" &&
+               [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(school-announcements\.js|school-class-tv-(feed|lobby)\.js|tests/school-class-tv\.test\.js)$' || true)" ]]; then
+              scope=school_class_tv_communications
             elif grep -Eq '^functions/(school-class-tv(-[a-z-]+)?|school-display-channel(s|-types)|school-display-queue|school-branding)\.js$' <<< "$changes" &&
                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^(firestore\.indexes\.json|functions/(index\.js|school-class-tv(-[a-z-]+)?\.js|school-display-channel(s|-types)\.js|school-display-queue\.js|school-branding\.js|school-profile\.js|school-attendance\.js|tests/school-class-tv(-[a-z-]+)?\.test\.js))$' || true)" ]]; then
               scope=school_class_tv
@@ -270,8 +274,11 @@ jobs:
         id: class_tv_deploy
         # Both Secret Manager bindings must exist before merge. Runtime pilot
         # and display origin stay disabled unless separately configured.
-        if: steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance'
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance' || steps.deploy_scope.outputs.scope == 'school_class_tv_communications'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolClassTv,functions:schoolClassTvDisplay --non-interactive
+      - name: Deploy classroom TV announcement consumers
+        if: steps.deploy_scope.outputs.scope == 'school_class_tv_communications'
+        run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolAnnouncements,functions:platformAnnouncements,functions:scheduledAnnouncements --non-interactive
       - name: Deploy changed institution profile and branding consumer with TV
         if: (steps.deploy_scope.outputs.scope == 'school_class_tv' || steps.deploy_scope.outputs.scope == 'school_class_tv_attendance') && steps.deploy_scope.outputs.class_tv_profile == 'true'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:schoolProfile --non-interactive

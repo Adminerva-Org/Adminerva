@@ -128,6 +128,24 @@ export function receivedLobbyFeed(reply,elapsedMs){
   return {channelType:reply.channelType,displayMode:"information_tv",label:reply.label,schoolName:reply.schoolName,schoolShortName:reply.schoolShortName??"",
     timeZone:reply.timeZone,date:reply.date,displayTimeMs:reply.serverNow,ttlMs,itemState:reply.itemState,items,presentation,schoolLogo:publicSchoolLogo(reply.schoolLogo),serviceInfo:publicServiceInfo(reply.serviceInfo,reply.validUntil),queue:publicQueueInfo(reply.queue,reply.validUntil,reply.channelType)};
 }
+// Optional classroom school-notice projection; malformed metadata fails closed
+// for this panel only. The classroom feed itself remains usable.
+export function classroomSchoolNotices(reply){
+  const rows=reply.schoolNotices;
+  if(reply.schoolNoticeState!=="ready"||!Array.isArray(rows)||rows.length>12)return {schoolNoticeState:"unavailable",schoolNotices:[]};
+  const items=[];
+  for(const row of rows){
+    if(!plain(row?.title,100)||!row.title.trim()||!plain(row.body,300)||!row.body.trim()||!Number.isSafeInteger(row.visibleUntil)||row.visibleUntil<reply.validUntil)return {schoolNoticeState:"unavailable",schoolNotices:[]};
+    let event=null;
+    if(row.event!=null){
+      const e=row.event;
+      if(!Number.isSafeInteger(e.startsAt)||e.startsAt<=0||!Number.isSafeInteger(e.endsAt)||e.endsAt>8640000000000000||e.startsAt>=e.endsAt||e.endsAt-e.startsAt>31*86400000||e.endsAt<row.visibleUntil)return {schoolNoticeState:"unavailable",schoolNotices:[]};
+      event={startsAt:e.startsAt,endsAt:e.endsAt};
+    }
+    items.push({title:row.title,body:row.body,visibleUntil:row.visibleUntil,...(event?{event}:{})});
+  }
+  return {schoolNoticeState:"ready",schoolNotices:items};
+}
 export function receivedFeed(reply, elapsedMs) {
   if(isInformationChannel(reply))return receivedLobbyFeed(reply,elapsedMs);
   if (!isClassroomChannel(reply) || !plain(reply.label, 100) || !reply.label.trim() ||
@@ -160,6 +178,7 @@ export function receivedFeed(reply, elapsedMs) {
     displayTimeMs: reply.serverNow,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
+    ...classroomSchoolNotices(reply),
     schedule: reply.scheduleState === "ready" ? schedule : [],
     items: reply.itemState === "ready" ? items : []};
 }

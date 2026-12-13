@@ -532,3 +532,15 @@ test("anonymous queue projection permits only eligible information channels and 
  assert.equal(receivedFeed({...reply,channelType:"lobby"},0).queue,null);
  assert.equal(receivedFeed({...reply,channelType:"faculty"},0).queue,null);
 });
+
+test("classroom school notices project only public safe fields and malformed optional panel fails closed",()=>{
+ const item={title:"School event",body:"Public event",visibleUntil:feed.validUntil,event:{startsAt:start+30000,endsAt:start+60000},authorUid:"not projected"};
+ const good=receivedFeed({...feed,schoolNoticeState:"ready",schoolNotices:[item]},0);
+ assert.equal(good.schoolNoticeState,"ready");
+ assert.deepEqual(good.schoolNotices,[{title:item.title,body:item.body,visibleUntil:item.visibleUntil,event:item.event}]);
+ assert.equal(receivedFeed(feed,0).schoolNoticeState,"unavailable");
+ for(const bad of [{...item,visibleUntil:start},{...item,event:{startsAt:0,endsAt:1}},{...item,title:"" }]){
+   const projected=receivedFeed({...feed,schoolNoticeState:"ready",schoolNotices:[bad]},0);
+   assert.deepEqual(projected.schoolNotices,[]);assert.equal(projected.schoolNoticeState,"unavailable");
+ }
+});
