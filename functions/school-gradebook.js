@@ -477,7 +477,7 @@ function createSchoolGradebookService({db}){
     const snapshot=await tx.get(submissionRef.collection("versions").doc(String(submissionVersion)));
     if(!verifyFrozenBinding(snapshot,submission,submissionVersion))
      deny("failed-precondition","The frozen assessment evidence changed, is missing, or belongs to another submission context.");
-    let scores;
+    let scores,automaticKeyRevision=null;
     if(autoCheck){
      const privateTask=await tx.get(db.doc(prefix+"assessment_private/"+taskId));
      const key=privateTask.exists?privateTask.data():null;
@@ -485,6 +485,7 @@ function createSchoolGradebookService({db}){
         key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
       deny("failed-precondition","The frozen teacher answer key is unavailable.");
      scores=checkedObjectiveScores(source,objectiveQuestions(task),objectiveKey(source,key),snapshot.data().payload.answers,task.rubric);
+     if(source===IDENTIFICATION_SOURCE)automaticKeyRevision=key.identificationKeyRevision??1;
     }else scores=validateScores(input.criteria,task.rubric);
     if(isObjectiveSource(source))assertChoiceGradeCapacity(scores.criteria);
     const revision=grade.exists?(grade.data().revision||0)+1:1;
@@ -496,6 +497,7 @@ function createSchoolGradebookService({db}){
      evidenceType:source,submissionId:submissionRef.id,submissionVersion,submissionDigest:evidenceDigest(submission),
      gradeSchema:"rubric_v1",criteria:scores.criteria,awarded:scores.awarded,pending:scores.pending,total:scores.total,
      feedback,draftSource,status:"draft",revision,updatedAt:now,
+     ...(automaticKeyRevision!==null?{identificationKeyRevision:automaticKeyRevision}:{}),
      reviewSuggested:source==="github"||scores.pending>0||scores.awarded===0||input.reviewSuggested===true,
      ...(source==="link"&&(input.onlyIfUngraded===true||input.expectedDraftRevision!==undefined)?{
        linkedArtifactReviewedByUid:ctx.uid,linkedArtifactReviewNote:artifactReviewNote
