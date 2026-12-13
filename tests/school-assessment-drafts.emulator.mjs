@@ -396,6 +396,13 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   // Matching lifecycle is available only in the explicitly injected emulator instance.
   const matchingLifecycle=assessments.createSchoolAssessmentService({db,matchingPreparationEnabled:scope=>scope===schoolId,matchingLifecycleEnabled:scope=>scope===schoolId});
   await assert.rejects(assign(req(teacher,"publish",{taskId:matchingTask,expectedRevision:1,matchingLifecycleEnabled:true})),{code:"failed-precondition"});
+  assert.equal((await assign(req(teacher,"list_teacher"))).matchingDeploymentVersion,0);
+  assert.equal((await prepareMatching(req(teacher,"list_teacher"))).matchingDeploymentVersion,0);
+  assert.equal((await matchingLifecycle(req(teacher,"list_teacher"))).matchingDeploymentVersion,1);
+  await assert.rejects(matchingLifecycle(req(student,"list_teacher")),{code:"permission-denied"});
+  const matchingTeacherTask=(await matchingLifecycle(req(teacher,"list_teacher"))).assessments.find(x=>x.taskId===matchingTask);
+  assert.equal(matchingTeacherTask.matchingGroups[0].pairs.length,2);
+  assert.equal(JSON.stringify(matchingTeacherTask).includes("correctOptionId"),false);
   const matchingPublished=await matchingLifecycle(req(teacher,"publish",{taskId:matchingTask,expectedRevision:1}));
   const matchingVisible=(await assign(req(student,"student_task",{taskId:matchingTask}))).assignment;
   assert.equal(matchingVisible.matchingQuestionCount,2);
@@ -434,7 +441,16 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await grade(req(student,"my_published"))).grades.find(x=>x.taskId===matchingTask).awarded,3);
   assert.equal((await respond(req(student,"submit",{taskId:matchingTask,answers:[...matchingAnswers].reverse(),expectedDraftRevision:1}))).alreadyExisted,true);
   assert.equal((await db.collection(p+"assessment_submissions/"+matchingReceipt.submissionId+"/versions").get()).size,1);
-  assert.equal((await db.collection(p+"student_grades").where("taskId","==",matchingTask).get()).size,1);
+  const matchingLedger=await db.collection(p+"student_grades").where("taskId","==",matchingTask).get();
+  assert.equal(matchingLedger.size,1);
+  const matchingRecord=matchingLedger.docs[0].data();
+  assert.equal(matchingRecord.personId,personId);assert.equal(matchingRecord.offeringId,offeringId);
+  const {projectPublishedSchoolGrades,linkedAssessmentScore}=require("../functions/published-assessment-score.js");
+  const matchingScope={schoolId,offeringId,taskIds:new Set([matchingTask]),personIds:new Set([personId])};
+  const matchingProjection=projectPublishedSchoolGrades([matchingRecord],matchingScope);
+  assert.equal(matchingProjection.length,1);assert.equal(linkedAssessmentScore(matchingProjection[0],3),3);
+  assert.equal(projectPublishedSchoolGrades([{...matchingRecord,status:"draft"}],matchingScope).length,0);
+  assert.equal(projectPublishedSchoolGrades([matchingRecord,{...matchingRecord,revision:matchingRecord.revision+1}],matchingScope).length,0);
 
  }finally{await deleteApp(app);}
 });
