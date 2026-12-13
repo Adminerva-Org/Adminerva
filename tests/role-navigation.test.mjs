@@ -491,13 +491,14 @@ test("platform catalog retains five workspaces, planned tools and admitted gover
  assert.equal(system.length,5);
  const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
  assert.equal(new Set(items.map(i=>i[0])).size,items.length);
- assert.equal(items.filter(i=>i[3].future).length,98);
+ assert.equal(items.filter(i=>i[3].future).length,94);
+ for(const [view,label] of [["academic","Academic Record Review"],["schema","Data Schema Review"],["storage","Storage Policy Review"],["backup","Backup Receipt Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["orphan","Orphan Record Inspector"],["identity","Duplicate Identity Review"],["enrollment","Enrollment Integrity"],["repair","Repair Review Preview"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  for(const [view,label] of [["controls","Feature Controls"],["rollout","School Rollouts"],["pause","Emergency Monitoring Pause"],["integrity","Data Integrity Review"]])assert.equal(nav("platform-governance.html","?view="+view,"",ctx).currentPage,label);
  assert.equal(nav("platform-governance.html","?view=permission","",ctx).currentPage,"Permission Inspector");
  assert.equal(nav("platform-governance.html","?view=session","",ctx).currentPage,"Session Review");
  assert.equal(nav("platform-governance.html","?view=security","",ctx).currentPage,"Security Events");
- for(const id of ["online-presence","deployment-history","backup-management","support-queue","consent-management","institution-plans","agency-security"]){
+ for(const id of ["online-presence","deployment-history","support-queue","consent-management","institution-plans","agency-security"]){
   const w=system.find(w=>w.groups.some(g=>g.items.some(i=>i[0]===id)));
   const query="?workspace="+w.id+"&feature="+id;
   assert.equal(nav("future-workspace.html",query,"",ctx).plannedFeature[0],id);
