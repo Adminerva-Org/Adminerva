@@ -4,6 +4,7 @@ const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey,readClassTvDocuments} = require("./school-class-tv.js");
 const {classroomAppearance} = require("./school-class-tv-display-admin.js");
+const {brandingProjection}=require("./school-branding.js");
 const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
 const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
 const {lobbyFeed,publicDisplayNotices}=require("./school-class-tv-lobby.js");
@@ -184,7 +185,10 @@ function createClassTvFeedService({
       const serverNow = now();
       const lease = await prepareClassTvRenewal({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: serverNow, releaseObservation});
       if (!lease) return null;
-      const [sectionRow,profile]=await readClassTvDocuments(tx,[db.doc(prefix+"sections/"+scope.sectionId),db.doc(prefix+"configuration/profile")]);
+      const [sectionRow,profile,brandingRow]=await readClassTvDocuments(tx,[db.doc(prefix+"sections/"+scope.sectionId),db.doc(prefix+"configuration/profile"),db.doc(prefix+"configuration/branding")]);
+      const schoolBrand=brandingProjection(brandingRow,scope.schoolId);
+      const name=value=>typeof value==="string"?value.replace(/[\u0000-\u001f\u007f-\u009f]/g," ").trim().slice(0,60):"";
+      const schoolName=profile?.schoolId===scope.schoolId?(name(profile.shortName)||name(profile.officialName)):"";
       const publications=await tx.get(currentClassTvPublications(db.collection(prefix+"class_tv_publications")
         .where("scopeId","==",scopeId),serverNow).limit(LIMIT+1));
       if (sectionRow?.schoolId !== scope.schoolId || sectionRow.status !== "active" ||
@@ -208,10 +212,14 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,prayerWindow?.endsAtMs??Infinity,...schoolResult.items.map(item=>item.visibleUntil)),
+      const result={...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,prayerWindow?.endsAtMs??Infinity,...schoolResult.items.map(item=>item.visibleUntil)),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance:publicAttendance,
         schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
         prayers:publishedPrayers(prayerRow,scope.schoolId,local.day,sectionRow.gradeLevel,serverNow)};
+      if(schoolName)result.schoolName=schoolName;
+      // Optional branding must not push an otherwise usable feed over the gateway limit.
+      if(schoolBrand?.logo&&Buffer.byteLength(JSON.stringify({...result,schoolLogo:schoolBrand.logo}),"utf8")<=90*1024)result.schoolLogo=schoolBrand.logo;
+      return result;
     });
   };
 }

@@ -214,6 +214,20 @@ for (const [id,mode] of [["school-events-action","schoolEvents"],["recitation","
   byId(id).addEventListener("click",()=>openAction(mode));
 }
 
+function resetClassroomBranding(){
+  const logo=byId("classroom-school-logo");logo.hidden=true;logo.removeAttribute("src");
+  byId("platform-emblem").hidden=false;
+  const name=byId("classroom-school-name");name.hidden=true;name.textContent="";
+}
+byId("classroom-school-logo").addEventListener("error",()=>{
+  const logo=byId("classroom-school-logo");logo.hidden=true;logo.removeAttribute("src");byId("platform-emblem").hidden=false;
+});
+function applyClassroomBranding(feed){
+  const name=byId("classroom-school-name");name.textContent=feed.schoolName||"";name.hidden=!feed.schoolName;
+  const logo=byId("classroom-school-logo");
+  if(feed.schoolLogo){const src="data:image/jpeg;base64,"+feed.schoolLogo.base64;if(logo.getAttribute("src")!==src)logo.src=src;logo.hidden=false;byId("platform-emblem").hidden=true;}
+  else{logo.hidden=true;logo.removeAttribute("src");byId("platform-emblem").hidden=false;}
+}
 function clearBoard(preserveRotation = false) {
   clearTimeout(expiryTimer);
   expiresAt = null;
@@ -222,6 +236,7 @@ function clearBoard(preserveRotation = false) {
   timetable = {state:"unavailable",rows:[]};
   announcements=[];
   if(!preserveRotation){
+    resetClassroomBranding();
     tickerAnimation?.cancel();tickerAnimation=null;announcementSignature="";
     byId("announcement-text").textContent="";byId("announcement-copy").textContent="";
     byId("announcement-strip").hidden=true;delete byId("announcement-strip").dataset.static;
@@ -350,6 +365,7 @@ function show(feed) {
   if(isInformationChannel(feed))return showLobby(feed);
   clearBoard(!board.hidden);
   byId("display-title").textContent = feed.label;
+  applyClassroomBranding(feed);
   byId("school-date").textContent = feed.date;
   timeZone = feed.timeZone;
   schoolTimeAnchor = {server:feed.displayTimeMs,monotonic:performance.now()};

@@ -223,6 +223,14 @@ try {
   await page.getByRole("button",{name:"Manage Class TV"}).click();
   await page.getByRole("button",{name:"Enable classroom TV"}).click();
   await page.getByText("K7M4-X9P2",{exact:true}).waitFor();
+  const preview=page.getByRole("region",{name:"Sample display layout preview"});
+  await preview.waitFor({state:"visible"});
+  await page.getByLabel("Default layout").selectOption("bulletin");
+  await page.getByLabel("Attendance panel and recitation picker").selectOption("hide");
+  assert.equal(await preview.getByText("Attendance",{exact:true}).count(),0);
+  await preview.getByText("Attendance and picker hidden.",{exact:false}).waitFor();
+  await page.getByLabel("Attendance panel and recitation picker").selectOption("show");
+  await preview.getByText("Attendance",{exact:true}).waitFor();
   assert.equal(await page.getByLabel("Class locator").count(),0);
   await page.getByRole("button",{name:"Copy access code"}).click();
   await page.getByText("Access code copied.",{exact:true}).waitFor();
