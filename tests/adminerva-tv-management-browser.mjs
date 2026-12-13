@@ -7,6 +7,7 @@ import {chromium} from "playwright";
 
 const source = await readFile(new URL("../js/class-tv/notice-manager.mjs", import.meta.url));
 const advisorySource = await readFile(new URL("../js/teacher/advisory-class-tv.mjs", import.meta.url));
+const scopeSource = await readFile(new URL("../js/class-tv/scope.mjs", import.meta.url));
 const advisoryFixture = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Class TV advisory fixture</title><p id="availability" role="status"></p><section id="host" hidden><button id="launch">Manage Class TV</button></section><dialog id="dialog"><p id="status"></p><output id="pin" tabindex="-1" hidden></output><div id="body"></div><div id="notice"></div><button id="close">Close fixture</button></dialog><script type="module" src="/advisory-fixture.mjs"></script></html>';
 const advisoryHarness = [
   'import {createAdvisoryClassTv} from "/teacher/advisory-class-tv.mjs";',
@@ -105,6 +106,7 @@ const assets = new Map([
   ["/advisory", ["text/html; charset=utf-8",advisoryFixture]],
   ["/advisory-fixture.mjs", ["text/javascript; charset=utf-8",advisoryHarness]],
   ["/teacher/advisory-class-tv.mjs", ["text/javascript; charset=utf-8",advisorySource]],
+  ["/class-tv/scope.mjs", ["text/javascript; charset=utf-8",scopeSource]],
   ["/class-tv/notice-manager.mjs", ["text/javascript; charset=utf-8",source]],
   ["/notice-manager.mjs", ["text/javascript; charset=utf-8",source]],
   ["/fixture.mjs", ["text/javascript; charset=utf-8",harness]]

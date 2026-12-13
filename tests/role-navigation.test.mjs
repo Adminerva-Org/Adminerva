@@ -1,5 +1,5 @@
 import {officerSections} from "../js/student/class-tv-officer.mjs";
-import {scopedTvSections} from "../js/class-tv/scope.mjs";
+import {scopedTvSections,tvReleaseObservation} from "../js/class-tv/scope.mjs";
 import {leaseFreshness} from "../js/school-admin/class-tv-oversight.mjs";
 import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
@@ -462,4 +462,14 @@ test("TV lease freshness distinguishes recent evidence, older evidence and unkno
  assert.deepEqual(leaseFreshness({leaseCount:3,devices:[{lastVerifiedFeedAtMs:now-1000},{lastVerifiedFeedAtMs:now-700000},{lastVerifiedFeedAtMs:now+1}]},now),{recent:1,older:1,unknown:1});
  assert.deepEqual(leaseFreshness({leaseCount:2},now),{recent:0,older:0,unknown:2});
  assert.equal(leaseFreshness({leaseCount:4},now),null);
+});
+
+
+test("TV release observations compare full digests, never claim installed versions",()=>{
+ const a="a".repeat(64),b="a".repeat(63)+"b";
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a,lastReportedShellRelease:a}).state,"matching");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a,lastReportedShellRelease:b}).state,"different");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:a}).state,"unknown");
+ assert.equal(tvReleaseObservation({lastReportedShellRelease:a}).state,"unknown");
+ assert.equal(tvReleaseObservation({lastGatewayRelease:"<script>"}).state,"unknown");
 });

@@ -74,7 +74,7 @@ function setup({overrides = {}, roster = [{personId: "person-a", name: "Fixture 
     lobbyFeed: input=>createClassTvFeedService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,queueEnabled:()=>queueEnabled,now:()=>time})(input),
     lobbyRelease: input=>createClassTvReleaseService({db,configuredPilot:()=>pilot,pairingSecret:()=>secret,lobbyEnabled:()=>lobbyDeviceEnabled,departmentEnabled:()=>departmentDeviceEnabled,now:()=>time})(input),
     release: (input, extra = {}) => createClassTvReleaseService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
-    feed: (input, extra = {}) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra}),
+    feed: (input, extra = {}, observation) => createClassTvFeedService({db, configuredPilot: () => pilot, pairingSecret: () => secret, now: () => time})({...scope, ...input, ...extra},observation),
     pairCode: (code, source = "a".repeat(43)) => pair({code},source),
     pair: (pin, extra = {}, trustedSource = "a".repeat(43)) => pair({...scope, pin, ...extra}, trustedSource),
     authorize: (input, eligible = [scope]) => authorizeClassTvDevice({db, tx, scope, input, allowedPilot: eligible, secret, now: time}),
@@ -672,7 +672,8 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   const origin = "https://tv.example.invalid", proof = Buffer.alloc(32, 2).toString("base64url");
   const source = "a".repeat(43), calls = [];
   const pair = async (data, from) => {calls.push({data, from});return {paired:true};};
-  const feed = async () => null;
+  const observations=[];
+  const feed = async (data, observation) => {observations.push(observation);return null;};
   const release = async () => ({released:true});
   const http = createClassTvHttpHandler({pair, feed, release, configuredOrigin: () => origin, proxySecret: () => proof});
   async function send({path="/api/class-tv/pair",url=path, method="POST", headers={}, data={...scope,pin:"0000000000"}} = {}) {
@@ -696,6 +697,11 @@ test("display HTTP requires a trusted proxy and exact origin, and rejects unexpe
   assert.deepEqual(calls,[{data:{...scope,pin:"0000000000"},from:source}]);
   const credential = {...scope,deviceId:"a".repeat(22),token:"b".repeat(43)};
   assert.equal((await send({path:"/api/class-tv/feed",data:credential})).code,403);
+  const headers={"x-adminerva-tv-gateway-release":"a".repeat(64),"x-adminerva-tv-shell-release":"b".repeat(64)};
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers})).code,403);
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers:{...headers,"x-adminerva-tv-shell-release":"invalid"}})).code,403);
+  assert.equal((await send({path:"/api/class-tv/feed",data:credential,headers:{...headers,"x-adminerva-tv-proxy":"b".repeat(43)}})).code,404);
+  assert.deepEqual(observations,[undefined,{gatewayRelease:"a".repeat(64),shellRelease:"b".repeat(64)},{gatewayRelease:"a".repeat(64),shellRelease:null}]);
   assert.deepEqual((await send({path:"/api/class-tv/release",data:credential})).body,{released:true});
 });
 
@@ -1388,16 +1394,27 @@ test("classroom device feed health is scoped, bounded and not a lease extension"
   assert.ok(await current.feed(device));
   assert.equal(current.writes.length,before+1);
   assert.equal((await list()).devices[0].lastVerifiedFeedAtMs,now);
+  const observation={gatewayRelease:"a".repeat(64),shellRelease:"b".repeat(64)};
   current.advanceBy(299999);
-  assert.ok(await current.feed(device));
+  assert.ok(await current.feed(device,{},observation));
   assert.equal(current.writes.length,before+1);
+  assert.equal((await list()).devices[0].lastGatewayRelease,undefined);
   current.advanceBy(1);
-  assert.ok(await current.feed(device));
+  const projected=await current.feed(device,{},observation);
+  assert.ok(projected);
+  assert.equal(projected.lastGatewayRelease,undefined);
+  assert.equal(projected.lastReportedShellRelease,undefined);
   assert.equal(current.writes.length,before+2);
   assert.equal(current.rows[path].expiresAtMs,device.expiresAtMs);
   const view=await current.access("admin",{action:"admin_display_view"});
   assert.equal(view.devices[0].lastVerifiedFeedAtMs,now+300000);
-  assert.deepEqual(Object.keys(view.devices[0]).sort(),["deviceId","expiresAtMs","lastVerifiedFeedAtMs","pairedAtMs"]);
+  assert.deepEqual(Object.keys(view.devices[0]).sort(),["deviceId","expiresAtMs","lastGatewayRelease","lastReportedShellRelease","lastVerifiedFeedAtMs","pairedAtMs"]);
+  assert.equal(view.devices[0].lastGatewayRelease,observation.gatewayRelease);
+  assert.equal(view.devices[0].lastReportedShellRelease,observation.shellRelease);
+  current.advanceBy(300000);
+  assert.ok(await current.feed(device,{}, {gatewayRelease:"invalid",shellRelease:"b".repeat(64)}));
+  assert.equal((await list()).devices[0].lastGatewayRelease,undefined);
+  assert.equal((await list()).devices[0].lastReportedShellRelease,undefined);
   await assert.rejects(current.access("officer",{action:"display_device_list"}),denied);
   await current.access("teacher",{action:"display_device_revoke",expectedRevision:1,deviceId:device.deviceId});
   const after=current.writes.length;

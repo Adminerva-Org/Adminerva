@@ -395,7 +395,8 @@ async function api(action, data, controller) {
   const timeout = setTimeout(() => controller.abort(), action === "pair" ? 17000 : 8000);
   try {
     const response = await fetch("/api/class-tv/" + action, {
-      method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json"},
+      method: "POST", body: JSON.stringify(data), headers: {"Content-Type": "application/json",
+        ...(action==="feed"&&typeof currentRelease==="string"&&/^[a-f0-9]{64}$/.test(currentRelease)?{"X-Adminerva-TV-Loaded-Release":currentRelease}:{})},
       credentials: "same-origin", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
       signal: controller.signal
     });

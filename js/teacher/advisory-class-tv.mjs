@@ -1,3 +1,4 @@
+import {tvReleaseObservation} from "../class-tv/scope.mjs?v=20261214-release1";
 import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261211-1";
 // Mounted only after the server confirms this selected section's active adviser.
 const buttonClass = "min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-50";
@@ -186,6 +187,7 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       const detail=node("div","","space-y-1");
       detail.append(node("p","Device "+(index+1)+" · "+device.deviceId.slice(-5)+" · Authorized","font-semibold"),
         node("p","Last verified feed: "+seen,"text-xs text-slate-600"),
+        node("p","Last observed release: "+tvReleaseObservation(device).label,"text-xs text-slate-600"),
         node("p","Lease expires "+expiry+" PHT","text-xs text-slate-600"));
       row.append(detail);
       if (devices.canRevoke) row.append(action("Revoke device " + (index + 1), () =>

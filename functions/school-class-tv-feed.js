@@ -172,7 +172,7 @@ function createClassTvFeedService({
   db, configuredPilot = () => process.env.ADMINERVA_CLASS_TV_PILOT_SCOPES,
   pairingSecret = () => process.env.ADMINERVA_CLASS_TV_PIN_PEPPER, lobbyEnabled=()=>false, departmentEnabled=()=>false, queueEnabled=()=>false, now = Date.now
 }) {
-  return async input => {
+  return async (input, releaseObservation) => {
     if(informationTarget(input))return informationRuntimeAllowed(input,lobbyEnabled(),departmentEnabled())&&configuredPilot()===CANONICAL_SCOPE_MODE?
       db.runTransaction(tx=>lobbyFeed({db,tx,input,secret:pairingSecret(),now:now(),queueEnabled:queueEnabled()===true&&departmentEnabled()===true})):null;
     const scope = requestedTvScope(input, configuredPilot());
@@ -182,7 +182,7 @@ function createClassTvFeedService({
     const scopeId = canonicalKey(scope.yearId, scope.sectionId);
     return db.runTransaction(async tx => {
       const serverNow = now();
-      const lease = await prepareClassTvRenewal({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: serverNow});
+      const lease = await prepareClassTvRenewal({db, tx, scope, allowedPilot, input, secret: pairingSecret(), now: serverNow, releaseObservation});
       if (!lease) return null;
       const [sectionRow,profile]=await readClassTvDocuments(tx,[db.doc(prefix+"sections/"+scope.sectionId),db.doc(prefix+"configuration/profile")]);
       const publications=await tx.get(currentClassTvPublications(db.collection(prefix+"class_tv_publications")
