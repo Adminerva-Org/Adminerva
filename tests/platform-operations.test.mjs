@@ -211,7 +211,10 @@ test("cloud metrics reader is opt-in, project constrained, bounded and never fil
 
 test("directory summaries are bounded, independently available and never disclose identities",async()=>{
  const {readDirectoryMetrics}=require("../functions/platform-directory-metrics.js");
- const db={collection:name=>{assert.equal(name,"platform_schools");return {limit:n=>{assert.equal(n,1001);return {get:async()=>({docs:[{id:"secret-school",data:()=>({state:"active",displayName:"private school name"})},{data:()=>({state:"unknown-new-state"})}]})}}}};
+ const db={collection(name){
+  assert.equal(name,"platform_schools");
+  return {limit(n){assert.equal(n,1001);return {get:async()=>({docs:[{id:"secret-school",data:()=>({state:"active",displayName:"private school name"})},{data:()=>({state:"unknown-new-state"})}]})};}};
+ }};
  const auth={listUsers:async(n,token)=>{assert.equal(n,1000);return token?{users:[{uid:"private-c",disabled:true}]}:{users:[{uid:"private-a",emailVerified:true,email:"private@example.test"},{uid:"private-b",emailVerified:false}],pageToken:"next"};}};
  const result=await readDirectoryMetrics({db,auth,now:()=>100});
  assert.equal(result.schools.total,2);assert.equal(result.accounts.total,3);
