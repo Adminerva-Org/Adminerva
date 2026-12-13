@@ -328,3 +328,26 @@ test("security event review is authorized, audited and limited to recorded secur
  assert.doesNotMatch(JSON.stringify(result),/secret reason|private|incident_created/);
  assert.ok([...docs.values()].some(row=>row.action==="governance_security_viewed"&&row.actorUid==="owner"));
 });
+
+test("exact-account reviews require platform authority, school scope and purpose; no live session claims",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_schools/school-a",{state:"active"});
+ docs.set("schools/school-a/memberships/target",{schoolId:"school-a",status:"active",roles:["teacher","unknown"]});
+ docs.set("platform_admins/target",{role:"platform_admin",status:"archived"});
+ const input={targetUid:"target",schoolId:"school-a"};
+ await assert.rejects(api(request("governance_permission",input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_session",input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_permission",{...input,reason:"short"})),/12/);
+ await assert.rejects(api(request("governance_permission",{...input,targetUid:"../bad"})),{code:"invalid-argument"});
+ const review=await api(request("governance_permission",input));
+ assert.deepEqual(review.roles,["teacher"]);assert.equal(review.ordinarySchoolAccess,true);assert.equal(review.explicitPlatformGrant,"not_active");
+ docs.get("schools/school-a/memberships/target").schoolId="school-b";
+ const mismatch=await api(request("governance_permission",input));assert.deepEqual(mismatch.roles,[]);assert.equal(mismatch.ordinarySchoolAccess,false);
+ docs.get("platform_schools/school-a").state="suspended";
+ docs.get("schools/school-a/memberships/target").schoolId="school-a";
+ assert.equal((await api(request("governance_permission",input))).ordinarySchoolAccess,false);
+ const session=await api(request("governance_session",{targetUid:"target"}));assert.equal(session.activeSessions,null);assert.equal(session.lastSignInAt,null);
+ assert.doesNotMatch(JSON.stringify([review,session]),/private@example/);
+ assert.ok([...docs.values()].some(row=>row.action==="governance_permission_viewed"&&row.targetUid==="target"&&row.schoolId==="school-a"));
+ assert.ok([...docs.values()].some(row=>row.action==="governance_session_viewed"&&row.targetUid==="target"));
+});
