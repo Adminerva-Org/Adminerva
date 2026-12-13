@@ -648,3 +648,24 @@ test("production Android staging keeps the permanent registered package separate
   assert.equal(registration.projectId,"reporeview-e7ca4");assert.notEqual(registration.clients[cfg.appId],registration.clients["io.adminerva.mobile.schoolpilot"]);
  }finally{rmSync(temp,{recursive:true,force:true});}
 });
+
+test("interrupted Android password work cannot replay or overlap across Activity recreation",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/static final java\.util\.concurrent\.atomic\.AtomicBoolean PASSWORD_WORK_PENDING/);
+ assert.match(owner,/PASSWORD_WORK_PENDING\.compareAndSet\(false, true\)/);
+ assert.match(owner,/if \(PASSWORD_WORK_PENDING\.get\(\)\) \{ resolve\(call, "sign-in-finishing", false\)/);
+ assert.match(owner,/if \(!visible && passwordAttempt && !active\) \{ close\("interrupted"\)/);
+ assert.match(owner,/ui\.postDelayed\(passwordDeadline, 45000\)/);
+ assert.match(owner,/synchronized \(SchoolSessionOwner.class\) \{\s*if \(generation != attempt\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.match(owner,/finally \{\s*PASSWORD_WORK_PENDING\.set\(false\);/);
+ const close=owner.slice(owner.indexOf("private void close(String state, String reason)"));
+ assert.match(close,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
+ assert.doesNotMatch(close,/PASSWORD_WORK_PENDING\.set\(false\)/);
+ assert.match(owner,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) return;/);
+ assert.match(entry,/root.inert=passwordBusy\|\|updateBusy\|\|updateBlocked/);
+ assert.match(entry,/if\(generation!==refreshGeneration\)return/);
+ assert.match(entry,/if\(running\|\|passwordBusy\|\|!idle\(\)\)/);
+ assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
+});

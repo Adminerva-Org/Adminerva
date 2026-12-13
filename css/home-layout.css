@@ -174,3 +174,30 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
   main[data-home-stable] dialog :is(button,select,input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])) { min-block-size:44px; }
   main[data-home-stable] dialog label { overflow-wrap:anywhere; }
 }
+
+/* Phone Home alerts: keep the existing notification controller, verified
+   recipient queries, preferences and read actions. Presentation only. */
+@media(max-width:767px) and (min-height:441px){
+ #adminerva-nav:has(.av-phone-dock) nav:has(#av-alert-toggle[aria-expanded="true"]){backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+ #adminerva-nav:has(.av-phone-dock) #av-alert-panel:not(.hidden){
+   position:fixed!important;inset:auto 0 0!important;width:100%!important;max-width:none!important;
+   max-height:min(84dvh,42rem);overflow-y:auto;overscroll-behavior:contain;
+   border-radius:22px 22px 0 0;padding-bottom:max(.5rem,env(safe-area-inset-bottom,0px));
+ }
+ #adminerva-nav:has(.av-phone-dock) #av-alert-panel .av-alert-header{flex-wrap:wrap}
+ #adminerva-nav:has(.av-phone-dock) #av-alert-panel .av-alert-header-actions{flex-wrap:wrap}
+ #adminerva-nav:has(.av-phone-dock) #av-alert-panel :is(.av-alert-header-actions button,.av-alert-header-actions a,[data-av-notification-filter],#av-alert-search){min-height:44px}
+ #adminerva-nav:has(.av-phone-dock) #av-alert-panel .av-alert-header-actions a{display:inline-flex;align-items:center}
+ #adminerva-nav:has(.av-phone-dock) #av-alert-panel .av-notification-list{max-height:min(48dvh,25rem)}
+ #adminerva-nav:has(#av-alert-toggle[aria-expanded="true"]) .av-phone-dock{visibility:hidden;pointer-events:none}
+}
+@media(max-width:767px) and (prefers-color-scheme:dark){
+ /* Match the local native sign-in palette without inverting school records,
+    evidence images, status colors or the still-light operational surfaces. */
+ #adminerva-nav .av-phone-dock{background:#17283c;border-color:#4c6077;color:#f0f5ff}
+ #adminerva-nav .av-phone-dock button{color:#f0f5ff}
+ #adminerva-nav .av-phone-dock button[aria-current="page"]{color:#a5d8ff}
+ #adminerva-nav .av-phone-dock button.av-phone-dock-center{border-color:#17283c;color:#fff}
+ #adminerva-nav .av-phone-dock button:focus-visible{outline-color:#72d0e0}
+ #adminerva-nav .av-phone-dock button:active{background:#233955}
+}
