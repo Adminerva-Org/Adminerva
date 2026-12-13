@@ -294,3 +294,34 @@ test("shared grade write fence preserves locked and officially recorded class gr
  await assert.rejects(check({...locked,officialRecording:null}),{code:"failed-precondition"});
  await check({...locked,submissionFreeze:{...locked.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}});
 });
+
+
+test("True/False uses canonical private key and scoring",()=>{
+ const draft=[{id:"tf1",prompt:"A square has four sides.",points:2,options:[{id:"t",text:"True"},{id:"f",text:"False"}],correctOptionId:"t"}];
+ const frozen=freezeQuestions(draft);
+ assert.equal(JSON.stringify(frozen.questions).includes("correctOptionId"),false);
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,[{questionId:"tf1",optionId:"t"}],frozen.rubric)[0].awardedPoints,2);
+ assert.equal(scoreAnswers(frozen.questions,frozen.key,[{questionId:"tf1",optionId:"f"}],frozen.rubric)[0].awardedPoints,0);
+ assert.throws(()=>freezeQuestions([{...draft[0],correctOptionId:null}]));
+});
+test("matching freezes private mappings and scores each prompt independently",()=>{
+ const {freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores}=require("../functions/matching-assessment.js");
+ const draft=[{id:"g1",prompt:"Match each item",options:[{id:"a",text:"Input"},{id:"b",text:"Output"},{id:"c",text:"Storage"}],pairs:[{id:"p1",prompt:"Keyboard",points:2,correctOptionId:"a"},{id:"p2",prompt:"Monitor",points:3,correctOptionId:"b"},{id:"p3",prompt:"Mouse",points:1,correctOptionId:"a"}]}];
+ const before=JSON.stringify(draft),frozen=freezeMatchingQuestions(draft);
+ assert.equal(JSON.stringify(draft),before);
+ assert.equal(JSON.stringify(frozen.questions).includes("correctOptionId"),false);
+ assert.equal(frozen.questions[0].options.length,3);
+ assert.equal(frozen.questions[0].pairs.length,3);
+ const answers=[{questionId:"p3",optionId:"a"},{questionId:"p1",optionId:"a"},{questionId:"p2",optionId:"c"}];
+ assert.deepEqual(normalizeMatchingAnswers(frozen.questions,answers).map(x=>x.questionId),["p1","p2","p3"]);
+ const score=checkedMatchingScores(frozen.questions,frozen.key,answers,frozen.rubric);
+ assert.equal(score.awarded,3);assert.equal(score.total,6);assert.equal(score.pending,0);
+ assert.equal(checkedMatchingScores(frozen.questions,frozen.key,[],frozen.rubric).awarded,0);
+ assert.throws(()=>normalizeMatchingAnswers(frozen.questions,[answers[0],answers[0]]));
+ assert.throws(()=>normalizeMatchingAnswers(frozen.questions,[{questionId:"p1",optionId:"foreign"}]));
+ assert.throws(()=>checkedMatchingScores(frozen.questions,[...frozen.key].reverse(),answers,frozen.rubric));
+ assert.throws(()=>checkedMatchingScores(frozen.questions,frozen.key,answers,frozen.rubric.map(x=>({...x,points:99}))));
+ assert.throws(()=>freezeMatchingQuestions([...draft,...draft]));
+ assert.throws(()=>freezeMatchingQuestions([...draft,{...draft[0],id:"g2"}]));
+ assert.throws(()=>freezeMatchingQuestions([{...draft[0],pairs:[{...draft[0].pairs[0],correctOptionId:"foreign"},draft[0].pairs[1]]}]));
+});

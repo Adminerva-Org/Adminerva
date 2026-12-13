@@ -273,7 +273,7 @@ if(host){
             </fieldset>
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><label class="text-sm font-bold text-slate-700" for="tl-choice-jump">Go to question</label><select id="tl-choice-jump" class="tl-input" aria-label="Go to question"></select></div>
             <div id="tl-choice-questions" class="space-y-3"></div>
-            <button type="button" class="tl-action alt mt-3" id="tl-choice-add">Add question</button>
+            <div class="flex flex-wrap gap-2 mt-3"><button type="button" class="tl-action alt" id="tl-choice-add">Add question</button><button type="button" class="tl-action alt" id="tl-true-false-add" title="Start with two editable options; select the correct answer">Add True / False</button></div>
             <p id="tl-choice-total" class="sr-only" aria-live="polite"></p>
           </section>
           <section class="tl-section" id="tl-identification-editor" hidden>
@@ -484,5 +484,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-lifecycle-integrity");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-matching-foundation");
 }

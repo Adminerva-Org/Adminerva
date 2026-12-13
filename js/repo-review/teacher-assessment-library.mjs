@@ -2545,7 +2545,8 @@ el("tl-deploy-form").addEventListener("submit",event=>{
 form.elements.personalizationMode.addEventListener("change",togglePersonalizationFields);
 form.elements.defaultSubmissionSource.addEventListener("change",toggleStudioProjectProfile);
 el("tl-identification-add").addEventListener("click",()=>{if(!pendingWrite)appendIdentificationQuestion().querySelector("textarea")?.focus();});
-el("tl-choice-add").addEventListener("click",()=>{appendChoiceQuestion();el("tl-choice-questions").lastElementChild?.querySelector("textarea")?.focus();});
+el("tl-choice-add").addEventListener("click",()=>{if(!pendingWrite){appendChoiceQuestion();el("tl-choice-questions").lastElementChild?.querySelector("textarea")?.focus();}});
+el("tl-true-false-add")?.addEventListener("click",()=>{if(pendingWrite)return;const row=appendChoiceQuestion({options:[{id:choiceId(),text:"True"},{id:choiceId(),text:"False"}]});row.querySelector("[data-choice-prompt]")?.focus();});
 el("tl-choice-jump").addEventListener("change",event=>{const row=[...el("tl-choice-questions").children].find(item=>item.dataset.questionId===event.target.value);if(row){row.scrollIntoView({block:"center"});row.querySelector("textarea")?.focus({preventScroll:true});}});
 el("tl-personalization-close").addEventListener("click",()=>{if(!pendingWrite)personalizationDialog.close();});
 personalizationDialog.addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
