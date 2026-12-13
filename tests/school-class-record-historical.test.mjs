@@ -834,3 +834,42 @@ test("formal correction proposal and approval are independent of official applic
   assert.equal(caseScopeMatches(scope,"other","class","student",1,scope),false);
   assert.equal(caseScopeMatches(scope,"school","class","student",2,scope),false);
 });
+
+function manualCorrectionFixture(compute){
+  const inputs={columns:[{columnId:"c",kind:"manual",label:"Quiz",maxPoints:10,category:"Written"}],settings:{gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}]},roster:[{personId:"a",name:"A"},{personId:"b",name:"B"}],manualScores:[{columnId:"c",personId:"a",score:8,revision:1},{columnId:"c",personId:"b",score:7,revision:1}],publishedGrades:[],cellStates:[]};
+  const snapshot=compute(inputs),header={sourceDigest:snapshot.sourceDigest},evidence={kind:"manual",columnId:"c",score:8,maxPoints:10,sourceRevision:1};
+  return {inputs,snapshot,header,grades:snapshot.grades,personId:"a",evidence,proposedManualScore:9,proposedFinalGrade:90,computePeriodSnapshot:compute};
+}
+function correctionApplicationChecks({planManualCorrection,applicationEnabled,applicationStage,applicationHistoryMatches,computePeriodSnapshot}){
+  const args=manualCorrectionFixture(computePeriodSnapshot);
+  let n=0;const ck=v=>{if(!v)throw Error("application assertion "+n);n++;},throws=fn=>{let yes=false;try{fn();}catch{yes=true;}ck(yes);};
+  const plan=planManualCorrection(args);
+  ck(plan.snapshot.grades.find(g=>g.personId==="a").finalGrade===90);
+  ck(plan.snapshot.grades.find(g=>g.personId==="b").finalGrade===70);
+  ck(plan.proposal.sourceRevision===2);ck(plan.proposal.sourceDigest!==args.snapshot.sourceDigest);ck(args.inputs.manualScores[0].score===8);
+  throws(()=>planManualCorrection({...args,proposedFinalGrade:91}));
+  throws(()=>planManualCorrection({...args,proposedManualScore:11}));
+  throws(()=>planManualCorrection({...args,proposedManualScore:8}));
+  throws(()=>planManualCorrection({...args,header:{sourceDigest:"different"}}));
+  throws(()=>planManualCorrection({...args,evidence:{...args.evidence,sourceRevision:2}}));
+  throws(()=>planManualCorrection({...args,grades:args.grades.map(g=>g.personId==="b"?{...g,finalGrade:71}:g)}));
+  const env={ADMINERVA_ENABLE_OFFICIAL_GRADE_RECORDING:"true",ADMINERVA_ENABLE_GRADE_CORRECTION_APPLICATION:"true"},policy={officialRecordingEnabled:true},receipt={approval:policy};
+  ck(applicationEnabled(policy,receipt,env));ck(!applicationEnabled(policy,receipt,{}));ck(!applicationEnabled({},receipt,env));ck(!applicationEnabled(policy,{},env));
+  const stages=["sac","principal","registrar"],scope={schoolId:"school",caseId:"case",offeringId:"class",personId:"a",officialRevision:1,officialSourceDigest:args.snapshot.sourceDigest,policyRevision:1,yearId:"year",termId:"term",programId:"program",sectionId:"section",subjectId:"subject"};
+  const proposal={reasonCategory:"calculation_encoding_error",reason:"Correct an encoding error.",evidenceNote:"Verified source score."};
+  const row={...scope,...proposal,evidence:{...args.evidence,sourceId:"score",taskId:null},originalFinalGrade:80,proposedFinalGrade:90,requesterPersonId:"teacher",proposalRevision:3,revision:6,state:"approved_pending_application",stageIndex:3,reviewers:stages,applicationProposal:plan.proposal};
+  const events=[{...scope,action:"academic_grade_correction_resubmitted",revision:3,state:"submitted_for_review",actorPersonId:"teacher",originalFinalGrade:80,proposedFinalGrade:90,proposal,evidence:row.evidence,applicationProposal:plan.proposal},...stages.map((stage,i)=>({...scope,action:"academic_grade_correction_decided",revision:i+4,stage,actorAuthority:stage,actorPersonId:stage,decision:"approve",sourceStale:false,applicationSourceDigest:plan.proposal.sourceDigest,previousState:"submitted_for_review",state:i===2?"approved_pending_application":"submitted_for_review"}))];
+  ck(applicationStage(row,"registrar",stages)==="application");ck(applicationStage(row,"principal",stages)===null);ck(applicationStage(row,"teacher",stages)===null);
+  ck(applicationHistoryMatches(row,events,stages));ck(!applicationHistoryMatches(row,events.slice(1),stages));
+  ck(!applicationHistoryMatches(row,[events[0],{...events[1],applicationSourceDigest:"changed"},...events.slice(2)],stages));
+  ck(!applicationHistoryMatches(row,[events[0],{...events[1],schoolId:"foreign"},...events.slice(2)],stages));
+  ck(!applicationHistoryMatches(row,[events[0],{...events[1],decision:"return"},...events.slice(2)],stages));
+  ck(!applicationHistoryMatches({...row,reviewers:["sac","sac","registrar"]},events,stages));
+  return n;
+}
+
+test("manual grade correction application recomputes one student's result and requires exact approved history",()=>{
+  const {computePeriodSnapshot}=require("../functions/school-class-record.js");
+  const correction=require("../functions/school-grade-corrections.js");
+  assert.equal(correctionApplicationChecks({...correction,computePeriodSnapshot}),24);
+});
