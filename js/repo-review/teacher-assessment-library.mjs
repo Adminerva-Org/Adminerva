@@ -1,4 +1,4 @@
-import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal} from "../assessment/question-ai-enhancement.mjs?v=3";
+import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue} from "../assessment/question-ai-enhancement.mjs?v=4";
 import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-tool-tabs";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
@@ -458,10 +458,94 @@ function appendIdentificationQuestion(question={}){
  }
  const settings=choiceControl("div",{className:"flex flex-wrap gap-3"});
  settings.append(setting(caseControl,"Ignore capitalization"),setting(spaceControl,"Normalize surrounding and repeated spaces"));
+ const supportPanel=choiceControl("details",{className:"rounded-lg border border-slate-200 p-3",hidden:!choiceLearningSupportReady&&!question.learningSupport});
+ const supportInputs={},supportLabels={hint:"Hint",correctFeedback:"Correct-answer feedback",incorrectFeedback:"Incorrect-answer feedback"};
+ supportPanel.append(choiceControl("summary",{className:"cursor-pointer text-sm font-bold",textContent:"Hints & Feedback"}));
+ const supportBody=choiceControl("div",{className:"mt-2 space-y-2"});
+ for(const [key,maxLength] of Object.entries(SUPPORT_FIELDS)){
+  const label=choiceControl("label",{className:"block text-sm font-semibold",textContent:supportLabels[key]});
+  const input=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:question.learningSupport?.[key]||""});
+  input.setAttribute("aria-label",supportLabels[key]);label.append(input);supportBody.append(label);supportInputs[key]=input;
+ }
+ const hintEnabled=choiceControl("input",{type:"checkbox",checked:question.learningSupport?.hintEnabled===true});
+ const hintNote=choiceControl("p",{className:"text-xs text-slate-600"});
+ supportBody.append(setting(hintEnabled,"Allow eligible students to reveal this hint"),hintNote);supportPanel.append(supportBody);
+ const supportSnapshot=()=>({...Object.fromEntries(Object.keys(SUPPORT_FIELDS).map(key=>[key,supportInputs[key].value])),hintEnabled:hintEnabled.checked});
+ const matchingSnapshot=()=>({version:1,ignoreCase:caseControl.checked,normalizeWhitespace:spaceControl.checked});
+ const acceptedSnapshot=()=>[...answers.querySelectorAll("textarea")].map(input=>input.value);
+ row.syncHintPolicy=()=>{
+  const eligible=["formative","assignment","practice"].includes(form.elements.assessmentType.value.trim().toLowerCase());
+  hintEnabled.disabled=!eligible||!choiceLearningSupportReady;
+  supportPanel.hidden=!choiceLearningSupportReady&&!question.learningSupport;
+  hintNote.textContent=eligible?"Optional hints do not change points. Feedback is released with grades.":"Hints are unavailable for this assessment type. Feedback is released with grades.";
+ };
+ row.syncHintPolicy();
+ const aiTools=choiceControl("div",{className:"flex flex-wrap items-center gap-2"});
+ const aiMode=choiceControl("select",{className:"tl-input tl-choice-ai-mode"});aiMode.setAttribute("aria-label","Identification AI tool");
+ for(const [value,label] of [["wording","Improve wording"],["answers","Suggest accepted answers"],["key","Verify answer key"],["quality","Quality inspection"],["support","Suggest hints & feedback"]])aiMode.add(new Option(label,value));
+ const aiPanel=choiceControl("section",{className:"rounded-lg border border-indigo-200 bg-indigo-50 p-3 space-y-2",hidden:true});
+ const aiButton=actionButton("Run AI tool",()=>void (async()=>{
+  if(pendingWrite||aiButton.disabled||!identificationDraftReady||!editorDialog.open)return;
+  const mode=aiMode.value,epoch=aiEditorEpoch;aiButton.disabled=true;
+  const snapshot=()=>({prompt:prompt.value,acceptedAnswers:acceptedSnapshot(),matching:matchingSnapshot(),support:supportSnapshot(),points:points.value,assessmentType:form.elements.assessmentType.value,format:promptEditor.read()});
+  try{
+   if(mode==="support"&&!choiceLearningSupportReady)throw Error("Hint and feedback service is not available yet.");
+   const original=snapshot(),fingerprint=JSON.stringify(original),lease=picker.scope.lease();
+   if(Object.keys(original.format).length)throw Error("AI enhancement currently supports plain-text identification questions only.");
+   aiPanelStatus(aiPanel,"Preparing a teacher-reviewed identification proposal…");
+   const response=await performScoped(schoolAIApi,"generate",{purpose:"assessment_identification_"+mode,requestId:choiceId(),payload:identificationEnhancementPayload(original,mode)});
+   const current=()=>aiActionCurrent(epoch,lease)&&row.isConnected&&form.elements.defaultSubmissionSource.value==="identification"&&JSON.stringify(snapshot())===fingerprint;
+   if(!current())throw Error("The question changed. Request a fresh proposal.");
+   const proposal=parseIdentificationProposal(response,mode,original.matching);
+   aiPanelStatus(aiPanel,"Review AI suggestions. Nothing is saved or accepted automatically.");
+   for(const finding of proposal.findings||[])aiPanel.append(choiceControl("p",{className:"rounded border bg-white p-2 text-sm break-words",textContent: finding}));
+   if((mode==="quality"||mode==="key")&&!proposal.findings?.length)aiPanel.append(choiceControl("p",{className:"text-sm",textContent:"No issues suggested by AI. Teacher verification is still required."}));
+   const fields=[];
+   function field(label,before,after,maxLength,key){
+    const changed=before!==after,wrap=choiceControl("div",{className:"rounded border p-2 space-y-1 "+(changed?"bg-amber-50 border-amber-300":"bg-white")});
+    const accept=choiceControl("input",{type:"checkbox",checked:changed&&mode!=="answers"&&mode!=="key"});
+    const title=setting(accept,label+" · apply suggestion");
+    const value=choiceControl("textarea",{className:"tl-input",rows:2,maxLength,value:after});value.setAttribute("aria-label",label+" proposal");
+    value.addEventListener("input",()=>{accept.checked=true;wrap.classList.add("bg-amber-50","border-amber-300");});
+    wrap.append(title,choiceControl("p",{className:"text-xs whitespace-pre-wrap break-words",textContent:"Original: "+(before||"(empty)")}),value);aiPanel.append(wrap);fields.push({key,accept,value});
+   }
+   if(mode==="wording")field("Question",original.prompt,proposal.prompt,2000,"prompt");
+   if(mode==="support")for(const [key,max] of Object.entries(SUPPORT_FIELDS))field(supportLabels[key],original.support[key],proposal[key],max,key);
+   if(mode==="answers"||mode==="key"){
+    aiPanel.append(choiceControl("p",{className:"text-xs text-slate-600",textContent:"Select only factually equivalent answers. Existing answers are retained; remove any incorrect original manually after checking the findings."}));
+    const existing=new Set(original.acceptedAnswers.filter(v=>v.trim()).map(v=>identificationMatchValue(v,original.matching)));
+    for(const candidate of proposal.acceptedAnswers.filter(v=>!existing.has(identificationMatchValue(v,original.matching))))field("Additional accepted answer","",candidate,500,"answer");
+    if(!fields.length)aiPanel.append(choiceControl("p",{className:"text-sm",textContent:"No new accepted answer candidates."}));
+   }
+   const message=choiceControl("p",{className:"text-xs"});message.setAttribute("role","status");
+   const actions=choiceControl("div",{className:"flex flex-wrap gap-2"});
+   if(fields.length)actions.append(actionButton("Apply selected changes",()=>{
+    if(pendingWrite)return;
+    try{
+     if(!current())throw Error("The question changed. Generate a fresh proposal.");
+     const chosen=fields.filter(f=>f.accept.checked);
+     if(!chosen.length)throw Error("Select at least one change.");
+     if(mode==="wording")prompt.value=validateIdentificationProposal({prompt:chosen[0].value.value},mode).prompt;
+     if(mode==="support"){
+      const valid=validateLearningSupportProposal({...original.support,...Object.fromEntries(chosen.map(f=>[f.key,f.value.value]))});
+      for(const f of chosen)supportInputs[f.key].value=valid[f.key];
+     }
+     if(mode==="answers"||mode==="key"){
+      const combined=validateIdentificationAcceptedAnswers([...original.acceptedAnswers.filter(v=>v.trim()),...chosen.map(f=>f.value.value)],original.matching);
+      answers.replaceChildren();combined.forEach(appendAnswer);
+     }
+     aiPanelStatus(aiPanel,"Selected changes applied to the private draft. Save when ready.");
+    }catch(error){message.textContent=error.message;}
+   },true));
+   actions.append(actionButton("Discard",()=>{aiPanel.hidden=true;aiPanel.replaceChildren();},true));aiPanel.append(message,actions);
+  }catch(error){if(epoch===aiEditorEpoch&&row.isConnected&&editorDialog.open)aiPanelStatus(aiPanel,error?.message||"AI unavailable. Draft unchanged.");}
+  finally{aiButton.disabled=false;}
+ })(),true);
+ aiTools.append(aiMode,aiButton);
  const error=choiceControl("p",{className:"tl-choice-error",hidden:true});error.setAttribute("role","alert");
  const removeQuestion=actionButton("Remove question",()=>{if(pendingWrite)return;if((prompt.value||[...answers.querySelectorAll("textarea")].some(input=>input.value))&&!confirm("Remove this question from the private draft?"))return;row.remove();updateIdentificationTotal();},true);
  const actions=choiceControl("div",{className:"flex flex-wrap gap-2 items-center"});actions.append(pointsLabel,removeQuestion);
- row.append(heading,promptLabel,promptEditor.element,actions,choiceControl("p",{className:"text-sm font-bold",textContent:"Accepted answers · private key"}),answers,add,settings,choiceControl("p",{className:"text-xs text-slate-600",textContent:"Spelling, punctuation, units and internal word boundaries remain meaningful. Add valid alternatives explicitly."}),error);
+ row.append(heading,promptLabel,promptEditor.element,actions,choiceControl("p",{className:"text-sm font-bold",textContent:"Accepted answers · private key"}),answers,add,settings,choiceControl("p",{className:"text-xs text-slate-600",textContent:"Spelling, punctuation, units and internal word boundaries remain meaningful. Add valid alternatives explicitly."}),aiTools,supportPanel,aiPanel,error);
  for(const answer of question.acceptedAnswers?.length?question.acceptedAnswers:[""])appendAnswer(answer);
  row.readIdentification=()=>{
   const acceptedAnswers=[...answers.querySelectorAll("textarea")].map(input=>input.value);
@@ -472,7 +556,10 @@ function appendIdentificationQuestion(question={}){
   if(!Number.isInteger(count)||count<1||count>100)throw Error("Enter whole points from 1 to 100.");
   if(acceptedAnswers.some(answer=>!answer.trim()))throw Error("Enter all accepted answers or remove the empty fields.");
   if(new Set(acceptedAnswers.map(canonical)).size!==acceptedAnswers.length)throw Error("Remove duplicate accepted answers under the selected matching rules.");
-  return {id:row.dataset.questionId,prompt:prompt.value.trim(),points:count,matching,acceptedAnswers,...promptEditor.read(),...(question.learningSupport?{learningSupport:question.learningSupport}:{})};
+  const draft=supportSnapshot(),support=Object.fromEntries(Object.keys(SUPPORT_FIELDS).filter(k=>draft[k].trim()).map(k=>[k,draft[k].trim()]));
+  if(support.hint&&draft.hintEnabled)support.hintEnabled=true;
+  if(!choiceLearningSupportReady&&JSON.stringify(support)!==JSON.stringify(question.learningSupport||{}))throw Error("Hint and feedback service is not available yet.");
+  return {id:row.dataset.questionId,prompt:prompt.value.trim(),points:count,matching,acceptedAnswers,...promptEditor.read(),...(Object.keys(support).length?{learningSupport:support}:{})};
  };
  row.showIdentificationError=message=>{error.hidden=!message;error.textContent=message;row.classList.toggle("tl-invalid",Boolean(message));};
  host.append(row);updateIdentificationTotal();return row;
@@ -496,6 +583,7 @@ function toggleChoiceEditor(){
  const host=el("tl-choice-editor"),identificationHost=el("tl-identification-editor");if(!host)return;
  host.hidden=!choice;identificationHost.hidden=!identification;
  identificationHost.querySelectorAll("input,textarea").forEach(control=>{control.disabled=!identification;});
+ if(identification)for(const row of el("tl-identification-questions").children)row.syncHintPolicy?.();
  editorDialog?.classList.toggle("tl-choice-mode",choice||identification);el("tl-choice-footer-total").hidden=!choice;el("tl-rubric-section").hidden=choice||identification;el("tl-assessment-mode-section").hidden=choice||identification;
  if(identification){form.elements.personalizationMode.value="standard";togglePersonalizationFields();if(!el("tl-identification-questions").children.length)appendIdentificationQuestion();}
  // Hidden numeric controls must not block the ordinary form's validation.
@@ -1380,7 +1468,7 @@ form.addEventListener("invalid",event=>{
   editorStatus(field.validationMessage||"Complete the required fields before saving.");
 },true);
 form.addEventListener("input",event=>event.target.removeAttribute?.("aria-invalid"));
-form.elements.assessmentType.addEventListener("change",()=>{for(const row of el("tl-choice-questions").children)row.syncHintPolicy?.();});
+form.elements.assessmentType.addEventListener("change",()=>{for(const id of ["tl-choice-questions","tl-identification-questions"])for(const row of el(id).children)row.syncHintPolicy?.();});
 form.addEventListener("submit",event=>{
   event.preventDefault();if(pendingWrite||!form.reportValidity())return;
   editorStatus();
