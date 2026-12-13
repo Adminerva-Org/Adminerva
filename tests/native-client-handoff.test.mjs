@@ -377,3 +377,24 @@ test("direct Android password exchange is separate, disabled by default and exac
  await assert.rejects(h({data:{action:"begin"}}),{code:"failed-precondition"});
  assert.equal(db.data.size,0);
 });
+
+
+test("owner Android password pilot uses only existing verified platform authority and never opens browser pairing",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),uid="owner-uid",env={ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED:"true"};
+ const request={auth:{uid,token:{email:"owner@example.test",email_verified:true}}};
+ db.data.set("platform_admins/"+uid,{role:"platform_admin",status:"active"});
+ const cfg=nativePilotConfiguration(env,{db});
+ assert.equal(cfg.passwordEnabled(),true);
+ assert.equal(cfg.enabled(),false);
+ assert.equal(cfg.clientKindEnabled("android"),false);
+ assert.equal(await cfg.nativeAccountAllowed(uid,"android"),false);
+ assert.equal(await cfg.passwordAccountAllowed(uid,request),true);
+ assert.equal(await cfg.passwordAccountAllowed("other",request),false);
+ assert.equal(await cfg.passwordAccountAllowed(uid,{auth:{uid,token:{email_verified:false}}}),false);
+ assert.equal(await cfg.passwordAccountAllowed("student",{auth:{uid:"student",token:{email:"student@example.test",email_verified:true}}}),false);
+ db.data.set("platform_admins/"+uid,{role:"platform_admin",status:"suspended"});
+ assert.equal(await cfg.passwordAccountAllowed(uid,request),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED:"false"},{db}).passwordEnabled(),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:""},{db}).passwordEnabled(),false);
+});

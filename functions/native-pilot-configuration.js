@@ -1,5 +1,5 @@
 "use strict";
-const {activeRoles}=require("./tenant-access.js");
+const {activeRoles,platformAuthority}=require("./tenant-access.js");
 // A reviewed rollout is independent of Store registration or a successful build.
 // Environment values are server-only. Never export them to a renderer or logs.
 function nativePilotConfiguration(env=process.env,{db}={}){
@@ -19,7 +19,10 @@ function nativePilotConfiguration(env=process.env,{db}={}){
  const releaseAndroid=env.ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED==="true"&&releaseSchools.length>0&&typeof db?.doc==="function";
  const enabled=env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
   env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.size>0)||releaseAndroid);
- const passwordEnabled=env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.has("android"))||releaseAndroid);
+ // Existing verified platform administrators may test native password admission
+ // independently of school-wide rollout. No school membership or role is granted.
+ const ownerPasswordPilot=env.ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED==="true"&&typeof db?.doc==="function";
+ const passwordEnabled=env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.has("android"))||releaseAndroid||ownerPasswordPilot);
  async function accountAllowed(uid,kind){
   if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid))return false;
   if(kind==="android"&&releaseAndroid){
@@ -39,7 +42,12 @@ function nativePilotConfiguration(env=process.env,{db}={}){
   clientKindEnabled:kind=>enabled&&((accounts.size>0&&platforms.has(kind))||(kind==="android"&&releaseAndroid)),
   nativeAccountAllowed:async(uid,kind)=>enabled&&await accountAllowed(uid,kind),
   passwordEnabled:()=>passwordEnabled,
-  passwordAccountAllowed:async uid=>passwordEnabled&&await accountAllowed(uid,"android"),
+  passwordAccountAllowed:async(uid,request)=>{
+   if(!passwordEnabled||request?.auth?.uid!==uid||request?.auth?.token?.email_verified!==true)return false;
+   if(await accountAllowed(uid,"android"))return true;
+   if(!ownerPasswordPilot)return false;
+   return (await platformAuthority({db,request})).platformAdmin===true;
+  },
   pilotAccountAllowed:uid=>enabled&&typeof uid==="string"&&accounts.has(uid),
   rateSecret:secret
  });

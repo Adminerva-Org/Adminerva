@@ -62,22 +62,27 @@ jobs:
             scope=school_class_tv
           elif [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changes="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- functions firestore.rules firestore.indexes.json firebase.json)"
-            # Only the TV runtime settings may use the narrow dotenv release.
-            # Check both revisions, including deletion of unrelated settings.
+            # A narrow dotenv release may alter only the exact settings for
+            # its target. Preserve every unrelated line byte-for-byte.
+            scoped_env_only() {
+              local pattern="$1" old new
+              old="$(git show "$BEFORE:functions/.env.reporeview-e7ca4")" || return 1
+              new="$(git show "$GITHUB_SHA:functions/.env.reporeview-e7ca4")" || return 1
+              [[ "$(grep -Ev "$pattern" <<< "$old" || true)" == "$(grep -Ev "$pattern" <<< "$new" || true)" ]]
+            }
+            native_env_only() {
+              scoped_env_only '^(# Owner acceptance only:.*|[[:space:]]*|ADMINERVA_NATIVE_ANDROID_(PASSWORD_ENABLED|OWNER_PASSWORD_PILOT_ENABLED)=(true|false))$'
+            }
             tv_env_only() {
-              local rev="$1" content
-              if ! git cat-file -e "$rev:functions/.env.reporeview-e7ca4" 2>/dev/null; then
-                return 0
-              fi
-              content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
-              ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_TV_LOBBY_ENABLED=(true|false)|ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED=(true|false)|ADMINERVA_TV_QUEUE_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
+              scoped_env_only '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_TV_LOBBY_ENABLED=(true|false)|ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED=(true|false)|ADMINERVA_TV_QUEUE_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$'
             }
             # Only native auth service files may use this scope; ensure
             # all unrelated exports in index.js are byte-for-byte unchanged.
             native_auth_only() {
               local old new content
               [[ -n "$changes" ]] &&
-                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(index|native-client-handoff|native-handoff-rate-limit|native-pilot-configuration)\.js$' || true)" ]] || return 1
+                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/((index|native-client-handoff|native-handoff-rate-limit|native-pilot-configuration)\.js|\.env\.reporeview-e7ca4)$' || true)" ]] || return 1
+              if grep -qxF "functions/.env.reporeview-e7ca4" <<< "$changes"; then native_env_only || return 1; fi
               if ! grep -qxF "functions/index.js" <<< "$changes"; then return 0; fi
               old="$(git show "$BEFORE:functions/index.js")" || return 1
               new="$(git show "$GITHUB_SHA:functions/index.js")" || return 1
@@ -92,7 +97,7 @@ jobs:
             if native_auth_only; then
               scope=native_handoff
             elif [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
-               tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
+               tv_env_only; then
               scope=school_class_tv
             elif grep -qxF "functions/school-announcements.js" <<< "$changes" &&
                grep -Eq '^functions/school-class-tv-(feed|lobby)\.js$' <<< "$changes" &&

@@ -53,7 +53,7 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     refuse("unauthenticated","Recent password sign-in required.");
   }else if(token.adminerva_native_handoff!==1||token.adminerva_native_kind!=="android"||token.adminerva_native_password!==1||token.firebase?.sign_in_provider!=="custom")
    refuse("unauthenticated","Verified native password session required.");
-  if(!passwordEnabled()||await passwordAccountAllowed(uid)!==true){
+  if(!passwordEnabled()||await passwordAccountAllowed(uid,request)!==true){
    if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
    return {state:"revoked"};
   }
