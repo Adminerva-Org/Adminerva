@@ -111,3 +111,17 @@ test("student password linking distinguishes pending verification and never reli
  assert.match(source,/profileUid!==uid/);
  assert.match(source,/picker\.scope\.assertLease\(lease\)/);
 });
+
+test("login keeps unverified identity on recovery screen without granting school access",()=>{
+ const html=read("login.html"),source=read("js/core/login.js");
+ for(const id of ["loginVerificationPanel","loginSendVerification","loginCheckVerification","loginVerificationStatus"])assert.match(html,new RegExp('id="'+id+'"'));
+ const gate=source.slice(source.indexOf("if(!result.user.emailVerified)"),source.indexOf("// 2. VERIFY IDENTITY"));
+ assert.match(gate,/showError\("Email verification required"/);
+ assert.match(gate,/return;/);
+ assert.doesNotMatch(gate,/await signOutWithPushCleanup|resolveAccountAccess\(/);
+ assert.match(source,/await sendEmailVerification\(user\);assertCurrent\(\)/);
+ assert.match(source,/await getIdToken\(user,true\);assertCurrent\(\)/);
+ assert.match(source,/loginContinueBtn"\)\.hidden=Boolean\(user&&!user.emailVerified\)/);
+ const resume=source.slice(source.indexOf("async function continueWorkspace"),source.indexOf("// UI STATE MANAGERS"));
+ assert.ok(resume.indexOf("if(!user.emailVerified")<resume.indexOf("resolveAccountAccess(user)"));
+});
