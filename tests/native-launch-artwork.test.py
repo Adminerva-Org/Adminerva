@@ -57,7 +57,9 @@ class LaunchArtworkTest(unittest.TestCase):
             (app / "Assets.xcassets/AppIcon.appiconset").mkdir(parents=True)
             (app / "Base.lproj").mkdir()
             launch = app / "Base.lproj/LaunchScreen.storyboard"
-            launch.write_text('<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="24500" launchScreen="YES" initialViewController="original-controller"><device id="retina6_12" orientation="portrait" appearance="light"/><dependencies><deployment identifier="iOS"/></dependencies><scenes><scene sceneID="original-scene"><objects><viewController id="original-controller" sceneMemberID="viewController"><view key="view" id="old-view"/></viewController></objects></scene></scenes><resources><image name="Splash" width="100" height="100"/></resources></document>')
+            launch.write_text('<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="24500" launchScreen="YES" initialViewController="original-controller"><device id="retina6_12" orientation="portrait" appearance="light"/><dependencies><deployment identifier="iOS"/></dependencies><scenes><scene sceneID="original-scene"><objects><viewController id="original-controller" sceneMemberID="viewController"><imageView key="view" id="old-view" image="Splash"/></viewController></objects></scene></scenes><resources><image name="Splash" width="100" height="100"/></resources></document>')
+            GEN.ios(root)
+            # A second generation also supports the new plain view root.
             GEN.ios(root)
             xml = ET.parse(launch).getroot()
             self.assertEqual(xml.get("launchScreen"), "YES")

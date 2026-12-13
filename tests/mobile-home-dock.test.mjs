@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync,existsSync,readdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -35,6 +35,17 @@ test("school-only native sign-in shell stages local accessible visual assets on 
    const shell=readFileSync(join(output,"www/index.html"),"utf8");
    const staged=join(output,"www/school-shell.css");
    if(channel==="engineering"){assert.equal(existsSync(staged),false);continue;}
+   // A build channel never identifies the school. Both platforms and
+   // production/pilot must contain only the same neutral shell assets.
+   assert.deepEqual(readdirSync(join(output,"www")).sort(),[
+    "adminerva-emblem.png","index.html","school-entry.mjs","school-shell.css",
+    "mobile-pairing.mjs","mobile-signin-controller.mjs","mobile-signin-view.mjs"
+   ].sort());
+   for(const file of readdirSync(join(output,"www")).filter(name=>/\.(html|mjs|css)$/.test(name))){
+    assert.doesNotMatch(readFileSync(join(output,"www",file),"utf8"),/Manila Cathedral School|\bRCAMES\b|\bMCS\b|\bHAYO\b|\bHINGA\b/);
+   }
+   const config=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+   assert.deepEqual(Object.keys(config).sort(),["appId","appName","webDir"].sort());
    assert.equal(readFileSync(staged,"utf8"),css);
    assert.match(shell,/href="school-shell.css"/);
    for(const id of ["notice","school-signin","pilot-update","pilot-update-cancel","pilot-update-status","pilot-badge","pilot-badge-status"])assert.ok(shell.includes('id="'+id+'"'));
@@ -80,4 +91,12 @@ test("instructional mobile layout preserves existing selectors without workflow 
  assert.match(assignment,/#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog/);
  assert.match(teacher,/:has\(#teacherClassroomOffering\)/);
  assert.match(teacher,/#teacherClassroomDraftStatus/);
+});
+
+test("mobile response CSS preserves native selection and existing recovery controls",()=>{
+ const css=read("css/student-assessment-ux.css");
+ assert.match(css,/fieldset\[data-question-id\] label:has\(input\[type="radio"\]\)/);
+ assert.match(css,/min-block-size:48px/);
+ assert.match(css,/Choose the assessment draft to recover/);
+ assert.doesNotMatch(css,/fieldset\[data-question-id\] input[^\n]*display\s*:\s*none/);
 });

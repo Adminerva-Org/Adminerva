@@ -78,9 +78,13 @@ def ios_school_launch(project):
     controller = document.find(".//viewController")
     if document.get("launchScreen") != "YES" or not document.get("toolsVersion") or controller is None:
         raise ValueError("Unexpected iOS launch template")
-    old_view = controller.find("./view[@key='view']")
-    if old_view is None:
-        raise ValueError("Missing iOS launch view")
+    # Capacitor templates can use an imageView as the root view, not a
+    # plain view. Both are UIKit views; retain the existing controller.
+    root_views = [child for child in controller if child.get("key") == "view"
+                  and child.tag in {"view", "imageView"}]
+    if len(root_views) != 1:
+        raise ValueError("Missing or ambiguous iOS launch view")
+    old_view = root_views[0]
     replacement = ET.fromstring("""<?xml version="1.0" encoding="UTF-8"?>
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" targetRuntime="iOS.CocoaTouch" useAutolayout="YES" launchScreen="YES" initialViewController="avc-launch">
     <dependencies><deployment identifier="iOS"/><plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="1"/></dependencies>

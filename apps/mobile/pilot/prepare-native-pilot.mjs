@@ -1,6 +1,10 @@
-/** Stages a disposable engineering-only native host without modifying preview.
- * Usage: node prepare-native-pilot.mjs /absolute/new/build-directory
- * Never copy private pages, Firebase modules or pairing credentials here.
+/** Stages a disposable native host without modifying the public preview.
+ * Usage: node prepare-native-pilot.mjs /absolute/new/build-directory [channel]
+ * A school build channel is a distribution identity, not a verified institution.
+ * Only the explicit shell asset list below is bundled. Do not stage school
+ * policies, institutional templates, source documents, school/person records,
+ * private pages, Firebase modules or pairing credentials. School policies
+ * are resolved by the canonical admitted workspace, never by the APK channel.
  */
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync,existsSync} from "node:fs";
 import path from "node:path";

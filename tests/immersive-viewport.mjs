@@ -298,6 +298,30 @@ try{
               assert.ok(box&&box.height>=44&&box.width>=44&&box.x>=0&&box.x+box.width<=width+1,"Assignment view touch target");
             }
           }
+          if(width===320&&kind==='assignments'){
+            await page.evaluate(()=>{
+              const dialog=document.createElement("dialog");
+              dialog.id="v4GeneralSubmissionDialog";
+              dialog.style.width="calc(100vw - 24px)";
+              dialog.innerHTML='<form><fieldset data-question-id="fixture"><legend>Question 1</legend><label><input type="radio" name="fixture" value="a"><span>Long sample answer with a multi-line description.</span></label><label><input type="radio" name="fixture" value="b"><span>Another response</span></label><button type="button">Clear selection</button></fieldset><div role="group" aria-label="Choose the assessment draft to recover"><button type="button">Continue device draft</button><button type="button">Continue school draft</button></div></form>';
+              document.body.append(dialog);dialog.showModal();
+            });
+            const dialog=page.locator("#v4GeneralSubmissionDialog");
+            const labels=dialog.locator("fieldset label");
+            for(const label of await labels.all()){
+              const box=await label.boundingBox();
+              assert.ok(box&&box.height>=48&&box.x>=0&&box.x+box.width<=width+1,"Touch sized answer label");
+            }
+            await labels.first().click();
+            assert.equal(await labels.first().locator("input").isChecked(),true);
+            await labels.last().click();
+            assert.equal(await labels.first().locator("input").isChecked(),false);
+            assert.equal(await labels.last().locator("input").isChecked(),true);
+            for(const button of await dialog.getByRole("group",{name:"Choose the assessment draft to recover"}).getByRole("button").all()){
+              assert.ok((await button.boundingBox()).height>=48,"Draft choice remains touch sized");
+            }
+            await dialog.evaluate(n=>{n.close();n.remove();});
+          }
           if(kind==='practice'){
             if(mode==='quick')assert.equal(await page.locator('.games-hero-art').isVisible(),false);
             assert.equal(await page.locator('.games-orb').isVisible(),false);
