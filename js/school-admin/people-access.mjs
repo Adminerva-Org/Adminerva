@@ -62,7 +62,16 @@ function setTab(name,{remember=true}={}) {
     button.tabIndex=active?0:-1;
     get("pa-"+button.dataset.tab).hidden=!active;
   }
-  if(remember)rememberTab(target);
+  if(remember){
+    rememberTab(target);
+    // Keep shared workflow highlighting and repeat deep links consistent with the actual panel.
+    const fragment=target==="people"?"":"#"+target;
+    if(location.hash!==fragment){
+      const url=new URL(location.href);url.hash=fragment;
+      history.replaceState(history.state,"",url);
+      window.dispatchEvent(new Event("adminerva:directory-tab-changed"));
+    }
+  }
   if(schoolReady)void loadSelectedTab(target);
 }
 const directoryTabs=[...document.querySelectorAll(".pa-tabs [data-tab]")];
