@@ -231,6 +231,7 @@ if(host){
                   <option value="text">Written response</option>
                   <option value="multiple_choice">Multiple choice</option>
                   <option value="identification" disabled>Identification · private draft</option>
+                   <option value="matching" disabled>Matching Type · private draft</option>
                   <option value="link">Submission link</option>
                   <option value="studio">Adminerva Studio</option>
                   <option value="github">GitHub / Repository</option>
@@ -284,6 +285,17 @@ if(host){
             <p id="tl-identification-description" class="mt-1 mb-3 text-xs text-slate-600">Prepare private questions and accepted answers. Deployment is not yet enabled for this school.</p>
             <div id="tl-identification-questions" class="space-y-3"></div>
             <button type="button" class="tl-action alt mt-3" id="tl-identification-add">Add question</button>
+          </section>
+          <section class="tl-section" id="tl-matching-editor" hidden>
+            <h3 class="font-extrabold text-slate-900">2. Matching groups &amp; answer key</h3>
+            <p class="text-xs text-slate-600 my-2">Private preparation only. Set a shared answer bank, match each prompt, and assign raw points. Deployment is not available.</p>
+            <div class="flex flex-wrap gap-3 my-3">
+              <label class="flex gap-2 items-center"><input type="checkbox" name="matchingShuffleQuestions"> Shuffle prompts within groups</label>
+              <label class="flex gap-2 items-center"><input type="checkbox" name="matchingShuffleChoices"> Shuffle each answer bank</label>
+            </div>
+            <div id="tl-matching-groups" class="space-y-3"></div>
+            <button type="button" class="tl-action alt mt-3" id="tl-matching-add">Add matching group</button>
+            <p id="tl-matching-total" class="text-sm font-bold mt-2" aria-live="polite"></p>
           </section>
           <section class="tl-section" id="tl-rubric-section">
             <h3 class="font-extrabold text-slate-900">2. Rubric</h3>
@@ -484,5 +496,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-matching-foundation");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261214-matching-drafts");
 }

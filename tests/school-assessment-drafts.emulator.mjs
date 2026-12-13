@@ -86,6 +86,32 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
    [p+"enrollments/"+academics.rowKey(personId,offeringId),{schoolId,personId,offeringId,status:"active"}]
   ];
   await Promise.all(rows.map(([path,data])=>db.doc(path).set(data)));
+  const matchingDraft={title:"Private matching",assessmentType:"Formative",defaultSubmissionSource:"matching",matchingDraftVersion:1,matchingSettings:{version:1,shuffleQuestions:true,shuffleChoices:true},matchingGroups:[{id:"group",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}]};
+  await assert.rejects(create(req(teacher,"create",{blueprint:{...matchingDraft,matchingDraftVersion:0}})),{code:"failed-precondition"});
+  const matching=await create(req(teacher,"create",{blueprint:matchingDraft,requestKey:"matching-private"}));
+  assert.equal(matching.visibility,"private");
+  assert.equal((await create(req(teacher,"create",{blueprint:matchingDraft,requestKey:"matching-private"}))).alreadyExisted,true);
+  const matchingList=await create(req(teacher,"list"));
+  assert.equal(matchingList.matchingDraftVersion,1);
+  assert.deepEqual(matchingList.items.find(x=>x.id===matching.id).matchingGroups,matchingDraft.matchingGroups);
+  const anotherTeacher="matching-other-teacher";
+  await db.doc(p+"memberships/"+anotherTeacher).set({schoolId,status:"active",roles:["teacher"]});
+  assert.equal((await create(req(anotherTeacher,"list"))).items.some(x=>x.id===matching.id),false);
+  await assert.rejects(create(req(student,"list")),{code:"permission-denied"});
+  await assert.rejects(create(req(anotherTeacher,"copy",{resourceId:matching.id})),{code:"permission-denied"});
+  await assert.rejects(create(req(teacher,"update",{resourceId:matching.id,expectedRevision:1,blueprint:{...matchingDraft,matchingDraftVersion:0}})),{code:"failed-precondition"});
+  await assert.rejects(create(req(teacher,"update",{resourceId:matching.id,expectedRevision:1,blueprint:{title:"Convert",defaultSubmissionSource:"text",rubric:[{name:"Work",points:1}]}})),{code:"failed-precondition"});
+  const editMatching=await create(req(teacher,"update",{resourceId:matching.id,expectedRevision:1,blueprint:{...matchingDraft,title:"Edited matching"}}));
+  assert.equal(editMatching.contentRevision,2);
+  const copyMatching=await create(req(teacher,"copy",{resourceId:matching.id}));
+  const matchingCopy=(await db.doc(p+"assessment_blueprints/"+copyMatching.id).get()).data();
+  assert.deepEqual(matchingCopy.matchingGroups,matchingDraft.matchingGroups);
+  assert.equal(matchingCopy.visibility,"private");
+  for(const submissionSource of ["matching","text","studio","github","link","multiple_choice","identification"]){
+   await assert.rejects(assign(req(teacher,"deploy",{blueprintId:matching.id,offeringId,requestKey:"matching-"+submissionSource,submissionSource,opensAt:new Date(Date.now()-60000).toISOString(),dueAt:new Date(Date.now()+600000).toISOString()})));
+  }
+  assert.equal((await db.collection(p+"assessments").where("blueprintId","==",matching.id).get()).size,0);
+
   // School governance protects a fresh Studio exam opening without preventing
   // safe closure or a read-only retry of an already applied transition.
   const examId="governance-exam",examRef=db.doc(p+"assessments/"+examId),governanceRef=db.doc(p+"class_record_finalizations/"+offeringId);

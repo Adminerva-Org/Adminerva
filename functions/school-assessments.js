@@ -143,6 +143,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. The production
     // service keeps its default false until coordinated frontend/backend release.
+    if(original.defaultSubmissionSource==="matching")
+      deny("failed-precondition","Matching is available for private preparation only. No deployment method is enabled.");
     if(original.defaultSubmissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
       deny("failed-precondition","Identification is available for private preparation only until its submission and grading workflow is released.");
     if((source===IDENTIFICATION_SOURCE)!==(original.defaultSubmissionSource===IDENTIFICATION_SOURCE))

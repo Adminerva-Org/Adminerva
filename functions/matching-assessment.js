@@ -87,4 +87,12 @@ function matchingPresentation(questions,settings,identity){
    pairs:presented.questions.map(({id,prompt,points})=>({id,prompt,points}))};
  });
 }
-module.exports={freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores,matchingPresentation};
+// The private editor currently supports plain text. Reject unsupported option
+// metadata instead of letting a cached editor silently discard it.
+function normalizeMatchingDraft(groups){
+ const frozen=freezeMatchingQuestions(groups);
+ if(frozen.questions.some(g=>g.options.some(o=>o.contentFormat||o.image)))fail("Matching preparation currently supports plain text answer options.");
+ const key=new Map(frozen.key.map(k=>[k.questionId,k.correctOptionId]));
+ return {groups:frozen.questions.map(g=>({...g,pairs:g.pairs.map(p=>({...p,correctOptionId:key.get(p.id)}))})),rubric:frozen.rubric};
+}
+module.exports={MATCHING_SOURCE:"matching",normalizeMatchingDraft,freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores,matchingPresentation};

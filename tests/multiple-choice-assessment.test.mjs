@@ -352,3 +352,13 @@ test("matching bank reuse is explicit and frozen; presentation is stable and key
  const reusable=freezeMatchingQuestions([{...group,allowReuse:true}]);
  assert.equal(normalizeMatchingAnswers(reusable.questions,repeated).length,2);
 });
+
+test("Matching private blueprint uses canonical rubric and no institutional defaults",()=>{
+ const matchingGroups=[{id:"group",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}];
+ const input={title:"Matching",defaultSubmissionSource:"matching",matchingGroups,matchingSettings:{shuffleChoices:true}};
+ const draft=reusableContent(input);
+ assert.equal(draft.defaultSubmissionSource,"matching");assert.deepEqual(draft.matchingGroups,matchingGroups);
+ assert.deepEqual(draft.rubric,[{name:"Question 1",points:2},{name:"Question 2",points:1}]);
+ assert.equal(draft.matchingSettings.shuffleChoices,true);
+ assert.throws(()=>reusableContent({...input,personalization:{enabled:true}}));
+});
