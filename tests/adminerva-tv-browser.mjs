@@ -21,7 +21,7 @@ const token = Buffer.alloc(32, 4).toString("base64url");
 const literalNotice = "<strong>Bring paper</strong>";
 const json = (value, status = 200) => Response.json(value, {status});
 let server, browser, gateway;
-let active = false, failNextFeed = false, shortFeed = false, dedicated = true;
+let active = false, failNextFeed = false, shortFeed = false, dedicated = true, closedDay = false;
 let leaseExpiry = 0, activeChannel="classroom";
 const lobbyScope={schoolId:scope.schoolId,channelId:"a".repeat(32),channelType:"lobby",displayMode:"information_tv"};
 const lobbyCode="R8T3W6N5";
@@ -83,7 +83,7 @@ try {
     if(activeChannel==="lobby")return json({channelType:"lobby",displayMode:"information_tv",label:"Fixture lobby",schoolName:"Fixture institution",schoolShortName:"FI",schoolLogo:{mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="},date:"2026-12-10",timeZone:"Asia/Manila",serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,itemState:"ready",serviceInfo:{hours:"Weekdays, 8 AM–4 PM",instructions:"Ask at the reception desk.",status:"open",statusUntil:validUntil},items:[{title:"Visitor notice",body:"Welcome to our school.",visibleUntil:validUntil,event:{startsAt:serverNow+3600000,endsAt:serverNow+7200000}}]});
     return json({label:"Fixture classroom",date:"2026-12-10",timeZone:"Asia/Manila",
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
-      attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
+      attendance:closedDay?{state:"closed"}:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
        schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
@@ -162,6 +162,16 @@ try {
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     assert.match(await page.locator("#connection-detail").textContent(),/Last verified feed: \d+s ago/);
+    if(width===320){
+      closedDay=true;
+      await page.reload();
+      await page.locator("#current-event").getByText("No instruction today",{exact:true}).waitFor();
+      assert.equal(await page.locator("#schedule li").count(),0);
+      assert.equal(await page.locator("#schedule-countdown").textContent(),"");
+      closedDay=false;
+      await page.reload();
+      await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
+    }
     const feedsBeforeOffline = feedCalls;
     await page.getByRole("button",{name:"Opening prayer"}).click();
     await context.setOffline(true);
