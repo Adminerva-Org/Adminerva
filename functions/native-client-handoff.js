@@ -76,7 +76,15 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
    return {state:"revoked"};
   }
   if(!issue)return {state:"valid"};
-  const customToken=await auth.createCustomToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
+  let customToken;
+  try{
+   customToken=await auth.createCustomToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
+  }catch(error){
+   // Only fixed categories are logged; never log account IDs, claims, tokens or raw errors.
+   const code=["auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/invalid-argument"].includes(error?.code)?error.code:"unknown";
+   console.error("Native password grant signing failed",{code,stage:"custom-token-issuance"});
+   refuse("unavailable","Native workspace grant could not be issued.");
+  }
   return {state:"authorized",uid,customToken};
  }
  return async request=>{
