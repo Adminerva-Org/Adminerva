@@ -14,7 +14,7 @@ test("phone Home dock reuses admitted navigation and has no parallel data routes
  assert.match(dock,/root.scrollIntoView/);assert.doesNotMatch(dock,/fetch\(|httpsCallable\(|collection\(/);
  assert.match(css,/\.av-phone-dock\{display:none\}/);assert.match(css,/max-width:767px/);
  assert.match(css,/safe-area-inset-bottom/);assert.match(css,/body:has\(dialog\[open\]\)/);
- for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home2/);
+ for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home3/);
 });
 
 test("school-only native sign-in shell stages local accessible visual assets on both platforms",()=>{
@@ -51,8 +51,8 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(nav,/aria-expanded/);
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
- assert.match(admin,/home-layout\.css\?v=20261213-phone-home2/);
- assert.match(admin,/adminerva-nav\.js\?v=20261213-phone-home2/);
+ assert.match(admin,/home-layout\.css\?v=20261213-phone-home3/);
+ assert.match(admin,/adminerva-nav\.js\?v=20261213-phone-home3/);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{
