@@ -986,3 +986,38 @@ test("canonical computation, reviewed policy impact and encoding-only correction
   const {planEncodingCorrection}=require("../functions/school-grade-corrections.js");
   assert.equal(governanceIntegrityChecks({computePeriodSnapshot,computedGradeMatches,policyImpact,planEncodingCorrection}),36);
 });
+
+async function subjectMigrationFixture({subjectPolicyOperation,cleanSettings}){
+  const schoolId="school",prefix="schools/school/",ctx={schoolId,uid:"admin",platformOverride:false},settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}]};
+  const active={schoolId,status:"active"},offering={...active,subjectId:"subject",termId:"term",yearId:"year",programId:"program"};
+  const scheme={...active,name:"Reviewed policy",revision:2,settings,applicability:{}};
+  const records=new Map([["platform_schools/school",{state:"active"}],[prefix+"memberships/admin",{...active,roles:["school_admin"],personId:"staff"}],[prefix+"people/staff",{...active,authUid:"admin",kind:"staff"}],[prefix+"subjects/subject",active],[prefix+"terms/term",{...active,yearId:"year",programId:"program",periodType:"quarter"}],[prefix+"grading_schemes/scheme",scheme]]);
+  const queries=new Map([[prefix+"course_offerings",[{id:"class",value:offering}]],[prefix+"grading_schemes",[{id:"scheme",value:scheme}]]]);
+  const writes=[],doc=(id,value)=>({id,exists:value!==undefined,data:()=>value});
+  const db={doc:path=>({path}),collection:path=>{const q={path,query:true,where:()=>q,limit:()=>q,doc:()=>({path:path+"/audit"})};return q;},runTransaction:async fn=>{const pending=[];const value=await fn({get:async ref=>ref.query?{size:(queries.get(ref.path)||[]).length,docs:(queries.get(ref.path)||[]).map(x=>doc(x.id,x.value))}:doc(ref.path,records.get(ref.path)),create:(ref,value)=>pending.push({ref,value})});for(const w of pending){writes.push(w);records.set(w.ref.path,w.value);}return value;}};
+  let current={settings:{...settings,appliedSchemeId:"scheme",appliedSchemeRevision:2}};
+  const opts={db,ctx,prefix,cleanSettings,settingsCoreKey:s=>JSON.stringify([s.gradeComputation,s.categoryWeights]),resolveSchoolGradingPolicy:async()=>current};
+  const payload={subjectId:"subject",termId:"term",schemeId:"scheme",expectedSchemeRevision:2};
+  const preview=()=>subjectPolicyOperation({...opts,input:{...payload,action:"preview_subject_grading_policy"}});
+  const assign=digest=>subjectPolicyOperation({...opts,input:{...payload,action:"assign_subject_grading_policy",expectedRevision:0,expectedImpactDigest:digest,confirmReviewed:true,reason:"Reviewed subject policy migration."}});
+  let n=0;const ck=v=>{if(!v)throw Error("Migration assertion "+(n+1));n++;};const reject=async(fn,code)=>{let observed;try{await fn();}catch(e){observed=e.code;}ck(observed===code);};
+  const first=await preview();ck(first.impact.offeringCount===1&&first.impact.blockedCount===0);ck(writes.length===0);
+  records.set(prefix+"class_record_finalizations/class",{...offering,offeringId:"class",revision:1,sourceDigest:"frozen",...settings,appliedSchemeId:"other",appliedSchemeRevision:1});
+  const blocked=await preview();ck(blocked.impact.blockedCount===1);
+  await reject(()=>assign(first.impactDigest),"failed-precondition");
+  await reject(()=>assign(blocked.impactDigest),"failed-precondition");ck(writes.length===0);
+  records.delete(prefix+"class_record_finalizations/class");
+  await reject(()=>subjectPolicyOperation({...opts,ctx:{...ctx,platformOverride:true},input:{...payload,action:"preview_subject_grading_policy"}}),"permission-denied");
+  records.set(prefix+"memberships/admin",{...active,roles:["teacher"],personId:"staff"});await reject(preview,"permission-denied");
+  records.set(prefix+"memberships/admin",{...active,roles:["school_admin"],personId:"staff"});
+  offering.schoolId="foreign";await reject(preview,"data-loss");offering.schoolId=schoolId;
+  const ready=await preview();const result=await assign(ready.impactDigest);
+  ck(result.assignment.schemeRevision===2);ck(writes.length===2);ck(writes[0].ref.path===prefix+"subjects/subject/grading_policy_periods/term");ck(writes[1].value.migrationImpact.impactDigest===ready.impactDigest);
+  await reject(()=>assign(ready.impactDigest),"failed-precondition");
+  return n;
+}
+test("subject migration requires current scope, compatible finalizations and a reviewed impact digest",async()=>{
+  const {subjectPolicyOperation}=require("../functions/school-grade-governance.js");
+  const {cleanSettings}=require("../functions/school-class-record.js");
+  assert.equal(await subjectMigrationFixture({subjectPolicyOperation,cleanSettings}),14);
+});
