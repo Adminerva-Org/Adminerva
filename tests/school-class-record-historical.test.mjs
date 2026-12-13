@@ -984,5 +984,5 @@ test("canonical computation, reviewed policy impact and encoding-only correction
   const {computePeriodSnapshot,computedGradeMatches}=require("../functions/school-class-record.js");
   const {policyImpact}=require("../functions/school-grade-governance.js");
   const {planEncodingCorrection}=require("../functions/school-grade-corrections.js");
-  assert.equal(governanceIntegrityChecks({computePeriodSnapshot,computedGradeMatches,policyImpact,planEncodingCorrection}),35);
+  assert.equal(governanceIntegrityChecks({computePeriodSnapshot,computedGradeMatches,policyImpact,planEncodingCorrection}),36);
 });
