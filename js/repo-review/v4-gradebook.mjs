@@ -181,6 +181,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       content.querySelectorAll("input").forEach(control=>control.disabled=true);
       message.textContent="Applying accepted answers and recording grade revisions…";
       try{
+        picker.scope.assertLease(lease);
         const result=await scoped(gradeApi,"identification_accept",{taskId:task.taskId,selections:JSON.parse(request.snapshot),previewToken:request.token});
         picker.scope.assertLease(lease);
         if(!active())return;
@@ -188,9 +189,16 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         previewButton.disabled=true;
         // Invalidate the old selection and refresh the ordinary results view.
         selected.clear();accepting=false;delete otherAnswersDialog.dataset.accepting;
-        otherAnswersDialog.close();await loadInbox();
-        status.textContent="Accepted answer variations saved. "+result.recalculatedDrafts+" automatic grade drafts recalculated.";
-      }catch(error){if(active())message.textContent=(error?.message||"Approval could not be confirmed.")+" Preview again before retrying.";}
+        otherAnswersDialog.close();
+        try{await loadInbox();status.textContent="Accepted answer variations saved. "+result.recalculatedDrafts+" automatic grade drafts recalculated.";}catch(error){status.textContent="Approval confirmed. Results could not refresh; reload the assessment.";}
+      }catch(error){
+        if(active()){
+          const code=String(error?.code||"");
+          const uncertain=!code||/unavailable|deadline-exceeded|internal|unknown|cancelled/.test(code);
+          if(uncertain){approval=request;acceptButton.disabled=false;message.textContent="Approval could not be confirmed. Retry Accept selected answers to recover the same operation without applying it twice.";}
+          else message.textContent=(error?.message||"Approval rejected.")+" Refresh or preview the selection again.";
+        }
+      }
       finally{
         if(active()){accepting=false;delete otherAnswersDialog.dataset.accepting;close.disabled=false;select.disabled=false;content.querySelectorAll("input").forEach(control=>control.disabled=false);previewButton.disabled=!selected.size;}
       }
