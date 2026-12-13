@@ -971,7 +971,10 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      }
      const matching=task.submissionSource===MATCHING_SOURCE;
      const matchingOpen=matching&&input.action==="student_task"&&lifecycle==="active"&&!task.choiceResultsReleasedAt&&now>=open&&(now<=due||task.allowLateSubmissions===true);
-     const matchingGroups=matchingOpen?matchingPresentation(task.matchingGroups,task.matchingSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId}):[];
+     const matchingShuffle=matching&&normalizeChoiceSettings(task.matchingSettings).shuffleQuestions;
+     const matchingDisplay=(matchingOpen||matchingShuffle)?matchingPresentation(task.matchingGroups,task.matchingSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId}):[];
+     const matchingGroups=matchingOpen?matchingDisplay:[];
+     const matchingOrder=matchingShuffle?(()=>{const index=new Map(task.matchingGroups.flatMap(g=>g.pairs).map((p,i)=>[p.id,i]));return matchingDisplay.flatMap(g=>g.pairs.map(p=>index.get(p.id)));})():null;
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",submissionPolicy:task.submissionPolicy||null,rubric:waiting?[]:task.rubric||[],
@@ -982,7 +985,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         ...(choiceSettings.shuffleQuestions?{choiceDisplayOrder:presentation.order}:{})
       }:{}),
       ...(identification?{identificationQuestionCount:(task.identificationQuestions||[]).length,identificationQuestions:idQuestions}:{}),
-      ...(matching?{matchingQuestionCount:(task.rubric||[]).length,matchingGroups}:{}),
+      ...(matching?{matchingQuestionCount:(task.rubric||[]).length,matchingGroups,...(matchingOrder?{choiceDisplayOrder:matchingOrder}:{})}:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",
       personalizedTask:task.personalizedTask?.enabled===true?{
