@@ -84,3 +84,12 @@ test('content impact includes downstream learners even for a teacher-owned gradi
   assert.match(releaseNotifications([published],'student')[0].body,/Your teacher decides/);
   assert.equal(releaseForRole(published,'teacher').changes[0].impact.student,undefined);
 });
+
+test('release index preserves curated source and explicit version links while deferring details',()=>{
+ const page=readFileSync('patch-notes.html','utf8'),client=readFileSync('js/core/patch-notes.mjs','utf8');
+ assert.match(page,/id="patchOverview"/);assert.match(client,/releases=await loadPublicReleases\(\)/);
+ assert.match(client,/const disclosure=node\("details","","av-release-full"\)/);
+ assert.match(client,/if\(disclosure.open\)\{buildDetails\(\)/);
+ assert.match(client,/if\(linked\)expandedVersions.add\(linked.version\)/);
+ assert.match(client,/field\("patchAudience"\).value="all";render\(\);release=match/);
+});
