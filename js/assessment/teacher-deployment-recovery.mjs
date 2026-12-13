@@ -1,6 +1,6 @@
 // A local retry journal, never an authorization grant or assessment store.
 // Contains no questions, answer keys, student records or grades.
-const sources=new Set(["text","link","studio","github","multiple_choice","identification"]);
+const sources=new Set(["text","link","studio","github","multiple_choice","identification","matching"]);
 const validId=(v,max=330)=>typeof v==="string"&&v.length>0&&v.length<=max&&!/[\/\u0000-\u001f]/.test(v);
 function journalKey({uid,schoolId,blueprintId}){
  if(!validId(uid,128)||!validId(schoolId,64)||!validId(blueprintId,128))throw Error("A verified deployment scope is required.");
