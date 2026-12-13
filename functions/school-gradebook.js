@@ -199,8 +199,13 @@ function createSchoolGradebookService({db}){
        deny("failed-precondition","The key, submissions or grades changed. Preview the selected answers again.");
       const nextRevision=revision+1,now=FieldValue.serverTimestamp();
       const history=keyDoc.ref.collection("identification_key_revisions");
-      const priorHistory=await tx.get(history.doc(String(revision)));
-      if(priorHistory.exists&&hash(priorHistory.data().identificationKey)!==hash(accepted))
+      const [priorHistory,nextHistory]=await Promise.all([tx.get(history.doc(String(revision))),tx.get(history.doc(String(nextRevision)))]);
+      const priorKey=priorHistory.data();
+      if(nextHistory.exists||(!priorHistory.exists&&revision!==1)||
+         (priorHistory.exists&&(!priorKey||priorKey.schoolId!==context.schoolId||priorKey.taskId!==taskId||
+          priorKey.offeringId!==offeringId||priorKey.revision!==revision||
+          priorKey.action!==(revision===1?"original_key_preserved":"identification_alternatives_accepted")||
+          hash(priorKey.identificationKey)!==hash(accepted))))
        deny("failed-precondition","Identification key history requires reconciliation.");
       // Bound the complete atomic write, including grade revisions and old
       // and new key history. Never partly apply a large approval.
