@@ -7,6 +7,7 @@
 const {FieldValue}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject}=require("./school-studio-projects.js");
 const {digestEvidence}=require("./school-github-evidence.js");
@@ -172,6 +173,7 @@ function createSchoolGradebookService({db}){
         deny("permission-denied","Objective grade publication authority changed.");
        objectiveTask=latest.data();assertChoiceRelease(objectiveTask);
       }
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const current=await tx.get(record.ref);
       if(!current.exists||current.data().status!=="draft")
        deny("failed-precondition","Draft changed before publication.");
@@ -278,7 +280,7 @@ function createSchoolGradebookService({db}){
       grant.data().offeringId!==offeringId||
       (currentTask.exists&&(currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid)
    );
-   const bindingInvalid=!currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
+   const bindingInvalid=!currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||currentTask.data().offeringId!==offeringId||
       !submission.exists||submission.data().schoolId!==ctx.schoolId||
       submission.data().taskId!==taskId||submission.data().studentUid!==studentUid||
       submission.data().offeringId!==offeringId;
@@ -337,6 +339,7 @@ function createSchoolGradebookService({db}){
    const auditRef=db.collection(prefix+"grade_audit").doc();
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const grade=await tx.get(gradeRef);
     if(grade.exists&&grade.data().gradeSchema==="legacy_scalar_v1")
      deny("failed-precondition","This imported historical grade has no saved rubric breakdown. Reconstruct the breakdown without changing its historical score before editing the draft.");
@@ -412,6 +415,7 @@ function createSchoolGradebookService({db}){
    let result;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const grade=await tx.get(gradeRef);
     if(!grade.exists||!["draft","published"].includes(grade.data().status)||
        grade.data().gradeSchema!=="legacy_scalar_v1")
@@ -464,6 +468,7 @@ function createSchoolGradebookService({db}){
    let result,notificationUid=null;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const grade=await tx.get(gradeRef);
     if(!grade.exists||grade.data().status!=="published")
      deny("failed-precondition","Only a published grade may use the correction workflow.");
@@ -516,6 +521,7 @@ function createSchoolGradebookService({db}){
    let result,notificationUid=null;
    await db.runTransaction(async tx=>{
     const {task,submission}=await authorize(tx);
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     assertChoiceRelease(task);
     const grade=await tx.get(gradeRef);
     if(!grade.exists||grade.data().status!=="draft")

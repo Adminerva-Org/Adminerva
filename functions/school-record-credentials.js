@@ -114,6 +114,8 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       const reg=registrationMap.get(enrollment.registrationId);
       if(reg.yearId!==placement.yearId||reg.termId!==placement.termId||enrollment.yearId!==placement.yearId||enrollment.termId!==placement.termId)
         return {...base,state:"unresolved_registration",releasedRevision:null,finalGrade:null};
+      const review=own(finalization,ctx.schoolId)?finalization.data().academicRecordReview:null;
+      if(review&&(!review.personId||review.personId===personId))return {...base,state:"correction_review_required",releasedRevision:revision||null,finalGrade:null};
       if(!Number.isSafeInteger(revision)||revision<1||!gradeDoc)return {...base,state:"missing_released_grade",releasedRevision:null,finalGrade:null};
       const current=gradeDoc.data(),evidence=Number(current.finalizationRevision)===revision?gradeDoc:await gradeDoc.ref.collection("revisions").doc(String(revision)).get();
       const grade=evidence.exists?evidence.data():null;

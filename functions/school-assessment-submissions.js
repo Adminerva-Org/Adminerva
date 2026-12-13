@@ -7,6 +7,7 @@
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-governance.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
@@ -434,6 +435,7 @@ function createSchoolAssessmentSubmissionService({db}){
     let revisionStudentUid=null,revisionNotificationUid=null;
     await db.runTransaction(async tx=>{
       await teacherWriteAuthority(tx);
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const record=await tx.get(targetRef);
       if(!record.exists||record.data().schoolId!==ctx.schoolId||
          record.data().taskId!==taskId||record.data().offeringId!==offeringId||

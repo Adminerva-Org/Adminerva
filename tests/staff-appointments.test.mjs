@@ -44,3 +44,34 @@ test("no inferred management, no platform override, cross-school or archived per
  f.rows.get(root+"people/"+personId).schoolId="other-school";
  await assert.rejects(f.change(f.fields),/active staff person/);
 });
+
+
+test("explicit scoped academic approval authority depends on current staff appointment and exact date range",()=>{
+ const {normalizeAssignments,activeAssignment}=require("../functions/school-academic-authority.js");
+ const assignment={kind:"sac",scopeId:"math",effectiveFrom:100,effectiveUntil:200};
+ const member={schoolId,personId,status:"active",roles:["teacher"]};
+ const person={schoolId,kind:"staff",status:"active",authUid:"staff"};
+ const appointment={schoolId,personId,status:"active",revision:2,managementLevel:"middle",positionTitle:"SAC"};
+ const authority={schoolId,personId,revision:1,appointmentRevision:2,assignments:[assignment]};
+ const args={schoolId,uid:"staff",member,person,appointment,authority,kind:"sac",scopeId:"math",now:150};
+ assert.equal(activeAssignment(args).authorityRevision,1);
+ for(const change of [{scopeId:"english"},{now:200},{now:99},{authority:null},{appointment:{...appointment,revision:3}},{appointment:{...appointment,status:"ended"}},{member:{...member,schoolId:"other"}},{person:{...person,authUid:"different"}},{member:{...member,roles:["student"]}}])assert.equal(activeAssignment({...args,...change}),null);
+ assert.equal(activeAssignment({...args,kind:"principal",scopeId:null,authority:{...authority,assignments:[{...assignment,kind:"principal",scopeId:null}]}}),null);
+ assert.throws(()=>normalizeAssignments([assignment,assignment]));
+ assert.throws(()=>normalizeAssignments([{...assignment,scopeId:null}]));
+});
+test("academic authority grant is revisioned, audited, scoped and denies platform or self-grants",async()=>{
+ const {changeAcademicAuthority}=require("../functions/school-academic-authority.js");
+ const f=fixture();
+ await f.change(f.fields);
+ f.rows.set(root+"subjects/math",{schoolId,status:"active"});
+ const input={expectedRevision:0,expectedAppointmentRevision:1,confirmReviewed:true,reason:"Official school designation",assignments:[{kind:"sac",scopeId:"math",effectiveFrom:100,effectiveUntil:200}]};
+ const run=(payload=input,ctx={...f.ctx,roles:["school_admin"]})=>changeAcademicAuthority({db:f.db,ctx,personId,input:payload,stamp:()=>123});
+ const grant=await run();assert.equal(grant.authority.revision,1);
+ assert.equal(f.rows.get(path+"/academic_approval_authority/current/revisions/1").reason,input.reason);
+ await assert.rejects(run(),/changed/);
+ await assert.rejects(run({...input,expectedRevision:1},{...f.ctx,roles:["school_admin"],platformOverride:true}),/actual School Administrator/);
+ await assert.rejects(run({...input,expectedRevision:1,assignments:[{...input.assignments[0],scopeId:"foreign"}]}),/unavailable/);
+ f.rows.get(root+"memberships/admin").personId=personId;
+ await assert.rejects(run({...input,expectedRevision:1}),/own academic/);
+});
