@@ -474,6 +474,7 @@ get("sr-academic-form").addEventListener("submit",event=>{
           if(context.attendanceCoverage){const a=context.attendanceCoverage;row.append(textNode("p","Coverage: "+a.missing+" missing days · "+a.unknown+" schedule unknown · "+a.conflicts+" conflicts. Not an official attendance total.","sr-muted"));}
           if(context.conduct)row.append(textNode("p","Approved conduct: "+context.conduct.ratings.map(r=>r.value+": "+r.rating).join(" · "),"sr-muted"));
           if(context.academicAwardCandidate)row.append(textNode("p","Academic candidate: "+context.academicAwardCandidate+" — not an issued award","sr-muted"));
+          if(context.awardDecision)row.append(textNode("p","Recognition review: "+context.awardDecision.state.replaceAll("_"," ")+(context.awardDecision.policyRevision?" · policy revision "+context.awardDecision.policyRevision:"")+" — not issued","sr-muted"));
         }host.append(row);
       }
     }
