@@ -212,7 +212,10 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").doc("1").get()).data().awarded,0);
   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").doc("2").get()).data().action,"identification_grade_recalculated");
   assert.equal((await grade(req(teacher,"identification_review",{taskId:idTask}))).items[0].unmatched.length,0);
-  await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken})),{code:"failed-precondition"});
+  const replay=await grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken}));
+  assert.equal(replay.alreadyAccepted,true);assert.equal(replay.keyRevision,2);
+  assert.equal((await privateRef.collection("identification_key_revisions").get()).size,2);
+  assert.equal((await ledgerRows.docs[0].ref.collection("revisions").get()).size,2);
   assert.equal((await grade(req(teacher,"publish_task_drafts",{taskId:idTask}))).published,1);
   const finalSelection=[{questionId:"id2",value:grouped.items[1].unmatched[0].value}];
   const releasedPreview=await grade(req(teacher,"identification_preview",{taskId:idTask,selections:finalSelection}));
