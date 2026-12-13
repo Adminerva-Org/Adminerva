@@ -5,7 +5,7 @@ const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {activeAssignment}=require("./school-academic-authority.js");
-const {readDeliberationAttendance}=require("./school-deliberation-attendance.js");
+const {readDeliberationAttendance,conductAttendanceReadiness}=require("./school-deliberation-attendance.js");
 const {actions:conductPolicyActions,readPinnedPolicy,conductPolicyOperation,numericResult,numericCurrent}=require("./school-conduct-policy.js");
 const {actions:awardPolicyActions,awardPolicyRef,normalizeAwards,normalizePolicy,validPolicy,compatibleConduct,evaluateAward,approverAuthority,awardPolicyOperation}=require("./school-academic-award-policy.js");
 const {closedBinding,releaseMatches}=require("./school-deliberation-record-context.js");
@@ -252,7 +252,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const conduct=consolidation?{revision:consolidation.revision,state:consolidation.state,ratings:consolidation.ratings,result:conductPolicy?consolidation.result||null:null,marks:conductPolicy?consolidation.marks||null:null,current:conductPolicy?numericCurrent(consolidation,conductPolicy,observationDigest,observed):conductCurrent(consolidation,observationDigest,criteria),adviserPersonId:consolidation.adviserPersonId,reason:consolidation.reason,decisionReason:consolidation.decisionReason||null}:null;
       const contextDigest=hash(attendanceContext,attendance.bindings,attendanceSummary,observationDigest,consolidation?.revision||null,consolidation?.state||null);
       const awardEligibility=criteria.awards.map(award=>evaluateAward({award,grades:p.missing.length?[]:p.grades,conduct,attendance:attendanceSummary,attendanceContext,periodEndDate:term.endDate}));
-      return {...p,attendance:attendanceSummary,awardEligibility,contextDigest,observationDigest,conduct:leader||adviser?conduct:conduct?{state:conduct.state,current:conduct.current}:null,observations:observed.filter(o=>leader||adviser||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
+      return {...p,attendance:attendanceSummary,conductAttendance:conductAttendanceReadiness(attendance,p.personId,term.endDate),awardEligibility,contextDigest,observationDigest,conduct:leader||adviser?conduct:conduct?{state:conduct.state,current:conduct.current}:null,observations:observed.filter(o=>leader||adviser||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
     });
     bindings.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
     const evidenceDigest=hash(scope,criteria,awardPolicy,conductPolicy?.revision||null,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
