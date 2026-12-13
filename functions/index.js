@@ -193,6 +193,8 @@ exports.nativeClientHandoff=onCall(
   enabled:nativePilot.enabled,
   clientKindEnabled:nativePilot.clientKindEnabled,
   nativeAccountAllowed:nativePilot.nativeAccountAllowed,
+  passwordEnabled:nativePilot.passwordEnabled,
+  passwordAccountAllowed:nativePilot.passwordAccountAllowed,
   limiter:createNativeHandoffLimiter({
    db,Timestamp,secret:nativePilot.rateSecret
   })

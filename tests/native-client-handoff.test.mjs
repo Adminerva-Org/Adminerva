@@ -353,3 +353,27 @@ test("Android school rollout uses active canonical membership, not individual UI
   assert.equal(await disabled.nativeAccountAllowed("student-uid","android"),false);
  }
 });
+
+test("direct Android password exchange is separate, disabled by default and exact-account bound",async()=>{
+ const db=fakeDb(),uid="student-uid",time=1700000000000,authTime=time/1000;let issued=0,quotas=[];
+ const person={uid,email:"student@example.edu",emailVerified:true,disabled:false,providerData:[{providerId:"password"}]};
+ let current=person,allowed=true;
+ const mockAuth={getUser:async()=>current,createCustomToken:async(u,claims)=>{issued++;assert.equal(u,uid);assert.equal(claims.adminerva_native_password_at,authTime);return "private-grant";}};
+ const create=enabled=>createNativeClientHandoffService({db,auth:mockAuth,Timestamp,now:()=>time,enabled:()=>false,passwordEnabled:()=>enabled,passwordAccountAllowed:async u=>allowed&&u===uid,limiter:async(r,a)=>quotas.push(a)});
+ const req={data:{action:"password_sign_in",clientKind:"android",expectedUid:uid},auth:{uid,token:{email_verified:true,email:person.email,auth_time:authTime,firebase:{sign_in_provider:"password"}}}};
+ await assert.rejects(create(false)(req),{code:"failed-precondition"});
+ const h=create(true);
+ for(const patch of [{email_verified:false},{firebase:{sign_in_provider:"google.com"}},{auth_time:authTime-301}])await assert.rejects(h({...req,auth:{uid,token:{...req.auth.token,...patch}}}),{code:"unauthenticated"});
+ await assert.rejects(h({...req,data:{...req.data,expectedUid:"other"}}),{code:"unauthenticated"});
+ await assert.rejects(h({...req,auth:null}),{code:"unauthenticated"});
+ allowed=false;await assert.rejects(h(req),{code:"permission-denied"});allowed=true;
+ assert.equal(issued,0);assert.equal(quotas.length,0);
+ assert.equal((await h(req)).state,"authorized");assert.equal(issued,1);
+ assert.deepEqual(quotas,["password_issue"]);
+ const validate={data:{action:"validate",clientKind:"android",expectedUid:uid},auth:{uid,token:{...req.auth.token,firebase:{sign_in_provider:"custom"},adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:authTime}}};
+ assert.deepEqual(await h(validate),{state:"valid"});
+ current={...person,tokensValidAfterTime:new Date(time).toISOString()};assert.deepEqual(await h(validate),{state:"revoked"});
+ current=person;allowed=false;assert.deepEqual(await h(validate),{state:"revoked"});
+ await assert.rejects(h({data:{action:"begin"}}),{code:"failed-precondition"});
+ assert.equal(db.data.size,0);
+});

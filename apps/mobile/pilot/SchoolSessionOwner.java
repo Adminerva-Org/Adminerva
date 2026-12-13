@@ -50,6 +50,8 @@ final class SchoolSessionOwner {
     private static final String BACK_MODAL_SCRIPT = "(()=>{try{const dialogs=Array.from(document.querySelectorAll('dialog:modal'));const focused=document.activeElement?.closest?.('dialog:modal');const modal=dialogs.includes(focused)?focused:dialogs.length===1?dialogs[0]:null;if(!modal)return false;if(typeof modal.requestClose==='function'){modal.requestClose();return true;}if(modal.dispatchEvent(new Event('cancel',{cancelable:true})))modal.close();return true;}catch{return false;}})()";
     private boolean backPending;
     private PluginCall pending;
+    private android.app.AlertDialog passwordDialog;
+    private boolean passwordAttempt;
     private WebView view;
     private MobileGrantBridge grant;
     private Dialog dialog;
@@ -70,6 +72,7 @@ final class SchoolSessionOwner {
     void setForeground(boolean visible) {
         if (foreground == visible) return;
         foreground = visible;
+        if (!visible && passwordAttempt && view == null) { close("unavailable"); return; }
         if (view == null) return;
         if (!visible) {
             if (active && grant != null && grant.isConfirmed()) {
@@ -80,6 +83,110 @@ final class SchoolSessionOwner {
             view.setVisibility(View.VISIBLE);
             view.evaluateJavascript("window.dispatchEvent(new Event('adminerva-native-workspace-foreground'))", null);
         }
+    }
+    /** Passwords are collected by Android, not the Capacitor renderer. Firebase
+     * handles password verification; Adminerva receives a Firebase ID token only.
+     * The existing account-bound bootstrap still performs admission and validation.
+     */
+    void signInWithPassword(PluginCall call) {
+        if (disposed || !foreground || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
+            resolve(call, "unavailable", false); return;
+        }
+        pending = call; passwordAttempt = true;
+        final long attempt = ++generation;
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(activity);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int)(24 * activity.getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        android.widget.EditText email = new android.widget.EditText(activity);
+        email.setHint("Email address"); email.setSingleLine(true);
+        email.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        android.widget.EditText password = new android.widget.EditText(activity);
+        password.setHint("Adminerva password"); password.setSingleLine(true);
+        password.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            email.setAutofillHints(android.view.View.AUTOFILL_HINT_EMAIL_ADDRESS);
+            password.setAutofillHints(android.view.View.AUTOFILL_HINT_PASSWORD);
+        }
+        fields.addView(email); fields.addView(password);
+        passwordDialog = new android.app.AlertDialog.Builder(activity)
+            .setTitle("Sign in with email and password").setMessage("Use your existing verified Adminerva account.")
+            .setView(fields).setNegativeButton("Cancel", (d,w) -> close("canceled"))
+            .setPositiveButton("Sign in", null).create();
+        passwordDialog.setOnCancelListener(d -> close("canceled"));
+        passwordDialog.setOnDismissListener(d -> { password.getText().clear(); email.getText().clear(); });
+        passwordDialog.show();
+        if (passwordDialog.getWindow() != null)
+            passwordDialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        passwordDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (generation != attempt || pending != call || !foreground) return;
+            final String address = email.getText().toString().trim(), secret = password.getText().toString();
+            if (address.length() > 254 || !android.util.Patterns.EMAIL_ADDRESS.matcher(address).matches() || secret.isEmpty() || secret.length() > 1024) {
+                password.setError("Enter your account email and password."); return;
+            }
+            android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss();
+            network.execute(() -> {
+                try {
+                    JSONObject credentials = new JSONObject();
+                    credentials.put("email", address); credentials.put("password", secret); credentials.put("returnSecureToken", true);
+                    JSONObject signed = passwordRequest("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + SchoolPilotBuild.FIREBASE_API_KEY, credentials, null);
+                    String uid = signed.optString("localId"), idToken = signed.optString("idToken");
+                    if (uid.isEmpty() || uid.length() > 128 || idToken.length() < 32 || idToken.length() > 16384)
+                        throw new IllegalStateException("Invalid Firebase session");
+                    if (generation != attempt) return;
+                    JSONObject data = new JSONObject(); data.put("action", "password_sign_in");
+                    data.put("clientKind", "android"); data.put("expectedUid", uid);
+                    JSONObject envelope = new JSONObject(); envelope.put("data", data);
+                    JSONObject result = passwordRequest(ENDPOINT, envelope, idToken).getJSONObject("result");
+                    String token = result.optString("customToken");
+                    if (!"authorized".equals(result.optString("state")) || !uid.equals(result.optString("uid")) || token.length() < 32 || token.length() > 16384)
+                        throw new IllegalStateException("Invalid admission");
+                    ui.post(() -> {
+                        if (disposed || generation != attempt || pending != call || !foreground) return;
+                        try { open(attempt, uid, token); } catch (Exception failure) { close("unavailable"); }
+                    });
+                } catch (PasswordFailure failure) {
+                    ui.post(() -> { if (generation == attempt && pending == call) close(failure.state); });
+                } catch (Exception failure) {
+                    ui.post(() -> { if (generation == attempt && pending == call) close("unavailable"); });
+                }
+            });
+        });
+    }
+    private static final class PasswordFailure extends Exception {
+        final String state; PasswordFailure(String state) { this.state = state; }
+    }
+    private JSONObject passwordRequest(String address, JSONObject payload, String idToken) throws Exception {
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(address).openConnection();
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10000); connection.setReadTimeout(15000);
+            connection.setRequestMethod("POST"); connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("Cache-Control", "no-store");
+            if (idToken != null) connection.setRequestProperty("Authorization", "Bearer " + idToken);
+            try (java.io.OutputStream output = connection.getOutputStream()) {
+                output.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            if (status != 200) {
+                // Never read, log or display raw Firebase credential/error bodies.
+                if (status == 429) throw new PasswordFailure("rate-limited");
+                if (idToken == null && status == 400) throw new PasswordFailure("credentials-rejected");
+                if (idToken != null && status == 401) throw new PasswordFailure("verification-required");
+                if (idToken != null && (status == 400 || status == 403)) throw new PasswordFailure("not-enabled");
+                throw new PasswordFailure("unavailable");
+            }
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream input = connection.getInputStream()) {
+                byte[] chunk = new byte[4096]; int size;
+                while ((size = input.read(chunk)) != -1) {
+                    if (bytes.size() + size > 32768) throw new IllegalStateException("Invalid response");
+                    bytes.write(chunk, 0, size);
+                }
+            }
+            return new JSONObject(bytes.toString("UTF-8"));
+        } finally { connection.disconnect(); }
     }
     void redeem(PluginCall call) {
         if (disposed || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
@@ -556,6 +663,8 @@ final class SchoolSessionOwner {
     void close(String state) { close(state, "session-ended"); }
     private void close(String state, String reason) {
         ++generation;
+        passwordAttempt = false;
+        if (passwordDialog != null) { android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss(); }
         ++zipRequest; zipPending = false; backPending = false;
         clearZipDestination();
         MobileUnreadBadge.clear(activity);
