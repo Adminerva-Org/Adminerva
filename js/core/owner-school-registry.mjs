@@ -61,6 +61,9 @@ function choose(id,afterWrite=false){
     button.setAttribute("aria-pressed",String(button.dataset.schoolId===id));
   actions.hidden=!selected;
   if(!selected)return;
+  byId("owner-state-summary").textContent=selected.state||"Unknown";
+  byId("owner-admin-summary").textContent="Checking…";
+  byId("owner-setup-summary").textContent=selected.state==="archived"?"Archived":"Checking…";
 
   const legacy=isLegacyProvisioning(selected);
   byId("owner-current").textContent=selected.displayName;
@@ -190,19 +193,24 @@ function renderSchoolAdmins(){
 async function loadSchoolAdmins(schoolId=selected?.schoolId){
   const turn=selectionEpoch,message=byId("owner-admin-list-status");
   if(!schoolId||!message)return null;
-  message.textContent="Loading current School Administrators…";
+  message.textContent="Loading current School Administrators…";byId("owner-admin-summary").textContent="Checking…";hostClearUnavailable();
   try{
     const result=await execute("list_school_admins",{schoolId});
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
-    schoolAdmins=result.admins||[];renderSchoolAdmins();return result;
+    if(!Array.isArray(result.admins))throw Error("Administrator directory unavailable.");
+    schoolAdmins=result.admins;renderSchoolAdmins();
+    const active=schoolAdmins.filter(admin=>admin.status==="active"),verified=active.filter(admin=>admin.emailVerified&&!admin.accountDisabled);
+    byId("owner-admin-summary").textContent=verified.length+" verified / "+active.length+" active"+(active.some(admin=>!admin.email)?" · identity unresolved":"");return result;
   }catch(error){
     if(turn===selectionEpoch&&selected?.schoolId===schoolId){
       schoolAdmins=[];renderSchoolAdmins();
       message.textContent=error?.message||"School Administrators could not be loaded.";
+      byId("owner-admin-summary").textContent="Unavailable";hostClearUnavailable();
     }
     return null;
   }
 }
+function hostClearUnavailable(){const host=byId("owner-admin-list");if(host)host.replaceChildren();}
 function reviewedAdminRevision(targetUid){
   const admin=schoolAdmins.find(item=>item.uid===targetUid);
   return Number(admin?.revision)||null;
@@ -286,7 +294,7 @@ async function loadStandardSetup(schoolId=selected?.schoolId){
   const host=byId("owner-setup-readiness"),form=byId("owner-activate-standard");
   if(!host||!schoolId)return null;
   setFormReady(form,false);
-  host.textContent="Checking school setup…";
+  host.textContent="Checking school setup…";byId("owner-setup-summary").textContent="Checking…";
   try{
     const result=await execute("get_setup_status",{schoolId});
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
@@ -296,6 +304,7 @@ async function loadStandardSetup(schoolId=selected?.schoolId){
       (result.state==="active"?"School setup is complete and the school is active.":"Required setup is complete. The school can be activated."):
       "Complete "+result.checks.filter(check=>!check.ok).length+" setup item(s) before activation.";
     host.append(summary);
+    byId("owner-setup-summary").textContent=result.ready?"Required setup complete":Array.isArray(result.checks)?result.checks.filter(check=>!check.ok).length+" item(s) remaining":"Unavailable";
     const list=document.createElement("ol");
     list.style.cssText="margin:.7rem 0 0;padding-left:1.25rem;display:grid;gap:.35rem";
     for(const check of result.checks||[]){
@@ -308,7 +317,7 @@ async function loadStandardSetup(schoolId=selected?.schoolId){
     if(form){form.hidden=!(result.ready&&result.state==="draft");setFormReady(form,!form.hidden);}
     return result;
   }catch(error){
-    if(turn===selectionEpoch&&selected?.schoolId===schoolId)host.textContent=error?.message||"School setup status could not be loaded.";
+    if(turn===selectionEpoch&&selected?.schoolId===schoolId){host.textContent=error?.message||"School setup status could not be loaded.";byId("owner-setup-summary").textContent="Unavailable";}
     if(turn===selectionEpoch&&selected?.schoolId===schoolId&&form)form.hidden=true;
     return null;
   }
@@ -318,7 +327,7 @@ async function loadReadiness(schoolId=selected?.schoolId){
   const host=byId("owner-readiness");
   if(!schoolId){host.textContent="Select a school.";return null;}
   latestReadiness=null;updateCutoverAvailability();
-  host.textContent="Checking canonical school integrity…";
+  host.textContent="Checking canonical school integrity…";byId("owner-setup-summary").textContent="Checking…";
   try{
     const result=(await readinessApi({action:"overview",schoolId})).data;
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
@@ -334,10 +343,10 @@ async function loadReadiness(schoolId=selected?.schoolId){
       list.append(item);
     }
     host.append(list);
-    latestReadiness=result;updateCutoverAvailability();
+    latestReadiness=result;byId("owner-setup-summary").textContent=result.ready?"Technical checks passed":Array.isArray(result.blockers)?result.blockers.length+" technical blocker(s)":"Unavailable";updateCutoverAvailability();
     return result;
   }catch(error){
-    if(turn===selectionEpoch&&selected?.schoolId===schoolId)host.textContent=error?.message||"Cutover readiness could not be checked.";
+    if(turn===selectionEpoch&&selected?.schoolId===schoolId){host.textContent=error?.message||"Cutover readiness could not be checked.";byId("owner-setup-summary").textContent="Unavailable";}
     return null;
   }
 }
@@ -545,30 +554,30 @@ async function loadCutoverDecisions(schoolId=selected?.schoolId){
     return null;
   }
 }
-async function refresh(prefer=selected?.schoolId){
-  const records=await execute("list");
-  schools=Array.isArray(records.schools)?records.schools:[];
+function renderSchoolList(){
+  const query=byId("owner-school-search").value.trim().toLocaleLowerCase(),state=byId("owner-school-state").value;
+  const visible=schools.filter(school=>(!state||school.state===state)&&(!query||[school.displayName,school.schoolId].some(value=>String(value||"").toLocaleLowerCase().includes(query))));
+  byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded"+(selected&&!visible.some(school=>school.schoolId===selected.schoolId)?" · Selected institution is outside filter":"");
   schoolList.replaceChildren();
-  for(const school of schools){
-    const item=document.createElement("div");item.setAttribute("role","list");
-    const button=document.createElement("button");
-    button.type="button";button.dataset.schoolId=school.schoolId;
+  for(const school of visible){
+    const item=document.createElement("div");item.setAttribute("role","listitem");
+    const button=document.createElement("button");button.type="button";button.dataset.schoolId=school.schoolId;
+    button.setAttribute("aria-pressed",String(selected?.schoolId===school.schoolId));
     const name=document.createElement("strong");name.textContent=school.displayName;
     const meta=document.createElement("span");meta.className="own-muted";
-    const legacy=isLegacyProvisioning(school);
-    meta.textContent=" · "+school.state+" · "+school.schoolId+" · "+(legacy?"legacy pilot / migration":"standard school");
-    button.append(name,meta);
-    button.addEventListener("click",()=>{if(!busy)choose(school.schoolId);});
+    meta.textContent=school.state+" · "+school.schoolId+" · "+(isLegacyProvisioning(school)?"legacy migration":"standard");
+    button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";}});
     item.append(button);schoolList.append(item);
   }
-  if(!schools.length){
-    const blank=document.createElement("p");blank.className="own-muted";
-    blank.textContent="No schools have been provisioned.";
-    schoolList.append(blank);
-  }
+  if(!visible.length){const blank=document.createElement("p");blank.className="own-muted";blank.textContent=schools.length?"No matching institutions.":"No schools have been provisioned.";schoolList.append(blank);}
+}
+for(const id of ["owner-school-search","owner-school-state"])byId(id).addEventListener(id.endsWith("search")?"input":"change",renderSchoolList);
+async function refresh(prefer=selected?.schoolId){
+  const records=await execute("list");
+  if(!Array.isArray(records.schools))throw Error("Institution directory unavailable.");
+  schools=records.schools;
   const preferred=schools.some(school=>school.schoolId===prefer)?prefer:schools[0]?.schoolId;
-  choose(preferred,true);
-  workspace.hidden=false;
+  choose(preferred,true);renderSchoolList();workspace.hidden=false;
 }
 async function submit(form,action,fields){
   if(busy)return null;
