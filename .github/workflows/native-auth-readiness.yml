@@ -28,6 +28,72 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci --prefix functions
+      - name: Verify actual published APK network permission and native Firebase route
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          gh release download android-install-v0.2.1 --repo "$GITHUB_REPOSITORY" --pattern 'Adminerva-0.2.1-android-universal.apk' --dir "$dir"
+          aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          "$aapt" dump permissions "$dir/Adminerva-0.2.1-android-universal.apk" | grep -F 'android.permission.INTERNET'
+          echo "Published APK declares INTERNET."
+          node --input-type=module <<'NODE'
+          import {firebaseConfig} from './js/core/firebase-config.mjs';
+          for(const [label,headers] of [["native",{}],["website",{Referer:"https://adminerva-org.github.io/Adminerva/"}]]){
+            const response=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key="+encodeURIComponent(firebaseConfig.apiKey),{method:"POST",headers:{"Content-Type":"application/json",...headers},body:JSON.stringify({returnSecureToken:true})});
+            const body=await response.json();
+            const reasons=(body.error?.details||[]).map(d=>d.reason).filter(r=>typeof r==="string"&&/^[A-Z_]{1,100}$/.test(r));
+            const raw=body.error?.message||"";
+            const category=/^[A-Z_]{1,100}$/.test(raw)?raw:"OTHER";
+            console.log(JSON.stringify({route:label,http:response.status,category,reasons}));
+          }
+          NODE
+      - name: Check Firebase password protection and Android registration (read only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(),project="reporeview-e7ca4";
+            try{
+              const {data}=await client.request({url:"https://identitytoolkit.googleapis.com/admin/v2/projects/"+project+"/config"});
+              console.log(JSON.stringify({passwordEnabled:data.signIn?.email?.enabled===true,passwordRequired:data.signIn?.email?.passwordRequired===true,recaptchaEmailPasswordEnforcement:data.recaptchaConfig?.emailPasswordEnforcementState||"unspecified",mfaState:data.mfa?.state||"unspecified"}));
+            }catch(e){console.log("Firebase protection config unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            try{
+              const {data}=await client.request({url:"https://firebase.googleapis.com/v1beta1/projects/"+project+"/androidApps",params:{pageSize:100}});
+              console.log(JSON.stringify({schoolAndroidRegistered:(data.apps||[]).some(a=>a.packageName==="io.adminerva.mobile.schoolpilot"&&a.state!=="DELETED"),more:Boolean(data.nextPageToken)}));
+            }catch(e){console.log("Firebase Android registration check unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+          })().catch(()=>{console.log("Firebase configuration check unavailable.");});
+          NODE
+      - name: Aggregate recent native callable HTTP outcomes (no request data)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(),project="reporeview-e7ca4";
+            const since=new Date(Date.now()-24*60*60*1000).toISOString();
+            try{
+              const {data}=await client.request({url:"https://logging.googleapis.com/v2/entries:list",method:"POST",data:{resourceNames:["projects/"+project],filter:'resource.type="cloud_run_revision" AND resource.labels.service_name="nativeclienthandoff" AND timestamp>="'+since+'" AND httpRequest.status:*',pageSize:500,orderBy:"timestamp desc"}});
+              const counts={};
+              for(const entry of data.entries||[]){const n=entry.httpRequest?.status;if(Number.isInteger(n))counts[n]=(counts[n]||0)+1;}
+              console.log(JSON.stringify({nativeHttpStatusCounts:counts,more:Boolean(data.nextPageToken),windowHours:24}));
+            }catch(e){console.log("Native HTTP aggregate unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+          })().catch(()=>{console.log("Native HTTP aggregate unavailable.");});
+          NODE
       - name: Read deployed flags without exposing values or credentials
         working-directory: functions
         env:
@@ -51,6 +117,8 @@ jobs:
               globalHandoffEnabled:yes("ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED"),
               edgeControlsDeclaredVerified:yes("ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED"),
               rateSecretConfigured:Buffer.byteLength(e[key]||"","utf8")>=32||s.some(row=>row.key===key),
+              androidPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED"),
+              androidOwnerPasswordEnabled:yes("ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED"),
               androidReleaseEnabled:yes("ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED"),
               androidReleaseSchoolsConfigured:present("ADMINERVA_NATIVE_ANDROID_RELEASE_SCHOOLS"),
               androidOwnerPilotEnabled:yes("ADMINERVA_NATIVE_ANDROID_PILOT_ENABLED"),

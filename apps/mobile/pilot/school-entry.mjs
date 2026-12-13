@@ -50,7 +50,12 @@ async function main(){
      authorized:"Account connected.",
      canceled:"Sign-in canceled.",
      "credentials-rejected":"Email or password not accepted. Use your existing password or reset it on the Adminerva sign-in page.",
-     "verification-required":"Verify your account email and try again.",
+     "verification-required":"Firebase accepted sign-in but Adminerva could not verify your account. Check email verification.",
+     "additional-verification":"Firebase requires additional account verification that this Android sign-in does not yet support. Use the website; do not reset your password.",
+     "firebase-configuration":"Android Firebase authentication configuration was rejected. Use the website and report this message.",
+     "request-rejected":"Firebase rejected the Android sign-in request (not necessarily your password). Report this message.",
+     "account-disabled":"This Firebase account is disabled. Contact your administrator.",
+     "admission-unavailable":"Firebase sign-in succeeded, but Adminerva could not authorize the app workspace.",
      "not-enabled":"Android password access is not enabled for this account yet.",
      "rate-limited":"Too many sign-in attempts. Try again later.",
      unavailable:"Could not open your school workspace. Check your connection and try again."
