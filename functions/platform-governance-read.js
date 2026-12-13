@@ -25,4 +25,17 @@ async function readPrivilegedAccess(db,auth){
  try{if(ids.length){const result=await auth.getUsers(ids.map(uid=>({uid})));if(!Array.isArray(result.users))throw Error("Identity unavailable");identities=new Map(result.users.map(u=>[u.uid,u]));}}catch{identityState="unavailable";}
  return {capped:snap.docs.length>LIMIT,identityState,grants:grants.map(g=>{const user=identities.get(g.uid);return {...g,identity:identityState==="unavailable"?"unavailable":!user?"not_found":user.disabled?"disabled":user.emailVerified?"enabled_verified":"enabled_unverified"};}),coverage:"explicit_platform_grants_only"};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess};
+// Only documented administrative security actions; never infer authentication failures.
+const SECURITY_ACTIONS=new Map([
+ ["platform_admin_granted","privileged_access"],["platform_admin_archived","privileged_access"],["platform_admin_restored","privileged_access"],
+ ["school_admin_granted","privileged_access"],["school_admin_suspended","privileged_access"],["school_admin_recovered","privileged_access"],
+ ["platform_account_disabled","account_status"],["platform_account_restored","account_status"],
+ ["platform_account_password_reset_link_generated","account_recovery"],
+ ["school_suspended","institution_access"],["school_resumed","institution_access"],["school_archived","institution_access"],["school_archived_restored","institution_access"]
+]);
+async function readSecurityEvents(db){
+ const audit=await readPlatformAudit(db);
+ return {...audit,scannedRows:audit.rows.length,coverage:"administrative_audit_sample_only",
+  rows:audit.rows.filter(row=>SECURITY_ACTIONS.has(row.action)).map(row=>({...row,category:SECURITY_ACTIONS.get(row.action)}))};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents};
