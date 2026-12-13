@@ -169,7 +169,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const data=await scoped(gradeApi,"identification_preview",{taskId:task.taskId,selections:JSON.parse(snapshot)});
         picker.scope.assertLease(lease);
         if(!active()||turn!==previewEpoch||snapshot!==JSON.stringify([...selected.values()]))return;
-        message.textContent=data.affectedResponses+" affected responses · "+data.pointsAdded+" raw points. "+data.eligibleDrafts+" automatic grade drafts eligible for "+data.eligiblePointsAdded+" additional points; "+data.manualPreserved+" manual or protected grades retained; "+data.missingGrades+" affected responses not yet graded. "+(data.approvalAllowed?"Review and accept if correct.":"Acceptance requires an ended submission window and no released grades.");
+        message.textContent=data.affectedResponses+" affected responses · "+data.pointsAdded+" raw points. "+data.eligibleDrafts+" automatic grade drafts eligible for "+data.eligiblePointsAdded+" additional points; "+data.manualPreserved+" manual or protected grades retained; "+data.missingGrades+" affected responses not yet graded. "+(data.approvalAllowed?"Review and accept if correct.":data.governanceBlocked?"Grades are locked by the Class Record submission or official recording. Use the authorized grade governance workflow.":"Acceptance requires an ended submission window and no released grades.");
         if(data.approvalAllowed&&typeof data.previewToken==="string"){approval={snapshot,token:data.previewToken};acceptButton.disabled=false;}
       }catch(error){if(active()&&turn===previewEpoch)message.textContent=error?.message||"Preview unavailable. Refresh responses.";}
       finally{if(active()&&turn===previewEpoch)previewButton.disabled=!selected.size;}

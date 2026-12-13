@@ -358,3 +358,12 @@ test("objective lifecycle actions and larger read-only analysis stay in canonica
  const record=readFileSync(new URL("../functions/school-class-record.js",import.meta.url),"utf8");
  assert.match(record,/projectPublishedSchoolGrades\(gradeSnap\.docs\.map/);
 });
+
+test("identification approval uses the shared grade fence without blocking confirmed receipts",()=>{
+ const grade=readFileSync(new URL("../functions/school-gradebook.js",import.meta.url),"utf8");
+ const review=readFileSync(new URL("../js/repo-review/v4-gradebook.mjs",import.meta.url),"utf8");
+ assert.match(grade,/school-grade-write-fence\.js/);
+ assert.ok(grade.indexOf("alreadyAccepted:true")<grade.indexOf("let governanceBlocked=false"));
+ assert.match(grade,/const ready=!governanceBlocked&&task\.published===true/);
+ assert.match(review,/data\.governanceBlocked\?"Grades are locked/);
+});
