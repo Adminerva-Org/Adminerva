@@ -7,6 +7,21 @@ const hasVisibleFeed=()=>!board.hidden||!lobbyBoard.hidden;
 const start = form.querySelector("button"), disconnect = byId("disconnect"), fullscreen = byId("fullscreen");
 let connected = false, requestVersion = 0, pending = null;
 let refreshTimer = 0, expiryTimer = 0, expiresAt = null, timeZone = "";
+let lastVerified = null, retryAt = null, consecutiveFailures = 0;
+const connectionDetail = byId("connection-detail");
+function renderConnectionDetail() {
+  const age = lastVerified === null ? null : Math.max(0, Math.floor((performance.now()-lastVerified)/1000));
+  const parts = [];
+  if (age !== null) parts.push("Last verified feed: " + age + "s ago");
+  if (retryAt !== null && connected && navigator.onLine !== false && !document.hidden)
+    parts.push("Retry in " + Math.max(0,Math.ceil((retryAt-performance.now())/1000)) + "s");
+  connectionDetail.textContent = parts.join(" · ");
+  connectionDetail.hidden = parts.length === 0;
+}
+function feedFailureDelay() {
+  consecutiveFailures = Math.min(3, consecutiveFailures+1);
+  return Math.min(30000,10000 * 2 ** (consecutiveFailures-1));
+}
 let schoolTimeAnchor = null, scheduleRows = [];
 let lobbyNotices=[],lobbySettings=null,lobbyPageIndex=-1;
 let ready = false;
@@ -160,6 +175,9 @@ function reset(message) {
   clearTimeout(refreshTimer);
   clearBoard();
   connected = false;
+  lastVerified = retryAt = null;
+  consecutiveFailures = 0;
+  renderConnectionDetail();
   byId("pin").value = "";
   start.disabled = false;
   disconnect.hidden = true;
@@ -310,6 +328,8 @@ async function api(action, data, controller) {
 async function refresh() {
   if (!connected || pending || document.hidden || navigator.onLine === false) return;
   clearTimeout(refreshTimer);
+  retryAt = null;
+  renderConnectionDetail();
   const version = requestVersion;
   const beganAt = performance.now();
   const controller = new AbortController();
@@ -322,19 +342,27 @@ async function refresh() {
     const feed = receivedFeed(result, performance.now() - beganAt);
     if (!feed) {
       clearBoard();
+      delay = feedFailureDelay();
       status.textContent = "Waiting for a verified display feed.";
       return;
     }
+    lastVerified = performance.now();
+    consecutiveFailures = 0;
     show(feed);
     delay = Math.min(15_000, Math.max(7000, Math.floor(feed.ttlMs / 2)));
   } catch {
     if (version !== requestVersion) return;
     expireIfNeeded();
+    delay = feedFailureDelay();
     status.textContent = !hasVisibleFeed() ? "Reconnecting. Display content is hidden." : "Reconnecting. Last verified feed shown temporarily.";
   } finally {
     if (version === requestVersion) {
       pending = null;
-      if (!document.hidden) refreshTimer = setTimeout(refresh, delay);
+      if (!document.hidden && navigator.onLine !== false) {
+        if (consecutiveFailures) retryAt = performance.now()+delay;
+        refreshTimer = setTimeout(refresh, delay);
+      }
+      renderConnectionDetail();
     }
   }
 }
@@ -433,7 +461,7 @@ document.addEventListener("fullscreenchange", () => {
 });
 document.addEventListener("visibilitychange", () => {
   expireIfNeeded();
-  if (document.hidden) clearTimeout(refreshTimer);
+  if (document.hidden) { clearTimeout(refreshTimer); retryAt = null; renderConnectionDetail(); }
   else void refresh();
 });
 window.addEventListener("offline", () => {
@@ -443,7 +471,10 @@ window.addEventListener("offline", () => {
   pending?.abort();
   pending = null;
   clearTimeout(refreshTimer);
+  retryAt = null;
+  consecutiveFailures = 0;
   clearBoard();
+  renderConnectionDetail();
   status.textContent = "Offline. Display content is hidden.";
 });
 window.addEventListener("online", () => {
@@ -548,6 +579,7 @@ byId("tv-update-later").addEventListener("click", () => {
 });
 function clock() {
   expireIfNeeded();
+  renderConnectionDetail();
   renderAnnouncement();
   maybeApplyUpdate();
   const time = schoolTimeAnchor ?
