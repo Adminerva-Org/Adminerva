@@ -51,6 +51,28 @@ jobs:
             console.log(JSON.stringify({route:label,http:response.status,category,reasons}));
           }
           NODE
+      - name: Check Firebase password protection and Android registration (read only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const auth=new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]});
+            const client=await auth.getClient(),project="reporeview-e7ca4";
+            try{
+              const {data}=await client.request({url:"https://identitytoolkit.googleapis.com/admin/v2/projects/"+project+"/config"});
+              console.log(JSON.stringify({passwordEnabled:data.signIn?.email?.enabled===true,passwordRequired:data.signIn?.email?.passwordRequired===true,recaptchaEmailPasswordEnforcement:data.recaptchaConfig?.emailPasswordEnforcementState||"unspecified",mfaState:data.mfa?.state||"unspecified"}));
+            }catch(e){console.log("Firebase protection config unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            try{
+              const {data}=await client.request({url:"https://firebase.googleapis.com/v1beta1/projects/"+project+"/androidApps",params:{pageSize:100}});
+              console.log(JSON.stringify({schoolAndroidRegistered:(data.apps||[]).some(a=>a.packageName==="io.adminerva.mobile.schoolpilot"&&a.state!=="DELETED"),more:Boolean(data.nextPageToken)}));
+            }catch(e){console.log("Firebase Android registration check unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+          })().catch(()=>{console.log("Firebase configuration check unavailable.");});
+          NODE
       - name: Aggregate recent native callable HTTP outcomes (no request data)
         working-directory: functions
         env:
