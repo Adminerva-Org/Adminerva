@@ -31,9 +31,10 @@ function normalizePolicy(input){
  if(input.averageMethod!=="equal_subject_unrounded_v1"||input.selectionMode!=="one_per_period"||!awards.length||!id(input.approverPersonId))deny("invalid-argument","Choose an explicit award calculation method, one recognition per period, at least one award and an independent approver.");
  return {awards,averageMethod:input.averageMethod,selectionMode:input.selectionMode,approverPersonId:input.approverPersonId};
 }
+function canonical(value){if(Array.isArray(value))return value.map(canonical);if(value&&typeof value==="object")return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));return value;}
 function validPolicy(row,scope){
  if(!row||Object.keys(scope).some(k=>row[k]!==scope[k])||!positive(row.revision))return false;
- try{return JSON.stringify(normalizePolicy(row))===JSON.stringify({awards:row.awards,averageMethod:row.averageMethod,selectionMode:row.selectionMode,approverPersonId:row.approverPersonId});}catch{return false;}
+ try{return JSON.stringify(canonical(normalizePolicy(row)))===JSON.stringify(canonical({awards:row.awards,averageMethod:row.averageMethod,selectionMode:row.selectionMode,approverPersonId:row.approverPersonId}));}catch{return false;}
 }
 function compatibleConduct(awards,values,scale){
  return awards.every(a=>!a.acceptableConductRatings.length||(values.length>0&&scale.length>0&&a.acceptableConductRatings.every(r=>scale.includes(r))));
