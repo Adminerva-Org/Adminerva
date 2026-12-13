@@ -12,13 +12,14 @@ function field(parent,label,input){const l=node("label",label,"block text-sm fon
 function option(select,value,label){select.add(new Option(label,value));}
 export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   if(!host)return {setScope(){},clear(){},isBusy(){return false;}};
-  let context=null,generation=0,busy=false,reviewRun=0,cursor=null,review=null;
+  let context=null,generation=0,busy=false,reviewRun=0,cursor=null,review=null,queueMode="grades";
   const title=node("h2","Grade approvals","text-lg font-extrabold");
   const status=node("p","","text-sm text-slate-600 break-words");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   const queue=node("div","","grid gap-2 mt-3");
   const bar=node("div","","flex gap-2 flex-wrap mt-3");
-  const load=button("Review my queue",()=>void loadQueue(false)),more=button("Continue scanning queue",()=>void loadQueue(true));
-  more.hidden=true;bar.append(load,more);
+  const load=button("Review my queue",()=>void loadQueue(false)),more=button("Continue scanning queue",()=>void(queueMode==="corrections"?loadCorrections(true):loadQueue(true)));
+  const corrections=button("Review grade corrections",()=>void loadCorrections(false));
+  more.hidden=true;bar.append(load,corrections,more);
   const detail=node("section","","border rounded-xl p-3 mt-3 min-w-0");detail.hidden=true;
   const policy=node("details","","border rounded-xl p-3 mt-4");policy.hidden=true;
   const summary=node("summary","Configure grade submission policy","font-bold cursor-pointer");policy.append(summary);
@@ -44,7 +45,7 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   }
   function clear(){
     ++generation;++reviewRun;++policyTurn;context=null;busy=false;review=null;cursor=null;terms=[];verifiedSelection=null;
-    queue.replaceChildren();detail.replaceChildren();detail.hidden=true;more.hidden=true;status.textContent="";policyStatus.textContent="";
+    queueMode="grades";corrections.disabled=false;queue.replaceChildren();detail.replaceChildren();detail.hidden=true;more.hidden=true;status.textContent="";policyStatus.textContent="";
     program.replaceChildren();term.replaceChildren();form.reset();form.querySelectorAll("input,select,textarea").forEach(x=>x.disabled=false);form.hidden=true;policy.open=false;policy.hidden=true;host.hidden=true;load.disabled=false;catalogLoad.disabled=false;save.disabled=false;
   }
   function setScope(c){
@@ -53,7 +54,7 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   }
   async function loadQueue(append){
     if(busy||!current())return;const c=context,g=generation;busy=true;load.disabled=true;more.disabled=true;
-    if(!append){++reviewRun;review=null;detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;}
+    if(!append){queueMode="grades";++reviewRun;review=null;detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;}
     status.textContent="Checking current reviewer authority…";
     try{
       const data=await call("list_grade_approval_queue",{cursor:append?cursor:null},c,g);
@@ -68,6 +69,58 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
       status.textContent=queue.children.length?queue.children.length+" authorized review(s) loaded."+(cursor?" More records may need scanning.":""):cursor?"No authorized reviews on this page. Continue scanning.":"No pending reviews in your authorized scope.";
     }catch(e){if(current(c,g))status.textContent=(e?.message||"Queue could not be loaded.")+" Retry using Review my queue.";}
     finally{if(current(c,g)){busy=false;load.disabled=false;more.disabled=false;}}
+  }
+  async function loadCorrections(append){
+    if(busy||!current())return;const c=context,g=generation;busy=true;load.disabled=true;corrections.disabled=true;more.disabled=true;
+    if(!append){queueMode="corrections";++reviewRun;review=null;detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;}
+    status.textContent="Checking correction review authority…";
+    try{
+      const data=await call("list_grade_corrections",{mode:"review",cursor:append?cursor:null},c,g);
+      if(!current(c,g))return;cursor=data.nextCursor;more.hidden=!cursor;
+      if(!data.eligible){status.textContent="No active correction approval authority.";return;}
+      for(const row of data.rows||[]){
+        const card=node("article","","border rounded-lg p-3 min-w-0 break-words");
+        card.append(node("strong",(row.subjectName||"Class")+" · "+(row.sectionName||"Section"),"block"),node("p",(row.studentName||"Student")+" · "+labels[row.currentStage]+" · Official revision "+row.officialRevision,"text-sm"));
+        card.append(button("Review correction",()=>void openCorrection(row)));queue.append(card);
+      }
+      status.textContent=queue.children.length?queue.children.length+" authorized corrections loaded.":cursor?"No authorized requests on this page. Continue scanning.":"No pending corrections in your scope.";
+    }catch(e){if(current(c,g))status.textContent=e?.message||"Correction queue unavailable.";}
+    finally{if(current(c,g)){busy=false;load.disabled=false;corrections.disabled=false;more.disabled=false;}}
+  }
+  async function openCorrection(row){
+    if(busy||!current())return;const c=context,g=generation,turn=++reviewRun;busy=true;detail.hidden=false;detail.replaceChildren(node("p","Loading official correction evidence…"));
+    const scope={offeringId:row.offeringId,personId:row.personId,officialRevision:row.officialRevision};
+    try{
+      const result=await call("review_grade_correction",scope,c,g);
+      if(!current(c,g)||turn!==reviewRun)return;
+      const data=result.case;
+      if(data.caseId!==row.caseId||data.officialRevision!==row.officialRevision||data.currentStage!==row.currentStage)throw Error("Correction stage changed. Refresh the queue.");
+      detail.replaceChildren(node("h3",result.studentName+" · Grade correction","font-extrabold break-words"),
+        node("p","Official grade "+data.originalFinalGrade+" → proposed "+data.proposedFinalGrade+" (not applied)","font-bold"),
+        node("p",data.reasonCategory.replaceAll("_"," ")+": "+data.reason,"text-sm break-words"),
+        node("p","Supporting evidence: "+data.evidence.label+" · "+data.evidence.score+"/"+data.evidence.maxPoints+" · Source revision "+data.evidence.sourceRevision,"text-sm break-words"),
+        node("p",data.evidenceNote,"text-sm break-words"));
+      if(result.stale)detail.append(node("p","Supporting score changed. Return for renewed evidence review.","text-sm font-bold"));
+      const reason=field(detail,"Review rationale (required for return/rejection)",node("textarea"));reason.maxLength=500;
+      const confirm=field(detail,"I reviewed this exact correction and evidence.",node("input"));confirm.type="checkbox";confirm.className="w-auto";
+      const actions=node("div","","flex flex-wrap gap-2 mt-3");
+      for(const [decision,label] of [["approve","Approve"],["return","Return for correction"],["reject","Reject"]]){
+        const control=button(label,async()=>{
+          if(busy||!current(c,g)||turn!==reviewRun)return;
+          if(!confirm.checked){status.textContent="Confirm review first.";return;}
+          busy=true;const buttons=[...actions.querySelectorAll("button")];buttons.forEach(x=>x.disabled=true);
+          try{
+            const response=await call("decide_grade_correction",{...scope,expectedRevision:data.revision,expectedStage:data.currentStage,decision,reason:reason.value,confirmReviewed:true},c,g);
+            if(!current(c,g)||turn!==reviewRun)return;
+            detail.hidden=true;detail.replaceChildren();queue.replaceChildren();cursor=null;more.hidden=true;
+            status.textContent=response.case.state==="approved_pending_application"?"All stages approved; pending formal application. Official grade unchanged.":"Decision recorded: "+response.case.state.replaceAll("_"," ")+". Refresh correction queue.";
+          }catch(e){if(current(c,g)&&turn===reviewRun){status.textContent=e?.message||"Decision unavailable.";buttons.forEach(x=>x.disabled=false);if(result.stale)actions.firstElementChild.disabled=true;}}
+          finally{if(current(c,g))busy=false;}
+        });control.disabled=decision==="approve"&&result.stale;actions.append(control);
+      }
+      detail.append(actions);status.textContent="Review the request, supporting score and proposed outcome. Approval does not alter official grades.";
+    }catch(e){if(current(c,g)&&turn===reviewRun)detail.replaceChildren(node("p",e?.message||"Correction review unavailable.","text-sm break-words"));}
+    finally{if(current(c,g))busy=false;}
   }
   async function openReview(row){
     if(busy||!current())return;const c=context,g=generation,turn=++reviewRun;review=null;detail.hidden=false;detail.replaceChildren(node("p","Loading exact frozen grade revision…"));busy=true;load.disabled=true;more.disabled=true;

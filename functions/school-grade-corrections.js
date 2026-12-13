@@ -12,7 +12,6 @@ const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const categories=new Set(["calculation_encoding_error","overlooked_corrected_evidence","approved_remediation","documented_policy_correction","other"]);
 const scopeKeys=["yearId","termId","programId","sectionId","subjectId"];
-const activeStates=["submitted_for_review","approved_pending_application"];
 function normalizeProposal(input){
   const reason=typeof input.reason==="string"?input.reason.trim():"",evidenceNote=typeof input.evidenceNote==="string"?input.evidenceNote.trim():"";
   if(!categories.has(input.reasonCategory)||reason.length<8||reason.length>1000||evidenceNote.length<8||evidenceNote.length>1000||!id(input.columnId))
@@ -65,8 +64,8 @@ async function currentEvidence({db,tx,prefix,ctx,offeringId,personId,header,colu
   }else if(column.kind==="assessment"&&(!column.assessmentSource||column.assessmentSource==="school")&&id(column.taskId)){
     const task=(await tx.get(db.doc(prefix+"assessments/"+column.taskId))).data();
     if(task?.schoolId!==ctx.schoolId||task.offeringId!==offeringId)deny("failed-precondition","Assessment ownership requires reconciliation.");
-    const snap=await tx.get(db.collection(prefix+"student_grades").where("offeringId","==",offeringId).limit(8001));
-    if(snap.size>=8001)deny("resource-exhausted","Assessment evidence exceeds correction review limits.");
+    const snap=await tx.get(db.collection(prefix+"student_grades").where("offeringId","==",offeringId).where("taskId","==",column.taskId).limit(201));
+    if(snap.size>=201)deny("resource-exhausted","Assessment evidence exceeds correction review limits.");
     docs=snap.docs.filter(d=>d.data().taskId===column.taskId&&d.data().personId===personId&&d.data().status==="published");
   }else deny("failed-precondition","Historical assessment corrections require a dedicated evidence reconciliation workflow.");
   if(docs.length!==1||!docs[0].exists)deny("failed-precondition","A unique existing source score is required.");
@@ -105,7 +104,13 @@ async function correctionOperation({db,ctx,input,prefix,officialRecordingMatches
         const offering=(await tx.get(db.doc(prefix+"course_offerings/"+row.offeringId))).data();
         if(offering?.schoolId!==ctx.schoolId||!caseScopeMatches(row,ctx.schoolId,row.offeringId,row.personId,row.officialRevision,offering))continue;
         if(mode==="mine"){try{await verifyPrimary({db,tx,prefix,ctx,member,offering,offeringId:row.offeringId});}catch(e){if(e.code==="permission-denied")continue;throw e;}}
-        rows.push({caseId:doc.id,offeringId:row.offeringId,personId:row.personId,officialRevision:row.officialRevision,state:row.state,currentStage:mode==="review"?stage:row.state==="submitted_for_review"?stages[row.stageIndex]||null:null,reasonCategory:row.reasonCategory});
+        const [subject,section,grade]=await Promise.all([
+          tx.get(db.doc(prefix+"subjects/"+row.subjectId)),tx.get(db.doc(prefix+"sections/"+row.sectionId)),
+          tx.get(db.doc(prefix+"class_record_period_grades/"+hash(row.offeringId,row.personId)+"/revisions/"+row.officialRevision))]);
+        const g=grade.data();
+        if(subject.data()?.schoolId!==ctx.schoolId||section.data()?.schoolId!==ctx.schoolId||g?.schoolId!==ctx.schoolId||g.offeringId!==row.offeringId||g.personId!==row.personId||g.finalizationRevision!==row.officialRevision||g.sourceDigest!==row.officialSourceDigest)continue;
+        rows.push({caseId:doc.id,offeringId:row.offeringId,personId:row.personId,officialRevision:row.officialRevision,state:row.state,currentStage:mode==="review"?stage:row.state==="submitted_for_review"?stages[row.stageIndex]||null:null,reasonCategory:row.reasonCategory,
+          subjectName:String(subject.data().name||"Subject").slice(0,160),sectionName:String(section.data().name||"Section").slice(0,160),studentName:String(g.studentNameSnapshot||"Student").slice(0,160)});
       }
       return {schoolId:ctx.schoolId,eligible:true,rows,nextCursor:snap.size>25?page.at(-1).id:null};
     }

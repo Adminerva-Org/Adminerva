@@ -1666,6 +1666,73 @@ function gradeApprovalStatus(preview){
   if(policy)return "Review chain: "+policy.stages.map(s=>stageLabel[s]).join(" → ")+". "+(!policy.open?"Opens "+date(policy.opensAt):"Due "+date(policy.dueAt)+(policy.late?" (late submission will be recorded)":""))+". Submission does not release grades.";
   return "Submit a complete frozen revision for review. No configured approval chain; submission does not release or officially approve grades.";
 }
+function mountGradeCorrectionRequest(preview){
+  const existing=preview.finalization;
+  if(!existing?.officiallyRecorded||!preview.canSubmitGrades)return;
+  const offeringId=currentOfferingId,officialRevision=existing.revision;
+  const panel=make("section","border rounded-lg p-3 mt-3");
+  const title=make("h3","font-extrabold","Formal change of grade");
+  const note=make("p","cr-muted","Request a reviewed correction against the official frozen grade. Approval alone will not modify grades.");
+  const status=make("p","text-sm break-words mt-2");status.setAttribute("role","status");
+  const open=make("button","cr-btn mt-2","Select student from official revision");open.type="button";
+  const body=make("div","grid gap-2 mt-3");
+  panel.append(title,note,open,status,body);finalizeBlockers.append(panel);
+  let run=0;
+  const current=()=>panel.isConnected&&finalizeDialog.open&&currentOfferingId===offeringId&&finalizationPreview?.finalization?.revision===officialRevision;
+  const call=(action,payload={})=>scoped(classRecordApi,action,{offeringId,officialRevision,...payload});
+  const field=(parent,label,control)=>{const wrapper=make("label","grid gap-1 text-sm font-bold",label);control.className="border rounded p-2 w-full min-w-0";wrapper.append(control);parent.append(wrapper);return control;};
+  open.addEventListener("click",async()=>{
+    open.disabled=true;status.textContent="Loading immutable student grades…";
+    try{
+      const frozen=await scoped(classRecordApi,"finalization_revision",{offeringId,revision:officialRevision});
+      if(!current()||frozen.offeringId!==offeringId||frozen.revision!==officialRevision)return;
+      const select=field(body,"Student",document.createElement("select"));select.add(new Option("Choose student",""));
+      for(const row of frozen.grades||[])select.add(new Option(row.name+" · "+row.finalGrade,row.personId));
+      const detail=make("div","grid gap-2");body.append(detail);status.textContent="Choose the exact student.";
+      const load=async()=>{
+        const personId=select.value,turn=++run;detail.replaceChildren();if(!personId)return;
+        status.textContent="Checking correction case…";
+        try{
+          const data=await call("get_grade_correction",{personId});
+          if(!current()||turn!==run||data.personId!==personId||data.officialRevision!==officialRevision)return;
+          const row=data.case;
+          detail.append(make("p","font-bold break-words",data.studentName+" · Official grade "+data.originalFinalGrade));
+          if(row){
+            detail.append(make("p","text-sm break-words","Case status: "+row.state.replaceAll("_"," ")+" · Revision "+row.revision+(row.currentStage?" · "+row.currentStage:"")),
+              make("p","text-sm break-words","Proposed grade: "+row.proposedFinalGrade+" · "+row.reason));
+            if(row.lastDecisionReason)detail.append(make("p","text-sm break-words","Decision reason: "+row.lastDecisionReason));
+            if(["submitted_for_review","returned_for_correction"].includes(row.state)){
+              const withdrawal=field(detail,"Withdrawal reason",document.createElement("textarea"));withdrawal.maxLength=500;
+              const withdraw=make("button","cr-btn","Withdraw correction");withdraw.type="button";
+              withdraw.addEventListener("click",async()=>{if(!current()||turn!==run||withdraw.disabled)return;withdraw.disabled=true;select.disabled=true;try{await call("withdraw_grade_correction",{personId,expectedRevision:row.revision,reason:withdrawal.value});if(current()&&turn===run)await load();}catch(e){if(current()&&turn===run)status.textContent=e?.message||"Withdrawal unavailable.";}finally{if(current()&&turn===run){withdraw.disabled=false;select.disabled=false;}else if(current())select.disabled=false;}});
+              detail.append(withdraw);
+            }
+            if(row.state!=="returned_for_correction"){status.textContent="Existing correction request. No grade has been changed by this request.";return;}
+          }
+          const form=make("form","grid gap-2");
+          const category=field(form,"Reason category",document.createElement("select"));category.add(new Option("Choose reason",""));
+          for(const [value,label] of [["calculation_encoding_error","Calculation / encoding error"],["overlooked_corrected_evidence","Overlooked / corrected evidence"],["approved_remediation","Approved remediation"],["documented_policy_correction","Documented policy correction"],["other","Other"]])category.add(new Option(label,value));
+          category.required=true;category.value=row?.reasonCategory||"";
+          const reason=field(form,"Explanation",document.createElement("textarea"));reason.required=true;reason.minLength=8;reason.maxLength=1000;reason.value=row?.reason||"";
+          const evidence=field(form,"Supporting score column",document.createElement("select"));evidence.required=true;evidence.add(new Option("Choose canonical evidence",""));for(const c of data.columns||[])evidence.add(new Option(c.label,c.columnId));evidence.value=row?.evidence?.columnId||"";
+          const evidenceNote=field(form,"Supporting evidence details",document.createElement("textarea"));evidenceNote.required=true;evidenceNote.minLength=8;evidenceNote.maxLength=1000;evidenceNote.value=row?.evidenceNote||"";
+          const proposed=field(form,"Proposed final grade (not yet verified)",document.createElement("input"));proposed.type="number";proposed.min="0";proposed.max="100";proposed.step="1";proposed.required=true;proposed.value=row?.proposedFinalGrade??"";
+          const confirmField=field(form,"I reviewed this student's official grade and proposed correction.",document.createElement("input"));confirmField.type="checkbox";confirmField.required=true;confirmField.className="w-auto";
+          const submit=make("button","cr-btn cr-btn-primary",row?"Resubmit correction":"Submit correction");submit.type="submit";form.append(submit);detail.append(form);
+          form.addEventListener("submit",async event=>{event.preventDefault();if(!current()||turn!==run||submit.disabled)return;
+            submit.disabled=true;select.disabled=true;status.textContent="Submitting correction request…";
+            try{await call("submit_grade_correction",{personId,expectedRevision:row?.revision||0,reasonCategory:category.value,reason:reason.value,evidenceNote:evidenceNote.value,columnId:evidence.value,proposedFinalGrade:Number(proposed.value),confirmReviewed:confirmField.checked});
+              if(current()&&turn===run)await load();
+            }catch(e){if(current()&&turn===run)status.textContent=e?.message||"Correction request unavailable.";}
+            finally{if(current()){select.disabled=false;if(turn===run)submit.disabled=false;}}
+          });
+          status.textContent=row?"Revise the returned request and submit for a new independent review.":"Provide a reason and evidence. Proposed grades are not official changes.";
+        }catch(e){if(current()&&turn===run)status.textContent=e?.message||"Correction case unavailable.";}
+      };
+      select.addEventListener("change",()=>void load());
+    }catch(e){if(current()){status.textContent=e?.message||"Official revision unavailable.";open.disabled=false;}}
+  });
+}
 function renderFinalizationPreview(preview){
   finalizationPreview=preview;
   syncFinalGradeReleaseControls(preview);
@@ -1728,6 +1795,7 @@ function renderFinalizationPreview(preview){
     finalizeConfirm.disabled=true;
     finalizeConfirm.textContent="Resolve blockers first";
   }
+  if(existing?.officiallyRecorded){finalizeConfirm.disabled=true;finalizeConfirm.textContent="Official grade locked";mountGradeCorrectionRequest(preview);}
 }
 async function openFinalize(){
   if(dirtyColumns.size){
