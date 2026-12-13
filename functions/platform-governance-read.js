@@ -167,7 +167,7 @@ async function readRecoveryReview(db,request,schoolId,mode,now=Date.now()){
   const report=await createSchoolClassRecordAdminService({db})({auth:request.auth,data:{schoolId,action:"overview"}});
   if(!Array.isArray(report?.records))throw new TenantAccessError("unavailable","Class Record oversight unavailable.");
   const records=report.records;
-  const count=(id,label,predicate,detail)=>recoveryRow(id,label,records.some(predicate)?"attention":"reviewed",records.filter(predicate).length+" of "+records.length+" returned class records. "+detail);
+  const count=(id,label,predicate,detail)=>recoveryRow(id,label,!records.length?"not_recorded":records.some(predicate)?"attention":"reviewed",records.filter(predicate).length+" of "+records.length+" returned class records. "+detail);
   rows=[
    recoveryRow("record_coverage","Class Records returned",records.length?"reviewed":"not_recorded",records.length+" Class Record layouts in the existing bounded oversight view."),
    count("missing_policy","Missing grading policy",r=>r.gradingPolicy?.state==="missing","Review subject and period applicability."),
