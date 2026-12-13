@@ -16,7 +16,7 @@ const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
-const {MATCHING_SOURCE,matchingDeploymentContent}=require("./matching-assessment.js");
+const {MATCHING_SOURCE,matchingDeploymentContent,matchingPresentation}=require("./matching-assessment.js");
 const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
@@ -62,7 +62,7 @@ async function activeOfferingPeople(db,prefix,offeringId){
  return people;
 }
 
-function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null}){
+function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null,matchingLifecycleEnabled=null}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
@@ -73,6 +73,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     (typeof identificationDeploymentEnabled==="function"&&identificationDeploymentEnabled(ctx.schoolId)===true);
   // Test-only preparation gate. No public capability or production registration.
   const matchingPrepareReady=typeof matchingPreparationEnabled==="function"&&matchingPreparationEnabled(ctx.schoolId)===true;
+  const matchingLifecycleReady=matchingPrepareReady&&typeof matchingLifecycleEnabled==="function"&&matchingLifecycleEnabled(ctx.schoolId)===true;
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
@@ -518,8 +519,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         offeringId:data.offeringId,title:data.title||"Assessment"};return;
     }
     // Closing the rollout gate blocks new publication, not access to issued work.
-    // Even test-prepared matching tasks cannot be issued before the full response lifecycle is registered.
-    if(publish&&data.submissionSource===MATCHING_SOURCE)
+    // A separate test-only lifecycle gate leaves production publication disabled.
+    if(publish&&data.submissionSource===MATCHING_SOURCE&&!matchingLifecycleReady)
       deny("failed-precondition","Matching publication is not enabled.");
     if(publish&&data.submissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
       deny("failed-precondition","Identification publication is not enabled for this school.");
@@ -853,6 +854,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       rubric:doc.data().rubric||[],
       ...(doc.data().submissionSource===CHOICE_SOURCE?{multipleChoiceQuestions:doc.data().multipleChoiceQuestions||[],choiceSettings:normalizeChoiceSettings(doc.data().choiceSettings),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       ...(doc.data().submissionSource===IDENTIFICATION_SOURCE?{identificationQuestions:projectIdentificationQuestions(doc.data().identificationQuestions),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
+      ...(doc.data().submissionSource===MATCHING_SOURCE?{matchingGroups:matchingPresentation(doc.data().matchingGroups,{}, {schoolId:ctx.schoolId,taskId:doc.id,personId:ctx.uid}),choiceResultsReleased:!!doc.data().choiceResultsReleasedAt}:{}),
       rubricMax:doc.data().rubricMax||0,offeringId:doc.data().offeringId,
       yearId:doc.data().yearId,termId:doc.data().termId,
       subjectId:doc.data().subjectId,sectionId:doc.data().sectionId,
@@ -967,6 +969,9 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       if(key&&key.schoolId===ctx.schoolId&&key.taskId===doc.id&&key.blueprintId===task.blueprintId&&key.blueprintRevision===task.blueprintRevision)
        idQuestions=projectChoiceHints(idQuestions,key.identificationKey,task);
      }
+     const matching=task.submissionSource===MATCHING_SOURCE;
+     const matchingOpen=matching&&input.action==="student_task"&&lifecycle==="active"&&!task.choiceResultsReleasedAt&&now>=open&&(now<=due||task.allowLateSubmissions===true);
+     const matchingGroups=matchingOpen?matchingPresentation(task.matchingGroups,task.matchingSettings,{schoolId:ctx.schoolId,taskId:doc.id,personId}):[];
      results.push({taskId:doc.id,title:task.title,description:waiting?"":task.description||"",
       instructions:task.instructions||"",subject:task.subject||task.subjectId||"General",
       assessmentType:task.assessmentType||"Assessment",submissionPolicy:task.submissionPolicy||null,rubric:waiting?[]:task.rubric||[],
@@ -977,6 +982,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         ...(choiceSettings.shuffleQuestions?{choiceDisplayOrder:presentation.order}:{})
       }:{}),
       ...(identification?{identificationQuestionCount:(task.identificationQuestions||[]).length,identificationQuestions:idQuestions}:{}),
+      ...(matching?{matchingQuestionCount:(task.rubric||[]).length,matchingGroups}:{}),
       submissionSource:task.submissionSource,
       studioProjectProfile:task.studioProjectProfile||"auto",
       personalizedTask:task.personalizedTask?.enabled===true?{
