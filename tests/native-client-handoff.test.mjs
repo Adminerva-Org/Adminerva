@@ -19,6 +19,7 @@ function fakeDb(){
  return {
   data,
   doc:ref,
+  collection(path){return {doc:id=>({...ref(path+"/"+id),collection:child=>({limit:count=>({get:async()=>({docs:[...data.keys()].filter(k=>k.startsWith(path+"/"+id+"/"+child+"/")&&k.split("/").length===4).slice(0,count).map(k=>({id:k.split("/").at(-1)}))})})})})};},
   async runTransaction(fn){
    const updates=[];
    const tx={
@@ -367,9 +368,9 @@ test("direct Android password exchange is separate, disabled by default and exac
  await assert.rejects(h({...req,data:{...req.data,expectedUid:"other"}}),{code:"unauthenticated"});
  await assert.rejects(h({...req,auth:null}),{code:"unauthenticated"});
  allowed=false;await assert.rejects(h(req),{code:"permission-denied"});allowed=true;
- assert.equal(issued,0);assert.equal(quotas.length,0);
+ assert.equal(issued,0);assert.deepEqual(quotas,["password_issue"]);
  assert.equal((await h(req)).state,"authorized");assert.equal(issued,1);
- assert.deepEqual(quotas,["password_issue"]);
+ assert.deepEqual(quotas,["password_issue","password_issue"]);
  const validate={data:{action:"validate",clientKind:"android",expectedUid:uid},auth:{uid,token:{...req.auth.token,firebase:{sign_in_provider:"custom"},adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:authTime}}};
  assert.deepEqual(await h(validate),{state:"valid"});
  current={...person,tokensValidAfterTime:new Date(time).toISOString()};assert.deepEqual(await h(validate),{state:"revoked"});
@@ -397,4 +398,37 @@ test("owner Android password pilot uses only existing verified platform authorit
  assert.equal(await cfg.passwordAccountAllowed(uid,request),false);
  assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED:"false"},{db}).passwordEnabled(),false);
  assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:""},{db}).passwordEnabled(),false);
+});
+
+
+test("school-wide Android password rollout admits only canonical authorized memberships and never opens browser pairing",async()=>{
+ const {nativePilotConfiguration}=require("../functions/native-pilot-configuration.js");
+ const db=fakeDb(),uid="member-a",env={ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"s".repeat(32),ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED:"true",ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"true"};
+ const req={auth:{uid,token:{email:"member@example.test",email_verified:true}}};
+ const cfg=nativePilotConfiguration(env,{db});
+ assert.equal(cfg.passwordEnabled(),true);assert.equal(cfg.enabled(),false);
+ for(const kind of ["android","desktop","ios"]){assert.equal(cfg.clientKindEnabled(kind),false);assert.equal(await cfg.nativeAccountAllowed(uid,kind),false);}
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ db.data.set("platform_users/"+uid+"/memberships/school-a",{});
+ db.data.set("platform_schools/school-a",{state:"active",productionAuthorized:true});
+ const path="schools/school-a/memberships/"+uid;
+ for(const role of ["student","teacher","registrar","school_admin"]){
+  db.data.set(path,{schoolId:"school-a",status:"active",roles:[role]});
+  assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ }
+ for(const membership of [{schoolId:"school-b",status:"active",roles:["teacher"]},{schoolId:"school-a",status:"withdrawn",roles:["student"]},{schoolId:"school-a",status:"active",roles:["unknown"]}]){
+  db.data.set(path,membership);assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ }
+ db.data.set(path,{schoolId:"school-a",status:"active",roles:["teacher"]});
+ for(const school of [{state:"suspended",productionAuthorized:true},{state:"active",productionAuthorized:false},{state:"draft",productionAuthorized:true}]){
+  db.data.set("platform_schools/school-a",school);assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ }
+ db.data.set("platform_schools/school-a",{state:"pilot",productionAuthorized:true});
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),true);
+ assert.equal(await cfg.passwordAccountAllowed("other",req),false);
+ assert.equal(await cfg.passwordAccountAllowed(uid,{auth:{uid,token:{email_verified:false}}}),false);
+ db.data.delete("platform_users/"+uid+"/memberships/school-a");
+ assert.equal(await cfg.passwordAccountAllowed(uid,req),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"false"},{db}).passwordEnabled(),false);
+ assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"short"},{db}).passwordEnabled(),false);
 });
