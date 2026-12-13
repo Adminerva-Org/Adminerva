@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,readDirectoryFindings}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -155,6 +155,12 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const schoolId=input.action==="governance_controls"?"":checkedSchoolId(input.schoolId);
        const result=input.action==="governance_controls"?await readFeatureControls(db):input.action==="governance_rollout"?await readSchoolRollout(db,schoolId):await readSchoolIntegrity(db,schoolId);
        await db.collection("platform_operations_audit").add(audit({action:input.action+"_viewed",uid,schoolId,reason}));return result;
+     }
+     case "governance_directory_findings":{
+       const reason=required(input.reason,"Investigation reason",12,300),schoolId=checkedSchoolId(input.schoolId);
+       if(!["orphan","identity","enrollment","repair"].includes(input.mode))fail("invalid-argument","Choose a supported directory review.");
+       const result=await readDirectoryFindings(db,request,schoolId,input.mode);
+       await db.collection("platform_operations_audit").add(audit({action:"governance_directory_findings_viewed",uid,schoolId,resourceId:input.mode,reason}));return result;
      }
      case "governance_pause_monitoring":{
        const purpose=required(input.reason,"Emergency pause reason",12,300);
