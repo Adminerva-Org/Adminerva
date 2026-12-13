@@ -10,8 +10,9 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics}={}){
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
- const db={doc:ref,collection:path=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n)})}),doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
- runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
+ const query=(path,filters=[],cap=Infinity)=>({where:(field,op,value)=>{assert.equal(op,"==");return query(path,[...filters,[field,value]],cap);},limit:n=>query(path,filters,n),get:async()=>{const rows=children(path).filter(doc=>filters.every(([field,value])=>doc.data()[field]===value)).slice(0,cap);return {docs:rows,size:rows.length};}});
+ const db={doc:ref,collection:path=>({...query(path),doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
+ runTransaction:async cb=>cb({get:async r=>typeof r.path==="string"?snap(r.path):r.get(),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]}),getUsers:async ids=>({users:ids.map(({uid})=>({uid,emailVerified:true,disabled:false,email:"private@example.test"}))})};
@@ -380,4 +381,31 @@ test("school rollout and integrity reviews never return private configuration or
  assert.ok(!review.steps.some(s=>s.id==="school_ai"||s.id==="file_policy"));
  assert.doesNotMatch(JSON.stringify([rollout,review]),/private-secret|Private Name|student-private|admin-b/);
  assert.ok([...docs.values()].some(row=>row.action==="governance_integrity_viewed"&&row.schoolId==="school-a"));
+});
+
+test("directory findings reuse canonical reconciliation and expose only aggregate categories",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_schools/school-a",{state:"pilot",compatibilityMode:"v4_only",provisioningMode:"standard"});
+ docs.set("schools/school-a/people/person-a",{schoolId:"school-a",kind:"student",status:"active",authUid:"private-account",displayName:"Private Name"});
+ docs.set("schools/school-a/people/person-b",{schoolId:"school-a",kind:"student",status:"active",authUid:"private-account"});
+ docs.set("schools/school-a/enrollments/enrollment-a",{schoolId:"school-a",status:"active",personId:"missing-person",offeringId:"missing-offering"});
+ docs.set("schools/school-b/people/person-x",{schoolId:"school-b",kind:"student",status:"active",authUid:"private-account"});
+ const input={schoolId:"school-a",mode:"repair"};
+ await assert.rejects(api(request("governance_directory_findings",input,"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_directory_findings",{...input,mode:"execute"})),/supported directory review/);
+ await assert.rejects(api(request("governance_directory_findings",{...input,reason:"short"})),/12/);
+ const before=[...docs.entries()].filter(([k])=>k.startsWith("schools/"));
+ const result=await api(request("governance_directory_findings",input));
+ assert.equal(result.repairExecutable,false);assert.equal(result.findings.find(f=>f.type==="duplicate_auth_person_link").observedCount,1);
+ assert.equal(result.findings.find(f=>f.type==="enrollment_dependency").observedCount,1);
+ assert.doesNotMatch(JSON.stringify(result),/Private Name|private-account|person-a|person-b|missing-person|school-b/);
+ assert.deepEqual([...docs.entries()].filter(([k])=>k.startsWith("schools/")),before);
+ const identity=await api(request("governance_directory_findings",{...input,mode:"identity"}));assert.ok(identity.findings.every(f=>f.category==="identity"));
+ assert.ok([...docs.values()].some(r=>r.action==="governance_directory_findings_viewed"&&r.schoolId==="school-a"&&r.resourceId==="repair"));
+});
+test("directory projection preserves truncation and rejects inconsistent scope",()=>{
+ const {projectDirectoryReview}=require("../functions/platform-governance-read.js");
+ const report={schoolId:"school-a",truncated:true,counts:{total:200},issues:[{type:"duplicate_auth_person_link",label:"private name",targetUid:"secret"},{type:"unknown_future_type",detail:"secret"}]};
+ const result=projectDirectoryReview(report,"school-a","identity");assert.equal(result.truncated,true);assert.equal(result.totalDirectoryIssues,200);assert.equal(result.unclassified,1);assert.equal(result.findings[0].observedCount,1);assert.doesNotMatch(JSON.stringify(result),/private name|secret/);
+ assert.throws(()=>projectDirectoryReview(report,"school-b","identity"),{code:"failed-precondition"});
 });
