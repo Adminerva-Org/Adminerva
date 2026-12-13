@@ -690,6 +690,6 @@ test("new pilot acceptance candidate is explicitly signed from reviewed main and
  assert.match(signing,/environment: android-school-pilot/);
  assert.match(signing,/Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE/);
  assert.doesNotMatch(publishing,/^  workflow_run:/m);
- assert.match(publishing,/TAG: android-pilot-v0\.2\.2/);
+ assert.match(publishing,/TAG: android-pilot-v0\.2\.3/);
  assert.match(publishing,/cmp "\$dir\/Adminerva-Pilot-\$VERSION-android-universal\.apk"/);
 });

@@ -1,5 +1,5 @@
 import {scopedTvSections,tvReleaseObservation} from "../class-tv/scope.mjs?v=20261214-release1";
-import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261214-schedule1";
+import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261214-zone1";
 
 // A recent verified feed is evidence of past access, not live connectivity.
 export function leaseFreshness(result, now=Date.now()) {
