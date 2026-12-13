@@ -71,13 +71,15 @@ async function subjectPolicyOperation({db,ctx,prefix,input,cleanSettings,resolve
     const settings=validatePinnedSettings(scheme.settings,cleanSettings);
     const offerings=await tx.get(db.collection(prefix+"course_offerings").where("termId","==",termId).where("subjectId","==",subjectId).limit(101));
     if(offerings.size>100)deny("resource-exhausted","Review this subject migration in a bounded administrative workflow.");
+    const schemeSnapshot=await tx.get(db.collection(prefix+"grading_schemes").limit(51));
+    if(schemeSnapshot.size>50)deny("resource-exhausted","School grading policies require pagination.");
     const affected=[];
     for(const doc of offerings.docs){
       const offering=doc.data();
       if(offering.schoolId!==ctx.schoolId||offering.subjectId!==subjectId||offering.termId!==termId||offering.yearId!==period.yearId||offering.programId!==period.programId||!["active","archived"].includes(offering.status))deny("data-loss","Subject class scope requires reconciliation.");
       const head=(await tx.get(db.doc(prefix+"class_record_finalizations/"+doc.id))).data();
       if(head&&(head.schoolId!==ctx.schoolId||head.offeringId!==doc.id||head.subjectId!==subjectId||head.termId!==termId||head.yearId!==period.yearId||!positive(head.revision)))deny("data-loss","Finalized class scope requires reconciliation.");
-      const current=await resolveSchoolGradingPolicy({db,tx,prefix,schoolId:ctx.schoolId,offering,periodType:String(period.periodType||"term").trim().toLowerCase()});
+      const current=await resolveSchoolGradingPolicy({db,tx,prefix,schoolId:ctx.schoolId,offering,periodType:String(period.periodType||"term").trim().toLowerCase(),schemeSnapshot});
       affected.push({offeringId:doc.id,current,head});
     }
     affected.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
