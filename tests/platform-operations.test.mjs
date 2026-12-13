@@ -10,11 +10,11 @@ function fixture({unavailableSource="",cloudMetrics,billingMetrics}={}){
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
  const children=path=>[...docs.keys()].filter(key=>key.startsWith(path+"/")&&!key.slice(path.length+1).includes("/")).map(snap);
- const db={doc:ref,collection:path=>({doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
+ const db={doc:ref,collection:path=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n)})}),doc:()=>ref(path+"/auto_"+(++seq)),add:async value=>docs.set(path+"/auto_"+(++seq),value),orderBy:()=>({limit:n=>({get:async()=>({docs:children(path).slice(0,n),size:Math.min(n,children(path).length)})})})}),
  runTransaction:async cb=>cb({get:async r=>snap(r.path),create:(r,v)=>{assert.equal(docs.has(r.path),false);docs.set(r.path,v);},update:(r,v)=>docs.set(r.path,{...docs.get(r.path),...v}),set:(r,v)=>docs.set(r.path,v)})};
  const reads=[];
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
- const auth={listUsers:async()=>({users:[]})};
+ const auth={listUsers:async()=>({users:[]}),getUsers:async ids=>({users:ids.map(({uid})=>({uid,emailVerified:true,disabled:false,email:"private@example.test"}))})};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
  const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics,billingMetrics});
  return {api,docs,reads,advance:ms=>clock+=ms};
@@ -287,4 +287,29 @@ test("overview exposes only non-secret integration configuration and never conta
  assert.equal(createCloudMetricsReader({enabled:true}).configuration(),"incomplete");
  assert.equal(createBillingReader().configuration(),"disabled");
  assert.equal(createBillingReader({enabled:true,projectId:"test-project",getToken:never}).configuration(),"incomplete");
+});
+
+test("governance reads require platform authority, audit reasons and never expose raw payloads",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_audit/a",{action:"platform_admin_granted",actorUid:"owner",targetUid:"other",createdAt:100,reason:"private reason",details:{token:"secret"}});
+ docs.set("platform_operations_audit/b",{action:"incident_created",actorUid:"owner",resourceId:"incident",createdAt:200});
+ await assert.rejects(api(request("governance_audit",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_access",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_audit",{reason:"short"})),/12/);
+ const result=await api(request("governance_audit"));
+ assert.deepEqual(result.rows.map(r=>r.action),["incident_created","platform_admin_granted"]);
+ assert.doesNotMatch(JSON.stringify(result),/private reason|secret/);
+ const access=await api(request("governance_access"));
+ assert.equal(access.coverage,"explicit_platform_grants_only");
+ assert.equal(access.grants[0].identity,"enabled_verified");
+ assert.doesNotMatch(JSON.stringify(access),/private@example/);
+ assert.ok([...docs.values()].some(row=>row.action==="governance_audit_viewed"));
+ assert.ok([...docs.values()].some(row=>row.action==="governance_access_reviewed"));
+});
+test("bounded governance readers disclose unavailable sources and caps without inventing identities",async()=>{
+ const {readPlatformAudit,readPrivilegedAccess}=require("../functions/platform-governance-read.js");
+ const docs=Array.from({length:101},(_,i)=>({id:"id-"+i,data:()=>({action:"test",createdAt:100+i,role:"platform_admin",status:"active"})}));
+ const db={collection:name=>({orderBy:()=>({limit:()=>({get:async()=>{if(name==="platform_operations_audit")throw Error("unavailable");return {docs};}})}),limit:()=>({get:async()=>({docs})})})};
+ const audit=await readPlatformAudit(db);assert.equal(audit.rows.length,100);assert.equal(audit.sources[0].capped,true);assert.equal(audit.sources[1].state,"unavailable");
+ const grants=await readPrivilegedAccess(db,{getUsers:async()=>{throw Error("unavailable");}});assert.equal(grants.capped,true);assert.equal(grants.grants.length,100);assert.ok(grants.grants.every(g=>g.identity==="unavailable"));
 });
