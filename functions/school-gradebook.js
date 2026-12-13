@@ -114,6 +114,24 @@ function createSchoolGradebookService({db}){
     if(!key||key.schoolId!==ctx.schoolId||key.taskId!==taskId||
        key.blueprintId!==task.blueprintId||key.blueprintRevision!==task.blueprintRevision)
      deny("failed-precondition","The frozen teacher answer key is unavailable.");
+    // A lost acknowledgement must not repeat a grade-changing operation.
+    // Receipt is private, task/actor/selection-bound, and read only after the
+    // same current authorization and frozen-key checks as a new approval.
+    let approvalReceipt=null;
+    if(input.action==="identification_accept"){
+     if(typeof input.previewToken!=="string"||! /^[a-f0-9]{64}$/.test(input.previewToken)||
+        !Array.isArray(input.selections)||!input.selections.length||input.selections.length>100)
+      deny("invalid-argument","Preview the selected answers before approval.");
+     approvalReceipt=keyDoc.ref.collection("identification_approval_receipts").doc(input.previewToken);
+     const receipt=await tx.get(approvalReceipt);
+     if(receipt.exists){
+      const prior=receipt.data();
+      if(prior.schoolId!==ctx.schoolId||prior.taskId!==taskId||prior.offeringId!==offeringId||
+         prior.actorUid!==ctx.uid||prior.selectionDigest!==hash(input.selections))
+       deny("permission-denied","This approval receipt does not belong to the selected operation.");
+      return {...prior.result,alreadyAccepted:true};
+     }
+    }
     if(submissions.size===101)deny("resource-exhausted","Response analysis requires pagination for this class.");
     // Do not silently count invalid or ambiguous recovered records.
     const rows=submissions.docs.filter(doc=>["submitted","reviewed"].includes(doc.data().status));
@@ -196,8 +214,10 @@ function createSchoolGradebookService({db}){
        previousKeyRevision:revision,keyRevision:nextRevision,groupCount:input.selections.length,
        affectedResponses:preview.affectedResponses,recalculatedDrafts:plan.updates.length,
        manualPreserved:plan.manualPreserved,missingGrades:plan.missingGrades,pointsAdded:plan.pointsAdded,createdAt:now});
-      return {taskId,keyRevision:nextRevision,affectedResponses:preview.affectedResponses,
+      const approved={taskId,keyRevision:nextRevision,affectedResponses:preview.affectedResponses,
        recalculatedDrafts:plan.updates.length,pointsAdded:plan.pointsAdded,manualPreserved:plan.manualPreserved,missingGrades:plan.missingGrades};
+      tx.create(approvalReceipt,{...context,actorUid:ctx.uid,selectionDigest:hash(input.selections),result:approved,createdAt:now});
+      return {...approved,alreadyAccepted:false};
      }
      if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)
       deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
