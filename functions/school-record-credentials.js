@@ -5,6 +5,7 @@ const {createHash}=require("node:crypto");
 const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {externalView}=require("./school-external-academic-records.js");
+const {readDeliberationRecordContext}=require("./school-deliberation-record-context.js");
 const ACTIONS=new Set(["academic_record_years","academic_record_packet","get_certificate_template","save_certificate_template","prepare_enrollment_certificate","get_enrollment_certificate","issue_enrollment_certificate","revoke_enrollment_certificate","verify_enrollment_certificate","record_good_moral_attestation","withdraw_good_moral_attestation"]);
 function canonicalValue(value){
   if(Array.isArray(value))return value.map(canonicalValue);
@@ -142,7 +143,8 @@ async function registrarCredentialAction({db,ctx,input,requireMembership,student
       if(own(profile,ctx.schoolId)&&profile.data().previousSchool&&!externalRecords.length)blockers.push("Previous school is recorded; no verified previous-school academic evidence is available.");
     }
     const years=[...new Set(registrations.map(doc=>doc.data().yearId).filter(Boolean))];
-    return {mode,personId,yearId,studentName:a.data.displayName||"",studentNumber:a.data.studentNumber||"",
+    const deliberationContext=await readDeliberationRecordContext({db,ctx,personId,registrations:registrations.map(doc=>doc.id)});
+    return {mode,personId,yearId,studentName:a.data.displayName||"",studentNumber:a.data.studentNumber||"",deliberationContext,
       lrnVerified:own(profile,ctx.schoolId)&&profile.data().lrnState==="verified",academicYears:years,
       rows:rows.sort((a,b)=>a.yearName.localeCompare(b.yearName)||a.termName.localeCompare(b.termName)||a.subjectName.localeCompare(b.subjectName)),
       externalRecords,blockers,completeWithinScope:blockers.length===0,officialForm:false,generatedAt:Date.now()};
