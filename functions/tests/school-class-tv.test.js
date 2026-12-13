@@ -1447,10 +1447,13 @@ test("configuring adviser can change classroom appearance without rotating devic
   assert.deepEqual(Object.keys(feed.attendance),["state"]);
   assert.equal((await current.pair(pin)).paired,true);
   assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
-  assert.equal((await rotate(current,2)).revision,3);
+  const bulletin=await current.access("teacher",{...action,expectedRevision:2,layout:"bulletin"});
+  assert.equal(bulletin.classroomLayout,"bulletin");assert.equal(bulletin.revision,3);
+  assert.equal((await current.feed(device)).classroomLayout,"bulletin");
+  assert.equal((await rotate(current,3)).revision,4);
   assert.equal(await current.feed(device),null);
   const retained=await current.access("teacher",{action:"display_settings"});
-  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");assert.equal(retained.classroomShowAttendance,false);
+  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"bulletin");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");assert.equal(retained.classroomShowAttendance,false);
 });
 
 

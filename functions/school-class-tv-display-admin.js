@@ -9,7 +9,7 @@ const {allocateCode,recoverCode,codeRef,codeIndexRecord,retiredCodeIndexRecord,F
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
 const CLASSROOM_THEMES = new Set(["midnight","ocean","forest","burgundy"]);
 const classroomTheme = value => CLASSROOM_THEMES.has(value) ? value : "midnight";
-const CLASSROOM_LAYOUTS=new Set(["standard","timetable"]);
+const CLASSROOM_LAYOUTS=new Set(["standard","timetable","bulletin"]);
 const CLASSROOM_READING_SIZES=new Set(["standard","large"]);
 function classroomAppearance(config) {
   return {

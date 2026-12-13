@@ -617,6 +617,7 @@ test("classroom theme is an allowlisted display preset",()=>{
  assert.equal(receivedFeed({...base,classroomTheme:"url(https://evil.invalid)"},0).classroomTheme,"midnight");
  assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
  assert.equal(receivedFeed(base,0).classroomLayout,"standard");
+ assert.equal(receivedFeed({...base,classroomLayout:"bulletin"},0).classroomLayout,"bulletin");
  assert.equal(receivedFeed(base,0).classroomEffects,false);
  assert.equal(receivedFeed(base,0).classroomReadingSize,"standard");
  assert.equal(receivedFeed(base,0).classroomShowAttendance,true);
