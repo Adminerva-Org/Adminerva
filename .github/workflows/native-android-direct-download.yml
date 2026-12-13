@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       signed_run_id:
-        description: "Successful main-branch signed Android 0.2.1 build run ID"
+        description: "Successful main-branch signed Android 0.2.2 build run ID"
         required: true
         type: string
 permissions:
   contents: write
   actions: read
 concurrency:
-  group: android-direct-install-0.2.1
+  group: android-pilot-install-0.2.2
   cancel-in-progress: false
 jobs:
   publish:
@@ -26,8 +26,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.event.workflow_run.id || inputs.signed_run_id }}
-      VERSION: "0.2.1"
-      TAG: android-install-v0.2.1
+      VERSION: "0.2.2"
+      TAG: android-pilot-v0.2.2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,7 +72,7 @@ jobs:
           "$(dirname "$signer")/zipalign" -c -p 4 "$apk"
           bash scripts/verify-android-pilot-apk.sh "$(dirname "$signer")/aapt" "$apk" "$VERSION" false
           mkdir -p "$RUNNER_TEMP/android-public"
-          cp "$apk" "$RUNNER_TEMP/android-public/Adminerva-$VERSION-android-universal.apk"
+          cp "$apk" "$RUNNER_TEMP/android-public/Adminerva-Pilot-$VERSION-android-universal.apk"
           (cd "$RUNNER_TEMP/android-public" && sha256sum ./*.apk > SHA256SUMS.txt)
       - name: Publish immutable direct-install asset without changing school admission
         shell: bash
@@ -82,10 +82,10 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             # Never overwrite an existing version; verify it is the exact same binary.
             existing="$(mktemp -d)"
-            gh release download "$TAG" --pattern "Adminerva-$VERSION-android-universal.apk" --dir "$existing"
-            cmp "$dir/Adminerva-$VERSION-android-universal.apk" "$existing/Adminerva-$VERSION-android-universal.apk"
+            gh release download "$TAG" --pattern "Adminerva-Pilot-$VERSION-android-universal.apk" --dir "$existing"
+            cmp "$dir/Adminerva-Pilot-$VERSION-android-universal.apk" "$existing/Adminerva-Pilot-$VERSION-android-universal.apk"
             gh release view "$TAG" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == true' >/dev/null
           else
-            gh release create "$TAG" "$dir/Adminerva-$VERSION-android-universal.apk" "$dir/SHA256SUMS.txt" --target "$SOURCE_SHA" --title "Adminerva Android $VERSION — signed direct install" --prerelease --latest=false --notes "Production-mode APK signed with the existing Adminerva publisher. Owner installation and device acceptance; school sign-in and student rollout remain independently restricted. No automatic updater or exam monitoring enabled. Source $SOURCE_SHA; signed run $RUN_ID."
+            gh release create "$TAG" "$dir/Adminerva-Pilot-$VERSION-android-universal.apk" "$dir/SHA256SUMS.txt" --target "$SOURCE_SHA" --title "Adminerva Android Pilot $VERSION — signed owner acceptance" --prerelease --latest=false --notes "Pilot identity APK signed with the existing Adminerva publisher. Installs over the existing pilot; owner installation and device acceptance only; school sign-in and student rollout remain independently restricted. No automatic updater or exam monitoring enabled. Source $SOURCE_SHA; signed run $RUN_ID."
           fi
           gh release view "$TAG" --json url,assets
