@@ -222,3 +222,7 @@ html:fullscreen body[data-dock-idle="true"]:has(#board:not([hidden])) .action-do
   #announcement-viewport { grid-column:1/-1; grid-row:2; }
   #announcement-pause { grid-column:2; grid-row:1; justify-self:end; }
 }
+
+/* Keep the connection detail on the existing status row; wrap on small screens. */
+.connection-line { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; column-gap:.75rem; row-gap:.15rem; min-width:0; }
+#connection-detail { margin:0; color:var(--dim); font-size:clamp(.75rem,.85vw,.95rem); font-variant-numeric:tabular-nums; }
