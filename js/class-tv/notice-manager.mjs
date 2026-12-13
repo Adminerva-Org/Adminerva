@@ -14,6 +14,16 @@ export function noticeActions(mode, record) {
 export function publicationWindow(choice) {
   return DURATIONS.get(choice) ?? null;
 }
+// Explicit UTC inputs avoid browser/school timezone ambiguity and DST folds.
+export function scheduledNoticeWindow(start,end,now=Date.now()) {
+  const parse=value=>{
+    if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return NaN;
+    const t=Date.parse(value+":00Z");
+    return Number.isFinite(t)&&new Date(t).toISOString().slice(0,16)===value?t:NaN;
+  };
+  const visibleFrom=parse(start),visibleUntil=parse(end);
+  return Number.isSafeInteger(now)&&visibleFrom>now&&visibleUntil>visibleFrom&&visibleUntil<=now+30*86400000?{visibleFrom,visibleUntil}:null;
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -114,18 +124,34 @@ export function createClassTvNoticeManager({host, call}) {
     checkboxLabel.append(checkbox, document.createTextNode("I reviewed this exact notice. It is safe for everyone in the classroom."));
     const duration = node("select", "", FIELD);
     for (const [key, label] of [["hour","1 hour"],["day","24 hours"],["week","7 days"]]) duration.append(new Option(label, key));
+    const timing=node("select","",FIELD);
+    timing.append(new Option("Immediately","now"),new Option("Schedule a future window","scheduled"));
+    const start=node("input","",FIELD),end=node("input","",FIELD);start.type=end.type="datetime-local";
+    const windowFields=node("div","","space-y-2");windowFields.hidden=true;
+    const preview=node("p","","text-sm text-slate-700");preview.setAttribute("role","status");
+    windowFields.append(node("p","Enter UTC times. The local-time preview uses this device’s timezone; verify it matches the intended school schedule.","text-sm"),field("Start (UTC)",start),field("End (UTC)",end),preview);
+    const immediate=field("Show immediately for",duration);
+    const update=()=>{
+      const scheduled=timing.value==="scheduled";windowFields.hidden=!scheduled;immediate.hidden=scheduled;start.required=end.required=scheduled;
+      const range=scheduledNoticeWindow(start.value,end.value);
+      preview.textContent=range?"Device local time: "+new Date(range.visibleFrom).toLocaleString()+" – "+new Date(range.visibleUntil).toLocaleString():"Choose a future start and end within 30 days.";
+    };
+    timing.addEventListener("change",update);start.addEventListener("input",update);end.addEventListener("input",update);
     const publish = node("button", "Publish to classroom TV", BUTTON);
     publish.type = "submit";
     form.append(node("h4", "Review before publishing", "font-bold"),
       node("p", record.title, "break-words font-bold"), node("p", record.body, "break-words text-sm"),
-      field("Show immediately for", duration), checkboxLabel, publish,
+      field("Publication timing",timing), immediate,windowFields, checkboxLabel, publish,
       action("Cancel", () => {editor.replaceChildren(); status.focus();}));
     form.addEventListener("submit", event => {
       event.preventDefault();
-      const durationMs = publicationWindow(duration.value);
-      if (busy || !checkbox.checked || !durationMs) return;
+      if (busy || !checkbox.checked) return;
+      const scheduled=timing.value==="scheduled";
+      const durationMs=publicationWindow(duration.value);
+      const window=scheduled?scheduledNoticeWindow(start.value,end.value):durationMs?{durationMs}:null;
+      if(!window){status.textContent="Choose a valid future display window within 30 days.";return;}
       void mutate("content_publish", {itemId: record.itemId, expectedRevision: record.revision,
-        screenSafe: true, durationMs}, "Notice approved for the classroom display.");
+        screenSafe: true,...window},scheduled?"Notice scheduled for the classroom display.":"Notice approved for the classroom display.");
     });
     editor.replaceChildren(form);
     duration.focus();
@@ -139,7 +165,8 @@ export function createClassTvNoticeManager({host, call}) {
       row.append(node("h4", record.title, "break-words font-semibold"),
         node("p", record.body, "break-words text-sm"),
         node("p", [KINDS[record.kind], labels[record.status], record.status === "published" ?
-          (record.live ? "On TV now" : "Not currently on TV") : ""].filter(Boolean).join(" · "), "text-xs text-slate-600"));
+          (record.live ? "On TV now" : "Scheduled / not currently on TV") : ""].filter(Boolean).join(" · "), "text-xs text-slate-600"));
+      if(record.status==="published"&&Number.isSafeInteger(record.visibleFrom)&&Number.isSafeInteger(record.visibleUntil))row.append(node("p","Display window (device local): "+new Date(record.visibleFrom).toLocaleString()+" – "+new Date(record.visibleUntil).toLocaleString(),"text-xs text-slate-600"));
       const buttons = node("div", "", "flex flex-wrap gap-2");
       if (allowed.edit) buttons.append(action("Edit draft", () => draftEditor(record)));
       if (allowed.publish) buttons.append(action("Review for TV", () => review(record)));

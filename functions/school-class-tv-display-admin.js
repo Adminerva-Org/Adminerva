@@ -9,12 +9,15 @@ const {allocateCode,recoverCode,codeRef,codeIndexRecord,retiredCodeIndexRecord,F
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
 const CLASSROOM_THEMES = new Set(["midnight","ocean","forest","burgundy"]);
 const classroomTheme = value => CLASSROOM_THEMES.has(value) ? value : "midnight";
-const CLASSROOM_LAYOUTS=new Set(["standard","timetable"]);
+const CLASSROOM_LAYOUTS=new Set(["standard","timetable","bulletin"]);
+const CLASSROOM_READING_SIZES=new Set(["standard","large"]);
 function classroomAppearance(config) {
   return {
     ...(config?.classroomTheme!==undefined?{classroomTheme:classroomTheme(config.classroomTheme)}:{}),
     ...(config?.classroomLayout!==undefined?{classroomLayout:CLASSROOM_LAYOUTS.has(config.classroomLayout)?config.classroomLayout:"standard"}:{}),
-    ...(config?.classroomEffects!==undefined?{classroomEffects:config.classroomEffects===true}:{})
+    ...(config?.classroomEffects!==undefined?{classroomEffects:config.classroomEffects===true}:{}),
+    ...(config?.classroomReadingSize!==undefined?{classroomReadingSize:CLASSROOM_READING_SIZES.has(config.classroomReadingSize)?config.classroomReadingSize:"standard"}:{}),
+    ...(config?.classroomShowAttendance!==undefined?{classroomShowAttendance:config.classroomShowAttendance===true}:{})
   };
 }
 
@@ -51,16 +54,23 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
   const leases = activeLeases(pool, scope, scopeId, config.pinEpoch, now);
   if (!leases) deny("failed-precondition", "The TV device list requires review.");
   if (!revoke) {
-    const devices = await Promise.all(leases.map(async ({deviceId,expiresAtMs}) => {
-      const row = (await tx.get(deviceRef(db,scope,deviceId))).data();
+    const refs=leases.map(({deviceId})=>deviceRef(db,scope,deviceId));
+    const snapshots=[];
+    if(refs.length&&typeof tx.getAll==="function")snapshots.push(...await tx.getAll(...refs));
+    else for(const ref of refs)snapshots.push(await tx.get(ref));
+    const devices = leases.map(({deviceId,expiresAtMs},i) => {
+      const row = snapshots[i].data();
       if (!isClassroomChannel(row) || !sameScope(row,scope) || row.scopeId!==scopeId ||
           row.deviceId!==deviceId || row.pinEpoch!==config.pinEpoch || row.state!=="active" ||
           row.expiresAtMs!==expiresAtMs || !Number.isSafeInteger(row.createdAtMs) ||
           row.createdAtMs<0 || row.createdAtMs>now) deny("failed-precondition","The TV device list requires review.");
       const seen=row.lastVerifiedFeedAtMs;
-      return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,
-        lastVerifiedFeedAtMs:Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null};
-    }));
+      const lastVerifiedFeedAtMs=Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null;
+      const digest=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
+      const gatewayRelease=lastVerifiedFeedAtMs!==null?digest(row.lastGatewayRelease):null;
+      return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,lastVerifiedFeedAtMs,
+        ...(gatewayRelease?{lastGatewayRelease:gatewayRelease,lastReportedShellRelease:digest(row.lastReportedShellRelease)}:{})};
+    });
     return {revision:config.revision,canRevoke:currentAdviser,devices};
   }
 
@@ -110,7 +120,9 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
   if (themeAction) {
     if (!CLASSROOM_THEMES.has(input.theme) ||
         (input.layout!==undefined&&!CLASSROOM_LAYOUTS.has(input.layout)) ||
-        (input.effects!==undefined&&typeof input.effects!=="boolean"))
+        (input.effects!==undefined&&typeof input.effects!=="boolean") ||
+        (input.readingSize!==undefined&&!CLASSROOM_READING_SIZES.has(input.readingSize)) ||
+        (input.showAttendance!==undefined&&typeof input.showAttendance!=="boolean"))
       deny("invalid-argument","Choose supported classroom appearance settings.");
     if (!existing?.enabled || existing.adviserUid!==uid || existing.adviserRevision!==context.adviserRevision)
       deny("permission-denied","Only the configuring adviser can change classroom appearance.");
@@ -119,16 +131,20 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     const previous=classroomAppearance(existing);
     const appearance={...previous,classroomTheme:input.theme,
       ...(input.layout!==undefined?{classroomLayout:input.layout}:{}),
-      ...(input.effects!==undefined?{classroomEffects:input.effects}:{})};
+      ...(input.effects!==undefined?{classroomEffects:input.effects}:{}),
+      ...(input.readingSize!==undefined?{classroomReadingSize:input.readingSize}:{}),
+      ...(input.showAttendance!==undefined?{classroomShowAttendance:input.showAttendance}:{})};
     if((previous.classroomTheme??"midnight")===appearance.classroomTheme &&
         (previous.classroomLayout??"standard")===(appearance.classroomLayout??"standard") &&
-        (previous.classroomEffects??false)===(appearance.classroomEffects??false))
+        (previous.classroomEffects??false)===(appearance.classroomEffects??false) &&
+        (previous.classroomReadingSize??"standard")===(appearance.classroomReadingSize??"standard") &&
+        (previous.classroomShowAttendance??true)===(appearance.classroomShowAttendance??true))
       return displayConfigSummary(existing,context,uid);
     const next={...existing,...appearance,revision:existing.revision+1,updatedAtMs:now};
     tx.set(ref,next);
     tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
       ...scope,action:"display_classroom_theme_changed",actorUid:uid,previousRevision:existing.revision,
-      revision:next.revision,theme:next.classroomTheme,layout:next.classroomLayout??"standard",effects:next.classroomEffects===true,createdAtMs:now
+      revision:next.revision,theme:next.classroomTheme,layout:next.classroomLayout??"standard",effects:next.classroomEffects===true,readingSize:next.classroomReadingSize??"standard",showAttendance:next.classroomShowAttendance??true,createdAtMs:now
     });
     return displayConfigSummary(next,context,uid);
   }

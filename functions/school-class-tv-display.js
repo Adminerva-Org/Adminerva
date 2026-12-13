@@ -158,7 +158,12 @@ async function authorizeClassTvDevice(context) {
 async function prepareClassTvRenewal(context) {
   const lease = await loadAuthorizedDevice(context);
   if (!lease) return null;
-  const {db, tx, scope, input, now} = context;
+  const {db, tx, scope, input, now, releaseObservation} = context;
+  const digest=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
+  const serving=digest(releaseObservation?.gatewayRelease);
+  // Refresh observation only with the existing bounded feed touch or renewal.
+  // Clear missing claims rather than retaining an obsolete version as current.
+  const health={lastVerifiedFeedAtMs:now,lastGatewayRelease:serving,lastReportedShellRelease:serving?digest(releaseObservation?.shellRelease):null};
   const appearance = classroomAppearance(lease);
   const next = renewedDeviceExpiry(lease.record, now);
   const lastSeen = lease.record.lastVerifiedFeedAtMs;
@@ -170,10 +175,10 @@ async function prepareClassTvRenewal(context) {
   const leases = activeLeases(pool, scope, scopeId, lease.pinEpoch, now);
   if (!leases?.some(row => row.deviceId === input.deviceId && row.expiresAtMs === lease.expiresAtMs)) return null;
   if (!next) return {...appearance,expiresAtMs: lease.expiresAtMs, apply: () => {
-    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record,lastVerifiedFeedAtMs:now});
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record,...health});
   }};
   return {...appearance,expiresAtMs: next, apply: () => {
-    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now,lastVerifiedFeedAtMs:now});
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now,...health});
     tx.set(poolRef, {...scope, scopeId, pinEpoch: lease.pinEpoch,
       leases: leases.map(row => row.deviceId === input.deviceId ? {...row, expiresAtMs: next} : row)});
     tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {

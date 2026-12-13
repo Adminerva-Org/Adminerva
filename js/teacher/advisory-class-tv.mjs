@@ -1,4 +1,5 @@
-import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261211-1";
+import {tvReleaseObservation} from "../class-tv/scope.mjs?v=20261214-release1";
+import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261214-schedule1";
 // Mounted only after the server confirms this selected section's active adviser.
 const buttonClass = "min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-50";
 const inputClass = "min-h-[44px] min-w-0 max-w-full w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base";
@@ -160,14 +161,37 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       theme.value=["midnight","ocean","forest","burgundy"].includes(settings.classroomTheme)?settings.classroomTheme:"midnight";
       const layoutLabel=node("label","Default layout","text-sm font-semibold");layoutLabel.htmlFor="class-tv-layout";
       const layout=node("select","","av-input min-h-[44px]");layout.id="class-tv-layout";
-      layout.add(new Option("Standard","standard"));layout.add(new Option("Timetable focus","timetable"));
-      layout.value=settings.classroomLayout==="timetable"?"timetable":"standard";
+      layout.add(new Option("Standard","standard"));layout.add(new Option("Timetable focus","timetable"));layout.add(new Option("Bulletin focus","bulletin"));
+      layout.value=["timetable","bulletin"].includes(settings.classroomLayout)?settings.classroomLayout:"standard";
       const effectsLabel=node("label","Default effects","text-sm font-semibold");effectsLabel.htmlFor="class-tv-effects";
       const effects=node("select","","av-input min-h-[44px]");effects.id="class-tv-effects";
       effects.add(new Option("Off","off"));effects.add(new Option("On (respects reduced motion)","on"));
       effects.value=settings.classroomEffects===true?"on":"off";
-      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,
-        action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on"},"Classroom appearance saved. Existing access code and devices are unchanged.")));
+      const sizeLabel=node("label","Default text size","text-sm font-semibold");sizeLabel.htmlFor="class-tv-reading-size";
+      const size=node("select","","av-input min-h-[44px]");size.id="class-tv-reading-size";
+      size.add(new Option("Standard","standard"));size.add(new Option("Large text","large"));
+      size.value=settings.classroomReadingSize==="large"?"large":"standard";
+      const attendanceLabel=node("label","Attendance panel and recitation picker","text-sm font-semibold");attendanceLabel.htmlFor="class-tv-show-attendance";
+      const attendanceVisibility=node("select","","av-input min-h-[44px]");attendanceVisibility.id="class-tv-show-attendance";
+      attendanceVisibility.add(new Option("Show aggregate attendance","show"));attendanceVisibility.add(new Option("Hide attendance and picker","hide"));
+      attendanceVisibility.value=settings.classroomShowAttendance===false?"hide":"show";
+      const preview=node("section","","w-full rounded-lg border border-slate-300 p-3 space-y-2");
+      preview.setAttribute("aria-label","Sample display layout preview");
+      const previewTitle=node("p","Sample layout preview · not a live display","text-xs font-bold");
+      const sample=node("div","","grid grid-cols-2 gap-1 rounded-lg p-2 text-white");
+      const summary=node("p","","text-xs text-slate-600");
+      const paintPreview=()=>{
+        const palettes={midnight:"#15263a",ocean:"#15384d",forest:"#183f35",burgundy:"#50273d"};
+        sample.style.backgroundColor=palettes[theme.value]||palettes.midnight;
+        const panels=layout.value==="timetable"?["Timetable","Class bulletin","Reminders"]:layout.value==="bulletin"?["Class bulletin","Reminders","Timetable"]:["Class bulletin","Timetable","Reminders"];
+        if(attendanceVisibility.value==="show")panels.push("Attendance");
+        sample.replaceChildren(...panels.map((name,index)=>node("div",name,"rounded border border-white/40 p-2 "+(index===0&&layout.value!=="standard"?"col-span-2 ":"")+(size.value==="large"?"text-sm font-bold":"text-xs"))));
+        summary.textContent="Illustrative preview only. "+(effects.value==="on"?"Effects enabled (respect reduced motion). ":"Effects disabled. ")+(attendanceVisibility.value==="hide"?"Attendance and picker hidden.":"Aggregate attendance visible.");
+      };
+      for(const field of [theme,layout,effects,size,attendanceVisibility])field.addEventListener("change",paintPreview);
+      preview.append(previewTitle,sample,summary);paintPreview();
+      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,sizeLabel,size,attendanceLabel,attendanceVisibility,preview,
+        action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on",readingSize:size.value,showAttendance:attendanceVisibility.value==="show"},"Classroom appearance saved. Existing access code and devices are unchanged.")));
       displays.append(appearance);
     }
     const deviceList = node("ul", "", "divide-y");
@@ -178,6 +202,7 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       const detail=node("div","","space-y-1");
       detail.append(node("p","Device "+(index+1)+" · "+device.deviceId.slice(-5)+" · Authorized","font-semibold"),
         node("p","Last verified feed: "+seen,"text-xs text-slate-600"),
+        node("p","Last observed release: "+tvReleaseObservation(device).label,"text-xs text-slate-600"),
         node("p","Lease expires "+expiry+" PHT","text-xs text-slate-600"));
       row.append(detail);
       if (devices.canRevoke) row.append(action("Revoke device " + (index + 1), () =>
