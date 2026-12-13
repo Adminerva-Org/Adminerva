@@ -473,12 +473,12 @@ export function buildNavigationIA(ctx){
         needs("orphan-inspector","Orphan Record Inspector","platform-governance.html?view=orphan","Categorized directory relationship findings; no raw identity records."),
         needs("duplicate-identities","Duplicate Identity Review","platform-governance.html?view=identity","Review repeated current account links and role conflicts; no identity merging."),
         needs("enrollment-integrity","Enrollment Integrity","platform-governance.html?view=enrollment","Review canonical registration and course relationship findings."),
-        planned("academic-reconciliation","Academic Record Reconciliation","Planned platform-only capability; no operational action is available yet."),
+        needs("academic-reconciliation","Academic Record Review","platform-governance.html?view=academic","Bounded Class Record policy and layout revision checks; no score or evidence reconciliation."),
         planned("database-migrations","Database Migration Manager","Planned platform-only capability; no operational action is available yet."),
-        planned("schema-inspector","Data Schema Inspector","Planned platform-only capability; no operational action is available yet."),
-        planned("storage-inspector","Storage Inspector","Planned platform-only capability; no operational action is available yet."),
+        needs("schema-inspector","Data Schema Review","platform-governance.html?view=schema","Review known file policy, export receipt and cutover decision contracts."),
+        needs("storage-inspector","Storage Policy Review","platform-governance.html?view=storage","Inspect school file policy metadata; object inventory remains planned."),
         planned("storage","Storage / Backup","Planned platform-only capability; no operational action is available yet."),
-        planned("backup-management","Backup Management","Planned platform-only capability; no operational action is available yet."),
+        needs("backup-management","Backup Receipt Review","platform-governance.html?view=backup","Inspect continuity receipt metadata; no backup artifact or restore verification."),
         planned("recovery-center","Recovery Center","Planned platform-only capability; no operational action is available yet."),
         needs("dry-run-repair","Repair Review Preview","platform-governance.html?view=repair","Read-only categorized review guidance; executable repair simulation remains planned.")
       ])
