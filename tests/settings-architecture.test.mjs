@@ -98,3 +98,16 @@ test("legacy student and guest settings retain the same visual language",()=>{
   assert.match(guest,/data-settings-surface="guest"/);
   assert.match(guest,/av-settings-savebar/);
 });
+
+test("student password linking distinguishes pending verification and never relinks automatically",()=>{
+ const html=read("school-student-settings.html"),source=read("js/student/school-student-settings.mjs");
+ for(const id of ["studentEmailVerification","studentSendVerification","studentCheckVerification"])assert.match(html,new RegExp('id="'+id+'"'));
+ assert.match(source,/await sendEmailVerification\(user\);assertCurrent\(\)/);
+ assert.match(source,/await getIdToken\(user,true\);assertCurrent\(\)/);
+ assert.match(source,/Password linked to your existing account\. Email verification is still required/);
+ assert.match(source,/Email\/password is listed on this account, but the final refresh could not be confirmed/);
+ assert.equal((source.match(/await linkWithCredential\(/g)||[]).length,1);
+ assert.match(source,/verified\.user\.uid!==uid/);
+ assert.match(source,/profileUid!==uid/);
+ assert.match(source,/picker\.scope\.assertLease\(lease\)/);
+});

@@ -175,7 +175,7 @@ test("Android private owner only redeems via the fixed HTTPS endpoint and reveal
  const wf=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
  assert.match(wf,/workflow_dispatch:/);assert.match(wf,/github.ref == 'refs\/heads\/main'/);
  assert.match(wf,/environment: android-school-pilot/);assert.match(wf,/apksigner/);
- assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/verify-android-publisher\.sh report/);
+ assert.match(wf,/EXPECTED_CERT_SHA256/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/VerifyAndroidApk\.java/);
  assert.doesNotMatch(wf,/pull_request:|gh release|firebase deploy/);
 });
 
@@ -311,10 +311,14 @@ test("signed Android initial installation does not require updater trust but pub
  assert.ok(wf.includes("inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || ''"));
  assert.match(wf,/Unexpected update trust in initial-install build/);
  assert.match(wf,/EXPECTED_CERT_SHA256: \$\{\{ secrets\.ANDROID_PILOT_CERT_SHA256 \}\}/);
- assert.match(wf,/apksigner/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/verify-android-publisher\.sh report/);
+ assert.match(wf,/apksigner/);assert.match(wf,/verify-android-publisher\.sh digest/);assert.match(wf,/VerifyAndroidApk\.java/);
  const verifier=readFileSync(new URL("../scripts/verify-android-publisher.sh",import.meta.url),"utf8");
  assert.match(verifier,/Android publisher fingerprint mismatch/);
- assert.match(verifier,/Expected exactly one APK signer/);
+ const apkVerifier=readFileSync(new URL("../scripts/VerifyAndroidApk.java",import.meta.url),"utf8");
+ assert.match(apkVerifier,/getSignerCertificates\(\)/);
+ assert.match(apkVerifier,/Expected exactly one APK signer/);
+ assert.match(apkVerifier,/MessageDigest\.isEqual/);
+ assert.match(wf,/verify-android-signature-fixture\.sh/);
  assert.match(wf,/tests\/native-android-publisher\.test\.mjs/);
 });
 

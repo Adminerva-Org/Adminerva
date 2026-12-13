@@ -10,6 +10,8 @@ on:
       - "scripts/generate-native-icons.py"
       - "scripts/verify-android-pilot-apk.sh"
       - "scripts/verify-android-publisher.sh"
+      - "scripts/VerifyAndroidApk.java"
+      - "tests/verify-android-signature-fixture.sh"
       - "tests/native-android-publisher.test.mjs"
       - "tests/native-android-apk-verifier.test.mjs"
       - "assets/adminerva-brand-badge-192.png"
@@ -91,6 +93,7 @@ jobs:
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
           version="$(node -p "require('../package.json').version")"
           bash "$GITHUB_WORKSPACE/scripts/verify-android-pilot-apk.sh" "$aapt" app/build/outputs/apk/release/app-release-unsigned.apk "$version" false
+          bash "$GITHUB_WORKSPACE/tests/verify-android-signature-fixture.sh" "$(dirname "$aapt")/apksigner" "$PWD/app/build/outputs/apk/release/app-release-unsigned.apk"
       - name: Check direct signing setup shell syntax and APK verifier fixtures
         run: |
           bash -n apps/mobile/pilot/setup-android-direct-signing.sh

@@ -1,9 +1,9 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs?v=4.0.0";
-import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=a56d7baa3fe2";
+import {authorizeGithubSession,firebaseGithubLinked,getGithubSession} from "./github-session.mjs?v=09e4d652bd7d";
 
-import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload,getIdToken} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {GoogleAuthProvider,GithubAuthProvider,EmailAuthProvider,reauthenticateWithPopup,linkWithCredential,reload,getIdToken,sendEmailVerification} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolStudentProfile");
 const el=id=>document.getElementById(id);
 let busy=false,epoch=0,profile=null,profileUid=null;
@@ -39,6 +39,9 @@ function renderPasswordAvailability(){
   const user=auth.currentUser,ids=(user?.providerData||[]).map(item=>item.providerId),verified=Boolean(profile?.personId&&profileUid===user?.uid&&profile.schoolId===picker?.scope.current?.schoolId&&user?.emailVerified&&user.email);
   const form=el("studentPasswordSetup");form.hidden=!(verified&&!ids.includes("password")&&ids.some(id=>id==="google.com"||id==="github.com"));
   for(const control of form.querySelectorAll("input,button"))control.disabled=busy||form.hidden;
+  const verification=el("studentEmailVerification");
+  verification.hidden=!(profile?.personId&&profileUid===user?.uid&&profile.schoolId===picker?.scope.current?.schoolId&&user?.email&&user.emailVerified===false);
+  for(const control of verification.querySelectorAll("button"))control.disabled=busy||verification.hidden;
 }
 function renderAccount(){
   const user=auth.currentUser,providers=[...new Set((user?.providerData||[]).map(item=>providerLabel(item.providerId)))];
@@ -163,6 +166,32 @@ async function clearRepository(item){
   }catch(error){say(error?.message||"Repository configuration was not cleared.",true);}
   finally{setBusy(false);}
 }
+// Verification is a Firebase account action, never a school-person rewrite.
+async function verifyAccountEmail(action){
+  if(busy||el("studentEmailVerification").hidden)return;
+  const user=auth.currentUser,uid=user?.uid,email=user?.email,status=el("studentPasswordStatus");
+  if(!uid||!email||profileUid!==uid||!profile?.personId)return;
+  const lease=picker.scope.lease();
+  const assertCurrent=()=>{
+    picker.scope.assertLease(lease);
+    if(auth.currentUser?.uid!==uid||auth.currentUser?.email!==email||profileUid!==uid)throw Error("Account changed");
+  };
+  setBusy(true);
+  try{
+    assertCurrent();await reload(user);assertCurrent();
+    if(action==="send"&&!user.emailVerified){
+      await sendEmailVerification(user);assertCurrent();
+      status.textContent="Verification email requested. Open the link in your inbox or spam folder, then select Check verification.";
+    }else{
+      await getIdToken(user,true);assertCurrent();
+      status.textContent=user.emailVerified?"Email verified. Your linked sign-in methods and school records are unchanged.":"Email is not verified yet. Open the verification link, then check again.";
+    }
+  }catch(error){
+    if(auth.currentUser?.uid===uid&&profileUid===uid)status.textContent=error.code==="auth/too-many-requests"?"Too many verification requests. Use the email already sent or try again later.":"Verification could not finish. Check your connection and try again.";
+  }finally{renderAccount();setBusy(false);}
+}
+el("studentSendVerification").addEventListener("click",()=>void verifyAccountEmail("send"));
+el("studentCheckVerification").addEventListener("click",()=>void verifyAccountEmail("check"));
 el("studentPasswordSetup").addEventListener("submit",async event=>{
   event.preventDefault();if(busy||el("studentPasswordSetup").hidden)return;
   const user=auth.currentUser,uid=user?.uid,email=user?.email,providers=(user?.providerData||[]).map(item=>item.providerId);
@@ -185,10 +214,16 @@ el("studentPasswordSetup").addEventListener("submit",async event=>{
     if(result.user.uid!==uid||auth.currentUser?.uid!==uid)throw Error("Account changed");
     await reload(user);await getIdToken(user,true);
     picker.scope.assertLease(lease);
-    if(auth.currentUser?.uid!==uid||!user.emailVerified||!user.providerData.some(row=>row.providerId==="password"))throw Error("Account setup not confirmed");
-    status.textContent="Password added to your existing account. Your Google/GitHub sign-in and school records are unchanged.";
+    if(auth.currentUser?.uid!==uid||user.email!==email||!user.providerData.some(row=>row.providerId==="password"))throw Error("Account setup not confirmed");
+    status.textContent=user.emailVerified
+      ?"Password added to your existing account. Your Google/GitHub sign-in and school records are unchanged."
+      :"Password linked to your existing account. Email verification is still required before password sign-in. Use Send verification email below; do not add another password.";
   }catch(error){
-    status.textContent=error.code==="auth/operation-not-allowed"?"Password sign-in is not enabled yet. Keep using your existing login."
+    // A link may have succeeded even when reload/token refresh failed.
+    // Never retry linking automatically or claim success from an exception.
+    if(auth.currentUser?.uid===uid&&auth.currentUser?.email===email&&profileUid===uid&&auth.currentUser.providerData.some(row=>row.providerId==="password")){
+      status.textContent="Email/password is listed on this account, but the final refresh could not be confirmed. Verify your email if needed; do not add another password.";
+    }else if(auth.currentUser?.uid===uid&&profileUid===uid)status.textContent=error.code==="auth/operation-not-allowed"?"Password sign-in is not enabled yet. Keep using your existing login."
       :["auth/credential-already-in-use","auth/email-already-in-use"].includes(error.code)?"This email needs account reconciliation. Contact your school; no accounts will be merged here."
       :"Password setup could not be confirmed. Check your sign-in methods before retrying.";
   }finally{renderAccount();setBusy(false);}
