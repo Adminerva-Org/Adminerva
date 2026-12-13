@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-identification-drafts/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-identification-ai/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -272,4 +272,28 @@ test("identification private drafts expose accepted answer controls and remain d
  assert.match(library,/identificationQuestions,identificationDraftVersion:1/);
  assert.match(library,/Private preparation · deployment pending/);
  assert.match(library,/row\.readIdentification/);
+});
+
+test("identification AI proposals are bounded, mode-specific and preserve matching semantics",async()=>{
+ const {identificationEnhancementPayload,validateIdentificationProposal,parseIdentificationProposal,validateIdentificationAcceptedAnswers}=await import("../js/assessment/question-ai-enhancement.mjs");
+ const draft={prompt:"Meaning of HTML?",acceptedAnswers:["HyperText Markup Language"],matching:{ignoreCase:true,normalizeWhitespace:true},studentUid:"NEVER_SEND"};
+ for(const [mode,fields] of [["wording",["prompt"]],["answers",["acceptedAnswers"]],["key",["acceptedAnswers","findings"]],["quality",["findings"]],["support",["hint","correctFeedback","incorrectFeedback"]]]){
+  const payload=identificationEnhancementPayload(draft,mode);
+  assert.deepEqual(payload.generationConfig.responseSchema.required,fields);
+  assert.equal(JSON.stringify(payload).includes("NEVER_SEND"),false);
+ }
+ assert.deepEqual(validateIdentificationProposal({prompt:"What does HTML stand for?",acceptedAnswers:["Wrong"]},"wording"),{prompt:"What does HTML stand for?"});
+ assert.deepEqual(validateIdentificationAcceptedAnswers([" Pa ","pa"],{ignoreCase:false,normalizeWhitespace:false}),[" Pa ","pa"]);
+ assert.throws(()=>validateIdentificationAcceptedAnswers(["HTML"," html "],{}));
+ assert.throws(()=>validateIdentificationProposal({acceptedAnswers:[""]},"answers"));
+ assert.throws(()=>validateIdentificationProposal({acceptedAnswers:Array(11).fill("a")},"answers"));
+ assert.throws(()=>validateIdentificationProposal({findings:["x".repeat(501)]},"quality"));
+ assert.throws(()=>identificationEnhancementPayload({...draft,acceptedAnswers:[]},"support"));
+ assert.deepEqual(validateIdentificationProposal({hint:"Think of structure",correctFeedback:"Correct",incorrectFeedback:"Review",hintEnabled:true},"support"),{hint:"Think of structure",correctFeedback:"Correct",incorrectFeedback:"Review"});
+ const response={candidates:[{content:{parts:[{text:JSON.stringify({acceptedAnswers:["Hypertext markup language"],findings:["Check wording"]})}]}}]};
+ assert.deepEqual(parseIdentificationProposal(response,"key",draft.matching),{acceptedAnswers:["Hypertext markup language"],findings:["Check wording"]});
+ const source=read("js/repo-review/teacher-assessment-library.mjs");
+ assert.match(source,/identificationEnhancementPayload\(original,mode\)/);
+ assert.match(source,/Existing answers are retained/);
+ assert.match(source,/JSON\.stringify\(snapshot\(\)\)===fingerprint/);
 });
