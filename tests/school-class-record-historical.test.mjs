@@ -894,3 +894,26 @@ test("subject grading policy pins exact scheme and requires valid weight totals;
  const assigned=await g.readSubjectPolicy({db,prefix:"schools/s/",schoolId:"s",offering:row,cleanSettings});
  assert.equal(assigned.settings.appliedSchemeRevision,2);assert.equal(assigned.policy.subjectAssignmentRevision,1);
 });
+
+test("all canonical evidence writers share a transactional submission freeze guard",async()=>{
+ const {assertOfferingGradeWritable}=require("../functions/school-grade-governance.js");
+ const schoolId="school-a",offeringId="offering-a",submissionId="a".repeat(64);
+ const lock={schoolId,offeringId,submissionId,finalizationRevision:1,sourceDigest:"digest",subjectAssignmentRevision:1,state:"locked"};
+ const head={schoolId,offeringId,revision:1,sourceDigest:"digest",submissionFreeze:lock};
+ const readPaths=[];
+ const check=async data=>assertOfferingGradeWritable({
+  db:{doc:path=>path},tx:{get:async path=>{readPaths.push(path);return {data:()=>data};}},
+  schoolId,offeringId
+ });
+ await check(undefined);
+ await check({schoolId,offeringId});
+ await assert.rejects(check(head),/locked/);
+ await assert.rejects(check({...head,schoolId:"foreign-school"}),/ownership/);
+ await assert.rejects(check({...head,offeringId:"foreign-offering"}),/ownership/);
+ await assert.rejects(check({...head,submissionFreeze:{...lock,state:"returned"}}),/reconciliation/);
+ const returned={...head,submissionFreeze:{...lock,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}};
+ await check(returned);
+ await assert.rejects(check({...returned,officialRecording:{revision:1}}),/Official grades are locked/);
+ assert.equal(readPaths.length,8);
+ assert.ok(readPaths.every(path=>path==="schools/school-a/class_record_finalizations/offering-a"));
+});
