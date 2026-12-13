@@ -225,6 +225,21 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   const ready=await grade(req(teacher,"identification_preview",{taskId:idTask,selections}));
   assert.equal(ready.approvalAllowed,true);assert.equal(ready.eligibleDrafts,1);assert.equal(ready.eligiblePointsAdded,2);
   await assert.rejects(grade(req(student,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken})),{code:"permission-denied"});
+  const freezeRef=db.doc(p+"class_record_finalizations/"+offeringId);
+  // Emulate the exact authoritative head created by the governance workflow.
+  const freezeId="a".repeat(64),freeze={schoolId,offeringId,revision:1,sourceDigest:"source-digest",
+    submissionFreeze:{schoolId,offeringId,submissionId:freezeId,finalizationRevision:1,sourceDigest:"source-digest",subjectAssignmentRevision:1,state:"locked"}};
+  await freezeRef.set(freeze);
+  const lockedPreview=await grade(req(teacher,"identification_preview",{taskId:idTask,selections}));
+  assert.equal(lockedPreview.approvalAllowed,false);assert.equal(lockedPreview.governanceBlocked,true);
+  await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken})),{code:"failed-precondition"});
+  assert.equal((await grade(req(teacher,"get_draft",{taskId:idTask,studentUid:student}))).grade.awarded,0);
+  assert.deepEqual((await db.doc(p+"assessment_private/"+idTask).get()).data().identificationKey[0].acceptedAnswers,["HyperText Markup Language"]);
+  const blockedPublish=await grade(req(teacher,"publish_task_drafts",{taskId:idTask}));
+  assert.equal(blockedPublish.published,0);assert.equal(blockedPublish.failed,1);
+  const lockedRetry=await respond(req(student,"submit",{taskId:idTask,answers:otherAnswer,expectedDraftRevision:idSaved.revision}));
+  assert.equal(lockedRetry.alreadyExisted,true);
+  await freezeRef.delete();
   const accepted=await grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken}));
   assert.equal(accepted.keyRevision,2);assert.equal(accepted.recalculatedDrafts,1);assert.equal(accepted.pointsAdded,2);
   const privateRef=db.doc(p+"assessment_private/"+idTask);
@@ -237,7 +252,9 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").doc("1").get()).data().awarded,0);
   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").doc("2").get()).data().action,"identification_grade_recalculated");
   assert.equal((await grade(req(teacher,"identification_review",{taskId:idTask}))).items[0].unmatched.length,0);
+  await freezeRef.set({...freeze,officialRecording:{}});
   const replay=await grade(req(teacher,"identification_accept",{taskId:idTask,selections,previewToken:ready.previewToken}));
+  await freezeRef.delete();
   assert.equal(replay.alreadyAccepted,true);assert.equal(replay.keyRevision,2);
   assert.equal((await privateRef.collection("identification_key_revisions").get()).size,2);
   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").get()).size,2);

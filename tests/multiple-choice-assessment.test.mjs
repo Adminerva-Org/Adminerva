@@ -281,3 +281,16 @@ test("Class Record projection preserves real zero and rejects missing, invalid a
  assert.deepEqual(projectPublishedSchoolGrades([row,{...row,revision:2}],scope),[]);
  assert.deepEqual(projectPublishedSchoolGrades([{...row,awarded:null}],scope),[]);
 });
+
+test("shared grade write fence preserves locked and officially recorded class grades",async()=>{
+ const {assertOfferingGradeWritable}=require("../functions/school-grade-write-fence.js");
+ const schoolId="school",offeringId="offering",submissionId="a".repeat(64),sourceDigest="digest";
+ const locked={schoolId,offeringId,revision:1,sourceDigest,submissionFreeze:{schoolId,offeringId,submissionId,sourceDigest,finalizationRevision:1,subjectAssignmentRevision:1,state:"locked"}};
+ const check=data=>assertOfferingGradeWritable({schoolId,offeringId,db:{doc:path=>{assert.equal(path,"schools/school/class_record_finalizations/offering");return path;}},tx:{get:async()=>({data:()=>data})}});
+ await check(undefined);await check({schoolId,offeringId});
+ await assert.rejects(check(locked),{code:"failed-precondition"});
+ await assert.rejects(check({...locked,submissionFreeze:null}),{code:"data-loss"});
+ await assert.rejects(check({...locked,schoolId:"other"}),{code:"data-loss"});
+ await assert.rejects(check({...locked,officialRecording:null}),{code:"failed-precondition"});
+ await check({...locked,submissionFreeze:{...locked.submissionFreeze,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}});
+});

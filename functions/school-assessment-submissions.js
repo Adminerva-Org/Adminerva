@@ -7,6 +7,7 @@
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentAccountUids,studentRecordUidAllowed}=require("./student-account-history.js");
@@ -371,6 +372,7 @@ function createSchoolAssessmentSubmissionService({db}){
           catch(error){if(!(error instanceof TenantAccessError))throw error;}
         }
       }
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       const when=FieldValue.serverTimestamp();
       const immutable={schoolId:ctx.schoolId,taskId,offeringId,studentUid:ctx.uid,personId,
         submissionSource:source,payload,submissionDigest:digest,version,submittedAt:when};
@@ -439,7 +441,7 @@ function createSchoolAssessmentSubmissionService({db}){
        grant.data().offeringId!==offeringId||grant.data().status!=="active"||
        !currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
        (currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
-       currentTask.data().submissionSource!==source)
+       currentTask.data().submissionSource!==source||currentTask.data().offeringId!==offeringId)
       deny("permission-denied","Teacher review scope changed.");
     return currentTask.data();
   }
@@ -489,6 +491,7 @@ function createSchoolAssessmentSubmissionService({db}){
     let revisionStudentUid=null,revisionNotificationUid=null;
     await db.runTransaction(async tx=>{
       const currentTask=await teacherWriteAuthority(tx);
+      await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
       if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
       const record=await tx.get(targetRef);
       if(!record.exists||record.data().schoolId!==ctx.schoolId||

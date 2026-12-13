@@ -7,6 +7,7 @@ const {singleSubmission}=require("./assessment-submission-policy.js");
 const {createHash}=require("node:crypto");
 const {FieldValue,Timestamp}=require("firebase-admin/firestore");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
+const {assertOfferingGradeWritable}=require("./school-grade-write-fence.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {digestProject,digestSource}=require("./school-studio-projects.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
@@ -380,6 +381,8 @@ function createSchoolStudioSubmissionService({db}){
         variantAlias={ref:nextRef,data:{...data,attempt:version,studentUid:ctx.uid}};
       }
     }
+    // Existing submission receipts return before the write fence.
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     const versionRef=submissionRef.collection("versions").doc(String(version));
     const artifacts=project.data().artifacts||{},frozenDigest=digestProject(files,artifacts),
       sourceDigest=digestSource(files,project.data().language),when=FieldValue.serverTimestamp();
@@ -426,6 +429,7 @@ function createSchoolStudioSubmissionService({db}){
    await verifySchool(tx,"teacher");
    const [currentTask,grant]=await Promise.all([tx.get(taskRef),tx.get(assignmentRef)]);
    if(!currentTask.exists||currentTask.data().schoolId!==ctx.schoolId||
+      currentTask.data().offeringId!==offeringId||currentTask.data().submissionSource!=="studio"||
       (!ctx.platformOverride&&((currentTask.data().reviewerUid||currentTask.data().ownerUid)!==ctx.uid||
        !grant.exists||grant.data().teacherUid!==ctx.uid||grant.data().offeringId!==offeringId||
        grant.data().schoolId!==ctx.schoolId||grant.data().status!=="active")))
@@ -512,6 +516,7 @@ function createSchoolStudioSubmissionService({db}){
    let revisionStudentUid=null,revisionNotificationUid=null;
    await db.runTransaction(async tx=>{
     const currentTask=await isAuthorized(tx),lifecycle=currentTask.lifecycle||"active";
+    await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId});
     if(singleSubmission(currentTask))deny("failed-precondition","Quizzes and exams do not allow ordinary submission reopening.");
     if(["archived","cancelled"].includes(lifecycle))
      deny("failed-precondition","Archived or cancelled assessments cannot request new student revisions.");
