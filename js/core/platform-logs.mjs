@@ -18,7 +18,9 @@ const initialUid=/^[A-Za-z0-9_-]{1,128}$/.test(deepLink)?deepLink:"";
 const requestedPattern=new URLSearchParams(location.search).get("fingerprint")||"";
 const initialPattern=!initialUid&&/^[a-f0-9]{20}$/.test(requestedPattern)?requestedPattern:"";
 const requestedWindow=new URLSearchParams(location.search).get("windowHours")||"";
-if(initialPattern&&["24","168","720","1440"].includes(requestedWindow))$("pl-window").value=requestedWindow;
+const initialAnalytics=!initialUid&&new URLSearchParams(location.search).get("view")==="analytics";
+if(!initialUid&&["24","168","720","1440"].includes(requestedWindow))$("pl-window").value=requestedWindow;
+if(initialAnalytics)$("pl-analysis-drawer").open=true;
 const state={
   inspected:null,inspectorTrigger:null,inspectorSignature:"",accounts:[],byUid:new Map(),directoryReady:false,eligible:false,selectedUid:initialUid,
   view:initialUid?"user":"global",readConfirmed:false,global:[],globalNext:null,fingerprint:initialPattern,
@@ -364,10 +366,11 @@ function renderFilterSummary(visibleCount,totalCount){
 function syncGlobalLocation(){
   if(state.view!=="global")return;
   const params=new URLSearchParams();
+  if(initialAnalytics)params.set("view","analytics");
   if(state.fingerprint){
     params.set("fingerprint",state.fingerprint);
-    params.set("windowHours",$("pl-window").value);
   }
+  if(state.fingerprint||initialAnalytics)params.set("windowHours",$("pl-window").value);
   try{history.replaceState(null,"","platform-logs.html"+(params.size?"?"+params.toString():""));}catch{}
 }
 function clearInvestigationFilters(){
