@@ -132,3 +132,39 @@ test("independent conduct approval, follow-up verification and closed Registrar 
  const outcomes=require("../functions/school-deliberation-outcomes.js"),context=require("../functions/school-deliberation-record-context.js");
  assert.equal(outcomeChecks({...outcomes,...context}),34);
 });
+
+function awardPolicyChecks({normalizeAwards,normalizePolicy,validPolicy,compatibleConduct,evaluateAward}){
+ let n=0;const ck=v=>{assert.ok(v);n++;},reject=fn=>{assert.throws(fn);n++;};
+ const raw={name:"Merit",minimumAverage:90.25,minimumSubjectGrade:85,acceptableConductRatings:["Consistent"],maximumAbsences:2,maximumLateDays:1};
+ const award=normalizeAwards([raw])[0];ck(award.minimumAverage===90.25);
+ reject(()=>normalizeAwards([{...raw,minimumAverage:90.251}]));
+ reject(()=>normalizeAwards([raw,{...raw,name:"merit"}]));reject(()=>normalizeAwards([{...raw,maximumAbsences:-1}]));reject(()=>normalizeAwards([{...raw,maximumLateDays:1.5}]));reject(()=>normalizeAwards([{...raw,acceptableConductRatings:["Good"," good "]}]));
+ const scope={schoolId:"school",yearId:"year",programId:"program",termId:"term"};
+ const policy=normalizePolicy({awards:[award],averageMethod:"equal_subject_unrounded_v1",selectionMode:"one_per_period",approverPersonId:"approver"});
+ ck(validPolicy({...scope,...policy,revision:1},scope));ck(!validPolicy({...scope,...policy,revision:1,schoolId:"foreign"},scope));reject(()=>normalizePolicy({...policy,averageMethod:"unspecified"}));reject(()=>normalizePolicy({...policy,awards:[]}));
+ ck(compatibleConduct(policy.awards,["Respect"],["Consistent","Developing"]));ck(!compatibleConduct(policy.awards,["Respect"],["Developing"]));
+ const grades=[{subjectId:"s1",finalGrade:90},{subjectId:"s2",finalGrade:91},{subjectId:"s3",finalGrade:90},{subjectId:"s4",finalGrade:90}];
+ const conduct={current:true,state:"approved",ratings:[{value:"Respect",rating:"Consistent"}]};
+ const attendance={present:17,late:1,absent:2,excused:0,unmarked:0,notOnSavedRoster:0};
+ const attendanceContext={state:"available",through:"2026-12-10",coverage:{expected:20,recorded:20,missing:0,incomplete:0,unknown:0,recordedOutsideSchedule:0,conflicts:0}};
+ const args={award,grades,conduct,attendance,attendanceContext,periodEndDate:"2026-12-10"};
+ ck(evaluateAward(args).eligible);ck(evaluateAward({...args,grades:[{subjectId:"s",finalGrade:90}]}).reasons.includes("average_below_minimum"));
+ ck(evaluateAward({...args,grades:[{subjectId:"s",finalGrade:84},{subjectId:"t",finalGrade:100}]}).reasons.includes("subject_below_minimum"));
+ ck(!evaluateAward({...args,grades:[]}).eligible);ck(!evaluateAward({...args,grades:[grades[0],grades[0]]}).eligible);
+ ck(evaluateAward({...args,conduct:{...conduct,current:false}}).reasons.includes("approved_conduct_required"));
+ ck(evaluateAward({...args,conduct:{...conduct,ratings:[{rating:"Developing"}]}}).reasons.includes("conduct_requirement_not_met"));
+ ck(evaluateAward({...args,attendance:{...attendance,absent:3}}).reasons.includes("absence_limit_exceeded"));
+ ck(evaluateAward({...args,attendance:{...attendance,late:2}}).reasons.includes("late_limit_exceeded"));
+ ck(evaluateAward({...args,attendance:{...attendance,unmarked:1}}).reasons.includes("complete_period_attendance_required"));
+ ck(!evaluateAward({...args,attendanceContext:{...attendanceContext,through:"2026-12-09"}}).eligible);
+ ck(!evaluateAward({...args,attendanceContext:{...attendanceContext,coverage:{...attendanceContext.coverage,unknown:1}}}).eligible);
+ ck(!evaluateAward({...args,attendance:{...attendance,notOnSavedRoster:1}}).eligible);
+ ck(evaluateAward({...args,award:{...award,maximumAbsences:null,maximumLateDays:null,acceptableConductRatings:[]},conduct:null,attendance:null,attendanceContext:null}).eligible);
+ const rounded=[{subjectId:"s1",finalGrade:90},{subjectId:"s2",finalGrade:91},{subjectId:"s3",finalGrade:90}];
+ ck(!evaluateAward({...args,award:{...award,minimumAverage:90.34},grades:rounded}).eligible);
+ return n;
+}
+test("school-configured award rules, exact decimal average and fail-closed eligibility",()=>{
+ const policy=require("../functions/school-academic-award-policy.js");
+ assert.equal(awardPolicyChecks(policy),27);
+});
