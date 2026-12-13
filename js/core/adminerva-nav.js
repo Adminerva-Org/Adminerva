@@ -481,7 +481,7 @@ const initializeNavigation = () => {
       root.scrollIntoView({block:"start",behavior:"instant"});
       trigger.click();trigger.focus({preventScroll:true});
     };
-    const home=item("Home",'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',()=>{location.href=homeRoute;});
+    const home=item("Home",'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',()=>{root.scrollIntoView({block:"start",behavior:"instant"});});
     if(activeWorkspaceId==="home")home.setAttribute("aria-current","page");
     item("Tools",'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',()=>{
       const target=phoneHome.querySelector("#areasHeading,#teacherWorkflowHeading");

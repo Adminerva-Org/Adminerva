@@ -411,6 +411,36 @@ try{
       const headerBox=await header.boundingBox();
       assert.ok(headerBox.height<(viewport.width<=560?360:240),'Compact role header: '+role+' '+viewport.name+' '+JSON.stringify(headerBox));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),'No horizontal overflow: '+role);
+      if(role==='student'||role==='teacher'){
+        // Execute the real dock construction with synthetic verified presentation
+        // flags only. No authentication, school records or backend calls.
+        const source=await readFile(resolve(root,"js/core/adminerva-nav.js"),"utf8");
+        const start=source.indexOf("// Shared phone Home dock"),end=source.indexOf("const workspaceFilter=root.querySelector",start);
+        await page.evaluate(code=>{
+          const nav=document.createElement("div");nav.id="adminerva-nav";
+          nav.dataset.verifiedRole="student";nav.dataset.verifiedAccountUid="fixture";
+          nav.innerHTML='<details class="av-module-switcher"><summary>Workspaces</summary><p>Existing menu</p></details><button id="av-alert-toggle">Alerts</button><details class="av-account-menu"><summary>Account</summary><p>Existing account</p></details>';
+          document.body.prepend(nav);
+          new Function("root","homeRoute","activeWorkspaceId",code)(nav,"student-home.html","home");
+        },source.slice(start,end));
+        const dock=page.locator(".av-phone-dock");
+        const visible=viewport.width<=767&&viewport.height>440;
+        assert.equal(await dock.isVisible(),visible);
+        if(visible){
+          const box=await dock.boundingBox();
+          assert.ok(box.x>=0&&box.x+box.width<=viewport.width+1);
+          for(const btn of await dock.locator("button").all()){
+            const b=await btn.boundingBox();assert.ok(b.width>=44&&b.height>=44,"Touch-sized dock control");
+          }
+          await dock.getByRole("button",{name:"Workspaces"}).click();
+          assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),"");
+          await page.evaluate(()=>{const dialog=document.createElement("dialog");dialog.id="dock-test-modal";document.body.append(dialog);dialog.showModal();});
+          assert.equal(await dock.isVisible(),false);
+          await page.evaluate(()=>document.getElementById("dock-test-modal").remove());
+          assert.equal(await dock.isVisible(),true);
+        }
+        await page.locator("#adminerva-nav").evaluate(n=>n.remove());
+      }
       if(role==='student'){
         const destinations=main.locator('[data-world-destination]');
         assert.equal(await destinations.count(),6);
