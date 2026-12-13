@@ -441,3 +441,11 @@ test("school-wide Android password rollout admits only canonical authorized memb
  assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED:"false"},{db}).passwordEnabled(),false);
  assert.equal(nativePilotConfiguration({...env,ADMINERVA_NATIVE_HANDOFF_RATE_SECRET:"short"},{db}).passwordEnabled(),false);
 });
+
+
+test("Android password grant signing failure returns unavailable without a workspace token",async()=>{
+ const db=fakeDb(),uid="student-uid",time=1700000000000;
+ const req={data:{action:"password_sign_in",clientKind:"android",expectedUid:uid},auth:{uid,token:{email_verified:true,email:"student@example.edu",auth_time:time/1000,firebase:{sign_in_provider:"password"}}}};
+ const h=createNativeClientHandoffService({db,auth:{getUser:async()=>({uid,email:"student@example.edu",emailVerified:true,disabled:false,providerData:[{providerId:"password"}]}),createCustomToken:async()=>{throw Object.assign(Error("synthetic signer failure"),{code:"auth/insufficient-permission"});}},Timestamp,now:()=>time,passwordEnabled:()=>true,passwordAccountAllowed:()=>true,limiter:async()=>true});
+ await assert.rejects(h(req),{code:"unavailable",message:"Native workspace grant could not be issued."});
+});

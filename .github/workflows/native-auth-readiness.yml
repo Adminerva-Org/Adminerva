@@ -36,9 +36,9 @@ jobs:
           set -euo pipefail
           dir="$(mktemp -d)"
           trap 'rm -rf "$dir"' EXIT
-          gh release download android-install-v0.2.1 --repo "$GITHUB_REPOSITORY" --pattern 'Adminerva-0.2.1-android-universal.apk' --dir "$dir"
+          gh release download android-pilot-v0.2.2 --repo "$GITHUB_REPOSITORY" --pattern 'Adminerva-Pilot-0.2.2-android-universal.apk' --dir "$dir"
           aapt="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
-          "$aapt" dump permissions "$dir/Adminerva-0.2.1-android-universal.apk" | grep -F 'android.permission.INTERNET'
+          "$aapt" dump permissions "$dir/Adminerva-Pilot-0.2.2-android-universal.apk" | grep -F 'android.permission.INTERNET'
           echo "Published APK declares INTERNET."
           node --input-type=module <<'NODE'
           import {firebaseConfig} from './js/core/firebase-config.mjs';
@@ -93,6 +93,51 @@ jobs:
               console.log(JSON.stringify({nativeHttpStatusCounts:counts,more:Boolean(data.nextPageToken),windowHours:24}));
             }catch(e){console.log("Native HTTP aggregate unavailable (HTTP "+(e.response?.status||"unknown")+").");}
           })().catch(()=>{console.log("Native HTTP aggregate unavailable.");});
+          NODE
+      - name: Diagnose workspace grant issuance (aggregate and IAM read only)
+        working-directory: functions
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_REPOREVIEW_E7CA4 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const {GoogleAuth}=require("google-auth-library");
+          (async()=>{
+            const client=await new GoogleAuth({credentials:JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),scopes:["https://www.googleapis.com/auth/cloud-platform"]}).getClient();
+            const project="reporeview-e7ca4";
+            const {data:fn}=await client.request({url:"https://cloudfunctions.googleapis.com/v2/projects/"+project+"/locations/asia-southeast1/functions/nativeClientHandoff"});
+            const runtime=fn.serviceConfig?.serviceAccountEmail;
+            const since=new Date(Date.now()-30*60*1000).toISOString();
+            const counts={http:{},errors:{},signBlobPermission:0,signingApiDisabled:0,deadline:0};
+            try{
+              const {data}=await client.request({url:"https://logging.googleapis.com/v2/entries:list",method:"POST",data:{resourceNames:["projects/"+project],filter:'resource.type="cloud_run_revision" AND resource.labels.service_name="nativeclienthandoff" AND timestamp>="'+since+'"',pageSize:500,orderBy:"timestamp desc"}});
+              for(const entry of data.entries||[]){
+                const status=entry.httpRequest?.status;
+                if(Number.isInteger(status))counts.http[status]=(counts.http[status]||0)+1;
+                const raw=JSON.stringify([entry.textPayload,entry.jsonPayload]);
+                for(const category of ["auth/insufficient-permission","auth/internal-error","auth/invalid-credential","auth/user-not-found","auth/invalid-argument","PERMISSION_DENIED","DEADLINE_EXCEEDED","RESOURCE_EXHAUSTED"]){
+                  if(raw.includes(category))counts.errors[category]=(counts.errors[category]||0)+1;
+                }
+                if(/iam\.serviceAccounts\.signBlob|Permission.*signBlob/i.test(raw))counts.signBlobPermission++;
+                if(/iamcredentials.*(?:disabled|not been used)|SERVICE_DISABLED/i.test(raw))counts.signingApiDisabled++;
+                if(/deadline exceeded|DEADLINE_EXCEEDED/i.test(raw))counts.deadline++;
+              }
+              console.log(JSON.stringify({workspaceGrantDiagnostics:counts,more:Boolean(data.nextPageToken),windowMinutes:30}));
+            }catch(e){console.log("Workspace error aggregate unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            if(!runtime||!runtime.endsWith(".gserviceaccount.com"))throw Error("Runtime identity missing");
+            const roles=["roles/iam.serviceAccountTokenCreator","roles/iam.serviceAccountKeyAdmin"];
+            for(const [label,url,body] of [
+              ["runtimeAccount","https://iam.googleapis.com/v1/projects/-/serviceAccounts/"+encodeURIComponent(runtime)+":getIamPolicy",{}],
+              ["project","https://cloudresourcemanager.googleapis.com/v1/projects/"+project+":getIamPolicy",{}]
+            ]){
+              try{
+                const {data}=await client.request({url,method:"POST",data:body});
+                const matches=(data.bindings||[]).filter(b=>roles.includes(b.role)&&(b.members||[]).includes("serviceAccount:"+runtime));
+                console.log(JSON.stringify({scope:label,runtimeSelfTokenCreator:matches.some(b=>b.role===roles[0]&&!b.condition),conditionalTokenCreator:matches.some(b=>b.role===roles[0]&&b.condition)}));
+              }catch(e){console.log(label+" IAM policy inspection unavailable (HTTP "+(e.response?.status||"unknown")+").");}
+            }
+          })().catch(e=>{console.log("Workspace grant diagnostics unavailable (HTTP "+(e.response?.status||"unknown")+").");process.exitCode=1;});
           NODE
       - name: Read deployed flags without exposing values or credentials
         working-directory: functions
