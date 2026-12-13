@@ -134,7 +134,7 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js","functions/school-enrollment.js"]}).output,broad);
     const envPath = "functions/.env.reporeview-e7ca4";
     const enabled = "ADMINERVA_CLASS_TV_ENABLED=true\nADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://tv.example.invalid";
-    const ownerPassword="ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED=true\nADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED=true";
+    const ownerPassword="ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED=true\nADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED=true\nADMINERVA_NATIVE_ANDROID_SCHOOL_PASSWORD_ENABLED=true";
     assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
     assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
     assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword+"\nOTHER_SETTING=yes"}).output,broad);

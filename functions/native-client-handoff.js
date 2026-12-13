@@ -53,12 +53,17 @@ function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),
     refuse("unauthenticated","Recent password sign-in required.");
   }else if(token.adminerva_native_handoff!==1||token.adminerva_native_kind!=="android"||token.adminerva_native_password!==1||token.firebase?.sign_in_provider!=="custom")
    refuse("unauthenticated","Verified native password session required.");
-  if(!passwordEnabled()||await passwordAccountAllowed(uid,request)!==true){
+  if(!passwordEnabled()){
    if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
    return {state:"revoked"};
   }
+  // Bound authenticated attempts before the membership reads, including denied accounts.
   if(typeof limiter!=="function")refuse("unavailable","Native session controls unavailable.");
   await limiter(request,issue?"password_issue":"password_validate",clock);
+  if(await passwordAccountAllowed(uid,request)!==true){
+   if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
+   return {state:"revoked"};
+  }
   let person;
   try{person=await auth.getUser(uid);}catch(error){
    if(error?.code==="auth/user-not-found"){if(issue)refuse("unauthenticated","Account unavailable.");return {state:"revoked"};}
