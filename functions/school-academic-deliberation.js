@@ -6,23 +6,20 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {activeAssignment}=require("./school-academic-authority.js");
 const {readDeliberationAttendance}=require("./school-deliberation-attendance.js");
+const {actions:awardPolicyActions,awardPolicyRef,normalizeAwards,normalizePolicy,validPolicy,compatibleConduct,evaluateAward,approverAuthority,awardPolicyOperation}=require("./school-academic-award-policy.js");
+const {closedBinding,releaseMatches}=require("./school-deliberation-record-context.js");
 const {conductScale,normalizeConsolidation,conductCurrent,conductDecision,correctionOutcome,nextFollowUp}=require("./school-deliberation-outcomes.js");
 const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
-const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","save_deliberation_observation","reconcile_deliberation","close_deliberation","reopen_deliberation","submit_conduct_consolidation","decide_conduct_consolidation","list_deliberation_follow_ups","report_follow_up","verify_follow_up","return_follow_up"]);
+const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","save_deliberation_observation","reconcile_deliberation","close_deliberation","reopen_deliberation","submit_conduct_consolidation","decide_conduct_consolidation","list_deliberation_follow_ups","report_follow_up","verify_follow_up","return_follow_up","decide_academic_award",...awardPolicyActions]);
 const decisions=new Set(["retain","review_evidence","remediation_review","correction_referral","conference_preparation","defer"]);
 const grade=v=>Number.isInteger(v)&&v>=0&&v<=100;
 function normalizeCriteria(raw){
   if(!raw||!grade(raw.passingGrade)||!grade(raw.borderlineGrade)||raw.borderlineGrade<raw.passingGrade||
     !Array.isArray(raw.awards)||raw.awards.length>10)deny("invalid-argument","Specify school-approved passing, borderline and award criteria.");
-  const seen=new Set();
-  const awards=raw.awards.map(a=>{
-    const name=typeof a?.name==="string"?a.name.trim():"";
-    if(!name||name.length>80||seen.has(name.toLowerCase())||!grade(a.minimumAverage)||!grade(a.minimumSubjectGrade))deny("invalid-argument","Each award needs a unique name and explicit average and minimum subject grade.");
-    seen.add(name.toLowerCase());return {name,minimumAverage:a.minimumAverage,minimumSubjectGrade:a.minimumSubjectGrade};
-  });
+  const awards=normalizeAwards(raw.awards);
   const conductValues=raw.conductValues??[];
   if(!Array.isArray(conductValues)||conductValues.length>12||conductValues.some(v=>typeof v!=="string"||!v.trim()||v.trim().length>80)||new Set(conductValues.map(v=>v.trim().toLowerCase())).size!==conductValues.length)deny("invalid-argument","Choose distinct school-approved conduct values.");
   return {passingGrade:raw.passingGrade,borderlineGrade:raw.borderlineGrade,awards,conductValues:conductValues.map(v=>v.trim()),conductScale:conductScale(raw.conductScale,conductValues),averageMethod:"equal_subject_preview_v1"};
@@ -32,7 +29,7 @@ function standing(grades,criteria){
     return {complete:false,average:null,flags:["incomplete_or_ambiguous_grade_evidence"],awardCandidates:[],awardReview:[]};
   const total=grades.reduce((sum,g)=>sum+g.finalGrade,0),count=grades.length,lowest=Math.min(...grades.map(g=>g.finalGrade));
   const flags=[];if(lowest<criteria.passingGrade)flags.push("below_passing_grade");if(grades.some(g=>g.finalGrade>=criteria.passingGrade&&g.finalGrade<=criteria.borderlineGrade))flags.push("borderline_grade");
-  const awardReview=criteria.awards.map(a=>({name:a.name,averageMet:total>=a.minimumAverage*count,subjectMinimumMet:lowest>=a.minimumSubjectGrade}));
+  const awardReview=criteria.awards.map(a=>({name:a.name,averageMet:total*100>=Math.round(a.minimumAverage*100)*count,subjectMinimumMet:lowest>=a.minimumSubjectGrade}));
   if(awardReview.some(a=>a.averageMet&&!a.subjectMinimumMet))flags.push("award_subject_minimum_review");
   return {complete:true,average:Math.round(total*100/count)/100,flags,awardCandidates:awardReview.filter(a=>a.averageMet&&a.subjectMinimumMet).map(a=>a.name),awardReview};
 }
@@ -69,6 +66,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
   if(ctx.platformOverride)deny("permission-denied","Actual school authority required.");
   if(!actions.has(input.action))deny("invalid-argument","Unknown deliberation operation.");
   if(environment.ADMINERVA_ENABLE_DELIBERATION!=="true")deny("failed-precondition","Deliberation rollout is not enabled.");
+  if(awardPolicyActions.has(input.action))return awardPolicyOperation({db,ctx,prefix,input,environment});
   if(input.action==="list_deliberations")return db.runTransaction(async tx=>{
     const read=async p=>(await tx.get(db.doc(p))).data();
     const school=await read("platform_schools/"+ctx.schoolId),member=await read(prefix+"memberships/"+ctx.uid);
@@ -128,7 +126,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     const leader=Boolean(participant&&row.leaderPersonId===member.personId);
     if(!admin&&!participant)deny("permission-denied","Only the designated session participants may access deliberation.");
     if(participant&&!await authority(member.personId,leader))deny("permission-denied","Current section deliberation authority is unavailable.");
-    const metadata=row?{sessionId,revision:row.revision,state:row.state,opensAt:row.opensAt,closesAt:row.closesAt,leaderPersonId:row.leaderPersonId,participantPersonIds:row.participantPersonIds,criteria:row.criteria,evidenceDigest:row.evidenceDigest||null,bindings:row.bindings||[]}:null;
+    const metadata=row?{sessionId,awardPolicy:row.awardPolicy||null,revision:row.revision,state:row.state,opensAt:row.opensAt,closesAt:row.closesAt,leaderPersonId:row.leaderPersonId,participantPersonIds:row.participantPersonIds,criteria:row.criteria,evidenceDigest:row.evidenceDigest||null,bindings:row.bindings||[]}:null;
     if(input.action==="list_deliberation_participants"){
       if(!admin||row)deny("permission-denied","Only an actual School Administrator may configure a new session.");
       const staff=await tx.get(db.collection(prefix+"people").where("kind","==","staff").limit(101));
@@ -148,13 +146,28 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const participantPersonIds=[...new Set([input.leaderPersonId,...input.participantPersonIds])].sort();
       if(participantPersonIds.includes(member.personId))deny("permission-denied","An administrator cannot grant themselves session access.");
       for(const p of participantPersonIds)if(!await authority(p,p===input.leaderPersonId))deny("failed-precondition","A designated participant lacks current section authority or appointment.");
-      const criteria=normalizeCriteria(input.criteria),next={...scope,sessionId,revision:1,state:"scheduled",opensAt:input.opensAt,closesAt:input.closesAt,leaderPersonId:input.leaderPersonId,participantPersonIds,criteria,configuredByPersonId:member.personId,createdAt:FieldValue.serverTimestamp()};
+      const criteria=normalizeCriteria(input.criteria);
+      if(criteria.awards.length)deny("invalid-argument","Configure awards in the school program/period award policy, not individual sessions.");
+      let awardPolicy=null;
+      if(input.awardPolicyRevision!==null&&input.awardPolicyRevision!==undefined){
+        const policyScope={schoolId:ctx.schoolId,yearId,programId,termId},policyRef=awardPolicyRef(db,prefix,programId,termId),current=(await tx.get(policyRef)).data();
+        if(!positive(input.awardPolicyRevision)||!validPolicy(current,policyScope)||current.revision!==input.awardPolicyRevision)deny("failed-precondition","The school award policy changed. Review the current revision.");
+        const immutable=(await tx.get(policyRef.collection("revisions").doc(String(current.revision)))).data();
+        if(!validPolicy(immutable,policyScope)||immutable.revision!==current.revision||JSON.stringify(normalizePolicy(immutable))!==JSON.stringify(normalizePolicy(current)))deny("data-loss","Award policy revision requires reconciliation.");
+        if(current.approverPersonId===input.leaderPersonId||!participantPersonIds.includes(current.approverPersonId)||!await approverAuthority({db,tx,prefix,schoolId:ctx.schoolId,programId,personId:current.approverPersonId}))deny("failed-precondition","Include the policy-designated independent award approver among session participants, distinct from the leader.");
+        if(!compatibleConduct(current.awards,criteria.conductValues,criteria.conductScale))deny("failed-precondition","The conduct scale must cover all award policy ratings.");
+        awardPolicy={revision:current.revision,...normalizePolicy(current)};criteria.awards=awardPolicy.awards;
+      }else{const current=(await tx.get(awardPolicyRef(db,prefix,programId,termId))).data();if(current)deny("failed-precondition","This program and period has a school award policy. Pin the current revision.");}
+      const next={...scope,sessionId,awardPolicy,revision:1,state:"scheduled",opensAt:input.opensAt,closesAt:input.closesAt,leaderPersonId:input.leaderPersonId,participantPersonIds,criteria,configuredByPersonId:member.personId,createdAt:FieldValue.serverTimestamp()};
       tx.create(ref,next);const event={...scope,sessionId,revision:1,action:"academic_deliberation_scheduled",actorPersonId:member.personId,actorUid:ctx.uid,reason,participantCount:participantPersonIds.length,createdAt:FieldValue.serverTimestamp()};
       tx.create(ref.collection("events").doc("1"),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);
       return {...scope,sessionId,revision:1,state:"scheduled"};
     }
     if(!participant||!row)deny("permission-denied","Only appointed participants may inspect student deliberation evidence.");
     const criteria=normalizeCriteria(row.criteria);
+    const awardPolicy=row.awardPolicy||null;
+    if(awardPolicy){const policyScope={schoolId:ctx.schoolId,yearId,programId,termId},immutable=(await tx.get(awardPolicyRef(db,prefix,programId,termId).collection("revisions").doc(String(awardPolicy.revision)))).data();if(!positive(awardPolicy.revision)||!validPolicy(immutable,policyScope)||immutable.revision!==awardPolicy.revision||JSON.stringify(normalizePolicy(immutable))!==JSON.stringify(normalizePolicy(awardPolicy))||JSON.stringify(criteria.awards)!==JSON.stringify(immutable.awards)||!compatibleConduct(criteria.awards,criteria.conductValues,criteria.conductScale)||awardPolicy.approverPersonId===row.leaderPersonId||!row.participantPersonIds.includes(awardPolicy.approverPersonId))deny("data-loss","Pinned award policy requires reconciliation.");}
+    const awardApprover=Boolean(awardPolicy&&awardPolicy.approverPersonId===member.personId&&!leader&&await approverAuthority({db,tx,prefix,schoolId:ctx.schoolId,programId,personId:member.personId}));
     const adviserGrants=await tx.get(db.collection(prefix+"section_advisers").where("sectionId","==",sectionId).limit(101));
     if(adviserGrants.size>100)deny("resource-exhausted","Section adviser history requires reconciliation.");
     const activeAdvisers=adviserGrants.docs.filter(d=>{const a=d.data();return active(a)&&a.sectionId===sectionId&&a.yearId===yearId;});
@@ -231,10 +244,11 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const consolidation=conductByPerson.get(p.personId);if(consolidation&&(!same(consolidation)||consolidation.sessionId!==sessionId||consolidation.personId!==p.personId))deny("data-loss","Conduct consolidation ownership requires reconciliation.");
       const conduct=consolidation?{revision:consolidation.revision,state:consolidation.state,ratings:consolidation.ratings,current:conductCurrent(consolidation,observationDigest,criteria),adviserPersonId:consolidation.adviserPersonId,reason:consolidation.reason,decisionReason:consolidation.decisionReason||null}:null;
       const contextDigest=hash(attendanceContext,attendance.bindings,attendanceSummary,observationDigest,consolidation?.revision||null,consolidation?.state||null);
-      return {...p,attendance:attendanceSummary,contextDigest,observationDigest,conduct:leader||adviser?conduct:conduct?{state:conduct.state,current:conduct.current}:null,observations:observed.filter(o=>leader||adviser||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
+      const awardEligibility=criteria.awards.map(award=>evaluateAward({award,grades:p.missing.length?[]:p.grades,conduct,attendance:attendanceSummary,attendanceContext,periodEndDate:term.endDate}));
+      return {...p,attendance:attendanceSummary,awardEligibility,contextDigest,observationDigest,conduct:leader||adviser?conduct:conduct?{state:conduct.state,current:conduct.current}:null,observations:observed.filter(o=>leader||adviser||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
     });
     bindings.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
-    const evidenceDigest=hash(scope,criteria,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
+    const evidenceDigest=hash(scope,criteria,awardPolicy,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
     const complete=students.length>0&&students.every(p=>p.standing.complete)&&offerings.length>0;
     const stale=Boolean(row.evidenceDigest&&row.evidenceDigest!==evidenceDigest);
     if(input.action==="preview_deliberation"){
@@ -242,7 +256,23 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const followUpOwners=leader?row.participantPersonIds.flatMap((p,i)=>{if(p===row.leaderPersonId)return [];const person=participantPeople[i];return active(person)&&person.kind==="staff"?[{personId:p,name:String(person.displayName||"Staff").slice(0,160)}]:[];}):[];
       const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
       for(let i=0;i<students.length;i++){const r=reviews[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId))deny("data-loss","Deliberation review ownership requires reconciliation.");students[i].review=r?{decision:r.decision,conductReview:r.conductReview,awardReview:r.awardReview,awardName:r.awardName||null,followUp:r.followUp||null,reason:r.reason,current:r.evidenceDigest===evidenceDigest&&r.contextDigest===students[i].contextDigest}:null;}
-      return {...scope,session:metadata,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canLead:leader,canConsolidate:adviser&&!leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canApproveConduct:leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
+      if(row.state==="closed"&&positive(row.closedRevision)&&awardPolicy){const recognitions=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/award_decisions/"+hash(p.personId,row.closedRevision))));students.forEach((p,i)=>{const r=recognitions[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==p.personId||r.closedRevision!==row.closedRevision||r.policyRevision!==awardPolicy.revision))deny("data-loss","Award decision requires reconciliation.");p.awardDecision=r?{state:r.state,awardName:r.awardName,revision:r.revision,reason:r.reason,current:!stale&&p.review?.current===true}:null;});}
+      return {...scope,session:metadata,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canDecideAward:awardApprover&&row.state==="closed"&&!stale&&complete&&positive(row.closedRevision),canLead:leader,canConsolidate:adviser&&!leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canApproveConduct:leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
+    }
+    if(input.action==="decide_academic_award"){
+      if(!awardApprover||row.state!=="closed"||stale||!complete||!positive(row.closedRevision)||input.expectedRevision!==row.revision||input.expectedEvidenceDigest!==evidenceDigest||input.confirmReviewed!==true||!people.has(input.personId)||!["approve","reject"].includes(input.decision)||reason.length<8||reason.length>500)deny("failed-precondition","Review the closed session as its independent policy-designated award approver.");
+      const p=students.find(x=>x.personId===input.personId),closure=(await tx.get(ref.collection("closures").doc(String(row.closedRevision)))).data(),binding=closedBinding(closure,scope,p.personId,p.registrationId,sessionId,row.closedRevision);
+      if(!binding||closure.evidenceDigest!==evidenceDigest||binding.contextDigest!==p.contextDigest||input.expectedContextDigest!==p.contextDigest)deny("failed-precondition","Closed award evidence changed. Reconcile the session.");
+      const review=(await tx.get(ref.collection("student_reviews").doc(p.personId).collection("revisions").doc(String(binding.reviewRevision)))).data();
+      if(!review||!same(review)||review.personId!==p.personId||review.sessionId!==sessionId||review.revision!==binding.reviewRevision||review.contextDigest!==binding.contextDigest||review.evidenceDigest!==closure.evidenceDigest||review.reviewedByPersonId===member.personId||review.awardReview!=="academic_eligibility_confirmed"||review.awardName!==input.awardName)deny("failed-precondition","Select the independently nominated award from the closed review.");
+      if(input.decision==="approve"&&!p.awardEligibility.some(a=>a.name===review.awardName&&a.eligible))deny("failed-precondition","The complete school award requirements are not satisfied.");
+      if(review.followUp){const resolved=(await tx.get(ref.collection("student_reviews").doc(p.personId).collection("follow_up_resolutions").doc(String(review.revision)))).data();if(input.decision==="approve"&&(!resolved||!same(resolved)||resolved.sessionId!==sessionId||resolved.personId!==p.personId||resolved.reviewRevision!==review.revision||resolved.state!=="resolved"))deny("failed-precondition","Resolve outstanding deliberation follow-up before award approval.");}
+      const released=await Promise.all(binding.gradeBindings.map(async g=>{const [head,gradeRow]=await Promise.all([get("class_record_finalizations/"+g.offeringId),get("class_record_period_grades/"+hash(g.offeringId,p.personId)+"/revisions/"+g.revision)]);return releaseMatches(head,gradeRow,g,scope,p.personId);}));
+      if(input.decision==="approve"&&released.some(x=>!x))deny("failed-precondition","The exact official grades must be released and free of reconciliation holds.");
+      const decisionRef=ref.collection("award_decisions").doc(hash(p.personId,row.closedRevision)),prior=(await tx.get(decisionRef)).data();
+      if(prior||input.expectedAwardRevision!==0)deny("failed-precondition","An award decision already exists for this closed revision.");
+      const revision=row.revision+1,stamp=FieldValue.serverTimestamp(),record={...scope,sessionId,personId:p.personId,registrationId:p.registrationId,closedRevision:row.closedRevision,reviewRevision:review.revision,policyRevision:awardPolicy.revision,evidenceDigest,contextDigest:p.contextDigest,awardName:review.awardName,state:input.decision==="approve"?"approved_for_recognition":"rejected",revision,decidedByPersonId:member.personId,reason,createdAt:stamp};
+      tx.create(decisionRef,record);tx.update(ref,{revision,updatedAt:stamp});const event={...scope,sessionId,personId:p.personId,closedRevision:row.closedRevision,policyRevision:awardPolicy.revision,revision,action:"academic_award_"+record.state,workflow:"academic_awards",auditSchemaVersion:1,actorPersonId:member.personId,actorUid:ctx.uid,createdAt:stamp};tx.create(ref.collection("events").doc(String(revision)),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);return {...scope,sessionId,revision,state:record.state};
     }
     if(["submit_conduct_consolidation","decide_conduct_consolidation"].includes(input.action)){
       if(!writable(row,now)||stale||input.expectedRevision!==row.revision||input.expectedEvidenceDigest!==evidenceDigest||input.confirmReviewed!==true||!people.has(input.personId))deny("failed-precondition","Review the current open session and student evidence.");
@@ -282,6 +312,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(input.expectedContextDigest!==p.contextDigest)deny("failed-precondition","Student attendance or observation context changed. Review again.");
       if(criteria.conductScale.length&&input.conductReview==="reviewed"&&(!p.conduct?.current||p.conduct.state!=="approved"))deny("failed-precondition","A current independent conduct approval is required before marking conduct reviewed.");
       const {awardReview,awardName}=normalizeAwardDecision(input,p);
+      if(awardPolicy&&awardReview==="academic_eligibility_confirmed"&&!p.awardEligibility.some(a=>a.name===awardName&&a.eligible))deny("failed-precondition","Resolve the complete school award eligibility requirements before nominating this student.");
       const reviewRef=ref.collection("student_reviews").doc(p.personId),previous=(await tx.get(reviewRef)).data();
       if(previous&&(!same(previous)||previous.sessionId!==sessionId||previous.personId!==p.personId||!positive(previous.revision)))deny("data-loss","Previous review ownership requires reconciliation.");
       if(previous?.followUp){const resolution=(await tx.get(reviewRef.collection("follow_up_resolutions").doc(String(previous.revision)))).data();if(!resolution||!same(resolution)||resolution.sessionId!==sessionId||resolution.personId!==p.personId||resolution.reviewRevision!==previous.revision||resolution.ownerPersonId!==previous.followUp.ownerPersonId||resolution.state!=="resolved")deny("failed-precondition","Resolve the previous assigned follow-up before replacing this review.");}
@@ -299,7 +330,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(stale)deny("failed-precondition","Evidence changed; a reviewed reconciliation is required.");
       const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
       if(reviews.some((r,i)=>!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId||!positive(r.revision)||r.evidenceDigest!==evidenceDigest||r.contextDigest!==students[i].contextDigest||!decisions.has(r.decision)))deny("failed-precondition","Every student needs a current reviewed outcome before closing.");
-      closure={...scope,sessionId,revision,evidenceDigest,closedByPersonId:member.personId,closedAt:stamp,attendanceContext,attendanceBindings:attendance.bindings,studentBindings:students.map((p,i)=>({personId:p.personId,registrationId:p.registrationId,reviewRevision:reviews[i].revision,contextDigest:p.contextDigest,conductRevision:reviews[i].conductRevision||null,gradeBindings:p.grades.map(g=>({offeringId:g.offeringId,revision:g.revision,subjectId:g.subjectId,sourceDigest:bindings.find(b=>b.offeringId===g.offeringId&&b.revision===g.revision)?.sourceDigest||null}))}))};
+      closure={...scope,sessionId,revision,evidenceDigest,awardPolicyRevision:awardPolicy?.revision||null,closedByPersonId:member.personId,closedAt:stamp,attendanceContext,attendanceBindings:attendance.bindings,studentBindings:students.map((p,i)=>({personId:p.personId,registrationId:p.registrationId,reviewRevision:reviews[i].revision,contextDigest:p.contextDigest,conductRevision:reviews[i].conductRevision||null,gradeBindings:p.grades.map(g=>({offeringId:g.offeringId,revision:g.revision,subjectId:g.subjectId,sourceDigest:bindings.find(b=>b.offeringId===g.offeringId&&b.revision===g.revision)?.sourceDigest||null}))}))};
     }
     if(input.action==="reopen_deliberation"&&(!Number.isSafeInteger(input.closesAt)||input.closesAt<=now||input.closesAt>now+31*86400000))deny("invalid-argument","Choose a new review deadline.");
     if(closure)tx.create(ref.collection("closures").doc(String(revision)),closure);
