@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {execFileSync} from "node:child_process";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 test("phone Home dock reuses admitted navigation and has no parallel data routes",()=>{
  const nav=read("js/core/adminerva-nav.js"),css=read("css/home-layout.css");
@@ -11,4 +15,29 @@ test("phone Home dock reuses admitted navigation and has no parallel data routes
  assert.match(css,/\.av-phone-dock\{display:none\}/);assert.match(css,/max-width:767px/);
  assert.match(css,/safe-area-inset-bottom/);assert.match(css,/body:has\(dialog\[open\]\)/);
  for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home1/);
+});
+
+test("school-only native sign-in shell stages local accessible visual assets on both platforms",()=>{
+ const css=read("apps/mobile/pilot/school-shell.css"),view=read("apps/mobile/mobile-signin-view.mjs");
+ assert.match(css,/safe-area-inset-bottom/);
+ assert.match(css,/prefers-color-scheme: dark/);
+ assert.match(css,/\[hidden\]\s*\{\s*display: none !important/);
+ assert.match(css,/--mobile-target: 48px/);
+ assert.match(css,/:focus-visible/);
+ assert.doesNotMatch(css,/@import|https?:\/\//);
+ for(const selector of ["data-status","data-start","data-open","data-check","data-cancel","data-code-region"])assert.ok(view.includes(selector));
+ const temp=mkdtempSync(join(tmpdir(),"mobile-visual-"));
+ try{
+  const script=fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url));
+  for(const channel of ["engineering","school-android","school-ios","production-android"]){
+   const output=join(temp,channel);
+   execFileSync(process.execPath,[script,output,channel]);
+   const shell=readFileSync(join(output,"www/index.html"),"utf8");
+   const staged=join(output,"www/school-shell.css");
+   if(channel==="engineering"){assert.equal(existsSync(staged),false);continue;}
+   assert.equal(readFileSync(staged,"utf8"),css);
+   assert.match(shell,/href="school-shell.css"/);
+   for(const id of ["notice","school-signin","pilot-update","pilot-update-cancel","pilot-update-status","pilot-badge","pilot-badge-status"])assert.ok(shell.includes('id="'+id+'"'));
+  }
+ }finally{rmSync(temp,{recursive:true,force:true});}
 });

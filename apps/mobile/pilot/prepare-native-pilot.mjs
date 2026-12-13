@@ -23,6 +23,7 @@ if(school){
  const shell=readFileSync(path.join(here,"school-index.html"),"utf8");
  writeFileSync(path.join(root,"www/index.html"),production||channel==="school-android"?shell.replace("<title>Adminerva School Pilot</title>","<title>Adminerva</title>"):shell);
  copyFileSync(path.join(here,"school-entry.mjs"),path.join(root,"www/school-entry.mjs"));
+ copyFileSync(path.join(here,"school-shell.css"),path.join(root,"www/school-shell.css"));
  for(const file of ["mobile-pairing.mjs","mobile-signin-controller.mjs","mobile-signin-view.mjs"])copyFileSync(path.join(here,"..",file),path.join(root,"www",file));
 }else for(const file of ["index.html","pilot-entry.mjs","mobile-host.mjs"])copyFileSync(path.join(here,file),path.join(root,"www",file));
 copyFileSync(path.join(repo,"assets/adminerva-brand-badge-192.png"),path.join(root,"www/adminerva-emblem.png"));
