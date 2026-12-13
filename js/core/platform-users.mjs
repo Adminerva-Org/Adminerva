@@ -62,7 +62,7 @@ function render(){
   el("pu-count").textContent=directoryLoaded?rows.length+" matching · "+items.length+" total":"Unavailable";
   el("pu-page-label").textContent=directoryLoaded&&rows.length?(start+1)+"–"+end+" of "+rows.length:"—";
   el("pu-page-back").disabled=!directoryLoaded||displayPage===0;el("pu-page-forward").disabled=!directoryLoaded||displayPage>=pages-1;
-  if(!rows.length){
+  if(!directoryLoaded||!rows.length){
     list.append(node("p","text-sm text-slate-600 py-8 text-center",!directoryLoaded?(directoryError?"Account directory unavailable. Refresh to retry.":"Waiting for verified account directory."):items.length?
       "No accounts match the current search and filters.":"No Firebase Auth accounts were returned."));
     return;
@@ -488,7 +488,7 @@ el("pu-create-form").addEventListener("submit",async event=>{
     }else{
       el("pu-create-status").textContent="Account created. A setup link could not be generated; use the account detail reset action.";
     }
-    status.textContent=items.length+" platform accounts loaded, including the newly created account.";
+    status.textContent=directoryLoaded?items.length+" platform accounts loaded, including the newly created account.":"Account created. Refresh to load the complete directory.";
   }catch(error){el("pu-create-status").textContent=error?.message||"The login account could not be created.";}
   finally{setBusy(false);}
 });
