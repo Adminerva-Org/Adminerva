@@ -445,3 +445,22 @@ test("school assist and role preview cannot open global administration routes di
  assert.match(guard,/if\(platformSchoolView&&\/.*owner-schools\|system-users\|platform-logs\|platform-operations/);
  assert.match(guard,/replacePage\(roleHome\(activeRole\)\+"\?schoolId="\+encodeURIComponent\(platformViewSchool\)\);return;/);
 });
+
+test("platform catalog retains five workspaces, planned tools and admitted governance routes",()=>{
+ const ctx={isPlatformOwner:true,verifiedRole:"platformowner"};
+ const ia=nav("platform-governance.html","?view=audit","",ctx);
+ assert.equal(ia.activeWorkspaceId,"platform-governance");
+ assert.equal(ia.currentPage,"Platform Audit Log");
+ assert.equal(nav("platform-governance.html","?view=access","",ctx).currentPage,"Privileged Access Review");
+ const system=ia.workspaces.filter(w=>w.id.startsWith("platform-"));
+ assert.equal(system.length,5);
+ const items=system.flatMap(w=>w.groups.flatMap(g=>g.items));
+ assert.equal(new Set(items.map(i=>i[0])).size,items.length);
+ assert.equal(items.filter(i=>i[3].future).length,109);
+ for(const id of ["feature-flags","integrity-scanner","security-events","sessions","online-presence","deployment-history","backup-management","support-queue","consent-management","institution-plans","agency-security"]){
+  const w=system.find(w=>w.groups.some(g=>g.items.some(i=>i[0]===id)));
+  const query="?workspace="+w.id+"&feature="+id;
+  assert.equal(nav("future-workspace.html",query,"",ctx).plannedFeature[0],id);
+  assert.equal(nav("future-workspace.html",query,"",{isStudent:true,verifiedRole:"student"}).plannedFeature,null);
+ }
+});
