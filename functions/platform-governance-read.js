@@ -126,4 +126,74 @@ async function readDirectoryFindings(db,request,schoolId,mode){
  const report=await createPeopleDirectoryService({db})({auth:request.auth,data:{schoolId,action:"reconcile_directory"}});
  return projectDirectoryReview(report,schoolId,mode);
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings};
+// Metadata-only recovery readiness. Do not download an export, read grade cells,
+// inspect file contents, or use a policy receipt as evidence of a restorable backup.
+const recoveryRow=(id,label,state,detail)=>({id,label,state,detail});
+function storagePolicyRows(schoolId,school,data){
+ const {POLICY_SCHEMA,RETENTION_DAYS,MAX_BYTES}=require("./school-file-policy.js");
+ const valid=Boolean(data&&data.schema===POLICY_SCHEMA&&data.schoolId===schoolId&&
+   typeof data.enabled==="boolean"&&typeof data.supportAttachmentsEnabled==="boolean"&&
+   (!data.supportAttachmentsEnabled||data.enabled)&&RETENTION_DAYS.has(data.retentionDays)&&MAX_BYTES.has(data.maxBytes)&&Number.isSafeInteger(data.revision)&&data.revision>0);
+ const configured=valid&&data.enabled&&data.supportAttachmentsEnabled;
+ return [
+  recoveryRow("file_policy_schema","School file policy",!data?"not_recorded":valid?"reviewed":"attention",!data?"No file-policy record is present.":valid?"Recognized school-bound policy schema and supported retention and size parameters.":"Policy schema, school binding or supported fields require review."),
+  recoveryRow("storage_registry","Registry and attachment policy",typeof school.storageEnabled!=="boolean"?"not_recorded":data&&!valid?"attention":school.storageEnabled===Boolean(configured)?"reviewed":"attention",school.storageEnabled===true?"Registry storage flag is enabled; attachment policy must agree.":"Registry storage flag is disabled or not recorded; no runtime access inferred."),
+  recoveryRow("retention","Configured support attachment retention",valid?"reviewed":"not_verified",valid?(data.retentionDays===0?"Retain until policy changes.":data.retentionDays+" days for the configured support attachment policy."):"No verified retention setting."),
+  recoveryRow("objects","Storage object inventory","not_measured","Object ownership, missing blobs, file sizes and actual deletion/retention outcomes are not inspected.")
+ ];
+}
+function continuityReceiptRows(schoolId,data,now){
+ const {EXPORT_SCHEMA,CATEGORY_NAMES}=require("./school-data-export.js");
+ const hash=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+ const integrity=data?.categoryIntegrity;
+ const valid=Boolean(data&&data.schoolId===schoolId&&data.schema===EXPORT_SCHEMA&&hash(data.bundleSha256)&&
+   Number.isSafeInteger(data.revision)&&data.revision>0&&integrity&&CATEGORY_NAMES.every(key=>Number.isSafeInteger(integrity[key]?.count)&&integrity[key].count>=0&&hash(integrity[key]?.sha256)));
+ const at=time(data?.preparedAt),fresh=valid&&at!==null&&at<=now&&now-at<=86400000;
+ return [
+  recoveryRow("receipt_schema","Continuity export receipt",!data?"not_recorded":valid?"reviewed":"attention",!data?"No continuity export receipt is recorded.":valid?"Recognized school-bound receipt and category integrity metadata.":"Receipt schema, scope or category integrity metadata requires review."),
+  recoveryRow("receipt_freshness","24-hour cutover receipt window",!valid?"not_verified":fresh?"reviewed":"attention",fresh?"A receipt is recorded within the existing cutover freshness window.":valid?"Receipt is stale, future-dated or has no usable timestamp.":"Receipt freshness cannot be verified."),
+  recoveryRow("backup_availability","Protected backup and restore verification","not_measured","A receipt does not verify that the exported artifact is still available, complete, or restorable. No backup files or cloud recovery configuration were queried.")
+ ];
+}
+async function readRecoveryReview(db,request,schoolId,mode,now=Date.now()){
+ checkedSchoolId(schoolId);
+ if(!["academic","schema","storage","backup"].includes(mode))throw new TenantAccessError("invalid-argument","Choose a supported recovery review.");
+ const snap=await db.doc("platform_schools/"+schoolId).get();
+ if(!snap.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const school=snap.data()||{},prefix="schools/"+schoolId+"/private_config/";
+ let rows=[];
+ if(mode==="academic"){
+  const {createSchoolClassRecordAdminService}=require("./school-class-record-admin.js");
+  const report=await createSchoolClassRecordAdminService({db})({auth:request.auth,data:{schoolId,action:"overview"}});
+  if(!Array.isArray(report?.records))throw new TenantAccessError("unavailable","Class Record oversight unavailable.");
+  const records=report.records;
+  const count=(id,label,predicate,detail)=>recoveryRow(id,label,records.some(predicate)?"attention":"reviewed",records.filter(predicate).length+" of "+records.length+" returned class records. "+detail);
+  rows=[
+   recoveryRow("record_coverage","Class Records returned",records.length?"reviewed":"not_recorded",records.length+" Class Record layouts in the existing bounded oversight view."),
+   count("missing_policy","Missing grading policy",r=>r.gradingPolicy?.state==="missing","Review subject and period applicability."),
+   count("ambiguous_policy","Ambiguous grading policy",r=>r.gradingPolicy?.state==="ambiguous","Review equally applicable policies."),
+   count("layout_revision","Layout changed since finalization",r=>r.finalization?.layoutChangedSinceFinalization===true,"Review the finalized revision; this is not evidence of an incorrect grade."),
+   recoveryRow("grade_evidence","Individual grades and evidence","not_measured","Registration history, score calculations, released revision contents and student evidence are not reconciled here.")
+  ];
+ }else{
+  if(mode==="storage"||mode==="schema"){
+   const policy=await db.doc(prefix+"file_policy").get();
+   const storage=storagePolicyRows(schoolId,school,policy.exists?policy.data():null);
+   rows.push(...(mode==="schema"?storage.filter(r=>r.id==="file_policy_schema"):storage));
+  }
+  if(mode==="backup"||mode==="schema"){
+   const receipt=await db.doc(prefix+"continuity_export").get();
+   const continuity=continuityReceiptRows(schoolId,receipt.exists?receipt.data():null,now);
+   rows.push(...(mode==="schema"?continuity.filter(r=>r.id==="receipt_schema"):continuity));
+  }
+  if(mode==="schema"){
+   const {evaluateCutoverDecisionRecord}=require("./school-cutover-policy.js");
+   const decision=await db.doc("platform_schools/"+schoolId+"/private_config/cutover_decisions").get();
+   const check=evaluateCutoverDecisionRecord(decision.exists?decision.data():null,{schoolId,firstAdminUid:school.firstAdminUid||null});
+   rows.push(recoveryRow("cutover_decisions","Cutover decision record",!decision.exists?"not_recorded":check.ok?"reviewed":"attention",!decision.exists?"No decision record is present.":check.ok?"Recognized schema and required institutional decision fields.":"Required fields or institutional bindings require review."));
+   rows.push(recoveryRow("schema_scope","General record schemas","not_measured","Only three known configuration and receipt contracts are reviewed; academic, financial, health and other record schemas are outside this view."));
+  }
+ }
+ return {schoolId,mode,coverage:"bounded_recovery_metadata_review",rows,repairExecutable:false};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity,projectDirectoryReview,readDirectoryFindings,readRecoveryReview,storagePolicyRows,continuityReceiptRows};
