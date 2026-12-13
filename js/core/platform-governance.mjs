@@ -1,0 +1,45 @@
+import {app,auth} from "./firebase-core.js?v=1.3.0";
+import {onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-auth.js";
+import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
+const $=id=>document.getElementById(id),api=httpsCallable(getFunctions(app,"asia-southeast1"),"platformOperations");
+const audit=new URLSearchParams(location.search).get("view")!=="access",pageSize=25;
+let epoch=0,owner="",busy=false,loaded=false,rows=[],page=0;
+const el=(tag,value="",cls="")=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
+const status=message=>$("pg-status").textContent=message;
+const format=value=>Number.isFinite(value)&&value>0?new Date(value).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not recorded";
+const human=value=>String(value||"unknown").replaceAll("_"," ");
+$("pg-title").textContent=audit?"Platform Audit Log":"Privileged Access Review";
+$("pg-description").textContent=audit?"Review recorded administrative actions, not ordinary browser activity. Sensitive payloads and free-text reasons are excluded.":"Review explicit administrator grants alongside identity availability. No access is changed from this page.";
+$("pg-"+(audit?"audit":"access")+"-tab").setAttribute("aria-current","page");$("pg-reason-wrap").hidden=!audit;
+function buttons(){for(const id of ["pg-load","pg-reason"])$(id).disabled=busy||!owner;for(const id of ["pg-search","pg-filter"])$(id).disabled=busy||!loaded;}
+function clear(){rows=[];page=0;loaded=false;$("pg-summary").replaceChildren();$("pg-coverage").textContent="";$("pg-rows").replaceChildren();$("pg-page").textContent="—";$("pg-prev").disabled=$("pg-next").disabled=true;$("pg-search").value="";$("pg-filter").replaceChildren();}
+function summary(items){const host=$("pg-summary");host.replaceChildren();for(const [label,value] of items){const tile=el("div","","opc-stat");tile.append(el("span",label),el("strong",String(value)));host.append(tile);}}
+function render(){
+ const q=$("pg-search").value.trim().toLowerCase(),filter=$("pg-filter").value;
+ const filtered=rows.filter(row=>(!filter||(audit?row.source:row.status)===filter)&&(!q||Object.values(row).some(v=>String(v??"").toLowerCase().includes(q))));
+ page=Math.max(0,Math.min(page,Math.ceil(filtered.length/pageSize)-1));const host=$("pg-rows");host.replaceChildren();
+ for(const row of filtered.slice(page*pageSize,(page+1)*pageSize)){
+  const card=el("article","","pg-row");
+  if(audit){card.append(el("strong",human(row.action)),el("small",format(row.at)+" · "+row.source));const d=el("details");d.append(el("summary","View recorded identifiers"));for(const [label,value] of [["Audit ID",row.id],["Actor",row.actorUid],["Target account",row.targetUid],["School",row.schoolId],["Resource",row.resourceId],["Revision",row.revision]])if(value!=null)d.append(el("p",label+": "+value));card.append(d);}
+  else{card.append(el("strong",row.uid||"Unrecognized grant identifier"),el("small",human(row.status)+" · "+human(row.identity)+" · "+human(row.role)));if(row.revision!=null)card.append(el("small","Revision "+row.revision));}
+  host.append(card);
+ }
+ if(!filtered.length)host.append(el("p","No matching records in the loaded sample.","opc-muted"));
+ $("pg-page").textContent=filtered.length?(page*pageSize+1)+"–"+Math.min((page+1)*pageSize,filtered.length)+" of "+filtered.length+" loaded matches":"0 loaded matches";
+ $("pg-prev").disabled=page===0;$("pg-next").disabled=(page+1)*pageSize>=filtered.length;
+}
+function options(values){$("pg-filter").replaceChildren();for(const v of ["",...values]){const option=el("option",v?human(v):"All");option.value=v;$("pg-filter").append(option);}}
+async function load(){
+ if(!owner||busy)return;const reason=$("pg-reason").value.trim();if(audit&&(reason.length<12||reason.length>300)){status("Enter an investigation reason of 12–300 characters; avoid personal data.");return;}
+ const turn=epoch,uid=owner;busy=true;clear();buttons();status("Loading authorized records…");
+ try{const data=(await api({action:audit?"governance_audit":"governance_access",...(audit?{reason}:{})})).data;
+  if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid)return;
+  if(audit){rows=Array.isArray(data.rows)?data.rows:[];const sources=Array.isArray(data.sources)?data.sources:[];summary([["Loaded records",rows.length],["Available sources",sources.filter(s=>s.state==="available").length+" / 2"],["Capped sources",sources.filter(s=>s.capped).length]]);
+   $("pg-coverage").textContent=sources.map(s=>s.source+": "+(s.state!=="available"?"unavailable":s.capped?"newest 100 only":"loaded")).join(" · ")+". Records without indexed creation timestamps may be absent. This is not a complete historical audit.";options(sources.map(s=>s.source));}
+  else{rows=Array.isArray(data.grants)?data.grants:[];summary([["Explicit grants loaded",rows.length],["Active grants",rows.filter(r=>r.status==="active"&&r.role==="platform_admin").length],["Active grants needing identity review",data.identityState==="available"?rows.filter(r=>r.status==="active"&&r.identity!=="enabled_verified").length:"Unavailable"]]);$("pg-coverage").textContent=(data.capped?"First 100 grants only. ":"Loaded explicit grants. ")+"Identity lookup: "+human(data.identityState)+". Legacy owner authority is not enumerated here. Use Platform Users for individual authorized changes.";options([...new Set(rows.map(r=>r.status))]);}
+  loaded=true;render();status("Authorized review loaded.");
+ }catch(e){if(turn===epoch){clear();status(e?.code==="functions/permission-denied"?"Verified Platform Administrator access required.":"Review unavailable. Retry after checking backend deployment.");}}
+ finally{if(turn===epoch){busy=false;buttons();}}
+}
+$("pg-form").onsubmit=e=>{e.preventDefault();void load();};for(const id of ["pg-search","pg-filter"])$(id).addEventListener(id==="pg-search"?"input":"change",()=>{page=0;render();});$("pg-prev").onclick=()=>{page--;render();};$("pg-next").onclick=()=>{page++;render();};
+onAuthStateChanged(auth,user=>{epoch++;owner=user?.emailVerified?user.uid:"";busy=false;clear();$("pg-reason").value="";$("pg-tools").hidden=!owner;buttons();status(owner?"Select Load records to request an audited platform review.":"Sign in with a verified Platform Administrator account.");});
