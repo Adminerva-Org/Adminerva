@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const deps=require("../functions/school-academic-deliberation.js");
+function checks({normalizeCriteria,standing,sessionTransition,writable}){
+ const criteria=normalizeCriteria({passingGrade:76,borderlineGrade:79,awards:[{name:"Merit",minimumAverage:90,minimumSubjectGrade:85}]});
+ let n=0;const ck=x=>{assert.ok(x);n++;},reject=fn=>{assert.throws(fn);n++;};
+ const g=(a,b)=>[{subjectId:"s1",finalGrade:a},{subjectId:"s2",finalGrade:b}];
+ ck(standing(g(90,91),criteria).average===90.5);
+ ck(standing(g(90,90),criteria).awardCandidates[0]==="Merit");
+ ck(standing(g(100,84),criteria).flags.includes("award_subject_minimum_review"));
+ ck(standing(g(100,84),criteria).awardCandidates.length===0);
+ ck(standing(g(75,100),criteria).flags.includes("below_passing_grade"));
+ ck(standing(g(79,100),criteria).flags.includes("borderline_grade"));
+ ck(!standing(g(null,90),criteria).complete);
+ ck(!standing([{subjectId:"s",finalGrade:90},{subjectId:"s",finalGrade:95}],criteria).complete);
+ ck(!standing([],criteria).complete);
+ reject(()=>normalizeCriteria({passingGrade:80,borderlineGrade:79,awards:[]}));
+ reject(()=>normalizeCriteria({passingGrade:"76",borderlineGrade:79,awards:[]}));
+ reject(()=>normalizeCriteria({passingGrade:76,borderlineGrade:79,awards:[{name:"A",minimumAverage:101,minimumSubjectGrade:85}]}));
+ reject(()=>normalizeCriteria({passingGrade:76,borderlineGrade:79,awards:[{name:"A",minimumAverage:90,minimumSubjectGrade:85},{name:"a",minimumAverage:90,minimumSubjectGrade:85}]}));
+ const row={state:"scheduled",revision:1,opensAt:100,closesAt:200};
+ ck(sessionTransition(row,"open_deliberation",100,"Reviewed") === "open");
+ reject(()=>sessionTransition(row,"open_deliberation",99,"Reviewed"));
+ reject(()=>sessionTransition(row,"open_deliberation",200,"Reviewed"));
+ const open={...row,state:"open"};
+ ck(writable(open,199));ck(!writable(open,200));ck(!writable(row,150));
+ ck(sessionTransition(open,"close_deliberation",210,"Reviewed") === "closed");
+ reject(()=>sessionTransition(open,"reopen_deliberation",150,"Reopen reason"));
+ ck(sessionTransition({...open,state:"closed"},"reopen_deliberation",300,"Reopen reason") === "open");
+ reject(()=>sessionTransition({...open,state:"closed"},"reopen_deliberation",300,"short"));
+ return n;
+}
+test("deliberation criteria, incomplete evidence, flags and time-bounded transitions",()=>assert.equal(checks(deps),23));
+async function accessChecks({deliberationOperation}){
+ const schoolId="school",prefix="schools/school/",scope={schoolId,yearId:"year",programId:"program",termId:"term",sectionId:"section"};
+ const active={schoolId,status:"active"},ctx={schoolId,uid:"admin",platformOverride:false};
+ const records=new Map([["platform_schools/school",{state:"active"}],[prefix+"memberships/admin",{...active,personId:"admin-p",roles:["school_admin"]}],[prefix+"people/admin-p",{...active,kind:"staff",authUid:"admin"}],[prefix+"academic_years/year",active],[prefix+"academic_programs/program",active],[prefix+"terms/term",{...active,yearId:"year",programId:"program"}],[prefix+"sections/section",{...active,programId:"program"}]]);
+ let reads=0,writes=0;
+ const db={doc:path=>({path}),collection:path=>{const q={query:true,path,where:()=>q,limit:()=>q};return q;},runTransaction:async fn=>fn({get:async ref=>{reads++;return ref.query?{size:0,docs:[]}:{data:()=>records.get(ref.path)};},create:()=>{writes++},update:()=>{writes++}})};
+ const opts={db,ctx,prefix,input:{...scope,action:"get_deliberation"},environment:{ADMINERVA_ENABLE_DELIBERATION:"true"}};
+ let n=0;const ck=v=>{assert.ok(v);n++;};const reject=async(fn,code)=>{await assert.rejects(fn,e=>e.code===code);n++;};
+ await reject(()=>deliberationOperation({...opts,environment:{}}),"failed-precondition");ck(reads===0);
+ await reject(()=>deliberationOperation({...opts,ctx:{...ctx,platformOverride:true}}),"permission-denied");ck(reads===0);
+ const metadata=await deliberationOperation(opts);ck(metadata.canSchedule&&!metadata.canReview&&metadata.session===null);
+ await reject(()=>deliberationOperation({...opts,input:{...scope,action:"preview_deliberation"}}),"permission-denied");
+ records.set(prefix+"memberships/admin",{...active,personId:"admin-p",roles:["teacher"]});
+ await reject(()=>deliberationOperation(opts),"permission-denied");
+ records.set(prefix+"memberships/admin",{...active,personId:"admin-p",roles:["school_admin"]});
+ records.set(prefix+"sections/section",{...active,schoolId:"foreign",programId:"program"});
+ await reject(()=>deliberationOperation(opts),"failed-precondition");
+ ck(writes===0);return n;
+}
+test("deliberation activation and school scope fail closed without writes",async()=>assert.equal(await accessChecks(deps),9));
