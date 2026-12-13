@@ -35,7 +35,7 @@ export function mountRosterReview({anchor,getScope,getUid,canOpen,read,onOpenStu
   if(!permitted())return;clear();lease=getScope().lease();school.textContent="School: "+getScope().current.name;dialog.showModal();input.focus();
  });
  close.addEventListener("click",clear);dialog.addEventListener("cancel",event=>{event.preventDefault();clear();});
- dialog.addEventListener("close",()=>{if(lease)clear();});
+ dialog.addEventListener("close",()=>{if(!dialog.open&&lease)clear();});
  window.addEventListener("pagehide",clear);
  run.addEventListener("click",async()=>{
   if(!lease||run.disabled||!permitted())return;
