@@ -253,6 +253,18 @@ try{
     await page.evaluate(()=>{window.finishEarly();window.endA=window.beginLoading('Checking access',document.getElementById('region'));window.endB=window.beginLoading('Reading assignments',document.getElementById('region'));});
     assert.match(await status.textContent(),/Checking access.*Reading assignments/);
     assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"onLine",{configurable:true,value:false});
+      window.dispatchEvent(new Event("offline"));
+    });
+    assert.match(await status.textContent(),/Device reports offline; confirmation may be delayed/);
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"onLine",{configurable:true,value:true});
+      window.dispatchEvent(new Event("adminerva-native-workspace-foreground"));
+    });
+    assert.doesNotMatch(await status.textContent(),/Device reports offline/);
+    assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');
     await page.evaluate(()=>window.endA());
     assert.match(await status.textContent(),/Reading assignments/);
     assert.equal(await page.locator('#region').getAttribute('aria-busy'),'true');

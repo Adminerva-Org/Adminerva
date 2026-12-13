@@ -184,3 +184,17 @@
  .av-teacher-refresh #gbV4ReviewDialog footer{padding-bottom:max(.65rem,env(safe-area-inset-bottom,0px))}
  .av-teacher-refresh #gbV4ReviewDialog footer>div{flex-wrap:wrap}
 }
+
+/* Official timetable and private personal overlay remain distinct.
+   Do not infer calendar closures, attendance expectations or change data. */
+@media screen and (max-width:1023px){
+ .av-teacher-refresh #schoolTimetable{min-width:0;padding:clamp(.75rem,2vw,1.25rem)}
+ .av-teacher-refresh #schoolTimetable :is(#schoolTimetableStatus,#schoolTimetableSummary,#schoolOfficialTimetableSummary){overflow-wrap:anywhere;line-height:1.5}
+ .av-teacher-refresh #schoolTimetable :is(#schoolOfficialTimetableRows,#schoolTimetableRows)>*{min-width:0;overflow-wrap:anywhere}
+ .av-teacher-refresh #schoolTimetable :is(#schoolTimetablePeriod,input:not([type="checkbox"]):not([type="radio"]),select,textarea){font-size:16px;min-width:0;max-width:100%}
+ .av-teacher-refresh #schoolTimetable :is(button,select){min-height:44px;white-space:normal}
+ .av-teacher-refresh #schoolTimetable :is(button,select,input,textarea):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+}
+@media screen and (min-width:768px) and (max-width:1023px){
+ .av-teacher-refresh #schoolOfficialTimetableRows{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

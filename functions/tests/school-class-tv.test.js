@@ -1410,22 +1410,41 @@ test("configuring adviser can change classroom appearance without rotating devic
   const current=setup({overrides:canonicalFeedRows()});
   const {pin}=await rotate(current);
   const device=await current.pair(pin);
-  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true};
+  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large"};
   for(const uid of ["admin","officer","teacher-other"])await assert.rejects(current.access(uid,action),denied);
   await assert.rejects(current.access("teacher",{...action,theme:"<script>"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,layout:"arbitrary"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,effects:"true"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,readingSize:"arbitrary"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,expectedRevision:0}),{code:"failed-precondition"});
   const result=await current.access("teacher",action);
   assert.equal(result.classroomTheme,"forest");assert.equal(result.revision,2);
-  assert.equal(result.classroomLayout,"timetable");assert.equal(result.classroomEffects,true);
+  assert.equal(result.classroomLayout,"timetable");assert.equal(result.classroomEffects,true);assert.equal(result.classroomReadingSize,"large");
+  assert.equal((await current.access("teacher",{...action,expectedRevision:2})).revision,2);
   const feed=await current.feed(device);
   assert.equal(feed.classroomTheme,"forest");assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
-  assert.equal(feed.classroomLayout,"timetable");assert.equal(feed.classroomEffects,true);
+  assert.equal(feed.classroomLayout,"timetable");assert.equal(feed.classroomEffects,true);assert.equal(feed.classroomReadingSize,"large");
   assert.equal((await current.pair(pin)).paired,true);
   assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
   assert.equal((await rotate(current,2)).revision,3);
   assert.equal(await current.feed(device),null);
   const retained=await current.access("teacher",{action:"display_settings"});
-  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);
+  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");
+});
+
+
+test("school prayer variants use only the verified grade and published school",()=>{
+ const p=(title)=>({title,text:"Fixture text"});
+ const row={schoolId:"fixture",status:"published",revision:1,policy:{schoolId:"fixture",domain:"classroom_prayers",applicability:"school",state:"active",version:1,sourceReference:"Fixture reference",reviewerUid:"reviewer",reason:"Approved fixture",approvedAtMs:1,effectiveFromMs:2,effectiveUntilMs:null},openingByWeekday:{mon:p("Monday"),fri:p("Friday")},closing:p("Legacy"),closingByGradeLevel:{"2":p("Young"),"12":p("Senior")},lastPeriodByGradeLevel:{"2":p("End young"),"12":p("Senior")},angelus:p("Angelus")};
+ assert.equal(publishedPrayers(row,"fixture","mon","12").closing.title,"Senior");
+ assert.equal(publishedPrayers(row,"fixture","fri","2").lastPeriod.title,"End young");
+ assert.equal(publishedPrayers(row,"fixture","mon","unknown").closing,undefined);
+ assert.equal(publishedPrayers(row,"fixture","mon","constructor").closing,undefined);
+ assert.equal(publishedPrayers(row,"fixture","sun","2").opening,undefined);
+ assert.equal(publishedPrayers(row,"fixture","mon","2").angelus.title,"Angelus");
+ assert.deepEqual(publishedPrayers(row,"other","mon","12"),{});
+ assert.deepEqual(publishedPrayers({...row,status:"draft"},"fixture","mon","12"),{});
+ for(const policy of [undefined,{...row.policy,state:"draft"},{...row.policy,schoolId:"other"},{...row.policy,version:2},{...row.policy,effectiveFromMs:100},{...row.policy,effectiveUntilMs:20},{...row.policy,reviewerUid:""}])assert.deepEqual(publishedPrayers({...row,policy},"fixture","mon","12",50),{});
+ assert.equal(publishedPrayers({...row,policy:{...row.policy,effectiveFromMs:50}},"fixture","mon","12",50).closing.title,"Senior");
+ assert.equal(publishedPrayers({schoolId:"fixture",status:"published",closing:p("Legacy")},"fixture","mon").closing.title,"Legacy");
 });

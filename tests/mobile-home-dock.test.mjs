@@ -116,3 +116,13 @@ test("academic mobile CSS preserves the canonical Class Record and Gradebook con
  assert.match(css,/#gbV4ReviewDialog\[open\]/);
  assert.match(css,/overscroll-behavior:contain/);
 });
+
+test("operational mobile styles and shared loading feedback preserve authoritative workflows",()=>{
+ const school=read("css/school-admin-workflow.css"),teacher=read("css/teacher-ux.css"),loader=read("js/core/adminerva-loader.js");
+ assert.match(school,/:is\(\.sr-dialog,\.en-dialog\)\[open\]/);
+ assert.match(school,/#attendanceDetailDialog\[open\]/);
+ assert.match(teacher,/#schoolOfficialTimetableRows\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+ assert.match(loader,/navigator\.onLine===false/);
+ assert.match(loader,/Device reports offline; confirmation may be delayed/);
+ assert.match(loader,/window\.addEventListener\(event,updateLoadingStatus\)/);
+});
