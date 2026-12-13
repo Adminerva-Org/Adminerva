@@ -3,9 +3,10 @@
 function createBillingReader({enabled=false,projectId="",view="",location="",getToken,fetcher=fetch,now=Date.now}={}){
  const cache=new Map(),ttl=900000;
  const unavailable=state=>({state,series:[],scope:"configured_project_usage_cost"});
- return async function read(windowHours){
+ const configuration=()=>!enabled?"disabled":! /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)||!(/^[a-z][a-z0-9-]{4,28}[a-z0-9]\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/).test(view)||!/^[A-Za-z0-9-]{2,40}$/.test(location)||typeof getToken!=="function"?"incomplete":"configured";
+ const read=async function(windowHours){
   if(![24,168,720,1440].includes(windowHours))return unavailable("invalid_window");
-  if(!enabled||!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)||!(/^[a-z][a-z0-9-]{4,28}[a-z0-9]\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/).test(view)||!/^[A-Za-z0-9-]{2,40}$/.test(location)||typeof getToken!=="function")return unavailable("not_configured");
+  if(configuration()!=="configured")return unavailable("not_configured");
   const days=Math.ceil(windowHours/24),at=now(),end=new Date(at).toISOString().slice(0,10),start=new Date(Date.parse(end+"T00:00:00Z")-days*86400000).toISOString().slice(0,10);
   const cached=cache.get(days);if(cached&&at-cached.at<ttl&&cached.end===end)return cached.promise;
   const promise=(async()=>{
@@ -33,5 +34,6 @@ function createBillingReader({enabled=false,projectId="",view="",location="",get
    }catch{return unavailable("unavailable");}
   })();cache.set(days,{at,end,promise});return promise;
  };
+ read.configuration=configuration;return read;
 }
 module.exports={createBillingReader};
