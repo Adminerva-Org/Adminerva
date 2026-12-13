@@ -451,7 +451,7 @@ test("the adviser can revoke just one device, with an audit event and no stored 
   const list = {action: "display_device_list"};
   const before = await current.access("teacher", list);
   assert.deepEqual(before, {revision: 1, canRevoke: true, devices: [first, second, third].map(
-    ({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs})
+    ({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs, pairedAtMs:Date.UTC(2026,11,10),lastVerifiedFeedAtMs:null})
   )});
   assert.equal((await current.access("admin", list)).canRevoke, false);
   await assert.rejects(current.access("officer", list), denied);
@@ -531,7 +531,7 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   });
   current.advanceBy(7000);
   assert.deepEqual((await current.feed(device)).items, []);
-  assert.equal(current.writes.length, before);
+  assert.equal(current.writes.length, before+1);
   assert.equal(current.reads().rosterReads, 0);
 });
 
@@ -633,7 +633,7 @@ test("admin oversight is scoped and does not inherit adviser draft, officer or P
   assert.deepEqual(await current.access("admin", {...sections, schoolId: "other"}), {sections: []});
   for (const uid of ["officer","teacher-other","platform-admin"]) await assert.rejects(current.access(uid, view), denied);
   const settings = await current.access("teacher", view);
-  assert.deepEqual(settings, {enabled:true, revision:1, canRotate:false, canDisable:true, leaseCount:1});
+  assert.deepEqual(settings, {enabled:true, revision:1, canRotate:false, canDisable:true, leaseCount:1,devices:[{deviceId:device.deviceId,expiresAtMs:device.expiresAtMs,pairedAtMs:Date.UTC(2026,11,10),lastVerifiedFeedAtMs:null}]});
   await current.access("officer", contentDraft);
   assert.equal((await current.access("teacher", {action:"content_list"})).items.length, 1);
   assert.deepEqual(await current.access("teacher",{action:"admin_notices"}), {items: []});
@@ -1369,4 +1369,34 @@ test("classroom school notices require explicit public classroom target and neve
  assert.equal(feed.schoolNoticeState,"ready");assert.equal(feed.validUntil,now+3000);
  assert.deepEqual(feed.schoolNotices,[{title:"approved",body:"Public event.",visibleUntil:now+3000,event:{startsAt:now+1000,endsAt:now+4000}}]);
  current.advanceBy(3000);assert.deepEqual((await current.feed(device)).schoolNotices,[]);
+});
+
+
+test("classroom device feed health is scoped, bounded and not a lease extension",async()=>{
+  const current=setup({overrides:canonicalFeedRows()});
+  const {pin}=await rotate(current);
+  const device=await current.pair(pin);
+  const now=Date.UTC(2026,11,10);
+  const path=prefix+"class_tv_devices/"+device.deviceId;
+  const list=()=>current.access("teacher",{action:"display_device_list"});
+  assert.equal((await list()).devices[0].lastVerifiedFeedAtMs,null);
+  const before=current.writes.length;
+  assert.ok(await current.feed(device));
+  assert.equal(current.writes.length,before+1);
+  assert.equal((await list()).devices[0].lastVerifiedFeedAtMs,now);
+  current.advanceBy(299999);
+  assert.ok(await current.feed(device));
+  assert.equal(current.writes.length,before+1);
+  current.advanceBy(1);
+  assert.ok(await current.feed(device));
+  assert.equal(current.writes.length,before+2);
+  assert.equal(current.rows[path].expiresAtMs,device.expiresAtMs);
+  const view=await current.access("admin",{action:"admin_display_view"});
+  assert.equal(view.devices[0].lastVerifiedFeedAtMs,now+300000);
+  assert.deepEqual(Object.keys(view.devices[0]).sort(),["deviceId","expiresAtMs","lastVerifiedFeedAtMs","pairedAtMs"]);
+  await assert.rejects(current.access("officer",{action:"display_device_list"}),denied);
+  await current.access("teacher",{action:"display_device_revoke",expectedRevision:1,deviceId:device.deviceId});
+  const after=current.writes.length;
+  assert.equal(await current.feed(device),null);
+  assert.equal(current.writes.length,after);
 });

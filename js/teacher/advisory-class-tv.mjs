@@ -154,7 +154,12 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
     for (const [index, device] of devices.devices.entries()) {
       const row = node("li", "", "flex flex-wrap items-center justify-between gap-2 py-2 text-sm");
       const expiry = new Date(device.expiresAtMs).toLocaleString("en-PH", {timeZone: "Asia/Manila"});
-      row.append(node("span", "Device " + (index + 1) + " · " + device.deviceId.slice(-5) + " · Expires " + expiry + " PHT"));
+      const seen=Number.isSafeInteger(device.lastVerifiedFeedAtMs)?new Date(device.lastVerifiedFeedAtMs).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Not yet recorded";
+      const detail=node("div","","space-y-1");
+      detail.append(node("p","Device "+(index+1)+" · "+device.deviceId.slice(-5)+" · Authorized","font-semibold"),
+        node("p","Last verified feed: "+seen,"text-xs text-slate-600"),
+        node("p","Lease expires "+expiry+" PHT","text-xs text-slate-600"));
+      row.append(detail);
       if (devices.canRevoke) row.append(action("Revoke device " + (index + 1), () =>
         mutate("display_device_revoke", {expectedRevision: devices.revision, deviceId: device.deviceId},
           "Device revoked. Other displays are unchanged.", "Revoke this device? Someone with the current access code can pair it again.")));

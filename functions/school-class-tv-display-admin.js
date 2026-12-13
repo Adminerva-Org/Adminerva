@@ -39,10 +39,19 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
   const pool = (await tx.get(poolRef)).data();
   const leases = activeLeases(pool, scope, scopeId, config.pinEpoch, now);
   if (!leases) deny("failed-precondition", "The TV device list requires review.");
-  if (!revoke) return {
-    revision: config.revision, canRevoke: currentAdviser,
-    devices: leases.map(({deviceId, expiresAtMs}) => ({deviceId, expiresAtMs}))
-  };
+  if (!revoke) {
+    const devices = await Promise.all(leases.map(async ({deviceId,expiresAtMs}) => {
+      const row = (await tx.get(deviceRef(db,scope,deviceId))).data();
+      if (!isClassroomChannel(row) || !sameScope(row,scope) || row.scopeId!==scopeId ||
+          row.deviceId!==deviceId || row.pinEpoch!==config.pinEpoch || row.state!=="active" ||
+          row.expiresAtMs!==expiresAtMs || !Number.isSafeInteger(row.createdAtMs) ||
+          row.createdAtMs<0 || row.createdAtMs>now) deny("failed-precondition","The TV device list requires review.");
+      const seen=row.lastVerifiedFeedAtMs;
+      return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,
+        lastVerifiedFeedAtMs:Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null};
+    }));
+    return {revision:config.revision,canRevoke:currentAdviser,devices};
+  }
 
   if (!validDeviceId(input.deviceId) || input.expectedRevision !== config.revision ||
       !leases.some(row => row.deviceId === input.deviceId)) {

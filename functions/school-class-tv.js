@@ -299,7 +299,7 @@ function createSchoolClassTvService({
         }
         const settings = await manageDisplayConfig({...args, input: {action: "display_settings"}});
         const devices = await manageDisplayConfig({...args, input: {action: "display_device_list"}});
-        return {...settings, leaseCount: devices.devices.length};
+        return {...settings, leaseCount: devices.devices.length, devices:devices.devices};
       }
       if (DISPLAY_ACTIONS.has(input.action)) {
         return manageDisplayConfig({db, tx, scope, uid, input, now: time, context,

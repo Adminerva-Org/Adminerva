@@ -159,14 +159,19 @@ async function prepareClassTvRenewal(context) {
   if (!lease) return null;
   const {db, tx, scope, input, now} = context;
   const next = renewedDeviceExpiry(lease.record, now);
-  if (!next) return {expiresAtMs: lease.expiresAtMs, apply: () => {}};
+  const lastSeen = lease.record.lastVerifiedFeedAtMs;
+  const touch = !Number.isSafeInteger(lastSeen) || lastSeen < lease.record.createdAtMs || lastSeen > now || now-lastSeen >= 300000;
+  if (!next && !touch) return {expiresAtMs: lease.expiresAtMs, apply: () => {}};
   const scopeId = canonicalKey(scope.yearId, scope.sectionId);
   const poolRef = devicePoolRef(db, scope, scopeId);
   const pool = (await tx.get(poolRef)).data();
   const leases = activeLeases(pool, scope, scopeId, lease.pinEpoch, now);
   if (!leases?.some(row => row.deviceId === input.deviceId && row.expiresAtMs === lease.expiresAtMs)) return null;
+  if (!next) return {expiresAtMs: lease.expiresAtMs, apply: () => {
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record,lastVerifiedFeedAtMs:now});
+  }};
   return {expiresAtMs: next, apply: () => {
-    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now});
+    tx.set(deviceRef(db, scope, input.deviceId), {...lease.record, expiresAtMs: next, renewedAtMs: now,lastVerifiedFeedAtMs:now});
     tx.set(poolRef, {...scope, scopeId, pinEpoch: lease.pinEpoch,
       leases: leases.map(row => row.deviceId === input.deviceId ? {...row, expiresAtMs: next} : row)});
     tx.create(db.collection("schools/" + scope.schoolId + "/class_tv_audit").doc(), {
