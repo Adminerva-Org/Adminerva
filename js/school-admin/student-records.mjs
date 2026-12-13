@@ -461,6 +461,22 @@ get("sr-academic-form").addEventListener("submit",event=>{
         textNode("p",[row.yearName,row.termName,row.sectionName,row.state==="released"?"Grade "+row.finalGrade+" · r"+row.releasedRevision:row.state.replaceAll("_"," ")].filter(Boolean).join(" · "),"sr-muted"));
       get("sr-academic-results").append(line);
     }
+    if(data.deliberationContext?.length){
+      const host=get("sr-academic-results");host.append(textNode("h3","Closed deliberation context — working data only","font-bold"));
+      for(const context of data.deliberationContext){
+        const row=document.createElement("div");row.className="sr-row";
+        const label=data.rows.find(r=>r.yearId===context.yearId&&r.termId===context.termId&&r.sectionId===context.sectionId);
+        row.append(textNode("strong",[label?.yearName||context.yearId,label?.termName||context.termId,label?.sectionName||context.sectionId].join(" · ")));
+        if(context.state!=="closed_review_context")row.append(textNode("p",context.state.replaceAll("_"," "),"sr-muted"));
+        else{
+          row.append(textNode("p","Closed revision "+context.closedRevision+" · Reviewed revision "+context.reviewRevision,"sr-muted"));
+          if(context.attendance){const a=context.attendance;row.append(textNode("p","Saved attendance through "+(context.attendanceThrough||"unavailable")+": "+a.present+" present · "+a.late+" late · "+a.absent+" absent · "+a.excused+" excused · "+a.unmarked+" unmarked · "+a.notOnSavedRoster+" not on saved roster","sr-muted"));}
+          if(context.attendanceCoverage){const a=context.attendanceCoverage;row.append(textNode("p","Coverage: "+a.missing+" missing days · "+a.unknown+" schedule unknown · "+a.conflicts+" conflicts. Not an official attendance total.","sr-muted"));}
+          if(context.conduct)row.append(textNode("p","Approved conduct: "+context.conduct.ratings.map(r=>r.value+": "+r.rating).join(" · "),"sr-muted"));
+          if(context.academicAwardCandidate)row.append(textNode("p","Academic candidate: "+context.academicAwardCandidate+" — not an issued award","sr-muted"));
+        }host.append(row);
+      }
+    }
     if(data.externalRecords?.length){get("sr-academic-results").append(textNode("h3","Verified previous-school records","font-bold"));for(const item of data.externalRecords){const line=document.createElement("div");line.className="sr-row";line.append(textNode("strong",item.sourceSchool),textNode("p",[item.schoolYear,item.gradeLevel,item.period,item.results.map(row=>row.subject+": "+row.result).join(" · ")].join(" · "),"sr-muted"));get("sr-academic-results").append(line);}}
     get("sr-academic-export").disabled=!data.rows.length&&!data.externalRecords?.length;
   }catch(error){if(run===academicRun)get("sr-academic-status").textContent=error?.message||"Academic data unavailable.";}})();
