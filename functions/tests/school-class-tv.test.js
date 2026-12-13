@@ -526,7 +526,7 @@ test("TV feed returns today's official timetable and only approved same-scope pu
   const now = Date.UTC(2026, 11, 10);
   assert.deepEqual(await current.feed(device), {
     label: "Session room", channelType:"classroom", displayMode:"operational_tv", leaseExpiresAtMs: device.expiresAtMs, validUntil: now + 7000, serverNow: now, scheduleState: "ready", itemState: "ready",
-    timeZone: "Asia/Manila", date: "2026-12-10", attendance:{state:"not_recorded"}, prayers:{}, schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
+    schoolNoticeState:"ready",schoolNotices:[],timeZone: "Asia/Manila", date: "2026-12-10", attendance:{state:"not_recorded"}, prayers:{}, schedule: [{startTime: "09:00", endTime: "10:00", subject: "Programming"}],
     items: [{title: "Bring materials", kind: "reminder", body: "Paper", visibleUntil: now + 7000}]
   });
   current.advanceBy(7000);
@@ -1358,4 +1358,15 @@ test("anonymous queue is default-off, authorized, FIFO, revisioned, expiring and
  const off=setup(base),draft=await off.channel("admin",{action:"create_display_channel_draft",expectedRevision:0,channelType:"finance",displayMode:"information_tv",name:"Cashier"});
  await off.channel("admin",{action:"activate_display_channel",channelId:draft.channel.channelId,expectedRevision:1});
  await assert.rejects(off.channel("admin",{action:"display_queue_get",channelId:draft.channel.channelId}),{code:"failed-precondition"});
+});
+
+test("classroom school notices require explicit public classroom target and never widen legacy all",async()=>{
+ const current=setup({overrides:canonicalFeedRows()}),now=Date.UTC(2026,11,10);
+ const base={scope:"school",schoolId:"fixture",status:"published",audiences:["public_display"],title:"School event",body:"Public event.",publishedAt:{toMillis:()=>now-1},expiresAt:now+3000,scheduledAt:null,notify:false,pinned:false,tickerUntil:null};
+ for(const [id,extra] of Object.entries({approved:{publicDisplayTargets:["classroom"],publicEvent:{startsAt:now+1000,endsAt:now+4000}},legacy:{},all:{publicDisplayTargets:["all"]},finance:{publicDisplayTargets:["finance"]},internal:{publicDisplayTargets:["classroom"],audiences:["teacher"]},foreign:{schoolId:"other",publicDisplayTargets:["classroom"]},draft:{status:"draft",publicDisplayTargets:["classroom"]},malformed:{publicDisplayTargets:["all","classroom"]}}))
+   current.rows[prefix+"school_announcements/"+id]={...base,...extra,title:id};
+ const {pin}=await rotate(current),device=await current.pair(pin),feed=await current.feed(device);
+ assert.equal(feed.schoolNoticeState,"ready");assert.equal(feed.validUntil,now+3000);
+ assert.deepEqual(feed.schoolNotices,[{title:"approved",body:"Public event.",visibleUntil:now+3000,event:{startsAt:now+1000,endsAt:now+4000}}]);
+ current.advanceBy(3000);assert.deepEqual((await current.feed(device)).schoolNotices,[]);
 });

@@ -175,3 +175,50 @@ main { flex:1; display:flex; flex-direction:column; min-width:0; gap:.6rem; }
 #lobby-queue-current{font-weight:800;font-size:clamp(2rem,4.5vw,5rem);line-height:1.1;margin:.25rem 0;color:var(--accent);font-variant-numeric:tabular-nums;}
 #lobby-queue-waiting{margin:.25rem 0;font-size:clamp(1rem,1.5vw,1.5rem);}
 #lobby-queue[hidden]{display:none;}
+
+
+/* Classroom signage: one horizontal ticker, fixed landscape canvas, accessible
+   scrollable panels for long content. Other display types keep their layout. */
+#announcement-strip { grid-template-columns:auto minmax(0,1fr) auto; height:clamp(44px,5.6vh,56px); min-height:44px; gap:.75rem; padding:0 .8rem; overflow:hidden; }
+#announcement-strip strong { font-size:clamp(.7rem,1vw,1rem); text-transform:uppercase; white-space:nowrap; }
+#announcement-viewport { min-width:0; overflow:hidden; container-type:inline-size; }
+#announcement-track { display:flex; width:max-content; align-items:center; }
+#announcement-text,#announcement-copy { flex:none; min-width:100cqi; white-space:nowrap; overflow-wrap:normal; margin:0; padding-inline-end:3rem; font-size:clamp(1rem,1.55vw,1.8rem); line-height:1.3; }
+#announcement-strip[data-static="true"] #announcement-track { width:100%; }
+#announcement-strip[data-static="true"] #announcement-text { min-width:0; width:100%; padding:0; overflow:hidden; text-overflow:ellipsis; }
+#announcement-strip[data-static="true"] #announcement-copy { display:none; }
+#announcement-pause { min-height:32px; padding:.2rem .5rem; font-size:.82rem; }
+#school-feature-text { margin:.2rem 0; font-size:clamp(.85rem,1.2vw,1.35rem); font-weight:650; overflow-wrap:anywhere; }
+#school-feature-dates:empty { display:none; }
+@media (min-width:66rem) and (min-height:540px) {
+  body:has(#board:not([hidden])) { height:100dvh; min-height:0; overflow:hidden; padding:clamp(.55rem,1.1vw,1.4rem); gap:clamp(.35rem,.65vh,.7rem); }
+  body:has(#board:not([hidden])) main { min-height:0; gap:.35rem; }
+  body:has(#board:not([hidden])) .display-header { flex:none; grid-template-columns:minmax(0,1.65fr) minmax(0,.62fr) minmax(0,1fr); gap:.65rem; }
+  body:has(#board:not([hidden])) .section-emblem { width:clamp(2.5rem,4.3vw,5rem); }
+  body:has(#board:not([hidden])) h1 { font-size:clamp(1.2rem,2.1vw,2.65rem); }
+  body:has(#board:not([hidden])) .clock time { font-size:clamp(1.8rem,3.4vw,4.2rem); }
+  body:has(#board:not([hidden])) .current-event { font-size:clamp(.9rem,1.2vw,1.4rem); margin:.2rem 0 0; }
+  body:has(#board:not([hidden])) .school-feature { max-height:20vh; overflow:auto; }
+  #board { min-height:0; gap:clamp(.4rem,.7vw,.9rem); grid-template-columns:minmax(0,1.65fr) minmax(0,1fr) minmax(0,1.25fr); grid-template-rows:auto minmax(0,1.2fr) minmax(0,1fr); }
+  #board:has(#announcement-strip[hidden]) { grid-template-rows:minmax(0,1.2fr) minmax(0,1fr); }
+  #board section { display:flex; flex-direction:column; min-height:0; overflow:auto; padding:clamp(.6rem,1vw,1.3rem); }
+  #board h2 { margin-bottom:.4rem; font-size:clamp(1rem,1.5vw,1.9rem); }
+  #board li,.feature-panel li { font-size:clamp(.9rem,1.15vw,1.45rem)!important; padding:.45rem 0; }
+  #board ul { min-height:0; overflow:auto; scrollbar-width:thin; }
+  #board ul:empty { display:none; }
+  #board .muted,#attendance-state { margin:.35rem 0; }
+  #attendance-counts { gap:.3rem; }
+  #attendance-counts>div { padding:.2rem; }
+  #attendance-counts dd { font-size:clamp(1.15rem,1.65vw,2.2rem); }
+  #schedule-countdown:not(:empty) { margin:0 0 .35rem; padding:.3rem .5rem; }
+  body:has(#board:not([hidden])) .action-dock { flex:none; justify-content:flex-end; gap:.35rem; padding:.3rem 0 0; }
+  body:has(#board:not([hidden])) .dock-brand { display:none; }
+  body:has(#board:not([hidden])) #class-actions { gap:.35rem; }
+  body:has(#board:not([hidden])) .action-dock button,body:has(#board:not([hidden])) .action-link { min-height:36px; padding:.3rem .6rem; font-size:clamp(.75rem,.86vw,1rem); }
+}
+html:fullscreen body[data-dock-idle="true"]:has(#board:not([hidden])) .action-dock { display:none; }
+@media(max-width:42rem){
+  #announcement-strip { grid-template-columns:minmax(0,1fr) auto; height:auto; min-height:44px; gap:.25rem .5rem; padding:.4rem .6rem; }
+  #announcement-viewport { grid-column:1/-1; grid-row:2; }
+  #announcement-pause { grid-column:2; grid-row:1; justify-self:end; }
+}

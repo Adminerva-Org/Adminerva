@@ -283,7 +283,7 @@ try{
             assert.equal(await page.locator('.games-orb').isVisible(),false);
           }else{
             const decoration=await page.locator('.av-workspace-heading').evaluate(n=>{const css=getComputedStyle(n,'::after');return {content:css.content,display:css.display};});
-            if(mode==='full'&&width===1280){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');assert.equal(await page.locator('.av-workspace-heading').evaluate(n=>getComputedStyle(n,'::after').width),'56px');}
+            if(mode==='full'&&width===1280&&kind!=='subject'){assert.equal(decoration.content,'""');assert.equal(decoration.display,'block');assert.equal(await page.locator('.av-workspace-heading').evaluate(n=>getComputedStyle(n,'::after').width),'56px');}
             else assert.ok(decoration.display==='none'||decoration.content==='none'||decoration.content==='normal');
           }
         }

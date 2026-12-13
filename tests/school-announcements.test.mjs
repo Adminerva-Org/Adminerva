@@ -297,3 +297,10 @@ test("department-targeted public notices retain canonical audience and revision 
  assert.deepEqual(rows.get(path+"/revisions/2").publicDisplayTargets,["finance","registrar"]);
  assert.equal((await api(req("student","list"))).items.length,0);
 });
+
+test("explicit classroom public-display targeting is valid but cannot be combined with legacy all",()=>{
+ const payload={...fields,audiences:["public_display"],expiresAt:Date.now()+60000,publicDisplayTargets:["classroom"]};
+ assert.deepEqual(content(payload).publicDisplayTargets,["classroom"]);
+ assert.throws(()=>content({...payload,publicDisplayTargets:["all","classroom"]}));
+ assert.throws(()=>content({...payload,audiences:["teacher"]}));
+});

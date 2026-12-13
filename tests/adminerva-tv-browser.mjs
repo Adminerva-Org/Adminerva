@@ -85,6 +85,7 @@ try {
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
+       schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
@@ -118,7 +119,13 @@ try {
     await page.locator('[data-schedule="next"]').getByText("Fixture illustration",{exact:false}).waitFor();
     await page.getByText(literalNotice,{exact:true}).waitFor();
     assert.equal(await board.locator("#items strong, #announcement-text em").count(),0,"Classroom notices render as literal text");
-    await page.locator("#announcement-text").getByText("First announcement — <em>First notice</em>",{exact:true}).waitFor();
+    await page.locator("#announcement-text").waitFor();
+    assert.equal(await page.locator("#announcement-text").textContent(),"First announcement — <em>First notice</em>  •  Second announcement — Second notice");
+    await page.locator("#school-feature-text").getByText("School event fixture — Public event",{exact:true}).waitFor();
+    assert.equal(await page.locator("#announcement-copy").getAttribute("aria-hidden"),"true");
+    assert.equal(await page.locator("#announcement-track").evaluate(el=>el.getAnimations().length),1);
+    const firstPosition=await page.locator("#announcement-track").evaluate(el=>el.getAnimations()[0].currentTime);
+    await page.waitForFunction(first=>document.getElementById("announcement-track").getAnimations()[0]?.currentTime>first+80,firstPosition);
     await page.getByText("Officer submission", {exact:false}).waitFor();
     assert.equal(await page.locator("#count-present").textContent(),"2");
     await page.getByRole("button",{name:"Opening prayer"}).click();
@@ -137,6 +144,11 @@ try {
     await pause.click();
     assert.equal(await pause.getAttribute("aria-pressed"),"false");
     await fits();
+    if(width>=1060){
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Classroom canvas must fit landscape height");
+      assert.ok(await page.locator("#announcement-strip").evaluate(el=>el.getBoundingClientRect().height<=56.5),"Ticker must remain single-line");
+    }
+    assert.equal(await page.locator("#announcement-track").evaluate(el=>el.getAnimations()[0].playState),"running");
 
     const lease = (await context.cookies(origin)).find(cookie => cookie.name === cookieName);
     assert.ok(lease?.httpOnly && lease.secure && lease.sameSite === "Strict");
@@ -160,6 +172,8 @@ try {
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
+    assert.equal(await page.locator("#announcement-copy").textContent(),"");
+    assert.equal(await page.locator("#school-feature-text").textContent(),"");
     await context.setOffline(false);
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
     assert.ok(feedCalls > feedsBeforeOffline,"Reconnection must request a fresh authorized feed");
@@ -172,6 +186,8 @@ try {
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Expired content is removed, not just hidden");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Expired markers are removed with their timetable");
     assert.equal(await page.locator("#announcement-text").textContent(),"");
+    assert.equal(await page.locator("#announcement-copy").textContent(),"");
+    assert.equal(await page.locator("#school-feature-text").textContent(),"");
     shortFeed = failNextFeed = false;
 
     await page.reload();
