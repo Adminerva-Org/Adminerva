@@ -16,7 +16,8 @@ function classroomAppearance(config) {
     ...(config?.classroomTheme!==undefined?{classroomTheme:classroomTheme(config.classroomTheme)}:{}),
     ...(config?.classroomLayout!==undefined?{classroomLayout:CLASSROOM_LAYOUTS.has(config.classroomLayout)?config.classroomLayout:"standard"}:{}),
     ...(config?.classroomEffects!==undefined?{classroomEffects:config.classroomEffects===true}:{}),
-    ...(config?.classroomReadingSize!==undefined?{classroomReadingSize:CLASSROOM_READING_SIZES.has(config.classroomReadingSize)?config.classroomReadingSize:"standard"}:{})
+    ...(config?.classroomReadingSize!==undefined?{classroomReadingSize:CLASSROOM_READING_SIZES.has(config.classroomReadingSize)?config.classroomReadingSize:"standard"}:{}),
+    ...(config?.classroomShowAttendance!==undefined?{classroomShowAttendance:config.classroomShowAttendance===true}:{})
   };
 }
 
@@ -117,7 +118,8 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     if (!CLASSROOM_THEMES.has(input.theme) ||
         (input.layout!==undefined&&!CLASSROOM_LAYOUTS.has(input.layout)) ||
         (input.effects!==undefined&&typeof input.effects!=="boolean") ||
-        (input.readingSize!==undefined&&!CLASSROOM_READING_SIZES.has(input.readingSize)))
+        (input.readingSize!==undefined&&!CLASSROOM_READING_SIZES.has(input.readingSize)) ||
+        (input.showAttendance!==undefined&&typeof input.showAttendance!=="boolean"))
       deny("invalid-argument","Choose supported classroom appearance settings.");
     if (!existing?.enabled || existing.adviserUid!==uid || existing.adviserRevision!==context.adviserRevision)
       deny("permission-denied","Only the configuring adviser can change classroom appearance.");
@@ -127,17 +129,19 @@ async function manageDisplayConfig({db, tx, scope, scopeId, uid, input, now, con
     const appearance={...previous,classroomTheme:input.theme,
       ...(input.layout!==undefined?{classroomLayout:input.layout}:{}),
       ...(input.effects!==undefined?{classroomEffects:input.effects}:{}),
-      ...(input.readingSize!==undefined?{classroomReadingSize:input.readingSize}:{})};
+      ...(input.readingSize!==undefined?{classroomReadingSize:input.readingSize}:{}),
+      ...(input.showAttendance!==undefined?{classroomShowAttendance:input.showAttendance}:{})};
     if((previous.classroomTheme??"midnight")===appearance.classroomTheme &&
         (previous.classroomLayout??"standard")===(appearance.classroomLayout??"standard") &&
         (previous.classroomEffects??false)===(appearance.classroomEffects??false) &&
-        (previous.classroomReadingSize??"standard")===(appearance.classroomReadingSize??"standard"))
+        (previous.classroomReadingSize??"standard")===(appearance.classroomReadingSize??"standard") &&
+        (previous.classroomShowAttendance??true)===(appearance.classroomShowAttendance??true))
       return displayConfigSummary(existing,context,uid);
     const next={...existing,...appearance,revision:existing.revision+1,updatedAtMs:now};
     tx.set(ref,next);
     tx.create(db.collection("schools/"+scope.schoolId+"/class_tv_audit").doc(),{
       ...scope,action:"display_classroom_theme_changed",actorUid:uid,previousRevision:existing.revision,
-      revision:next.revision,theme:next.classroomTheme,layout:next.classroomLayout??"standard",effects:next.classroomEffects===true,readingSize:next.classroomReadingSize??"standard",createdAtMs:now
+      revision:next.revision,theme:next.classroomTheme,layout:next.classroomLayout??"standard",effects:next.classroomEffects===true,readingSize:next.classroomReadingSize??"standard",showAttendance:next.classroomShowAttendance??true,createdAtMs:now
     });
     return displayConfigSummary(next,context,uid);
   }

@@ -289,3 +289,11 @@ body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout
 }
 
 #board[data-motion-paused="true"] section::before,#board[data-motion-paused="true"] section::after {animation-play-state:paused;}
+
+/* Reclaim the unused attendance area without altering other panels. */
+@media(min-width:66rem) and (min-height:540px){
+  #board:not([data-layout="timetable"]):not(:has(#announcement-strip[hidden])):has(.attendance-panel[hidden]) .schedule-panel {grid-row:2/4;}
+  #board:not([data-layout="timetable"]):has(#announcement-strip[hidden]):has(.attendance-panel[hidden]) .schedule-panel {grid-row:1/3;}
+  #board[data-layout="timetable"]:not(:has(#announcement-strip[hidden])):has(.attendance-panel[hidden]) .deadline-panel {grid-row:2/4;}
+  #board[data-layout="timetable"]:has(#announcement-strip[hidden]):has(.attendance-panel[hidden]) .deadline-panel {grid-row:1/3;}
+}

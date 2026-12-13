@@ -203,3 +203,11 @@ main[data-home-stable][data-home-experience="admin"]>section{margin-block-start:
  #adminerva-nav .av-phone-dock button:focus-visible{outline-color:#72d0e0}
  #adminerva-nav .av-phone-dock button:active{background:#233955}
 }
+
+@media(max-width:767px) and (forced-colors:active){
+ #adminerva-nav .av-phone-dock{border:1px solid CanvasText;box-shadow:none}
+ #adminerva-nav .av-phone-dock button{color:ButtonText}
+ #adminerva-nav .av-phone-dock button[aria-current="page"]{outline:2px solid Highlight;outline-offset:-2px}
+ #adminerva-nav .av-phone-dock button.av-phone-dock-center{background:ButtonFace;color:ButtonText;border:2px solid ButtonText}
+ #adminerva-nav .av-phone-dock button:focus-visible{outline:3px solid Highlight}
+}

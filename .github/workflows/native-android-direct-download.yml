@@ -1,9 +1,7 @@
 name: Publish signed Android direct-install asset
 on:
-  workflow_run:
-    workflows: ["Signed Adminerva Android release (approval required)"]
-    types: [completed]
-    branches: [main]
+  # Historical 0.2.2 publication is immutable. Manual verification only;
+  # new acceptance candidates never publish as a side effect of signing.
   workflow_dispatch:
     inputs:
       signed_run_id:
@@ -18,14 +16,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: android-school-pilot
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN_ID: ${{ github.event.workflow_run.id || inputs.signed_run_id }}
+      RUN_ID: ${{ inputs.signed_run_id }}
       VERSION: "0.2.2"
       TAG: android-pilot-v0.2.2
     steps:
@@ -46,9 +44,6 @@ jobs:
           jq -e --arg repo "$GH_REPO" '.head_repository.full_name == $repo and .head_branch == "main" and .workflow_id == 451260386 and .conclusion == "success" and (.head_sha | test("^[a-f0-9]{40}$"))' <<< "$run" >/dev/null
           source="$(jq -r .head_sha <<< "$run")"
           attempt="$(jq -r .run_attempt <<< "$run")"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            [[ "$source" == "$(jq -r .workflow_run.head_sha "$GITHUB_EVENT_PATH")" ]]
-          fi
           artifact="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts" | jq -ce --arg sha "$source" --argjson run "$RUN_ID" '[.artifacts[] | select(.expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $sha and .name == "Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE" and (.digest | test("^sha256:[a-f0-9]{64}$")))] | if length == 1 then .[0] else error("Expected exactly one signed artifact") end')"
           echo "SOURCE_SHA=$source" >> "$GITHUB_ENV"
           echo "RUN_ATTEMPT=$attempt" >> "$GITHUB_ENV"

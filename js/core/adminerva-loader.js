@@ -54,7 +54,7 @@ function updateLoadingStatus() {
   const taskMessage=messages.length===1?messages[0]:messages.length>1?`In progress: ${messages.join(" · ")}`:null;
   // Browser connectivity is advisory only. Never resolve a job, retry a
   // request, mark a save successful, or infer server/school policy from it.
-  const message=taskMessage&&navigator.onLine===false?
+  const message=taskMessage&&typeof navigator!=="undefined"&&navigator.onLine===false?
     taskMessage+" · Device reports offline; confirmation may be delayed.":taskMessage;
   loader.hidden = !message;
   loader.classList.toggle("hidden", !message);

@@ -144,7 +144,7 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
-  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.2");
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.3");
   assert.equal(cfg.appName,"Adminerva");
   assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
@@ -678,4 +678,18 @@ test("interrupted Android password work cannot replay or overlap across Activity
  assert.match(entry,/if\(generation!==refreshGeneration\)return/);
  assert.match(entry,/if\(running\|\|passwordBusy\|\|!idle\(\)\)/);
  assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
+});
+
+test("new pilot acceptance candidate is explicitly signed from reviewed main and never auto-published",()=>{
+ const signing=readFileSync(new URL("../.github/workflows/native-android-school-pilot.yml",import.meta.url),"utf8");
+ const publishing=readFileSync(new URL("../.github/workflows/native-android-direct-download.yml",import.meta.url),"utf8");
+ assert.doesNotMatch(signing,/^  push:/m);
+ assert.match(signing,/expected_source_commit:/);
+ assert.match(signing,/"\$EXPECTED_SOURCE" == "\$GITHUB_SHA"/);
+ assert.match(signing,/"\$version" == "0\.2\.3"/);
+ assert.match(signing,/environment: android-school-pilot/);
+ assert.match(signing,/Adminerva-Android-Signed-Release-PENDING-ACCEPTANCE/);
+ assert.doesNotMatch(publishing,/^  workflow_run:/m);
+ assert.match(publishing,/TAG: android-pilot-v0\.2\.2/);
+ assert.match(publishing,/cmp "\$dir\/Adminerva-Pilot-\$VERSION-android-universal\.apk"/);
 });
