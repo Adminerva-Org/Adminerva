@@ -16,6 +16,7 @@ const {blueprintFingerprint,personalizationContent,PERSONALIZATION_MODE}=require
 const {planPersonalizationForOfferings}=require("./assessment-personalization-planning.js");
 const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,projectIdentificationQuestions,freezeQuestions,freezeIdentificationQuestions,normalizeChoiceSettings,choicePresentation,hintsAllowed,projectChoiceHints}=require("./multiple-choice-assessment.js");
 const {deriveSubmissionPolicy}=require("./assessment-submission-policy.js");
+const {MATCHING_SOURCE,matchingDeploymentContent}=require("./matching-assessment.js");
 const {createExamIntegrityStatusService,createExamPolicyDraftService}=require("./school-exam-integrity.js");
 function deny(code,message){throw new TenantAccessError(code,message)}
 function timestamp(value,label){
@@ -61,7 +62,7 @@ async function activeOfferingPeople(db,prefix,offeringId){
  return people;
 }
 
-function createSchoolAssessmentService({db,identificationDeploymentEnabled=false}){
+function createSchoolAssessmentService({db,identificationDeploymentEnabled=false,matchingPreparationEnabled=null}){
  const examIntegrityStatus=createExamIntegrityStatusService({db});
  const examPolicyDraft=createExamPolicyDraftService({db});
  return async request=>{
@@ -70,6 +71,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
   if(["exam_policy_draft_get","exam_policy_draft_save","exam_policy_notice_approve","exam_policy_notice_withdraw"].includes(input.action))return examPolicyDraft({ctx,input});
   const identificationDeployReady=identificationDeploymentEnabled===true||
     (typeof identificationDeploymentEnabled==="function"&&identificationDeploymentEnabled(ctx.schoolId)===true);
+  // Test-only preparation gate. No public capability or production registration.
+  const matchingPrepareReady=typeof matchingPreparationEnabled==="function"&&matchingPreparationEnabled(ctx.schoolId)===true;
   const prefix="schools/"+ctx.schoolId+"/";
   const schoolRef=db.doc("platform_schools/"+ctx.schoolId);
   const membershipRef=db.doc(prefix+"memberships/"+ctx.uid);
@@ -84,8 +87,10 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     deny("invalid-argument","The selected blueprint revision is invalid.");
    const source=input.submissionSource;
    if(!["studio","github","text","link",CHOICE_SOURCE].includes(source)&&
-      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady))
+      !(source===IDENTIFICATION_SOURCE&&identificationDeployReady)&&!(source===MATCHING_SOURCE&&matchingPrepareReady))
     deny("invalid-argument","Choose a supported assessment submission method.");
+   if(source===MATCHING_SOURCE&&expectedBlueprintRevision===undefined)
+    deny("invalid-argument","The exact matching blueprint revision is required.");
    const manualOpenRequired=input.manualOpenRequired===true;
    if(manualOpenRequired&&source!=="studio")
     deny("invalid-argument","Teacher-controlled opening is available only for Adminerva Studio assessments.");
@@ -143,8 +148,10 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
     // private answer keys or share grants in a student-visible deployment.
     // Gate is server-owned, never taken from callable input. The production
     // service keeps its default false until coordinated frontend/backend release.
-    if(original.defaultSubmissionSource==="matching")
+    if(original.defaultSubmissionSource===MATCHING_SOURCE&&!matchingPrepareReady)
       deny("failed-precondition","Matching is available for private preparation only. No deployment method is enabled.");
+    if((source===MATCHING_SOURCE)!==(original.defaultSubmissionSource===MATCHING_SOURCE))
+      deny("failed-precondition","Matching deployment requires a matching blueprint and response method.");
     if(original.defaultSubmissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
       deny("failed-precondition","Identification is available for private preparation only until its submission and grading workflow is released.");
     if((source===IDENTIFICATION_SOURCE)!==(original.defaultSubmissionSource===IDENTIFICATION_SOURCE))
@@ -153,7 +160,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
       deny("failed-precondition","Multiple-choice deployment requires a multiple-choice blueprint and response method.");
     const choice=source===CHOICE_SOURCE?freezeQuestions(original.multipleChoiceQuestions):null;
     const identification=source===IDENTIFICATION_SOURCE?freezeIdentificationQuestions(original.identificationQuestions):null;
-    const objective=choice||identification;
+    const matching=source===MATCHING_SOURCE?matchingDeploymentContent(original.matchingGroups,original.matchingSettings):null;
+    const objective=choice||identification||matching?.publicContent;
     const personalization=personalizationContent(original.personalization);
     if(personalization.enabled&&source!=="studio")
       deny("failed-precondition","Personalized assessments currently require Adminerva Studio submission.");
@@ -196,7 +204,8 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      rubricMax:objective?objective.rubric.reduce((sum,row)=>sum+row.points,0):Array.isArray(original.rubric)?
        original.rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0,
      ...(choice?{multipleChoiceQuestions:choice.questions,choiceSettings:normalizeChoiceSettings(original.choiceSettings)}:{}),
-     ...(identification?{identificationQuestions:identification.questions}:{})
+     ...(identification?{identificationQuestions:identification.questions}:{}),
+     ...(matching?{matchingGroups:matching.publicContent.matchingGroups,matchingSettings:matching.publicContent.matchingSettings}:{})
     };
     if(!frozen.title||!frozen.rubric.length||frozen.rubricMax<=0||frozen.rubricMax>2000)
       deny("failed-precondition","The blueprint must have a valid title and rubric.");
@@ -216,6 +225,7 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
      checkingInstructions:String(original.checkingInstructions||"").slice(0,8000),
      ...(choice?{multipleChoiceKey:choice.key}:{}),
      ...(identification?{identificationKey:identification.key}:{}),
+     ...(matching?matching.privateContent:{}),
      blueprintRevision:original.contentRevision,createdAt:now,updatedAt:now
     });
     tx.create(auditRef,{schoolId:ctx.schoolId,taskId,actorUid:ctx.uid,
@@ -508,6 +518,9 @@ function createSchoolAssessmentService({db,identificationDeploymentEnabled=false
         offeringId:data.offeringId,title:data.title||"Assessment"};return;
     }
     // Closing the rollout gate blocks new publication, not access to issued work.
+    // Even test-prepared matching tasks cannot be issued before the full response lifecycle is registered.
+    if(publish&&data.submissionSource===MATCHING_SOURCE)
+      deny("failed-precondition","Matching publication is not enabled.");
     if(publish&&data.submissionSource===IDENTIFICATION_SOURCE&&!identificationDeployReady)
       deny("failed-precondition","Identification publication is not enabled for this school.");
     await assertOfferingGradeWritable({db,tx,schoolId:ctx.schoolId,offeringId:data.offeringId});
