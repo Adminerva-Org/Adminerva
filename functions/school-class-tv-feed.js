@@ -194,6 +194,8 @@ function createClassTvFeedService({
       if (!local) return null;
       const schedule=await officialSlots({db,tx,prefix,scope,day:local.day,date:local.date});
       const attendance=await todayAttendance({db,tx,prefix,scope,date:local.date});
+      // Preserve the canonical confirmed closure for timetable semantics, never counts when hidden.
+      const publicAttendance=lease.classroomShowAttendance===false?{state:attendance.state==="closed"?"closed":"unavailable"}:attendance;
       const prayerRow=(await tx.get(db.doc(prefix+"configuration/classroom_prayers"))).data();
       const schoolResult=await publicDisplayNotices({db,tx,scope:{schoolId:scope.schoolId,channelType:"classroom"},now:serverNow}).then(items=>({state:"ready",items})).catch(()=>({state:"unavailable",items:[]}));
       const prayerWindow=prayerPolicyWindow(prayerRow,scope.schoolId,serverNow);
@@ -207,7 +209,7 @@ function createClassTvFeedService({
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
       return {...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,prayerWindow?.endsAtMs??Infinity,...schoolResult.items.map(item=>item.visibleUntil)),
-        serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
+        serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance:publicAttendance,
         schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
         prayers:publishedPrayers(prayerRow,scope.schoolId,local.day,sectionRow.gradeLevel,serverNow)};
     });

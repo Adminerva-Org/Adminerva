@@ -615,6 +615,15 @@ test("classroom theme is an allowlisted display preset",()=>{
  assert.equal(receivedFeed(base,0).classroomLayout,"standard");
  assert.equal(receivedFeed(base,0).classroomEffects,false);
  assert.equal(receivedFeed(base,0).classroomReadingSize,"standard");
+ assert.equal(receivedFeed(base,0).classroomShowAttendance,true);
+ const attendance={state:"official",total:3,present:2,absent:1,late:0,excused:0,unmarked:0};
+ assert.equal(receivedFeed({...base,attendance},0).attendance.total,3);
+ for(const hidden of [false,"false",null]){
+   const feed=receivedFeed({...base,attendance,classroomShowAttendance:hidden},0);
+   assert.equal(feed.classroomShowAttendance,false);
+   assert.deepEqual(feed.attendance,{state:"unavailable"});
+ }
+ assert.deepEqual(receivedFeed({...base,attendance:{state:"closed"},classroomShowAttendance:false},0).attendance,{state:"closed"});
  assert.equal(receivedFeed({...base,classroomReadingSize:"large"},0).classroomReadingSize,"large");
  assert.equal(receivedFeed({...base,classroomReadingSize:"arbitrary"},0).classroomReadingSize,"standard");
  assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomLayout,"timetable");

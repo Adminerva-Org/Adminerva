@@ -180,8 +180,9 @@ export function receivedFeed(reply, elapsedMs) {
     classroomLayout:reply.classroomLayout==="timetable"?"timetable":"standard",
     classroomEffects:reply.classroomEffects===true,
     classroomReadingSize:reply.classroomReadingSize==="large"?"large":"standard",
+    classroomShowAttendance:reply.classroomShowAttendance===undefined||reply.classroomShowAttendance===true,
     scheduleState: reply.scheduleState, itemState: reply.itemState,
-    attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
+    attendance: (reply.classroomShowAttendance===undefined||reply.classroomShowAttendance===true)?attendanceProjection(reply.attendance):{state:reply.attendance?.state==="closed"?"closed":"unavailable"}, prayers:prayerProjection(reply.prayers),
     ...classroomSchoolNotices(reply),
     schedule: reply.scheduleState === "ready" ? schedule : [],
     items: reply.itemState === "ready" ? items : []};
