@@ -11,7 +11,7 @@ const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
 const clean=(v,max=120)=>typeof v==="string"?v.trim().slice(0,max):"";
-function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now,cloudMetrics=async()=>({state:"not_configured",metrics:[]})}){
+function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher=fetch,now=Date.now,cloudMetrics=async()=>({state:"not_configured",metrics:[]}),billingMetrics=async()=>({state:"not_configured",series:[]})}){
  const audit=({action,uid,schoolId="",resourceId="",reason=""})=>({action,actorUid:uid,schoolId,resourceId,reason,createdAt:FieldValue.serverTimestamp()});
  const assertRevision=(expected,actual)=>{if(!Number.isInteger(expected)||expected!==actual)fail("failed-precondition","Incident changed; refresh before saving.");};
  async function assertSchool(id){const doc=await db.doc("platform_schools/"+checkedSchoolId(id)).get();if(!doc.exists)fail("not-found","School is not registered.");return doc;}
@@ -132,6 +132,11 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
      case "directory_metrics":{
        await db.collection("platform_operations_audit").add(audit({action:"directory_metrics_viewed",uid,reason:ROUTINE_PURPOSE}));
        return readDirectoryMetrics({db,auth,now});
+     }
+     case "billing_metrics":{
+       const hours=input.windowHours??24;if(![24,168,720,1440].includes(hours))fail("invalid-argument","Choose a supported monitoring window.");
+       await db.collection("platform_operations_audit").add(audit({action:"billing_metrics_viewed",uid,reason:ROUTINE_PURPOSE}));
+       return billingMetrics(hours);
      }
      case "infrastructure_metrics":{
        const hours=input.windowHours??24;if(![24,168,720,1440].includes(hours))fail("invalid-argument","Choose a supported monitoring window.");
