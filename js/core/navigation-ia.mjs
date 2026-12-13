@@ -470,9 +470,9 @@ export function buildNavigationIA(ctx){
       ]),
       group("Data Integrity & Recovery",[
         needs("integrity-scanner","Data Integrity Review","platform-governance.html?view=integrity","Bounded school setup relationship review; no repair or academic evidence changes."),
-        planned("orphan-inspector","Orphan Record Inspector","Planned platform-only capability; no operational action is available yet."),
-        planned("duplicate-identities","Duplicate Identity Detection","Planned platform-only capability; no operational action is available yet."),
-        planned("enrollment-integrity","Enrollment Integrity","Planned platform-only capability; no operational action is available yet."),
+        needs("orphan-inspector","Orphan Record Inspector","platform-governance.html?view=orphan","Categorized directory relationship findings; no raw identity records."),
+        needs("duplicate-identities","Duplicate Identity Review","platform-governance.html?view=identity","Review repeated current account links and role conflicts; no identity merging."),
+        needs("enrollment-integrity","Enrollment Integrity","platform-governance.html?view=enrollment","Review canonical registration and course relationship findings."),
         planned("academic-reconciliation","Academic Record Reconciliation","Planned platform-only capability; no operational action is available yet."),
         planned("database-migrations","Database Migration Manager","Planned platform-only capability; no operational action is available yet."),
         planned("schema-inspector","Data Schema Inspector","Planned platform-only capability; no operational action is available yet."),
@@ -480,7 +480,7 @@ export function buildNavigationIA(ctx){
         planned("storage","Storage / Backup","Planned platform-only capability; no operational action is available yet."),
         planned("backup-management","Backup Management","Planned platform-only capability; no operational action is available yet."),
         planned("recovery-center","Recovery Center","Planned platform-only capability; no operational action is available yet."),
-        planned("dry-run-repair","Dry-run Repair","Planned platform-only capability; no operational action is available yet.")
+        needs("dry-run-repair","Repair Review Preview","platform-governance.html?view=repair","Read-only categorized review guidance; executable repair simulation remains planned.")
       ])
     ]),
     ws("platform-communications","Communications","platform-announcements.html","Platform notices and reviewed public editorial publishing",[
