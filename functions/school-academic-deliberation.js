@@ -6,11 +6,12 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {activeAssignment}=require("./school-academic-authority.js");
 const {readDeliberationAttendance}=require("./school-deliberation-attendance.js");
+const {conductScale,normalizeConsolidation,conductCurrent,conductDecision,correctionOutcome,nextFollowUp}=require("./school-deliberation-outcomes.js");
 const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
-const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","save_deliberation_observation","reconcile_deliberation","close_deliberation","reopen_deliberation"]);
+const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","save_deliberation_observation","reconcile_deliberation","close_deliberation","reopen_deliberation","submit_conduct_consolidation","decide_conduct_consolidation","list_deliberation_follow_ups","report_follow_up","verify_follow_up","return_follow_up"]);
 const decisions=new Set(["retain","review_evidence","remediation_review","correction_referral","conference_preparation","defer"]);
 const grade=v=>Number.isInteger(v)&&v>=0&&v<=100;
 function normalizeCriteria(raw){
@@ -24,7 +25,7 @@ function normalizeCriteria(raw){
   });
   const conductValues=raw.conductValues??[];
   if(!Array.isArray(conductValues)||conductValues.length>12||conductValues.some(v=>typeof v!=="string"||!v.trim()||v.trim().length>80)||new Set(conductValues.map(v=>v.trim().toLowerCase())).size!==conductValues.length)deny("invalid-argument","Choose distinct school-approved conduct values.");
-  return {passingGrade:raw.passingGrade,borderlineGrade:raw.borderlineGrade,awards,conductValues:conductValues.map(v=>v.trim()),averageMethod:"equal_subject_preview_v1"};
+  return {passingGrade:raw.passingGrade,borderlineGrade:raw.borderlineGrade,awards,conductValues:conductValues.map(v=>v.trim()),conductScale:conductScale(raw.conductScale,conductValues),averageMethod:"equal_subject_preview_v1"};
 }
 function standing(grades,criteria){
   if(!grades.length||grades.some(g=>!grade(g.finalGrade))||new Set(grades.map(g=>g.subjectId)).size!==grades.length)
@@ -154,6 +155,30 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     }
     if(!participant||!row)deny("permission-denied","Only appointed participants may inspect student deliberation evidence.");
     const criteria=normalizeCriteria(row.criteria);
+    const adviserGrants=await tx.get(db.collection(prefix+"section_advisers").where("sectionId","==",sectionId).limit(101));
+    if(adviserGrants.size>100)deny("resource-exhausted","Section adviser history requires reconciliation.");
+    const activeAdvisers=adviserGrants.docs.filter(d=>{const a=d.data();return active(a)&&a.sectionId===sectionId&&a.yearId===yearId;});
+    const adviser=member.roles.includes("teacher")&&activeAdvisers.length===1&&activeAdvisers[0].data().teacherUid===ctx.uid;
+    if(["list_deliberation_follow_ups","report_follow_up","verify_follow_up","return_follow_up"].includes(input.action)){
+      if(!["open","closed"].includes(row.state))deny("failed-precondition","Follow-up review is not available before the session opens.");
+      const reviewSnap=await tx.get(ref.collection("student_reviews").limit(101));if(reviewSnap.size>100)deny("resource-exhausted","Follow-up history requires pagination.");
+      const eligible=[];
+      for(const d of reviewSnap.docs){const review=d.data();if(!same(review)||review.sessionId!==sessionId||review.personId!==d.id||!id(review.personId)||!positive(review.revision))deny("data-loss","Student review scope requires reconciliation.");if(!review.followUp||(!leader&&review.followUp.ownerPersonId!==member.personId))continue;
+        const resolutionRef=d.ref.collection("follow_up_resolutions").doc(String(review.revision)),resolution=(await tx.get(resolutionRef)).data();
+        if(resolution&&(!same(resolution)||resolution.sessionId!==sessionId||resolution.personId!==review.personId||resolution.reviewRevision!==review.revision||resolution.ownerPersonId!==review.followUp.ownerPersonId||!positive(resolution.revision)||!["reported","returned","resolved"].includes(resolution.state)))deny("data-loss","Follow-up resolution requires reconciliation.");
+        let caseOutcome=null;
+        if(review.decision==="correction_referral"){const f=review.followUp;if(typeof f.offeringId!=="string"||!positive(f.officialRevision))deny("data-loss","Correction referral scope requires reconciliation.");const caseId=hash(f.offeringId,review.personId,f.officialRevision),caseRow=await get("academic_grade_corrections/"+caseId);if(caseRow&&caseRow.caseId!==caseId)deny("data-loss","Formal correction case identity requires reconciliation.");caseOutcome=correctionOutcome(caseRow,scope,review);}
+        const learner=await get("people/"+review.personId);if(!own(learner)||learner.kind!=="student")deny("data-loss","Follow-up student identity requires reconciliation.");
+        eligible.push({review,resolutionRef,resolution,caseOutcome,name:String(learner.displayName||"Student").slice(0,160)});
+      }
+      if(input.action==="list_deliberation_follow_ups")return {...scope,sessionRevision:row.revision,rows:eligible.map(({review,resolution,caseOutcome,name})=>({personId:review.personId,name,reviewRevision:review.revision,decision:review.decision,followUp:review.followUp,state:resolution?.state||"pending",resolutionRevision:resolution?.revision||0,overdue:resolution?.state!=="resolved"&&review.followUp.dueAt<now,caseOutcome,reportReason:resolution?.reportReason||null,verificationReason:resolution?.verificationReason||null,canReport:review.followUp.ownerPersonId===member.personId&&!leader&&["pending","returned"].includes(resolution?.state||"pending"),canVerify:leader&&review.followUp.ownerPersonId!==member.personId&&resolution?.state==="reported"}))};
+      const item=eligible.find(x=>x.review.personId===input.personId&&x.review.revision===input.expectedReviewRevision);
+      if(!item||input.expectedRevision!==row.revision||input.expectedResolutionRevision!==(item.resolution?.revision||0)||input.confirmReviewed!==true)deny("failed-precondition","Refresh the exact assigned follow-up before deciding.");
+      const next=nextFollowUp({review:item.review,prior:item.resolution,actor:member.personId,leader:row.leaderPersonId,action:input.action,reason,caseOutcome:item.caseOutcome,now});
+      const revision=row.revision+1,stamp=FieldValue.serverTimestamp(),record={...scope,...next,sessionId,personId:item.review.personId,reviewRevision:item.review.revision,ownerPersonId:item.review.followUp.ownerPersonId,revision,updatedAt:stamp};
+      tx.set(item.resolutionRef,record);tx.create(item.resolutionRef.collection("revisions").doc(String(revision)),record);tx.update(ref,{revision,updatedAt:stamp});
+      const event={...scope,sessionId,personId:item.review.personId,reviewRevision:item.review.revision,revision,action:"academic_deliberation_follow_up_"+next.state,workflow:"academic_deliberation",auditSchemaVersion:1,actorPersonId:member.personId,actorUid:ctx.uid,createdAt:stamp};tx.create(ref.collection("events").doc(String(revision)),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);return {...scope,sessionId,revision,state:next.state};
+    }
     // Canonical registration cohort, then exact offering/roster/official revision.
     const reg=await tx.get(db.collection(prefix+"student_registrations").where("termId","==",termId).where("sectionId","==",sectionId).where("yearId","==",yearId).limit(201));
     if(reg.size>200)deny("resource-exhausted","Section registration history requires pagination.");
@@ -196,12 +221,17 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
         p.grades.push({offeringId,subjectId:o.subjectId,subjectName:String(subject.name||"Subject"),finalGrade:g.finalGrade,revision:head.revision});
       }
     }
+    const conductDocs=await Promise.all([...people.keys()].map(p=>get("academic_deliberations/"+sessionId+"/conduct_consolidations/"+p)));
+    const conductByPerson=new Map([...people.keys()].map((p,i)=>[p,conductDocs[i]]));
     const students=[...people.values()].sort((a,b)=>a.personId.localeCompare(b.personId)).map(p=>{
       p.grades.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));p.missing.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
       const observed=(observations.get(p.personId)||[]).sort((a,b)=>a.actorPersonId.localeCompare(b.actorPersonId)||a.value.localeCompare(b.value));
       const attendanceSummary=attendance.students[p.personId]||null;
-      const contextDigest=hash(attendanceContext,attendance.bindings,attendanceSummary,observed.map(o=>[o.actorPersonId,o.value,o.revision,o.observation,o.note]));
-      return {...p,attendance:attendanceSummary,contextDigest,observations:observed.filter(o=>leader||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
+      const observationDigest=hash(observed.map(o=>[o.actorPersonId,o.value,o.revision,o.observation,o.note]));
+      const consolidation=conductByPerson.get(p.personId);if(consolidation&&(!same(consolidation)||consolidation.sessionId!==sessionId||consolidation.personId!==p.personId))deny("data-loss","Conduct consolidation ownership requires reconciliation.");
+      const conduct=consolidation?{revision:consolidation.revision,state:consolidation.state,ratings:consolidation.ratings,current:conductCurrent(consolidation,observationDigest,criteria),adviserPersonId:consolidation.adviserPersonId,reason:consolidation.reason,decisionReason:consolidation.decisionReason||null}:null;
+      const contextDigest=hash(attendanceContext,attendance.bindings,attendanceSummary,observationDigest,consolidation?.revision||null,consolidation?.state||null);
+      return {...p,attendance:attendanceSummary,contextDigest,observationDigest,conduct:leader||adviser?conduct:conduct?{state:conduct.state,current:conduct.current}:null,observations:observed.filter(o=>leader||adviser||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
     });
     bindings.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
     const evidenceDigest=hash(scope,criteria,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
@@ -209,10 +239,22 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     const stale=Boolean(row.evidenceDigest&&row.evidenceDigest!==evidenceDigest);
     if(input.action==="preview_deliberation"){
       const participantPeople=leader?await Promise.all(row.participantPersonIds.map(p=>get("people/"+p))):[];
-      const followUpOwners=leader?row.participantPersonIds.flatMap((p,i)=>{const person=participantPeople[i];return active(person)&&person.kind==="staff"?[{personId:p,name:String(person.displayName||"Staff").slice(0,160)}]:[];}):[];
+      const followUpOwners=leader?row.participantPersonIds.flatMap((p,i)=>{if(p===row.leaderPersonId)return [];const person=participantPeople[i];return active(person)&&person.kind==="staff"?[{personId:p,name:String(person.displayName||"Staff").slice(0,160)}]:[];}):[];
       const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
       for(let i=0;i<students.length;i++){const r=reviews[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId))deny("data-loss","Deliberation review ownership requires reconciliation.");students[i].review=r?{decision:r.decision,conductReview:r.conductReview,awardReview:r.awardReview,awardName:r.awardName||null,followUp:r.followUp||null,reason:r.reason,current:r.evidenceDigest===evidenceDigest&&r.contextDigest===students[i].contextDigest}:null;}
-      return {...scope,session:metadata,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canLead:leader,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
+      return {...scope,session:metadata,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canLead:leader,canConsolidate:adviser&&!leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canApproveConduct:leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
+    }
+    if(["submit_conduct_consolidation","decide_conduct_consolidation"].includes(input.action)){
+      if(!writable(row,now)||stale||input.expectedRevision!==row.revision||input.expectedEvidenceDigest!==evidenceDigest||input.confirmReviewed!==true||!people.has(input.personId))deny("failed-precondition","Review the current open session and student evidence.");
+      const p=students.find(s=>s.personId===input.personId),prior=conductByPerson.get(p.personId),revision=row.revision+1;
+      if(input.expectedObservationDigest!==p.observationDigest||input.expectedConductRevision!==(prior?.revision||0))deny("failed-precondition","Conduct evidence or review revision changed.");
+      let next;
+      if(input.action==="submit_conduct_consolidation"){
+        if(!adviser||leader||(prior&&conductCurrent(prior,p.observationDigest,criteria)&&prior.state!=="returned"))deny("permission-denied","Only the designated adviser may submit a new or returned/stale consolidation.");
+        next={...normalizeConsolidation(input,criteria,observations.get(p.personId)||[]),state:"submitted",adviserPersonId:member.personId,approvedByPersonId:null,decisionReason:null};
+      }else{if(!leader)deny("permission-denied","Only the appointed independent leader may decide conduct consolidation.");next={...prior,...conductDecision(prior,member.personId,input.decision,reason,p.observationDigest,criteria)};}
+      const stamp=FieldValue.serverTimestamp(),cRef=ref.collection("conduct_consolidations").doc(p.personId),record={...scope,...next,sessionId,personId:p.personId,revision,observationDigest:p.observationDigest,updatedAt:stamp};
+      tx.set(cRef,record);tx.create(cRef.collection("revisions").doc(String(revision)),record);tx.update(ref,{revision,updatedAt:stamp});const event={...scope,sessionId,personId:p.personId,revision,action:"academic_deliberation_conduct_"+record.state,workflow:"academic_deliberation",auditSchemaVersion:1,actorPersonId:member.personId,actorUid:ctx.uid,createdAt:stamp};tx.create(ref.collection("events").doc(String(revision)),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);return {...scope,sessionId,revision,state:record.state};
     }
     if(input.action==="save_deliberation_observation"){
       if(!writable(row,now)||stale||input.expectedRevision!==row.revision||input.expectedEvidenceDigest!==evidenceDigest||input.confirmReviewed!==true||!people.has(input.personId))deny("failed-precondition","Review the current student and open session.");
@@ -238,10 +280,11 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(!writable(row,now)||stale||!decisions.has(input.decision)||!people.has(input.personId)||!["not_reviewed","reviewed","follow_up_required"].includes(input.conductReview))deny("failed-precondition","The current review window, student or decision is unavailable.");
       const p=students.find(x=>x.personId===input.personId);
       if(input.expectedContextDigest!==p.contextDigest)deny("failed-precondition","Student attendance or observation context changed. Review again.");
+      if(criteria.conductScale.length&&input.conductReview==="reviewed"&&(!p.conduct?.current||p.conduct.state!=="approved"))deny("failed-precondition","A current independent conduct approval is required before marking conduct reviewed.");
       const {awardReview,awardName}=normalizeAwardDecision(input,p);
-      const followUp=normalizeFollowUp(input,p,row.participantPersonIds,now);
+      const followUp=normalizeFollowUp(input,p,row.participantPersonIds.filter(id=>id!==row.leaderPersonId),now);
       if(followUp&&!await authority(followUp.ownerPersonId,followUp.ownerPersonId===row.leaderPersonId))deny("failed-precondition","The follow-up owner no longer has session authority.");
-      const review={...scope,sessionId,personId:p.personId,revision,evidenceDigest,contextDigest:p.contextDigest,attendance:p.attendance,decision:input.decision,conductReview:input.conductReview,awardReview,awardName,followUp,reason,reviewedByPersonId:member.personId,reviewedAt:stamp};
+      const review={...scope,sessionId,personId:p.personId,revision,evidenceDigest,contextDigest:p.contextDigest,attendance:p.attendance,conductRevision:p.conduct?.current&&p.conduct.state==="approved"?p.conduct.revision:null,decision:input.decision,conductReview:input.conductReview,awardReview,awardName,followUp,reason,reviewedByPersonId:member.personId,reviewedAt:stamp};
       tx.set(ref.collection("student_reviews").doc(p.personId),review);
       tx.create(ref.collection("student_reviews").doc(p.personId).collection("revisions").doc(String(revision)),review);
       tx.update(ref,{revision,updatedAt:stamp});append("academic_deliberation_student_reviewed",{personId:p.personId,decision:input.decision,conductReview:input.conductReview,awardReview,followUpRequired:Boolean(followUp)});
