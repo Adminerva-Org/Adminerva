@@ -89,5 +89,6 @@ if(typeof document!=="undefined"){
     if(!document.documentElement.dataset.adminervaSchoolRoles){context=null;render();}
   }).observe(document.documentElement,{attributes:true,attributeFilter:["data-adminerva-school-roles"]});
   window.addEventListener("hashchange",render);
+  window.addEventListener("adminerva:directory-tab-changed",render);
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>{if(context)render();else mount();},{once:true});else mount();
 }
