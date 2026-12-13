@@ -1,4 +1,4 @@
-import {watchPreferences, savePreferences} from "../analytics/activity-client.mjs?v=e4976001438f";
+import {watchPreferences, savePreferences} from "../analytics/activity-client.mjs?v=80645cf6b711";
 
 export function mountActivityPreferences() {
   if (document.getElementById("activity-preferences-dialog")) return;
