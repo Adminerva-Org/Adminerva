@@ -490,7 +490,7 @@ if(panel&&list&&status&&schoolHost){
     if(!scope||auth.currentUser?.uid!==session.context.uid||scope.current?.schoolId!==session.context.schoolId)
       throw Error("The school or login changed. Your device copy has been retained.");
     scope.assertLease(session.lease);
-    const result=(await generalSubmissionsApi({schoolId:session.context.schoolId,action,taskId:session.context.taskId,...details})).data;
+    const result=(await generalSubmissionsApi({...details,schoolId:session.context.schoolId,action,taskId:session.context.taskId})).data;
     scope.assertLease(session.lease);
     if(auth.currentUser?.uid!==session.context.uid)throw Error("The login changed. Refresh before continuing.");
     return result;
@@ -508,7 +508,7 @@ if(panel&&list&&status&&schoolHost){
   async function syncGeneralCloudDraft(session){
     if(session.submitted||session.conflict||!session.remoteVerified)return false;
     if(session.inFlight)return session.inFlight;
-    const local=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
+    const local=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
     if(!local?.pending)return true;
     if(navigator.onLine===false){
       showDraftStatus(session,"Saved on this device · waiting for a connection to school cloud.");
@@ -523,7 +523,7 @@ if(panel&&list&&status&&schoolHost){
         });
         if(session.submitted){clearDeviceAssessmentDraft(deviceDraftStorage,session.context);return true;}
         session.revision=receipt.revision;
-        const current=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
+        const current=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
         if(current){
           const unchanged=sameDraftPayload(session.context.source,current.payload,submittedSnapshot.payload);
           const updated={
@@ -645,7 +645,7 @@ if(panel&&list&&status&&schoolHost){
     recoveryChoices.replaceChildren(localButton,cloudButton);
   }
   async function restoreGeneralCloudDraft(session,submittedResponse){
-    const local=readDeviceAssessmentDraft(deviceDraftStorage,session.context)||session.memoryDraft;
+    const local=session.memoryDraft||readDeviceAssessmentDraft(deviceDraftStorage,session.context);
     let cloud;
     try{
       cloud=await scopedDraft(session,"get_draft");
