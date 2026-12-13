@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createMobileSignInController,attachMobilePairingLifecycle} from "../apps/mobile/mobile-signin-controller.mjs";
 import {mobileSignInPresentation} from "../apps/mobile/mobile-signin-view.mjs";
+import {MobilePairingError} from "../apps/mobile/mobile-pairing.mjs";
 const pair={kind:"android",flowId:"A".repeat(43),verifier:"V".repeat(43),challenge:"C".repeat(43),confirmationCode:"12345678",browserUrl:"https://adminerva-org.github.io/Adminerva/native-connect.html?flow="+"A".repeat(43)};
 const authorized={state:"authorized",uid:"verified-uid",customToken:"secret-token-".repeat(4)};
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
@@ -165,4 +166,20 @@ test("a late pending authorization or network failure cannot redisplay an expire
   assert.equal(mobileSignInPresentation(c.getStatus()).code,null);
   assert.deepEqual(f.calls,["begin","cancel"]);
  }
+});
+
+test("blocked or throttled sign-in explains failure without redundant cancellation",async()=>{
+ for(const [reason,word] of [["service-not-ready",/not enabled or configured/],["rate-limited",/Too many/]]){
+  const calls=[];const f=fixture({exchange:async action=>{calls.push(action);throw new MobilePairingError(reason);}});
+  await f.controller.start();assert.deepEqual(calls,["begin"]);
+  assert.deepEqual(f.controller.getStatus(),{state:"error",reason});
+  assert.match(mobileSignInPresentation(f.controller.getStatus()).message,word);
+  assert.equal(mobileSignInPresentation(f.controller.getStatus()).canStart,true);
+ }
+});
+test("uncertain transport failures retain cleanup and specific guidance",async()=>{
+ const calls=[];const f=fixture({exchange:async action=>{calls.push(action);if(action==="begin")throw new MobilePairingError("request-timeout");return {state:"canceled"};}});
+ await f.controller.start();assert.deepEqual(calls,["begin","cancel"]);
+ assert.equal(f.controller.getStatus().reason,"request-timeout");
+ assert.match(mobileSignInPresentation(f.controller.getStatus()).message,/did not respond in time/);
 });

@@ -4,6 +4,10 @@
  */
 const ROOT="https://adminerva-org.github.io/Adminerva/";
 const ENDPOINT="https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff";
+// Only predefined, non-sensitive reasons leave the transport layer.
+export class MobilePairingError extends Error{
+ constructor(reason){super("Device authorization unavailable");this.name="MobilePairingError";this.reason=reason;}
+}
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 export async function createMobilePairing(kind,{cryptoImpl=globalThis.crypto}={}){
  if(!["android","ios"].includes(kind))throw Error("Unsupported mobile platform");
@@ -29,10 +33,22 @@ export async function exchangeMobilePairing(action,pairing,{fetchImpl=globalThis
  const timer=setTimeout(forwardAbort,timeoutMs);
  try{
  const response=await fetchImpl(ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data}),redirect:"error",credentials:"omit",signal:abort.signal});
- if(!response.ok)throw Error("Device authorization unavailable");
+ if(!response.ok){
+  let status="";
+  try{const body=await response.json();status=body?.error?.status;}catch{}
+  const reason=response.status===400&&status==="FAILED_PRECONDITION"?"service-not-ready":
+   response.status===429?"rate-limited":
+   [404,502,503,504].includes(response.status)?"service-unavailable":"start-failed";
+  throw new MobilePairingError(reason);
+ }
  const payload=await response.json(),result=payload?.result;
  if(payload?.error||!result||!["waiting","authorized","expired","unavailable","canceled"].includes(result.state))throw Error("Invalid authorization response");
  if(result.state==="authorized"&&(action!=="redeem"||typeof result.uid!=="string"||!result.uid||result.uid.length>128||typeof result.customToken!=="string"||result.customToken.length<32))throw Error("Invalid authorization credential");
  return result;
+ }catch(error){
+  if(error instanceof MobilePairingError)throw error;
+  if(abort.signal.aborted&&!signal?.aborted)throw new MobilePairingError("request-timeout");
+  if(error instanceof TypeError&&!signal?.aborted)throw new MobilePairingError("network-error");
+  throw error;
  }finally{clearTimeout(timer);signal?.removeEventListener("abort",forwardAbort);}
 }

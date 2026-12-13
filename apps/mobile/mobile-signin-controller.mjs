@@ -3,7 +3,7 @@
  * browser opener, account-isolated session admission and rollback adapters.
  * No persistent identifiers, tokens or school data are written here.
  */
-import {createMobilePairing,exchangeMobilePairing} from "./mobile-pairing.mjs";
+import {createMobilePairing,exchangeMobilePairing,MobilePairingError} from "./mobile-pairing.mjs";
 const MAX_AGE=5*60*1000;
 const TERMINAL=new Set(["idle","canceled","expired","unavailable","error"]);
 export function createMobileSignInController({
@@ -58,8 +58,14 @@ export function createMobileSignInController({
     f.deadline=Math.min(f.deadline,reply.expiresAtMs);
     if(expired(f)){await revoke(f);return terminal(f,"expired");}
     return waiting(f);
-   }catch{
-    if(live(f)){await revoke(f);return terminal(f,"error",{reason:"start-failed"});}
+   }catch(error){
+    if(live(f)){
+     const allowed=["service-not-ready","rate-limited","service-unavailable","request-timeout","network-error"];
+     const reason=error instanceof MobilePairingError&&allowed.includes(error.reason)?error.reason:"start-failed";
+     // Preserve cleanup for uncertain failures, including transport errors.
+     if(reason!=="service-not-ready"&&reason!=="rate-limited")await revoke(f);
+     return terminal(f,"error",{reason});
+    }
     return status;
    }
   });

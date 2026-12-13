@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash,webcrypto} from "node:crypto";
 import {readFileSync} from "node:fs";
-import {createMobilePairing,exchangeMobilePairing} from "../apps/mobile/mobile-pairing.mjs";
+import {createMobilePairing,exchangeMobilePairing,MobilePairingError} from "../apps/mobile/mobile-pairing.mjs";
 test("mobile cryptographic challenge matches the existing server protocol",async()=>{
  for(const kind of ["android","ios"]){
   const p=await createMobilePairing(kind,{cryptoImpl:webcrypto});
@@ -37,4 +37,17 @@ test("invalid or premature credentials are rejected",async()=>{
  await assert.rejects(exchangeMobilePairing("redeem",p,{fetchImpl}));
  await assert.rejects(exchangeMobilePairing("begin",p,{fetchImpl}));
  await assert.rejects(createMobilePairing("desktop",{cryptoImpl:webcrypto}));
+});
+
+test("begin failures use fixed safe categories without exposing server text",async()=>{
+ const p=await createMobilePairing("android",{cryptoImpl:webcrypto});
+ for(const [status,backend,reason] of [[400,"FAILED_PRECONDITION","service-not-ready"],[429,"RESOURCE_EXHAUSTED","rate-limited"],[503,"UNAVAILABLE","service-unavailable"],[404,"NOT_FOUND","service-unavailable"],[400,"INVALID_ARGUMENT","start-failed"]]){
+  await assert.rejects(exchangeMobilePairing("begin",p,{fetchImpl:async()=>({ok:false,status,json:async()=>({error:{status:backend,message:"private backend detail"}})})}),error=>error instanceof MobilePairingError&&error.reason===reason&&!String(error).includes("private backend detail"));
+ }
+ await assert.rejects(exchangeMobilePairing("begin",p,{fetchImpl:async()=>{throw new TypeError("private network detail");}}),error=>error.reason==="network-error"&&!String(error).includes("private network detail"));
+});
+test("native callable allows local origins without broadening general function CORS",()=>{
+ const source=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+ assert.match(source,/exports\.nativeClientHandoff=onCall\(\s*\{\.\.\.callOptions,cors:\[\.\.\.callOptions\.cors,"https:\/\/localhost","capacitor:\/\/localhost"\]/);
+ assert.doesNotMatch(source.split("\n").find(l=>l.startsWith("const callOptions=")),/localhost|capacitor:/);
 });
