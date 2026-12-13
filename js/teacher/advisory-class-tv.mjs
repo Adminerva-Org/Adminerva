@@ -1,5 +1,5 @@
 import {tvReleaseObservation} from "../class-tv/scope.mjs?v=20261214-release1";
-import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261211-1";
+import {createClassTvNoticeManager} from "../class-tv/notice-manager.mjs?v=20261214-schedule1";
 // Mounted only after the server confirms this selected section's active adviser.
 const buttonClass = "min-h-[44px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 disabled:opacity-50";
 const inputClass = "min-h-[44px] min-w-0 max-w-full w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base";
@@ -161,8 +161,8 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       theme.value=["midnight","ocean","forest","burgundy"].includes(settings.classroomTheme)?settings.classroomTheme:"midnight";
       const layoutLabel=node("label","Default layout","text-sm font-semibold");layoutLabel.htmlFor="class-tv-layout";
       const layout=node("select","","av-input min-h-[44px]");layout.id="class-tv-layout";
-      layout.add(new Option("Standard","standard"));layout.add(new Option("Timetable focus","timetable"));
-      layout.value=settings.classroomLayout==="timetable"?"timetable":"standard";
+      layout.add(new Option("Standard","standard"));layout.add(new Option("Timetable focus","timetable"));layout.add(new Option("Bulletin focus","bulletin"));
+      layout.value=["timetable","bulletin"].includes(settings.classroomLayout)?settings.classroomLayout:"standard";
       const effectsLabel=node("label","Default effects","text-sm font-semibold");effectsLabel.htmlFor="class-tv-effects";
       const effects=node("select","","av-input min-h-[44px]");effects.id="class-tv-effects";
       effects.add(new Option("Off","off"));effects.add(new Option("On (respects reduced motion)","on"));

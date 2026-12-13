@@ -164,6 +164,15 @@ try {
     await page.waitForFunction(()=>!document.getElementById("display-effects").disabled);
     await layout.click();
     assert.equal(await board.getAttribute("data-layout"),null);
+    const bulletin=page.getByRole("button",{name:"Bulletin focus",exact:true});
+    await bulletin.click();
+    assert.equal(await board.getAttribute("data-layout"),"bulletin");
+    assert.equal(await layout.getAttribute("aria-pressed"),"false");
+    for(const selector of [".schedule-panel",".feature-panel",".deadline-panel",".attendance-panel"])assert.ok(await page.locator(selector).isVisible());
+    await fits();
+    if(width>=1060)assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Bulletin layout must fit landscape");
+    await bulletin.click();
+    assert.equal(await board.getAttribute("data-layout"),null);
     await page.getByRole("button",{name:"School events",exact:true}).click();
     await page.getByRole("dialog").getByRole("heading",{name:"School events & announcements"}).waitFor();
     assert.match(await page.locator("#action-text").textContent(),/School event fixture[\s\S]+Public event/);

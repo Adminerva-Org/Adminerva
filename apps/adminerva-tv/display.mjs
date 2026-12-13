@@ -56,7 +56,7 @@ readingSize.addEventListener("click",()=>{
   // Recompute the ticker for its new font measurements.
   renderAnnouncement(true);
 });
-const layoutButton=byId("display-layout"), effectsButton=byId("display-effects");
+const layoutButton=byId("display-layout"), bulletinButton=byId("display-bulletin"), effectsButton=byId("display-effects");
 const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
 const finePointer=matchMedia("(pointer: fine)");
 const trail=new Set();
@@ -65,9 +65,10 @@ function clearTrail(){
   for(const dot of trail){dot.getAnimations().forEach(a=>a.cancel());dot.remove();}
   trail.clear();
 }
-function setFocusLayout(enabled){
-  if(enabled)board.dataset.layout="timetable";else delete board.dataset.layout;
-  layoutButton.setAttribute("aria-pressed",String(enabled));
+function setClassroomLayout(layout){
+  if(["timetable","bulletin"].includes(layout))board.dataset.layout=layout;else delete board.dataset.layout;
+  layoutButton.setAttribute("aria-pressed",String(layout==="timetable"));
+  bulletinButton.setAttribute("aria-pressed",String(layout==="bulletin"));
 }
 function setEffects(enabled){
   const active=enabled&&!reducedMotion.matches;
@@ -86,7 +87,7 @@ function applyAppearance(feed){
   byId("recitation").hidden=hideAttendance;
   if(hideAttendance&&actionMode==="recitation")clearAction();
   if(!lastAppearance||lastAppearance.theme!==next.theme)document.body.dataset.classroomTheme=next.theme;
-  if(!lastAppearance||lastAppearance.layout!==next.layout)setFocusLayout(next.layout==="timetable");
+  if(!lastAppearance||lastAppearance.layout!==next.layout)setClassroomLayout(next.layout);
   if(!lastAppearance||lastAppearance.effects!==next.effects)setEffects(next.effects);
   if(!lastAppearance||lastAppearance.readingSize!==next.readingSize)setLargeText(next.readingSize==="large");
   lastAppearance=next;
@@ -94,7 +95,12 @@ function applyAppearance(feed){
 reducedMotion.addEventListener("change",()=>setEffects(false));
 layoutButton.addEventListener("click",()=>{
   if(board.hidden||!connected)return;
-  setFocusLayout(board.dataset.layout!=="timetable");
+  setClassroomLayout(board.dataset.layout==="timetable"?"standard":"timetable");
+  renderAnnouncement(true);
+});
+bulletinButton.addEventListener("click",()=>{
+  if(board.hidden||!connected)return;
+  setClassroomLayout(board.dataset.layout==="bulletin"?"standard":"bulletin");
   renderAnnouncement(true);
 });
 effectsButton.addEventListener("click",()=>{
@@ -226,7 +232,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); board.querySelector(".attendance-panel").hidden=false; byId("recitation").hidden=false; setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderPrayerActions(); renderAttendance();
+    clearAction(); board.querySelector(".attendance-panel").hidden=false; byId("recitation").hidden=false; setLargeText(false); setClassroomLayout("standard"); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderPrayerActions(); renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
