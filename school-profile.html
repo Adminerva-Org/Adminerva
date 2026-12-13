@@ -132,6 +132,14 @@
       <label class="text-sm font-bold">Proposed retention (days)
         <input name="retentionDays" class="sp-input mt-1" type="number" min="1" max="30" step="1" value="7" required disabled>
       </label>
+      <fieldset class="sp-row grid gap-2"><legend class="text-sm font-bold">Policy reference (optional draft metadata)</legend>
+      <p class="sp-muted">Use an authorized document reference, not student details or a private document attachment. If supplied, complete the source, edition, section and reason. Dates are proposals only.</p>
+      <label class="text-sm font-bold">Source reference<input name="policySource" class="sp-input" maxlength="160" disabled></label>
+      <label class="text-sm font-bold">Edition / version<input name="policyEdition" class="sp-input" maxlength="80" disabled></label>
+      <label class="text-sm font-bold">Section<input name="policySection" class="sp-input" maxlength="120" disabled></label>
+      <label class="text-sm font-bold">Revision reason<input name="policyReason" class="sp-input" maxlength="500" disabled></label>
+      <label class="text-sm font-bold">Proposed effective date<input name="policyDate" class="sp-input" type="date" disabled></label>
+      </fieldset>
       <div class="flex flex-wrap gap-2"><button class="sp-btn primary" type="submit" disabled>Save draft</button><button id="sp-exam-policy-reload" class="sp-btn" type="button">Reload draft</button></div>
       <div class="flex flex-wrap gap-2"><button id="sp-exam-notice-approve" class="sp-btn" type="button" disabled>Approve saved notice for display</button><button id="sp-exam-notice-withdraw" class="sp-btn" type="button" disabled>Withdraw approved notice</button></div>
       <p id="sp-exam-policy-status" class="sp-muted" role="status" aria-live="polite">Open to load the draft.</p>
@@ -202,7 +210,7 @@
 <script src="js/core/adminerva-loader.js?v=09e4d652bd7d"></script>
 <script defer src="js/core/adminerva-nav.js?v=09e4d652bd7d"></script>
 <script type="module" src="js/core/auth-guard-v4-pilot.js?v=09e4d652bd7d"></script>
-<script type="module" src="js/school-admin/school-profile.mjs?v=20261214-policy-directory1"></script>
+<script type="module" src="js/school-admin/school-profile.mjs?v=20261214-policy-directory2"></script>
 <script type="module" src="js/school-admin/workflow-shell.mjs?v=09e4d652bd7d"></script>
 </body>
 </html>
