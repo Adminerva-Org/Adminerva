@@ -351,3 +351,33 @@ test("exact-account reviews require platform authority, school scope and purpose
  assert.ok([...docs.values()].some(row=>row.action==="governance_permission_viewed"&&row.targetUid==="target"&&row.schoolId==="school-a"));
  assert.ok([...docs.values()].some(row=>row.action==="governance_session_viewed"&&row.targetUid==="target"));
 });
+
+test("operational feature controls and emergency monitoring pause are scoped, audited and revision checked",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_operations/monitoring_policy",{revision:4,automatedChecks:true,automaticIncidents:true,dailyDigest:true,monthlyBudgetPHP:400});
+ await assert.rejects(api(request("governance_controls",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_pause_monitoring",{revision:4,confirmPause:true},"teacher")),/System Administrator/);
+ const controls=await api(request("governance_controls"));
+ assert.equal(controls.revision,4);assert.equal(controls.automatedChecks,true);assert.equal(controls.monthlyBudgetPHP,undefined);
+ await assert.rejects(api(request("governance_pause_monitoring",{revision:4})),{code:"invalid-argument"});
+ await assert.rejects(api(request("governance_pause_monitoring",{revision:3,confirmPause:true})),{code:"failed-precondition"});
+ const paused=await api(request("governance_pause_monitoring",{revision:4,confirmPause:true,automatedChecks:true}));
+ assert.equal(paused.policy.revision,5);assert.equal(paused.policy.automatedChecks,false);assert.equal(paused.policy.automaticIncidents,false);assert.equal(paused.policy.dailyDigest,false);
+ assert.equal(docs.get("platform_operations/monitoring_policy").monthlyBudgetPHP,400);
+ assert.ok([...docs.values()].some(row=>row.action==="monitoring_policy_changed"&&row.actorUid==="owner"&&row.revision===5));
+});
+test("school rollout and integrity reviews never return private configuration or cross-school records",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_schools/school-a",{state:"pilot",productionAuthorized:false,compatibilityMode:"v4_only",aiEnabled:false,secret:"private-secret"});
+ docs.set("schools/school-a/memberships/admin-a",{schoolId:"school-a",status:"active",roles:["school_admin"]});
+ docs.set("schools/school-a/people/student-private",{schoolId:"school-a",kind:"student",status:"active",displayName:"Private Name"});
+ docs.set("schools/school-a/private_config/ai",{enabled:true,apiKey:"private-secret"});
+ docs.set("schools/school-b/memberships/admin-b",{schoolId:"school-b",status:"active",roles:["school_admin"]});
+ await assert.rejects(api(request("governance_integrity",{schoolId:"school-a"},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_rollout",{schoolId:"../bad"})),{code:"invalid-argument"});
+ const rollout=await api(request("governance_rollout",{schoolId:"school-a"}));assert.equal(rollout.state,"pilot");assert.equal(rollout.productionAuthorized,false);assert.equal(rollout.storageEnabled,null);
+ const review=await api(request("governance_integrity",{schoolId:"school-a"}));assert.equal(review.coverage,"bounded_setup_relationship_review");assert.equal(review.steps.find(s=>s.id==="school_admin").count,1);
+ assert.ok(!review.steps.some(s=>s.id==="school_ai"||s.id==="file_policy"));
+ assert.doesNotMatch(JSON.stringify([rollout,review]),/private-secret|Private Name|student-private|admin-b/);
+ assert.ok([...docs.values()].some(row=>row.action==="governance_integrity_viewed"&&row.schoolId==="school-a"));
+});
