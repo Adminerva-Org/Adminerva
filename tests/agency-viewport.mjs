@@ -29,7 +29,9 @@ try{
  for(const [width,height] of [[1600,900],[1024,768],[768,1024],[430,900],[320,740],[740,360]]){
   const page=await browser.newPage({viewport:{width,height},reducedMotion:"reduce"});
   await page.route("https://www.gstatic.com/firebasejs/**",route=>route.fulfill({contentType:"text/javascript",headers:{"Access-Control-Allow-Origin":"*"},body:route.request().url().includes("firebase-auth")?"export const onAuthStateChanged=(auth,cb)=>queueMicrotask(()=>cb(auth.currentUser));":callable}));
-  await page.goto(origin+"/");await page.locator(".ah-station").first().waitFor();
+  await page.goto(origin+"/");await page.locator(".ah-station").first().waitFor({state:"attached"});
+  await page.locator("#ah-queue-summary .ah-queue-tile").first().waitFor();
+  if(width<=900)assert.equal(await page.locator(".ah-work-panel").isVisible(),true);
   assert.equal(await page.locator(".ah-station").count(),6);
   const assertWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+3),"Horizontal overflow at "+width);
   await assertWidth();
