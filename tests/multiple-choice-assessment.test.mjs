@@ -362,3 +362,19 @@ test("Matching private blueprint uses canonical rubric and no institutional defa
  assert.equal(draft.matchingSettings.shuffleChoices,true);
  assert.throws(()=>reusableContent({...input,personalization:{enabled:true}}));
 });
+
+test("Matching teacher editor validation and recovery preserve incomplete private work",async()=>{
+ const {readMatchingDraft}=await import("../js/assessment/matching-editor.mjs");
+ const {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery}=await import("../js/assessment/teacher-draft-recovery.mjs");
+ const group={id:"g",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:"2",correctOptionId:"a"},{id:"p2",prompt:"Second",points:"1",correctOptionId:"b"}]};
+ const parsed=readMatchingDraft([group]);
+ assert.equal(parsed[0].pairs[0].points,2);
+ assert.throws(()=>readMatchingDraft([{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:"a"}))}]));
+ assert.throws(()=>readMatchingDraft([{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:null}))}]));
+ const scope={uid:"teacher",schoolId:"school",slot:"new"},values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+ const record={version:1,...scope,revision:0,createKey:null,fields:{...Object.fromEntries(Object.keys(teacherDraftFields).map(k=>[k,""])),defaultSubmissionSource:"matching"},shuffleQuestions:false,shuffleChoices:false,multipleChoiceQuestions:[],identificationQuestions:[],matchingGroups:[{...group,pairs:group.pairs.map(p=>({...p,correctOptionId:null}))}],matchingSettings:{version:1,shuffleQuestions:true,shuffleChoices:false}};
+ writeTeacherDraftRecovery(storage,scope,record);
+ assert.deepEqual(readTeacherDraftRecovery(storage,scope),record);
+ assert.equal(readTeacherDraftRecovery(storage,{...scope,schoolId:"other"}),null);
+ assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,matchingSettings:undefined}));
+});

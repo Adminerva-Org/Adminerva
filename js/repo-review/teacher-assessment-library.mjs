@@ -1294,6 +1294,7 @@ function render(){
       controls.append(actionButton("Restore private draft",()=>openBlueprintLifecycle(item,"restore")));
     }else if(item.canShare){
       controls.append(actionButton("Edit",()=>edit(item),true));
+      if(item.defaultSubmissionSource==="matching")controls.append(actionButton("Make a copy",()=>void write("copy",{resourceId:item.id},"Independent private copy created. The source remains unchanged.").catch(()=>{}),true));
       controls.append(actionButton("Share",()=>void share(item)));
       if(personalized(item))controls.append(actionButton(item.legacyImport?.assessmentId?"New school pool":"Personalization",()=>void loadPersonalization(item)));
       if(item.defaultSubmissionSource==="matching"||(item.defaultSubmissionSource==="identification"&&!identificationDeploymentReady)){controls.append(choiceControl("span",{className:"tl-muted",textContent:"Private preparation · deployment pending"}));}
