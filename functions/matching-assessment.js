@@ -2,7 +2,7 @@
 // Development only: no callable or deployment source is registered.
 // Use one bank per group and canonical objective score/rubric primitives.
 const {TenantAccessError}=require("./tenant-access.js");
-const {normalizeQuestions,freezeQuestions,normalizeAnswers,checkedChoiceScores,assertChoiceAuthoringCapacity,normalizeChoiceSettings,choicePresentation,CHOICE_CONTENT_BUDGET_BYTES}=require("./multiple-choice-assessment.js");
+const {normalizeQuestions,freezeQuestions,normalizeAnswers,checkedChoiceScores,summarizeChoiceResponses,assertChoiceAuthoringCapacity,normalizeChoiceSettings,choicePresentation,CHOICE_CONTENT_BUDGET_BYTES}=require("./multiple-choice-assessment.js");
 const fail=message=>{throw new TenantAccessError("invalid-argument",message);};
 const validId=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
 function flatten(groups){
@@ -95,4 +95,20 @@ function normalizeMatchingDraft(groups){
  const key=new Map(frozen.key.map(k=>[k.questionId,k.correctOptionId]));
  return {groups:frozen.questions.map(g=>({...g,pairs:g.pairs.map(p=>({...p,correctOptionId:key.get(p.id)}))})),rubric:frozen.rubric};
 }
-module.exports={MATCHING_SOURCE:"matching",normalizeMatchingDraft,freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores,matchingPresentation};
+// Pure canonical task/key projection; no callable or grade writer.
+function matchingDeploymentContent(groups,settings){
+ const frozen=freezeMatchingQuestions(groups);
+ return {publicContent:{matchingGroups:frozen.questions,matchingSettings:normalizeChoiceSettings(settings),rubric:frozen.rubric,rubricMax:frozen.rubric.reduce((n,r)=>n+r.points,0)},privateContent:{matchingKey:frozen.key}};
+}
+// Only consume responses already authorized and verified by a future caller.
+function summarizeMatchingResponses(questions,key,rubric,responses){
+ if(!Array.isArray(responses)||responses.length>200)fail("Matching review requires response pagination beyond 200 records.");
+ const normalized=responses.map(answers=>normalizeMatchingAnswers(questions,answers));
+ checkedMatchingScores(questions,key,[],rubric);
+ const summary=summarizeChoiceResponses(publicRows(questions),key,rubric,normalized);
+ const groupIds=new Map(questions.flatMap(g=>g.pairs.map(p=>[p.id,g.id])));
+ const result={...summary,items:summary.items.map(item=>({...item,groupId:groupIds.get(item.questionId)}))};
+ if(Buffer.byteLength(JSON.stringify(result),"utf8")>512*1024)fail("Matching response analysis requires question-scoped pagination.");
+ return result;
+}
+module.exports={MATCHING_SOURCE:"matching",normalizeMatchingDraft,freezeMatchingQuestions,normalizeMatchingAnswers,checkedMatchingScores,matchingPresentation,matchingDeploymentContent,summarizeMatchingResponses};

@@ -378,3 +378,23 @@ test("Matching teacher editor validation and recovery preserve incomplete privat
  assert.equal(readTeacherDraftRecovery(storage,{...scope,schoolId:"other"}),null);
  assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,matchingSettings:undefined}));
 });
+
+test("Matching public preview and aggregate analysis share exact IDs and scores",async()=>{
+ const {matchingDeploymentContent,summarizeMatchingResponses}=require("../functions/matching-assessment.js");
+ const {publicMatchingPreview,normalizeMatchingResponse}=await import("../js/student/matching-response.mjs");
+ const draft=[{id:"g",prompt:"Match",allowReuse:false,options:[{id:"a",text:"A"},{id:"b",text:"B"}],pairs:[{id:"p1",prompt:"First",points:2,correctOptionId:"a"},{id:"p2",prompt:"Second",points:1,correctOptionId:"b"}]}];
+ const {publicContent,privateContent}=matchingDeploymentContent(draft,{shuffleChoices:true});
+ assert.deepEqual(publicMatchingPreview(draft),publicContent.matchingGroups);
+ assert.equal(JSON.stringify(publicContent).includes("correctOptionId"),false);
+ assert.equal(publicContent.rubricMax,3);
+ assert.throws(()=>normalizeMatchingResponse(draft,[]));
+ const partial=[{questionId:"p1",optionId:"a"}],complete=[...partial,{questionId:"p2",optionId:"b"}];
+ assert.deepEqual(normalizeMatchingResponse(publicContent.matchingGroups,[...complete].reverse()),complete);
+ assert.throws(()=>normalizeMatchingResponse(publicContent.matchingGroups,[...partial,{questionId:"p2",optionId:"a"}]));
+ assert.throws(()=>normalizeMatchingResponse(publicContent.matchingGroups,[{questionId:"unknown",optionId:"a"}]));
+ const summary=summarizeMatchingResponses(publicContent.matchingGroups,privateContent.matchingKey,publicContent.rubric,[[],partial,complete]);
+ assert.equal(summary.responses,3);assert.equal(summary.maximum,3);assert.equal(summary.mean,5/3);
+ assert.equal(summary.items[0].groupId,"g");assert.equal(summary.items[0].correct,2);assert.equal(summary.items[1].unanswered,2);
+ assert.deepEqual(summary.distribution,[{score:0,count:1},{score:2,count:1},{score:3,count:1}]);
+ assert.throws(()=>summarizeMatchingResponses(publicContent.matchingGroups,privateContent.matchingKey,publicContent.rubric,Array.from({length:201},()=>[])));
+});

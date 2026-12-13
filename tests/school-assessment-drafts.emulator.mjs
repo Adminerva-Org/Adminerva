@@ -127,8 +127,8 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   await governanceRef.set({...lockedHead,officialRecording:{}});
   const replayOpen=await assign(req(teacher,"open_exam",{taskId:examId,expectedRevision:opened.revision}));
   assert.equal(replayOpen.alreadyCurrent,true);
-  const closed=await assign(req(teacher,"close_exam",{taskId:examId,expectedRevision:opened.revision}));
-  assert.equal(closed.manualAccessState,"closed");
+  const examClosed=await assign(req(teacher,"close_exam",{taskId:examId,expectedRevision:opened.revision}));
+  assert.equal(examClosed.manualAccessState,"closed");
   await governanceRef.delete();
   await examRef.delete();
 

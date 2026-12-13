@@ -130,3 +130,17 @@ test("delayed response saves cannot acquire another school or login scope",async
  assert.equal((source.match(/session\.memoryDraft\|\|readDeviceAssessmentDraft\(deviceDraftStorage,session\.context\)/g)||[]).length,3);
  assert.match(source,/Submission confirmed; assignment refresh failed/);
 });
+
+test("matching drafts retain partial selected IDs under existing school and login scope",()=>{
+ const scope={...context,source:"matching"},db=storage(),payload={answers:[{questionId:"p2",optionId:"b"},{questionId:"p1",optionId:"a"}]};
+ assert.equal(writeDeviceAssessmentDraft(db,scope,{payload,pending:true,revision:4,submissionVersion:1}),true);
+ const stored=readDeviceAssessmentDraft(db,scope);
+ assert.equal(stored.revision,4);assert.equal(stored.submissionVersion,1);
+ assert.equal(sameDraftPayload("matching",stored.payload,payload),true);
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,schoolId:"other"}),null);
+ assert.equal(readDeviceAssessmentDraft(db,{...scope,source:"multiple_choice"}),null);
+ assert.throws(()=>draftPayload("matching",{answers:[payload.answers[0],payload.answers[0]]}));
+ assert.equal(preserveRecoveryAssessmentDraft(db,scope,stored),true);
+ clearDeviceAssessmentDraft(db,scope);
+ assert.deepEqual(readRecoveryAssessmentDraft(db,scope).payload,stored.payload);
+});

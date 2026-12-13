@@ -1,3 +1,4 @@
+import {createMatchingResponse,publicMatchingPreview} from "../student/matching-response.mjs?v=1";
 import {createMatchingEditor,readMatchingDraft} from "../assessment/matching-editor.mjs?v=1";
 import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=2";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=1";
@@ -961,6 +962,9 @@ function showPreview(item){
   el("tl-preview-personalization").textContent=item.defaultSubmissionSource==="multiple_choice"?choiceSettingsLabel(item.choiceSettings):personalized(item)
     ?"Personalized Studio assessment · variant count calculated when deployment classes are selected. Private prompts/evaluator notes are not included in shared previews."
     :"Standard assessment · one task for the class.";
+  const matchingPreview=el("tl-preview-matching"),matchingHost=el("tl-preview-matching-response");
+  matchingHost.replaceChildren();matchingPreview.hidden=item.defaultSubmissionSource!=="matching";
+  if(!matchingPreview.hidden){try{createMatchingResponse(matchingHost,publicMatchingPreview(item.matchingGroups));}catch(error){matchingHost.textContent="Preview unavailable: "+error.message;}}
   previewDialog.showModal();
 }
 
