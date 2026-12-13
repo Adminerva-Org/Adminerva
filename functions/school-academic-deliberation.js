@@ -136,7 +136,8 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     const currentRegs=reg.docs.filter(d=>d.data().status==="active");
     if(!currentRegs.length||currentRegs.length>100||currentRegs.some(d=>!same(d.data())||!id(d.data().personId))||new Set(currentRegs.map(d=>d.data().personId)).size!==currentRegs.length)deny("failed-precondition","Official registration cohort requires reconciliation.");
     const people=new Map();
-    for(const d of currentRegs){const p=await get("people/"+d.data().personId);if(!active(p)||p.kind!=="student")deny("failed-precondition","Student identity requires reconciliation.");people.set(d.data().personId,{personId:d.data().personId,name:String(p.displayName||"Student").slice(0,160),registrationId:d.id,grades:[],missing:[]});}
+    const studentPeople=await Promise.all(currentRegs.map(d=>get("people/"+d.data().personId)));
+    currentRegs.forEach((d,i)=>{const p=studentPeople[i];if(!active(p)||p.kind!=="student")deny("failed-precondition","Student identity requires reconciliation.");people.set(d.data().personId,{personId:d.data().personId,name:String(p.displayName||"Student").slice(0,160),registrationId:d.id,grades:[],missing:[]});});
     const bindings=[];
     for(const d of offerings){
       const o=d.data(),offeringId=d.id,head=await get("class_record_finalizations/"+offeringId);
@@ -146,13 +147,14 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(enrolled.some(x=>!same(x)||x.offeringId!==offeringId||x.subjectId!==o.subjectId||!id(x.personId))||new Set(enrolled.map(x=>x.personId)).size!==enrolled.length)deny("data-loss","Class enrollment scope requires reconciliation.");
       const enrollmentByPerson=new Map(enrolled.map(x=>[x.personId,x]));
       const expected=[...people.values()].filter(p=>o.rosterMode!=="selective"||enrollmentByPerson.has(p.personId));
+      if(!["section","selective"].includes(o.rosterMode))deny("failed-precondition","Class roster mode must be reviewed before deliberation.");
       const verified=head&&officialRecordingMatches(head,ctx.schoolId,offeringId)&&!head.academicRecordReview&&positive(head.revision)&&same({...head,programId:o.programId})&&head.subjectId===o.subjectId;
       let grades=[];
       if(verified){
         const header=await get("class_record_finalizations/"+offeringId+"/revisions/"+head.revision);
         if(!Array.isArray(header?.personIds)||header.personIds.length>100||header.personIds.some(p=>!id(p)))deny("data-loss","Official revision roster requires reconciliation.");
         const receipt=await get("academic_grade_submissions/"+head.officialRecording.submissionId);
-        if(receipt?.schoolId!==ctx.schoolId||receipt.offeringId!==offeringId||receipt.state!=="officially_recorded"||receipt.finalizationRevision!==head.revision||receipt.sourceDigest!==head.sourceDigest||receipt.officialRecording?.recordedByPersonId!==head.officialRecording.recordedByPersonId)deny("data-loss","Official recording receipt requires reconciliation.");
+        if(receipt?.schoolId!==ctx.schoolId||receipt.offeringId!==offeringId||!same(receipt)||receipt.subjectId!==o.subjectId||receipt.state!=="officially_recorded"||receipt.finalizationRevision!==head.revision||receipt.sourceDigest!==head.sourceDigest||receipt.officialRecording?.recordedByPersonId!==head.officialRecording.recordedByPersonId)deny("data-loss","Official recording receipt requires reconciliation.");
         grades=await Promise.all(header.personIds.map(p=>get("class_record_period_grades/"+hash(offeringId,p)+"/revisions/"+head.revision)));
         if(!gradeSubmissionEvidenceMatches({schoolId:ctx.schoolId,offeringId,offering:o,revision:head.revision,sheetRevision:head.sheetRevision,sourceDigest:head.sourceDigest,head,header,grades}))deny("data-loss","Official grade evidence requires reconciliation.");
         bindings.push({offeringId,revision:head.revision,sourceDigest:head.sourceDigest});
@@ -190,6 +192,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(!["not_reviewed","reviewed","follow_up_required"].includes(awardReview))deny("invalid-argument","Choose the award review status.");
       const review={...scope,sessionId,personId:p.personId,revision,evidenceDigest,decision:input.decision,conductReview:input.conductReview,awardReview,reason,reviewedByPersonId:member.personId,reviewedAt:stamp};
       tx.set(ref.collection("student_reviews").doc(p.personId),review);
+      tx.create(ref.collection("student_reviews").doc(p.personId).collection("revisions").doc(String(revision)),review);
       tx.update(ref,{revision,updatedAt:stamp});append("academic_deliberation_student_reviewed",{personId:p.personId,decision:input.decision,conductReview:input.conductReview,awardReview});
       return {...scope,sessionId,revision,state:row.state};
     }
