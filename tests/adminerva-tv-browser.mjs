@@ -128,6 +128,20 @@ try {
     await page.waitForFunction(first=>document.getElementById("announcement-track").getAnimations()[0]?.currentTime>first+80,firstPosition);
     await page.getByText("Officer submission", {exact:false}).waitFor();
     assert.equal(await page.locator("#count-present").textContent(),"2");
+    const size=page.getByRole("button",{name:"Large text",exact:true});
+    const originalSize=await page.locator("#schedule li").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+    await size.click();
+    assert.equal(await size.getAttribute("aria-pressed"),"true");
+    assert.equal(await board.getAttribute("data-reading"),"large");
+    assert.ok(await page.locator("#schedule li").first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize))>originalSize);
+    await fits();
+    if(width>=1060)assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Large text must retain landscape fit");
+    await size.click();
+    assert.equal(await size.getAttribute("aria-pressed"),"false");
+    await page.getByRole("button",{name:"School events",exact:true}).click();
+    await page.getByRole("dialog").getByRole("heading",{name:"School events & announcements"}).waitFor();
+    assert.match(await page.locator("#action-text").textContent(),/School event fixture[\s\S]+Public event/);
+    await page.getByRole("button",{name:"Close classroom action"}).click();
     await page.getByRole("button",{name:"Opening prayer"}).click();
     await page.getByRole("dialog").getByRole("heading",{name:"Fixture opening prayer"}).waitFor();
     await page.getByRole("button",{name:"Close classroom action"}).click();
@@ -173,12 +187,14 @@ try {
       await page.locator('[data-schedule="now"]').getByText("Fixture programming",{exact:false}).waitFor();
     }
     const feedsBeforeOffline = feedCalls;
-    await page.getByRole("button",{name:"Opening prayer"}).click();
+    await page.getByRole("button",{name:"Large text",exact:true}).click();
+    await page.getByRole("button",{name:width===320?"School events":"Opening prayer",exact:true}).click();
     await context.setOffline(true);
     await page.getByText("Offline. Display content is hidden.",{exact:true}).waitFor();
     assert.equal(await board.isHidden(),true);
     assert.equal(await page.locator("#class-action").isVisible(),false);
     assert.equal(await page.locator("#action-text").textContent(),"");
+    assert.equal(await board.getAttribute("data-reading"),null,"Offline state resets the local reading preference");
     assert.equal(await page.locator("#attendance-counts").isHidden(),true);
     assert.equal(await board.getByText(literalNotice,{exact:true}).count(),0,"Offline notices must leave the DOM");
     assert.equal(await board.locator(".schedule-marker").count(),0,"Offline schedule markers must leave the DOM");
