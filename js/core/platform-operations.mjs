@@ -120,11 +120,40 @@ function renderVisuals(data){
   for(const row of model.series){const col=node("div","","opc-visual-column");col.dataset.coverage=row.latency===null?"uncovered":row.coverage;col.title=when(row.at)+" · "+(row.latency===null?"No timed events":row.latency+" ms P95");col.setAttribute("role","img");col.setAttribute("aria-label",col.title);const bar=node("div","","opc-visual-latency");if(row.latency!==null&&row.coverage!=="uncovered")bar.style.height=Math.max(2,row.latency/max*100)+"%";col.append(bar);plot.append(col);}latency.append(plot,node("p","Hatched = missing or incomplete timed evidence.","opc-visual-caption"));
  }else latency.append(node("p","No timed backend sample.","opc-muted"));
  const failures=metricCard(host,"Backend failures by service","Top five returned services ranked by recorded failures.",detailHref("opc-backend"));barRows(failures,model.backend);
- const infra=metricCard(host,"Infrastructure & online presence","These metrics require additional authorized sources.",detailHref("opc-health"));
- for(const label of ["Concurrent signed-in users","Network bandwidth / requests","Database reads / writes","Database storage / traffic"]){const row=node("div","","opc-visual-bar-label");row.append(node("span",label),node("strong","Not connected"));infra.append(row);}
+ const presence=metricCard(host,"Recently observed accounts","Distinct accounts with browser diagnostic events in the last 15 minutes, not live sign-ins.",logsHref());
+ const recent=data.trends?.activity;
+ const observed=data.sources?.trends==="available"&&Number.isFinite(recent?.recentBrowserAccounts15m)?recent.recentBrowserAccounts15m:null;
+ presence.append(node("strong",observed===null?"—":observed.toLocaleString()+(recent.recentBrowserWindowCapped?"+":""),"opc-cloud-value"),node("p","Coverage depends on browser reporting and collection limits. Concurrent signed-in users: not connected.","opc-visual-caption"));
+ const infra=metricCard(host,"Infrastructure traffic","Read-only Google Cloud project metrics; load on demand.",detailHref("opc-cloud-metrics"));
+ renderCloudLoader(infra);
+}
+function renderCloudLoader(host){
+ const output=node("div","","opc-cloud-results"),load=button("Load infrastructure metrics",async()=>{
+  if(!current()||load.disabled)return;
+  const turn=epoch,uid=owner,hours=windowHours();load.disabled=true;output.replaceChildren(node("p","Loading cloud metrics…","opc-muted"));
+  try{
+   const result=await call("infrastructure_metrics");
+   if(turn!==epoch||uid!==owner||auth.currentUser?.uid!==uid||hours!==windowHours()||!host.isConnected)return;
+   output.replaceChildren();
+   if(!result?.metrics?.length){output.append(node("p",result?.state==="not_configured"?"Cloud Monitoring access is not enabled.":"Cloud metrics unavailable.","opc-muted"));return;}
+   output.append(node("p","Project-scoped totals from reported intervals, ending "+when(result.windowEndAt)+". Missing intervals are not zeros.","opc-visual-caption"));
+   for(const metric of result.metrics){
+    const panel=node("section","","opc-cloud-metric"),value=metric.total===null?"—":metric.unit==="bytes"?(metric.total/1048576).toLocaleString(undefined,{maximumFractionDigits:2})+" MiB":metric.total.toLocaleString();
+    panel.append(node("h3",metric.label),node("strong",value,"opc-cloud-value"),node("p",metric.state.replaceAll("_"," "),"opc-visual-caption"));
+    if(metric.points?.some(p=>p.value!==null)){
+     const plot=node("div","","opc-visual-plot"),max=Math.max(1,...metric.points.map(p=>p.value??0));
+     for(const point of metric.points){const col=node("div","","opc-visual-column");col.dataset.coverage=point.value===null?"uncovered":"sampled";col.title=when(point.at)+" · "+(point.value===null?"Not reported":point.value.toLocaleString()+(metric.unit==="bytes"?" bytes":""));col.setAttribute("role","img");col.setAttribute("aria-label",col.title);const bar=node("div","","opc-visual-latency");if(point.value!==null)bar.style.height=(point.value/max*100)+"%";col.append(bar);plot.append(col);}panel.append(plot);
+    }
+    output.append(panel);
+   }
+  }catch{if(turn===epoch&&uid===owner&&hours===windowHours()&&host.isConnected)output.replaceChildren(node("p","Unable to load cloud metrics. Refresh or verify monitoring access.","opc-muted"));}
+  finally{if(host.isConnected)load.disabled=false;}
+ });
+ host.append(load,output);
+
 }
 function render(data){
- sourceStates=data.sources||{};viewLinks();renderAttention(data);renderVisuals(data);
+ sourceStates=data.sources||{};viewLinks();renderAttention(data);renderVisuals(data);const cloud=$("opc-cloud-metrics");cloud.replaceChildren(node("h2","Infrastructure metrics"),node("p","Cloud Run network traffic and Firestore operations for this cloud project. Not total website traffic or exact billing.","opc-muted"));if(detailView)renderCloudLoader(cloud);
  const impact=data.impact,trends=data.trends,host=$("opc-summary");host.replaceChildren();
  const services=data.health?.services||[];const healthLabel=$("opc-health-summary");if(healthLabel)healthLabel.textContent=!available("health")?" · Unavailable":!services.length?" · No probe recorded":" · "+services.filter(row=>row.state==="healthy").length+"/"+services.length+" healthy at last recorded probe";
  for(const [label,value] of [["Active incidents (loaded)",available("incidents")?(data.incidents||[]).filter(row=>row.status!=="resolved").length+(data.incidentsTruncated?"+":""):"Unavailable"],["Observed accounts",impact?.observedAccounts??"Unavailable"],["Failure events",impact?.severityCounts?.failure??"Unavailable"],["Warnings",impact?.severityCounts?.warning??"Unavailable"],["P95 backend latency",!trends?"Unavailable":trends.backendDurationP95Ms==null?"—":trends.backendDurationP95Ms+" ms"]]){const item=node("div","","opc-stat");item.append(node("span",label),node("strong",value));host.append(item);}
