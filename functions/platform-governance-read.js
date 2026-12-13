@@ -1,4 +1,5 @@
 "use strict";
+const {activeRoles,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
 const SOURCES=["platform_audit","platform_operations_audit"];
 const LIMIT=100;
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v)?v:null;
@@ -38,4 +39,24 @@ async function readSecurityEvents(db){
  return {...audit,scannedRows:audit.rows.length,coverage:"administrative_audit_sample_only",
   rows:audit.rows.filter(row=>SECURITY_ACTIONS.has(row.action)).map(row=>({...row,category:SECURITY_ACTIONS.get(row.action)}))};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents};
+// Review exact records, not impersonated tokens, effective resource ACLs or live sessions.
+async function inspectAccount(db,auth,{targetUid,schoolId,sessionOnly=false}){
+ if(!identifier(targetUid)||targetUid==="."||targetUid==="..")throw new TenantAccessError("invalid-argument","Enter an exact account UID.");
+ if(!sessionOnly)checkedSchoolId(schoolId);
+ const result=await auth.getUsers([{uid:targetUid}]);
+ if(!Array.isArray(result.users))throw new TenantAccessError("unavailable","Account lookup unavailable.");
+ const user=result.users.find(u=>u.uid===targetUid);
+ const identity=!user?"not_found":user.disabled?"disabled":user.emailVerified?"enabled_verified":"enabled_unverified";
+ const stamp=value=>{const n=typeof value==="string"?Date.parse(value):NaN;return Number.isFinite(n)&&n>0?n:null;};
+ if(sessionOnly)return {uid:targetUid,identity,lastSignInAt:stamp(user?.metadata?.lastSignInTime),tokensValidAfter:stamp(user?.tokensValidAfterTime),coverage:"auth_metadata_only",activeSessions:null};
+ const [school,member,grant]=await Promise.all([db.doc("platform_schools/"+schoolId).get(),db.doc("schools/"+schoolId+"/memberships/"+targetUid).get(),db.doc("platform_admins/"+targetUid).get()]);
+ if(!school.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const s=school.data()||{},m=member.exists?member.data():null,g=grant.exists?grant.data():null;
+ const roles=m?.schoolId===schoolId?activeRoles(m):[];
+ const schoolState=["active","pilot","draft","suspended","archived"].includes(s.state)?s.state:"unknown";
+ const schoolMembership= !m?"not_found":m.schoolId!==schoolId?"scope_mismatch":m.status!=="active"?"inactive":roles.length?"active":"no_recognized_roles";
+ const explicitPlatformGrant=g?.role==="platform_admin"&&g.status==="active"?"active":g?"not_active":"not_found";
+ const ordinarySchoolAccess=identity==="enabled_verified"&&["active","pilot"].includes(schoolState)&&schoolMembership==="active";
+ return {uid:targetUid,schoolId,identity,schoolState,schoolMembership,roles,explicitPlatformGrant,ordinarySchoolAccess,coverage:"membership_and_explicit_grant_only"};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount};
