@@ -356,7 +356,7 @@ function createSchoolAssessmentSubmissionService({db}){
       // Coursework must not acquire a grade lock simply by submitting.
       // All reads precede writes; a failed/missing key leaves the hand-in
       // intact and the existing teacher bulk-check recovery path available.
-      let automatic=null;
+      let automatic=null,automaticKeyRevision=null;
       if(isObjectiveSource(source)&&singleSubmission(assessment)&&!current.exists&&
          submissionRef.id===currentSubmissionRef.id){
         const [key,hasGrade]=await Promise.all([
@@ -367,7 +367,7 @@ function createSchoolAssessmentSubmissionService({db}){
         if(!hasGrade&&frozenKey?.schoolId===ctx.schoolId&&frozenKey.taskId===taskId&&
            frozenKey.blueprintId===assessment.blueprintId&&frozenKey.blueprintRevision===assessment.blueprintRevision&&
            typeof (assessment.reviewerUid||assessment.ownerUid)==="string"){
-          try{automatic=checkedObjectiveScores(source,objectiveQuestions(assessment),objectiveKey(source,frozenKey),payload.answers,assessment.rubric);}
+          try{automatic=checkedObjectiveScores(source,objectiveQuestions(assessment),objectiveKey(source,frozenKey),payload.answers,assessment.rubric);if(source===IDENTIFICATION_SOURCE)automaticKeyRevision=frozenKey.identificationKeyRevision??1;}
           catch(error){if(!(error instanceof TenantAccessError))throw error;}
         }
       }
@@ -392,7 +392,7 @@ function createSchoolAssessmentSubmissionService({db}){
         const values={schoolId:ctx.schoolId,taskId,offeringId,personId,studentUid:ctx.uid,
           reviewerUid:assessment.reviewerUid||assessment.ownerUid,evidenceType:source,
           submissionId,submissionVersion:version,submissionDigest:digest,gradeSchema:"rubric_v1",
-          ...automatic,feedback:"",draftSource:"auto_checker",status:"draft",revision:1,
+          ...automatic,...(automaticKeyRevision!==null?{identificationKeyRevision:automaticKeyRevision}:{}),feedback:"",draftSource:"auto_checker",status:"draft",revision:1,
           reviewSuggested:automatic.awarded===0,updatedAt:when};
         tx.create(gradeRef,{...values,createdAt:when});
         tx.create(gradeRef.collection("revisions").doc("1"),{...values,createdAt:when,action:"objective_draft_checked"});
