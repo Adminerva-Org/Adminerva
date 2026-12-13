@@ -63,8 +63,9 @@
       <div class="own-onboard-step" data-onboard-indicator="3">3 · Continue setup</div>
     </div>
     <form id="owner-create" data-onboard-step="1">
-      <label>Institution name<input class="own-field" name="displayName" maxlength="120" minlength="3" required autocomplete="organization" placeholder="e.g. Manila Cathedral School"></label>
-      <label>Permanent school ID<input class="own-field" name="schoolId" pattern="[a-z][a-z0-9-]{1,63}" maxlength="64" required placeholder="manila-cathedral-school"></label>
+      <p class="own-muted">A new institution starts with neutral setup only. No other school’s academic, religious, financial, or disciplinary policies are copied. Authorized School Administrators configure and approve their own policies separately.</p>
+      <label>Institution name<input class="own-field" name="displayName" maxlength="120" minlength="3" required autocomplete="organization" placeholder="e.g. Example Learning School"></label>
+      <label>Permanent school ID<input class="own-field" name="schoolId" pattern="[a-z][a-z0-9-]{1,63}" maxlength="64" required placeholder="example-learning-school"></label>
       <span class="own-helper">Adminerva suggests this from the institution name. Change it only if the permanent tenant ID needs a different value.</span>
       <button type="submit" class="own-button">Create school &amp; continue</button>
     </form>
@@ -136,7 +137,7 @@
       <div>
         <p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">Standard school setup</p>
         <h3 style="font-weight:800">Setup checklist</h3>
-        <p class="own-muted">Configure the minimum tenant foundation directly. Activation requires an active School Administrator, saved institution profile, and a coherent academic offering whose year, period, program, subject and section are all active and mutually consistent. Staffing, student enrollment, grading policy and daily operations remain School Administration work after activation.</p>
+        <p class="own-muted">Configure the minimum tenant foundation directly. Activation requires an active School Administrator, saved institution profile, and a coherent academic offering whose year, period, program, subject and section are all active and mutually consistent. Staffing, student enrollment, grading policy and daily operations remain School Administration work. Tenant activation does not approve or activate institutional policies.</p>
       </div>
       <button id="owner-setup-refresh" type="button" class="own-button" style="min-height:38px;padding:.45rem .75rem">Refresh setup</button>
     </div>
