@@ -21,7 +21,7 @@ const requestedWindow=new URLSearchParams(location.search).get("windowHours")||"
 if(initialPattern&&["24","168","720","1440"].includes(requestedWindow))$("pl-window").value=requestedWindow;
 const state={
   inspected:null,inspectorTrigger:null,inspectorSignature:"",accounts:[],byUid:new Map(),directoryReady:false,eligible:false,selectedUid:initialUid,
-  view:initialUid?"user":"global",global:[],globalNext:null,fingerprint:initialPattern,
+  view:initialUid?"user":"global",readConfirmed:false,global:[],globalNext:null,fingerprint:initialPattern,
   recent:[],events:[],audit:[],auditCapped:false,impact:null,impactBusy:false,trends:null,trendsBusy:false,loading:false,
   recentNext:null,eventNext:null,canMore:false,epoch:0,readEpoch:0,
   live:{running:false,paused:false,busy:false,reason:"",cursor:"",baseline:false,
@@ -211,7 +211,7 @@ function flag(level){
 }
 function resetRead({clearRecent=false}={}){
   stopLive();closeInspector();
-  state.readEpoch++;state.loading=false;state.canMore=false;state.eventNext=null;
+  state.readEpoch++;state.readConfirmed=false;state.loading=false;state.canMore=false;state.eventNext=null;
   state.events=[];state.audit=[];state.auditCapped=false;
   state.globalNext=null;state.global=[];state.impact=null;state.impactBusy=false;
   state.trends=null;state.trendsBusy=false;state.trendsRendered=undefined;
@@ -233,6 +233,9 @@ function updateHead(){
     :live?"Three-second near-live checks across accounts, presented in chronological console lines. Recorded diagnostic events only."
     :latest?"One newest recorded event per account. Open a user for more history."
     :"Server-received browser, notification, and selected backend process events across accounts. Newest first; this stream covers events indexed since the global feed was enabled.";
+  const target=individual?"Account: "+labelFor(state.selectedUid):live?"All accounts · live watch":latest?"Recent accounts":state.fingerprint?"Related error pattern · "+$("pl-window").selectedOptions?.[0]?.textContent:"All accounts · event history";
+  $("pl-investigation-target").textContent=target;
+  $("pl-load-recent").textContent=individual?"Load account timeline":live?"Start / resume live watch":latest?"Load recent accounts":state.fingerprint?"Load related events":"Load event history";
   $("pl-show-recent").setAttribute("aria-pressed",String(latest));
   $("pl-show-global").setAttribute("aria-pressed",String(state.view==="global"));
   $("pl-show-live").setAttribute("aria-pressed",String(live));
@@ -252,7 +255,7 @@ function renderAccounts(){
     const button=make("button","pl-account");
     button.type="button";button.setAttribute("aria-pressed",String(item.uid===state.selectedUid));
     button.append(make("strong","",item.displayName||item.email||"Unnamed account"),
-      make("small","",item.email||"No email address"),make("small","",item.uid));
+      make("small","",item.email||"No email address"));
     button.addEventListener("click",()=>chooseAccount(item.uid));
     host.append(button);
   }
@@ -338,6 +341,7 @@ function eventRow(record,ownerUid,overview){
 
 function markAudited(reason){
   if($("pl-reason").value.trim()!==reason)return;
+  state.readConfirmed=true;
   $("pl-access-summary").textContent="Audited · "+reason;
   $("pl-access-disclosure").open=false;
 }
@@ -382,7 +386,7 @@ function renderEvents(){
   const rows=state.view==="user"?state.events:state.view==="recent"?state.recent:state.view==="live"?state.live.rows:state.global;
   const summary={normal:0,warning:0,failure:0,unknown:0};
   for(const row of rows)summary[severity(row.severity)]++;
-  for(const key of flags)$(["pl",key,"count"].join("-")).textContent=summary[key];
+  for(const key of flags)$(["pl",key,"count"].join("-")).textContent=state.readConfirmed||rows.length?summary[key]:"—";
   const level=$("pl-level").value,module=$("pl-module").value;
   const search=$("pl-event-search").value.trim().toLocaleLowerCase();
   const filtered=rows.filter(row=>(state.view==="global"?(level!=="unknown"||severity(row.severity)==="unknown"):(!level||severity(row.severity)===level)&&(!module||row.module===module))&&
@@ -484,7 +488,7 @@ function chooseAccount(uid){
   resetRead();renderAccounts();renderEvents();
   try{history.replaceState(null,"","platform-logs.html?uid="+encodeURIComponent(uid));}catch{}
   if($("pl-reason").value.trim().length>=12)void loadAccount();
-  else $("pl-log-status").textContent="Account selected. Enter an investigation reason above, then select Refresh to view its timeline.";
+  else $("pl-log-status").textContent="Account selected. Enter an investigation reason, then load the account timeline.";
 }
 function chooseOverview(){
   state.selectedUid="";state.view="recent";state.fingerprint="";
@@ -974,7 +978,7 @@ async function loadDirectory(user,epoch){
     $("pl-load-recent").disabled=false;$("pl-refresh").disabled=false;
     $("pl-purpose-status").textContent="Platform Administrator directory ready. Enter a reason before requesting diagnostic records.";
     renderAccounts();updateHead();
-    if(state.selectedUid)$("pl-log-status").textContent="Account selected from Platform Users. Enter an investigation reason and select Refresh to load the timeline.";
+    if(state.selectedUid)$("pl-log-status").textContent="Account selected from Platform Users. Enter an investigation reason and load the account timeline.";
     else $("pl-log-status").textContent=state.fingerprint?"Related error signature selected. Enter an investigation reason and load matching events.":"Enter an investigation reason, then load events from across the platform.";
   }catch(error){
     if(epoch!==state.epoch)return;
@@ -1054,7 +1058,14 @@ $("pl-trends-refresh").addEventListener("click",()=>void loadTrends());
 $("pl-impact-refresh").addEventListener("click",()=>{if(state.view==="global"){
   const reason=requiredReason();if(reason)void loadImpact(reason,state.epoch,state.readEpoch);
 }});
-$("pl-load-recent").addEventListener("click",chooseGlobal);
+function loadSelectedView(){
+  if(!requiredReason())return;
+  if(state.view==="user")void loadAccount();
+  else if(state.view==="recent")void loadRecent();
+  else if(state.view==="live"){if(state.live.running&&!state.live.paused)scheduleLive(0);else toggleLive();}
+  else void loadGlobal();
+}
+$("pl-load-recent").addEventListener("click",loadSelectedView);
 $("pl-refresh").addEventListener("click",()=>state.view==="user"?loadAccount():state.view==="recent"?loadRecent():state.view==="live"?(state.live.running&&!state.live.paused?scheduleLive(0):toggleLive()):loadGlobal());
 $("pl-more").addEventListener("click",()=>state.view==="user"?loadAccount({older:true}):state.view==="recent"?loadRecent({older:true}):loadGlobal({older:true}));
 document.addEventListener("visibilitychange",()=>{
