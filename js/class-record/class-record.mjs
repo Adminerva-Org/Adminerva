@@ -1452,7 +1452,7 @@ function finalizationExportRows(revision){
     ...offeringExportMetadata(revision.offeringSnapshot,"Frozen finalization"),
     ["Revision",revision.revision],
     ["Finalized at",formatFinalizedAt(revision.finalizedAt)],
-    ["Grading formula",revision.gradeComputation==="deped_60_100"?"DepEd-style 60–100 transmutation":"Weighted grade 0–100"],
+    ["Grading formula",revision.gradeComputation==="deped_60_100"?"Legacy linear 60–100 calculation":"Weighted grade 0–100"],
     ["Grading scheme",revision.appliedSchemeName?
       revision.appliedSchemeName+" · rev "+revision.appliedSchemeRevision:"Custom class setup"],
     []
