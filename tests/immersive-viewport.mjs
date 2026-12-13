@@ -463,8 +463,15 @@ try{
         await page.evaluate(code=>{
           const nav=document.createElement("div");nav.id="adminerva-nav";
           nav.dataset.verifiedRole="student";nav.dataset.verifiedAccountUid="fixture";
-          nav.innerHTML='<details class="av-module-switcher"><summary>Workspaces</summary><div class="av-workspace-menu"><p>Existing menu</p></div></details><button id="av-alert-toggle">Alerts</button><details class="av-account-menu"><summary>Account</summary><p>Existing account</p></details>';
+          nav.innerHTML='<details class="av-module-switcher"><summary>Workspaces</summary><div class="av-workspace-menu"><p>Existing menu</p></div></details><button id="av-alert-toggle" aria-expanded="false" aria-controls="av-alert-panel">Alerts</button><section id="av-alert-panel" class="hidden"><header class="av-alert-header"><h2>Notifications</h2><div class="av-alert-header-actions"><button type="button">Mark read</button></div></header><button type="button" data-av-notification-filter="all">All</button><input id="av-alert-search" aria-label="Search notifications"><div class="av-notification-list">Synthetic fixture only</div></section><details class="av-account-menu"><summary>Account</summary><p>Existing account</p></details>';
           document.body.prepend(nav);
+          // Exercise the existing dock forwarding and CSS, not live recipients
+          // or the separate notification controller owned by PR #454.
+          const alert=nav.querySelector("#av-alert-toggle"),panel=nav.querySelector("#av-alert-panel");
+          alert.addEventListener("click",()=>{
+            const opening=alert.getAttribute("aria-expanded")!=="true";
+            alert.setAttribute("aria-expanded",String(opening));panel.classList.toggle("hidden",!opening);
+          });
           new Function("root","homeRoute","activeWorkspaceId",code)(nav,"student-home.html","home");
         },source.slice(start,end));
         const dock=page.locator(".av-phone-dock");
@@ -486,6 +493,15 @@ try{
           assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),null);
           await page.waitForFunction(()=>document.activeElement===document.querySelector(".av-module-switcher>summary"),{},{timeout:2000});
           assert.equal(await page.locator(".av-module-switcher>summary").evaluate(n=>document.activeElement===n),true);
+          await dock.getByRole("button",{name:"Alerts"}).click();
+          const alertPanel=page.locator("#av-alert-panel"),alertBox=await alertPanel.boundingBox();
+          assert.ok(alertBox&&alertBox.x>=-1&&alertBox.x+alertBox.width<=viewport.width+1,"Alert sheet stays inside phone viewport");
+          assert.ok(alertBox.y>=-1&&Math.abs(alertBox.y+alertBox.height-viewport.height)<=3,"Alert sheet bottom anchored");
+          assert.equal(await dock.isVisible(),false);
+          assert.ok((await alertPanel.getByRole("button",{name:"Mark read"}).boundingBox()).height>=44);
+          await page.locator("#av-alert-toggle").click();
+          assert.equal(await alertPanel.isVisible(),false);
+          assert.equal(await dock.isVisible(),true);
           await page.evaluate(()=>{const dialog=document.createElement("dialog");dialog.id="dock-test-modal";document.body.append(dialog);dialog.showModal();});
           assert.equal(await dock.isVisible(),false);
           await page.evaluate(()=>document.getElementById("dock-test-modal").remove());
