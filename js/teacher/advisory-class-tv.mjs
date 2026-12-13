@@ -166,8 +166,12 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       const effects=node("select","","av-input min-h-[44px]");effects.id="class-tv-effects";
       effects.add(new Option("Off","off"));effects.add(new Option("On (respects reduced motion)","on"));
       effects.value=settings.classroomEffects===true?"on":"off";
-      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,
-        action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on"},"Classroom appearance saved. Existing access code and devices are unchanged.")));
+      const sizeLabel=node("label","Default text size","text-sm font-semibold");sizeLabel.htmlFor="class-tv-reading-size";
+      const size=node("select","","av-input min-h-[44px]");size.id="class-tv-reading-size";
+      size.add(new Option("Standard","standard"));size.add(new Option("Large text","large"));
+      size.value=settings.classroomReadingSize==="large"?"large":"standard";
+      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,sizeLabel,size,
+        action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on",readingSize:size.value},"Classroom appearance saved. Existing access code and devices are unchanged.")));
       displays.append(appearance);
     }
     const deviceList = node("ul", "", "divide-y");

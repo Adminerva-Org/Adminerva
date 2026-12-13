@@ -56,7 +56,7 @@ export function attendanceProjection(value) {
 }
 export function prayerProjection(value) {
   const result={};
-  for (const key of ["opening","closing","beforeMeals","afterMeals"]) {
+  for (const key of ["opening","closing","lastPeriod","beforeMeals","afterMeals","lordsPrayer","hailMary","angelus","divineMercy"]) {
     const row=value?.[key];
     if (plain(row?.title,100) && row.title.trim() && plain(row.text,5000) && row.text.trim()) result[key]={title:row.title,text:row.text};
   }
@@ -179,6 +179,7 @@ export function receivedFeed(reply, elapsedMs) {
     classroomTheme:["midnight","ocean","forest","burgundy"].includes(reply.classroomTheme)?reply.classroomTheme:"midnight",
     classroomLayout:reply.classroomLayout==="timetable"?"timetable":"standard",
     classroomEffects:reply.classroomEffects===true,
+    classroomReadingSize:reply.classroomReadingSize==="large"?"large":"standard",
     scheduleState: reply.scheduleState, itemState: reply.itemState,
     attendance: attendanceProjection(reply.attendance), prayers:prayerProjection(reply.prayers),
     ...classroomSchoolNotices(reply),
