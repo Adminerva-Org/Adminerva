@@ -85,7 +85,7 @@ try {
       serverNow,validUntil,leaseExpiresAtMs:leaseExpiry,scheduleState:"ready",itemState:"ready",
       attendance:closedDay?{state:"closed"}:{state:"provisional",total:3,present:2,late:0,absent:1,excused:0,unmarked:0},
       prayers:{opening:{title:"Fixture opening prayer",text:"Read together.\nAmen."}},
-       schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
+       classroomTheme:"forest",schoolNoticeState:"ready",schoolNotices:[{title:"School event fixture",body:"Public event",visibleUntil:validUntil,event:{startsAt:serverNow+60000,endsAt:serverNow+120000}}],
       schedule:[{startTime:"08:00",endTime:"09:00",subject:"Fixture programming"},
         {startTime:"09:10",endTime:"10:00",subject:"Fixture illustration"}],
       items:[{kind:"reminder",title:"Fixture supplies",body:literalNotice,visibleUntil:validUntil},
@@ -138,6 +138,32 @@ try {
     if(width>=1060)assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Large text must retain landscape fit");
     await size.click();
     assert.equal(await size.getAttribute("aria-pressed"),"false");
+    const effects=page.getByRole("button",{name:"Theme effects",exact:true});
+    const layout=page.getByRole("button",{name:"Timetable focus",exact:true});
+    assert.equal(await effects.getAttribute("aria-pressed"),"false");
+    assert.equal(await page.locator("body").getAttribute("data-classroom-theme"),"forest");
+    await effects.click();
+    assert.equal(await board.getAttribute("data-effects"),"on");
+    assert.match(await page.locator(".feature-panel").evaluate(el=>getComputedStyle(el,"::after").backgroundImage),/data:image/);
+    await layout.click();
+    assert.equal(await board.getAttribute("data-layout"),"timetable");
+    for(const selector of [".schedule-panel",".feature-panel",".deadline-panel",".attendance-panel"])assert.ok(await page.locator(selector).isVisible());
+    await fits();
+    if(width>=1060){
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),"Focused layout must fit landscape");
+      const bounds=await page.locator(".schedule-panel").boundingBox();
+      await page.mouse.move(bounds.x+20,bounds.y+20);
+      await page.waitForFunction(()=>document.querySelectorAll(".tv-pointer-trail").length>0);
+      assert.ok(await page.locator(".tv-pointer-trail").count()<=6);
+    }
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.waitForFunction(()=>document.getElementById("display-effects").disabled);
+    assert.equal(await board.getAttribute("data-effects"),null);
+    assert.equal(await page.locator(".tv-pointer-trail").count(),0);
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.waitForFunction(()=>!document.getElementById("display-effects").disabled);
+    await layout.click();
+    assert.equal(await board.getAttribute("data-layout"),null);
     await page.getByRole("button",{name:"School events",exact:true}).click();
     await page.getByRole("dialog").getByRole("heading",{name:"School events & announcements"}).waitFor();
     assert.match(await page.locator("#action-text").textContent(),/School event fixture[\s\S]+Public event/);

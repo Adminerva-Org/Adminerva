@@ -245,3 +245,44 @@ body[data-classroom-theme="forest"] {--panel:#183f35;--accent:#bef7cf;--dim:#d7f
 body[data-classroom-theme="burgundy"] {--panel:#50273d;--accent:#ffd4b5;--dim:#f5d9e4;--classroom-highlight:#62334c;}
 body[data-classroom-theme]:not([data-classroom-theme="midnight"]) :is(.feature-panel,.clock,.school-feature) {background:var(--panel);}
 body[data-classroom-theme]:not([data-classroom-theme="midnight"]) :is(#announcement-strip,#schedule li[data-schedule="now"]) {background:var(--classroom-highlight);}
+
+
+/* TV-only optional decoration. No geometry changes or interaction overlays. */
+#board[data-effects="on"] {--tv-cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M3%202L3%2020L8%2015L12%2022L15%2020L11%2013L20%2013Z%22%20fill%3D%22%2378e3d0%22%20stroke%3D%22%2310253a%22%20stroke-width%3D%221.5%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E");--tv-glow:#78e3d0;--tv-motif:none;}
+body[data-classroom-theme="forest"] #board[data-effects="on"] {--tv-cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M3%202L3%2020L8%2015L12%2022L15%2020L11%2013L20%2013Z%22%20fill%3D%22%23bef7cf%22%20stroke%3D%22%23183f35%22%20stroke-width%3D%221.5%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E");--tv-glow:#8ecb83;--tv-motif:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2264%22%20height%3D%2228%22%20viewBox%3D%220%200%2064%2028%22%3E%3Cpath%20d%3D%22M1%2025%20Q19%201%2037%2014%20Q51%2022%2063%202%22%20fill%3D%22none%22%20stroke%3D%22%238fbf8b%22%20stroke-width%3D%221.5%22%2F%3E%3Cg%20fill%3D%22%238ecb83%22%20stroke%3D%22%23b7deb0%22%20stroke-width%3D%22.6%22%3E%3Cpath%20d%3D%22M11%2015%20Q7%202%2024%204%20Q24%2014%2011%2015Z%22%2F%3E%3Cpath%20d%3D%22M28%2012%20Q23%2025%2040%2025%20Q42%2014%2028%2012Z%22%2F%3E%3Cpath%20d%3D%22M46%2015%20Q42%202%2059%205%20Q59%2014%2046%2015Z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");}
+body[data-classroom-theme="ocean"] #board[data-effects="on"] {--tv-cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M3%202L3%2020L8%2015L12%2022L15%2020L11%2013L20%2013Z%22%20fill%3D%22%23a5eaff%22%20stroke%3D%22%2315384d%22%20stroke-width%3D%221.5%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E");--tv-glow:#a5eaff;}
+body[data-classroom-theme="burgundy"] #board[data-effects="on"] {--tv-cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M3%202L3%2020L8%2015L12%2022L15%2020L11%2013L20%2013Z%22%20fill%3D%22%23ffd4b5%22%20stroke%3D%22%2350273d%22%20stroke-width%3D%221.5%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E");--tv-glow:#ffd4b5;}
+#board[data-effects="on"] section {position:relative;}
+#board[data-effects="on"] section::before {content:"";position:absolute;inset:1px;border:1px solid var(--tv-glow);border-radius:inherit;pointer-events:none;animation:tv-border-breathe 9s ease-in-out infinite;}
+#board[data-effects="on"] section::after {content:"";position:absolute;top:2px;right:5px;width:64px;height:28px;background-image:var(--tv-motif);background-size:contain;background-repeat:no-repeat;pointer-events:none;opacity:.55;transform-origin:right top;animation:tv-leaf-sway 7s ease-in-out infinite;}
+@keyframes tv-border-breathe {0%,100%{opacity:.22}50%{opacity:.66}}
+@keyframes tv-leaf-sway {0%,100%{transform:rotate(-3deg)}50%{transform:rotate(4deg)}}
+@media(pointer:fine){
+  #board[data-effects="on"] {cursor:var(--tv-cursor) 3 2,auto;}
+  #board[data-effects="on"] :is(button,a) {cursor:pointer;}
+}
+.tv-pointer-trail {position:fixed;left:0;top:0;width:10px;height:10px;pointer-events:none;z-index:10;border-radius:50%;background:var(--accent);opacity:0;will-change:transform,opacity;}
+body[data-classroom-theme="forest"] .tv-pointer-trail {border-radius:80% 0 80% 0;}
+body[data-classroom-theme="burgundy"] .tv-pointer-trail {border-radius:20%;}
+body:has(#board[data-effects="on"]) #display-effects,body:has(#board[data-layout="timetable"]) #display-layout {outline:2px solid var(--accent);outline-offset:2px;}
+@media(prefers-reduced-motion:reduce){
+  #board[data-effects="on"] section::before,#board[data-effects="on"] section::after,.tv-pointer-trail {display:none!important;animation:none!important;}
+  #board[data-effects="on"] {cursor:auto;}
+}
+/* Alternative hierarchy: timetable occupies the main column, without hiding
+   bulletin, deadlines, attendance or approved notices. */
+@media(min-width:66rem) and (min-height:540px){
+  #board[data-layout="timetable"] {grid-template-columns:minmax(0,1.8fr) minmax(0,1.2fr) minmax(0,1fr);}
+  #board[data-layout="timetable"] .schedule-panel {grid-column:1;grid-row:2/4;}
+  #board[data-layout="timetable"] .feature-panel {grid-column:2;grid-row:2/4;}
+  #board[data-layout="timetable"] .deadline-panel {grid-column:3;grid-row:2;}
+  #board[data-layout="timetable"] .attendance-panel {grid-column:3;grid-row:3;}
+  #board[data-layout="timetable"]:has(#announcement-strip[hidden]) .schedule-panel,
+  #board[data-layout="timetable"]:has(#announcement-strip[hidden]) .feature-panel {grid-row:1/3;}
+  #board[data-layout="timetable"]:has(#announcement-strip[hidden]) .deadline-panel {grid-row:1;}
+  #board[data-layout="timetable"]:has(#announcement-strip[hidden]) .attendance-panel {grid-row:2;}
+}
+@media(max-width:65rem),(max-height:539px){
+  #board[data-layout="timetable"] .schedule-panel {order:-2;}
+  #board[data-layout="timetable"] #announcement-strip {order:-3;}
+}

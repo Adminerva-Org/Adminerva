@@ -56,6 +56,54 @@ readingSize.addEventListener("click",()=>{
   // Recompute the ticker for its new font measurements.
   renderAnnouncement(true);
 });
+const layoutButton=byId("display-layout"), effectsButton=byId("display-effects");
+const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+const finePointer=matchMedia("(pointer: fine)");
+const trail=new Set();
+let lastTrail=0;
+function clearTrail(){
+  for(const dot of trail){dot.getAnimations().forEach(a=>a.cancel());dot.remove();}
+  trail.clear();
+}
+function setFocusLayout(enabled){
+  if(enabled)board.dataset.layout="timetable";else delete board.dataset.layout;
+  layoutButton.setAttribute("aria-pressed",String(enabled));
+}
+function setEffects(enabled){
+  const active=enabled&&!reducedMotion.matches;
+  if(active)board.dataset.effects="on";else {delete board.dataset.effects;clearTrail();}
+  effectsButton.setAttribute("aria-pressed",String(active));
+  effectsButton.disabled=reducedMotion.matches;
+  effectsButton.title=reducedMotion.matches?"Disabled by your reduced-motion preference":"Optional classroom decoration";
+}
+setEffects(false);
+reducedMotion.addEventListener("change",()=>setEffects(false));
+layoutButton.addEventListener("click",()=>{
+  if(board.hidden||!connected)return;
+  setFocusLayout(board.dataset.layout!=="timetable");
+  renderAnnouncement(true);
+});
+effectsButton.addEventListener("click",()=>{
+  if(board.hidden||!connected)return;
+  setEffects(board.dataset.effects!=="on");
+});
+board.addEventListener("pointermove",event=>{
+  if(board.hidden||!connected||board.dataset.effects!=="on"||reducedMotion.matches||
+    !finePointer.matches||event.pointerType!=="mouse"||document.hidden||actionDialog.open||
+    event.target.closest("button,a,input,select,textarea"))return;
+  const now=performance.now();
+  if(now-lastTrail<70)return;
+  lastTrail=now;
+  if(trail.size>=6)return;
+  const dot=document.createElement("span");
+  dot.className="tv-pointer-trail";dot.setAttribute("aria-hidden","true");
+  document.body.append(dot);trail.add(dot);
+  const at="translate3d("+event.clientX+"px,"+event.clientY+"px,0)";
+  const animation=dot.animate([{transform:at+" scale(1)",opacity:.55},{transform:at+" translateY(9px) scale(.25)",opacity:0}],{duration:420,easing:"ease-out"});
+  animation.finished.catch(()=>{}).finally(()=>{trail.delete(dot);dot.remove();});
+},{passive:true});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTrail();});
+window.addEventListener("blur",clearTrail);
 const attendanceKeys=["present","late","absent","excused","unmarked"];
 
 function rememberRelease(pendingRelease) {
@@ -124,6 +172,7 @@ function openAction(mode) {
   if (board.hidden || !connected) return;
   actionMode=mode;
   if (mode==="recitation") pickNumber();
+  clearTrail();
   if (!actionDialog.open) actionDialog.showModal();
   renderAction();
 }
@@ -159,7 +208,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); setLargeText(false); delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
+    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
