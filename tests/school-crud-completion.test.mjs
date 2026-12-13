@@ -292,7 +292,7 @@ test("identification AI proposals are bounded, mode-specific and preserve matchi
  assert.deepEqual(validateIdentificationProposal({hint:"Think of structure",correctFeedback:"Correct",incorrectFeedback:"Review",hintEnabled:true},"support"),{hint:"Think of structure",correctFeedback:"Correct",incorrectFeedback:"Review"});
  const response={candidates:[{content:{parts:[{text:JSON.stringify({acceptedAnswers:["Hypertext markup language"],findings:["Check wording"]})}]}}]};
  assert.deepEqual(parseIdentificationProposal(response,"key",draft.matching),{acceptedAnswers:["Hypertext markup language"],findings:["Check wording"]});
- const source=read("js/repo-review/teacher-assessment-library.mjs");
+ const source=library;
  assert.match(source,/identificationEnhancementPayload\(original,mode\)/);
  assert.match(source,/Existing answers are retained/);
  assert.match(source,/JSON\.stringify\(snapshot\(\)\)===fingerprint/);
