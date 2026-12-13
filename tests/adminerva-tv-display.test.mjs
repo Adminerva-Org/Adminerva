@@ -2,7 +2,7 @@ import {issueDeviceCookie,readDeviceCookie} from "../apps/adminerva-tv/gateway/d
 import {createServer,request as httpRequest} from "node:http";
 import {createGateway,gatewayConfig,getIdToken} from "../apps/adminerva-tv/gateway/server.mjs";
 import vm from "node:vm";
-import {verifyDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
+import {verifyDisplayOrigin,checkDisplayOrigin,configureDisplayPwa,checkDisplayRelease,shouldApplyDisplayUpdate,displayReloadGuard} from "../apps/adminerva-tv/pwa.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -79,6 +79,30 @@ test("only the dedicated origin can start the display or claim a service worker"
   const document={querySelector:()=>null,createElement:()=>({}),head:{append:link=>assert.equal(link.href,"/tv.webmanifest")}};
   assert.equal(await configureDisplayPwa({location,fetch,navigator,document}),true);
   assert.equal(registered,true);
+});
+
+test("secure TV startup retries only temporary failures and still requires exact origin proof", async () => {
+  const location = new URL("https://display.example.invalid/");
+  const check = (fetch, target = location) => checkDisplayOrigin({location:target,fetch});
+  for (const status of [429,500,502,503,504]) {
+    assert.equal(await check(async () => new Response(null,{status})), "retry");
+  }
+  assert.equal(await check(async () => {throw new Error("network down");}), "retry");
+  for (const status of [400,401,403,404]) {
+    assert.equal(await check(async () => new Response(null,{status})), "rejected");
+  }
+  assert.equal(await check(async () => new Response(null)), "rejected");
+  assert.equal(await check(async () => new Response(null,{headers:{"X-Adminerva-TV-Origin":"https://wrong.example"}})), "rejected");
+  assert.equal(await check(async () => assert.fail("invalid location must not fetch"), new URL("https://display.example.invalid/?other=1")), "rejected");
+  assert.equal(await check(async (path,opts) => {
+    assert.equal(path,"/");
+    assert.equal(opts.method,"HEAD");
+    assert.equal(opts.credentials,"omit");
+    assert.equal(opts.redirect,"error");
+    assert.equal(opts.cache,"no-store");
+    assert.ok(opts.signal instanceof AbortSignal);
+    return new Response(null,{headers:{"X-Adminerva-TV-Origin":location.origin}});
+  }), "verified");
 });
 
 test("the TV worker caches only the neutral shell and never intercepts the display API", async () => {
