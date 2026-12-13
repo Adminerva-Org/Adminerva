@@ -313,3 +313,18 @@ test("bounded governance readers disclose unavailable sources and caps without i
  const audit=await readPlatformAudit(db);assert.equal(audit.rows.length,100);assert.equal(audit.sources[0].capped,true);assert.equal(audit.sources[1].state,"unavailable");
  const grants=await readPrivilegedAccess(db,{getUsers:async()=>{throw Error("unavailable");}});assert.equal(grants.capped,true);assert.equal(grants.grants.length,100);assert.ok(grants.grants.every(g=>g.identity==="unavailable"));
 });
+
+test("security event review is authorized, audited and limited to recorded security actions",async()=>{
+ const {api,docs}=fixture();
+ docs.set("platform_audit/security-a",{action:"platform_admin_granted",actorUid:"owner",targetUid:"other",createdAt:100,reason:"secret reason",details:{token:"private"}});
+ docs.set("platform_audit/security-b",{action:"platform_account_password_reset_link_generated",actorUid:"owner",targetUid:"other",createdAt:200,details:{url:"private"}});
+ docs.set("platform_operations_audit/ordinary",{action:"incident_created",actorUid:"owner",createdAt:300});
+ await assert.rejects(api(request("governance_security",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("governance_security",{reason:"short"})),/12/);
+ const result=await api(request("governance_security"));
+ assert.equal(result.coverage,"administrative_audit_sample_only");
+ assert.ok(result.scannedRows>=3);
+ assert.deepEqual(result.rows.map(r=>r.category),["account_recovery","privileged_access"]);
+ assert.doesNotMatch(JSON.stringify(result),/secret reason|private|incident_created/);
+ assert.ok([...docs.values()].some(row=>row.action==="governance_security_viewed"&&row.actorUid==="owner"));
+});
