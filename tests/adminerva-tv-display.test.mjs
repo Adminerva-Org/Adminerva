@@ -612,4 +612,10 @@ test("classroom theme is an allowlisted display preset",()=>{
  assert.equal(receivedFeed({...base,classroomTheme:"forest"},0).classroomTheme,"forest");
  assert.equal(receivedFeed({...base,classroomTheme:"url(https://evil.invalid)"},0).classroomTheme,"midnight");
  assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
+ assert.equal(receivedFeed(base,0).classroomLayout,"standard");
+ assert.equal(receivedFeed(base,0).classroomEffects,false);
+ assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomLayout,"timetable");
+ assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomEffects,true);
+ assert.equal(receivedFeed({...base,classroomLayout:"arbitrary",classroomEffects:"true"},0).classroomLayout,"standard");
+ assert.equal(receivedFeed({...base,classroomEffects:"true"},0).classroomEffects,false);
 });

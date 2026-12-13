@@ -3,6 +3,7 @@
 const {currentClassTvPublications} = require("./school-class-tv-content.js");
 const {prepareClassTvRenewal} = require("./school-class-tv-display.js");
 const {canonicalKey} = require("./school-class-tv.js");
+const {classroomAppearance} = require("./school-class-tv-display-admin.js");
 const {dayId, calendarRecord, weeklySchedule, dayExpectation} = require("./school-attendance.js");
 const {informationTarget,informationRuntimeAllowed}=require("./school-display-channel-types.js");
 const {lobbyFeed,publicDisplayNotices}=require("./school-class-tv-lobby.js");
@@ -185,7 +186,7 @@ function createClassTvFeedService({
       if (!projected) return null;
       lease.apply();
       // Private gateway metadata; never expose it in the browser feed.
-      return {...projected, ...CLASSROOM_CHANNEL, ...(lease.classroomTheme!==undefined?{classroomTheme:lease.classroomTheme}:{}), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
+      return {...projected, ...CLASSROOM_CHANNEL, ...classroomAppearance(lease), leaseExpiresAtMs: lease.expiresAtMs, validUntil: Math.min(projected.validUntil, lease.expiresAtMs, local.dayEndsAtMs,...schoolResult.items.map(item=>item.visibleUntil)),
         serverNow, timeZone, date: local.date, scheduleState: schedule.state, itemState, attendance,
         schoolNoticeState:schoolResult.state,schoolNotices:schoolResult.items,
         prayers:publishedPrayers(prayerDoc.data(),scope.schoolId,local.day)};

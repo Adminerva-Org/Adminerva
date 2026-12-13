@@ -158,7 +158,16 @@ export function createAdvisoryClassTv({host, launch, dialog, status, body, pinOu
       theme.id="class-tv-theme";
       for(const [value,name] of [["midnight","Midnight"],["ocean","Ocean"],["forest","Forest"],["burgundy","Burgundy"]])theme.add(new Option(name,value));
       theme.value=["midnight","ocean","forest","burgundy"].includes(settings.classroomTheme)?settings.classroomTheme:"midnight";
-      appearance.append(label,theme,action("Save theme",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value},"Classroom theme saved. Existing access code and devices are unchanged.")));
+      const layoutLabel=node("label","Default layout","text-sm font-semibold");layoutLabel.htmlFor="class-tv-layout";
+      const layout=node("select","","av-input min-h-[44px]");layout.id="class-tv-layout";
+      layout.add(new Option("Standard","standard"));layout.add(new Option("Timetable focus","timetable"));
+      layout.value=settings.classroomLayout==="timetable"?"timetable":"standard";
+      const effectsLabel=node("label","Default effects","text-sm font-semibold");effectsLabel.htmlFor="class-tv-effects";
+      const effects=node("select","","av-input min-h-[44px]");effects.id="class-tv-effects";
+      effects.add(new Option("Off","off"));effects.add(new Option("On (respects reduced motion)","on"));
+      effects.value=settings.classroomEffects===true?"on":"off";
+      appearance.append(label,theme,layoutLabel,layout,effectsLabel,effects,
+        action("Save appearance",()=>mutate("display_classroom_theme",{expectedRevision:settings.revision,theme:theme.value,layout:layout.value,effects:effects.value==="on"},"Classroom appearance saved. Existing access code and devices are unchanged.")));
       displays.append(appearance);
     }
     const deviceList = node("ul", "", "divide-y");

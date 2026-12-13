@@ -60,7 +60,7 @@ const layoutButton=byId("display-layout"), effectsButton=byId("display-effects")
 const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
 const finePointer=matchMedia("(pointer: fine)");
 const trail=new Set();
-let lastTrail=0;
+let lastTrail=0, lastAppearance=null;
 function clearTrail(){
   for(const dot of trail){dot.getAnimations().forEach(a=>a.cancel());dot.remove();}
   trail.clear();
@@ -77,6 +77,15 @@ function setEffects(enabled){
   effectsButton.title=reducedMotion.matches?"Disabled by your reduced-motion preference":"Optional classroom decoration";
 }
 setEffects(false);
+// Apply school defaults on a fresh verified session or when the actual saved
+// preference changes. Ordinary polling must not undo a local override.
+function applyAppearance(feed){
+  const next={theme:feed.classroomTheme,layout:feed.classroomLayout,effects:feed.classroomEffects};
+  if(!lastAppearance||lastAppearance.theme!==next.theme)document.body.dataset.classroomTheme=next.theme;
+  if(!lastAppearance||lastAppearance.layout!==next.layout)setFocusLayout(next.layout==="timetable");
+  if(!lastAppearance||lastAppearance.effects!==next.effects)setEffects(next.effects);
+  lastAppearance=next;
+}
 reducedMotion.addEventListener("change",()=>setEffects(false));
 layoutButton.addEventListener("click",()=>{
   if(board.hidden||!connected)return;
@@ -208,7 +217,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
+    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;
@@ -333,7 +342,7 @@ function show(feed) {
   if (attendance.total!==feed.attendance.total) {picked=null;pickedNumbers.clear();}
   attendance=feed.attendance; prayers=feed.prayers;
   renderAttendance();
-  document.body.dataset.classroomTheme=feed.classroomTheme;
+  applyAppearance(feed);
   timetable = classroomTimetable(feed);
   for (const row of timetable.rows) {
     listRow(schedule,row.startTime + "–" + row.endTime,row.subject,"");
