@@ -19,8 +19,9 @@ function nativePilotConfiguration(env=process.env,{db}={}){
  const releaseAndroid=env.ADMINERVA_NATIVE_ANDROID_RELEASE_ENABLED==="true"&&releaseSchools.length>0&&typeof db?.doc==="function";
  const enabled=env.ADMINERVA_NATIVE_AUTH_HANDOFF_ENABLED==="true"&&
   env.ADMINERVA_NATIVE_EDGE_CONTROLS_VERIFIED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.size>0)||releaseAndroid);
- async function nativeAccountAllowed(uid,kind){
-  if(!enabled||typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid))return false;
+ const passwordEnabled=env.ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED==="true"&&Buffer.byteLength(secret,"utf8")>=32&&((accounts.size>0&&platforms.has("android"))||releaseAndroid);
+ async function accountAllowed(uid,kind){
+  if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid))return false;
   if(kind==="android"&&releaseAndroid){
    // Existing canonical school and membership records only; no platform-admin
    // synthetic override and no email-domain inference. A login grants no role.
@@ -36,7 +37,9 @@ function nativePilotConfiguration(env=process.env,{db}={}){
  return Object.freeze({
   enabled:()=>enabled,
   clientKindEnabled:kind=>enabled&&((accounts.size>0&&platforms.has(kind))||(kind==="android"&&releaseAndroid)),
-  nativeAccountAllowed,
+  nativeAccountAllowed:async(uid,kind)=>enabled&&await accountAllowed(uid,kind),
+  passwordEnabled:()=>passwordEnabled,
+  passwordAccountAllowed:async uid=>passwordEnabled&&await accountAllowed(uid,"android"),
   pilotAccountAllowed:uid=>enabled&&typeof uid==="string"&&accounts.has(uid),
   rateSecret:secret
  });

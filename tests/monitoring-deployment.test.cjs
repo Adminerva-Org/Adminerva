@@ -106,7 +106,17 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     for(const input of [{event:"workflow_dispatch",native:"true",manual:"true"},{event:"workflow_dispatch",native:"true",ref:"refs/heads/feature"}]){
       const refused=select(input);assert.equal(refused.status,1);assert.equal(refused.output,"");
     }
-    assert.equal(select({event:"push",native:"true",paths:["functions/native-pilot-configuration.js"]}).output,broad);
+    // Push ignores manual inputs; reviewed native-only paths select only their callable.
+    assert.equal(select({event:"push",native:"true",paths:["functions/native-pilot-configuration.js"]}).output,nativeOnly);
+    const nativePaths=["functions/native-client-handoff.js","functions/native-handoff-rate-limit.js","functions/native-pilot-configuration.js"];
+    assert.equal(select({event:"push",paths:nativePaths}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[...nativePaths,"functions/school-enrollment.js"]}).output,broad);
+    const indexBefore="// Native sign-in stays fail-closed\nconst native = 1;\n// Teacher Open/Close writes\nconst other = 1;";
+    const indexAfter=indexBefore.replace("native = 1","native = 2");
+    const indexPaths=["functions/index.js",...nativePaths];
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:indexBefore,afterEnv:indexAfter}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:indexBefore,afterEnv:indexAfter.replace("other = 1","other = 2")}).output,broad);
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:"",afterEnv:""}).output,broad);
     assert.match(workflow,/Deploy native sign-in callable only\n[^\n]+scope == 'native_handoff'\n[^\n]+--only functions:nativeClientHandoff --non-interactive/);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-display-channel-types.js"]}).output,narrow);

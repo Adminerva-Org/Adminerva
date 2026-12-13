@@ -72,15 +72,24 @@ jobs:
               content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
               ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_TV_LOBBY_ENABLED=(true|false)|ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED=(true|false)|ADMINERVA_TV_QUEUE_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
             }
-            # Narrow deployment only for the exact native callable CORS and secret binding line.
-            native_cors_only() {
-              local expected actual
-              expected="$(printf '%s\n' '- {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},' '+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},')"
-              actual="$(git diff --no-ext-diff --unified=0 "$BEFORE" "$GITHUB_SHA" -- functions/index.js | grep -E '^[-+] ' || true)"
-              [[ "$actual" == "$expected" ]] &&
-                [[ "$(git diff --no-ext-diff --numstat "$BEFORE" "$GITHUB_SHA" -- functions/index.js)" == "$(printf '1\t1\tfunctions/index.js')" ]]
+            # Only native auth service files may use this scope; ensure
+            # all unrelated exports in index.js are byte-for-byte unchanged.
+            native_auth_only() {
+              local old new content
+              [[ -n "$changes" ]] &&
+                [[ -z "$(printf '%s\n' "$changes" | grep -Ev '^functions/(index|native-client-handoff|native-handoff-rate-limit|native-pilot-configuration)\.js$' || true)" ]] || return 1
+              if ! grep -qxF "functions/index.js" <<< "$changes"; then return 0; fi
+              old="$(git show "$BEFORE:functions/index.js")" || return 1
+              new="$(git show "$GITHUB_SHA:functions/index.js")" || return 1
+              for content in "$old" "$new"; do
+                [[ "$(grep -c '^// Native sign-in stays fail-closed' <<< "$content")" == 1 ]] &&
+                  [[ "$(grep -c '^// Teacher Open/Close writes' <<< "$content")" == 1 ]] || return 1
+              done
+              old="$(sed '/^\/\/ Native sign-in stays fail-closed/,/^\/\/ Teacher Open\/Close writes/{ /^\/\/ Teacher Open\/Close writes/!d; }' <<< "$old")"
+              new="$(sed '/^\/\/ Native sign-in stays fail-closed/,/^\/\/ Teacher Open\/Close writes/{ /^\/\/ Teacher Open\/Close writes/!d; }' <<< "$new")"
+              [[ "$old" == "$new" ]]
             }
-            if [[ "$changes" == "functions/index.js" ]] && native_cors_only; then
+            if native_auth_only; then
               scope=native_handoff
             elif [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
                tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
