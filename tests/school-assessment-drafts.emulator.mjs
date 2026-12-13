@@ -258,6 +258,21 @@ test("objective lifecycle freezes keys, rejects out-of-scope or stale answers, c
   assert.equal(replay.alreadyAccepted,true);assert.equal(replay.keyRevision,2);
   assert.equal((await privateRef.collection("identification_key_revisions").get()).size,2);
   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").get()).size,2);
+  // Corrupt or missing accepted-key history must not create another revision.
+  const secondSelection=[{questionId:"id2",value:grouped.items[1].unmatched[0].value}];
+  const secondPreview=await grade(req(teacher,"identification_preview",{taskId:idTask,selections:secondSelection}));
+  assert.equal(secondPreview.approvalAllowed,true);
+  const historyRef=privateRef.collection("identification_key_revisions").doc("2");
+  const correctHistory=(await historyRef.get()).data();
+  for(const invalid of [{...correctHistory,schoolId:"foreign-school"},{...correctHistory,revision:3},null]){
+   if(invalid)await historyRef.set(invalid);else await historyRef.delete();
+   await assert.rejects(grade(req(teacher,"identification_accept",{taskId:idTask,selections:secondSelection,previewToken:secondPreview.previewToken})),{code:"failed-precondition"});
+   assert.equal((await privateRef.get()).data().identificationKeyRevision,2);
+   assert.equal((await privateRef.collection("identification_key_revisions").doc("3").get()).exists,false);
+   assert.equal((await ledgerRows.docs[0].ref.get()).data().awarded,2);
+   assert.equal((await ledgerRows.docs[0].ref.collection("revisions").get()).size,2);
+  }
+  await historyRef.set(correctHistory);
   const selectedGradeId=ledgerRows.docs[0].id;
   const stalePublish=await grade(req(teacher,"publish_task_drafts",{taskId:idTask,expectedGradeRevisions:[{gradeId:selectedGradeId,revision:1}]}));
   assert.equal(stalePublish.published,0);assert.equal(stalePublish.failed,1);
