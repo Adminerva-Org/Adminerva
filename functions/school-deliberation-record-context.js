@@ -3,7 +3,9 @@
 // form, award issuance, conduct publication or duplicated grade computation.
 const {createHash}=require("node:crypto");
 const {TenantAccessError}=require("./tenant-access.js");
-const {readPinnedPolicy,equal}=require("./school-conduct-policy.js");
+const {readPinnedPolicy,equal,countBasedEnabled}=require("./school-conduct-policy.js");
+const {readFullPeriodPlacement,attendanceEvidence,validAttendanceEvidence}=require("./school-conduct-attendance-evidence.js");
+const {readDeliberationAttendance}=require("./school-deliberation-attendance.js");
 const {calculateNumericConduct}=require("./school-numeric-conduct-rubric.js");
 const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const positive=v=>Number.isSafeInteger(v)&&v>0;
@@ -52,8 +54,20 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
     conduct={revision:c.revision,ratings:c.ratings.map(r=>({value:r.value,rating:r.rating}))};
     if(session.conductPolicyRevision!=null){
      const policy=await readPinnedPolicy({db,tx,prefix,scope:{schoolId:scope.schoolId,yearId:scope.yearId,programId:scope.programId,termId:scope.termId},revision:session.conductPolicyRevision});
-     if(closure.conductPolicyRevision!==policy.revision||c.policyRevision!==policy.revision||policy.rubric.criteria.some(r=>r.kind==="verified_count")){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
-     const result=calculateNumericConduct(policy.rubric,{observations:c.marks});
+     if(closure.conductPolicyRevision!==policy.revision||c.policyRevision!==policy.revision){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
+     let counts={};
+     if(policy.rubric.criteria.some(r=>r.kind==="verified_count")){
+      if(!countBasedEnabled(environment)||!validAttendanceEvidence(c.attendanceEvidence,scope,personId,registrationId,policy)||binding.conductAttendanceDigest!==c.attendanceEvidence.digest){rows.push({...base,state:"conduct_attendance_reconciliation_required"});continue;}
+      const [year,term]=await Promise.all([get("academic_years/"+scope.yearId),get("terms/"+scope.termId)]);
+      if(year?.schoolId!==scope.schoolId||term?.schoolId!==scope.schoolId||term?.yearId!==scope.yearId||term?.programId!==scope.programId){rows.push({...base,state:"conduct_attendance_reconciliation_required"});continue;}
+      const source=await readDeliberationAttendance({db,tx,prefix,scope,year,term,personIds:[personId]});
+      const placement=await readFullPeriodPlacement({db,tx,prefix,scope,personId,registrationId,registration:reg,term,year,timezone:source.timezone});
+      let evidence;
+      try{evidence=attendanceEvidence({scope,personId,registrationId,policy,placement,attendance:source,periodEndDate:term.endDate});}catch(error){if(!(error instanceof TenantAccessError)||error.code!=="failed-precondition")throw error;}
+      if(!evidence||!equal(evidence,c.attendanceEvidence)){rows.push({...base,state:"conduct_attendance_reconciliation_required"});continue;}
+      counts=evidence.counts;
+     }else if(c.attendanceEvidence!=null||binding.conductAttendanceDigest!=null){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
+     const result=calculateNumericConduct(policy.rubric,{observations:c.marks,counts});
      if(!result.complete||!equal(result,c.result)||!equal(c.ratings,[{value:"Overall conduct",rating:result.letter}])){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
      conduct={...conduct,policyRevision:policy.revision,grade:result.grade,letter:result.letter,totalScore:result.totalScore,maximumScore:result.maximumScore};
     }else if(c.policyRevision!=null||c.result!=null){rows.push({...base,state:"conduct_evidence_unavailable"});continue;}
