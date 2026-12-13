@@ -294,13 +294,16 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       return {...scope,sessionId,revision,state:row.state};
     }
     const state=sessionTransition(row,input.action,now,reason);
+    let closure=null;
     if(input.action==="close_deliberation"){
       if(stale)deny("failed-precondition","Evidence changed; a reviewed reconciliation is required.");
       const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
-      if(reviews.some((r,i)=>!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId||r.evidenceDigest!==evidenceDigest||r.contextDigest!==students[i].contextDigest||!decisions.has(r.decision)))deny("failed-precondition","Every student needs a current reviewed outcome before closing.");
+      if(reviews.some((r,i)=>!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId||!positive(r.revision)||r.evidenceDigest!==evidenceDigest||r.contextDigest!==students[i].contextDigest||!decisions.has(r.decision)))deny("failed-precondition","Every student needs a current reviewed outcome before closing.");
+      closure={...scope,sessionId,revision,evidenceDigest,closedByPersonId:member.personId,closedAt:stamp,attendanceContext,attendanceBindings:attendance.bindings,studentBindings:students.map((p,i)=>({personId:p.personId,registrationId:p.registrationId,reviewRevision:reviews[i].revision,contextDigest:p.contextDigest,conductRevision:reviews[i].conductRevision||null,gradeBindings:p.grades.map(g=>({offeringId:g.offeringId,revision:g.revision,subjectId:g.subjectId}))}))};
     }
     if(input.action==="reopen_deliberation"&&(!Number.isSafeInteger(input.closesAt)||input.closesAt<=now||input.closesAt>now+31*86400000))deny("invalid-argument","Choose a new review deadline.");
-    tx.update(ref,{state,revision,evidenceDigest,bindings,...(input.action==="reopen_deliberation"?{opensAt:now,closesAt:input.closesAt}:{}),updatedAt:stamp});
+    if(closure)tx.create(ref.collection("closures").doc(String(revision)),closure);
+    tx.update(ref,{state,revision,evidenceDigest,bindings,...(closure?{closedRevision:revision}:{}),...(input.action==="reopen_deliberation"?{opensAt:now,closesAt:input.closesAt}:{}),updatedAt:stamp});
     append("academic_deliberation_"+(state==="closed"?"closed":input.action==="reopen_deliberation"?"reopened":"opened"),{studentCount:students.length,previousState:row.state,state,bindings});
     return {...scope,sessionId,revision,state};
   });
