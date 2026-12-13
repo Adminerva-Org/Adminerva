@@ -79,3 +79,16 @@
 .av-student-assessments #v4AssignmentViews button[aria-pressed=true]{background:#4338ca;color:#fff;border-color:#4338ca}
 .av-student-assessments #v4AssignmentViews button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 @media(pointer:coarse){.av-student-assessments #v4AssignmentViews button{min-height:44px}}
+
+/* Phone assignment discovery and existing submission dialogs. All six views
+   remain visible and all evidence/response handlers retain their own state. */
+@media(max-width:767px){
+ .av-student-assessments #v4AssignmentViews{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.35rem}
+ .av-student-assessments #v4AssignmentViews button{min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;padding:.35rem .25rem}
+ .av-student-assessments #v4AssignmentFilters :is(input,select){font-size:16px}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) :is(input:not([type="checkbox"]):not([type="radio"]),textarea,select){font-size:16px;max-width:100%;min-width:0}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) :is(header,footer){flex-wrap:wrap}
+ .av-student-assessments :is(#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog) footer button{flex:1 1 120px}
+ .av-student-assessments :is(#v4GeneralSubmissionStatus,#v4GithubEvidenceStatus,#v4AssignmentsStatus,#assignmentsNotice){overflow-wrap:anywhere}
+ .av-student-assessments #v4GithubEvidenceDialog #v4GithubCommitList{overscroll-behavior:contain}
+}

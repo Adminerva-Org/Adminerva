@@ -440,8 +440,8 @@ try{
           assert.ok(sheetBox.y>=-1&&Math.abs(sheetBox.y+sheetBox.height-viewport.height)<=3,"Sheet anchored to bottom");
           await sheet.getByRole("button",{name:"Close workspace selector"}).click();
           assert.equal(await page.locator(".av-module-switcher").getAttribute("open"),null);
-          await page.waitForFunction(()=>document.activeElement===document.querySelector(".av-phone-dock-center"),{},{timeout:2000});
-          assert.equal(await dock.getByRole("button",{name:"Workspaces"}).evaluate(n=>document.activeElement===n),true);
+          await page.waitForFunction(()=>document.activeElement===document.querySelector(".av-module-switcher>summary"),{},{timeout:2000});
+          assert.equal(await page.locator(".av-module-switcher>summary").evaluate(n=>document.activeElement===n),true);
           await page.evaluate(()=>{const dialog=document.createElement("dialog");dialog.id="dock-test-modal";document.body.append(dialog);dialog.showModal();});
           assert.equal(await dock.isVisible(),false);
           await page.evaluate(()=>document.getElementById("dock-test-modal").remove());

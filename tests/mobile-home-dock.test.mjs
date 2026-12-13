@@ -14,7 +14,7 @@ test("phone Home dock reuses admitted navigation and has no parallel data routes
  assert.match(dock,/root.scrollIntoView/);assert.doesNotMatch(dock,/fetch\(|httpsCallable\(|collection\(/);
  assert.match(css,/\.av-phone-dock\{display:none\}/);assert.match(css,/max-width:767px/);
  assert.match(css,/safe-area-inset-bottom/);assert.match(css,/body:has\(dialog\[open\]\)/);
- for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home3/);
+ for(const page of ["student-home.html","teacher-home.html"])assert.match(read(page),/home-layout\.css\?v=20261213-phone-home4/);
 });
 
 test("school-only native sign-in shell stages local accessible visual assets on both platforms",()=>{
@@ -51,8 +51,8 @@ test("phone workspace sheet and School Administration reuse verified controls",(
  assert.match(nav,/aria-expanded/);
  assert.match(css,/inset:auto 0 0!important/);
  assert.match(css,/prefers-reduced-motion:reduce/);
- assert.match(admin,/home-layout\.css\?v=20261213-phone-home3/);
- assert.match(admin,/adminerva-nav\.js\?v=20261213-phone-home3/);
+ assert.match(admin,/home-layout\.css\?v=20261213-phone-home4/);
+ assert.match(admin,/adminerva-nav\.js\?v=20261213-phone-home4/);
 });
 
 test("native launch branding and credential form keep existing security controls",()=>{
@@ -69,5 +69,15 @@ test("native launch branding and credential form keep existing security controls
  assert.match(owner,/setSaveEnabled\(false\)/);
  assert.match(shell,/min-width:700px/);
  assert.match(home,/main\[data-home-stable\] dialog\[open\]/);
- assert.match(nav,/requestAnimationFrame\(\(\)=>\{/);
+ assert.match(nav,/summary\?\.focus\(\{preventScroll:true\}\);\s*switcher\.open=false/);
+});
+
+test("instructional mobile layout preserves existing selectors without workflow scripts",()=>{
+ const student=read("css/student-workspace-experience.css"),assignment=read("css/student-assessment-ux.css"),teacher=read("css/workspace-landmarks.css");
+ assert.match(student,/av-subject-dialog\[open\]/);
+ assert.match(student,/env\(safe-area-inset-bottom,0px\)/);
+ assert.match(assignment,/#v4AssignmentViews\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+ assert.match(assignment,/#v4GeneralSubmissionDialog,#v4GithubEvidenceDialog/);
+ assert.match(teacher,/:has\(#teacherClassroomOffering\)/);
+ assert.match(teacher,/#teacherClassroomDraftStatus/);
 });

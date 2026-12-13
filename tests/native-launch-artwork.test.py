@@ -57,10 +57,14 @@ class LaunchArtworkTest(unittest.TestCase):
             (app / "Assets.xcassets/AppIcon.appiconset").mkdir(parents=True)
             (app / "Base.lproj").mkdir()
             launch = app / "Base.lproj/LaunchScreen.storyboard"
-            launch.write_text("<document/>")
+            launch.write_text('<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="24500" launchScreen="YES" initialViewController="original-controller"><device id="retina6_12" orientation="portrait" appearance="light"/><dependencies><deployment identifier="iOS"/></dependencies><scenes><scene sceneID="original-scene"><objects><viewController id="original-controller" sceneMemberID="viewController"><view key="view" id="old-view"/></viewController></objects></scene></scenes><resources><image name="Splash" width="100" height="100"/></resources></document>')
             GEN.ios(root)
             xml = ET.parse(launch).getroot()
             self.assertEqual(xml.get("launchScreen"), "YES")
+            self.assertEqual(xml.get("toolsVersion"), "24500")
+            self.assertEqual(xml.get("initialViewController"), "original-controller")
+            self.assertEqual(xml.find(".//viewController").get("id"), "original-controller")
+            self.assertIsNotNone(xml.find("device"))
             self.assertEqual(xml.find(".//imageView").get("image"), "AdminervaLaunchMark")
             constraints = {n.get("firstAttribute") for n in xml.findall(".//constraint")}
             self.assertEqual(constraints, {"width", "height", "centerX", "centerY"})

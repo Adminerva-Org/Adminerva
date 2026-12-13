@@ -503,14 +503,11 @@ const initializeNavigation = () => {
         if(switcher.open&&close.getClientRects().length)close.focus({preventScroll:true});
       });
       close.addEventListener("click",event=>{
-        event.stopPropagation();switcher.open=false;
-        // The disclosure's closing layout can still be hiding the dock in
-        // this event turn. Restore focus after the visibility change paints.
-        requestAnimationFrame(()=>{
-          if(switcher.open||!root.isConnected)return;
-          const dockVisible=workspaceButton.getClientRects().length&&getComputedStyle(workspaceButton).visibility==="visible";
-          (dockVisible?workspaceButton:summary)?.focus({preventScroll:true});
-        });
+        event.stopPropagation();
+        // The canonical summary stays visible when the dock is hidden.
+        // Move focus out of the closing subtree before hiding it.
+        summary?.focus({preventScroll:true});
+        switcher.open=false;
       });
     }
     item("Alerts",'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',()=>reveal("#av-alert-toggle"));

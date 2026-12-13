@@ -70,7 +70,18 @@ def ios_school_launch(project):
         image(120 * scale, fraction=0.86, opaque=False).save(asset / filename)
         images.append({"filename": filename, "idiom": "universal", "scale": f"{scale}x"})
     (asset / "Contents.json").write_text(json.dumps({"images": images, "info": {"author": "xcode", "version": 1}}, indent=2)+"\n", encoding="utf-8")
-    storyboard.write_text("""<?xml version="1.0" encoding="UTF-8"?>
+    # Keep the Capacitor/Xcode document metadata (toolsVersion, device,
+    # dependencies, scene and controller identity). Replace only the launch
+    # view and its image resource, not the entire storyboard document.
+    tree = ET.parse(storyboard)
+    document = tree.getroot()
+    controller = document.find(".//viewController")
+    if document.get("launchScreen") != "YES" or not document.get("toolsVersion") or controller is None:
+        raise ValueError("Unexpected iOS launch template")
+    old_view = controller.find("./view[@key='view']")
+    if old_view is None:
+        raise ValueError("Missing iOS launch view")
+    replacement = ET.fromstring("""<?xml version="1.0" encoding="UTF-8"?>
 <document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" targetRuntime="iOS.CocoaTouch" useAutolayout="YES" launchScreen="YES" initialViewController="avc-launch">
     <dependencies><deployment identifier="iOS"/><plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="1"/></dependencies>
     <scenes><scene sceneID="avs-launch"><objects>
@@ -92,7 +103,18 @@ def ios_school_launch(project):
     </objects></scene></scenes>
     <resources><image name="AdminervaLaunchMark" width="120" height="120"/></resources>
 </document>
-""", encoding="utf-8")
+""")
+    new_view = replacement.find(".//viewController/view")
+    controller.remove(old_view)
+    controller.append(new_view)
+    resources = document.find("resources")
+    if resources is None:
+        resources = ET.SubElement(document, "resources")
+    for element in list(resources):
+        if element.tag == "image" and element.get("name") in {"Splash", "AdminervaLaunchMark"}:
+            resources.remove(element)
+    resources.append(replacement.find("./resources/image"))
+    tree.write(storyboard, encoding="utf-8", xml_declaration=True)
 
 def desktop(project):
     dest = project / "build"
