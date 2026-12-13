@@ -535,6 +535,8 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     }));
     const affected=new Set(),backendServices=new Map(),browserFailures=new Map();
     const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
+    const activity={controlClicks:0,navigation:0,userActions:0,sessionEvents:0,networkOffline:0,networkOnline:0};
+    const moduleActivity=new Map();
     let latestClientAt=0,latestServerAt=0,unknownReleaseEvents=0;
     const summary={normal:0,warning:0,failure:0,
       serverConfirmed:0,clientObserved:0};
@@ -548,6 +550,15 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const level=["normal","warning","failure"].includes(row.severity)?row.severity:"normal";
       const provenance=row.provenance==="server_confirmed"?"serverConfirmed":"clientObserved";
       summary[level]++;summary[provenance]++;
+      if(provenance==="clientObserved"){
+        if(row.action==="control_clicked")activity.controlClicks++;
+        if(row.kind==="navigation")activity.navigation++;
+        if(row.kind==="action")activity.userActions++;
+        if(row.kind==="session")activity.sessionEvents++;
+        if(row.action==="network_offline")activity.networkOffline++;
+        if(row.action==="network_online")activity.networkOnline++;
+        const key=MODULES.includes(row.module)?row.module:"other";moduleActivity.set(key,(moduleActivity.get(key)||0)+1);
+      }
       const index=Math.max(0,Math.min(binCount-1,Math.floor((at-periodStart)/bucketMs)));
       bins[index][level]++;bins[index][provenance]++;
       if(provenance==="serverConfirmed"&&Number.isInteger(row.durationMs)&&
@@ -613,7 +624,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       sampleCap:TREND_SAMPLE_LIMIT,truncated,eventsSampled:events.length,
       observedAccounts:affected.size,oldestSampleAt:oldestAt,newestSampleAt:newestAt,
       windowStartAt:periodStart,windowEndAt:sampledAt,
-      summary,series:bins,quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
+      summary,series:bins,activity:{...activity,modules:[...moduleActivity].map(([module,events])=>({module,events})).sort((a,b)=>b.events-a.events||a.module.localeCompare(b.module))},quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
       releasesObserved:releases.size,clientReleases:[...releases.values()].sort((a,b)=>b.events-a.events).slice(0,8).map(({accounts,...row})=>({...row,observedAccounts:accounts.size})),
       backendDurationP50Ms:pct(.5),backendDurationP95Ms:pct(.95),
       backendDurationSample:durations.length,
