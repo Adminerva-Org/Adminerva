@@ -1,5 +1,10 @@
 name: Signed Adminerva Android release (approval required)
 on:
+  # An explicit change to this release workflow queues the signed build on main.
+  # The existing protected signing environment remains authoritative.
+  push:
+    branches: [main]
+    paths: [".github/workflows/native-android-school-pilot.yml"]
   workflow_dispatch:
     inputs:
       enable_in_app_updates:
@@ -63,7 +68,7 @@ jobs:
           bash scripts/verify-android-publisher.sh digest "$keydir/digest.txt" "$EXPECTED_CERT_SHA256" >/dev/null
       - name: Prepare and compile canonical Android application
         env:
-          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates || false }}
           ANDROID_PILOT_UPDATE_PUBLIC_KEY: ${{ inputs.enable_in_app_updates && vars.ANDROID_PILOT_UPDATE_PUBLIC_KEY || '' }}
           ANDROID_PILOT_CERT_SHA256: ${{ inputs.enable_in_app_updates && secrets.ANDROID_PILOT_CERT_SHA256 || '' }}
         run: |
@@ -93,7 +98,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_PILOT_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_PILOT_KEY_PASSWORD }}
           EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_PILOT_CERT_SHA256 }}
-          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates }}
+          ENABLE_PILOT_UPDATES: ${{ inputs.enable_in_app_updates || false }}
         shell: bash
         run: |
           set -euo pipefail
