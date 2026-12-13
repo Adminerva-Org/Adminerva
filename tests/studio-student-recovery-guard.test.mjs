@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import vm from "node:vm";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
 
 const source=readFileSync(new URL("../functions/school-studio-submissions.js",import.meta.url),"utf8");
 const SCHOOL="school-one",TASK="assessment-one",OFFERING="course-one",STUDENT="student-one",PERSON="person-one";
@@ -68,6 +70,7 @@ function harness({locked=false,missing=false,invalidDigest=false,uid=STUDENT,exa
   }
   const mockedRequire=name=>{
     if(name==="node:crypto")return {createHash};
+    if(name==="./assessment-submission-policy.js")return require("../functions/assessment-submission-policy.js");
     if(name==="firebase-admin/firestore")return {FieldValue:{serverTimestamp:()=>({toMillis:()=>2000})},Timestamp:{}};
     if(name==="./tenant-access.js")return {
       TenantAccessError:AccessError,
