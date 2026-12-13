@@ -1722,7 +1722,7 @@ function mountGradeCorrectionRequest(preview){
           const manual=field(form,"Corrected manual score (required for manual evidence)",document.createElement("input"));manual.type="number";manual.min="0";manual.step="any";manual.value=row?.applicationProposal?.proposedManualScore??"";
           const manualState=()=>{const col=(data.columns||[]).find(c=>c.columnId===evidence.value),active=col?.kind==="manual";manual.parentElement.hidden=!active;manual.required=active;manual.disabled=!active;if(active)manual.max=String(col.maxPoints);};
           evidence.addEventListener("change",manualState);manualState();
-          form.append(make("p","text-sm break-words","Requests without a verified source correction can be reviewed, but cannot yet be applied. Correct raw scores are not changed to reach a requested grade."));
+          form.append(make("p","text-sm break-words","Encoding corrections can proceed only if the verified original evidence recomputes to the requested grade. Other unsupported requests cannot be applied. Correct raw scores are never changed to reach a requested grade."));
           const confirmField=field(form,"I reviewed this student's official grade and proposed correction.",document.createElement("input"));confirmField.type="checkbox";confirmField.required=true;confirmField.className="w-auto";
           const submit=make("button","cr-btn cr-btn-primary",row?"Resubmit correction":"Submit correction");submit.type="submit";form.append(submit);detail.append(form);
           form.addEventListener("submit",async event=>{event.preventDefault();if(!current()||turn!==run||submit.disabled)return;
