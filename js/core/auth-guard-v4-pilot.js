@@ -213,11 +213,11 @@ async function checkAccess(user){
           "people-access.html#classes":"school-admin.html";
       replacePage(destination);return;
     }
-    if(v4Cutover&&access.platformAdmin){replacePage("owner-schools.html");return;}
+    if(v4Cutover&&access.platformAdmin){replacePage("platform-operations.html");return;}
     replacePage(roleHome(actualRole));return;
   }
   if(v4Cutover&&actualRole==="platformowner"&&currentPath.endsWith("/issues.html")){
-    replacePage("owner-schools.html");return;
+    replacePage("platform-operations.html");return;
   }
   if(/\/(agency-headquarters|platform-runtime-lab)\.html$/.test(currentPath)&&(!access.platformAdmin||platformSchoolView||!["platformowner","superadmin"].includes(activeRole))){replacePage(roleHome(actualRole));return;}
   if(/\/(owner-schools|system-users|platform-logs|platform-operations)\.html$/.test(currentPath)&&
@@ -253,7 +253,7 @@ async function checkAccess(user){
   }
   if(actualRole==="platformowner"&&!platformSchoolView&&!access.schoolAdmin&&!access.schoolRegistrar&&!access.schoolTeacher&&!access.schoolStudent&&
      !/\/(platform-announcements|owner-schools|system-users|platform-logs|platform-operations|agency-headquarters|platform-runtime-lab|admin-analytics|settings|issues|wiki|patch-notes|future-workspace)\.html$/.test(currentPath)){
-    replacePage("owner-schools.html");return;
+    replacePage("platform-operations.html");return;
   }
   if(/\/(school-student-projects|school-student-settings|school-student-assessments|school-student-grades|student-attendance-officer)\.html$/.test(currentPath)&&
      !(access.schoolStudent||(platformSchoolView&&activeRole==="student"))){
