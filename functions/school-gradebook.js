@@ -241,7 +241,7 @@ function createSchoolGradebookService({db}){
     if(snap.size===101)deny("resource-exhausted","Assessment results require pagination.");
     const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId);
     const people=await Promise.all(rows.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
-    return {taskId,results:rows.map((doc,index)=>{
+    return {taskId,bulkPublicationRevisionVersion:1,results:rows.map((doc,index)=>{
       const data=doc.data(),person=people[index];
       return {
         gradeId:doc.id,studentUid:data.studentUid,personId:data.personId,
@@ -270,7 +270,28 @@ function createSchoolGradebookService({db}){
    const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
      doc.data().offeringId===offeringId&&doc.data().status==="draft");
    const zeroSkipped=0;
-   const candidates=rows;
+   // New objective clients bind confirmation to the displayed grade revisions.
+   // Older callers retain compatibility, but every transaction pins its query snapshot.
+   let expected=null;
+   if(input.expectedGradeRevisions!==undefined){
+    if(!Array.isArray(input.expectedGradeRevisions)||input.expectedGradeRevisions.length<1||input.expectedGradeRevisions.length>200)
+     deny("invalid-argument","Select 1–200 reviewed grade revisions for publication.");
+    expected=new Map();
+    for(const item of input.expectedGradeRevisions){
+     const id=checkId(item?.gradeId,"Grade ID",128);
+     if(!Number.isInteger(item?.revision)||item.revision<1||expected.has(id))
+      deny("invalid-argument","Each grade requires one valid expected revision.");
+     expected.set(id,item.revision);
+    }
+   }
+   const candidates=expected?rows.filter(doc=>expected.get(doc.id)===(doc.data().revision||1)):rows;
+   const selectedIds=new Set(candidates.map(doc=>doc.id));
+   const alreadyPublished=expected?snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&
+    doc.data().offeringId===offeringId&&doc.data().status==="published"&&
+    expected.has(doc.id)&&doc.data().revision===expected.get(doc.id)+1).length:0;
+   const staleIds=expected?[...expected.keys()].filter(id=>!selectedIds.has(id)&&!snap.docs.some(doc=>
+    doc.id===id&&doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId&&
+    doc.data().status==="published"&&doc.data().revision===expected.get(id)+1)):[];
    const collectionName=source==="studio"?"studio_submissions":
      source==="github"?"github_evidence":"assessment_submissions";
    const digestOf=data=>source==="studio"?data.contentDigest:
@@ -287,8 +308,8 @@ function createSchoolGradebookService({db}){
    };
    const taskTotal=Array.isArray(task.data().rubric)?
      task.data().rubric.reduce((sum,row)=>sum+Number(row.points||0),0):0;
-   let published=0,failed=0;
-   const failedGradeIds=[];
+   let published=0,failed=staleIds.length;
+   const failedGradeIds=staleIds.slice(0,25);
    for(const record of candidates){
     try{
      let studentUidForNotification=null;
@@ -313,6 +334,9 @@ function createSchoolGradebookService({db}){
       if(!current.exists||current.data().status!=="draft")
        deny("failed-precondition","Draft changed before publication.");
       const grade=current.data();
+      if((grade.revision||1)!==(record.data().revision||1)||
+         (expected&&expected.get(record.id)!==(grade.revision||1)))
+       deny("failed-precondition","The selected grade revision changed before publication.");
       if(grade.schoolId!==ctx.schoolId||grade.taskId!==taskId||grade.offeringId!==offeringId||
          typeof grade.awarded!=="number"||!Number.isFinite(grade.awarded)||grade.awarded<0||grade.awarded>taskTotal||
          Number(grade.pending||0)!==0||Number(grade.total)!==taskTotal)
@@ -369,7 +393,7 @@ function createSchoolGradebookService({db}){
      if(failedGradeIds.length<25)failedGradeIds.push(record.id);
     }
    }
-   return {taskId,published,zeroSkipped,failed,failedGradeIds,
+   return {taskId,published,alreadyPublished,zeroSkipped,failed,failedGradeIds,
      remainingDrafts:Math.max(0,rows.length-published)};
   }
 

@@ -108,7 +108,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   let generation=0,busy=false,githubVerification=null,currentDraftSource="teacher",reviewNeedsRefresh=false,pendingStudentDeepLink=requestedStudentUid;
   let bulkEvaluator=null;
   let queueRows=[],reviewRows=[],savedForm=null,checkpointPackageDigest=null,allOffset=0,allTasks=[];
-  let choiceCandidates=[];
+  let choiceCandidates=[],objectivePublication=null;
   const choiceSummary=make("section","rounded-xl border border-slate-200 bg-white p-4 space-y-3 mb-4");
   choiceSummary.hidden=true;inbox.before(choiceSummary);
   const otherAnswersDialog=make("dialog","w-[min(94vw,760px)] max-h-[88vh] overflow-y-auto rounded-xl p-4 border border-slate-300 bg-white");
@@ -295,14 +295,20 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     try{
       setBusy(true);
       for(const candidate of candidates){
-        try{picker.scope.assertLease(lease);}catch{stopped=true;break;}
+        try{picker.scope.assertLease(lease);if(auth.currentUser?.uid!==lease.uid||currentTask?.taskId!==taskId)throw Error("Assessment changed.");}catch{stopped=true;break;}
         try{
-          await scoped(gradeApi,"auto_check",{taskId,...candidate,expectedGradeRevision:0});
+          await gradeApi({action:"auto_check",schoolId:lease.schoolId,taskId,...candidate,expectedGradeRevision:0});
+          picker.scope.assertLease(lease);
+          if(auth.currentUser?.uid!==lease.uid)throw Error("Account changed.");
           checked++;
         }catch{failed++;}
-        status.textContent="Objective checking · "+checked+" saved · "+failed+" skipped · "+(checked+failed)+"/"+candidates.length;
+        status.textContent="Objective checking · "+checked+" confirmed · "+failed+" skipped or unconfirmed · "+(checked+failed)+"/"+candidates.length;
       }
-      if(!stopped){await loadInbox();status.textContent="Checked "+checked+" submission(s); "+failed+" skipped after validation. Scores remain private drafts. "+status.textContent;}
+      if(!stopped&&auth.currentUser?.uid===lease.uid&&currentTask?.taskId===taskId){
+        picker.scope.assertLease(lease);
+        await loadInbox();
+        status.textContent="Confirmed "+checked+" private drafts; "+failed+" skipped or unconfirmed. Review refreshed results before retrying. "+status.textContent;
+      }
     }finally{setBusy(false);}
   })());
   const ALL_TASKS="__all_assessments__";
@@ -428,7 +434,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
   function resetQueue(){clearRecovery();queueRows=[];reviewRows=[];queueTools.hidden=true;queueSearch.value="";queueFilter.value="all";}
   function filterQueue(){const query=queueSearch.value.trim().toLocaleLowerCase(),mode=queueFilter.value;let visible=0;reviewRows=[];for(const item of queueRows){const match=queueMatches(item,query,mode);item.card.hidden=!match;item.card.classList.toggle("hidden",!match);if(match){visible++;if(item.reviewable)reviewRows.push(item.row);}}queueCount.textContent=visible+" / "+queueRows.length;refreshQueueNavigation();}
   queueSearch.addEventListener("input",filterQueue);queueFilter.addEventListener("change",filterQueue);
-  function clearTaskContext(){clearChoiceSummary();updateChoiceGuide(null);choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
+  function clearTaskContext(){clearChoiceSummary();updateChoiceGuide(null);choiceCandidates=[];objectivePublication=null;choiceBulk.hidden=true;choiceBulk.disabled=true;choiceCheck.hidden=true;resetQueue();bulkEvaluator?.reset();currentTask=null;currentRow=null;currentSnapshot=null;currentGrade=null;currentPrivateConfig=null;currentConversation=null;currentClassRecordStatus=null;githubVerification=null;reviewNeedsRefresh=false;inbox.replaceChildren();renderClassRecordHandoff();if(bulkPublish){bulkPublish.dataset.ready="false";bulkPublish.disabled=true;bulkPublish.textContent="Publish all drafts (0)";}}
 
   async function scoped(api,action,details={}){
     if(!picker?.scope.current)throw Error("Choose a verified school first.");
@@ -760,7 +766,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(allOffset<allTasks.length){const button=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Load more assessments");button.id="gbV4MoreAssessments";button.type="button";button.addEventListener("click",()=>{button.disabled=true;void loadAllAssessmentQueue(true);});inbox.append(button);}
   }
   async function loadInbox({openBulk=false}={}){
-    clearChoiceSummary();
+    clearChoiceSummary();objectivePublication=null;
     if(taskSelect.value===ALL_TASKS){choiceCandidates=[];choiceBulk.hidden=true;choiceBulk.disabled=true;await loadAllAssessmentQueue();return;}
     queueSearch.placeholder="Search learner or section";
     const token=++generation;
@@ -824,14 +830,20 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       const draftRows=[...gradeMap.values()].filter(item=>item.status==="draft");
       const drafts=draftRows.length;
       const individualCheckpointIds=new Set(rows.filter(row=>row.rosterOnly||row.activityOnly||row.gradeOnly||row.gradeException||row.evidenceException||(historicalGithub&&!row.hasSubmission&&!row.checkpointGradeable&&!row.recoveredDraftPublishable)).map(row=>row.studentUid));
-      const publishableDrafts=draftRows.filter(item=>!individualCheckpointIds.has(item.studentUid)&&typeof item.awarded==="number"&&Number.isFinite(item.awarded)&&item.awarded>=0&&Number(item.pending||0)===0).length;
+      const eligibleDrafts=draftRows.filter(item=>!individualCheckpointIds.has(item.studentUid)&&typeof item.awarded==="number"&&Number.isFinite(item.awarded)&&item.awarded>=0&&Number(item.pending||0)===0);
+      const objective=objectiveSource(currentTask.submissionSource)&&!historical;
+      const revisionCapable=!objective||resultData?.bulkPublicationRevisionVersion===1;
+      if(objective&&revisionCapable&&eligibleDrafts.every(item=>typeof item.gradeId==="string"&&Number.isInteger(item.revision)&&item.revision>0)){
+        objectivePublication={taskId:currentTask.taskId,lease:picker.scope.lease(),expectedGradeRevisions:eligibleDrafts.map(item=>({gradeId:item.gradeId,revision:item.revision}))};
+      }
+      const publishableDrafts=objective?(objectivePublication?.expectedGradeRevisions.length||0):eligibleDrafts.length;
       const zeroDrafts=draftRows.filter(item=>Number(item.awarded)===0).length;
       if(bulkPublish){
         const releaseReady=choiceReleaseReady(currentTask);
         bulkPublish.dataset.ready=publishableDrafts&&releaseReady?"true":"false";
         bulkPublish.disabled=busy||!publishableDrafts||!releaseReady;
         bulkPublish.textContent="Publish all drafts ("+publishableDrafts+")";
-        bulkPublish.title=!releaseReady?"Close this assessment or wait until its submission window ends before publishing results.":zeroDrafts?zeroDrafts+" zero-score draft(s) — review suggested; complete valid zeros may be published.":"Publish every complete valid draft.";
+        bulkPublish.title=!revisionCapable?"Refresh after the compatible grade publication service is deployed.":!releaseReady?"Close this assessment or wait until its submission window ends before publishing results.":zeroDrafts?zeroDrafts+" zero-score draft(s) — review suggested; complete valid zeros may be published.":"Publish every complete valid draft.";
       }
       if(objectiveSource(currentTask.submissionSource)){
         void loadChoiceSummary(currentTask,token);
@@ -1613,8 +1625,16 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     if(busy||!currentTask||bulkPublish.dataset.ready!=="true")return;
     const count=Number((bulkPublish.textContent.match(/\((\d+)\)/)||[])[1]||0);
     if(!count)return;
-    if(!confirm("Publish all "+count+" complete valid draft"+(count===1?"":"s")+" for "+currentTask.title+"? This includes legitimate zero scores. Incomplete or stale grades remain drafts."))return;
+    const task=currentTask,lease=picker.scope.lease(),objective=objectiveSource(task.submissionSource)&&!task.legacyCompatibility;
+    const selection=objective?objectivePublication:null;
+    if(objective&&(!selection||selection.taskId!==task.taskId||selection.expectedGradeRevisions.length!==count)){
+      status.textContent="Refresh the verified grade revisions before publishing.";return;
+    }
+    if(!confirm("Publish all "+count+" complete valid draft"+(count===1?"":"s")+" for "+task.title+"? This includes legitimate zero scores. Incomplete or stale grades remain drafts."))return;
     try{
+      picker.scope.assertLease(lease);
+      if(auth.currentUser?.uid!==lease.uid)throw Error("Your signed-in account changed.");
+      if(selection)picker.scope.assertLease(selection.lease);
       setBusy(true,"Publishing all valid drafts…");
       let result;
       if(currentTask.legacyCompatibility){
@@ -1646,16 +1666,29 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         }
         result=totals;
       }else{
-        result=await scoped(gradeApi,"publish_task_drafts",{taskId:currentTask.taskId});
+        result=(await gradeApi({action:"publish_task_drafts",schoolId:lease.schoolId,taskId:task.taskId,
+          ...(selection?{expectedGradeRevisions:selection.expectedGradeRevisions}:{})})).data;
+        picker.scope.assertLease(lease);
+        if(auth.currentUser?.uid!==lease.uid)throw Error("Publication acknowledgement could not be verified.");
       }
       const summary="Published "+result.published+" draft"+(result.published===1?"":"s")+
+        (result.alreadyPublished?" · "+result.alreadyPublished+" already published":"")+
         (result.zeroSkipped?" · "+result.zeroSkipped+" zero-score draft"+(result.zeroSkipped===1?" remains":"s remain")+" for attention":"")+
         (result.failed?" · "+result.failed+" draft"+(result.failed===1?" was":"s were")+" skipped after validation":"")+
         (result.unverifiedSkipped?" · "+result.unverifiedSkipped+" source record"+(result.unverifiedSkipped===1?" lacked":"s lacked")+" verified student-submitted evidence":"")+".";
       await loadInbox();
       status.textContent=summary+" "+status.textContent;
     }catch(error){
-      status.textContent=error?.message||"Bulk publication did not complete.";
+      // A network failure may occur after some per-grade transactions committed.
+      // Do not automatically repeat publication or leave the stale confirmation active.
+      objectivePublication=null;bulkPublish.dataset.ready="false";bulkPublish.disabled=true;
+      const message=(error?.message||"Bulk publication acknowledgement was interrupted.")+" Review the refreshed results before confirming again.";
+      try{
+        picker.scope.assertLease(lease);
+        if(auth.currentUser?.uid===lease.uid&&currentTask?.taskId===task.taskId){
+          await loadInbox();status.textContent=message+" "+status.textContent;
+        }
+      }catch{/* changed scope: do not refresh another school's results */}
     }finally{setBusy(false);}
   })());
   taskSelect.addEventListener("change",()=>{if(bulkEvaluator?.hasUnsaved()&&!confirm("Leave this assessment? Unsaved AI suggestions or packages will be cleared.")){taskSelect.value=currentTask?.taskId||ALL_TASKS;return;}void loadInbox();});
