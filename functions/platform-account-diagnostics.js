@@ -536,7 +536,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
     const affected=new Set(),backendServices=new Map(),browserFailures=new Map();
     const durations=[],bucketDurations=bins.map(()=>[]),releases=new Map();
     const activity={controlClicks:0,navigation:0,userActions:0,sessionEvents:0,networkOffline:0,networkOnline:0};
-    const moduleActivity=new Map();
+    const moduleActivity=new Map(),recentBrowserAccounts=new Set();
     let latestClientAt=0,latestServerAt=0,unknownReleaseEvents=0;
     const summary={normal:0,warning:0,failure:0,
       serverConfirmed:0,clientObserved:0};
@@ -551,6 +551,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       const provenance=row.provenance==="server_confirmed"?"serverConfirmed":"clientObserved";
       summary[level]++;summary[provenance]++;
       if(provenance==="clientObserved"){
+        if(at>=sampledAt-15*60000&&at<=sampledAt)recentBrowserAccounts.add(row.ownerUid);
         if(row.action==="control_clicked")activity.controlClicks++;
         if(row.kind==="navigation")activity.navigation++;
         if(row.kind==="action")activity.userActions++;
@@ -624,7 +625,7 @@ function createPlatformAccountDiagnostics({db,FieldValue,Timestamp,now=Date.now}
       sampleCap:TREND_SAMPLE_LIMIT,truncated,eventsSampled:events.length,
       observedAccounts:affected.size,oldestSampleAt:oldestAt,newestSampleAt:newestAt,
       windowStartAt:periodStart,windowEndAt:sampledAt,
-      summary,series:bins,activity:{...activity,modules:[...moduleActivity].map(([module,events])=>({module,events})).sort((a,b)=>b.events-a.events||a.module.localeCompare(b.module))},quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
+      summary,series:bins,activity:{...activity,recentBrowserAccounts15m:recentBrowserAccounts.size,recentBrowserWindowCapped:truncated&&oldestAt>sampledAt-15*60000,modules:[...moduleActivity].map(([module,events])=>({module,events})).sort((a,b)=>b.events-a.events||a.module.localeCompare(b.module))},quotaCoverage,latestClientAt,latestServerAt,unknownReleaseEvents,
       releasesObserved:releases.size,clientReleases:[...releases.values()].sort((a,b)=>b.events-a.events).slice(0,8).map(({accounts,...row})=>({...row,observedAccounts:accounts.size})),
       backendDurationP50Ms:pct(.5),backendDurationP95Ms:pct(.95),
       backendDurationSample:durations.length,
