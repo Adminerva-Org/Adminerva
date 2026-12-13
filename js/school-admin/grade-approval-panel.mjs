@@ -1,4 +1,5 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
+import {createDeliberationPanel} from "./deliberation-panel.mjs?v=20261213-deliberation1";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassRecord");
 const academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
@@ -34,7 +35,8 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   const save=node("button","Configure approval policy",buttonClass);save.type="submit";form.append(save);
   const policyStatus=node("p","","text-sm text-slate-600 break-words mt-2");policyStatus.setAttribute("role","status");
   const catalogLoad=button("Load program and period options",()=>void loadCatalog());policy.append(catalogLoad,policyStatus,form);
-  host.replaceChildren(title,status,bar,queue,detail,policy);host.hidden=true;
+  const deliberationHost=node("details","","border rounded-xl p-3 mt-4 grid gap-3"),deliberation=createDeliberationPanel(deliberationHost);
+  host.replaceChildren(title,status,bar,queue,detail,policy,deliberationHost);host.hidden=true;
   let terms=[],policyTurn=0,verifiedSelection=null;
   function current(c=context,g=generation){return !!c&&c===context&&g===generation&&auth.currentUser?.uid===c.uid&&c.isCurrent();}
   async function call(action,payload={},c=context,g=generation,client=api){
@@ -44,13 +46,13 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
     return data;
   }
   function clear(){
-    ++generation;++reviewRun;++policyTurn;context=null;busy=false;review=null;cursor=null;terms=[];verifiedSelection=null;
+    deliberation.clear();++generation;++reviewRun;++policyTurn;context=null;busy=false;review=null;cursor=null;terms=[];verifiedSelection=null;
     queueMode="grades";corrections.disabled=false;queue.replaceChildren();detail.replaceChildren();detail.hidden=true;more.hidden=true;status.textContent="";policyStatus.textContent="";
     program.replaceChildren();term.replaceChildren();form.reset();form.querySelectorAll("input,select,textarea").forEach(x=>x.disabled=false);form.hidden=true;policy.open=false;policy.hidden=true;host.hidden=true;load.disabled=false;catalogLoad.disabled=false;save.disabled=false;
   }
   function setScope(c){
     clear();if(!c||!c.roles?.some(r=>["teacher","registrar","school_admin"].includes(r))||c.platformOverride)return;
-    context=c;host.hidden=false;policy.hidden=!(allowPolicy&&c.roles.includes("school_admin"));status.textContent="Open your queue to see grades awaiting your assigned authority.";
+    context=c;deliberation.setScope(c);host.hidden=false;policy.hidden=!(allowPolicy&&c.roles.includes("school_admin"));status.textContent="Open your queue to see grades awaiting your assigned authority.";
   }
   async function loadQueue(append){
     if(busy||!current())return;const c=context,g=generation;busy=true;load.disabled=true;more.disabled=true;
@@ -206,7 +208,7 @@ export function createGradeApprovalPanel(host,{allowPolicy=false}={}){
   })();});
   auth.onAuthStateChanged(user=>{if(context&&user?.uid!==context.uid)clear();});
   window.addEventListener("pagehide",clear);
-  return {setScope,clear,isBusy:()=>busy};
+  return {setScope,clear,isBusy:()=>busy||deliberation.isBusy()};
 }
 export function pickerApprovalScope(scope){
   if(!scope.current)return null;
