@@ -426,7 +426,7 @@ export function buildNavigationIA(ctx){
         live("governance-roles","School Governance Roles","owner-schools.html?workspace=platform-governance#owner-audit-section","Create, edit, archive, restore and assign platform-defined school governance roles."),
         needs("audit-log","Platform Audit Log","platform-governance.html?view=audit","Read bounded audited administrative history."),
         needs("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit administrator grants and identity status."),
-        live("security-events","Security Events","platform-governance.html?view=security","Audited access and account changes in the bounded administrative audit sample."),
+        needs("security-events","Security Events","platform-governance.html?view=security","Audited access and account changes in the bounded administrative audit sample."),
         planned("sessions","Session Management","Planned platform-only capability; no operational action is available yet."),
         planned("online-presence","Online Presence","Planned platform-only capability; no operational action is available yet."),
         planned("permission-inspector","Permission Inspector","Planned platform-only capability; no operational action is available yet."),
