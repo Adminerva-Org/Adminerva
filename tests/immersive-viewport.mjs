@@ -171,6 +171,13 @@ try{
     const page=await workflowContext.newPage();
     for(const [file,strip,link] of [['school-class-records.html','.saw-list','.saw-step'],['patch-notes.html','.paw-list','.paw-link']]){
       await page.goto(origin+'/__workflow/'+file+'?schoolId=fixture-school',{waitUntil:'domcontentloaded'});
+      if(file.startsWith('school-')){
+        assert.equal(await page.locator('.saw-step').count(),0,'No administration links before verified school context');
+        await page.evaluate(()=>{
+          document.documentElement.dataset.adminervaSchoolRoles='school_admin';
+          document.dispatchEvent(new CustomEvent('adminerva:school-ready',{detail:{schoolId:'verified-school',roles:['school_admin'],enrollmentMode:'canonical'}}));
+        });
+      }
       const selected=page.locator(link+'[aria-current="page"]');await selected.waitFor();
       assert.equal(await page.evaluate(()=>scrollY),0,'Workflow mount must not scroll the document');
       const list=page.locator(strip);
@@ -178,9 +185,15 @@ try{
       assert.ok((await selected.boundingBox()).height>=44);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
       if(file.startsWith('school-')){
-        assert.match(await selected.getAttribute('href'),/schoolId=fixture-school/);
-        await page.evaluate(()=>document.dispatchEvent(new CustomEvent('adminerva:school-ready',{detail:{roles:['registrar']}})));
+        assert.match(await selected.getAttribute('href'),/schoolId=verified-school/);
+        await page.evaluate(()=>{
+          document.documentElement.dataset.adminervaSchoolRoles='registrar';
+          document.dispatchEvent(new CustomEvent('adminerva:school-ready',{detail:{schoolId:'second-school',roles:['registrar']}}));
+        });
         assert.equal(await page.locator('.saw-step').count(),2,'Registrar route scope retained');
+        assert.ok((await page.locator('.saw-step').evaluateAll(nodes=>nodes.map(node=>node.href))).every(href=>href.includes('schoolId=second-school')));
+        await page.evaluate(()=>delete document.documentElement.dataset.adminervaSchoolRoles);
+        await page.locator('.saw-step').first().waitFor({state:'detached'});
         assert.equal(await page.evaluate(()=>scrollY),0);
       }
       const checkbox=page.locator('.av-panel input[type=checkbox]');
