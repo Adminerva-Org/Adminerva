@@ -58,7 +58,7 @@ function setBusy(value){
  el("advisoryDraftFilter").hidden=expectedDraftRevision===undefined||!dailyView;
  el("advisoryDraftFilter").disabled=value;el("advisoryDraftFilter").textContent=exceptionsOnly?"Show all learners":"Show exceptions only";
  el("advisoryDraftFilter").setAttribute("aria-pressed",String(exceptionsOnly));
- for(const button of el("advisoryAttendanceGrid").querySelectorAll("button"))button.disabled=value||button.dataset.locked==="true";
+ for(const button of el("advisoryAttendanceGrid").querySelectorAll("button,select[data-attendance-excusal]"))button.disabled=value||button.dataset.locked==="true";
 }
 async function scoped(action,details={}){
   if(!picker?.scope.current)throw Error("Choose a verified school first.");
@@ -132,8 +132,7 @@ function setCell(personId,button){
  undoStack.push({personId,previous:{...row}});row.status=cycleStatus(row.status);row.excusal=null;attendanceDirty=true;
  // Keep the same DOM target and focus across repeated taps; do not rebuild the register.
  paintCell(button,row,loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student",loadedAttendance.date);
- // The classification control is conditional on the current mark. Refresh only the row header.
- const header=button.closest("tr")?.querySelector("th");if(header){const old=header.querySelector("select");if(!["absent","late"].includes(row.status)){old?.remove();}else if(!old){renderAttendanceRows();}else old.value="";}
+ const header=button.closest("tr")?.querySelector("th");if(header)renderExcusalControl(header,personId,loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student");
  renderAttendanceSummary();renderSf2Preparation();setBusy(false);
 }
 function paintCell(button,entry,name,date){
@@ -403,6 +402,18 @@ function editNote(personId){
  const row=attendanceRows.get(personId);if(!row)return;
  notePerson=personId;el("advisoryNoteTitle").textContent="Attendance note · "+(loadedAttendance.students.find(s=>s.personId===personId)?.name||"Student");el("advisoryNoteValue").value=row.note||"";el("advisoryNoteDialog").showModal();
 }
+function renderExcusalControl(host,personId,name){
+ host.querySelector("[data-attendance-excusal]")?.remove();
+ const entry=attendanceRows.get(personId);
+ if(!loadedAttendance||!entry||!["absent","late"].includes(entry.status)||dayType!=="instruction")return;
+ if(editing&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
+  const classification=make("select","block w-full max-w-full rounded border p-1 text-xs mt-1");
+  classification.dataset.attendanceExcusal="true";
+  for(const [value,label] of [["","Excusal unknown"],["excused","Excused"],["unexcused","Unexcused"]])classification.add(new Option(label,value));
+  classification.value=entry.excusal||"";classification.setAttribute("aria-label","Excusal classification for "+name);classification.disabled=busy;
+  classification.addEventListener("change",()=>{if(busy||!editing||!canEdit())return;const row=attendanceRows.get(personId);if(!row||!["absent","late"].includes(row.status))return;undoStack.push({personId,previous:{...row}});row.excusal=classification.value||null;attendanceDirty=true;renderAttendanceSummary();setBusy(false);});host.append(classification);
+ }else{const value=make("span","block text-xs text-slate-500",entry.excusal||"Excusal unknown");value.dataset.attendanceExcusal="true";host.append(value);}
+}
 function renderAttendanceRows(){
  const host=el("advisoryAttendanceGrid"),scroll=host.scrollLeft,scrollY=host.scrollTop;host.replaceChildren();renderAttendanceSummary();
  if(!monthData){el("advisoryAttendanceMatches").textContent="";renderSf2Preparation();return;}
@@ -433,15 +444,7 @@ function renderAttendanceRows(){
    const note=make("button","inline-flex ml-1 items-center justify-center min-w-[44px] min-h-[44px] text-slate-600",attendanceRows.get(student.personId).note?"●":"✎");
    note.type="button";note.setAttribute("aria-label","Attendance note for "+student.name);note.title=attendanceRows.get(student.personId).note?"Edit note":"Add note";bindTap(note,()=>editNote(student.personId));name.append(note);
   }
-  const activeEntry=attendanceRows.get(student.personId);
-  if(loadedAttendance&&activeEntry&&["absent","late"].includes(activeEntry.status)&&dayType==="instruction"){
-   if(editing&&!loadedAttendance.readOnly&&loadedAttendance.date<=schoolToday){
-    const classification=make("select","block w-full max-w-full rounded border p-1 text-xs mt-1");
-    for(const [value,label] of [["","Excusal unknown"],["excused","Excused"],["unexcused","Unexcused"]])classification.add(new Option(label,value));
-    classification.value=activeEntry.excusal||"";classification.setAttribute("aria-label","Excusal classification for "+student.name);classification.disabled=busy;
-    classification.addEventListener("change",()=>{if(busy||!editing||!canEdit())return;undoStack.push({personId:student.personId,previous:{...activeEntry}});activeEntry.excusal=classification.value||null;attendanceDirty=true;renderAttendanceSummary();setBusy(false);});name.append(classification);
-   }else name.append(make("span","block text-xs text-slate-500",activeEntry.excusal||"Excusal unknown"));
-  }
+  renderExcusalControl(name,student.personId,student.name);
   row.append(name);
   for(const date of dates){
    const active=loadedAttendance?.date===date,saved=days.get(date),type=monthData.calendar?.[date]||(active?dayType:saved?.dayType),entry=active?attendanceRows.get(student.personId):savedMaps.get(date)?.get(student.personId);
