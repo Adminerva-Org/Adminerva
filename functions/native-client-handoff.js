@@ -36,9 +36,52 @@ function checkInput(data,action){
   refuse("invalid-argument","Invalid device sign-in request.");
  return validateFlowId(data.flowId);
 }
-function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop"}){
+function createNativeClientHandoffService({db,auth,Timestamp,now=()=>Date.now(),enabled=()=>false,limiter,pilotAccountAllowed=()=>false,nativeAccountAllowed=pilotAccountAllowed,clientKindEnabled=kind=>kind==="desktop",passwordEnabled=()=>false,passwordAccountAllowed=()=>false}){
  if(!db||!auth||!Timestamp)throw new Error("Native handoff requires verified server dependencies.");
+ async function passwordSession(request,issue){
+  // The callable's verified Firebase Auth context is the sole identity source.
+  const data=request?.data,uid=request?.auth?.uid,token=request?.auth?.token;
+  if(typeof uid!=="string"||!uid||uid.length>128||/[\/\x00-\x1f\x7f]/.test(uid)||data.expectedUid!==uid||data.clientKind!=="android")
+   refuse("unauthenticated","Verified Android account required.");
+  const clock=now(),authTime=token?.auth_time;
+  const original=issue?authTime:token?.adminerva_native_password_at;
+  if(!Number.isSafeInteger(clock)||clock<0||!Number.isSafeInteger(authTime)||!Number.isSafeInteger(original)||original<=0||authTime<original||authTime*1000>clock+30000||
+      token?.email_verified!==true||typeof token.email!=="string"||!token.email)
+   refuse("unauthenticated","Verified email and current account required.");
+  if(issue){
+   if(token.firebase?.sign_in_provider!=="password"||clock-original*1000>5*60*1000)
+    refuse("unauthenticated","Recent password sign-in required.");
+  }else if(token.adminerva_native_handoff!==1||token.adminerva_native_kind!=="android"||token.adminerva_native_password!==1||token.firebase?.sign_in_provider!=="custom")
+   refuse("unauthenticated","Verified native password session required.");
+  if(!passwordEnabled()||await passwordAccountAllowed(uid,request)!==true){
+   if(issue)refuse("permission-denied","Android password sign-in is not enabled for this account.");
+   return {state:"revoked"};
+  }
+  if(typeof limiter!=="function")refuse("unavailable","Native session controls unavailable.");
+  await limiter(request,issue?"password_issue":"password_validate",clock);
+  let person;
+  try{person=await auth.getUser(uid);}catch(error){
+   if(error?.code==="auth/user-not-found"){if(issue)refuse("unauthenticated","Account unavailable.");return {state:"revoked"};}
+   throw error;
+  }
+  const revokedAfter=Date.parse(person.tokensValidAfterTime||"")||0;
+  if(person.uid!==uid||person.disabled||person.emailVerified!==true||!person.email||person.email.toLowerCase()!==token.email.toLowerCase()||
+     !person.providerData?.some(row=>row.providerId==="password")||(revokedAfter>0&&revokedAfter>=original*1000)){
+   if(issue)refuse("unauthenticated","Account verification expired. Sign in again.");
+   return {state:"revoked"};
+  }
+  if(!issue)return {state:"valid"};
+  const customToken=await auth.createCustomToken(uid,{adminerva_native_handoff:1,adminerva_native_kind:"android",adminerva_native_password:1,adminerva_native_password_at:original});
+  return {state:"authorized",uid,customToken};
+ }
  return async request=>{
+  // An independent, explicitly enabled authenticated password exchange. The
+  // original unauthenticated browser pairing gate remains unchanged.
+  if(request?.data?.action==="password_sign_in"){
+   if(!passwordEnabled())refuse("failed-precondition","Android password sign-in is not enabled.");
+   return passwordSession(request,true);
+  }
+  if(request?.data?.action==="validate"&&request?.auth?.token?.adminerva_native_password===1)return passwordSession(request,false);
   // Validation is a status-only continuation of the same native authorization.
   // A definitive denial is distinguishable from quota or infrastructure errors.
   if(request?.data?.action==="validate"){

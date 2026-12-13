@@ -106,7 +106,17 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     for(const input of [{event:"workflow_dispatch",native:"true",manual:"true"},{event:"workflow_dispatch",native:"true",ref:"refs/heads/feature"}]){
       const refused=select(input);assert.equal(refused.status,1);assert.equal(refused.output,"");
     }
-    assert.equal(select({event:"push",native:"true",paths:["functions/native-pilot-configuration.js"]}).output,broad);
+    // Push ignores manual inputs; reviewed native-only paths select only their callable.
+    assert.equal(select({event:"push",native:"true",paths:["functions/native-pilot-configuration.js"]}).output,nativeOnly);
+    const nativePaths=["functions/native-client-handoff.js","functions/native-handoff-rate-limit.js","functions/native-pilot-configuration.js"];
+    assert.equal(select({event:"push",paths:nativePaths}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[...nativePaths,"functions/school-enrollment.js"]}).output,broad);
+    const indexBefore="// Native sign-in stays fail-closed\nconst native = 1;\n// Teacher Open/Close writes\nconst other = 1;";
+    const indexAfter=indexBefore.replace("native = 1","native = 2");
+    const indexPaths=["functions/index.js",...nativePaths];
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:indexBefore,afterEnv:indexAfter}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:indexBefore,afterEnv:indexAfter.replace("other = 1","other = 2")}).output,broad);
+    assert.equal(select({event:"push",paths:indexPaths,beforeEnv:"",afterEnv:""}).output,broad);
     assert.match(workflow,/Deploy native sign-in callable only\n[^\n]+scope == 'native_handoff'\n[^\n]+--only functions:nativeClientHandoff --non-interactive/);
     assert.equal(select({event:"push",paths:["functions/school-class-tv-feed.js"]}).output,narrow);
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-display-channel-types.js"]}).output,narrow);
@@ -124,6 +134,11 @@ test("Class TV workflow keeps manual rollback and changed-path releases scoped",
     assert.equal(select({event:"push",paths:["functions/school-display-channels.js","functions/school-attendance.js","functions/school-enrollment.js"]}).output,broad);
     const envPath = "functions/.env.reporeview-e7ca4";
     const enabled = "ADMINERVA_CLASS_TV_ENABLED=true\nADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://tv.example.invalid";
+    const ownerPassword="ADMINERVA_NATIVE_ANDROID_PASSWORD_ENABLED=true\nADMINERVA_NATIVE_ANDROID_OWNER_PASSWORD_PILOT_ENABLED=true";
+    assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword}).output,nativeOnly);
+    assert.equal(select({event:"push",paths:[envPath,...nativePaths],beforeEnv:enabled,afterEnv:enabled+"\n"+ownerPassword+"\nOTHER_SETTING=yes"}).output,broad);
+    assert.equal(select({event:"push",paths:[envPath],beforeEnv:ownerPassword+"\n"+enabled,afterEnv:ownerPassword+"\n"+enabled+"\nADMINERVA_TV_LOBBY_ENABLED=true"}).output,narrow);
     assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled}).output,narrow);
     for (const flag of ["ADMINERVA_TV_LOBBY_ENABLED","ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED","ADMINERVA_TV_QUEUE_ENABLED"]) {
       assert.equal(select({event:"push",paths:[envPath],afterEnv:enabled+"\n"+flag+"=true"}).output,narrow);

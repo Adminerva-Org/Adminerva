@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync,copyFileSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
+import {firebaseConfig} from "../../../js/core/firebase-config.mjs";
 const here=path.dirname(fileURLToPath(import.meta.url));
 const root=path.resolve(process.argv[2]||"."),kind=process.argv[3];
 const cfg=JSON.parse(readFileSync(path.join(root,"capacitor.config.json"),"utf8"));
@@ -104,7 +105,7 @@ public class MainActivity extends BridgeActivity {
   if(parsed.asymmetricKeyType!=="ed25519")throw Error("Invalid Android update key");
   spki=parsed.export({type:"spki",format:"der"}).toString("base64");
  }
- writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String VERSION = "+JSON.stringify(version)+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
+ writeFileSync(path.join(dir,"SchoolPilotBuild.java"),"package "+cfg.appId+";\nfinal class SchoolPilotBuild { static final boolean ENABLED = "+school+"; static final String VERSION = "+JSON.stringify(version)+"; static final String FIREBASE_API_KEY = "+JSON.stringify(school?firebaseConfig.apiKey:"")+"; static final String UPDATE_KEY = "+JSON.stringify(spki)+"; static final String PUBLISHER_SHA256 = "+JSON.stringify(spki?publisher:"")+"; }\n");
  if(school){
   const manifest=path.join(root,"android/app/src/main/AndroidManifest.xml");
   const xml=readFileSync(manifest,"utf8");

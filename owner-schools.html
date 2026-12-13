@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=20261203-stable1">
   <script defer src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="css/adminerva-ui.css?v=6f63239ed1af"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
+<link rel="stylesheet" href="css/adminerva-ui.css?v=53d95b67313d"><link rel="stylesheet" href="css/public-content.css?v=20261121-2">
   <style>
     .own-shell{max-width:1100px;margin:0 auto;padding:1rem}
     .own-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
@@ -36,23 +36,20 @@
     [hidden]{display:none!important}
     @media(max-width:740px){.own-grid{grid-template-columns:minmax(0,1fr)}.own-onboard-steps{grid-template-columns:1fr}.own-onboard-actions .own-button{width:100%}}
   </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=6f63239ed1af"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=53d95b67313d"><link rel="stylesheet" href="css/home-layout.css?v=20261204-stable2"></head>
 <body id="pageBody" class="hidden" style="background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif">
 <div id="adminerva-nav" data-module="admin" data-page="owner-schools"></div>
 <main class="own-shell" data-home-experience="platform" data-home-stable>
  <header class="av-registry-heading">
   <p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:#0e7490">System Administration · Institutions</p>
   <h1 style="font-size:clamp(1.6rem,4vw,2rem);font-weight:800">School Registry</h1>
-  <p class="own-muted">Manage institutions, administrators and school lifecycle. Private school records remain school-scoped; changes require Preview or Assist.</p>
+  <p class="own-muted">Manage institutions, access and lifecycle. Private school records remain school-scoped.</p>
  </header>
  <p id="owner-status" role="status" aria-live="polite">Verifying System Administrator access…</p>
  <div class="own-grid" id="owner-content" hidden>
   <section class="own-card">
-   <h2 style="font-size:1.2rem;font-weight:750">Schools</h2>
+   <div class="pa-heading-row"><h2 style="font-size:1.1rem;font-weight:750">Institutions</h2><button id="owner-onboarding-start" type="button" class="own-button">Register school</button></div>
    <div id="owner-schools" class="own-list" role="list"></div>
-   <h3 style="font-weight:700;margin:1.5rem 0 .35rem">Register a school</h3>
-   <p class="own-muted">Use the guided onboarding flow so registration can continue directly into administrator assignment and platform configuration.</p>
-   <button id="owner-onboarding-start" type="button" class="own-button" style="width:100%;margin-top:.65rem">Start school onboarding</button>
    <section id="owner-onboarding" class="own-onboard" hidden aria-labelledby="owner-onboarding-title">
     <div style="display:flex;justify-content:space-between;gap:.75rem;align-items:flex-start">
       <div><p class="own-muted" style="font-weight:800;text-transform:uppercase;letter-spacing:.04em">New school</p><h3 id="owner-onboarding-title" style="font-weight:800">Continuous onboarding</h3></div>
@@ -344,10 +341,10 @@
   </section>
  </div>
 </main>
-<script defer src="js/core/adminerva-nav.js?v=6f63239ed1af"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=6f63239ed1af"></script>
-<script defer src="js/core/release-footer.js?v=6f63239ed1af"></script>
-<script src="js/core/adminerva-loader.js?v=6f63239ed1af"></script>
-<script type="module" src="js/core/owner-school-registry.mjs?v=6f63239ed1af"></script>
-<script type="module" src="js/core/platform-admin-workflow.mjs?v=6f63239ed1af"></script></body>
+<script defer src="js/core/adminerva-nav.js?v=53d95b67313d"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=53d95b67313d"></script>
+<script defer src="js/core/release-footer.js?v=53d95b67313d"></script>
+<script src="js/core/adminerva-loader.js?v=53d95b67313d"></script>
+<script type="module" src="js/core/owner-school-registry.mjs?v=53d95b67313d"></script>
+</body>
 </html>

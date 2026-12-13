@@ -81,3 +81,12 @@ test("continuation quotas are separate from sign-in and bound to verified accoun
  assert.ok([...db.rows.values()].some(x=>x.action==="authorize"&&x.count===1));
  await assert.rejects(check({rawRequest:{ip:"203.0.113.5"}},"validate",now),{code:"unauthenticated"});
 });
+
+test("authenticated password quotas need no spoofable source and are account bounded",async()=>{
+ const db=dbFake(),check=createNativeHandoffLimiter({db,Timestamp,secret});
+ await assert.rejects(check({},"password_issue",now),{code:"unauthenticated"});
+ for(let i=0;i<LIMITS.password_issue.account;i++)await check(request(undefined),"password_issue",now);
+ await assert.rejects(check(request("203.0.113.1"),"password_issue",now),{code:"resource-exhausted"});
+ await check(request(undefined,"other"),"password_issue",now);
+ assert.ok([...db.rows.values()].every(row=>row.scope==="account"));
+});

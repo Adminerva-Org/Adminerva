@@ -33,6 +33,39 @@ async function main(){
    return ()=>listener.remove();
   }
  });
+ if(kind==="android"&&info.passwordSignInSupported===true){
+  const passwordButton=document.createElement("button"),status=document.createElement("p");
+  passwordButton.type="button";passwordButton.textContent="Sign in with email and password";
+  passwordButton.style.cssText="display:block;width:100%;min-height:44px;margin-top:1rem";
+  status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+  root.prepend(passwordButton,status);
+  const idle=()=>["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state);
+  let busy=false;
+  passwordButton.addEventListener("click",async()=>{
+   if(busy||root.inert||!idle()){status.textContent="Finish or cancel the current sign-in first.";return;}
+   busy=true;root.inert=true;status.textContent="Opening secure Android sign-in…";
+   try{
+    const result=await host.signInWithPassword();
+    const messages={
+     authorized:"Account connected.",
+     canceled:"Sign-in canceled.",
+     "credentials-rejected":"Email or password not accepted. Use your existing password or reset it on the Adminerva sign-in page.",
+     "verification-required":"Firebase accepted sign-in but Adminerva could not verify your account. Check email verification.",
+     "additional-verification":"Firebase requires additional account verification that this Android sign-in does not yet support. Use the website; do not reset your password.",
+     "firebase-configuration":"Android Firebase authentication configuration was rejected. Use the website and report this message.",
+     "request-rejected":"Firebase rejected the Android sign-in request (not necessarily your password). Report this message.",
+     "account-disabled":"This Firebase account is disabled. Contact your administrator.",
+     "admission-unavailable":"Firebase sign-in succeeded, but Adminerva could not authorize the app workspace.",
+     "not-enabled":"Android password access is not enabled for this account yet.",
+     "rate-limited":"Too many sign-in attempts. Try again later.",
+     unavailable:"Could not open your school workspace. Check your connection and try again."
+    };
+    status.textContent=Object.hasOwn(messages,result?.state)?messages[result.state]:messages.unavailable;
+   }catch{status.textContent="School sign-in could not finish. Try again.";}
+   finally{busy=false;root.inert=false;}
+  });
+  await host.addListener("privateSessionEnded",()=>{status.textContent="School session closed. Sign in again with the same account to recover saved work.";});
+ }
  notice.textContent=kind==="android"?"Sign in with your Adminerva account. Access is subject to your school's availability.":"Restricted school pilot. Only approved test accounts may sign in.";
  if(info.nativeBadgeSupported===true){
   const badge=document.querySelector("#pilot-badge"),status=document.querySelector("#pilot-badge-status");

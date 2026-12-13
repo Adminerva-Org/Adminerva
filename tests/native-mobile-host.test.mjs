@@ -599,3 +599,33 @@ test("Android restores a concealed workspace after a verified foreground navigat
  assert.match(finish,/else if \(foreground && view.getVisibility\(\) != View.VISIBLE\) \{[\s\S]*view.setVisibility\(View.VISIBLE\);[\s\S]*adminerva-native-workspace-foreground/);
  assert.doesNotMatch(finish,/loadUrl\(|reload\(/);
 });
+
+test("Android password flow uses native credential entry and Firebase-authenticated account-bound admission",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/accounts:signInWithPassword\?key=/);
+ assert.match(owner,/data.put\("action", "password_sign_in"\)/);
+ assert.match(owner,/connection.setRequestProperty\("Authorization", "Bearer " \+ idToken\)/);
+ assert.match(owner,/uid.equals\(result.optString\("uid"\)\)/);
+ assert.match(owner,/FLAG_SECURE/);
+ assert.match(plugin,/schoolSession\(\).signInWithPassword\(call\)/);
+ assert.match(entry,/await host.signInWithPassword\(\)/);
+ assert.doesNotMatch(entry,/host.signInWithPassword\(\{/);
+});
+
+
+test("Android password rejection reports provider categories, not every HTTP 400 as a bad password",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/credentials.put\("clientType", "CLIENT_TYPE_ANDROID"\)/);
+ assert.match(owner,/getErrorStream\(\)/);
+ assert.match(owner,/errorBytes.size\(\) \+ count > 8192/);
+ assert.match(owner,/case "INVALID_LOGIN_CREDENTIALS"/);
+ assert.match(owner,/case "MISSING_CLIENT_TYPE"/);
+ assert.match(owner,/case "MISSING_RECAPTCHA_TOKEN"/);
+ assert.match(owner,/default: return status == 400 \|\| status == 403 \? "request-rejected"/);
+ assert.doesNotMatch(owner,/idToken == null && status == 400/);
+ assert.match(entry,/"admission-unavailable"/);
+ assert.match(entry,/"additional-verification"/);
+});
