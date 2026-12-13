@@ -478,5 +478,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-identification-drafts");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-identification-ai");
 }
