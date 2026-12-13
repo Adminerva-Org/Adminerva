@@ -938,3 +938,51 @@ test("final-grade requests need not invent a source score adjustment",()=>{
  assert.ok(!sameEvidence(evidence,officialGradeEvidence({...args,sourceDigest:"digest-b"})));
  assert.ok(!sameEvidence(evidence,officialGradeEvidence({...args,grade:{finalGrade:86}})));
 });
+
+function governanceIntegrityChecks({computePeriodSnapshot:compute,computedGradeMatches,policyImpact,planEncodingCorrection}){
+  let n=0;const ck=value=>{if(!value)throw Error("Governance integrity check "+(n+1));n++;};
+  const columns=[{columnId:"a",kind:"manual",label:"Quiz",category:"Written",maxPoints:10},{columnId:"b",kind:"manual",label:"Quiz 2",category:"written",maxPoints:20},{columnId:"c",kind:"assessment",taskId:"task",assessmentSource:"school",label:"Performance",category:"Performance",maxPoints:20}];
+  const settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:30},{category:"Performance",weight:70}]};
+  const input={columns,settings,roster:[{personId:"p",name:"Learner"}],manualScores:[{columnId:"a",personId:"p",score:0,revision:1},{columnId:"b",personId:"p",score:20,revision:1}],publishedGrades:[{taskId:"task",sourceType:"school",personId:"p",awarded:18,total:20,revision:1}],cellStates:[]};
+  const snapshot=compute(input);ck(snapshot.ready);ck(snapshot.grades[0].finalGrade===83);ck(snapshot.grades[0].categoryScores[0].max===30);
+  const blocked=(patch,type)=>{const result=compute({...input,...patch});ck(!result.ready&&result.blockers.some(b=>b.type===type));};
+  blocked({manualScores:[{...input.manualScores[0],score:null},input.manualScores[1]]},"missing_score");
+  blocked({manualScores:[{...input.manualScores[0],score:"0"},input.manualScores[1]]},"missing_score");
+  blocked({publishedGrades:[{...input.publishedGrades[0],awarded:null}]},"missing_score");
+  blocked({publishedGrades:[{...input.publishedGrades[0],total:null}]},"assessment_max_changed");
+  blocked({publishedGrades:[{...input.publishedGrades[0],total:NaN}]},"assessment_max_changed");
+  blocked({manualScores:[...input.manualScores,input.manualScores[0]]},"duplicate_source");
+  blocked({publishedGrades:[...input.publishedGrades,input.publishedGrades[0]]},"duplicate_source");
+  blocked({roster:[...input.roster,input.roster[0]]},"duplicate_roster");
+  blocked({columns:[...columns,{...columns[2],columnId:"d"}]},"duplicate_assessment");
+  blocked({columns:[{...columns[0],maxPoints:0},...columns.slice(1)]},"invalid_column");
+  blocked({manualScores:[{...input.manualScores[0],score:10.0000001},input.manualScores[1]]},"invalid_score");
+  blocked({settings:{...settings,categoryWeights:[{category:"Written",weight:29.999},{category:"Performance",weight:70}]}},"invalid_weight_total");
+  blocked({settings:{...settings,gradeComputation:"unknown"}},"unsupported_computation");
+  const exempt={columnId:"a",personId:"p",status:"exempt",revision:1};
+  ck(compute({...input,cellStates:[exempt]}).grades[0].finalGrade===93);
+  blocked({cellStates:[exempt,{columnId:"b",personId:"p",status:"not_applicable",revision:1}]},"empty_category_after_exclusions");
+  blocked({cellStates:[{...exempt,status:"incomplete"}]},"incomplete_score");
+  ck(compute({...input,settings:{...settings,gradeComputation:"deped_60_100"}}).grades[0].finalGrade===93);
+  ck(computedGradeMatches(snapshot.grades[0],{...snapshot.grades[0]}));
+  ck(!computedGradeMatches(snapshot.grades[0],{...snapshot.grades[0],periodGrade:83.1}));
+  ck(!computedGradeMatches(snapshot.grades[0],{...snapshot.grades[0],categoryScores:[]}));
+  const current={settings:{...settings,appliedSchemeId:"scheme",appliedSchemeRevision:2}},head={...current.settings,revision:1};
+  const key=s=>JSON.stringify([s.gradeComputation,s.categoryWeights]);
+  const impact=policyImpact({offerings:[{offeringId:"class1",current,head},{offeringId:"class2",current:{settings:{...settings,appliedSchemeId:"other",appliedSchemeRevision:1}},head:null},{offeringId:"class3",current,head:{...head,appliedSchemeRevision:1}}],settings,schemeId:"scheme",schemeRevision:2,settingsCoreKey:key});
+  ck(impact.offeringCount===3);ck(impact.finalizedCount===2);ck(impact.changedCount===1);ck(impact.blockedCount===1);ck(impact.rows[0].compatible&&!impact.rows[2].compatible);
+  const old={...snapshot.grades[0],finalGrade:82},args={snapshot,header:{sourceDigest:snapshot.sourceDigest,revision:3},grades:[old],personId:"p",proposedFinalGrade:83};
+  const encoding=planEncodingCorrection(args);ck(encoding?.proposal.kind==="encoding");ck(encoding.proposal.sourceDigest===snapshot.sourceDigest);ck(encoding.proposal.sourceRevision===3);
+  ck(!planEncodingCorrection({...args,proposedFinalGrade:84}));
+  ck(!planEncodingCorrection({...args,grades:snapshot.grades}));
+  ck(!planEncodingCorrection({...args,header:{...args.header,sourceDigest:"different"}}));
+  ck(!planEncodingCorrection({...args,grades:[{...old,periodGrade:82}]}));
+  ck(!planEncodingCorrection({...args,snapshot:{...snapshot,ready:false}}));
+  return n;
+}
+test("canonical computation, reviewed policy impact and encoding-only correction preserve grade integrity",()=>{
+  const {computePeriodSnapshot,computedGradeMatches}=require("../functions/school-class-record.js");
+  const {policyImpact}=require("../functions/school-grade-governance.js");
+  const {planEncodingCorrection}=require("../functions/school-grade-corrections.js");
+  assert.equal(governanceIntegrityChecks({computePeriodSnapshot,computedGradeMatches,policyImpact,planEncodingCorrection}),35);
+});
