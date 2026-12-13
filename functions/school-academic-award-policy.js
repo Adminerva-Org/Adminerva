@@ -23,7 +23,8 @@ function normalizeAwards(raw){
   const acceptableConductRatings=a.acceptableConductRatings??[];
   if(!Array.isArray(acceptableConductRatings)||acceptableConductRatings.length>8||acceptableConductRatings.some(v=>typeof v!=="string"||!v.trim()||v.trim().length>60)||new Set(acceptableConductRatings.map(v=>v.trim().toLowerCase())).size!==acceptableConductRatings.length)deny("invalid-argument","Configure distinct permitted conduct ratings.");
   const limit=v=>v===null||v===undefined?null:Number.isInteger(v)&&v>=0&&v<=366?v:deny("invalid-argument","Attendance limits must be whole numbers between zero and 366.");
-  return {name,minimumAverage:avg/100,minimumSubjectGrade:a.minimumSubjectGrade,acceptableConductRatings:acceptableConductRatings.map(v=>v.trim()),maximumAbsences:limit(a.maximumAbsences),maximumLateDays:limit(a.maximumLateDays)};
+  const minimumConductGrade=a.minimumConductGrade??null;if(minimumConductGrade!==null&&!integerGrade(minimumConductGrade))deny("invalid-argument","Minimum conduct grade must be a whole number between zero and 100.");
+  return {name,minimumAverage:avg/100,minimumSubjectGrade:a.minimumSubjectGrade,...(a.minimumConductGrade!==undefined?{minimumConductGrade}:{}),acceptableConductRatings:acceptableConductRatings.map(v=>v.trim()),maximumAbsences:limit(a.maximumAbsences),maximumLateDays:limit(a.maximumLateDays)};
  });
 }
 function normalizePolicy(input){
@@ -51,6 +52,10 @@ function evaluateAward({award,grades,conduct,attendance,attendanceContext,period
  if(award.acceptableConductRatings.length){
   if(!conduct?.current||conduct.state!=="approved"||!Array.isArray(conduct.ratings)||!conduct.ratings.length)reasons.push("approved_conduct_required");
   else if(conduct.ratings.some(r=>!award.acceptableConductRatings.includes(r.rating)))reasons.push("conduct_requirement_not_met");
+ }
+ if(award.minimumConductGrade!=null){
+  if(!conduct?.current||conduct.state!=="approved"||!integerGrade(conduct.result?.grade)||conduct.result?.complete!==true)reasons.push("approved_numeric_conduct_required");
+  else if(conduct.result.grade<award.minimumConductGrade)reasons.push("conduct_grade_below_minimum");
  }
  if(award.maximumAbsences!==null||award.maximumLateDays!==null){
   const c=attendanceContext?.coverage;
