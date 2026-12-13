@@ -585,6 +585,8 @@ PR #526 at `76bca3f576c1` is open and non-mergeable at inspection. Branch founda
 
 **2026-12-14 — Institutional configuration entry point (PR #544, branch only):** Adds a compact policy directory inside the existing verified School Profile workspace, with school-scoped links to grading, enrollment and academic calendar, and an in-page handoff to the existing exam informational notice draft/approval editor. Links clear during school changes and use the verified school ID. The directory is navigation and guidance, not a policy readiness assessment or new policy store. Existing exam monitoring remains disabled; shared provenance fields, lifecycle controls, impact preview, authorized pilot configuration and other domains remain outstanding. No policy writes or activation.
 
+**2026-12-14 — Examination policy provenance and revisions (PR #544, branch only):** Extends the existing School Profile informational exam policy editor with optional bounded source reference, edition, section, revision reason and proposed effective date. Existing drafts without provenance remain valid; a legacy client cannot silently overwrite configured provenance. New saves preserve immutable school-scoped draft revisions in the existing policy document's revisions subcollection; informational notice approval copies the selected revision's metadata to existing immutable approval history. No policy activation, monitoring, consent or policy-based enforcement is authorized by this metadata. Other domain adapters, independent approver requirements and impact preview remain outstanding. Focused transaction fixtures added; validation pending.
+
 ## 7. Canonical administrator workflow
 
 A School Administrator should not need to understand Adminerva's internal page history.
