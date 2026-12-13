@@ -7,7 +7,7 @@ const {deriveInsights,readJobs}=require("./platform-operations-insights.js");
 const {runCompiler}=require("./studio-compiler-relay.js");
 const {readMonitoring,updateMonitoring}=require("./platform-operations-monitor.js");
 const {readDirectoryMetrics}=require("./platform-directory-metrics.js");
-const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount}=require("./platform-governance-read.js");
+const {readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity}=require("./platform-governance-read.js");
 const INCIDENTS="platform_operations_incidents";
 // Ordinary access is still audited by action, actor, scope and time. A typed note is reserved for consequential changes.
 const ROUTINE_PURPOSE="Routine platform operations review";
@@ -147,6 +147,23 @@ function createPlatformOperationsService({db,auth,diagnostics,FieldValue,fetcher
        const result=await inspectAccount(db,auth,{targetUid:input.targetUid,schoolId:input.schoolId,sessionOnly});
        await db.collection("platform_operations_audit").add({...audit({action:sessionOnly?"governance_session_viewed":"governance_permission_viewed",uid,schoolId:sessionOnly?"":result.schoolId,reason}),targetUid:result.uid});
        return result;
+     }
+     case "governance_controls":
+     case "governance_rollout":
+     case "governance_integrity":{
+       const reason=required(input.reason,"Investigation reason",12,300);
+       const schoolId=input.action==="governance_controls"?"":checkedSchoolId(input.schoolId);
+       const result=input.action==="governance_controls"?await readFeatureControls(db):input.action==="governance_rollout"?await readSchoolRollout(db,schoolId):await readSchoolIntegrity(db,schoolId);
+       await db.collection("platform_operations_audit").add(audit({action:input.action+"_viewed",uid,schoolId,reason}));return result;
+     }
+     case "governance_pause_monitoring":{
+       const purpose=required(input.reason,"Emergency pause reason",12,300);
+       if(input.confirmPause!==true||!Number.isSafeInteger(input.revision)||input.revision<0)fail("invalid-argument","Review the current policy and explicitly confirm the pause.");
+       if(authority.authoritySource!=="platform_admin_grant")fail("permission-denied","An explicit Platform Administrator grant is required to pause monitoring.");
+       return updateMonitoring({db,FieldValue,uid,purpose,input:{revision:input.revision,automatedChecks:false,automaticIncidents:false,dailyDigest:false},authorizeTransaction:async tx=>{
+         const grant=await tx.get(db.doc("platform_admins/"+uid));
+         if(!grant.exists||grant.data()?.status!=="active"||grant.data()?.role!=="platform_admin")fail("permission-denied","Platform authority changed.");
+       }});
      }
      case "governance_access":{
        const result=await readPrivilegedAccess(db,auth);
