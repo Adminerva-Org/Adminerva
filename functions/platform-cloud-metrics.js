@@ -14,9 +14,9 @@ const CATALOG=Object.freeze([
 function createCloudMetricsReader({enabled=false,projectId="",getToken,fetcher=fetch,now=Date.now}={}){
  const cache=new Map(),ttl=300000;
  const unavailable=(state)=>({state,metrics:[],scope:"configured_project_only"});
- return async function read(windowHours){
-  if(!enabled)return unavailable("not_configured");
-  if(!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)||typeof getToken!=="function")return unavailable("not_configured");
+ const configuration=()=>!enabled?"disabled":! /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)||typeof getToken!=="function"?"incomplete":"configured";
+ const read=async function(windowHours){
+  if(configuration()!=="configured")return unavailable("not_configured");
   if(![24,168,720,1440].includes(windowHours))return unavailable("invalid_window");
   const at=now(),old=cache.get(windowHours);if(old&&at-old.at<ttl)return old.promise;
   const promise=(async()=>{
@@ -53,5 +53,6 @@ function createCloudMetricsReader({enabled=false,projectId="",getToken,fetcher=f
    }catch{return unavailable("unavailable");}
   })();cache.set(windowHours,{at,promise});return promise;
  };
+ read.configuration=configuration;return read;
 }
 module.exports={createCloudMetricsReader,CATALOG};

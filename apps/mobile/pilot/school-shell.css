@@ -37,9 +37,9 @@ body.mobile-school-shell {
 .mobile-school-card h2 { font-size: 1.35rem; line-height: 1.25; margin: 0 0 .4rem; }
 .mobile-school-shell p { overflow-wrap: anywhere; }
 .mobile-school-shell #notice, .mobile-school-shell [role="status"] { font-size: .875rem; color: var(--mobile-muted); margin: .5rem 0; }
-.mobile-school-shell [role="status"]:empty { display: none; }
+.mobile-school-shell [role="status"]:empty { margin: 0; }
 .mobile-school-shell button {
-  min-height: var(--mobile-target); max-width: 100%; width: 100%; font: inherit; font-weight: 650;
+  min-height: var(--mobile-target) !important; max-width: 100%; width: 100%; font: inherit; font-weight: 650;
   padding: .65rem .8rem; border: 1px solid var(--mobile-border); border-radius: 12px;
   background: var(--mobile-surface); color: var(--mobile-text); white-space: normal; overflow-wrap: anywhere;
 }
