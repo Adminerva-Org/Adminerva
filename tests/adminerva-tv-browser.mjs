@@ -161,6 +161,7 @@ try {
 
     await page.reload();
     await page.getByRole("heading",{name:"Fixture classroom"}).waitFor();
+    assert.match(await page.locator("#connection-detail").textContent(),/Last verified feed: \d+s ago/);
     const feedsBeforeOffline = feedCalls;
     await page.getByRole("button",{name:"Opening prayer"}).click();
     await context.setOffline(true);
@@ -188,6 +189,14 @@ try {
     assert.equal(await page.locator("#announcement-text").textContent(),"");
     assert.equal(await page.locator("#announcement-copy").textContent(),"");
     assert.equal(await page.locator("#school-feature-text").textContent(),"");
+    if(width===320){
+      await page.getByText("Reconnecting. Display content is hidden.",{exact:true}).waitFor({timeout:12000});
+      assert.match(await page.locator("#connection-detail").textContent(),/Retry in \d+s/);
+      shortFeed = failNextFeed = false;
+      await page.getByRole("heading",{name:"Fixture classroom"}).waitFor({timeout:15000});
+      assert.equal(await page.locator("#pair").isHidden(),true);
+      assert.doesNotMatch(await page.locator("#connection-detail").textContent(),/Retry in/);
+    }
     shortFeed = failNextFeed = false;
 
     await page.reload();
@@ -266,6 +275,10 @@ try {
       await page.getByRole("heading",{name:"Adminerva TV is offline"}).waitFor();
     } finally { originOffline = false; }
     assert.equal(await page.getByText(literalNotice).count(),0);
+    if(width===320){
+      await page.getByLabel("Display access code").waitFor({timeout:45000});
+      assert.equal(await board.isHidden(),true,"Offline launch must recover without reviving old content");
+    }
     await context.close();
     console.log("Adminerva TV fixture passed:",width,height);
   }
