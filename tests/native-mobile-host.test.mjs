@@ -648,3 +648,19 @@ test("production Android staging keeps the permanent registered package separate
   assert.equal(registration.projectId,"reporeview-e7ca4");assert.notEqual(registration.clients[cfg.appId],registration.clients["io.adminerva.mobile.schoolpilot"]);
  }finally{rmSync(temp,{recursive:true,force:true});}
 });
+
+
+test("Android interrupted or timed-out sign-in cannot replay stale credentials or open a workspace",()=>{
+ const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
+ const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
+ assert.match(owner,/if \(passwordWorkPending\) \{ resolve\(call, "sign-in-finishing", false\)/);
+ assert.match(owner,/if \(!visible && passwordAttempt && view == null\) \{ close\("interrupted"\)/);
+ assert.match(owner,/ui.postDelayed\(passwordDeadline, 45000\)/);
+ assert.match(owner,/synchronized \(SchoolSessionOwner.class\) \{\s*if \(generation != attempt\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.match(owner,/finally \{\s*passwordWorkPending = false;/);
+ assert.match(owner,/\+\+generation;\s*passwordAttempt = false;\s*finishPasswordProgress\(\)/);
+ assert.match(owner,/if \(disposed \|\| generation != attempt \|\| pending != call \|\| !foreground\) return;/);
+ assert.match(entry,/"request-timeout"/);assert.match(entry,/"sign-in-finishing"/);assert.match(entry,/"workspace-unavailable"/);
+ assert.match(entry,/Authorize using browser/);
+});

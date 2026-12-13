@@ -52,6 +52,9 @@ final class SchoolSessionOwner {
     private PluginCall pending;
     private android.app.AlertDialog passwordDialog;
     private boolean passwordAttempt;
+    private volatile boolean passwordWorkPending;
+    private android.app.AlertDialog passwordProgress;
+    private Runnable passwordDeadline;
     private WebView view;
     private MobileGrantBridge grant;
     private Dialog dialog;
@@ -67,12 +70,12 @@ final class SchoolSessionOwner {
             && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
             && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
     }
-    boolean isBusy() { return locked || pending != null || view != null; }
+    boolean isBusy() { return locked || pending != null || view != null || passwordWorkPending; }
     // Best-effort lifecycle hints; never reload or confer school authority.
     void setForeground(boolean visible) {
         if (foreground == visible) return;
         foreground = visible;
-        if (!visible && passwordAttempt && view == null) { close("unavailable"); return; }
+        if (!visible && passwordAttempt && view == null) { close("interrupted"); return; }
         if (view == null) return;
         if (!visible) {
             if (active && grant != null && grant.isConfirmed()) {
@@ -89,6 +92,7 @@ final class SchoolSessionOwner {
      * The existing account-bound bootstrap still performs admission and validation.
      */
     void signInWithPassword(PluginCall call) {
+        if (passwordWorkPending) { resolve(call, "sign-in-finishing", false); return; }
         if (disposed || !foreground || !SchoolPilotBuild.ENABLED || !supported() || isBusy()) {
             resolve(call, "unavailable", false); return;
         }
@@ -132,15 +136,19 @@ final class SchoolSessionOwner {
                 password.setError("Enter your account email and password."); return;
             }
             android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss();
+            passwordWorkPending = true;
+            showPasswordProgress(attempt);
             network.execute(() -> {
                 try {
+                    if (generation != attempt) return;
                     // Official native SDK, initialized against the exact registered Android app.
                     // Its transient session is cleared before the private WebView grant is used.
-                    String[] verified = authenticatePassword(address, secret);
+                    String[] verified = authenticatePassword(attempt, address, secret);
                     String uid = verified[0], idToken = verified[1];
                     if (uid.isEmpty() || uid.length() > 128 || idToken.length() < 32 || idToken.length() > 16384)
                         throw new IllegalStateException("Invalid Firebase session");
                     if (generation != attempt) return;
+                    ui.post(() -> { if (generation == attempt && passwordProgress != null) passwordProgress.setMessage("Verifying your Adminerva account access…"); });
                     JSONObject data = new JSONObject(); data.put("action", "password_sign_in");
                     data.put("clientKind", "android"); data.put("expectedUid", uid);
                     JSONObject envelope = new JSONObject(); envelope.put("data", data);
@@ -150,19 +158,42 @@ final class SchoolSessionOwner {
                         throw new IllegalStateException("Invalid admission");
                     ui.post(() -> {
                         if (disposed || generation != attempt || pending != call || !foreground) return;
-                        try { open(attempt, uid, token); } catch (Exception failure) { close("unavailable"); }
+                        try { open(attempt, uid, token); } catch (Exception failure) { close("workspace-unavailable"); }
                     });
                 } catch (PasswordFailure failure) {
                     ui.post(() -> { if (generation == attempt && pending == call) close(failure.state); });
                 } catch (Exception failure) {
                     ui.post(() -> { if (generation == attempt && pending == call) close("unavailable"); });
+                } finally {
+                    passwordWorkPending = false;
                 }
             });
         });
     }
-    private String[] authenticatePassword(String email, String password) throws Exception {
+    // UI timeout/cancellation is separate from SDK task lifetime. Never reuse
+    // an outstanding transient SDK session or enqueue another password attempt.
+    private void showPasswordProgress(long attempt) {
+        passwordProgress = new android.app.AlertDialog.Builder(activity)
+            .setTitle("Signing in").setMessage("Checking your Firebase credentials…")
+            .setNegativeButton("Cancel", (d,w) -> { if (generation == attempt) close("canceled"); }).create();
+        passwordProgress.setOnCancelListener(d -> { if (generation == attempt) close("canceled"); });
+        passwordProgress.show();
+        if (passwordProgress.getWindow() != null)
+            passwordProgress.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        passwordDeadline = () -> { if (generation == attempt && view == null) close("request-timeout"); };
+        ui.postDelayed(passwordDeadline, 45000);
+    }
+    private void finishPasswordProgress() {
+        if (passwordDeadline != null) ui.removeCallbacks(passwordDeadline);
+        passwordDeadline = null;
+        if (passwordProgress != null) {
+            android.app.AlertDialog old = passwordProgress; passwordProgress = null; old.dismiss();
+        }
+    }
+    private String[] authenticatePassword(long attempt, String email, String password) throws Exception {
         // Serialize the transient SDK session even across Activity recreation.
         synchronized (SchoolSessionOwner.class) {
+        if (generation != attempt) throw new PasswordFailure("canceled");
         com.google.firebase.FirebaseApp app;
             final android.content.Context context = activity.getApplicationContext();
             com.google.firebase.FirebaseOptions options = new com.google.firebase.FirebaseOptions.Builder()
@@ -192,6 +223,7 @@ final class SchoolSessionOwner {
                 if (code.startsWith("ERROR_")) code = code.substring(6);
                 throw new PasswordFailure(passwordErrorState(400, code, false));
             }
+            if (cause instanceof com.google.firebase.FirebaseNetworkException) throw new PasswordFailure("network-error");
             if (cause instanceof com.google.firebase.FirebaseTooManyRequestsException) throw new PasswordFailure("rate-limited");
             throw new PasswordFailure("unavailable");
         } finally { auth.signOut(); }
@@ -326,6 +358,7 @@ final class SchoolSessionOwner {
         } finally { connection.disconnect(); }
     }
     private void open(long attempt, String uid, String token) throws Exception {
+        finishPasswordProgress();
         if (activity.isFinishing() || activity.isDestroyed()) { close("unavailable"); return; }
         view = PilotHostPlugin.newAccountView(activity, uid);
         view.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -333,7 +366,7 @@ final class SchoolSessionOwner {
         view.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
         WebView.setWebContentsDebuggingEnabled(false);
         view.setVisibility(View.INVISIBLE);
-        grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> { if (generation == attempt) close("unavailable"); });
+        grant = new MobileGrantBridge(view, ORIGIN, BOOTSTRAP, uid, token, 60000, () -> { if (generation == attempt) close(passwordAttempt && !active ? "workspace-unavailable" : "unavailable"); });
         JSONObject config = new JSONObject();
         config.put("kind", "android"); config.put("channel", "restricted-pilot"); config.put("version", SchoolPilotBuild.VERSION);
         grant.attachBadge(count -> generation==attempt && active && MobileUnreadBadge.set(activity,count));
@@ -741,6 +774,7 @@ final class SchoolSessionOwner {
     private void close(String state, String reason) {
         ++generation;
         passwordAttempt = false;
+        finishPasswordProgress();
         if (passwordDialog != null) { android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss(); }
         ++zipRequest; zipPending = false; backPending = false;
         clearZipDestination();

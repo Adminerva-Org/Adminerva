@@ -38,7 +38,9 @@ async function main(){
   passwordButton.type="button";passwordButton.textContent="Sign in with email and password";
   passwordButton.style.cssText="display:block;width:100%;min-height:44px;margin-top:1rem";
   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
-  root.prepend(passwordButton,status);
+  const browserButton=root.querySelector("[data-start]");
+  if(browserButton){browserButton.textContent="Authorize using browser";browserButton.before(passwordButton,status);}
+  else root.prepend(passwordButton,status);
   const idle=()=>["idle","canceled","expired","unavailable","error"].includes(mounted.controller.getStatus().state);
   let busy=false;
   passwordButton.addEventListener("click",async()=>{
@@ -48,7 +50,12 @@ async function main(){
     const result=await host.signInWithPassword();
     const messages={
      authorized:"Account connected.",
-     canceled:"Sign-in canceled.",
+     canceled:"Sign-in canceled. You can try again.",
+     interrupted:"Sign-in was interrupted when the app left the foreground. Return here and try again.",
+     "sign-in-finishing":"The previous Firebase request is still finishing safely. Try again shortly; do not enter your password repeatedly.",
+     "request-timeout":"Sign-in took too long. Your workspace was not opened. Check your connection and try again.",
+     "network-error":"Could not reach Firebase. Check Wi-Fi or mobile data and try again.",
+     "workspace-unavailable":"Firebase authentication succeeded but the private workspace did not open. Your existing data has not been deleted.",
      "credentials-rejected":"Email or password not accepted. Use your existing password or reset it on the Adminerva sign-in page.",
      "verification-required":"Firebase accepted sign-in but Adminerva could not verify your account. Check email verification.",
      "additional-verification":"Firebase requires additional account verification that this Android sign-in does not yet support. Use the website; do not reset your password.",
@@ -65,6 +72,9 @@ async function main(){
    finally{busy=false;root.inert=false;}
   });
   await host.addListener("privateSessionEnded",()=>{status.textContent="School session closed. Sign in again with the same account to recover saved work.";});
+ }
+ if(kind==="android"&&typeof info.version==="string"&&/^\d+\.\d+\.\d+$/.test(info.version)){
+  const version=document.createElement("p");version.textContent="Adminerva Android · v"+info.version;version.style.cssText="font-size:.8rem;opacity:.8";notice.before(version);
  }
  notice.textContent=kind==="android"?"Sign in with your Adminerva account. Access is subject to your school's availability.":"Restricted school pilot. Only approved test accounts may sign in.";
  if(info.nativeBadgeSupported===true){

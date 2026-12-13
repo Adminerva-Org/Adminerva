@@ -99,6 +99,7 @@ public class PilotHostPlugin extends Plugin {
             JSObject result = new JSObject();
             result.put("platform", "android");
             result.put("protocol", 1);
+            result.put("version", SchoolPilotBuild.VERSION);
             result.put("profileSupported", WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE));
             result.put("privateSessionReady", SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported());
             result.put("passwordSignInSupported", SchoolPilotBuild.ENABLED && SchoolSessionOwner.supported());
@@ -333,7 +334,7 @@ public class PilotHostPlugin extends Plugin {
     public void signInWithPassword(PluginCall call) {
         if (!SchoolPilotBuild.ENABLED) { call.reject("Private session host is not enabled"); return; }
         getActivity().runOnUiThread(() -> {
-            if (updateBlocked() || probeBusy || (schoolSession != null && schoolSession.isBusy())) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
+            if (updateBlocked() || probeBusy) { call.reject("School sign-in unavailable during update or diagnostic"); return; }
             schoolSession().signInWithPassword(call);
         });
     }
