@@ -1,5 +1,5 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
-import {createDeliberationPanel} from "./deliberation-panel.mjs?v=20261214-conduct-policy1";
+import {createDeliberationPanel} from "./deliberation-panel.mjs?v=20261214-attendance-excusal1";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 const api=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolClassRecord");
 const academics=httpsCallable(getFunctions(app,"asia-southeast1"),"schoolAcademics");
