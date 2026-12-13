@@ -352,47 +352,162 @@ export function buildNavigationIA(ctx){
   };
 
   const system=()=>[
-    ws("platform-admin","Platform Administration","platform-operations.html","Institution registry, platform users, operational monitoring and releases",[
-      group("Operations overview",[live("operations-center","Operations Center","platform-operations.html","Visual platform health, costs, diagnostic patterns and incident investigation.")]),
+    ws("platform-admin","Platform Administration","platform-operations.html","Institution fleet, configuration, resources and releases",[
+      group("Operations overview",[
+        live("operations-center","Operations Center","platform-operations.html","Visual platform health, costs, diagnostic patterns and incident investigation.")
+      ]),
       group("Institutions & Access",[
         live("system-schools","School Registry","owner-schools.html","Provision, activate, suspend, recover and assist verified school tenants."),
-        live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls.")
+        live("system-users","Platform Users","system-users.html","Complete global login directory with audited account and Platform Administrator lifecycle controls."),
+        planned("school-provisioning","School Provisioning Wizard","Planned platform-only capability; no operational action is available yet."),
+        planned("school-readiness","Institution Readiness Scorecard","Planned platform-only capability; no operational action is available yet."),
+        planned("school-health","School Health Overview","Planned platform-only capability; no operational action is available yet."),
+        planned("school-module-config","Module Configuration","Planned platform-only capability; no operational action is available yet."),
+        planned("school-quotas","Institutional Quotas","Planned platform-only capability; no operational action is available yet."),
+        planned("school-templates","School Configuration Templates","Planned platform-only capability; no operational action is available yet."),
+        planned("school-migration","School Migration","Planned platform-only capability; no operational action is available yet."),
+        planned("school-offboarding","School Offboarding","Planned platform-only capability; no operational action is available yet."),
+        planned("school-assist","School Assistance","Planned platform-only capability; no operational action is available yet."),
+        planned("school-comparison","Institution Comparison","Planned platform-only capability; no operational action is available yet.")
+      ]),
+      group("Feature Management & Configuration",[
+        planned("feature-flags","Feature Flags","Planned platform-only capability; no operational action is available yet."),
+        planned("school-rollouts","School Rollouts","Planned platform-only capability; no operational action is available yet."),
+        planned("pilot-groups","Pilot Groups","Planned platform-only capability; no operational action is available yet."),
+        planned("feature-dependencies","Feature Dependencies","Planned platform-only capability; no operational action is available yet."),
+        planned("kill-switch","Emergency Kill Switch","Planned platform-only capability; no operational action is available yet."),
+        planned("config-history","Configuration History","Planned platform-only capability; no operational action is available yet."),
+        planned("config-rollback","Configuration Rollback","Planned platform-only capability; no operational action is available yet."),
+        planned("usage-limits","Usage Limits","Planned platform-only capability; no operational action is available yet."),
+        planned("maintenance-mode","Maintenance Mode","Planned platform-only capability; no operational action is available yet."),
+        planned("minimum-app-version","Minimum App Version","Planned platform-only capability; no operational action is available yet.")
       ]),
       group("Platform Operations",[
         live("runtime-lab","Runtime Lab","platform-runtime-lab.html","Platform-only local and browser Java compatibility tests."),
         live("agency-headquarters","AI Agency Headquarters","agency-headquarters.html","Supervised development tasks, manual provider handoffs and executive decisions."),
         live("platform-logs","User Action & System Logs","platform-logs.html","Platform-only read-only log viewing with normal, warning and failure flags across user accounts."),
         needs("platform-monitoring","Maintenance & Research","admin-analytics.html","Explicit legacy maintenance, retention, monitoring assignments and research aggregates; current health is in Operations Center."),
-        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records.")
+        live("updates","Updates & Releases","patch-notes.html","Published source-controlled release history. Release entries are reviewed through repository release authority rather than edited as CRUD records."),
+        planned("deployment-history","Deployment History","Planned platform-only capability; no operational action is available yet."),
+        planned("release-readiness","Release Readiness","Planned platform-only capability; no operational action is available yet."),
+        planned("environment-versions","Environment Versions","Planned platform-only capability; no operational action is available yet."),
+        planned("migration-status","Migration Status","Planned platform-only capability; no operational action is available yet."),
+        planned("app-distribution","Application Distribution","Planned platform-only capability; no operational action is available yet."),
+        planned("version-compatibility","Version Compatibility","Planned platform-only capability; no operational action is available yet."),
+        planned("deployment-verification","Deployment Verification","Planned platform-only capability; no operational action is available yet."),
+        planned("rollback-readiness","Rollback Readiness","Planned platform-only capability; no operational action is available yet."),
+        planned("release-impact","Release Impact Analysis","Planned platform-only capability; no operational action is available yet.")
+      ]),
+      group("Business & Resources",[
+        planned("institution-plans","Institution Plans","Planned platform-only capability; no operational action is available yet."),
+        planned("subscriptions","Subscription Management","Planned platform-only capability; no operational action is available yet."),
+        planned("resource-allocation","Resource Allocation","Planned platform-only capability; no operational action is available yet."),
+        planned("cost-allocation","Cost Allocation","Planned platform-only capability; no operational action is available yet."),
+        planned("institution-usage","Institutional Usage Reports","Planned platform-only capability; no operational action is available yet."),
+        planned("budget-monitoring","Budget Monitoring","Planned platform-only capability; no operational action is available yet."),
+        planned("license-management","License Management","Planned platform-only capability; no operational action is available yet."),
+        planned("capacity-planning","Capacity Planning","Planned platform-only capability; no operational action is available yet.")
+      ]),
+      group("AI Agency Operations",[
+        planned("agency-engineering","Software Engineering","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-qa","Quality Assurance","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-security","Security Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-integrity","Database Integrity Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-infrastructure","Infrastructure Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-support","Support Analysis","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-documentation","Documentation","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-research","Research Analytics","Planned platform-only capability; no operational action is available yet."),
+        planned("agency-architecture","Product Architecture","Planned platform-only capability; no operational action is available yet.")
       ])
     ]),
-    ws("platform-governance","Governance & Security","future-workspace.html?workspace=platform-governance","Platform roles, permissions, privacy, audit and compliance",[
+    ws("platform-governance","Governance & Security","platform-governance.html?view=audit","Privileged access, administrative audit, privacy and compliance",[
       group("Access & Security",[
         live("platform-admin-access","Platform Administrator Access","system-users.html?workspace=platform-governance","Grant, retire and restore Platform Administrator authority without deleting login identity."),
         live("governance-roles","School Governance Roles","owner-schools.html?workspace=platform-governance#owner-audit-section","Create, edit, archive, restore and assign platform-defined school governance roles."),
-        future("security-events","Security Events"),future("sessions","Sessions / Access Review"),future("audit-log","Platform Audit Log"),
-        planned("platform-access-review","Access Review","Review platform-level privileged access and lifecycle evidence.",["View privileged access","Review changes"])
+        needs("audit-log","Platform Audit Log","platform-governance.html?view=audit","Read bounded audited administrative history."),
+        needs("platform-access-review","Privileged Access Review","platform-governance.html?view=access","Review explicit administrator grants and identity status."),
+        planned("security-events","Security Events","Planned platform-only capability; no operational action is available yet."),
+        planned("sessions","Session Management","Planned platform-only capability; no operational action is available yet."),
+        planned("online-presence","Online Presence","Planned platform-only capability; no operational action is available yet."),
+        planned("permission-inspector","Permission Inspector","Planned platform-only capability; no operational action is available yet."),
+        planned("account-recovery","Account Recovery","Planned platform-only capability; no operational action is available yet."),
+        planned("security-alerts","Security Alerts","Planned platform-only capability; no operational action is available yet."),
+        planned("access-approval","Access Approval","Planned platform-only capability; no operational action is available yet."),
+        planned("emergency-access","Emergency Access","Planned platform-only capability; no operational action is available yet.")
       ]),
-      group("Governance",[
-        future("privacy-governance","Privacy & Data Governance"),future("retention-governance","Retention Policies"),
-        future("compliance","Compliance"),future("incident-response","Incident Management")
+      group("Privacy & Compliance",[
+        planned("privacy-governance","Privacy & Data Governance","Planned platform-only capability; no operational action is available yet."),
+        planned("retention-governance","Retention Policies","Planned platform-only capability; no operational action is available yet."),
+        planned("compliance","Compliance","Planned platform-only capability; no operational action is available yet."),
+        planned("consent-management","Consent Management","Planned platform-only capability; no operational action is available yet."),
+        planned("data-access-requests","Data Access Requests","Planned platform-only capability; no operational action is available yet."),
+        planned("data-export-requests","Data Export Requests","Planned platform-only capability; no operational action is available yet."),
+        planned("data-deletion-requests","Data Deletion Requests","Planned platform-only capability; no operational action is available yet."),
+        planned("privacy-incidents","Privacy Incident Register","Planned platform-only capability; no operational action is available yet."),
+        planned("institution-agreements","Institutional Agreements","Planned platform-only capability; no operational action is available yet."),
+        planned("research-authorization","Research Authorization","Planned platform-only capability; no operational action is available yet."),
+        planned("compliance-evidence","Compliance Evidence","Planned platform-only capability; no operational action is available yet."),
+        planned("sensitive-data-inventory","Sensitive Data Inventory","Planned platform-only capability; no operational action is available yet.")
       ])
     ]),
-    ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","Platform services, connectors and external systems",[
+    ws("platform-integrations","Integrations","future-workspace.html?workspace=platform-integrations","External services, data integrity and recovery",[
       group("Core Integrations",[
-        future("identity","Identity / SSO"),future("github","GitHub"),future("ai","AI Providers"),
-        future("email-sms-platform","Email / SMS"),future("payments","Payment Gateways"),
-        future("storage","Storage / Backup"),future("api","API / Webhooks"),
-        planned("integration-health","Integration Health","Review provider connectivity, failures and integration configuration.",["View connections","Review failures"])
+        planned("identity","Identity / SSO","Planned platform-only capability; no operational action is available yet."),
+        planned("firestore","Firestore","Planned platform-only capability; no operational action is available yet."),
+        planned("google-cloud","Google Cloud","Planned platform-only capability; no operational action is available yet."),
+        planned("github","GitHub","Planned platform-only capability; no operational action is available yet."),
+        planned("cloudflare","Cloudflare","Planned platform-only capability; no operational action is available yet."),
+        planned("ai","AI Providers","Planned platform-only capability; no operational action is available yet."),
+        planned("gemini","Gemini","Planned platform-only capability; no operational action is available yet."),
+        planned("judge0","Judge0","Planned platform-only capability; no operational action is available yet."),
+        planned("companion","Adminerva Companion","Planned platform-only capability; no operational action is available yet."),
+        planned("google-drive","Google Drive","Planned platform-only capability; no operational action is available yet."),
+        planned("email-sms-platform","Email / SMS","Planned platform-only capability; no operational action is available yet."),
+        planned("payments","Payment Gateways","Planned platform-only capability; no operational action is available yet."),
+        planned("push-notifications","Push Notifications","Planned platform-only capability; no operational action is available yet."),
+        planned("api","API / Webhooks","Planned platform-only capability; no operational action is available yet."),
+        planned("integration-health","Integration Health","Planned platform-only capability; no operational action is available yet.")
+      ]),
+      group("Data Integrity & Recovery",[
+        planned("integrity-scanner","Data Integrity Scanner","Planned platform-only capability; no operational action is available yet."),
+        planned("orphan-inspector","Orphan Record Inspector","Planned platform-only capability; no operational action is available yet."),
+        planned("duplicate-identities","Duplicate Identity Detection","Planned platform-only capability; no operational action is available yet."),
+        planned("enrollment-integrity","Enrollment Integrity","Planned platform-only capability; no operational action is available yet."),
+        planned("academic-reconciliation","Academic Record Reconciliation","Planned platform-only capability; no operational action is available yet."),
+        planned("database-migrations","Database Migration Manager","Planned platform-only capability; no operational action is available yet."),
+        planned("schema-inspector","Data Schema Inspector","Planned platform-only capability; no operational action is available yet."),
+        planned("storage-inspector","Storage Inspector","Planned platform-only capability; no operational action is available yet."),
+        planned("storage","Storage / Backup","Planned platform-only capability; no operational action is available yet."),
+        planned("backup-management","Backup Management","Planned platform-only capability; no operational action is available yet."),
+        planned("recovery-center","Recovery Center","Planned platform-only capability; no operational action is available yet."),
+        planned("dry-run-repair","Dry-run Repair","Planned platform-only capability; no operational action is available yet.")
       ])
     ]),
-    ws("platform-communications","Communications","platform-announcements.html","Platform broadcasts and reviewed public editorial publishing",[
-      group("Broadcasts",[needs("platform-announcements","Platform Announcements","platform-announcements.html","Manage platform notices and access the reviewed public website channel.")])
+    ws("platform-communications","Communications","platform-announcements.html","Platform notices and reviewed public editorial publishing",[
+      group("Broadcasts",[
+        needs("platform-announcements","Platform Announcements","platform-announcements.html","Manage platform notices and access the reviewed public website channel."),
+        planned("targeted-broadcasts","Targeted Broadcasts","Planned platform-only capability; no operational action is available yet."),
+        planned("maintenance-notices","Maintenance Notices","Planned platform-only capability; no operational action is available yet."),
+        planned("incident-notifications","Incident Notifications","Planned platform-only capability; no operational action is available yet."),
+        planned("release-announcements","Release Announcements","Planned platform-only capability; no operational action is available yet."),
+        planned("notification-templates","Notification Templates","Planned platform-only capability; no operational action is available yet."),
+        planned("delivery-reports","Delivery Reports","Planned platform-only capability; no operational action is available yet."),
+        planned("announcement-scheduling","Announcement Scheduling","Planned platform-only capability; no operational action is available yet.")
+      ])
     ]),
-    ws("platform-support","Support","issues.html","Platform reports, documentation and support operations",[
+    ws("platform-support","Support","issues.html","Support, incident management and documentation",[
       group("Support",[
-        live("reports","Reports & Support","issues.html"),live("wiki","Help / Wiki","wiki.html"),
-        future("knowledge-base","Knowledge Base Management"),future("support-queue","Support Queue")
+        live("reports","Reports & Support","issues.html"),
+        live("wiki","Help / Wiki","wiki.html"),
+        planned("knowledge-base","Knowledge Base Management","Planned platform-only capability; no operational action is available yet."),
+        planned("support-queue","Support Queue","Planned platform-only capability; no operational action is available yet."),
+        planned("incident-response","Incident Management","Planned platform-only capability; no operational action is available yet."),
+        planned("known-issues","Known Issues","Planned platform-only capability; no operational action is available yet."),
+        planned("problem-management","Problem Management","Planned platform-only capability; no operational action is available yet."),
+        planned("service-status","Service Status","Planned platform-only capability; no operational action is available yet."),
+        planned("support-assignment","Support Assignment","Planned platform-only capability; no operational action is available yet."),
+        planned("resolution-history","Resolution History","Planned platform-only capability; no operational action is available yet."),
+        planned("notification-rules","Notification Rules","Planned platform-only capability; no operational action is available yet.")
       ])
     ])
   ];
