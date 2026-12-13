@@ -201,8 +201,8 @@ function render(){
       const changelog=releaseChangelog(release);if(changelog)disclosure.append(changelog);
       const development=developerFocus(release);if(development)disclosure.append(development);
     }
-    disclosure.open=expandedVersions.has(release.version)||requestedVersion===release.version||requestedVersion===release.displayVersion;
-    if(disclosure.open)buildDetails();
+    disclosure.open=expandedVersions.has(release.version);
+    if(disclosure.open){buildDetails();summary.textContent="Hide release details";}
     disclosure.addEventListener("toggle",()=>{if(disclosure.open){expandedVersions.add(release.version);buildDetails();summary.textContent="Hide release details";}else{expandedVersions.delete(release.version);summary.textContent="View release details";}});
     card.append(disclosure);
     field("patchList").append(card);
@@ -235,6 +235,8 @@ try{
       if(hint)hint.textContent="Signed in as "+roleLabel(viewerRole)+". Relevant changes are shown by default.";
     }
   }catch(error){console.debug("Role-aware release filtering unavailable; showing public history.",error);}
+  const linked=releases.find(item=>requestedVersion&&(item.version===requestedVersion||item.displayVersion===requestedVersion));
+  if(linked)expandedVersions.add(linked.version);
   render();
   const selected=requestedVersion;
   let scoped=scopedReleases(),release=scoped.find(item=>item.version===selected||item.displayVersion===selected);
