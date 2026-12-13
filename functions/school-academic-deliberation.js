@@ -6,6 +6,7 @@ const {FieldValue}=require("firebase-admin/firestore");
 const {TenantAccessError}=require("./tenant-access.js");
 const {activeAssignment}=require("./school-academic-authority.js");
 const {readDeliberationAttendance}=require("./school-deliberation-attendance.js");
+const {actions:conductPolicyActions,readPinnedPolicy,conductPolicyOperation,numericResult,numericCurrent}=require("./school-conduct-policy.js");
 const {actions:awardPolicyActions,awardPolicyRef,normalizeAwards,normalizePolicy,validPolicy,compatibleConduct,evaluateAward,approverAuthority,awardPolicyOperation}=require("./school-academic-award-policy.js");
 const {closedBinding,releaseMatches}=require("./school-deliberation-record-context.js");
 const {conductScale,normalizeConsolidation,conductCurrent,conductDecision,correctionOutcome,nextFollowUp}=require("./school-deliberation-outcomes.js");
@@ -13,7 +14,7 @@ const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
-const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","save_deliberation_observation","reconcile_deliberation","close_deliberation","reopen_deliberation","submit_conduct_consolidation","decide_conduct_consolidation","list_deliberation_follow_ups","report_follow_up","verify_follow_up","return_follow_up","decide_academic_award",...awardPolicyActions]);
+const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","save_deliberation_observation","reconcile_deliberation","close_deliberation","reopen_deliberation","submit_conduct_consolidation","decide_conduct_consolidation","list_deliberation_follow_ups","report_follow_up","verify_follow_up","return_follow_up","decide_academic_award",...awardPolicyActions,...conductPolicyActions]);
 const decisions=new Set(["retain","review_evidence","remediation_review","correction_referral","conference_preparation","defer"]);
 const grade=v=>Number.isInteger(v)&&v>=0&&v<=100;
 function normalizeCriteria(raw){
@@ -67,6 +68,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
   if(!actions.has(input.action))deny("invalid-argument","Unknown deliberation operation.");
   if(environment.ADMINERVA_ENABLE_DELIBERATION!=="true")deny("failed-precondition","Deliberation rollout is not enabled.");
   if(awardPolicyActions.has(input.action))return awardPolicyOperation({db,ctx,prefix,input,environment});
+  if(conductPolicyActions.has(input.action))return conductPolicyOperation({db,ctx,prefix,input,environment});
   if(input.action==="list_deliberations")return db.runTransaction(async tx=>{
     const read=async p=>(await tx.get(db.doc(p))).data();
     const school=await read("platform_schools/"+ctx.schoolId),member=await read(prefix+"memberships/"+ctx.uid);
@@ -126,7 +128,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     const leader=Boolean(participant&&row.leaderPersonId===member.personId);
     if(!admin&&!participant)deny("permission-denied","Only the designated session participants may access deliberation.");
     if(participant&&!await authority(member.personId,leader))deny("permission-denied","Current section deliberation authority is unavailable.");
-    const metadata=row?{sessionId,awardPolicy:row.awardPolicy||null,revision:row.revision,state:row.state,opensAt:row.opensAt,closesAt:row.closesAt,leaderPersonId:row.leaderPersonId,participantPersonIds:row.participantPersonIds,criteria:row.criteria,evidenceDigest:row.evidenceDigest||null,bindings:row.bindings||[]}:null;
+    const metadata=row?{sessionId,conductPolicyRevision:row.conductPolicyRevision||null,awardPolicy:row.awardPolicy||null,revision:row.revision,state:row.state,opensAt:row.opensAt,closesAt:row.closesAt,leaderPersonId:row.leaderPersonId,participantPersonIds:row.participantPersonIds,criteria:row.criteria,evidenceDigest:row.evidenceDigest||null,bindings:row.bindings||[]}:null;
     if(input.action==="list_deliberation_participants"){
       if(!admin||row)deny("permission-denied","Only an actual School Administrator may configure a new session.");
       const staff=await tx.get(db.collection(prefix+"people").where("kind","==","staff").limit(101));
@@ -147,6 +149,8 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(participantPersonIds.includes(member.personId))deny("permission-denied","An administrator cannot grant themselves session access.");
       for(const p of participantPersonIds)if(!await authority(p,p===input.leaderPersonId))deny("failed-precondition","A designated participant lacks current section authority or appointment.");
       const criteria=normalizeCriteria(input.criteria);
+      const policyScope={schoolId:ctx.schoolId,yearId,programId,termId},conductPolicy=await readPinnedPolicy({db,tx,prefix,scope:policyScope,revision:input.conductPolicyRevision??null,requireActive:true});
+      if(conductPolicy){if(criteria.conductValues.length||criteria.conductScale.length)deny("invalid-argument","Use the pinned numeric conduct policy, not session-local ratings.");criteria.conductValues=conductPolicy.rubric.criteria.map(c=>c.label);criteria.conductScale=conductPolicy.rubric.letterBands.map(b=>b.code);}
       if(criteria.awards.length)deny("invalid-argument","Configure awards in the school program/period award policy, not individual sessions.");
       let awardPolicy=null;
       if(input.awardPolicyRevision!==null&&input.awardPolicyRevision!==undefined){
@@ -158,13 +162,15 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
         if(!compatibleConduct(current.awards,criteria.conductValues,criteria.conductScale))deny("failed-precondition","The conduct scale must cover all award policy ratings.");
         awardPolicy={revision:current.revision,...normalizePolicy(current)};criteria.awards=awardPolicy.awards;
       }else{const current=(await tx.get(awardPolicyRef(db,prefix,programId,termId))).data();if(current)deny("failed-precondition","This program and period has a school award policy. Pin the current revision.");}
-      const next={...scope,sessionId,awardPolicy,revision:1,state:"scheduled",opensAt:input.opensAt,closesAt:input.closesAt,leaderPersonId:input.leaderPersonId,participantPersonIds,criteria,configuredByPersonId:member.personId,createdAt:FieldValue.serverTimestamp()};
+      const next={...scope,sessionId,awardPolicy,conductPolicyRevision:conductPolicy?.revision||null,revision:1,state:"scheduled",opensAt:input.opensAt,closesAt:input.closesAt,leaderPersonId:input.leaderPersonId,participantPersonIds,criteria,configuredByPersonId:member.personId,createdAt:FieldValue.serverTimestamp()};
       tx.create(ref,next);const event={...scope,sessionId,revision:1,action:"academic_deliberation_scheduled",actorPersonId:member.personId,actorUid:ctx.uid,reason,participantCount:participantPersonIds.length,createdAt:FieldValue.serverTimestamp()};
       tx.create(ref.collection("events").doc("1"),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);
       return {...scope,sessionId,revision:1,state:"scheduled"};
     }
     if(!participant||!row)deny("permission-denied","Only appointed participants may inspect student deliberation evidence.");
     const criteria=normalizeCriteria(row.criteria);
+    const conductPolicy=await readPinnedPolicy({db,tx,prefix,scope:{schoolId:ctx.schoolId,yearId,programId,termId},revision:row.conductPolicyRevision??null});
+    if(conductPolicy&&(JSON.stringify(criteria.conductValues)!==JSON.stringify(conductPolicy.rubric.criteria.map(c=>c.label))||JSON.stringify(criteria.conductScale)!==JSON.stringify(conductPolicy.rubric.letterBands.map(b=>b.code))))deny("data-loss","Session conduct policy requires reconciliation.");
     const awardPolicy=row.awardPolicy||null;
     if(awardPolicy){const policyScope={schoolId:ctx.schoolId,yearId,programId,termId},immutable=(await tx.get(awardPolicyRef(db,prefix,programId,termId).collection("revisions").doc(String(awardPolicy.revision)))).data();if(!positive(awardPolicy.revision)||!validPolicy(immutable,policyScope)||immutable.revision!==awardPolicy.revision||JSON.stringify(normalizePolicy(immutable))!==JSON.stringify(normalizePolicy(awardPolicy))||JSON.stringify(criteria.awards)!==JSON.stringify(normalizeAwards(immutable.awards))||!compatibleConduct(criteria.awards,criteria.conductValues,criteria.conductScale)||awardPolicy.approverPersonId===row.leaderPersonId||!row.participantPersonIds.includes(awardPolicy.approverPersonId))deny("data-loss","Pinned award policy requires reconciliation.");}
     const awardApprover=Boolean(awardPolicy&&awardPolicy.approverPersonId===member.personId&&!leader&&await approverAuthority({db,tx,prefix,schoolId:ctx.schoolId,programId,personId:member.personId}));
@@ -242,13 +248,13 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const attendanceSummary=attendance.students[p.personId]||null;
       const observationDigest=hash(observed.map(o=>[o.actorPersonId,o.value,o.revision,o.observation,o.note]));
       const consolidation=conductByPerson.get(p.personId);if(consolidation&&(!same(consolidation)||consolidation.sessionId!==sessionId||consolidation.personId!==p.personId))deny("data-loss","Conduct consolidation ownership requires reconciliation.");
-      const conduct=consolidation?{revision:consolidation.revision,state:consolidation.state,ratings:consolidation.ratings,current:conductCurrent(consolidation,observationDigest,criteria),adviserPersonId:consolidation.adviserPersonId,reason:consolidation.reason,decisionReason:consolidation.decisionReason||null}:null;
+      const conduct=consolidation?{revision:consolidation.revision,state:consolidation.state,ratings:consolidation.ratings,result:conductPolicy?consolidation.result||null:null,marks:conductPolicy?consolidation.marks||null:null,current:conductPolicy?numericCurrent(consolidation,conductPolicy,observationDigest,observed):conductCurrent(consolidation,observationDigest,criteria),adviserPersonId:consolidation.adviserPersonId,reason:consolidation.reason,decisionReason:consolidation.decisionReason||null}:null;
       const contextDigest=hash(attendanceContext,attendance.bindings,attendanceSummary,observationDigest,consolidation?.revision||null,consolidation?.state||null);
       const awardEligibility=criteria.awards.map(award=>evaluateAward({award,grades:p.missing.length?[]:p.grades,conduct,attendance:attendanceSummary,attendanceContext,periodEndDate:term.endDate}));
       return {...p,attendance:attendanceSummary,awardEligibility,contextDigest,observationDigest,conduct:leader||adviser?conduct:conduct?{state:conduct.state,current:conduct.current}:null,observations:observed.filter(o=>leader||adviser||o.actorPersonId===member.personId).map(o=>({value:o.value,observation:o.observation,note:o.note,actorPersonId:o.actorPersonId,revision:o.revision})),standing:standing(p.missing.length?[]:p.grades,criteria)};
     });
     bindings.sort((a,b)=>a.offeringId.localeCompare(b.offeringId));
-    const evidenceDigest=hash(scope,criteria,awardPolicy,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
+    const evidenceDigest=hash(scope,criteria,awardPolicy,conductPolicy?.revision||null,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
     const complete=students.length>0&&students.every(p=>p.standing.complete)&&offerings.length>0;
     const stale=Boolean(row.evidenceDigest&&row.evidenceDigest!==evidenceDigest);
     if(input.action==="preview_deliberation"){
@@ -257,7 +263,7 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
       for(let i=0;i<students.length;i++){const r=reviews[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId))deny("data-loss","Deliberation review ownership requires reconciliation.");students[i].review=r?{decision:r.decision,conductReview:r.conductReview,awardReview:r.awardReview,awardName:r.awardName||null,followUp:r.followUp||null,reason:r.reason,current:r.evidenceDigest===evidenceDigest&&r.contextDigest===students[i].contextDigest}:null;}
       if(row.state==="closed"&&positive(row.closedRevision)&&awardPolicy){const recognitions=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/award_decisions/"+hash(p.personId,row.closedRevision))));students.forEach((p,i)=>{const r=recognitions[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==p.personId||r.closedRevision!==row.closedRevision||r.policyRevision!==awardPolicy.revision))deny("data-loss","Award decision requires reconciliation.");p.awardDecision=r?{state:r.state,awardName:r.awardName,revision:r.revision,reason:r.reason,current:!stale&&p.review?.current===true}:null;});}
-      return {...scope,session:metadata,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canDecideAward:awardApprover&&row.state==="closed"&&!stale&&complete&&positive(row.closedRevision),canLead:leader,canConsolidate:adviser&&!leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canApproveConduct:leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
+      return {...scope,session:metadata,conductPolicy,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canDecideAward:awardApprover&&row.state==="closed"&&!stale&&complete&&positive(row.closedRevision),canLead:leader,canConsolidate:adviser&&!leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canApproveConduct:leader&&writable(row,now)&&!stale&&criteria.conductScale.length>0,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
     }
     if(input.action==="decide_academic_award"){
       if(!awardApprover||row.state!=="closed"||stale||!complete||!positive(row.closedRevision)||input.expectedRevision!==row.revision||input.expectedEvidenceDigest!==evidenceDigest||input.confirmReviewed!==true||!people.has(input.personId)||!["approve","reject"].includes(input.decision)||reason.length<8||reason.length>500)deny("failed-precondition","Review the closed session as its independent policy-designated award approver.");
@@ -280,9 +286,10 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(input.expectedObservationDigest!==p.observationDigest||input.expectedConductRevision!==(prior?.revision||0))deny("failed-precondition","Conduct evidence or review revision changed.");
       let next;
       if(input.action==="submit_conduct_consolidation"){
-        if(!adviser||leader||(prior&&conductCurrent(prior,p.observationDigest,criteria)&&prior.state!=="returned"))deny("permission-denied","Only the designated adviser may submit a new or returned/stale consolidation.");
-        next={...normalizeConsolidation(input,criteria,observations.get(p.personId)||[]),state:"submitted",adviserPersonId:member.personId,approvedByPersonId:null,decisionReason:null};
-      }else{if(!leader)deny("permission-denied","Only the appointed independent leader may decide conduct consolidation.");const priorAdviser=prior&&id(prior.adviserPersonId)?await get("people/"+prior.adviserPersonId):null;if(!active(priorAdviser)||priorAdviser.kind!=="staff"||activeAdvisers.length!==1||activeAdvisers[0].data().teacherUid!==priorAdviser.authUid||!row.participantPersonIds.includes(prior.adviserPersonId)||!await authority(prior.adviserPersonId))deny("failed-precondition","The submitting adviser appointment requires reconciliation.");next={...prior,...conductDecision(prior,member.personId,input.decision,reason,p.observationDigest,criteria)};}
+        if(!adviser||leader||(prior&&(conductPolicy?numericCurrent(prior,conductPolicy,p.observationDigest,observations.get(p.personId)||[]):conductCurrent(prior,p.observationDigest,criteria))&&prior.state!=="returned"))deny("permission-denied","Only the designated adviser may submit a new or returned/stale consolidation.");
+        next={...(conductPolicy?{...numericResult(conductPolicy,input.marks,observations.get(p.personId)||[]),reason}:normalizeConsolidation(input,criteria,observations.get(p.personId)||[])),state:"submitted",adviserPersonId:member.personId,approvedByPersonId:null,decisionReason:null};
+      }else{if(!leader)deny("permission-denied","Only the appointed independent leader may decide conduct consolidation.");const priorAdviser=prior&&id(prior.adviserPersonId)?await get("people/"+prior.adviserPersonId):null;if(!active(priorAdviser)||priorAdviser.kind!=="staff"||activeAdvisers.length!==1||activeAdvisers[0].data().teacherUid!==priorAdviser.authUid||!row.participantPersonIds.includes(prior.adviserPersonId)||!await authority(prior.adviserPersonId))deny("failed-precondition","The submitting adviser appointment requires reconciliation.");if(conductPolicy){if(!numericCurrent(prior,conductPolicy,p.observationDigest,observations.get(p.personId)||[])||prior.state!=="submitted"||prior.adviserPersonId===member.personId||!["approve","return"].includes(input.decision)||reason.length<8||reason.length>500)deny("failed-precondition","Review the current computed conduct submission as its independent leader.");next={...prior,state:input.decision==="approve"?"approved":"returned",approvedByPersonId:input.decision==="approve"?member.personId:null,decisionReason:reason,decidedByPersonId:member.personId};}else next={...prior,...conductDecision(prior,member.personId,input.decision,reason,p.observationDigest,criteria)};}
+      if(reason.length<8||reason.length>500)deny("invalid-argument","Document the conduct review rationale.");
       const stamp=FieldValue.serverTimestamp(),cRef=ref.collection("conduct_consolidations").doc(p.personId),record={...scope,...next,sessionId,personId:p.personId,revision,observationDigest:p.observationDigest,updatedAt:stamp};
       tx.set(cRef,record);tx.create(cRef.collection("revisions").doc(String(revision)),record);tx.update(ref,{revision,updatedAt:stamp});const event={...scope,sessionId,personId:p.personId,revision,action:"academic_deliberation_conduct_"+record.state,workflow:"academic_deliberation",auditSchemaVersion:1,actorPersonId:member.personId,actorUid:ctx.uid,createdAt:stamp};tx.create(ref.collection("events").doc(String(revision)),event);tx.create(db.collection(prefix+"class_record_audit").doc(),event);return {...scope,sessionId,revision,state:record.state};
     }
