@@ -611,3 +611,9 @@ body{background:#f2f5fa;color:#102139;font-family:system-ui,-apple-system,BlinkM
 .pl-inspector-shortcuts{display:flex;gap:.2rem;flex-wrap:wrap;margin:.25rem 0}.pl-panel-settings{position:relative;font-size:.72rem}.pl-panel-settings summary{cursor:pointer;padding:.35rem;border:1px solid #d5e1ec;border-radius:4px;background:#f3f6fa;color:#173450;font-weight:700}.pl-panel-settings>div{position:absolute;right:0;z-index:4;width:190px;padding:.45rem;background:white;border:1px solid #d5e1ec;border-radius:4px;box-shadow:0 4px 16px #10213922}.pl-panel-settings label{display:grid;gap:.15rem;margin:.25rem 0}.pl-panel-settings input{width:100%}
 @media(min-width:1280px){.pl-main:not(.pl-directory-collapsed):not(.pl-focus-mode){grid-template-columns:var(--pl-directory-width,clamp(210px,19vw,276px)) minmax(0,1fr)}.pl-investigation-grid.pl-inspecting{grid-template-columns:minmax(0,1fr) minmax(0,var(--pl-inspector-width,340px))}}
 @media(max-width:1279px){.pl-panel-settings{display:none}}
+
+/* Show the exact investigation target beside the required reason. */
+.pl-investigation-target{font-size:.76rem;font-weight:750;overflow-wrap:anywhere;line-height:1.35;margin:0 0 .25rem;color:#12334d}
+.pl-access-disclosure .pl-purpose-intro{min-width:0}.pl-access-disclosure .pl-purpose{grid-template-columns:minmax(145px,215px) minmax(0,1fr)}.pl-access-disclosure .pl-purpose-form{min-width:0}.pl-access-disclosure .pl-actions{min-width:0}
+@media(max-width:780px){.pl-access-disclosure .pl-purpose{grid-template-columns:minmax(0,1fr)}.pl-access-disclosure .pl-purpose-intro{display:flex;flex-wrap:wrap;gap:.3rem}.pl-console-toolbar .pl-button,.pl-quick-filter{min-height:40px}}
+@media(max-width:420px){.pl-access-disclosure .pl-purpose-form{grid-template-columns:minmax(0,1fr)}.pl-access-disclosure .pl-actions{grid-column:1/-1}.pl-access-disclosure .pl-actions button{min-height:44px}.pl-investigation-target{font-size:.73rem}}

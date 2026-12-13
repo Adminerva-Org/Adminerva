@@ -1,5 +1,6 @@
 name: Signed Adminerva Android release (approval required)
 on:
+  # Pilot-first 0.2.2: validate the shared Firebase SDK with the installed pilot identity.
   # An explicit change to this release workflow queues the signed build on main.
   # The existing protected signing environment remains authoritative.
   push:

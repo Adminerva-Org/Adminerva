@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url);
 const {createPlatformOperationsService,vendorProbe}=require("../functions/platform-operations.js");
 const PATTERN="a".repeat(20),REASON="Investigate operational failure sample";
 const request=(action,extra={},uid="owner")=>({auth:{uid,token:{email:uid+"@example.test",email_verified:true}},data:{action,reason:REASON,...extra}});
-function fixture({unavailableSource=""}={}){
+function fixture({unavailableSource="",cloudMetrics}={}){
  const docs=new Map([["platform_admins/owner",{role:"platform_admin",status:"active"}]]);let seq=0,clock=1000000;
  const ref=path=>({path,id:path.split("/").at(-1),get:async()=>{if(unavailableSource==="health"&&path==="platform_operations/latest_probe")throw Error("Temporary probe read failure");return snap(path);}});
  const snap=path=>({id:path.split("/").at(-1),exists:docs.has(path),data:()=>docs.get(path)});
@@ -16,7 +16,7 @@ function fixture({unavailableSource=""}={}){
  const diagnostics={service:async req=>{reads.push(req);if(req.data.action===unavailableSource)throw Error("Temporary diagnostic read failure");if(req.data.action==="global_impact")return {windowHours:24,eventsSampled:7,truncated:true,clusters:[{key:PATTERN,module:"studio",action:"api_failed",errorCode:"unavailable",severity:"failure",observedAccounts:3,observedEvents:5,firstAt:100,lastAt:200}]};return {eventsSampled:7};}};
  const auth={listUsers:async()=>({users:[]})};
  const fetcher=async url=>({ok:true,json:async()=>url.includes("google")?[]:{status:{indicator:"none"}}});
- const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock});
+ const api=createPlatformOperationsService({db,auth,diagnostics,FieldValue:{serverTimestamp:()=>clock},fetcher,now:()=>clock,cloudMetrics});
  return {api,docs,reads,advance:ms=>clock+=ms};
 }
 test("operations reads use the canonical reason-audited queries and reject non-platform accounts",async()=>{
@@ -167,3 +167,38 @@ test("scheduled invocation receipts distinguish skipped work, unknown and unavai
  let runs=0;await recordJob({db,name:"scheduledAnnouncements",run:async()=>{runs++;return {published:1};},now:()=>1000});
  assert.equal(runs,1);assert.equal((await readJobs(db,1000)).find(x=>x.name==="scheduledAnnouncements").status,"returned");
  });
+
+test("infrastructure metrics use platform authorization, approved time windows and audit",async()=>{
+ let calls=0;
+ const {api,docs}=fixture({cloudMetrics:async hours=>{calls++;return {state:"available",hours};}});
+ await assert.rejects(api(request("infrastructure_metrics",{},"teacher")),/System Administrator/);
+ await assert.rejects(api(request("infrastructure_metrics",{windowHours:1})),/supported monitoring window/);
+ assert.equal(calls,0);
+ assert.equal((await api(request("infrastructure_metrics",{windowHours:24,projectId:"untrusted-project"}))).hours,24);
+ assert.equal(calls,1);
+ assert.ok([...docs.values()].some(row=>row.action==="infrastructure_metrics_viewed"&&row.actorUid==="owner"));
+});
+test("cloud metrics reader is opt-in, project constrained, bounded and never fills absent intervals with zero",async()=>{
+ const {createCloudMetricsReader,CATALOG}=require("../functions/platform-cloud-metrics.js");
+ let calls=0,clock=Date.UTC(2026,11,13,12,10);
+ const fetcher=async(url,options)=>{
+  calls++;const u=new URL(url);
+  assert.equal(u.hostname,"monitoring.googleapis.com");
+  assert.equal(u.pathname,"/v3/projects/test-project/timeSeries");
+  assert.match(u.searchParams.get("filter"),/resource.labels.project_id = "test-project"/);
+  assert.equal(u.searchParams.get("aggregation.crossSeriesReducer"),"REDUCE_SUM");
+  assert.equal(options.headers.Authorization,"Bearer test-token");
+  return {ok:true,json:async()=>({timeSeries:[{points:[{interval:{endTime:u.searchParams.get("interval.endTime")},value:{int64Value:"0"}}]}]})};
+ };
+ const opts={projectId:"test-project",getToken:async()=>"test-token",fetcher,now:()=>clock};
+ assert.equal((await createCloudMetricsReader(opts)(24)).state,"not_configured");assert.equal(calls,0);
+ const read=createCloudMetricsReader({...opts,enabled:true});
+ const result=await read(24);assert.equal(calls,CATALOG.length);
+ assert.equal(result.metrics[0].state,"partial");assert.equal(result.metrics[0].total,0);
+ assert.equal(result.metrics[0].points[0].value,null);assert.equal(result.metrics[0].points.at(-1).value,0);
+ assert.equal((await read(24)).generatedAt,result.generatedAt);assert.equal(calls,CATALOG.length);
+ const denied=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:false,status:403})})(24);
+ assert.ok(denied.metrics.every(row=>row.state==="permission_denied"&&row.total===null));
+ const clipped=await createCloudMetricsReader({...opts,enabled:true,fetcher:async()=>({ok:true,json:async()=>({nextPageToken:"more"})})})(24);
+ assert.ok(clipped.metrics.every(row=>row.state==="incomplete"&&row.total===null));
+});

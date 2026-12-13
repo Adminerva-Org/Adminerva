@@ -7,7 +7,7 @@
   <title>Users · System Admin · Adminerva</title>
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="css/first-paint.css?v=4.0.0">
-  <link rel="stylesheet" href="css/adminerva-ui.css?v=53d95b67313d">
+  <link rel="stylesheet" href="css/adminerva-ui.css?v=36ac8a91ce4a">
   <script defer src="https://cdn.tailwindcss.com"></script>
   <style>
     .pu-shell{max-width:1280px;margin:auto;padding:1rem}
@@ -26,7 +26,7 @@
     [hidden]{display:none!important}
     @media(max-width:640px){.pu-shell{padding:.7rem}}
   </style>
-<link rel="stylesheet" href="css/platform-admin-workflow.css?v=53d95b67313d"></head>
+<link rel="stylesheet" href="css/platform-admin-workflow.css?v=36ac8a91ce4a"></head>
 <body id="pageBody" class="hidden bg-slate-50 min-h-screen text-slate-900">
 <div id="adminerva-nav" data-module="admin" data-page="system-users"></div>
 <main class="pu-shell space-y-4">
@@ -36,6 +36,7 @@
     <p class="text-sm text-slate-200 mt-2 max-w-3xl">Manage login access and platform roles. School person, enrollment, academic history and evidence remain in their school-scoped canonical workflows.</p>
   </header>
 
+  <section class="pa-directory-metrics" aria-label="Loaded login directory summary"><div><span>Accounts</span><strong id="pu-stat-total">—</strong></div><div><span>Enabled</span><strong id="pu-stat-enabled">—</strong></div><div><span>Disabled</span><strong id="pu-stat-disabled">—</strong></div><div><span>Email unverified</span><strong id="pu-stat-unverified">—</strong></div><div><span>Platform admins</span><strong id="pu-stat-admins">—</strong></div></section>
   <section class="pu-panel">
     <div class="grid md:grid-cols-[minmax(0,1fr)_190px_190px_auto] gap-3 items-end">
       <label class="text-sm font-bold">Search accounts
@@ -62,7 +63,7 @@
     </div>
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-4">
       <p id="pu-status" class="text-sm text-slate-600" role="status" aria-live="polite">Checking System Administrator access…</p>
-      <div class="flex flex-wrap gap-2"><button id="pu-consent-open" class="pu-btn" type="button" disabled>Initialize prior consent</button><button id="pu-refresh" class="pu-btn" type="button" disabled>Refresh</button></div>
+      <div class="flex flex-wrap gap-2"><details class="pa-directory-extra"><summary>Advanced</summary><button id="pu-consent-open" class="pu-btn" type="button" disabled>Initialize prior consent</button></details><button id="pu-refresh" class="pu-btn" type="button" disabled>Refresh</button></div>
     </div>
   </section>
 
@@ -75,6 +76,7 @@
       <span id="pu-count" class="pu-chip">—</span>
     </div>
     <div id="pu-list" class="divide-y divide-slate-100" aria-live="polite"></div>
+    <div class="pa-directory-pager" aria-label="Account display pages"><button id="pu-page-back" type="button" class="pu-btn" disabled>Previous</button><span id="pu-page-label" role="status">—</span><button id="pu-page-forward" type="button" class="pu-btn" disabled>Next</button></div>
   </section>
 </main>
 
@@ -204,10 +206,10 @@
   </form>
 </dialog>
 
-<script defer src="js/core/release-footer.js?v=53d95b67313d"></script>
-<script src="js/core/adminerva-loader.js?v=53d95b67313d"></script>
-<script defer src="js/core/adminerva-nav.js?v=53d95b67313d"></script>
-<script type="module" src="js/core/auth-guard-v4-pilot.js?v=53d95b67313d"></script>
-<script type="module" src="js/core/platform-users.mjs?v=20261213-compact1"></script>
+<script defer src="js/core/release-footer.js?v=36ac8a91ce4a"></script>
+<script src="js/core/adminerva-loader.js?v=36ac8a91ce4a"></script>
+<script defer src="js/core/adminerva-nav.js?v=36ac8a91ce4a"></script>
+<script type="module" src="js/core/auth-guard-v4-pilot.js?v=36ac8a91ce4a"></script>
+<script type="module" src="js/core/platform-users.mjs?v=20261213-directory2"></script>
 </body>
 </html>

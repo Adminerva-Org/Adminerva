@@ -134,12 +134,10 @@ final class SchoolSessionOwner {
             android.app.AlertDialog old = passwordDialog; passwordDialog = null; old.dismiss();
             network.execute(() -> {
                 try {
-                    JSONObject credentials = new JSONObject();
-                    credentials.put("email", address); credentials.put("password", secret); credentials.put("returnSecureToken", true);
-                    credentials.put("clientType", "CLIENT_TYPE_ANDROID");
-                    JSONObject signed = passwordRequest("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + SchoolPilotBuild.FIREBASE_API_KEY, credentials, null);
-                    if (signed.has("mfaPendingCredential")) throw new PasswordFailure("additional-verification");
-                    String uid = signed.optString("localId"), idToken = signed.optString("idToken");
+                    // Official native SDK, initialized against the exact registered Android app.
+                    // Its transient session is cleared before the private WebView grant is used.
+                    String[] verified = authenticatePassword(address, secret);
+                    String uid = verified[0], idToken = verified[1];
                     if (uid.isEmpty() || uid.length() > 128 || idToken.length() < 32 || idToken.length() > 16384)
                         throw new IllegalStateException("Invalid Firebase session");
                     if (generation != attempt) return;
@@ -162,6 +160,43 @@ final class SchoolSessionOwner {
             });
         });
     }
+    private String[] authenticatePassword(String email, String password) throws Exception {
+        // Serialize the transient SDK session even across Activity recreation.
+        synchronized (SchoolSessionOwner.class) {
+        com.google.firebase.FirebaseApp app;
+            final android.content.Context context = activity.getApplicationContext();
+            com.google.firebase.FirebaseOptions options = new com.google.firebase.FirebaseOptions.Builder()
+                .setApplicationId(SchoolPilotBuild.FIREBASE_APP_ID)
+                .setApiKey(SchoolPilotBuild.FIREBASE_API_KEY)
+                .setProjectId(SchoolPilotBuild.FIREBASE_PROJECT_ID)
+                .setGcmSenderId(SchoolPilotBuild.FIREBASE_SENDER_ID)
+                .setStorageBucket(SchoolPilotBuild.FIREBASE_BUCKET).build();
+            try { app = com.google.firebase.FirebaseApp.getInstance(); }
+            catch (IllegalStateException missing) { app = com.google.firebase.FirebaseApp.initializeApp(context, options); }
+            if (!options.equals(app.getOptions())) throw new PasswordFailure("firebase-configuration");
+        com.google.firebase.auth.FirebaseAuth auth = com.google.firebase.auth.FirebaseAuth.getInstance(app);
+        auth.signOut();
+        try {
+            com.google.firebase.auth.AuthResult result = com.google.android.gms.tasks.Tasks.await(auth.signInWithEmailAndPassword(email, password));
+            com.google.firebase.auth.FirebaseUser user = result.getUser();
+            if (user == null || !user.isEmailVerified()) throw new PasswordFailure("verification-required");
+            String uid = user.getUid();
+            String idToken = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).getToken();
+            if (idToken == null || auth.getCurrentUser() == null || !uid.equals(auth.getCurrentUser().getUid()))
+                throw new PasswordFailure("verification-required");
+            return new String[]{uid, idToken};
+        } catch (java.util.concurrent.ExecutionException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof com.google.firebase.auth.FirebaseAuthException) {
+                String code = ((com.google.firebase.auth.FirebaseAuthException)cause).getErrorCode();
+                if (code.startsWith("ERROR_")) code = code.substring(6);
+                throw new PasswordFailure(passwordErrorState(400, code, false));
+            }
+            if (cause instanceof com.google.firebase.FirebaseTooManyRequestsException) throw new PasswordFailure("rate-limited");
+            throw new PasswordFailure("unavailable");
+        } finally { auth.signOut(); }
+        }
+    }
     private static final class PasswordFailure extends Exception {
         final String state; PasswordFailure(String state) { this.state = state; }
     }
@@ -173,10 +208,10 @@ final class SchoolSessionOwner {
             return "admission-unavailable";
         }
         switch (code) {
-            case "INVALID_LOGIN_CREDENTIALS": case "INVALID_PASSWORD": case "EMAIL_NOT_FOUND":
+            case "INVALID_LOGIN_CREDENTIALS": case "INVALID_CREDENTIAL": case "WRONG_PASSWORD": case "USER_NOT_FOUND": case "INVALID_PASSWORD": case "EMAIL_NOT_FOUND":
                 return "credentials-rejected";
             case "USER_DISABLED": return "account-disabled";
-            case "MFA_REQUIRED": case "MISSING_RECAPTCHA_TOKEN": case "INVALID_RECAPTCHA_TOKEN":
+            case "SECOND_FACTOR_REQUIRED": case "MFA_REQUIRED": case "MISSING_RECAPTCHA_TOKEN": case "INVALID_RECAPTCHA_TOKEN":
             case "CAPTCHA_CHECK_FAILED": case "RECAPTCHA_REQUIRED": case "INVALID_RECAPTCHA_ACTION":
                 return "additional-verification";
             case "MISSING_CLIENT_TYPE": case "INVALID_CLIENT_TYPE": case "MISSING_RECAPTCHA_VERSION":
@@ -735,5 +770,5 @@ final class SchoolSessionOwner {
         }
         if (wasActive || locked) onEnded.accept(locked ? "cleanup-failed" : reason);
     }
-    void dispose() { disposed = true; close("unavailable"); network.shutdownNow(); fileReader.shutdownNow(); }
+    void dispose() { disposed = true; close("unavailable"); network.shutdown(); fileReader.shutdownNow(); }
 }

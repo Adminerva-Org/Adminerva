@@ -144,6 +144,7 @@ test("restricted Android candidate has a separate local bundle and is not the en
   execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"school-android"]);
   const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
   assert.equal(cfg.appId,"io.adminerva.mobile.schoolpilot");
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.2");
   assert.equal(cfg.appName,"Adminerva");
   assert.match(readFileSync(join(output,"www/index.html"),"utf8"),/<title>Adminerva<\/title>/);
   assert.equal(cfg.server,undefined);
@@ -604,7 +605,10 @@ test("Android password flow uses native credential entry and Firebase-authentica
  const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
  const plugin=readFileSync(new URL("../apps/mobile/pilot/PilotHostPlugin.java",import.meta.url),"utf8");
  const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
- assert.match(owner,/accounts:signInWithPassword\?key=/);
+ assert.match(owner,/auth.signInWithEmailAndPassword\(email, password\)/);
+ assert.match(owner,/user.getIdToken\(true\)/);
+ assert.match(owner,/finally \{ auth.signOut\(\); \}/);
+ assert.doesNotMatch(owner,/accounts:signInWithPassword\?key=/);
  assert.match(owner,/data.put\("action", "password_sign_in"\)/);
  assert.match(owner,/connection.setRequestProperty\("Authorization", "Bearer " \+ idToken\)/);
  assert.match(owner,/uid.equals\(result.optString\("uid"\)\)/);
@@ -618,7 +622,8 @@ test("Android password flow uses native credential entry and Firebase-authentica
 test("Android password rejection reports provider categories, not every HTTP 400 as a bad password",()=>{
  const owner=readFileSync(new URL("../apps/mobile/pilot/SchoolSessionOwner.java",import.meta.url),"utf8");
  const entry=readFileSync(new URL("../apps/mobile/pilot/school-entry.mjs",import.meta.url),"utf8");
- assert.match(owner,/credentials.put\("clientType", "CLIENT_TYPE_ANDROID"\)/);
+ assert.match(owner,/com.google.firebase.FirebaseOptions.Builder/);
+ assert.match(owner,/FirebaseAuth.getInstance\(app\)/);
  assert.match(owner,/getErrorStream\(\)/);
  assert.match(owner,/errorBytes.size\(\) \+ count > 8192/);
  assert.match(owner,/case "INVALID_LOGIN_CREDENTIALS"/);
@@ -628,4 +633,18 @@ test("Android password rejection reports provider categories, not every HTTP 400
  assert.doesNotMatch(owner,/idToken == null && status == 400/);
  assert.match(entry,/"admission-unavailable"/);
  assert.match(entry,/"additional-verification"/);
+});
+
+
+test("production Android staging keeps the permanent registered package separate from pilot",()=>{
+ const temp=mkdtempSync(join(tmpdir(),"adminerva-production-"));
+ try{
+  const output=join(temp,"production");
+  execFileSync(process.execPath,[fileURLToPath(new URL("../apps/mobile/pilot/prepare-native-pilot.mjs",import.meta.url)),output,"production-android"]);
+  const cfg=JSON.parse(readFileSync(join(output,"capacitor.config.json"),"utf8"));
+  assert.equal(cfg.appId,"io.adminerva.mobile");assert.equal(cfg.appName,"Adminerva");assert.equal(cfg.server,undefined);
+  assert.equal(JSON.parse(readFileSync(join(output,"package.json"),"utf8")).version,"0.2.2");
+  const registration=JSON.parse(readFileSync(new URL("../apps/mobile/pilot/firebase-android-apps.json",import.meta.url),"utf8"));
+  assert.equal(registration.projectId,"reporeview-e7ca4");assert.notEqual(registration.clients[cfg.appId],registration.clients["io.adminerva.mobile.schoolpilot"]);
+ }finally{rmSync(temp,{recursive:true,force:true});}
 });
