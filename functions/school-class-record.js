@@ -13,6 +13,7 @@
  */
 const {FieldValue,FieldPath}=require("firebase-admin/firestore");
 const {createHash}=require("node:crypto");
+const {normalizeAcademicTable,lookupAcademicTable,exactWeightedPercentage}=require("./school-academic-transmutation.js");
 const {getSchoolContext,TenantAccessError}=require("./tenant-access.js");
 const {rowKey,checkId}=require("./school-academics.js");
 const {HISTORICAL_SOURCE,historicalMapping,mappingMatches,historicalPublishedGrades,historicalSections,historicalSubjectMatches,verifiedHistoricalSectionMapping,resolveHistoricalRoster,readOfficialClassRoster,validOrigin,historicalManualScore,historicalManualEligible}=require("./school-class-record-historical.js");
@@ -203,6 +204,8 @@ function sourceKey(column){
 }
 function cleanSettings(raw={}){
   const input=raw&&typeof raw==="object"&&!Array.isArray(raw)?raw:{};
+  // Exact-table policies are not assignable until the approved policy and frontend handoff exists.
+  if(input.gradeComputation==="exact_table_v1"||input.academicTable!==undefined)deny("failed-precondition","Exact academic table policies are not enabled for Class Record.");
   const gradeComputation=["raw_weighted","deped_60_100"].includes(input.gradeComputation)
     ?input.gradeComputation:"raw_weighted";
   const incoming=Array.isArray(input.categoryWeights)?input.categoryWeights:[];
@@ -307,6 +310,7 @@ async function resolveSchoolGradingPolicy({db,tx=null,prefix,schoolId,offering,p
 function settingsCoreKey(settings){
   return JSON.stringify({
     gradeComputation:settings.gradeComputation,
+    ...(settings.gradeComputation==="exact_table_v1"?{academicTable:settings.academicTable}:{}),
     categoryWeights:[...(settings.categoryWeights||[])].map(row=>({
       category:String(row.category||"").toLocaleLowerCase("en"),
       weight:Number(row.weight)||0
@@ -367,7 +371,7 @@ function finalizationSourceDigest({columns,settings,roster,manualScores,publishe
     roster:[...rosterIds].sort(),manual,grades,statuses
   })).digest("hex");
 }
-function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGrades,cellStates}){
+function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGrades,cellStates},options={}){
   const active=(columns||[]).filter(column=>column.archived!==true);
   const blockers=[];let blockerCount=0;
   const block=(type,message,extra={})=>{
@@ -375,7 +379,14 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
     if(blockers.length<30)blockers.push({type,message,...extra});
   };
   const categories=[],categoryKeys=new Set(),columnIds=new Set(),linkedKeys=new Set();
-  if(!["raw_weighted","deped_60_100"].includes(settings.gradeComputation))block("unsupported_computation","The grading computation requires reconciliation.");
+  const exactRequested=settings.gradeComputation==="exact_table_v1";
+  let exactTable=null;
+  if(exactRequested){
+    if(options.exactPreview!==true)block("unsupported_computation","Exact academic table calculation is preview-only and cannot be finalized.");
+    else try{exactTable=normalizeAcademicTable(settings.academicTable);}catch{block("invalid_exact_table","The exact academic table requires reconciliation.");}
+    if(!exactTable)return {ready:false,previewOnly:true,blockerCount,blockers,grades:[],categories:[],activeColumnCount:active.length,sourceDigest:null};
+    settings={...settings,academicTable:exactTable};
+  }else if(!["raw_weighted","deped_60_100"].includes(settings.gradeComputation))block("unsupported_computation","The grading computation requires reconciliation.");
   const rosterIds=new Set();
   for(const row of roster||[]){if(!row.personId||rosterIds.has(row.personId))block("duplicate_roster","The class roster contains a missing or duplicated student identity.");rosterIds.add(row.personId);}
   for(const column of active){
@@ -407,7 +418,7 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
   const stateMap=uniqueRows(cellStates,cellKey,row=>columnIds.has(row.columnId));
   const grades=[];
   for(const student of roster||[]){
-    const byCategory=new Map(categories.map(category=>[category,{earned:0,max:0,complete:true}]));
+    const byCategory=new Map(categories.map(category=>[category,{earned:0,max:0,complete:true,...(exactTable?{scores:[]}: {})}]));
     const studentCellStatuses=[];
     let studentReady=true;
     for(const column of active){
@@ -438,7 +449,7 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
         const source=column.assessmentSource||SCHOOL_SOURCE;
         const row=gradeMap.get(JSON.stringify([source,column.taskId,student.personId]));
         if(row){
-          if(typeof row.total!=="number"||!Number.isFinite(row.total)||row.total<=0||Math.abs(row.total-column.maxPoints)>0.000001){
+          if(typeof row.total!=="number"||!Number.isFinite(row.total)||row.total<=0||(exactTable?row.total!==column.maxPoints:Math.abs(row.total-column.maxPoints)>0.000001)){
             block("assessment_max_changed",student.name+" · "+column.label+
               " published maximum no longer matches this Class Record column.",{
                 personId:student.personId,columnId:column.columnId
@@ -460,7 +471,10 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
           personId:student.personId,columnId:column.columnId
         });
         bucket.complete=false;studentReady=false;
-      }else bucket.earned+=score;
+      }else{
+        bucket.earned+=score;
+        if(exactTable)bucket.scores.push({score,max:column.maxPoints});
+      }
       byCategory.set(category,bucket);
     }
     if(!studentReady)continue;
@@ -482,17 +496,28 @@ function computePeriodSnapshot({columns,settings,roster,manualScores,publishedGr
       });
     }
     if(!categoryReady)continue;
-    const initial=roundTwo(initialRaw);
-    const period=roundTwo(settings.gradeComputation==="deped_60_100"?60+(initialRaw*0.4):initialRaw);
+    let initial=roundTwo(initialRaw),period=roundTwo(settings.gradeComputation==="deped_60_100"?60+(initialRaw*0.4):initialRaw),exactResult=null;
+    if(exactTable){
+      try{
+        const {numerator,denominator}=exactWeightedPercentage(categories.map(category=>({weightTicks:Math.round(weights.get(category.toLocaleLowerCase("en"))*1000),scores:byCategory.get(category).scores})));
+        exactResult=lookupAcademicTable(exactTable,numerator,denominator);
+        const scaled=numerator*100n;
+        initial=Number(scaled/denominator+(2n*(scaled%denominator)>=denominator?1n:0n))/100;
+        period=exactResult.finalGrade;
+      }catch{block("invalid_exact_score_evidence","Exact calculation requires supported decimal scores and complete weighted evidence.",{personId:student.personId});continue;}
+    }
     grades.push({
       personId:student.personId,name:student.name,
       initialGrade:initial,periodGrade:period,finalGrade:Math.round(period),
-      categoryScores,cellStatuses:studentCellStatuses
+      categoryScores,cellStatuses:studentCellStatuses,
+      ...(exactResult?{exactTransmutation:exactResult}:{})
     });
   }
   const sourceDigest=finalizationSourceDigest({columns,settings,roster,manualScores,publishedGrades,cellStates});
   return {
-    ready:blockerCount===0&&grades.length===(roster||[]).length&&grades.length>0,
+    // A candidate preview is deliberately never a finalization-ready snapshot.
+    ready:!exactTable&&blockerCount===0&&grades.length===(roster||[]).length&&grades.length>0,
+    ...(exactTable?{previewOnly:true,previewComplete:blockerCount===0&&grades.length===(roster||[]).length&&grades.length>0}:{}),
     blockerCount,blockers,grades,categories,activeColumnCount:active.length,
     sourceDigest
   };
