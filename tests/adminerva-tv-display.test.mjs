@@ -108,6 +108,7 @@ test("secure TV startup retries only temporary failures and still requires exact
 test("the TV worker caches only the neutral shell and never intercepts the display API", async () => {
   const script=await readFile(new URL("../apps/adminerva-tv/tv-sw.js",import.meta.url),"utf8");
   const events={}, stored=[], removed=[];
+  let navigationStatus = null;
   const origin="https://display.example.invalid";
   const offline=new Response("<h1>Offline</h1>",{headers:{"Content-Type":"text/html"}});
   const context={
@@ -115,10 +116,11 @@ test("the TV worker caches only the neutral shell and never intercepts the displ
     fetch:async (path,request)=>{
       if(path==="/"&&request.method==="HEAD")return new Response(null,{headers:{"X-Adminerva-TV-Origin":origin}});
       if(path==="/tv-offline.html")return offline;
+      if(navigationStatus!==null)return new Response("Live response",{status:navigationStatus});
       throw Error("Connection down");
     },
     caches:{open:async()=>({put:async(key)=>stored.push(key),match:async()=>offline}),
-      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","personal-app"],delete:async key=>removed.push(key)},
+      keys:async()=>["adminerva-tv-offline-v0","adminerva-tv-offline-v1","adminerva-tv-offline-v2","personal-app"],delete:async key=>removed.push(key)},
     URL, Response
   };
   vm.runInNewContext(script,context);
@@ -126,13 +128,23 @@ test("the TV worker caches only the neutral shell and never intercepts the displ
   events.install({waitUntil:promise=>{task=promise;}});await task;
   assert.deepEqual(stored,["/tv-offline.html"]);
   events.activate({waitUntil:promise=>{task=promise;}});await task;
-  assert.deepEqual(removed,["adminerva-tv-offline-v0"]);
+  assert.deepEqual(removed,["adminerva-tv-offline-v0","adminerva-tv-offline-v1"]);
   for(const [path,method,mode] of [["/api/class-tv/feed","POST","cors"],["/api/class-tv/pair","GET","navigate"],
     ["/private.html","GET","navigate"],["/?secret=never","GET","navigate"]]){
     events.fetch({request:{url:origin+path,method,mode},respondWith:()=>assert.fail("unexpected fetch interception")});
   }
   events.fetch({request:{url:origin+"/", method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
   assert.equal(await (await response).text(),"<h1>Offline</h1>");
+  for(const status of [503,502,403,429,200]) {
+    navigationStatus=status;
+    events.fetch({request:{url:origin+"/",method:"GET",mode:"navigate"},respondWith:promise=>{response=promise;}});
+    const result=await response;
+    assert.equal(result.status,status>=500?200:status);
+    assert.equal(status>=500?result:await result.text(),status>=500?offline:"Live response");
+  }
+  const offlineHtml=await readFile(new URL("../apps/adminerva-tv/tv-offline.html",import.meta.url),"utf8");
+  assert.match(offlineHtml,/http-equiv="refresh" content="30;url=\/"/);
+  assert.doesNotMatch(offlineHtml,/<script|<iframe|<form/i);
 });
 
 test("the independent manifest points at correctly sized classroom icon files", async () => {
