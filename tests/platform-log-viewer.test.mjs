@@ -242,3 +242,22 @@ test("legacy monitoring matches current server preferences to sampled event owne
  assert.match(admin,/record\.id===record\.data\(\)\.ownerUid/);
  assert.doesNotMatch(admin,/collection\(db, "activity_preferences"\), limit\(500\)/);
 });
+
+test("platform administration uses the shared workspace navigation and task-first operations",()=>{
+  for(const file of ["owner-schools.html","system-users.html","platform-logs.html","admin-analytics.html","platform-operations.html"]){
+    const html=read(file);
+    assert.match(html,/id="adminerva-nav"/);
+    assert.doesNotMatch(html,/src="js\/core\/platform-admin-workflow\.mjs/);
+  }
+  const ops=read("platform-operations.html");
+  assert.ok(ops.indexOf('id="opc-incidents"')<ops.indexOf('id="opc-patterns"'));
+  assert.match(ops,/<details class="opc-panel opc-disclosure"><summary>Service health/);
+  assert.match(ops,/id="opc-health-summary"/);
+  const maintenance=read("admin-analytics.html");
+  assert.ok(maintenance.indexOf('id="operations"')<maintenance.indexOf('id="pilot-research"'));
+  assert.match(maintenance,/<details id="pilot-research"/);
+  assert.match(read("js/analytics/platform-pilot-research.mjs"),/panel\.open=true/);
+  const users=read("js/core/platform-users.mjs");
+  assert.match(users,/pu-account-row/);
+  assert.match(users,/pu-detail-meta/);
+});
