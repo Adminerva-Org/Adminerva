@@ -418,3 +418,19 @@ test("Matching uses the shared objective dispatcher and result-release fence",()
  assert.equal(choiceReleaseAllowed({...task,allowLateSubmissions:true},201),false);
  assert.equal(choiceReleaseAllowed({...task,lifecycle:"closed"},100),true);
 });
+
+test("Matching deployment journal preserves immutable retry settings and school scope",async()=>{
+ const {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery}=await import("../js/assessment/teacher-deployment-recovery.mjs");
+ const map=new Map(),storage={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+ const scope={uid:"teacher",schoolId:"school",blueprintId:"matching"};
+ const row={version:1,uid:scope.uid,schoolId:scope.schoolId,settings:{blueprintId:scope.blueprintId,expectedBlueprintRevision:2,submissionSource:"matching",opensAt:"2026-12-14T00:00:00Z",dueAt:"2026-12-15T00:00:00Z",allowLateSubmissions:false,manualOpenRequired:false},entries:[{offeringId:"class",requestKey:"request",confirmed:false}]};
+ writeDeploymentRecovery(storage,scope,row);
+ assert.equal(readDeploymentRecovery(storage,scope).settings.submissionSource,"matching");
+ assert.equal(readDeploymentRecovery(storage,{...scope,schoolId:"other"}),null);
+ writeDeploymentRecovery(storage,scope,{...row,entries:[{...row.entries[0],confirmed:true}]});
+ writeDeploymentRecovery(storage,scope,row);
+ assert.equal(readDeploymentRecovery(storage,scope).entries[0].confirmed,true);
+ assert.throws(()=>writeDeploymentRecovery(storage,scope,{...row,settings:{...row.settings,expectedBlueprintRevision:3}}));
+ clearDeploymentRecovery(storage,scope,row);
+ assert.equal(readDeploymentRecovery(storage,scope),null);
+});
