@@ -534,6 +534,12 @@ function renderTrends(){
     ["Timed backend events",data.backendDurationSample||0]
   ];
   if(data.activity){for(const [label,key] of [["Observed user actions","userActions"],["Observed control clicks","controlClicks"],["Navigation events","navigation"],["Session events (not signed-in users)","sessionEvents"],["Offline reports","networkOffline"],["Online reports","networkOnline"]])metricRows.push([label,data.activity[key]??"Not available"]);for(const row of data.activity.modules||[])metricRows.push(["Browser events · "+row.module,row.events]);}
+  if(data.activity){
+   const a=data.activity;
+   for(const [label,key] of [["Session observations","sessionObserved"],["Session started reports","sessionStarted"],["Sign-in reports","signedIn"],["Sign-out reports","signedOut"],["Session ended reports","sessionEnded"],["Authentication module warnings","authWarnings"],["Authentication module failures","authFailures"]])metricRows.push([label,a.authentication?.[key]??"Not available"]);
+   for(const row of a.observedAccountWindows||[])metricRows.push(["Distinct observed browser accounts · "+(row.hours===.25?"15 min":row.hours+" h"),row.accounts+(row.capped?"+":"")]);
+   for(const [group,rows] of Object.entries(a.distributions||{}))for(const row of rows)metricRows.push([group+" · "+row.label+" (events)",row.events]);
+  }
   for(const [name,value] of metricRows){
     const card=make("div","pl-trend-metric");
     card.append(make("span","",name),make("strong","",value));
