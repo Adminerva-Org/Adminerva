@@ -50,7 +50,15 @@ async function readDeliberationRecordContext({db,ctx,personId,registrations,envi
     conduct={revision:c.revision,ratings:c.ratings.map(r=>({value:r.value,rating:r.rating}))};
    }
    const attendance=review.attendance?Object.fromEntries(["present","late","absent","excused","unmarked","notOnSavedRoster"].map(k=>[k,Number.isSafeInteger(review.attendance[k])&&review.attendance[k]>=0?review.attendance[k]:null])):null;
-   rows.push({...base,state:"closed_review_context",closedRevision:session.closedRevision,reviewRevision:review.revision,attendance,attendanceThrough:closure.attendanceContext?.through||null,attendanceCoverage:closure.attendanceContext?.coverage||null,conduct,academicAwardCandidate:review.awardReview==="academic_eligibility_confirmed"?review.awardName||null:null,officialForm:false});
+   let awardDecision=null;
+   if(session.awardPolicy&&review.awardReview==="academic_eligibility_confirmed"){
+    const policy=session.awardPolicy,decision=await get(path+"/award_decisions/"+hash(personId,session.closedRevision));
+    if(decision){
+     if(Object.keys(scope).some(k=>decision[k]!==scope[k])||decision.sessionId!==sessionId||decision.personId!==personId||decision.registrationId!==registrationId||decision.closedRevision!==session.closedRevision||decision.reviewRevision!==review.revision||decision.policyRevision!==policy.revision||closure.awardPolicyRevision!==policy.revision||decision.evidenceDigest!==closure.evidenceDigest||decision.contextDigest!==binding.contextDigest||decision.awardName!==review.awardName||decision.decidedByPersonId!==policy.approverPersonId||decision.decidedByPersonId===review.reviewedByPersonId||!positive(decision.revision)||!["approved_for_recognition","rejected"].includes(decision.state))awardDecision={state:"award_evidence_unavailable"};
+     else awardDecision={state:decision.state,awardName:decision.awardName,policyRevision:decision.policyRevision,revision:decision.revision,issued:false};
+    }
+   }
+   rows.push({...base,state:"closed_review_context",closedRevision:session.closedRevision,reviewRevision:review.revision,attendance,attendanceThrough:closure.attendanceContext?.through||null,attendanceCoverage:closure.attendanceContext?.coverage||null,conduct,academicAwardCandidate:review.awardReview==="academic_eligibility_confirmed"?review.awardName||null:null,awardDecision,officialForm:false});
   }
   return rows;
  });
