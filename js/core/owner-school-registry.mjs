@@ -197,8 +197,10 @@ async function loadSchoolAdmins(schoolId=selected?.schoolId){
   try{
     const result=await execute("list_school_admins",{schoolId});
     if(turn!==selectionEpoch||selected?.schoolId!==schoolId)return null;
-    schoolAdmins=result.admins||[];renderSchoolAdmins();
-    byId("owner-admin-summary").textContent=Array.isArray(result.admins)?schoolAdmins.filter(admin=>admin.status==="active"&&admin.emailVerified&&!admin.accountDisabled).length+" verified active account(s)":"Unavailable";return result;
+    if(!Array.isArray(result.admins))throw Error("Administrator directory unavailable.");
+    schoolAdmins=result.admins;renderSchoolAdmins();
+    const active=schoolAdmins.filter(admin=>admin.status==="active"),verified=active.filter(admin=>admin.emailVerified&&!admin.accountDisabled);
+    byId("owner-admin-summary").textContent=verified.length+" verified / "+active.length+" active"+(active.some(admin=>!admin.email)?" · identity unresolved":"");return result;
   }catch(error){
     if(turn===selectionEpoch&&selected?.schoolId===schoolId){
       schoolAdmins=[];renderSchoolAdmins();
@@ -564,7 +566,7 @@ function renderSchoolList(){
     const name=document.createElement("strong");name.textContent=school.displayName;
     const meta=document.createElement("span");meta.className="own-muted";
     meta.textContent=school.state+" · "+school.schoolId+" · "+(isLegacyProvisioning(school)?"legacy migration":"standard");
-    button.append(name,meta);button.addEventListener("click",()=>{if(!busy){choose(school.schoolId);renderSchoolList();}});
+    button.append(name,meta);button.addEventListener("click",()=>{if(!busy&&selected?.schoolId!==school.schoolId){choose(school.schoolId);byId("owner-school-count").textContent=visible.length+" matching · "+schools.length+" loaded";}});
     item.append(button);schoolList.append(item);
   }
   if(!visible.length){const blank=document.createElement("p");blank.className="own-muted";blank.textContent=schools.length?"No matching institutions.":"No schools have been provisioned.";schoolList.append(blank);}
@@ -572,7 +574,8 @@ function renderSchoolList(){
 for(const id of ["owner-school-search","owner-school-state"])byId(id).addEventListener(id.endsWith("search")?"input":"change",renderSchoolList);
 async function refresh(prefer=selected?.schoolId){
   const records=await execute("list");
-  schools=Array.isArray(records.schools)?records.schools:[];
+  if(!Array.isArray(records.schools))throw Error("Institution directory unavailable.");
+  schools=records.schools;
   const preferred=schools.some(school=>school.schoolId===prefer)?prefer:schools[0]?.schoolId;
   choose(preferred,true);renderSchoolList();workspace.hidden=false;
 }
