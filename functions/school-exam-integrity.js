@@ -238,6 +238,16 @@ function teacherReleaseReadiness(preparation,{stopped=false,canStop=false}={}){
 }
 
 /** Institutional draft only: not a monitoring policy or evidence of consent. */
+// Optional reference metadata describes a proposal; it is not approval or activation.
+function validatePolicyProvenance(value){
+ if(value==null)return null;
+ const invalid=()=>{throw new TenantAccessError("invalid-argument","Enter a policy source, edition, section, and revision reason; use a valid proposed effective date if supplied.");};
+ if(typeof value!=="object"||Array.isArray(value)||Object.keys(value).some(k=>!["source","edition","section","reason","proposedEffectiveDate"].includes(k)))invalid();
+ const clean=(v,max)=>{if(typeof v!=="string"||!v.trim()||v.trim().length>max||/[\u0000-\u001f\u007f]/.test(v))invalid();return v.trim();};
+ const date=value.proposedEffectiveDate||"";
+ if(typeof date!=="string"||date&&(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date))invalid();
+ return {source:clean(value.source,160),edition:clean(value.edition,80),section:clean(value.section,120),reason:clean(value.reason,500),proposedEffectiveDate:date||null};
+}
 function validateExamPolicyDraft(input){
  const notice=typeof input.notice==="string"?input.notice.trim():"";
  if(!notice||notice.length>2000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(notice)||
@@ -246,7 +256,7 @@ function validateExamPolicyDraft(input){
   throw new TenantAccessError("invalid-argument","Provide a draft notice and proposed retention of 1–30 days. Monitoring must remain disabled.");
  let observationProfile;
  try{observationProfile=validateObservationProfile(input.observationProfile);}catch{throw new TenantAccessError("invalid-argument","Choose no observation or a proposed in-app status scope. Screen and other application observation are not available.");}
- return {notice,retentionDays:input.retentionDays,observationProfile,status:"draft",enabled:false};
+ return {notice,retentionDays:input.retentionDays,observationProfile,status:"draft",enabled:false,...(input.provenance!==undefined?{provenance:validatePolicyProvenance(input.provenance)}:{})};
 }
 function validNotice(row){try{validateExamPolicyDraft(row);return true;}catch{return false;}}
 function matchesApproval(approval,schoolId,revision,row){
@@ -275,6 +285,7 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
     throw new TenantAccessError("failed-precondition","The notice approval requires reconciliation.");
    const view=row=>({schoolId,revision:row?.revision||0,notice:row?.notice||"",
      retentionDays:row?.retentionDays||7,observationProfile:row?.observationProfile||"none",status:"draft",enabled:false,monitoringActive:false,
+     provenance:row?.provenance||null,
      approvedRevision:approval?.status==="approved_notice"?approval.draftRevision:0,
      lastApprovedRevision:approval?.draftRevision||0});
    if(approving||withdrawing){
@@ -284,7 +295,7 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
     if(approving){
      if(!previous||!validNotice(previous)||revision<=(approval?.draftRevision||0))
       throw new TenantAccessError("failed-precondition","Save a new draft revision before approving its notice.");
-     approval={schoolId,draftRevision:revision,notice:previous.notice,retentionDays:previous.retentionDays,status:"approved_notice",enabled:false,informationalOnly:true,approvedByUid:uid,approvedAt:serverTimestamp()};
+     approval={schoolId,draftRevision:revision,notice:previous.notice,retentionDays:previous.retentionDays,status:"approved_notice",enabled:false,informationalOnly:true,approvedByUid:uid,approvedAt:serverTimestamp(),...(previous.provenance?{provenance:previous.provenance}:{})};
      tx.create(db.doc(prefix+"exam_integrity_config/approved_notice/revisions/"+revision),approval);
     }else{
      if(approval?.status!=="approved_notice")throw new TenantAccessError("failed-precondition","No current approved notice to withdraw.");
@@ -297,8 +308,10 @@ function createExamPolicyDraftService({db,serverTimestamp=()=>require("firebase-
    if(!saving)return view(previous);
    if(!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision!==revision)
     throw new TenantAccessError("failed-precondition","The policy draft changed. Reload before saving.");
+   if(previous?.provenance&&input.provenance===undefined)throw new TenantAccessError("failed-precondition","Reload the policy editor before changing a draft with source metadata.");
    const draft=validateExamPolicyDraft(input);
    const row={...draft,schoolId,revision:revision+1,updatedByUid:uid,updatedAt:serverTimestamp()};
+   tx.create(db.doc(prefix+"exam_integrity_config/policy_draft/revisions/"+row.revision),row);
    tx.set(ref,row);
    tx.create(db.collection(prefix+"directory_audit").doc(),{schoolId,actorUid:uid,
     action:"exam_policy_draft_saved",revision:row.revision,createdAt:serverTimestamp()});
