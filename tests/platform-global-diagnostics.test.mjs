@@ -320,6 +320,9 @@ test("audited diagnostic trends separate backend evidence from client observatio
   assert.equal(result.summary.failure,3);
   assert.equal(result.summary.serverConfirmed,2);
   assert.equal(result.summary.clientObserved,3);
+  assert.equal(result.activity.modules.reduce((sum,row)=>sum+row.events,0),3);
+  assert.equal(result.activity.controlClicks,0);
+  assert.equal(result.activity.modules.find(row=>row.module==="studio").events,3);
   assert.equal(result.series.length,24);
   assert.equal(result.series.reduce((sum,bin)=>sum+bin.failure,0),3);
   assert.equal(result.backendDurationSample,2);
