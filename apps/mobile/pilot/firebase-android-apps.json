@@ -1,0 +1,10 @@
+{
+  "projectId": "reporeview-e7ca4",
+  "projectNumber": "902176956124",
+  "storageBucket": "reporeview-e7ca4.firebasestorage.app",
+  "apiKey": "AIzaSyCD_o8Hw1Tw37Dml-wLDDfpnsCNFYxaOro",
+  "clients": {
+    "io.adminerva.mobile": "1:902176956124:android:da98bb53359a0781e15e19",
+    "io.adminerva.mobile.schoolpilot": "1:902176956124:android:b00b06d5a3bf310ae15e19"
+  }
+}
