@@ -1,5 +1,7 @@
 "use strict";
 const {activeRoles,checkedSchoolId,TenantAccessError}=require("./tenant-access.js");
+const {asPolicy}=require("./platform-operations-model.js");
+const {evaluateSchoolOnboardingReadiness}=require("./school-onboarding-readiness.js");
 const SOURCES=["platform_audit","platform_operations_audit"];
 const LIMIT=100;
 const identifier=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v)?v:null;
@@ -59,4 +61,22 @@ async function inspectAccount(db,auth,{targetUid,schoolId,sessionOnly=false}){
  const ordinarySchoolAccess=identity==="enabled_verified"&&["active","pilot"].includes(schoolState)&&schoolMembership==="active";
  return {uid:targetUid,schoolId,identity,schoolState,schoolMembership,roles,explicitPlatformGrant,ordinarySchoolAccess,coverage:"membership_and_explicit_grant_only"};
 }
-module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount};
+async function readFeatureControls(db){
+ const policy=asPolicy((await db.doc("platform_operations/monitoring_policy").get()).data());
+ return {coverage:"operations_monitoring_policy_only",revision:policy.revision,automatedChecks:policy.automatedChecks,automaticIncidents:policy.automaticIncidents,dailyDigest:policy.dailyDigest};
+}
+async function readSchoolRollout(db,schoolId){
+ checkedSchoolId(schoolId);
+ const snap=await db.doc("platform_schools/"+schoolId).get();
+ if(!snap.exists)throw new TenantAccessError("not-found","School is not registered.");
+ const s=snap.data()||{};
+ const flag=v=>typeof v==="boolean"?v:null;
+ return {schoolId,coverage:"registry_configuration_only",state:["draft","pilot","active","suspended","archived"].includes(s.state)?s.state:"unknown",productionAuthorized:flag(s.productionAuthorized),compatibilityMode:["v4_only","legacy_allowed"].includes(s.compatibilityMode)?s.compatibilityMode:"unknown",provisioningMode:["standard","legacy_migration"].includes(s.provisioningMode)?s.provisioningMode:"unknown",aiEnabled:flag(s.aiEnabled),storageEnabled:flag(s.storageEnabled)};
+}
+async function readSchoolIntegrity(db,schoolId){
+ checkedSchoolId(schoolId);
+ const report=await evaluateSchoolOnboardingReadiness({db,schoolId,includeOptionalConfiguration:false});
+ const ids=new Set(["institution","school_admin","people","teacher_access","student_access","academic_catalog","course_offerings","teaching_assignments","student_enrollments"]);
+ return {schoolId,coverage:"bounded_setup_relationship_review",progress:report.progress,steps:report.steps.filter(s=>ids.has(s.id)).map(({id,label,status,detail,count})=>({id,label,status,detail,...(Number.isInteger(count)?{count}:{})}))};
+}
+module.exports={readPlatformAudit,readPrivilegedAccess,readSecurityEvents,inspectAccount,readFeatureControls,readSchoolRollout,readSchoolIntegrity};
