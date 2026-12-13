@@ -243,6 +243,22 @@ lifecycleForm.addEventListener("submit",event=>{
   })();
 });
 
+function setPolicyDirectorySchool(schoolId){
+  for(const link of document.querySelectorAll("[data-policy-route]")){
+    link.removeAttribute("href");
+    if(!schoolId)continue;
+    const url=new URL(link.dataset.policyRoute,location.href);
+    url.searchParams.set("schoolId",schoolId);
+    link.href=url.pathname.split("/").pop()+url.search+url.hash;
+  }
+  const open=el("sp-policy-exam-open");
+  if(open)open.disabled=!schoolId;
+}
+el("sp-policy-exam-open")?.addEventListener("click",()=>{
+  if(!picker?.scope.current?.roles.includes("school_admin"))return;
+  const policy=el("sp-exam-policy");
+  if(policy&&!policy.hidden){policy.open=true;policy.scrollIntoView({block:"nearest"});policy.querySelector("summary")?.focus();}
+});
 picker=createTenantSchoolPicker({
   host:el("sp-school-picker"),status,
   onBeforeChange:async()=>{
@@ -250,16 +266,16 @@ picker=createTenantSchoolPicker({
     if(!examEditor.canDiscard())throw new Error("Keep the current school open to finish the unsaved examination policy.");
     if(!discardProfile())throw new Error("Keep the current school open to finish the unsaved profile.");
     if(campusDialog.open&&!discardCampus())throw new Error("Keep the current school open to finish the unsaved campus.");
-    examEditor.reset();
+    examEditor.reset();setPolicyDirectorySchool(null);
     ++loadRun;profileDirty=false;campusDirty=false;editingCampus=null;lifecycleChange=null;
     if(campusDialog.open)campusDialog.close();if(lifecycleDialog.open)lifecycleDialog.close();
     model={profile:null,campuses:[]};renderBranding(null,"");el("sp-branding").hidden=true;profileForm.reset();el("sp-campus-list").replaceChildren();workspace.hidden=true;
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){
-      examEditor.reset();renderBranding(null,"");el("sp-branding").hidden=true;workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
+      examEditor.reset();setPolicyDirectorySchool(null);renderBranding(null,"");el("sp-branding").hidden=true;workspace.hidden=true;say("School Administrator access is required to manage the school profile.");return;
     }
-    workspace.hidden=false;examEditor.show(scope.current.schoolId);void load();
+    workspace.hidden=false;setPolicyDirectorySchool(scope.current.schoolId);examEditor.show(scope.current.schoolId);void load();
   }
 });
 try{
