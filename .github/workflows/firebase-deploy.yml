@@ -72,10 +72,10 @@ jobs:
               content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
               ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_TV_LOBBY_ENABLED=(true|false)|ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED=(true|false)|ADMINERVA_TV_QUEUE_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
             }
-            # Narrow deployment only for the exact native callable CORS line.
+            # Narrow deployment only for the exact native callable CORS and secret binding line.
             native_cors_only() {
               local expected actual
-              expected="$(printf '%s\n' '- {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},' '+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],maxInstances:1,concurrency:5,timeoutSeconds:20},')"
+              expected="$(printf '%s\n' '- {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},' '+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},')"
               actual="$(git diff --no-ext-diff --unified=0 "$BEFORE" "$GITHUB_SHA" -- functions/index.js | grep -E '^[-+] ' || true)"
               [[ "$actual" == "$expected" ]] &&
                 [[ "$(git diff --no-ext-diff --numstat "$BEFORE" "$GITHUB_SHA" -- functions/index.js)" == "$(printf '1\t1\tfunctions/index.js')" ]]

@@ -51,3 +51,10 @@ test("native callable allows local origins without broadening general function C
  assert.match(source,/exports\.nativeClientHandoff=onCall\(\s*\{\.\.\.callOptions,cors:\[\.\.\.callOptions\.cors,"https:\/\/localhost","capacitor:\/\/localhost"\]/);
  assert.doesNotMatch(source.split("\n").find(l=>l.startsWith("const callOptions=")),/localhost|capacitor:/);
 });
+
+test("native handoff binds only its dedicated runtime secret",()=>{
+ const source=readFileSync(new URL("../functions/index.js",import.meta.url),"utf8");
+ const options=source.split("exports.nativeClientHandoff=onCall(")[1].split("\n")[1];
+ assert.match(options,/secrets:\[defineSecret\("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET"\)\]/);
+ assert.doesNotMatch(source.split("\n").find(l=>l.startsWith("const callOptions=")),/ADMINERVA_NATIVE_HANDOFF_RATE_SECRET/);
+});
