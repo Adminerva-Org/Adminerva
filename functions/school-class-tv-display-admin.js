@@ -9,7 +9,7 @@ const {allocateCode,recoverCode,codeRef,codeIndexRecord,retiredCodeIndexRecord,F
 const deny = (code, message) => { throw new TenantAccessError(code, message); };
 const CLASSROOM_THEMES = new Set(["midnight","ocean","forest","burgundy"]);
 const classroomTheme = value => CLASSROOM_THEMES.has(value) ? value : "midnight";
-const CLASSROOM_LAYOUTS=new Set(["standard","timetable"]);
+const CLASSROOM_LAYOUTS=new Set(["standard","timetable","bulletin"]);
 const CLASSROOM_READING_SIZES=new Set(["standard","large"]);
 function classroomAppearance(config) {
   return {
@@ -65,8 +65,11 @@ async function manageDisplayDevices({db, tx, scope, scopeId, uid, input, now, co
           row.expiresAtMs!==expiresAtMs || !Number.isSafeInteger(row.createdAtMs) ||
           row.createdAtMs<0 || row.createdAtMs>now) deny("failed-precondition","The TV device list requires review.");
       const seen=row.lastVerifiedFeedAtMs;
-      return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,
-        lastVerifiedFeedAtMs:Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null};
+      const lastVerifiedFeedAtMs=Number.isSafeInteger(seen)&&seen>=row.createdAtMs&&seen<=now?seen:null;
+      const digest=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
+      const gatewayRelease=lastVerifiedFeedAtMs!==null?digest(row.lastGatewayRelease):null;
+      return {deviceId,expiresAtMs,pairedAtMs:row.createdAtMs,lastVerifiedFeedAtMs,
+        ...(gatewayRelease?{lastGatewayRelease:gatewayRelease,lastReportedShellRelease:digest(row.lastReportedShellRelease)}:{})};
     });
     return {revision:config.revision,canRevoke:currentAdviser,devices};
   }

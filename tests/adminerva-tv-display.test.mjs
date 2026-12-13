@@ -257,22 +257,22 @@ test("the encrypted device cookie is host-bound, authenticated, time-bound and n
 
 test("gateway resumes a browser after reload and never returns a raw device credential to it",async()=>{
  const config=gatewayConfig(gatewayEnv);
- const forwarded=[];
+ const forwarded=[],forwardedHeaders=[];
  let releaseReply = Response.json({released:true});
  const renewedExpiry=start+30*86400000;
  let feedReply={...feed,leaseExpiresAtMs:renewedExpiry};
  const server=createServer(createGateway({config, now:()=>start, invokeToken:async()=>"fixture.id.token",
   requestUpstream:async(url, options)=>{
-   forwarded.push(JSON.parse(options.body.toString("utf8")));
+   forwarded.push(JSON.parse(options.body.toString("utf8")));forwardedHeaders.push(options.headers);
    if (url.endsWith("/release")) return releaseReply.clone();
    const body=url.endsWith("/pair")?{paired:true,...deviceFixture}:feedReply;
    return Response.json(body);
   }}));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
- const send=async(path,value,cookie)=>new Promise((resolve,reject)=>{
+ const send=async(path,value,cookie,extra={})=>new Promise((resolve,reject)=>{
   const body=JSON.stringify(value);
   const headers={Host:config.host,"X-Adminerva-TV-Client-IP":"192.0.2.8",Origin:config.origin,
-   "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{})};
+   "Content-Type":"application/json","Content-Length":String(Buffer.byteLength(body)),...(cookie?{Cookie:cookie}:{}),...extra};
   const req=httpRequest({host:"127.0.0.1",port:server.address().port,path,method:"POST",headers},res=>{
    let data="";res.on("data",chunk=>{data+=chunk;});res.on("end",()=>resolve({status:res.statusCode,headers:res.headers,data}));
   });req.on("error",reject);req.end(body);
@@ -283,13 +283,17 @@ test("gateway resumes a browser after reload and never returns a raw device cred
   const paired=await send("/api/class-tv/pair",{...scope,pin:"0000000001"});
   assert.equal(paired.status,200);assert.deepEqual(JSON.parse(paired.data),{paired:true});
   const cookie=paired.headers["set-cookie"][0].split(";")[0];
-  const resumed=await send("/api/class-tv/feed",{},cookie);
+  const resumed=await send("/api/class-tv/feed",{},cookie,{"X-Adminerva-TV-Loaded-Release":"b".repeat(64),"X-Adminerva-TV-Gateway-Release":"browser-spoof","X-Adminerva-TV-Shell-Release":"browser-spoof"});
   assert.equal(resumed.status,200);
   assert.equal(JSON.parse(resumed.data).label,feed.label);
   assert.equal(JSON.parse(resumed.data).leaseExpiresAtMs,undefined);
   const renewedCookie=resumed.headers["set-cookie"][0].split(";")[0];
   assert.equal(readDeviceCookie(renewedCookie,config,start,true).expiresAtMs,renewedExpiry);
-  const again=await send("/api/class-tv/feed",{},renewedCookie);
+  assert.match(forwardedHeaders[1]["X-Adminerva-TV-Gateway-Release"],/^[a-f0-9]{64}$/);
+  assert.equal(forwardedHeaders[1]["X-Adminerva-TV-Shell-Release"],"b".repeat(64));
+  assert.equal(forwardedHeaders[0]["X-Adminerva-TV-Gateway-Release"],undefined);
+  const again=await send("/api/class-tv/feed",{},renewedCookie,{"X-Adminerva-TV-Loaded-Release":"malformed","X-Adminerva-TV-Shell-Release":"a".repeat(64)});
+  assert.equal(forwardedHeaders[2]["X-Adminerva-TV-Shell-Release"],undefined);
   assert.equal(again.status,200);assert.equal(again.headers["set-cookie"],undefined);
   feedReply={...feed,leaseExpiresAtMs:start+31*86400000};
   assert.equal((await send("/api/class-tv/feed",{},renewedCookie)).status,503);
@@ -613,6 +617,7 @@ test("classroom theme is an allowlisted display preset",()=>{
  assert.equal(receivedFeed({...base,classroomTheme:"url(https://evil.invalid)"},0).classroomTheme,"midnight");
  assert.equal(receivedFeed(base,0).classroomTheme,"midnight");
  assert.equal(receivedFeed(base,0).classroomLayout,"standard");
+ assert.equal(receivedFeed({...base,classroomLayout:"bulletin"},0).classroomLayout,"bulletin");
  assert.equal(receivedFeed(base,0).classroomEffects,false);
  assert.equal(receivedFeed(base,0).classroomReadingSize,"standard");
  assert.equal(receivedFeed(base,0).classroomShowAttendance,true);
@@ -630,4 +635,15 @@ test("classroom theme is an allowlisted display preset",()=>{
  assert.equal(receivedFeed({...base,classroomLayout:"timetable",classroomEffects:true},0).classroomEffects,true);
  assert.equal(receivedFeed({...base,classroomLayout:"arbitrary",classroomEffects:"true"},0).classroomLayout,"standard");
  assert.equal(receivedFeed({...base,classroomEffects:"true"},0).classroomEffects,false);
+});
+
+
+test("optional classroom branding is raster-only and defaults to neutral identity",()=>{
+ const base={label:"Class",date:"2026-12-13",timeZone:"Asia/Manila",serverNow:1000,validUntil:30000,scheduleState:"ready",itemState:"ready",schedule:[],items:[]};
+ const logo={mime:"image/jpeg",base64:"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAgACADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCJAUk0AAAAAB//2Q=="};
+ assert.equal(receivedFeed(base,0).schoolName,"");assert.equal(receivedFeed(base,0).schoolLogo,null);
+ const approved=receivedFeed({...base,schoolName:"FS",schoolLogo:{...logo,actorUid:"private"}},0);
+ assert.equal(approved.schoolName,"FS");assert.deepEqual(approved.schoolLogo,logo);
+ const bad=receivedFeed({...base,schoolName:"x".repeat(61),schoolLogo:{url:"https://example.invalid"}},0);
+ assert.equal(bad.schoolName,"");assert.equal(bad.schoolLogo,null);
 });
