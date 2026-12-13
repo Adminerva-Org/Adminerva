@@ -1,6 +1,7 @@
+import {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery} from "../assessment/teacher-draft-recovery.mjs?v=1";
 import {readDeploymentRecovery,writeDeploymentRecovery,clearDeploymentRecovery} from "../assessment/teacher-deployment-recovery.mjs?v=1";
 import {questionEnhancementPayload,parseQuestionEnhancement,validateQuestionEnhancement,constrainQuestionProposal,DETAILS_FIELDS,detailsEnhancementPayload,parseDetailsProposal,validateDetailsProposal,inspectQuestionDrafts,qualityInspectionPayload,parseQualityInspection,SUPPORT_FIELDS,learningSupportPayload,parseLearningSupportProposal,validateLearningSupportProposal,identificationEnhancementPayload,parseIdentificationProposal,validateIdentificationProposal,validateIdentificationAcceptedAnswers,identificationMatchValue} from "../assessment/question-ai-enhancement.mjs?v=4";
-import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261212-tool-tabs";
+import {createAssessmentContentEditor,renderAssessmentContent} from "../assessment/question-content.mjs?v=20261213-draft-snapshot";
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
@@ -197,7 +198,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
   const correctLabel=choiceControl("label",{className:"tl-choice-key-target",title:"Mark as correct answer"});correctLabel.append(correct);
   const text=choiceControl("input",{type:"text",className:"tl-input min-w-0 flex-1",maxLength:500,placeholder:"Answer option",value:option.text||""});
   text.setAttribute("aria-label","Answer option text");
-  const optionEditor=createAssessmentContentEditor(text,option,()=>choiceContentReady&&!pendingWrite);line.readOptionContent=optionEditor.read;
+  const optionEditor=createAssessmentContentEditor(text,option,()=>choiceContentReady&&!pendingWrite);line.readOptionContent=optionEditor.read;line.snapshotOptionContent=optionEditor.snapshot;
   const optionBody=choiceControl("div",{className:"min-w-0"});optionBody.append(text,optionEditor.element);
   const del=choiceControl("button",{type:"button",className:"tl-choice-remove-option",textContent:"×",title:"Remove answer option"});
   del.setAttribute("aria-label","Remove answer option");del.addEventListener("click",()=>{if(options.children.length>2){line.remove();refreshOptions();}});
@@ -329,6 +330,7 @@ function appendChoiceQuestion(question={},deferTotal=false,afterRow=null){
  }
  row.syncHintPolicy=syncHintPolicy;syncHintPolicy();
  const snapshotSupport=()=>({...Object.fromEntries(Object.keys(SUPPORT_FIELDS).map(k=>[k,supportInputs[k].value])),hintEnabled:enabled.checked});
+ row.snapshotRecovery=()=>({id:row.dataset.questionId,prompt:prompt.value,points:points.value,...promptEditor.snapshot(),learningSupport:snapshotSupport(),options:[...options.querySelectorAll("[data-option-id]")].map(line=>({id:line.dataset.optionId,text:line.querySelector('input[type="text"]').value,...line.snapshotOptionContent()})),correctOptionId:options.querySelector('input[type="radio"]:checked')?.closest("[data-option-id]")?.dataset.optionId||null});
  row.readLearningSupport=()=>{
   const draft=snapshotSupport(),support=Object.fromEntries(Object.keys(SUPPORT_FIELDS).filter(k=>draft[k].trim()).map(k=>[k,draft[k].trim()]));
   if(support.hint&&draft.hintEnabled)support.hintEnabled=true;
@@ -474,6 +476,7 @@ function appendIdentificationQuestion(question={}){
  const supportSnapshot=()=>({...Object.fromEntries(Object.keys(SUPPORT_FIELDS).map(key=>[key,supportInputs[key].value])),hintEnabled:hintEnabled.checked});
  const matchingSnapshot=()=>({version:1,ignoreCase:caseControl.checked,normalizeWhitespace:spaceControl.checked});
  const acceptedSnapshot=()=>[...answers.querySelectorAll("textarea")].map(input=>input.value);
+ row.snapshotRecovery=()=>({id:row.dataset.questionId,prompt:prompt.value,points:points.value,matching:matchingSnapshot(),acceptedAnswers:acceptedSnapshot(),learningSupport:supportSnapshot(),...promptEditor.snapshot()});
  row.syncHintPolicy=()=>{
   const eligible=["formative","assignment","practice"].includes(form.elements.assessmentType.value.trim().toLowerCase());
   hintEnabled.disabled=!eligible||!choiceLearningSupportReady;
@@ -1405,8 +1408,93 @@ function inspectQuality(){
 }
 el("tl-ai-details").addEventListener("click",()=>void enhanceDetails());
 el("tl-ai-quality").addEventListener("click",inspectQuality);
+let editorRecovery=null,editorRecoveryTimer=null;
+function recoveryNotice(message){el("tl-draft-recovery-status").textContent=message;}
+function assertEditorRecovery(context){
+ picker.scope.assertLease(context.lease);
+ if(auth.currentUser?.uid!==context.lease.uid||(editing?.id||"new")!==context.scope.slot)throw Error("Teacher draft context changed.");
+}
+function captureEditorRecovery(){
+ const c=editorRecovery;if(!c?.enabled)return;
+ try{
+  assertEditorRecovery(c);
+  const record={version:1,...c.scope,revision:c.revision,createKey:editorCreateKey,
+   fields:Object.fromEntries(Object.keys(teacherDraftFields).map(name=>[name,form.elements[name].value])),
+   shuffleQuestions:form.elements.shuffleQuestions.checked,shuffleChoices:form.elements.shuffleChoices.checked,
+   multipleChoiceQuestions:[...el("tl-choice-questions").children].map(row=>row.snapshotRecovery()),
+   identificationQuestions:[...el("tl-identification-questions").children].map(row=>row.snapshotRecovery())};
+  const serialized=JSON.stringify(record);
+  if(serialized!==c.last){writeTeacherDraftRecovery(sessionStorage,c.scope,record);c.last=serialized;}
+  recoveryNotice("Private recovery copy saved in this tab, not on the server.");
+ }catch(error){recoveryNotice("Recovery copy not updated: "+error.message);}
+}
+function stopEditorRecovery({capture=false,confirmed=false}={}){
+ if(capture)captureEditorRecovery();
+ if(confirmed&&editorRecovery?.enabled){
+  try{assertEditorRecovery(editorRecovery);clearTeacherDraftRecovery(sessionStorage,editorRecovery.scope);}
+  catch{say("Assessment saved, but its tab recovery copy could not be removed.");}
+ }
+ if(editorRecoveryTimer!==null){clearInterval(editorRecoveryTimer);editorRecoveryTimer=null;}
+ editorRecovery=null;
+}
+function beginEditorRecovery(item){
+ stopEditorRecovery();
+ const lease=picker.scope.lease();if(auth.currentUser?.uid!==lease.uid)return;
+ const c={lease,scope:{uid:lease.uid,schoolId:lease.schoolId,slot:item?.id||"new"},revision:item?.contentRevision||0,enabled:false,saved:null,last:null};
+ editorRecovery=c;
+ const toggle=el("tl-draft-recovery-enabled"),restore=el("tl-draft-recovery-restore"),discard=el("tl-draft-recovery-discard");
+ toggle.checked=false;toggle.disabled=false;restore.hidden=true;discard.hidden=true;
+ recoveryNotice("Optional: retain private questions and answer keys in this tab across reloads. Do not enable on a shared device.");
+ try{
+  c.saved=readTeacherDraftRecovery(sessionStorage,c.scope);
+  if(c.saved){
+   toggle.disabled=true;discard.hidden=false;restore.hidden=c.saved.revision!==c.revision;
+   recoveryNotice(restore.hidden?"An older-revision recovery copy exists and was not applied. Discard it explicitly to start a new copy.":"A private recovery copy is available. Restore or discard it explicitly.");
+  }
+ }catch(error){toggle.disabled=true;discard.hidden=false;recoveryNotice("Recovery could not be verified: "+error.message);}
+ editorRecoveryTimer=setInterval(()=>{if(editorDialog.open&&!pendingWrite)captureEditorRecovery();},1200);
+}
+function restoreEditorRecovery(){
+ const c=editorRecovery,saved=c?.saved;if(!saved||pendingWrite||!editorDialog.open)return;
+ try{
+  assertEditorRecovery(c);if(saved.revision!==c.revision)throw Error("Assessment revision changed.");
+  if(saved.fields.defaultSubmissionSource==="identification"&&!identificationDraftReady)throw Error("Identification draft support is unavailable.");
+  for(const name of Object.keys(teacherDraftFields)){
+   const control=form.elements[name],value=saved.fields[name];
+   if(!control||control.tagName==="SELECT"&&![...control.options].some(option=>option.value===value))throw Error("A saved editor option is no longer available.");
+  }
+  for(const name of Object.keys(teacherDraftFields))form.elements[name].value=saved.fields[name];
+  form.elements.shuffleQuestions.checked=saved.shuffleQuestions;form.elements.shuffleChoices.checked=saved.shuffleChoices;
+  loadChoiceQuestions(saved.multipleChoiceQuestions);loadIdentificationQuestions(saved.identificationQuestions);
+  toggleStudioProjectProfile();togglePersonalizationFields();
+  editorCreateKey=saved.createKey;c.enabled=true;c.saved=null;
+  el("tl-draft-recovery-enabled").checked=true;el("tl-draft-recovery-enabled").disabled=false;
+  el("tl-draft-recovery-restore").hidden=true;el("tl-draft-recovery-discard").hidden=false;
+  captureEditorRecovery();editorStatus("Private draft restored. Review it before saving.");
+ }catch(error){recoveryNotice("Recovery retained: "+error.message);}
+}
+el("tl-draft-recovery-restore").addEventListener("click",restoreEditorRecovery);
+el("tl-draft-recovery-discard").addEventListener("click",()=>{
+ const c=editorRecovery;if(!c||pendingWrite||!confirm("Discard the private recovery copy in this tab? Current editor content and the saved assessment will not change."))return;
+ try{
+  assertEditorRecovery(c);clearTeacherDraftRecovery(sessionStorage,c.scope);c.enabled=false;c.saved=null;c.last=null;
+  el("tl-draft-recovery-enabled").checked=false;el("tl-draft-recovery-enabled").disabled=false;
+  el("tl-draft-recovery-restore").hidden=true;el("tl-draft-recovery-discard").hidden=true;recoveryNotice("Recovery copy discarded.");
+ }catch(error){recoveryNotice(error.message);}
+});
+el("tl-draft-recovery-enabled").addEventListener("change",event=>{
+ const c=editorRecovery;if(!c||pendingWrite)return;
+ try{
+  assertEditorRecovery(c);
+  if(event.target.checked){c.enabled=true;c.last=null;el("tl-draft-recovery-discard").hidden=false;captureEditorRecovery();}
+  else{clearTeacherDraftRecovery(sessionStorage,c.scope);c.enabled=false;c.last=null;el("tl-draft-recovery-discard").hidden=true;recoveryNotice("Tab recovery disabled; private recovery copy removed.");}
+ }catch(error){event.target.checked=c.enabled;recoveryNotice(error.message);}
+});
+window.addEventListener("pagehide",captureEditorRecovery);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")captureEditorRecovery();});
+
 function edit(item){
-  clearAuthoringAI();editing=item;editorStatus();
+  clearAuthoringAI();editorCreateKey=null;editing=item;editorStatus();
   form.elements.title.value=item.title;
   form.elements.description.value=item.description||"";
   form.elements.instructions.value=item.instructions||"";
@@ -1425,11 +1513,11 @@ function edit(item){
   form.elements.rubric.value=(item.rubric||[]).map(criterion=>criterion.name+" | "+criterion.points).join("\n");
   form.querySelector("h2").textContent="Edit private draft";
   form.querySelector('button[type="submit"]').textContent="Save draft revision";
-  if(editorDialog){editorDialog.showModal();}else form.scrollIntoView({behavior:"smooth",block:"start"});
+  if(editorDialog){editorDialog.showModal();beginEditorRecovery(item);}else form.scrollIntoView({behavior:"smooth",block:"start"});
   form.elements.title.focus();
 }
 function resetEditor({close=true}={}){
-  clearAuthoringAI();editorCreateKey=null;editing=null;editorStatus();form.reset();loadChoiceQuestions();loadIdentificationQuestions();
+  stopEditorRecovery();clearAuthoringAI();editorCreateKey=null;editing=null;editorStatus();form.reset();loadChoiceQuestions();loadIdentificationQuestions();
   if(form.elements.studioProjectProfile)form.elements.studioProjectProfile.value="auto";
   toggleStudioProjectProfile();togglePersonalizationFields();
   form.querySelector("h2").textContent="New private blueprint";
@@ -1438,7 +1526,7 @@ function resetEditor({close=true}={}){
 }
 function openNewEditor(){
   resetEditor({close:false});
-  if(editorDialog)editorDialog.showModal();
+  if(editorDialog){editorDialog.showModal();beginEditorRecovery(null);}
   form.elements.title.focus();
 }
 async function migrateOwnedLegacyAssessments(){
@@ -1535,7 +1623,7 @@ document.querySelectorAll("[data-filter]").forEach(button=>button.addEventListen
 el("tl-new-assessment")?.addEventListener("click",openNewEditor);
 el("tl-editor-cancel")?.addEventListener("click",()=>{if(!pendingWrite)editorDialog?.close();});
 editorDialog?.addEventListener("cancel",event=>{if(pendingWrite)event.preventDefault();});
-editorDialog?.addEventListener("close",clearAuthoringAI);
+editorDialog?.addEventListener("close",()=>{stopEditorRecovery({capture:true});clearAuthoringAI();});
 el("tl-refresh").addEventListener("click",()=>void refresh().catch(error=>say(error.message)));
 
 form.addEventListener("invalid",event=>{
@@ -1580,11 +1668,12 @@ form.addEventListener("submit",event=>{
   const action=editing?"update":"create",details=editing?{
     resourceId:editing.id,expectedRevision:editing.contentRevision,blueprint
   }:{blueprint,requestKey:editorCreateKey??=crypto.randomUUID()};
+  captureEditorRecovery();
   editorStatus("Saving your assessment…");
   const controls=[...form.querySelectorAll("button,input,textarea,select")].filter(control=>!control.disabled);
   controls.forEach(control=>control.disabled=true);
   void write(action,details,action==="create"?"Private assessment created.":"Assessment draft updated.")
-    .then(()=>{controls.forEach(control=>control.disabled=false);resetEditor();})
+    .then(()=>{controls.forEach(control=>control.disabled=false);stopEditorRecovery({confirmed:true});resetEditor();})
     .catch(error=>{controls.forEach(control=>control.disabled=false);editorStatus((error?.message||"Assessment save could not be confirmed.")+(action==="create"?" Retry the same draft to recover the save without creating a duplicate. If the content changed, refresh your library first.":" Reload and compare the saved revision if the outcome is uncertain."));});
 });
 async function share(item){

@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-deployment-recovery/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-teacher-recovery/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -331,4 +331,20 @@ test("deployment recovery retains exact scoped requests and confirmed progress",
  clearDeploymentRecovery(storage,scope,run);assert.equal(readDeploymentRecovery(storage,scope),null);
  assert.match(library,/persistDeploymentRecovery\(deployRun\)/);
  assert.match(library,/Recovered .* confirmed class deployments/);
+});
+
+test("teacher draft recovery preserves incomplete private content in the exact tab scope",async()=>{
+ const {teacherDraftFields,readTeacherDraftRecovery,writeTeacherDraftRecovery,clearTeacherDraftRecovery}=await import("../js/assessment/teacher-draft-recovery.mjs");
+ const map=new Map(),storage={getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)};
+ const scope={uid:"teacher",schoolId:"school",slot:"new"},support={hint:"",correctFeedback:"",incorrectFeedback:"",hintEnabled:false};
+ const record={version:1,...scope,revision:0,createKey:"original-create",fields:Object.fromEntries(Object.keys(teacherDraftFields).map(key=>[key,""])),shuffleQuestions:true,shuffleChoices:false,multipleChoiceQuestions:[{id:"q1",prompt:"Unfinished",points:"",options:[{id:"a",text:""},{id:"b",text:""}],correctOptionId:null,learningSupport:support}],identificationQuestions:[{id:"q2",prompt:"",points:"1",acceptedAnswers:[""],matching:{version:1,ignoreCase:true,normalizeWhitespace:true},learningSupport:support}]};
+ writeTeacherDraftRecovery(storage,scope,record);assert.deepEqual(readTeacherDraftRecovery(storage,scope),record);
+ assert.equal(readTeacherDraftRecovery(storage,{...scope,uid:"other"}),null);
+ assert.equal(readTeacherDraftRecovery(storage,{...scope,schoolId:"other"}),null);
+ assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,slot:"other"}));
+ assert.throws(()=>writeTeacherDraftRecovery(storage,scope,{...record,multipleChoiceQuestions:[{...record.multipleChoiceQuestions[0],correctOptionId:"not-an-option"}]}));
+ clearTeacherDraftRecovery(storage,scope);assert.equal(readTeacherDraftRecovery(storage,scope),null);
+ assert.match(library,/saved\.revision!==c\.revision/);
+ assert.match(library,/stopEditorRecovery\(\{confirmed:true\}\)/);
+ assert.match(library,/editorCreateKey=saved\.createKey/);
 });

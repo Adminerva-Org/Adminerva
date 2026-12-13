@@ -175,7 +175,10 @@ export function createAssessmentContentEditor(input,initial={},enabled=()=>true)
  formatPanel.append(toolbar);equationPanel.append(equation,equationTools);imagePanel.append(imageTools,hint,file,alt);
  container.append(strip,formatPanel,equationPanel,imagePanel,status,preview);
  redraw();
- return {element:container,read(){
+ return {element:container,snapshot(){
+  if(loading)throw Error("Reference image is still being prepared; the previous recovery copy is retained.");
+  return {...(format?{contentFormat:format}:{}),...(image?{image:{...image,alt:alt.value}}:{})};
+ },read(){
   if(loading)throw Error("Wait for image compression to finish.");
   if(image&&!alt.value.trim()){showPanel("image");alt.setAttribute("aria-invalid","true");alt.focus();throw Error("Enter a description for the reference image.");}
   alt.removeAttribute("aria-invalid");
