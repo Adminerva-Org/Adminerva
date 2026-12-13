@@ -72,7 +72,17 @@ jobs:
               content="$(git show "$rev:functions/.env.reporeview-e7ca4")" || return 1
               ! grep -Eqv '^(#.*|[[:space:]]*|ADMINERVA_CLASS_TV_ENABLED=(true|false)|ADMINERVA_TV_ALPHANUMERIC_CODES_ENABLED=(true|false)|ADMINERVA_TV_LOBBY_ENABLED=(true|false)|ADMINERVA_TV_DEPARTMENT_INFORMATION_ENABLED=(true|false)|ADMINERVA_TV_QUEUE_ENABLED=(true|false)|ADMINERVA_CLASS_TV_DISPLAY_ORIGIN=https://[a-z0-9.-]+)$' <<< "$content"
             }
-            if [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
+            # Narrow deployment only for the exact native callable CORS and secret binding line.
+            native_cors_only() {
+              local expected actual
+              expected="$(printf '%s\n' '- {...callOptions,maxInstances:1,concurrency:5,timeoutSeconds:20},' '+ {...callOptions,cors:[...callOptions.cors,"https://localhost","capacitor://localhost"],secrets:[defineSecret("ADMINERVA_NATIVE_HANDOFF_RATE_SECRET")],maxInstances:1,concurrency:5,timeoutSeconds:20},')"
+              actual="$(git diff --no-ext-diff --unified=0 "$BEFORE" "$GITHUB_SHA" -- functions/index.js | grep -E '^[-+] ' || true)"
+              [[ "$actual" == "$expected" ]] &&
+                [[ "$(git diff --no-ext-diff --numstat "$BEFORE" "$GITHUB_SHA" -- functions/index.js)" == "$(printf '1\t1\tfunctions/index.js')" ]]
+            }
+            if [[ "$changes" == "functions/index.js" ]] && native_cors_only; then
+              scope=native_handoff
+            elif [[ "$changes" == "functions/.env.reporeview-e7ca4" ]] &&
                tv_env_only "$BEFORE" && tv_env_only "$GITHUB_SHA"; then
               scope=school_class_tv
             elif grep -Eq '^functions/(school-class-tv(-[a-z-]+)?|school-display-channel(s|-types)|school-display-queue|school-branding)\.js$' <<< "$changes" &&
@@ -171,6 +181,25 @@ jobs:
       - name: Deploy native sign-in callable only
         if: steps.deploy_scope.outputs.scope == 'native_handoff'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:nativeClientHandoff --non-interactive
+      - name: Verify native callable CORS preflight
+        if: steps.deploy_scope.outputs.scope == 'native_handoff'
+        shell: bash
+        run: |
+          set -euo pipefail
+          url=https://asia-southeast1-reporeview-e7ca4.cloudfunctions.net/nativeClientHandoff
+          header="$(mktemp)"
+          trap 'rm -f "$header"' EXIT
+          check_origin() {
+            curl --silent --show-error --max-time 20 --output /dev/null --dump-header "$header" -X OPTIONS -H "Origin: $1" -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: content-type' "$url"
+            actual="$(awk 'tolower($1)=="access-control-allow-origin:" {gsub(/\r/,"",$2); print $2}' "$header")"
+            [[ "$actual" == "$2" ]]
+          }
+          for origin in https://adminerva-org.github.io https://localhost capacitor://localhost; do
+            check_origin "$origin" "$origin"
+          done
+          check_origin https://untrusted.example ""
+          check_origin null ""
+          echo "Exact native and web origins verified; arbitrary and null origins not allowed."
       - name: Deploy classroom Java hotfix only
         if: steps.deploy_scope.outputs.scope == 'studio_browser_java'
         run: npx -y firebase-tools@14 deploy --project reporeview-e7ca4 --only functions:studioBrowserJavaRollout --non-interactive
