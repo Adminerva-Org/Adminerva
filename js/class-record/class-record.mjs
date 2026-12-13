@@ -1643,7 +1643,8 @@ function syncFinalGradeReleaseControls(preview){
         ". Release revision "+existing.revision+" only after reviewing the current finalized result."
       :"No Final Grade has been released to students.";
     releaseFinalButton.textContent=releasedRevision?"Release revision "+existing.revision:"Release Final Grade";
-    releaseFinalButton.disabled=!current||existing.academicRecordReviewPending===true;
+    releaseFinalButton.disabled=!current||existing.academicRecordReviewPending===true||(existing.submissionLocked===true&&!existing.officiallyRecorded);
+    if(existing.submissionLocked&&!existing.officiallyRecorded)finalReleaseState.textContent="Submitted grades are locked until official recording.";
     if(existing.academicRecordReviewPending)finalReleaseState.textContent="Corrected grades require Registrar academic record reconciliation before release. Previously released grades remain unchanged.";
   }
   if(releasedRevision){
@@ -1799,6 +1800,7 @@ function renderFinalizationPreview(preview){
     finalizeConfirm.disabled=true;
     finalizeConfirm.textContent="Resolve blockers first";
   }
+  if(existing?.submissionLocked&&!existing.officiallyRecorded){finalizeConfirm.disabled=true;finalizeConfirm.textContent="Submitted grades locked";}
   if(existing?.officiallyRecorded){finalizeConfirm.disabled=true;finalizeConfirm.textContent="Official grade locked";mountGradeCorrectionRequest(preview);}
 }
 async function openFinalize(){

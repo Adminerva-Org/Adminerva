@@ -9,7 +9,7 @@ const academicsApi=httpsCallable(functions,"schoolAcademics");
 const list=el("gs-list"),status=el("gs-status"),dialog=el("gs-dialog"),form=el("gs-form"),
   lifecycleDialog=el("gs-lifecycle-dialog"),lifecycleForm=el("gs-lifecycle-form"),
   weights=el("gs-weights"),total=el("gs-total"),showArchived=el("gs-show-archived");
-let picker=null,schemes=[],programs=[],subjects=[],sections=[],editing=null,lifecycleChange=null,
+let picker=null,schemes=[],programs=[],subjects=[],sections=[],terms=[],editing=null,lifecycleChange=null,
   busy=false,draftDirty=false,loadRun=0;
 
 function platformModePayload(){
@@ -157,15 +157,58 @@ function closeEditor({force=false}={}){
   editing=null;draftDirty=false;
   return true;
 }
+let assignmentTurn=0;
+function mountSubjectAssignment(){
+  document.getElementById("gs-subject-assignment")?.remove();
+  if(!picker?.scope.current?.roles.includes("school_admin"))return;
+  const section=document.createElement("section");section.id="gs-subject-assignment";section.className="rounded-xl border border-slate-200 p-4 mt-4 grid gap-3";
+  const text=(tag,value,cls="")=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
+  section.append(text("h3","Subject grading policy assignment","font-extrabold"),text("p","Pin one grading scheme revision to an official subject and academic period. Later edits to the reusable scheme do not alter the assignment. Existing unassigned subjects retain their previous policy until deliberately migrated.","text-sm text-slate-600"));
+  const field=(label,control)=>{const l=text("label",label,"grid gap-1 text-sm font-semibold");control.className="gs-input w-full";l.append(control);section.append(l);return control;};
+  const subject=field("Subject",document.createElement("select")),term=field("Academic period",document.createElement("select")),scheme=field("Active grading scheme revision",document.createElement("select"));
+  subject.add(new Option("Choose subject",""));for(const item of subjects)subject.add(new Option(item.name,item.id));
+  term.add(new Option("Choose period",""));for(const item of terms)term.add(new Option([item.name,scopeName(programs,item.programId,""),item.yearId].filter(Boolean).join(" · "),item.id));
+  scheme.add(new Option("Choose scheme",""));for(const item of schemes.filter(x=>x.status==="active"))scheme.add(new Option(item.name+" · Revision "+item.revision,item.schemeId));
+  const reason=field("Assignment reason",document.createElement("textarea"));reason.minLength=8;reason.maxLength=500;
+  const confirmation=document.createElement("label");confirmation.className="flex gap-2 items-start text-sm";const check=document.createElement("input");check.type="checkbox";confirmation.append(check,document.createTextNode("I confirm the school-approved subject policy and understand that this assignment is pinned."));section.append(confirmation);
+  const info=text("p","","text-sm break-words");info.setAttribute("role","status");section.append(info);
+  const actions=document.createElement("div");actions.className="flex flex-wrap gap-2";const review=text("button","Check assignment","gs-btn"),save=text("button","Assign pinned policy","gs-btn primary");review.type=save.type="button";save.disabled=true;actions.append(review,save);section.append(actions);list.before(section);
+  let verified=null,pending=false;
+  const current=()=>section.isConnected&&picker?.scope.current?.roles.includes("school_admin");
+  function reset(){++assignmentTurn;verified=null;save.disabled=true;check.checked=false;info.textContent="Check the selected subject and period before assigning.";}
+  subject.addEventListener("change",reset);term.addEventListener("change",reset);scheme.addEventListener("change",()=>{check.checked=false;});reset();
+  review.addEventListener("click",async()=>{
+    if(pending||!current()||!subject.value||!term.value)return;
+    const selected={subjectId:subject.value,termId:term.value},turn=++assignmentTurn;verified=null;save.disabled=true;pending=true;review.disabled=true;
+    try{
+      const response=await scoped("get_subject_grading_policy",selected);
+      if(!current()||turn!==assignmentTurn||response.subjectId!==selected.subjectId||response.termId!==selected.termId)return;
+      if(response.assignment){info.textContent="Pinned: "+response.assignment.schemeName+" · Scheme revision "+response.assignment.schemeRevision+". Amendment requires a reviewed policy handoff.";return;}
+      verified=selected;save.disabled=false;info.textContent="No pinned assignment. Choose a reviewed scheme revision and document the reason.";
+    }catch(error){if(current()&&turn===assignmentTurn)info.textContent=error?.message||"Assignment check failed.";}
+    finally{if(current()){pending=false;review.disabled=false;}}
+  });
+  save.addEventListener("click",async()=>{
+    const selected=schemes.find(x=>x.schemeId===scheme.value&&x.status==="active");
+    if(pending||!current()||!verified||verified.subjectId!==subject.value||verified.termId!==term.value||!selected||!check.checked||reason.value.trim().length<8){info.textContent="Review the assignment, choose an active scheme, and provide the reason and confirmation.";return;}
+    const turn=++assignmentTurn;pending=true;review.disabled=save.disabled=true;const controls=[subject,term,scheme,reason,check];controls.forEach(x=>x.disabled=true);
+    try{
+      const result=await scoped("assign_subject_grading_policy",{...verified,schemeId:selected.schemeId,expectedSchemeRevision:selected.revision,expectedRevision:0,reason:reason.value,confirmReviewed:true});
+      if(!current()||turn!==assignmentTurn)return;
+      verified=null;info.textContent="Assigned "+result.assignment.schemeName+" · Revision "+result.assignment.schemeRevision+". This period is pinned.";
+    }catch(error){if(current()&&turn===assignmentTurn){verified=null;info.textContent=(error?.message||"Assignment unavailable.")+" Check the assignment again before retrying.";}}
+    finally{if(current()){pending=false;review.disabled=false;controls.forEach(x=>x.disabled=false);}}
+  });
+}
 async function load(){
   const run=++loadRun;
   setBusy(true,"Loading school grading policies…");
   try{
-    const [schemeResult,programResult,subjectResult,sectionResult]=await Promise.all([
+    const [schemeResult,programResult,subjectResult,sectionResult,termResult]=await Promise.all([
       scoped("list_schemes",{includeArchived:true}),
       academicScoped("list_catalog",{kind:"academic_programs"}),
       academicScoped("list_catalog",{kind:"subjects"}),
-      academicScoped("list_catalog",{kind:"sections"})
+      academicScoped("list_catalog",{kind:"sections"}),academicScoped("list_catalog",{kind:"terms"})
     ]);
     if(run!==loadRun)return false;
     schemes=schemeResult.schemes||[];
@@ -175,12 +218,13 @@ async function load(){
       .sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
     sections=(sectionResult.items||[]).filter(item=>item.status==="active")
       .sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:"base"}));
-    fillScopeOptions();render();
+    terms=(termResult.items||[]).filter(item=>item.status==="active").sort((a,b)=>a.name.localeCompare(b.name));
+    fillScopeOptions();render();mountSubjectAssignment();
     status.textContent=schemes.length+" grading policy"+(schemes.length===1?"":"s")+" loaded.";
     return true;
   }catch(error){
     if(run!==loadRun)return false;
-    schemes=[];programs=[];subjects=[];sections=[];render();
+    schemes=[];programs=[];subjects=[];sections=[];terms=[];document.getElementById("gs-subject-assignment")?.remove();render();
     status.textContent=error?.message||"Grading policies could not be loaded.";
     return false;
   }finally{if(run===loadRun)setBusy(false);}
@@ -276,7 +320,7 @@ picker=createTenantSchoolPicker({
     if(dialog.open&&!discardDraft())throw new Error("Keep the current school open to finish the unsaved grading policy.");
     if(lifecycleDialog.open)throw new Error("Close the grading policy lifecycle review before switching schools.");
     ++loadRun;closeEditor({force:true});
-    schemes=[];programs=[];subjects=[];sections=[];editing=null;lifecycleChange=null;render();
+    ++assignmentTurn;document.getElementById("gs-subject-assignment")?.remove();schemes=[];programs=[];subjects=[];sections=[];terms=[];editing=null;lifecycleChange=null;render();
   },
   onReady:scope=>{
     if(!scope.current?.roles.includes("school_admin")){

@@ -873,3 +873,24 @@ test("manual grade correction application recomputes one student's result and re
   const correction=require("../functions/school-grade-corrections.js");
   assert.equal(correctionApplicationChecks({...correction,computePeriodSnapshot}),24);
 });
+
+test("subject grading policy pins exact scheme and requires valid weight totals; freeze fails closed",async()=>{
+ const g=require("../functions/school-grade-governance.js"),{cleanSettings}=require("../functions/school-class-record.js");
+ const policy={submissionFreezeEnabled:true},env={ADMINERVA_ENABLE_SUBMISSION_FREEZE:"true"};
+ assert.equal(g.submissionFreezeEnabled(policy,env),true);assert.equal(g.submissionFreezeEnabled(policy,{}),false);assert.equal(g.submissionFreezeEnabled({},env),false);
+ const id="a".repeat(64),lock={schoolId:"s",offeringId:"o",submissionId:id,finalizationRevision:1,sourceDigest:"d",subjectAssignmentRevision:1,state:"locked"},head={schoolId:"s",offeringId:"o",revision:1,sourceDigest:"d",submissionFreeze:lock};
+ assert.equal(g.freezeMatches(head,"s","o",id,"d"),true);assert.equal(g.freezeMatches(head,"foreign","o",id,"d"),false);
+ assert.throws(()=>g.assertSubmissionWritable(head,"s","o"));assert.throws(()=>g.assertSubmissionWritable({...head,submissionFreeze:null},"s","o"));
+ assert.throws(()=>g.assertSubmissionWritable({...head,submissionFreeze:{...lock,state:"returned"}},"s","o"));
+ assert.doesNotThrow(()=>g.assertSubmissionWritable({...head,submissionFreeze:{...lock,state:"returned",returnDecisionRevision:2,returnedByPersonId:"sac"}},"s","o"));
+ assert.doesNotThrow(()=>g.assertSubmissionWritable({schoolId:"s",offeringId:"o"},"s","o"));
+ const settings={gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:25},{category:"Performance",weight:50},{category:"Exam",weight:25}]};
+ assert.equal(g.validatePinnedSettings(settings,cleanSettings).categoryWeights.length,3);
+ assert.throws(()=>g.validatePinnedSettings({...settings,categoryWeights:[{category:"Written",weight:99.999}]},cleanSettings));
+ assert.throws(()=>g.validatePinnedSettings({...settings,gradeComputation:"unsupported"},cleanSettings));
+ const row={schoolId:"s",subjectId:"subject",termId:"term",yearId:"year",revision:1,schemeId:"scheme",schemeRevision:2,schemeName:"Policy",settings};
+ assert.equal(g.subjectPolicyMatches(row,row),true);assert.equal(g.subjectPolicyMatches(row,{...row,termId:"foreign"}),false);
+ const doc={exists:true,data:()=>row},db={doc:()=>({get:async()=>doc})};
+ const assigned=await g.readSubjectPolicy({db,prefix:"schools/s/",schoolId:"s",offering:row,cleanSettings});
+ assert.equal(assigned.settings.appliedSchemeRevision,2);assert.equal(assigned.policy.subjectAssignmentRevision,1);
+});
