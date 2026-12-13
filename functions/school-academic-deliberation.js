@@ -9,7 +9,7 @@ const hash=(...v)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const deny=(code,message)=>{throw new TenantAccessError(code,message);};
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v)&&!/^__.*__$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
-const actions=new Set(["get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","close_deliberation","reopen_deliberation"]);
+const actions=new Set(["list_deliberations","list_deliberation_participants","get_deliberation","preview_deliberation","schedule_deliberation","open_deliberation","review_deliberation_student","close_deliberation","reopen_deliberation"]);
 const decisions=new Set(["retain","review_evidence","remediation_review","correction_referral","conference_preparation","defer"]);
 const grade=v=>Number.isInteger(v)&&v>=0&&v<=100;
 function normalizeCriteria(raw){
@@ -44,6 +44,24 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
   if(ctx.platformOverride)deny("permission-denied","Actual school authority required.");
   if(!actions.has(input.action))deny("invalid-argument","Unknown deliberation operation.");
   if(process.env.ADMINERVA_ENABLE_DELIBERATION!=="true")deny("failed-precondition","Deliberation rollout is not enabled.");
+  if(input.action==="list_deliberations")return db.runTransaction(async tx=>{
+    const read=async p=>(await tx.get(db.doc(p))).data();
+    const school=await read("platform_schools/"+ctx.schoolId),member=await read(prefix+"memberships/"+ctx.uid);
+    if(!["active","pilot"].includes(school?.state)||member?.schoolId!==ctx.schoolId||member.status!=="active"||!id(member.personId)||!Array.isArray(member.roles))deny("permission-denied","Active school staff membership required.");
+    const person=await read(prefix+"people/"+member.personId);
+    if(person?.schoolId!==ctx.schoolId||person.status!=="active"||person.kind!=="staff"||person.authUid!==ctx.uid)deny("permission-denied","Linked staff identity required.");
+    const admin=member.roles.includes("school_admin");
+    if(!admin){const a=await read(prefix+"staff_appointments/"+member.personId);if(a?.schoolId!==ctx.schoolId||a.personId!==member.personId||a.status!=="active")deny("permission-denied","Current staff appointment required.");}
+    let query=db.collection(prefix+"academic_deliberations");if(!admin)query=query.where("participantPersonIds","array-contains",member.personId);
+    const result=await tx.get(query.limit(51)),rows=[];
+    if(result.size>50)deny("resource-exhausted","Session history requires pagination.");
+    for(const d of result.docs){const r=d.data();if(r.schoolId!==ctx.schoolId||![r.yearId,r.programId,r.termId,r.sectionId].every(id)||r.sessionId!==d.id||d.id!==hash(r.yearId,r.programId,r.termId,r.sectionId)||(!admin&&!r.participantPersonIds?.includes(member.personId)))continue;
+      const [term,section]=await Promise.all([read(prefix+"terms/"+r.termId),read(prefix+"sections/"+r.sectionId)]);
+      if(term?.schoolId!==ctx.schoolId||section?.schoolId!==ctx.schoolId||term.yearId!==r.yearId||term.programId!==r.programId||section.programId!==r.programId)continue;
+      rows.push({yearId:r.yearId,programId:r.programId,termId:r.termId,sectionId:r.sectionId,sessionId:r.sessionId,state:r.state,opensAt:r.opensAt,closesAt:r.closesAt,label:String(section.name||"Section")+" · "+String(term.name||"Period")});
+    }
+    return {schoolId:ctx.schoolId,rows,canSchedule:admin};
+  });
   const {yearId,programId,termId,sectionId}=input;
   if(![yearId,programId,termId,sectionId].every(id))deny("invalid-argument","Choose the exact school year, program, period and section.");
   const scope={schoolId:ctx.schoolId,yearId,programId,termId,sectionId},sessionId=hash(yearId,programId,termId,sectionId);
@@ -76,14 +94,26 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(!m.roles.includes("teacher"))return null;
       const grants=await tx.get(db.collection(prefix+"staff_assignments").where("teacherUid","==",p.authUid).limit(201));
       if(grants.size>200)deny("resource-exhausted","Staff assignment review requires reconciliation.");
-      if(!grants.docs.some(d=>{const g=d.data();return active(g)&&g.teacherUid===p.authUid&&offeringIds.has(g.offeringId);}))return null;
+      const advisers=await tx.get(db.collection(prefix+"section_advisers").where("sectionId","==",sectionId).limit(101));
+      if(advisers.size>100)deny("resource-exhausted","Section adviser history requires reconciliation.");
+      if(!grants.docs.some(d=>{const g=d.data();return active(g)&&g.teacherUid===p.authUid&&offeringIds.has(g.offeringId);})&&!advisers.docs.some(d=>{const a=d.data();return active(a)&&a.teacherUid===p.authUid&&a.sectionId===sectionId&&a.yearId===yearId;}))return null;
       return {personId,appointmentRevision:a.revision};
     }
     const participant=Boolean(row?.participantPersonIds.includes(member.personId));
     const leader=Boolean(participant&&row.leaderPersonId===member.personId);
     if(!admin&&!participant)deny("permission-denied","Only the designated session participants may access deliberation.");
     if(participant&&!await authority(member.personId,leader))deny("permission-denied","Current section deliberation authority is unavailable.");
-    const metadata=row?{sessionId,revision:row.revision,state:row.state,opensAt:row.opensAt,closesAt:row.closesAt,leaderPersonId:row.leaderPersonId,participantPersonIds:row.participantPersonIds,criteria:row.criteria,evidenceDigest:row.evidenceDigest||null}:null;
+    const metadata=row?{sessionId,revision:row.revision,state:row.state,opensAt:row.opensAt,closesAt:row.closesAt,leaderPersonId:row.leaderPersonId,participantPersonIds:row.participantPersonIds,criteria:row.criteria,evidenceDigest:row.evidenceDigest||null,bindings:row.bindings||[]}:null;
+    if(input.action==="list_deliberation_participants"){
+      if(!admin||row)deny("permission-denied","Only an actual School Administrator may configure a new session.");
+      const staff=await tx.get(db.collection(prefix+"people").where("kind","==","staff").limit(101));
+      if(staff.size>100)deny("resource-exhausted","Staff candidate discovery requires pagination.");
+      const candidates=[];
+      for(const d of staff.docs){const p=d.data();if(!active(p)||d.id===member.personId||!id(d.id))continue;
+        const canLead=Boolean(await authority(d.id,true));
+        if(canLead||await authority(d.id,false))candidates.push({personId:d.id,name:String(p.displayName||"Staff").slice(0,160),canLead});}
+      return {...scope,candidates};
+    }
     if(input.action==="get_deliberation")return {...scope,session:metadata,canSchedule:admin&&!row,canLead:leader,canReview:participant};
     const now=Date.now(),reason=typeof input.reason==="string"?input.reason.trim():"";
     if(input.action==="schedule_deliberation"){
@@ -142,9 +172,14 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     const evidenceDigest=hash(scope,criteria,bindings,students.map(p=>[p.personId,p.registrationId,p.grades.map(g=>[g.offeringId,g.revision,g.finalGrade]),p.missing.map(m=>m.offeringId)]));
     const complete=students.length>0&&students.every(p=>p.standing.complete)&&offerings.length>0;
     const stale=Boolean(row.evidenceDigest&&row.evidenceDigest!==evidenceDigest);
-    if(input.action==="preview_deliberation")return {...scope,session:metadata,students,complete,evidenceDigest,stale,canLead:leader,canReview:leader&&writable(row,now)&&!stale};
+    if(input.action==="preview_deliberation"){
+      const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
+      for(let i=0;i<students.length;i++){const r=reviews[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId))deny("data-loss","Deliberation review ownership requires reconciliation.");students[i].review=r?{decision:r.decision,conductReview:r.conductReview,awardReview:r.awardReview,reason:r.reason,current:r.evidenceDigest===evidenceDigest}:null;}
+      return {...scope,session:metadata,students,complete,evidenceDigest,stale,canLead:leader,canReview:leader&&writable(row,now)&&!stale};
+    }
     if(!leader||input.expectedRevision!==row.revision||input.confirmReviewed!==true||input.expectedEvidenceDigest!==evidenceDigest)deny("failed-precondition","Review the exact session and current evidence as its appointed leader.");
     if(!complete)deny("failed-precondition","Resolve incomplete or inconsistent official grades before recording deliberation decisions.");
+    if(stale&&input.action!=="reopen_deliberation")deny("failed-precondition","Evidence changed. The current session requires reviewed reconciliation.");
     if(reason.length<8||reason.length>500)deny("invalid-argument","Document the deliberation decision.");
     const revision=row.revision+1,stamp=FieldValue.serverTimestamp(),event={...scope,sessionId,revision,actorUid:ctx.uid,actorPersonId:member.personId,evidenceDigest,reason,createdAt:stamp};
     const append=(action,extra={})=>{const record={...event,action,workflow:"academic_deliberation",auditSchemaVersion:1,...extra};tx.create(ref.collection("events").doc(String(revision)),record);tx.create(db.collection(prefix+"class_record_audit").doc(),record);};
@@ -165,8 +200,8 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       if(reviews.some((r,i)=>!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId||r.evidenceDigest!==evidenceDigest||!decisions.has(r.decision)))deny("failed-precondition","Every student needs a current reviewed outcome before closing.");
     }
     if(input.action==="reopen_deliberation"&&(!Number.isSafeInteger(input.closesAt)||input.closesAt<=now||input.closesAt>now+31*86400000))deny("invalid-argument","Choose a new review deadline.");
-    tx.update(ref,{state,revision,evidenceDigest,...(input.action==="reopen_deliberation"?{opensAt:now,closesAt:input.closesAt}:{}),updatedAt:stamp});
-    append("academic_deliberation_"+(state==="closed"?"closed":input.action==="reopen_deliberation"?"reopened":"opened"),{studentCount:students.length,previousState:row.state,state});
+    tx.update(ref,{state,revision,evidenceDigest,bindings,...(input.action==="reopen_deliberation"?{opensAt:now,closesAt:input.closesAt}:{}),updatedAt:stamp});
+    append("academic_deliberation_"+(state==="closed"?"closed":input.action==="reopen_deliberation"?"reopened":"opened"),{studentCount:students.length,previousState:row.state,state,bindings});
     return {...scope,sessionId,revision,state};
   });
 }
