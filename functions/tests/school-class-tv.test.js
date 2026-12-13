@@ -584,6 +584,10 @@ test("the display validity ends at school midnight or device expiry, whichever i
   const row = current.rows[prefix + "class_tv_devices/" + device.deviceId];
   delete row.leaseVersion; delete row.renewedAtMs;
   row.expiresAtMs = row.createdAtMs + 8 * 60 * 60 * 1000;
+  // A real legacy lease has matching device and pool expiries. Changing only
+  // the device record would simulate a corrupt pool rather than a legacy lease.
+  const pool=current.rows[prefix+"class_tv_device_pools/"+row.scopeId];
+  pool.leases=pool.leases.map(lease=>lease.deviceId===device.deviceId?{...lease,expiresAtMs:row.expiresAtMs}:lease);
   current.advanceBy(8 * 60 * 60 * 1000 - 5000);
   const beforeExpiry = await current.feed(device);
   assert.equal(beforeExpiry.validUntil, row.expiresAtMs);
