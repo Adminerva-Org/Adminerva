@@ -472,7 +472,7 @@ get("sr-academic-form").addEventListener("submit",event=>{
           row.append(textNode("p","Closed revision "+context.closedRevision+" · Reviewed revision "+context.reviewRevision,"sr-muted"));
           if(context.attendance){const a=context.attendance;row.append(textNode("p","Saved attendance through "+(context.attendanceThrough||"unavailable")+": "+a.present+" present · "+a.late+" late · "+a.absent+" absent · "+a.excused+" excused · "+a.unmarked+" unmarked · "+a.notOnSavedRoster+" not on saved roster","sr-muted"));}
           if(context.attendanceCoverage){const a=context.attendanceCoverage;row.append(textNode("p","Coverage: "+a.missing+" missing days · "+a.unknown+" schedule unknown · "+a.conflicts+" conflicts. Not an official attendance total.","sr-muted"));}
-          if(context.conduct)row.append(textNode("p","Approved conduct: "+context.conduct.ratings.map(r=>r.value+": "+r.rating).join(" · "),"sr-muted"));
+          if(context.conduct)row.append(textNode("p","Approved conduct: "+(context.conduct.grade!=null?context.conduct.grade+" · "+context.conduct.letter+" · rubric revision "+context.conduct.policyRevision:context.conduct.ratings.map(r=>r.value+": "+r.rating).join(" · ")),"sr-muted"));
           if(context.academicAwardCandidate)row.append(textNode("p","Academic candidate: "+context.academicAwardCandidate+" — not an issued award","sr-muted"));
           if(context.awardDecision)row.append(textNode("p","Recognition review: "+context.awardDecision.state.replaceAll("_"," ")+(context.awardDecision.policyRevision?" · policy revision "+context.awardDecision.policyRevision:"")+" — not issued","sr-muted"));
         }host.append(row);
