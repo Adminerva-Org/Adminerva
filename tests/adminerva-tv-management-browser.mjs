@@ -31,7 +31,7 @@ const harness = [
   ' const host = document.createElement("section"); host.id = role; document.querySelector("main").append(host);',
   ' const manager = createClassTvNoticeManager({host,call:async (received,action,data) => {',
   '   audit.push({role,received,action,data});',
-  '   if (action === "content_list") return {items:record && record.status !== "withdrawn" &&',
+  '   if (action === "content_list") return {schoolTimeZone:window.fixtureSchoolTimeZone,items:record && record.status !== "withdrawn" &&',
   '    (role !== "school_admin" || record.status === "published") ? [record] : []};',
   '   if ((action === "content_publish" || action === "content_withdraw" || (action === "content_draft" && data.expectedRevision)) && data.expectedRevision !== record?.revision) {',
   '     throw Object.assign(Error("Changed"),{code:"functions/failed-precondition"});',
@@ -190,21 +190,24 @@ try {
   await adviser.getByRole("button",{name:"Publish to classroom TV"}).click();
   await adviser.getByText("This notice changed before publication.",{exact:false}).waitFor();
   assert.equal(await adviser.getByRole("button",{name:"Publish to classroom TV"}).count(),0);
+  await page.evaluate(()=>{window.fixtureSchoolTimeZone="Asia/Manila";});
+  await adviser.getByRole("button",{name:"Refresh notices"}).click();
   await adviser.getByRole("button",{name:"Review for TV"}).click();
   await adviser.locator("form").getByText("Current reviewed title",{exact:true}).waitFor();
   assert.equal(await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).evaluate(x=>x.checked),false);
   await adviser.getByLabel("Publication timing").selectOption("scheduled");
-  const windowStart=new Date(Date.now()+3600000).toISOString().slice(0,16),windowEnd=new Date(Date.now()+7200000).toISOString().slice(0,16);
-  await adviser.getByLabel("Start (UTC)").fill(windowStart);
-  await adviser.getByLabel("End (UTC)").fill(windowEnd);
+  const windowStart=new Date(Date.now()+9*3600000).toISOString().slice(0,16),windowEnd=new Date(Date.now()+10*3600000).toISOString().slice(0,16);
+  await adviser.getByLabel("Start (Asia/Manila)").fill(windowStart);
+  await adviser.getByLabel("End (Asia/Manila)").fill(windowEnd);
   await adviser.getByRole("checkbox",{name:/I reviewed this exact notice/}).check();
   await adviser.getByRole("button",{name:"Publish to classroom TV"}).click();
   await adviser.getByText("Notice scheduled for the classroom display.").waitFor();
   await adviser.getByText("Scheduled / not currently on TV",{exact:false}).waitFor();
   const scheduledCall=await page.evaluate(()=>window.fixtureCalls.filter(x=>x.action==="content_publish").at(-1));
-  assert.equal(scheduledCall.data.visibleFrom,Date.parse(windowStart+":00Z"));
-  assert.equal(scheduledCall.data.visibleUntil,Date.parse(windowEnd+":00Z"));
+  assert.equal(scheduledCall.data.visibleFrom,Date.parse(windowStart+":00+08:00"));
+  assert.equal(scheduledCall.data.visibleUntil,Date.parse(windowEnd+":00+08:00"));
   assert.equal(scheduledCall.data.durationMs,undefined);
+  assert.equal(scheduledCall.data.expectedSchoolTimeZone,"Asia/Manila");
   await page.addInitScript(() => {
     window.fixtureClipboard = [];
     window.fixtureDenyClipboard = false;

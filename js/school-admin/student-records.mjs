@@ -1,6 +1,7 @@
 import {app,auth} from "../core/firebase-core.js?v=1.3.0";
 import {getFunctions,httpsCallable} from "https://www.gstatic.com/firebasejs/10.13.0/firebase-functions.js";
 import {createTenantSchoolPicker} from "../core/tenant-school-picker.mjs";
+import {mountRosterReview} from "./roster-review-dialog.mjs?v=20261214-1";
 import {captureSchoolDocumentExport,admissionDocumentBlob,saveSchoolDocument,schoolDocumentStatus} from "../core/native-document-export.mjs?v=20261207-school-bound-export1";
 
 const get=id=>document.getElementById(id);
@@ -833,12 +834,16 @@ get("sr-more").addEventListener("click",()=>void searchStudents({more:true}));
 get("sr-search").addEventListener("input",()=>{get("sr-more").hidden=String(get("sr-search").value||"").trim()!==directoryQuery||!directoryCursor;});
 get("sr-search").addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();void searchStudents();}});
 
+const rosterReview=mountRosterReview({anchor:get("sr-lrn-find"),getScope:()=>picker?.scope,getUid:()=>auth.currentUser?.uid,
+  canOpen:()=>!saving&&!assistMode(),read:async payload=>(await api(payload)).data,onOpenStudent:personId=>void openStudent(personId)});
+auth.onAuthStateChanged(()=>rosterReview.refresh());
 picker=createTenantSchoolPicker({
   host:get("sr-school-picker"),status,
   onBeforeChange:async()=>{
     if(saving)throw new Error("Finish the current Student Records change before switching schools.");
     if(profileDirty&&!confirm("Discard unsaved profile changes?"))throw new Error("Finish the profile edit before switching schools.");
     if(externalDirty&&!confirm("Discard unsaved source record changes?"))throw new Error("Finish the source record edit before switching schools.");
+    rosterReview.clear();
     clearExternal();
     clearProfile();resetAcademic();clearReadiness();requestPlacement=null;closeCertificate();closeCertificateSettings();clearVerify();clearLrnLookup();
     ++searchRun;++fileRun;requestedPersonId="";requestedQueueStatus="";students=[];current=null;historyBusy=false;fileView="registrations";guardianChange=null;guardianLifecycle=null;requestLifecycle=null;
@@ -849,6 +854,7 @@ picker=createTenantSchoolPicker({
   },
   onReady:scope=>{
     const currentScope=scope.current;
+    rosterReview.refresh();
     if(!currentScope?.roles.some(role=>["school_admin","registrar"].includes(role))){
       workspace.hidden=true;get("sr-workspace-nav").hidden=true;get("sr-requests-workspace").hidden=true;status.textContent="School Administrator or Registrar access is required for Student Records.";return;
     }

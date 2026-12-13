@@ -10,8 +10,8 @@ const counts=(rows,field,valid)=>{
  for(const row of rows)if(valid(row?.[field]))map.set(row[field],(map.get(row[field])||0)+1);
  return map;
 };
-export async function reviewRosterIdentities({schoolId,rows,stillCurrent,read}={}){
- if(!id(schoolId)||!Array.isArray(rows)||rows.length<1||rows.length>50||typeof stillCurrent!=="function"||typeof read!=="function")
+export async function reviewRosterIdentities({schoolId,rows,stillCurrent,read,inspectCandidate}={}){
+ if(!id(schoolId)||!Array.isArray(rows)||rows.length<1||rows.length>50||typeof stillCurrent!=="function"||typeof read!=="function"||(inspectCandidate!==undefined&&typeof inspectCandidate!=="function"))
   throw Error("Invalid bounded roster review context.");
  const check=()=>{if(stillCurrent(schoolId)!==true)throw Error("School review context changed.");};
  const invoke=async(action,details)=>{
@@ -43,7 +43,9 @@ export async function reviewRosterIdentities({schoolId,rows,stillCurrent,read}={
   if(readiness.partial||readiness.issues.some(i=>i?.level==="conflict"||["lrn_missing","lrn_unverified","student_number_missing","identity_incomplete","legal_name_review","activation_pending","no_registration"].includes(i?.code))){
    out.push({...result,state:"canonical_record_review_required"});continue;
   }
-  out.push({...result,state:"identity_candidate_needs_pilot_placement_review"});
+  const details=inspectCandidate?await inspectCandidate({row,personId:found.personId,invoke}):undefined;
+  check();
+  out.push({...result,state:"identity_candidate_needs_pilot_placement_review",...(details?{details}:{})});
  }
  check();
  return {schoolId,rows:out,productionWrites:false,applyAuthorized:false};
