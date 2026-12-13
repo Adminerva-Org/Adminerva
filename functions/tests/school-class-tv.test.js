@@ -1410,12 +1410,13 @@ test("configuring adviser can change classroom appearance without rotating devic
   const current=setup({overrides:canonicalFeedRows()});
   const {pin}=await rotate(current);
   const device=await current.pair(pin);
-  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large"};
+  const action={action:"display_classroom_theme",expectedRevision:1,theme:"forest",layout:"timetable",effects:true,readingSize:"large",showAttendance:false};
   for(const uid of ["admin","officer","teacher-other"])await assert.rejects(current.access(uid,action),denied);
   await assert.rejects(current.access("teacher",{...action,theme:"<script>"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,layout:"arbitrary"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,effects:"true"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,readingSize:"arbitrary"}),{code:"invalid-argument"});
+  await assert.rejects(current.access("teacher",{...action,showAttendance:"false"}),{code:"invalid-argument"});
   await assert.rejects(current.access("teacher",{...action,expectedRevision:0}),{code:"failed-precondition"});
   const result=await current.access("teacher",action);
   assert.equal(result.classroomTheme,"forest");assert.equal(result.revision,2);
@@ -1424,12 +1425,15 @@ test("configuring adviser can change classroom appearance without rotating devic
   const feed=await current.feed(device);
   assert.equal(feed.classroomTheme,"forest");assert.equal(feed.leaseExpiresAtMs,device.expiresAtMs);
   assert.equal(feed.classroomLayout,"timetable");assert.equal(feed.classroomEffects,true);assert.equal(feed.classroomReadingSize,"large");
+  assert.equal(feed.classroomShowAttendance,false);
+  assert.ok(["closed","unavailable"].includes(feed.attendance.state));
+  assert.deepEqual(Object.keys(feed.attendance),["state"]);
   assert.equal((await current.pair(pin)).paired,true);
   assert.equal((await current.access("admin",{action:"admin_display_view"})).classroomTheme,"forest");
   assert.equal((await rotate(current,2)).revision,3);
   assert.equal(await current.feed(device),null);
   const retained=await current.access("teacher",{action:"display_settings"});
-  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");
+  assert.equal(retained.classroomTheme,"forest");assert.equal(retained.classroomLayout,"timetable");assert.equal(retained.classroomEffects,true);assert.equal(retained.classroomReadingSize,"large");assert.equal(retained.classroomShowAttendance,false);
 });
 
 

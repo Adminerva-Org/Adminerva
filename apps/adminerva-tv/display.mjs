@@ -81,6 +81,10 @@ setEffects(false);
 // preference changes. Ordinary polling must not undo a local override.
 function applyAppearance(feed){
   const next={theme:feed.classroomTheme,layout:feed.classroomLayout,effects:feed.classroomEffects,readingSize:feed.classroomReadingSize};
+  const hideAttendance=feed.classroomShowAttendance===false;
+  board.querySelector(".attendance-panel").hidden=hideAttendance;
+  byId("recitation").hidden=hideAttendance;
+  if(hideAttendance&&actionMode==="recitation")clearAction();
   if(!lastAppearance||lastAppearance.theme!==next.theme)document.body.dataset.classroomTheme=next.theme;
   if(!lastAppearance||lastAppearance.layout!==next.layout)setFocusLayout(next.layout==="timetable");
   if(!lastAppearance||lastAppearance.effects!==next.effects)setEffects(next.effects);
@@ -183,7 +187,7 @@ function renderAction() {
   }
 }
 function openAction(mode) {
-  if (board.hidden || !connected) return;
+  if (board.hidden || !connected || (mode==="recitation"&&byId("recitation").hidden)) return;
   actionMode=mode;
   if (mode==="recitation") pickNumber();
   clearTrail();
@@ -222,7 +226,7 @@ function clearBoard(preserveRotation = false) {
   }
   byId("schedule-countdown").textContent = "";
   if (!preserveRotation) {
-    clearAction(); setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderPrayerActions(); renderAttendance();
+    clearAction(); board.querySelector(".attendance-panel").hidden=false; byId("recitation").hidden=false; setLargeText(false); setFocusLayout(false); setEffects(false); lastAppearance=null; delete document.body.dataset.classroomTheme; attendance={state:"unavailable"}; prayers={}; renderPrayerActions(); renderAttendance();
   }
   board.hidden = true;
   lobbyBoard.hidden=true;

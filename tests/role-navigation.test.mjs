@@ -1,5 +1,6 @@
 import {officerSections} from "../js/student/class-tv-officer.mjs";
 import {scopedTvSections} from "../js/class-tv/scope.mjs";
+import {leaseFreshness} from "../js/school-admin/class-tv-oversight.mjs";
 import {noticeActions,publicationWindow} from "../js/class-tv/notice-manager.mjs";
 import {appointmentOptions} from "../js/teacher/advisory-class-tv.mjs";
 import test from "node:test";
@@ -453,4 +454,12 @@ test("school assist and role preview cannot open global administration routes di
  const guard=readFileSync("js/core/auth-guard-v4-pilot.js","utf8");
  assert.match(guard,/if\(platformSchoolView&&\/.*owner-schools\|system-users\|platform-logs\|platform-operations/);
  assert.match(guard,/replacePage\(roleHome\(activeRole\)\+"\?schoolId="\+encodeURIComponent\(platformViewSchool\)\);return;/);
+});
+
+
+test("TV lease freshness distinguishes recent evidence, older evidence and unknown",()=>{
+ const now=1000000;
+ assert.deepEqual(leaseFreshness({leaseCount:3,devices:[{lastVerifiedFeedAtMs:now-1000},{lastVerifiedFeedAtMs:now-700000},{lastVerifiedFeedAtMs:now+1}]},now),{recent:1,older:1,unknown:1});
+ assert.deepEqual(leaseFreshness({leaseCount:2},now),{recent:0,older:0,unknown:2});
+ assert.equal(leaseFreshness({leaseCount:4},now),null);
 });
