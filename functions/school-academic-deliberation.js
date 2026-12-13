@@ -47,6 +47,15 @@ function normalizeAwardDecision(input,student){
   if(status!=="academic_eligibility_confirmed"&&selected!==null)deny("invalid-argument","Select an award only when confirming academic eligibility.");
   return {awardReview:status,awardName:selected};
 }
+function normalizeFollowUp(input,student,participantIds,now){
+  const required=["review_evidence","remediation_review","correction_referral","conference_preparation","defer"].includes(input.decision)||input.conductReview==="follow_up_required"||input.awardReview==="follow_up_required";
+  if(!required)return null;
+  const f=input.followUp;
+  if(!f||!participantIds.includes(f.ownerPersonId)||!Number.isSafeInteger(f.dueAt)||f.dueAt<=now||f.dueAt>now+366*86400000)deny("invalid-argument","Select a designated follow-up owner and due date.");
+  const target=input.decision==="correction_referral"?student.grades.find(g=>g.offeringId===f.offeringId):null;
+  if(input.decision==="correction_referral"&&!target)deny("invalid-argument","Choose the exact subject grade for the formal correction referral.");
+  return {ownerPersonId:f.ownerPersonId,dueAt:f.dueAt,state:"pending",offeringId:target?.offeringId||null,officialRevision:target?.revision||null};
+}
 function sessionTransition(row,action,now,reason){
   if(!row||!positive(row.revision)||!Number.isSafeInteger(now))deny("failed-precondition","Deliberation session requires reconciliation.");
   if(action==="open_deliberation"&&row.state==="scheduled"&&now>=row.opensAt&&now<row.closesAt)return "open";
@@ -199,9 +208,11 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     const complete=students.length>0&&students.every(p=>p.standing.complete)&&offerings.length>0;
     const stale=Boolean(row.evidenceDigest&&row.evidenceDigest!==evidenceDigest);
     if(input.action==="preview_deliberation"){
+      const participantPeople=leader?await Promise.all(row.participantPersonIds.map(p=>get("people/"+p))):[];
+      const followUpOwners=leader?row.participantPersonIds.flatMap((p,i)=>{const person=participantPeople[i];return active(person)&&person.kind==="staff"?[{personId:p,name:String(person.displayName||"Staff").slice(0,160)}]:[];}):[];
       const reviews=await Promise.all(students.map(p=>get("academic_deliberations/"+sessionId+"/student_reviews/"+p.personId)));
       for(let i=0;i<students.length;i++){const r=reviews[i];if(r&&(!same(r)||r.sessionId!==sessionId||r.personId!==students[i].personId))deny("data-loss","Deliberation review ownership requires reconciliation.");students[i].review=r?{decision:r.decision,conductReview:r.conductReview,awardReview:r.awardReview,awardName:r.awardName||null,followUp:r.followUp||null,reason:r.reason,current:r.evidenceDigest===evidenceDigest&&r.contextDigest===students[i].contextDigest}:null;}
-      return {...scope,session:metadata,students,attendance:attendanceContext,complete,evidenceDigest,stale,canLead:leader,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
+      return {...scope,session:metadata,students,followUpOwners,attendance:attendanceContext,complete,evidenceDigest,stale,canLead:leader,canObserve:writable(row,now)&&!stale&&criteria.conductValues.length>0,canReview:leader&&writable(row,now)&&!stale};
     }
     if(input.action==="save_deliberation_observation"){
       if(!writable(row,now)||stale||input.expectedRevision!==row.revision||input.expectedEvidenceDigest!==evidenceDigest||input.confirmReviewed!==true||!people.has(input.personId))deny("failed-precondition","Review the current student and open session.");
@@ -228,10 +239,12 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
       const p=students.find(x=>x.personId===input.personId);
       if(input.expectedContextDigest!==p.contextDigest)deny("failed-precondition","Student attendance or observation context changed. Review again.");
       const {awardReview,awardName}=normalizeAwardDecision(input,p);
-      const review={...scope,sessionId,personId:p.personId,revision,evidenceDigest,contextDigest:p.contextDigest,attendance:p.attendance,decision:input.decision,conductReview:input.conductReview,awardReview,awardName,reason,reviewedByPersonId:member.personId,reviewedAt:stamp};
+      const followUp=normalizeFollowUp(input,p,row.participantPersonIds,now);
+      if(followUp&&!await authority(followUp.ownerPersonId,followUp.ownerPersonId===row.leaderPersonId))deny("failed-precondition","The follow-up owner no longer has session authority.");
+      const review={...scope,sessionId,personId:p.personId,revision,evidenceDigest,contextDigest:p.contextDigest,attendance:p.attendance,decision:input.decision,conductReview:input.conductReview,awardReview,awardName,followUp,reason,reviewedByPersonId:member.personId,reviewedAt:stamp};
       tx.set(ref.collection("student_reviews").doc(p.personId),review);
       tx.create(ref.collection("student_reviews").doc(p.personId).collection("revisions").doc(String(revision)),review);
-      tx.update(ref,{revision,updatedAt:stamp});append("academic_deliberation_student_reviewed",{personId:p.personId,decision:input.decision,conductReview:input.conductReview,awardReview});
+      tx.update(ref,{revision,updatedAt:stamp});append("academic_deliberation_student_reviewed",{personId:p.personId,decision:input.decision,conductReview:input.conductReview,awardReview,followUpRequired:Boolean(followUp)});
       return {...scope,sessionId,revision,state:row.state};
     }
     const state=sessionTransition(row,input.action,now,reason);
@@ -246,4 +259,4 @@ async function deliberationOperation({db,ctx,prefix,input,officialRecordingMatch
     return {...scope,sessionId,revision,state};
   });
 }
-module.exports={actions,normalizeCriteria,normalizeObservation,normalizeAwardDecision,standing,sessionTransition,writable,deliberationOperation};
+module.exports={actions,normalizeCriteria,normalizeObservation,normalizeAwardDecision,normalizeFollowUp,standing,sessionTransition,writable,deliberationOperation};
