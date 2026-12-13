@@ -446,8 +446,9 @@ function createSchoolAssessmentSubmissionService({db}){
   await teacherReadAuthority();
 
   if(input.action==="inbox"){
-    const snap=await collection.where("taskId","==",taskId).limit(101).get();
-    if(snap.size===101)deny("resource-exhausted","Submission inbox requires pagination.");
+    const inboxLimit=isObjectiveSource(source)?200:100;
+    const snap=await collection.where("taskId","==",taskId).limit(inboxLimit+1).get();
+    if(snap.size>inboxLimit)deny("resource-exhausted","Submission inbox requires pagination.");
     const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId);
     const people=await Promise.all(rows.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
     return {taskId,submissions:rows.map((doc,index)=>({

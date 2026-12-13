@@ -55,7 +55,7 @@ test("canonical Assessment Studio separates archived blueprint restore from depl
   assert.match(library,/openBlueprintLifecycle\(item,"archive"\)/);
   assert.match(library,/await perform\(action,\{resourceId:item\.id,expectedRevision:item\.contentRevision,reason\}\)/);
   assert.match(library,/performScoped\(scopedAssessmentApi,action,details\)/);
-  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-teacher-recovery/);
+  assert.match(shell,/teacher-assessment-library\.mjs\?v=20261213-lifecycle-integrity/);
 });
 
 test("blueprint archival automatically audits the action and retains original history",()=>{
@@ -347,4 +347,14 @@ test("teacher draft recovery preserves incomplete private content in the exact t
  assert.match(library,/saved\.revision!==c\.revision/);
  assert.match(library,/stopEditorRecovery\(\{confirmed:true\}\)/);
  assert.match(library,/editorCreateKey=saved\.createKey/);
+});
+
+test("objective lifecycle actions and larger read-only analysis stay in canonical workspaces",()=>{
+ assert.match(library,/objective&&task\.published&&lifecycle==="active"&&!task\.choiceResultsReleased/);
+ assert.match(library,/school-gradebook\.html\?view=results&task=/);
+ const review=readFileSync(new URL("../js/repo-review/v4-gradebook.mjs",import.meta.url),"utf8");
+ assert.match(review,/summary\.approvalCapacityAvailable===false/);
+ assert.match(review,/if\(!readOnly\)actions\.append/);
+ const record=readFileSync(new URL("../functions/school-class-record.js",import.meta.url),"utf8");
+ assert.match(record,/projectPublishedSchoolGrades\(gradeSnap\.docs\.map/);
 });

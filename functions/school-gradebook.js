@@ -95,12 +95,14 @@ function createSchoolGradebookService({db}){
    if(input.action==="choice_summary"?source!==CHOICE_SOURCE:source!==IDENTIFICATION_SOURCE)
     deny("invalid-argument","Choose the corresponding objective assessment format.");
    const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
+   const approvalAction=["identification_preview","identification_accept"].includes(input.action);
+   const responseLimit=approvalAction?100:200;
    // Consistent review/approval snapshot. Same teacher authority as Gradebook.
    return db.runTransaction(async tx=>{
     const [school,member,grant,current,keyDoc,submissions]=await Promise.all([
      tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef),
      tx.get(db.doc(prefix+"assessment_private/"+taskId)),
-     tx.get(db.collection(prefix+"assessment_submissions").where("taskId","==",taskId).limit(101))
+     tx.get(db.collection(prefix+"assessment_submissions").where("taskId","==",taskId).limit(responseLimit+1))
     ]);
     const task=current.data(),key=keyDoc.data();
     if(!school.exists||!["active","pilot"].includes(school.data().state)||!task||
@@ -132,7 +134,7 @@ function createSchoolGradebookService({db}){
       return {...prior.result,alreadyAccepted:true};
      }
     }
-    if(submissions.size===101)deny("resource-exhausted","Response analysis requires pagination for this class.");
+    if(submissions.size>responseLimit)deny("resource-exhausted",approvalAction?"Atomic alternative approval is limited to 100 response records. No key or grades changed.":"Response analysis requires pagination for more than 200 response records.");
     // Do not silently count invalid or ambiguous recovered records.
     const rows=submissions.docs.filter(doc=>["submitted","reviewed"].includes(doc.data().status));
     const persons=new Set();
@@ -159,7 +161,7 @@ function createSchoolGradebookService({db}){
     }
     if(source===IDENTIFICATION_SOURCE){
      const questions=objectiveQuestions(task),accepted=objectiveKey(source,key);
-     const summary=identificationResponseSummary(questions,accepted,task.rubric,answers);
+     const summary=identificationResponseSummary(questions,accepted,task.rubric,answers,{readOnly:!approvalAction});
      if(["identification_preview","identification_accept"].includes(input.action)){
       const preview=previewIdentificationAcceptance(questions,accepted,task.rubric,answers,input.selections);
       const gradeRows=await tx.get(grades.where("taskId","==",taskId).limit(101));
@@ -221,7 +223,7 @@ function createSchoolGradebookService({db}){
      }
      if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)
       deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
-     return {taskId,...summary,excluded:submissions.size-rows.length};
+     return {taskId,...summary,approvalCapacityAvailable:submissions.size<=100,excluded:submissions.size-rows.length};
     }
     return {taskId,...summarizeChoiceResponses(task.multipleChoiceQuestions,key.multipleChoiceKey,task.rubric,answers),
      excluded:submissions.size-rows.length};
@@ -237,8 +239,9 @@ function createSchoolGradebookService({db}){
          grant.data().offeringId!==offeringId||grant.data().status!=="active")
         deny("permission-denied","This assessment's result access is no longer assigned to you.");
     }
-    const snap=await grades.where("taskId","==",taskId).limit(101).get();
-    if(snap.size===101)deny("resource-exhausted","Assessment results require pagination.");
+    const resultLimit=isObjectiveSource(source)?200:100;
+    const snap=await grades.where("taskId","==",taskId).limit(resultLimit+1).get();
+    if(snap.size>resultLimit)deny("resource-exhausted","Assessment results require pagination.");
     const rows=snap.docs.filter(doc=>doc.data().schoolId===ctx.schoolId&&doc.data().offeringId===offeringId);
     const people=await Promise.all(rows.map(doc=>db.doc(prefix+"people/"+doc.data().personId).get()));
     return {taskId,bulkPublicationRevisionVersion:1,results:rows.map((doc,index)=>{

@@ -318,8 +318,8 @@ if(host){
           </details>
         </div>
         <footer class="tl-dialog-footer">
-          <div class="w-full text-xs text-slate-700 space-y-1"><label class="flex items-start gap-2"><input type="checkbox" id="tl-draft-recovery-enabled"> <span>Keep private draft recovery in this tab (not for shared devices)</span></label><p id="tl-draft-recovery-status" role="status" aria-live="polite"></p><div class="flex flex-wrap gap-2"><button type="button" id="tl-draft-recovery-restore" class="tl-action alt" hidden>Restore recovery copy</button><button type="button" id="tl-draft-recovery-discard" class="tl-action alt" hidden>Discard recovery copy</button></div></div>
           <p id="tl-editor-status" class="w-full text-sm text-slate-700 break-words" role="status" aria-live="polite" hidden></p>
+          <div class="w-full text-xs text-slate-700 space-y-1"><label class="flex items-start gap-2"><input type="checkbox" id="tl-draft-recovery-enabled"> <span>Keep private draft recovery in this tab (not for shared devices)</span></label><p id="tl-draft-recovery-status" role="status" aria-live="polite"></p><div class="flex flex-wrap gap-2"><button type="button" id="tl-draft-recovery-restore" class="tl-action alt" hidden>Restore recovery copy</button><button type="button" id="tl-draft-recovery-discard" class="tl-action alt" hidden>Discard recovery copy</button></div></div>
           <p id="tl-choice-footer-total" class="w-full text-xs font-bold text-slate-600" hidden></p>
           <button type="button" id="tl-editor-cancel" class="tl-action alt">Cancel</button>
           <button class="tl-action" type="submit">Save Assessment</button>
@@ -484,5 +484,5 @@ if(host){
 
   `;
 
-  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-teacher-recovery");
+  await import("../repo-review/teacher-assessment-library.mjs?v=20261213-lifecycle-integrity");
 }

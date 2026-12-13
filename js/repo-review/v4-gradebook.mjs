@@ -128,6 +128,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     close.addEventListener("click",()=>{if(!otherAnswersDialog.dataset.accepting)otherAnswersDialog.close();});
     header.append(make("h2","font-bold text-lg","Review other answers"),close);
     const select=make("select","w-full rounded-lg border border-slate-300 p-2 text-sm");select.setAttribute("aria-label","Question to review");
+    const readOnly=summary.approvalCapacityAvailable===false;
     const entries=summary.items.filter(item=>item.unmatched.length);
     for(const item of entries)select.add(new Option("Question "+item.number+" · "+item.unmatched.length+" unmatched groups",item.questionId));
     const content=make("div","space-y-3 mt-3"),message=make("p","text-sm mt-2 text-slate-700");
@@ -137,7 +138,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     const selected=new Map(),questions=new Map((task.identificationQuestions||[]).map(q=>[q.id,q]));
     let approval=null,accepting=false,previewEpoch=0;
     const acceptButton=make("button","rounded-lg bg-emerald-700 px-3 py-2 text-sm font-bold text-white","Accept selected answers");acceptButton.type="button";acceptButton.disabled=true;
-    function resetPreview(){previewEpoch++;approval=null;acceptButton.disabled=true;message.textContent="";previewButton.disabled=!selected.size||accepting;}
+    function resetPreview(){previewEpoch++;approval=null;acceptButton.disabled=true;message.textContent="";previewButton.disabled=readOnly||!selected.size||accepting;}
     function render(){
       content.replaceChildren();const item=entries.find(row=>row.questionId===select.value);
       if(!item){content.append(make("p","text-sm","No unmatched nonblank answers to review."));return;}
@@ -150,7 +151,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
       content.append(accepted);
       for(const group of item.unmatched){
         const key=JSON.stringify([item.questionId,group.value]),label=make("label","flex items-start gap-3 rounded-lg border p-3 cursor-pointer");
-        const checkbox=make("input","mt-1 shrink-0");checkbox.type="checkbox";checkbox.checked=selected.has(key);
+        const checkbox=make("input","mt-1 shrink-0");checkbox.type="checkbox";checkbox.checked=selected.has(key);checkbox.disabled=readOnly;
         checkbox.setAttribute("aria-label","Accept answer group "+group.variants[0].text);
         const text=make("div","min-w-0 flex-1");
         text.append(make("p","font-semibold text-sm whitespace-pre-wrap break-words",group.variants[0].text),make("p","text-xs text-slate-600",group.count+" response(s)"));
@@ -162,7 +163,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
     }
     select.addEventListener("change",render);
     previewButton.addEventListener("click",()=>void (async()=>{
-      if(!active()||!selected.size||accepting)return;
+      if(readOnly||!active()||!selected.size||accepting)return;
       const turn=++previewEpoch,snapshot=JSON.stringify([...selected.values()]);approval=null;acceptButton.disabled=true;previewButton.disabled=true;message.textContent="Checking current frozen responses…";
       try{
         const data=await scoped(gradeApi,"identification_preview",{taskId:task.taskId,selections:JSON.parse(snapshot)});
@@ -203,8 +204,8 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         if(active()){accepting=false;delete otherAnswersDialog.dataset.accepting;close.disabled=false;select.disabled=false;content.querySelectorAll("input").forEach(control=>control.disabled=false);previewButton.disabled=!selected.size;}
       }
     })());
-    const actions=make("div","flex flex-wrap gap-2 mt-3");actions.append(previewButton,acceptButton);
-    otherAnswersDialog.replaceChildren(header,make("p","text-sm text-slate-600 my-2","Select acceptable variations by question. Preview the impact before accepting. Acceptance is deployment-specific and available only after submissions end, before any grades are released."),select,content,actions,message);
+    const actions=make("div","flex flex-wrap gap-2 mt-3");if(!readOnly)actions.append(previewButton,acceptButton);
+    otherAnswersDialog.replaceChildren(header,make("p","text-sm text-slate-600 my-2",readOnly?"Read-only analysis: this class exceeds the 100-record atomic approval limit. No alternatives can be accepted in this view.":"Select acceptable variations by question. Preview the impact before accepting. Acceptance is deployment-specific and available only after submissions end, before any grades are released."),select,content,actions,message);
     select.hidden=!entries.length;render();if(!otherAnswersDialog.open)otherAnswersDialog.showModal();
   }
   otherAnswersDialog.addEventListener("cancel",event=>{if(otherAnswersDialog.dataset.accepting)event.preventDefault();});
@@ -225,6 +226,7 @@ if(panel&&taskSelect&&inbox&&status&&dialog){
         const review=make("button","rounded-lg border border-indigo-300 px-3 py-2 text-sm font-bold text-indigo-800","Review other answers ("+count+")");
         review.type="button";review.disabled=count===0;review.addEventListener("click",()=>void openOtherAnswers(task,token,data));
         choiceSummary.append(make("p","text-sm",data.responses+" verified responses · "+count+" unmatched answer groups"),review);
+        if(data.approvalCapacityAvailable===false)choiceSummary.append(make("p","text-xs text-amber-900","Read-only review: more than 100 response records. Alternative approval is not available."));
         return;
       }
       const metrics=make("div","grid grid-cols-2 sm:grid-cols-4 gap-2");

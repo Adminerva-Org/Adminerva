@@ -689,7 +689,8 @@ function openLifecycle(task,action){
     cancel:["Cancel assessment","Allowed only when no submission, evidence, or grade history exists."]
   };
   el("tl-lifecycle-heading").textContent=labels[action]?.[0]||"Update deployment";
-  el("tl-lifecycle-help").textContent=labels[action]?.[1]||"";
+  const objective=["multiple_choice","identification"].includes(task.submissionSource);
+  el("tl-lifecycle-help").textContent=objective&&action==="close"?"Ends the response window, including late submissions. Saved final responses and grades are preserved. Review answers and release scores in Results.":labels[action]?.[1]||"";
   el("tl-lifecycle-task").textContent=task.title+" · current state: "+(task.lifecycle||"active");
   if(action==="reopen"&&task.dueAt&&task.dueAt<=Date.now()){
     const next=new Date(Date.now()+24*60*60*1000);
@@ -982,6 +983,7 @@ function deploymentClassRow(task){
   if(lifecycle!=="cancelled"){
     quick.append(deployedActionLink("Review & Grade",
       "school-gradebook.html?view=review&task="+encodeURIComponent(task.taskId),true));
+    if(["multiple_choice","identification"].includes(task.submissionSource))quick.append(deployedActionLink("Results","school-gradebook.html?view=results&task="+encodeURIComponent(task.taskId),true));
   }
   if(["active","closed"].includes(lifecycle)){
     quick.append(actionButton(task.published?"Unpublish":"Publish",
@@ -997,7 +999,8 @@ function deploymentClassRow(task){
     if(finalSaving)control.title="Previous session's final cloud checkpoints are still being accepted.";
     quick.append(control);
   }
-  if(task.submissionSource==="multiple_choice"&&task.published&&lifecycle==="active"&&!task.choiceResultsReleased){
+  const objective=["multiple_choice","identification"].includes(task.submissionSource);
+  if(objective&&task.published&&lifecycle==="active"&&!task.choiceResultsReleased){
     quick.append(actionButton("Close responses",()=>openLifecycle(task,"close"),true));
   }
   main.append(info,quick);
@@ -1017,7 +1020,7 @@ function deploymentClassRow(task){
   if(task.submissionSource==="studio"&&Number(task.manualSessionEpoch||0)>0)
     extra.append(actionButton("Class save history",()=>void showExamCloseReport(task),true));
   if(lifecycle==="active"){
-    if(task.submissionSource!=="multiple_choice"||!task.published||task.choiceResultsReleased)extra.append(actionButton("Close assessment",()=>openLifecycle(task,"close"),true));
+    if(!objective||!task.published||task.choiceResultsReleased)extra.append(actionButton("Close assessment",()=>openLifecycle(task,"close"),true));
     extra.append(actionButton("Archive",()=>openLifecycle(task,"archive"),true));
     extra.append(actionButton("Cancel assessment",()=>openLifecycle(task,"cancel"),true));
   }else if(lifecycle==="closed"){

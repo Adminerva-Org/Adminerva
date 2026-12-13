@@ -258,3 +258,26 @@ test("identification alternative acceptance updates only untouched automatic pri
  const preserved=planIdentificationGradeUpdates({...args,records:[{...records[0],data:adjusted}]});
  assert.equal(preserved.updates.length,0);assert.equal(preserved.manualPreserved,1);assert.equal(preserved.missingGrades,4);
 });
+
+test("bounded large-class identification analysis is read-only; approval capacity unchanged",()=>{
+ const {freezeIdentificationQuestions,identificationResponseSummary,previewIdentificationAcceptance}=require("../functions/multiple-choice-assessment.js");
+ const {questions,key,rubric}=freezeIdentificationQuestions([{id:"q1",prompt:"Identify",points:1,acceptedAnswers:["yes"]}]);
+ const responses=Array.from({length:150},()=>[{questionId:"q1",text:"other"}]);
+ const summary=identificationResponseSummary(questions,key,rubric,responses,{readOnly:true});
+ assert.equal(summary.responses,150);assert.equal(summary.items[0].unmatched[0].count,150);
+ assert.throws(()=>identificationResponseSummary(questions,key,rubric,responses));
+ assert.throws(()=>previewIdentificationAcceptance(questions,key,rubric,responses,[{questionId:"q1",value:"other"}]));
+ assert.throws(()=>identificationResponseSummary(questions,key,rubric,Array(201).fill([]),{readOnly:true}));
+});
+test("Class Record projection preserves real zero and rejects missing, invalid and ambiguous published scores",()=>{
+ const {validPublishedAssessmentScore,projectPublishedSchoolGrades,linkedAssessmentScore}=require("../functions/published-assessment-score.js");
+ const row={schoolId:"s",offeringId:"o",taskId:"t",personId:"p",status:"published",awarded:0,total:10,pending:0,revision:1};
+ const scope={schoolId:"s",offeringId:"o",taskIds:new Set(["t"]),personIds:new Set(["p"])};
+ assert.equal(validPublishedAssessmentScore(row),true);
+ assert.equal(linkedAssessmentScore(row,10),0);assert.equal(linkedAssessmentScore(row,11),null);
+ for(const awarded of [null,undefined,"0",NaN,-1,11])assert.equal(validPublishedAssessmentScore({...row,awarded}),false);
+ assert.equal(validPublishedAssessmentScore({...row,pending:1}),false);
+ assert.deepEqual(projectPublishedSchoolGrades([row,{...row,schoolId:"other"},{...row,offeringId:"other"}],scope),[row]);
+ assert.deepEqual(projectPublishedSchoolGrades([row,{...row,revision:2}],scope),[]);
+ assert.deepEqual(projectPublishedSchoolGrades([{...row,awarded:null}],scope),[]);
+});

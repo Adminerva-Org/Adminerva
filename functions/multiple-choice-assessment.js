@@ -327,9 +327,10 @@ function checkedIdentificationScores(questions,key,answers,rubric){
 // Read-only grouping of verified latest responses. Never fuzzy-match or grant
 // points from a similar spelling. Distinct text is grouped only by the teacher's
 // configured normalization and keeps original variants/counts for review.
-function identificationResponseSummary(questions,key,rubric,responses){
+function identificationResponseSummary(questions,key,rubric,responses,{readOnly=false}={}){
  const frozen=verifiedIdentification(questions,key,rubric);
- if(!Array.isArray(responses)||responses.length>100)fail("Identification response review is limited to 100 verified responses per batch.");
+ const limit=readOnly===true?200:100;
+ if(!Array.isArray(responses)||responses.length>limit)fail("Identification response review exceeds its "+limit+" verified response limit.");
  const items=frozen.questions.map((q,index)=>({questionId:q.id,number:index+1,points:q.points,
   acceptedAnswers:[...frozen.key[index].acceptedAnswers],matching:frozen.key[index].matching,
   correct:0,unanswered:0,groups:new Map()}));
