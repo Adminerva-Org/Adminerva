@@ -14,6 +14,7 @@ const {digestSubmission}=require("./school-assessment-submissions.js");
 const {SOURCE:CHOICE_SOURCE,IDENTIFICATION_SOURCE,isObjectiveSource,objectiveQuestions,objectiveKey,checkedObjectiveScores,summarizeChoiceResponses,identificationResponseSummary,previewIdentificationAcceptance,assertChoiceRelease,assertChoiceGradeCapacity}=require("./multiple-choice-assessment.js");
 const {writeSchoolNotification}=require("./school-notifications.js");
 const {studentRecordUidAllowed}=require("./student-account-history.js");
+const {planIdentificationGradeUpdates}=require("./identification-review.js");
 const hash=(...values)=>createHash("sha256").update(JSON.stringify(values)).digest("hex");
 function deny(code,message){throw new TenantAccessError(code,message)}
 const DRAFT_SOURCES=new Set(["teacher","internal_ai","external_ai"]);
@@ -90,11 +91,11 @@ function createSchoolGradebookService({db}){
      !["studio","github","text","link",CHOICE_SOURCE,IDENTIFICATION_SOURCE].includes(task.data().submissionSource))
    deny("permission-denied","You are not the currently responsible teacher for this school assessment.");
   const source=task.data().submissionSource,offeringId=task.data().offeringId;
-  if(["choice_summary","identification_review","identification_preview"].includes(input.action)){
+  if(["choice_summary","identification_review","identification_preview","identification_accept"].includes(input.action)){
    if(input.action==="choice_summary"?source!==CHOICE_SOURCE:source!==IDENTIFICATION_SOURCE)
     deny("invalid-argument","Choose the corresponding objective assessment format.");
    const grantRef=db.doc(prefix+"staff_assignments/"+rowKey(ctx.uid,offeringId));
-   // Consistent, read-only snapshot. Same teacher authority as Gradebook.
+   // Consistent review/approval snapshot. Same teacher authority as Gradebook.
    return db.runTransaction(async tx=>{
     const [school,member,grant,current,keyDoc,submissions]=await Promise.all([
      tx.get(schoolRef),tx.get(memberRef),tx.get(grantRef),tx.get(taskRef),
@@ -117,7 +118,7 @@ function createSchoolGradebookService({db}){
     // Do not silently count invalid or ambiguous recovered records.
     const rows=submissions.docs.filter(doc=>["submitted","reviewed"].includes(doc.data().status));
     const persons=new Set();
-    const answers=[];
+    const answers=[],bindings=[];
     for(const doc of rows){
      const head=doc.data();
      if(head.schoolId!==ctx.schoolId||head.taskId!==taskId||head.offeringId!==offeringId||
@@ -136,14 +137,66 @@ function createSchoolGradebookService({db}){
         row.submissionDigest!==digestSubmission(source,row.payload))
       deny("failed-precondition","An immutable response could not be verified.");
      answers.push(row.payload.answers);
+     bindings.push({submissionId:doc.id,head,identity});
     }
     if(source===IDENTIFICATION_SOURCE){
      const questions=objectiveQuestions(task),accepted=objectiveKey(source,key);
      const summary=identificationResponseSummary(questions,accepted,task.rubric,answers);
-     if(input.action==="identification_preview"){
+     if(["identification_preview","identification_accept"].includes(input.action)){
       const preview=previewIdentificationAcceptance(questions,accepted,task.rubric,answers,input.selections);
-      return {taskId,affectedResponses:preview.affectedResponses,pointsAdded:preview.pointsAdded,
-       responses:answers.length,excluded:submissions.size-rows.length,previewOnly:true};
+      const gradeRows=await tx.get(grades.where("taskId","==",taskId).limit(101));
+      if(gradeRows.size===101)deny("resource-exhausted","Identification approval requires grade pagination.");
+      const revision=key.identificationKeyRevision??1;
+      if(!Number.isSafeInteger(revision)||revision<1||revision>=1000)deny("failed-precondition","Identification key revision is invalid or its limit was reached.");
+      const context={schoolId:ctx.schoolId,taskId,offeringId};
+      const records=gradeRows.docs.map(doc=>({id:doc.id,data:doc.data()}));
+      const plan=planIdentificationGradeUpdates({context,questions,key:accepted,rubric:task.rubric,answers,bindings,records,preview});
+      const ready=task.published===true&&["active","closed"].includes(task.lifecycle||"active")&&
+       !task.choiceResultsReleasedAt&&!records.some(row=>row.data.status==="published")&&
+       require("./multiple-choice-assessment.js").choiceReleaseAllowed(task);
+      // Bind the preview to the exact task/window, key, choices, immutable
+      // evidence and current grade records. A transaction retry recomputes it.
+      const token=hash("identification_accept_v1",ctx.schoolId,ctx.uid,taskId,task.revision,
+       task.lifecycle,task.dueAt?.toMillis?.(),task.allowLateSubmissions,revision,accepted,
+       input.selections,bindings.map(({submissionId,head,identity})=>[submissionId,head.currentVersion,head.submissionDigest,head.status,head.personId,identity.authUid,identity.previousAuthUids||[]]),
+       records.map(row=>[row.id,row.data]));
+      const result={taskId,affectedResponses:preview.affectedResponses,pointsAdded:preview.pointsAdded,
+       responses:answers.length,excluded:submissions.size-rows.length,keyRevision:revision,
+       eligibleDrafts:plan.updates.length,eligiblePointsAdded:plan.pointsAdded,manualPreserved:plan.manualPreserved,
+       missingGrades:plan.missingGrades,approvalAllowed:ready,previewToken:token};
+      if(input.action==="identification_preview")return {...result,previewOnly:true};
+      if(!ready)deny("failed-precondition","Close the assessment or wait for its deadline before accepting alternatives. Released results require formal grade correction.");
+      if(typeof input.previewToken!=="string"||input.previewToken!==token)
+       deny("failed-precondition","The key, submissions or grades changed. Preview the selected answers again.");
+      const nextRevision=revision+1,now=FieldValue.serverTimestamp();
+      const history=keyDoc.ref.collection("identification_key_revisions");
+      const priorHistory=await tx.get(history.doc(String(revision)));
+      if(priorHistory.exists&&hash(priorHistory.data().identificationKey)!==hash(accepted))
+       deny("failed-precondition","Identification key history requires reconciliation.");
+      // Bound the complete atomic write, including grade revisions and old
+      // and new key history. Never partly apply a large approval.
+      const keyBytes=Buffer.byteLength(JSON.stringify([accepted,preview.key,preview.key]),"utf8");
+      if(keyBytes+plan.writeBytes>4*1024*1024)
+       deny("resource-exhausted","This approval is too large for an atomic update. Select fewer answer groups.");
+      if(!priorHistory.exists)tx.create(history.doc(String(revision)),{
+       ...context,revision,identificationKey:accepted,action:"original_key_preserved",createdAt:now});
+      tx.create(history.doc(String(nextRevision)),{...context,revision:nextRevision,identificationKey:preview.key,
+       selections:input.selections,actorUid:ctx.uid,action:"identification_alternatives_accepted",createdAt:now});
+      tx.update(keyDoc.ref,{identificationKey:preview.key,identificationKeyRevision:nextRevision,updatedAt:now});
+      for(const update of plan.updates){
+       const ref=grades.doc(update.id),next={...update.previous,...update.scores,
+        revision:update.previous.revision+1,identificationKeyRevision:nextRevision,
+        updatedAt:now,reviewSuggested:update.scores.awarded===0};
+       tx.update(ref,{...update.scores,revision:next.revision,identificationKeyRevision:nextRevision,updatedAt:now,reviewSuggested:next.reviewSuggested});
+       tx.create(ref.collection("revisions").doc(String(next.revision)),{...next,action:"identification_grade_recalculated",actorUid:ctx.uid,createdAt:now});
+       tx.create(db.collection(prefix+"grade_audit").doc(),{...context,studentUid:next.studentUid,actorUid:ctx.uid,action:"identification_grade_recalculated",revision:next.revision,keyRevision:nextRevision,createdAt:now});
+      }
+      tx.create(db.collection(prefix+"grade_audit").doc(),{...context,actorUid:ctx.uid,action:"identification_alternatives_accepted",
+       previousKeyRevision:revision,keyRevision:nextRevision,groupCount:input.selections.length,
+       affectedResponses:preview.affectedResponses,recalculatedDrafts:plan.updates.length,
+       manualPreserved:plan.manualPreserved,missingGrades:plan.missingGrades,pointsAdded:plan.pointsAdded,createdAt:now});
+      return {taskId,keyRevision:nextRevision,affectedResponses:preview.affectedResponses,
+       recalculatedDrafts:plan.updates.length,pointsAdded:plan.pointsAdded,manualPreserved:plan.manualPreserved,missingGrades:plan.missingGrades};
      }
      if(Buffer.byteLength(JSON.stringify(summary),"utf8")>512*1024)
       deny("resource-exhausted","Identification review exceeds the current response budget; question-scoped pagination is required.");
