@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const {exactSchemeOperation}=require("../functions/school-exact-grading-policy.js");
+async function lifecycleChecks(operation,assert){
+ const store=new Map(), writes=[];
+ const ref=path=>({path,collection:name=>({doc:(id="audit"+writes.length)=>ref(path+"/"+name+"/"+id)})});
+ const db={doc:ref,collection:path=>({doc:(id="audit"+writes.length)=>ref(path+"/"+id)}),runTransaction:async fn=>{
+  const pending=[];const result=await fn({get:async r=>({data:()=>store.get(r.path)}),create:(r,v)=>{if(store.has(r.path)||pending.some(x=>x[0]===r.path))throw Error("duplicate");pending.push([r.path,v]);},set:(r,v)=>pending.push([r.path,v]),update:(r,v)=>pending.push([r.path,{...store.get(r.path),...v}])});
+  for(const [p,v] of pending){store.set(p,v);writes.push(p);}return result;
+ }};
+ const prefix="schools/s/",scheme=prefix+"grading_schemes/gs",root=scheme+"/exact_table_candidate/current";
+ store.set("platform_schools/s",{state:"pilot"});
+ for(const uid of ["u1","u2"]){store.set(prefix+"memberships/"+uid,{schoolId:"s",status:"active",roles:["school_admin"],personId:uid});store.set(prefix+"people/"+uid,{schoolId:"s",kind:"staff",status:"active",authUid:uid});}
+ store.set(scheme,{schoolId:"s",status:"active",revision:1,settings:{gradeComputation:"raw_weighted",categoryWeights:[{category:"Written",weight:100}]},applicability:{subjectId:"subject"}});
+ const env={ADMINERVA_ENABLE_EXACT_SCHEME_CANDIDATES:"true"},ctx={schoolId:"s",uid:"u1",roles:["school_admin"]};
+ const call=(action,input={},actor=ctx,environment=env,p=prefix)=>operation({db,ctx:actor,prefix:p,input:{action,schemeId:"gs",...input},cleanSettings:v=>v,environment});
+ const table={version:1,precision:2,inputRounding:"floor",gradeFloor:null,bands:[{from:0,to:5999,grade:60},{from:6000,to:10000,grade:75}]};
+ const common={expectedRevision:0,expectedSchemeRevision:1,confirmReviewed:true,reason:"Review school policy"};
+ const save={...common,policy:{source:"Synthetic policy reference",academicTable:table}};
+ assert.equal((await call("get_exact_scheme_candidate")).assignable,false);
+ await assert.rejects(()=>call("save_exact_scheme_candidate",save,ctx,{}));
+ await assert.rejects(()=>call("save_exact_scheme_candidate",save,{...ctx,platformOverride:true}));
+ await assert.rejects(()=>call("save_exact_scheme_candidate",save,ctx,env,"schools/other/"));
+ await assert.rejects(()=>call("save_exact_scheme_candidate",{...save,policy:{...save.policy,academicTable:{...table,bands:[]}}}));
+ assert.equal(writes.length,0);
+ assert.equal((await call("save_exact_scheme_candidate",save)).revision,1);
+ const draft=await call("get_exact_scheme_candidate");
+ assert.equal(draft.draft.canApprove,false);assert.equal(draft.draft.policy.categoryWeights[0].weight,100);
+ assert.equal(draft.approved,null);
+ const approve={...common,expectedRevision:1,expectedDraftRevision:1,expectedDigest:draft.draft.digest};
+ await assert.rejects(()=>call("approve_exact_scheme_candidate",approve));
+ const second={...ctx,uid:"u2"};
+ assert.equal((await call("get_exact_scheme_candidate",{},second)).draft.canApprove,true);
+ await assert.rejects(()=>call("approve_exact_scheme_candidate",{...approve,expectedDigest:"wrong"},second));
+ assert.equal((await call("approve_exact_scheme_candidate",approve,second)).assignable,false);
+ const approved=await call("get_exact_scheme_candidate");
+ assert.equal(approved.approved.revision,1);assert.equal(approved.approved.stale,false);assert.equal(approved.revision,2);
+ await assert.rejects(()=>call("approve_exact_scheme_candidate",approve,second));
+ assert.equal(store.get(scheme).settings.gradeComputation,"raw_weighted");
+ assert.equal((await call("save_exact_scheme_candidate",{...save,expectedRevision:2})).revision,3);
+ const next=await call("get_exact_scheme_candidate");assert.equal(next.approved.revision,1);assert.equal(next.draft.revision,3);
+ store.set(scheme,{...store.get(scheme),revision:2});
+ const stale=await call("get_exact_scheme_candidate",{},second);assert.equal(stale.draft.stale,true);assert.equal(stale.approved.stale,true);
+ await assert.rejects(()=>call("approve_exact_scheme_candidate",{...approve,expectedRevision:3,expectedSchemeRevision:2,expectedDraftRevision:3,expectedDigest:next.draft.digest},second));
+ const old=store.get(root+"/revisions/3");store.set(root+"/revisions/3",{...old,policy:{...old.policy,source:"Tampered source"}});
+ await assert.rejects(()=>call("get_exact_scheme_candidate"));
+ assert.equal(writes.filter(p=>p===scheme).length,0);
+}
+test("exact scheme candidate review preserves scope, independence and inactive state",()=>lifecycleChecks(exactSchemeOperation,assert));
